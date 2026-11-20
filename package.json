@@ -40,6 +40,7 @@
     "eval:label": "bun scripts/eval/label.ts",
     "eval:oracle": "bun scripts/eval/oracle.ts",
     "eval:seed": "bun scripts/eval/seed.ts",
+    "eval:refetch-tasks": "bun scripts/eval/refetch-tasks.ts",
     "eval:w1": "bun scripts/eval/w1.ts",
     "eval:measure": "bun scripts/eval/measure.ts",
     "eval:pr-text": "bun scripts/eval/pr-text.ts",

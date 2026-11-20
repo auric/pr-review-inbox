@@ -240,6 +240,8 @@ export type EvalResult = {
     reviewerMode?: string;
     replayOf?: string;
     notes?: true;
+    // run.ts --tasks-overlay: the first 12 hex characters of the SHA-256 of the file.
+    tasksOverlay?: string;
   };
   // The case set. Absent in files made before this field existed: v1.
   set?: EvalSet;
