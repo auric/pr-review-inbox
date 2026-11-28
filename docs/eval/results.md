@@ -445,6 +445,21 @@ Prompt 2.9 with the variant "spec-focus", the fixed 10-case natural subset, repe
 - Verdict: FAIL. Grounded recall does not rise on documents, and the noise rule fails.
 - Decision: spec-focus stays an Experimental opt-in.
 
+### 2026-11-28: Focus pre-pass cheap check (R3)
+
+The variant "focus" (focus-prepass.md) runs a cheap pre-pass before the finder. The check ran only the pre-pass (`--focus-only`) on the fixed 10-case natural subset, repeat 2: 20 Opus-low calls with no tools. Each call read the numbered diff only, because BRIEF 3.5 keeps PR text out of stdin. Each call named up to 5 places of at most 40 lines. The check compares the places with the must-finds that the paired r6 repeat missed:
+
+| Metric | Result | Threshold |
+|---|---|---|
+| Missed must-finds in the places | 25.0% (9/36) | ≥ 40% (fail) |
+| Lift over chance (chance 0.141 per call) | 1.77 | ≥ 2 (fail) |
+| Calls with at least 1 valid place | 20 of 20 | ≥ 18 of 20 (pass) |
+
+- Report-only slices: all must-finds 17 of 56 (30.4%), never-found 5 of 30 (16.7%), doc 8 of 26 (30.8%), code 9 of 30 (30.0%).
+- Cost: about $2.67, or about $0.13 per call. The sum comes from the call records, because the eval cost column was empty for focus-only runs.
+- Verdict: FAIL. The pre-pass picks the missed places only a little better than chance. It does worst on the never-found must-finds.
+- Decision: the paid pilot does not run. The stage 1 code is not merged.
+
 ### Summary of the 2026-11-28 wave
 
-Every variant of the wave lands near 10 of 28 must-finds on the 10-case subset. No variant beats the baseline r6. The next check is the variant "focus" (R3 pre-pass).
+Every variant of the wave lands near 10 of 28 must-finds on the 10-case subset. No variant beats the baseline r6. The focus pre-pass (R3) also failed its cheap check, so no variant of the wave goes on.

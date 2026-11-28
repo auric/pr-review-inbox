@@ -84,6 +84,7 @@ Common pilot pattern: the fixed 10-case natural subset, repeat 1, effort medium,
 - Effect (guess): 0 to +5 points recall at 1.05x to 1.15x cost. The pre-pass has no answer key, so it may point at the wrong hunks. The lenses3 result (extra findings judged true but not gold) can repeat.
 - Measure: first a cheap check of whether it can help. A scratch script gives the pre-pass the diffs of the r6 cases and records whether each missed must-find falls in its top hunks (pre-pass cost only, about $1 to $3, guess). Run the paid pilot ($17 to $20 plus labels) only when the top hunks hold at least 40% of the missed must-finds.
 - Risk: anchoring. The finder may stop early on the listed hunks. Never-found issues sit later in the diff (median 0.85 of files), so a pre-pass that favours early hunks hurts.
+- Status: stage 1 was built on a side branch (focus-prepass.md). The cheap check failed on 2026-11-28: the places held 9 of 36 missed must-finds (25.0%, limit 40%), lift 1.77 (limit 2). The code is not merged, and the paid pilot does not run (docs/eval/results.md).
 
 ### R4. Fold of the second arm (display rule of "twice")
 
