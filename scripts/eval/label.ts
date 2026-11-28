@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Labels the findings of eval results (docs/plans/review-v2/review-quality-2026.md E3, E4). A matcher compares each finding with the
-// gold items of its files. A judge labels each finding that matches no gold item. The labels go to <eval-local>/labels/<key>/, never
-// into case.json. A later run reuses each stored answer, so a rescore costs nothing.
+// gold items of its files, and with the bugs of other changed files (crossPair). A judge labels each finding that matches no gold item.
+// The labels go to <eval-local>/labels/<key>/, never into case.json. A later run reuses each stored answer, so a rescore costs nothing.
 // Usage: bun run eval:label -- <result folder or file> [--real | --evidence] [--runner <command> <args...>]. Without --real or --runner,
 // the command prints the open work and exits with code 2. With no open work, it prints the scores and needs no CLI. --evidence prints the
 // evidence reference table of each label set and needs no CLI.
@@ -184,7 +184,8 @@ type CalibrationEntry = {
   cliVersion: string;
   labels: { gold: string; expected: "tp" | "fp"; label: "tp" | "fp"; severity: string; why: string }[];
 };
-type MatchFile = { format: 1; cases: Record<string, Record<string, MatchEntry>> };
+// changed: the files of the change of each case (changedFiles). Absent for a case: no cross-file pairs.
+type MatchFile = { format: 1; cases: Record<string, Record<string, MatchEntry>>; changed?: Record<string, string[]> };
 type LabelFile = { format: 1; cases: Record<string, Record<string, LabelEntry>>; calibration: Record<string, CalibrationEntry> };
 type Store = { dir: string; matches: MatchFile; labels: LabelFile; save: () => void };
 
@@ -224,28 +225,44 @@ export function openStore(dir: string): Store {
   };
 }
 
-// The grounding of score.ts from a store. A judge label of another prompt hash does not count.
+// A cross-file pair: an item and a bug that share no file, when both touch a file of the change. changed: undefined when the store has
+// no file list for the case. Only bug keys count in score.ts crossRecall, so other gold kinds get no cross-file pair.
+export const crossPair = (files: string[], g: Gold, changed: string[] | undefined) =>
+  changed !== undefined &&
+  g.kind === "bug" &&
+  !shareFile(files, goldFiles(g)) &&
+  shareFile(files, changed) &&
+  shareFile(goldFiles(g), changed);
+// crossRecall reads shown items only, so only they get cross-file pairs.
+const crossItem = (i: EvalItem) => i.group === "main";
+
+// The grounding of score.ts from a store. A judge label of another prompt hash does not count. matches reads the same-file pairs only,
+// so a store without cross-file answers still gives every old grounded metric. cross is undefined for every item of a case without a
+// changed-file list: an old store has no cross-file answer, so its crossRecall prints no number.
 export function groundingOf(st: Pick<Store, "matches" | "labels">): Grounding {
   const golds = new Map<EvalCaseInfo, Gold[]>();
+  const answers = (c: EvalCaseInfo, i: EvalItem, cross: boolean) => {
+    let gold = golds.get(c);
+    if (!gold) {
+      gold = goldOf(c);
+      golds.set(c, gold);
+    }
+    const files = itemFiles(i);
+    const changed = st.matches.changed?.[c.id];
+    const box = st.matches.cases[c.id];
+    const h = itemHash(i);
+    const out: string[] = [];
+    for (const g of gold) {
+      if (cross ? !crossPair(files, g, changed) : !shareFile(files, goldFiles(g))) continue;
+      const e = box?.[pairKey(h, g.key)];
+      if (!e) return undefined;
+      if (e.match) out.push(g.key);
+    }
+    return out;
+  };
   return {
-    matches: (c, i) => {
-      let gold = golds.get(c);
-      if (!gold) {
-        gold = goldOf(c);
-        golds.set(c, gold);
-      }
-      const files = itemFiles(i);
-      const box = st.matches.cases[c.id];
-      const h = itemHash(i);
-      const out: string[] = [];
-      for (const g of gold) {
-        if (!shareFile(files, goldFiles(g))) continue;
-        const e = box?.[pairKey(h, g.key)];
-        if (!e) return undefined;
-        if (e.match) out.push(g.key);
-      }
-      return out;
-    },
+    matches: (c, i) => answers(c, i, false),
+    cross: (c, i) => (st.matches.changed?.[c.id] === undefined ? undefined : crossItem(i) ? answers(c, i, true) : []),
     judge: (c, i) => {
       const e = st.labels.cases[c.id]?.[itemHash(i)];
       return e?.promptHash === JUDGE_HASH ? e : undefined;
@@ -370,6 +387,8 @@ type Ctx = {
   errors: string[];
   workspaces: number;
   bundles: Map<string, string>;
+  // The new matcher answers of this run: the gold match, the cross-file step, and the reuse step.
+  asked: { gold: number; cross: number; reuse: number };
 };
 
 // One CLI run. A failed run counts, and its text stays out of the output: it can quote the code. The seed runs (seed-runs.ts) use it too.
@@ -391,12 +410,42 @@ export async function call<K extends string>(
 const MATCHER_AGENT: AgentSpec = { description: "Matches review findings with reference findings.", prompt: MATCHER_PROMPT };
 const JUDGE_AGENT: AgentSpec = { description: "Labels the findings of an automated reviewer.", prompt: JUDGE_PROMPT };
 
+// The pseudo file of the cross-file step. No repository path holds a NUL.
+const CHANGED = "\0changed";
+// The cross-file step of one case: the shown items (crossItem) and the bugs that touch a changed file, all in the pseudo file, one
+// candidate per item hash. skip: a pair that crossPair rejects, such as a same-file pair. null: the store has no file list for the case.
+function crossWork(runs: CaseRun[], gold: Gold[], changed: string[] | undefined) {
+  if (changed === undefined) return null;
+  const shown = new Map<string, Entry>();
+  for (const run of runs) for (const i of run.items) if (crossItem(i) && !shown.has(itemHash(i))) shown.set(itemHash(i), candOf(i));
+  const cs = [...shown.values()].filter((e) => shareFile(e.files, changed));
+  const gs = gold.filter((g) => g.kind === "bug" && shareFile(goldFiles(g), changed));
+  return {
+    cands: cs.map((e) => ({ ...e, files: [CHANGED] })),
+    refs: gs.map((g) => ({ ...refOf(g), files: [CHANGED] })),
+    skip: (c: number, r: number) => !crossPair(cs[c]?.files ?? [], gs[r] as Gold, changed),
+  };
+}
+
+// A pair with a stored answer, or a pair that skip leaves out, needs no run.
+const knownIn =
+  (box: Record<string, MatchEntry>, cands: Entry[], refs: Entry[], skip?: (c: number, r: number) => boolean) => (c: number, r: number) =>
+    skip?.(c, r) === true || pairKey(cands[c]?.key ?? "", refs[r]?.key ?? "") in box;
+
 // Compares each candidate with each reference of its files, in chunk pairs, and stores each answer in the case box of the store.
-// A stored answer stays: a new run never changes it.
-export async function matchCase(caseId: string, cands: Entry[], refs: Entry[], st: Store, ctx: Ctx) {
+// A stored answer stays: a new run never changes it. Returns the count of new answers.
+export async function matchCase(
+  caseId: string,
+  cands: Entry[],
+  refs: Entry[],
+  st: Store,
+  ctx: Omit<Ctx, "asked">,
+  skip?: (c: number, r: number) => boolean,
+): Promise<number> {
   const box = st.matches.cases[caseId] ?? {};
   st.matches.cases[caseId] = box;
-  const known = (c: number, r: number) => pairKey(cands[c]?.key ?? "", refs[r]?.key ?? "") in box;
+  const known = knownIn(box, cands, refs, skip);
+  let added = 0;
   for (const chunk of chunkPairs(
     cands.map((c) => c.files),
     refs.map((r) => r.files),
@@ -432,7 +481,9 @@ export async function matchCase(caseId: string, cands: Entry[], refs: Entry[], s
       answer.forEach((a, c) => {
         rs.forEach((r, n) => {
           const key = pairKey((cs[c] as Entry).key, r.key);
-          if (!(key in box)) box[key] = { match: a.matches.includes(n), why: a.why };
+          if (key in box) return;
+          box[key] = { match: a.matches.includes(n), why: a.why };
+          added++;
         });
       });
       st.save();
@@ -440,6 +491,7 @@ export async function matchCase(caseId: string, cands: Entry[], refs: Entry[], s
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   }
+  return added;
 }
 
 // ---------- Judge (E4) ----------
@@ -619,7 +671,10 @@ async function labelCase(w: CaseWork, st: Store, ctx: Ctx) {
   const { c } = w;
   const items = new Map<string, EvalItem>();
   for (const run of w.runs) for (const i of run.items) if (!items.has(itemHash(i))) items.set(itemHash(i), i);
-  await matchCase(c.id, [...items.values()].map(candOf), goldOf(c).map(refOf), st, ctx);
+  const cands = [...items.values()].map(candOf);
+  ctx.asked.gold += await matchCase(c.id, cands, goldOf(c).map(refOf), st, ctx);
+  const x = crossWork(w.runs, goldOf(c), st.matches.changed?.[c.id]);
+  if (x) ctx.asked.cross += await matchCase(c.id, x.cands, x.refs, st, ctx, x.skip);
   let j: Judge | null = null;
   const judge = async () => {
     j ??= await judgeWorkspace(w.result, c, ctx);
@@ -653,7 +708,7 @@ async function labelCase(w: CaseWork, st: Store, ctx: Ctx) {
         .filter(([, e]) => e.promptHash === JUDGE_HASH)
         .map(([h, e]) => ({ key: issueKey(h), files: e.files, place: e.place, text: e.text }));
       const cands = fresh.map(candOf);
-      if (known.length) await matchCase(c.id, cands, known, st, ctx);
+      if (known.length) ctx.asked.reuse += await matchCase(c.id, cands, known, st, ctx);
       const matched = st.matches.cases[c.id] ?? {};
       const rest: Entry[] = [];
       for (const e of cands) {
@@ -767,8 +822,10 @@ function groupsOf(results: { file: string; r: EvalResult }[]): Group[] {
 
 // The open work without a CLI run: chunk pairs of the gold match, findings without a judge label, and cases without calibration. A
 // finding whose gold match is open counts as no judge work yet.
-function openWork(groups: Group[]) {
+// lists: the changed files of changedFiles, for a label set without a store.
+function openWork(groups: Group[], lists?: Map<string, Record<string, string[]>>) {
   let chunks = 0;
+  let cross = 0;
   let findings = 0;
   let calibrations = 0;
   let gold = 0;
@@ -781,11 +838,10 @@ function openWork(groups: Group[]) {
       const cands = [...items.values()].map(candOf);
       const refs = goldOf(w.c).map(refOf);
       const box = st.matches.cases[w.c.id] ?? {};
-      chunks += chunkPairs(
-        cands.map((x) => x.files),
-        refs.map((x) => x.files),
-        (c, r) => pairKey(cands[c]?.key ?? "", refs[r]?.key ?? "") in box,
-      ).length;
+      const files = (es: Entry[]) => es.map((x) => x.files);
+      chunks += chunkPairs(files(cands), files(refs), knownIn(box, cands, refs)).length;
+      const x = crossWork(w.runs, goldOf(w.c), st.matches.changed?.[w.c.id] ?? lists?.get(gr.key)?.[w.c.id]);
+      if (x) cross += chunkPairs(files(x.cands), files(x.refs), knownIn(box, x.cands, x.refs, x.skip)).length;
       const fresh = new Set(w.runs.flatMap((run) => (newOf(w, run, g) ?? []).map(itemHash)));
       findings += fresh.size;
       if (calibrationGold(w.c).length && !calibrated(st, w.c.id)) {
@@ -794,7 +850,41 @@ function openWork(groups: Group[]) {
       }
     }
   }
-  return { chunks, findings, calibrations, gold };
+  return { chunks: chunks + cross, cross, findings, calibrations, gold };
+}
+
+// The changed files of each case without a stored list, from the merge base to the head, as workspace.ts gives BASE to the judge.
+// --no-renames lists both paths of a rename. Git only, no CLI run. A case whose repository fails keeps no list and gets no cross-file
+// pairs. save: store the lists also in a label set without a store, so a plan without --real writes no new store. Returns the lists by
+// label set key and the error lines.
+async function changedFiles(groups: Group[], ctx: Pick<Ctx, "tmp" | "bundles">, save: boolean) {
+  const errors: string[] = [];
+  const lists = new Map<string, Record<string, string[]>>();
+  for (const gr of groups) {
+    const st = openStore(gr.dir);
+    const changed = st.matches.changed ?? {};
+    lists.set(gr.key, changed);
+    let added = false;
+    for (const [n, w] of gr.cases.entries()) {
+      if (changed[w.c.id]) continue;
+      try {
+        const { repo } = await caseRepo(w.result, w.c, ctx);
+        const g = (args: string[]) => git(["--git-dir", repo.url, ...args], { env: repo.env });
+        const base = (await g(["merge-base", repo.base, repo.head])).trim();
+        changed[w.c.id] = (await g(["diff", "--name-only", "--no-renames", "-z", base, repo.head])).split("\0").filter(Boolean);
+        added = true;
+      } catch (e) {
+        errors.push(
+          `Case ${n + 1} of label set ${gr.key.slice(0, 12)}: no changed-file list, so no cross-file pairs: ${(e as Error).message.replaceAll(w.c.id, `case ${n + 1}`)}`,
+        );
+      }
+    }
+    if (added && (save || existsSync(gr.dir))) {
+      st.matches.changed = changed;
+      st.save();
+    }
+  }
+  return { lists, errors };
 }
 
 const usd = (x: number) => `$${x.toFixed(2)}`;
@@ -878,22 +968,6 @@ export async function main(argv: string[]): Promise<number> {
   }
   const groups = groupsOf(results);
   if (evidence) return evidenceMain(groups);
-  const before = openWork(groups);
-  const open = before.chunks + before.findings + before.calibrations;
-  if (open && !real && !runner) {
-    // review-quality-2026.md E6 rates, not measured: $0.03 per matcher chunk pair, $0.10 per finding that the judge labels.
-    const cost = before.chunks * 0.03 + (before.findings + before.gold) * 0.1;
-    console.log(
-      [
-        `eval:label: ${results.length} result files in ${groups.length} label sets.`,
-        `Open work: ${before.chunks} matcher chunk pairs (model ${MATCHER.model}, effort ${MATCHER.effort}), ${before.findings} findings without a judge label, ${before.calibrations} cases without calibration (judge model ${JUDGE.model}, effort ${JUDGE.effort}).`,
-        "The judge count is a lower bound until the matcher answers. Reused labels lower it.",
-        `Estimate for the known work at the rates of review-quality-2026.md E6 (not measured): about ${usd(cost)}.`,
-        "Add --real to run your Claude CLI. It uses your plan quota.",
-      ].join("\n"),
-    );
-    return 2;
-  }
   const tmp = mkdtempSync(join(tmpdir(), "rl-eval-label-"));
   // The run sets these before any app module reads them, as run.ts does.
   process.env.REVIEW_LOOP_DATA_DIR = tmp;
@@ -906,8 +980,27 @@ export async function main(argv: string[]): Promise<number> {
     errors: [],
     workspaces: 0,
     bundles: new Map(),
+    asked: { gold: 0, cross: 0, reuse: 0 },
   };
   try {
+    const changed = await changedFiles(groups, ctx, !!(real || runner));
+    for (const e of changed.errors) console.log(e);
+    const before = openWork(groups, changed.lists);
+    const open = before.chunks + before.findings + before.calibrations;
+    if (open && !real && !runner) {
+      // review-quality-2026.md E6 rates, not measured: $0.03 per matcher chunk pair, $0.10 per finding that the judge labels.
+      const cost = before.chunks * 0.03 + (before.findings + before.gold) * 0.1;
+      console.log(
+        [
+          `eval:label: ${results.length} result files in ${groups.length} label sets.`,
+          `Open work: ${before.chunks} matcher chunk pairs (${before.cross} cross-file; model ${MATCHER.model}, effort ${MATCHER.effort}), ${before.findings} findings without a judge label, ${before.calibrations} cases without calibration (judge model ${JUDGE.model}, effort ${JUDGE.effort}).`,
+          "The judge count is a lower bound until the matcher answers. Reused labels lower it.",
+          `Estimate for the known work at the rates of review-quality-2026.md E6 (not measured): about ${usd(cost)}.`,
+          "Add --real to run your Claude CLI. It uses your plan quota.",
+        ].join("\n"),
+      );
+      return 2;
+    }
     if (open) {
       // The auth route check of the app: authMethod must be claude.ai (claude.ts).
       const checked = await ctx.runner.check();
@@ -954,11 +1047,13 @@ export async function main(argv: string[]): Promise<number> {
     }
     const after = openWork(groups);
     const c = ctx.cost;
+    const a = ctx.asked;
+    console.log(`Matcher pairs asked: ${a.gold + a.cross + a.reuse} new, ${a.cross} of them cross-file.`);
     console.log(
       `Label runs: matcher ${c.matcher.runs} (${usd(c.matcher.usd)}), judge ${c.judge.runs} (${usd(c.judge.usd)}), calibration ${c.calibration.runs} (${usd(c.calibration.usd)}), total ${usd(c.matcher.usd + c.judge.usd + c.calibration.usd)}.`,
     );
     console.log(
-      `Open work: ${after.chunks} matcher chunk pairs, ${after.findings} findings without a judge label, ${after.calibrations} cases without calibration.`,
+      `Open work: ${after.chunks} matcher chunk pairs (${after.cross} cross-file), ${after.findings} findings without a judge label, ${after.calibrations} cases without calibration.`,
     );
     for (const e of ctx.errors) console.log(e);
     return ctx.errors.length ? 1 : 0;

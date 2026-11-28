@@ -915,12 +915,12 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
         ]),
       ],
     );
-    expect(unionRecall(ur, 1)).toEqual({ shown: 0.5, raised: 0.75 });
-    expect(unionRecall(ur, 2)).toEqual({ shown: 1, raised: 1 });
+    expect(unionRecall(ur, 1)).toEqual({ shown: 0.5, raised: 0.75, cross: 0.5 });
+    expect(unionRecall(ur, 2)).toEqual({ shown: 1, raised: 1, cross: 1 });
     expect(unionRecall(ur, 3)).toBeNull();
     expect(score(ur).union).toEqual([
-      { k: 1, shown: 0.5, raised: 0.75 },
-      { k: 2, shown: 1, raised: 1 },
+      { k: 1, shown: 0.5, raised: 0.75, cross: 0.5 },
+      { k: 2, shown: 1, raised: 1, cross: 1 },
     ]);
     // The ship rules read the spread S_R in bugs.
     expect(score(ur).recallBugs).toEqual([

@@ -49,7 +49,8 @@ Files: scripts/eval/run.ts (`parseOptions`, `evalProfile`, `runCase`, `CaseRun`)
 
 New scripts/eval/label.ts (`matchCase`) and `bun run eval:label <result folder>`.
 
-- Compare findings with gold items of the same file only. A finding joins the file of its anchor and of its cause; a gold item joins its path and each alt path. Chunks of 10 by 10.
+- Compare findings with gold items of the same file. A finding joins the file of its anchor and of its cause; a gold item joins its path and each alt path. Chunks of 10 by 10.
+- Cross-file pairs (2026-11-28): a finding and a bug that share no file are also compared when both touch a file of the change (merge base to head, `--no-renames`). matches.json stores the changed files of each case in `changed`. Other gold kinds get no cross-file pair. A cross-file match claims no gold item: the finding stays unmatched for precision, noise, and the judge. It counts only in `crossRecall` and in union cross. The same-file pair keys did not change, so a relabel of an old run asks only the new pairs. The matcher prompt still says "the same files"; a change of it would change MATCHER_HASH and every key.
 - One CLI run per chunk pair in a temp folder that holds only context/match.md with the UNTRUSTED banner. Read tools only, no MCP, no agent. Model sonnet, effort low. Finding text stays out of stdin.
 - Agent prompt:
 

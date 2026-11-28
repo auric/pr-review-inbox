@@ -8,16 +8,20 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildRepo, type EvalBug, type EvalTrap, findCase, setFingerprint } from "../../scripts/eval/cases";
+import { summaryText } from "../../scripts/eval/compare";
 import {
   caseWorkspace,
   chunkPairs,
   findingsText,
   groundingOf,
+  itemHash,
   JUDGE,
   JUDGE_HASH,
   judgeAnswer,
   labelKey,
   MATCHER,
+  MATCHER_HASH,
+  MATCHER_VERSION,
   matcherAnswer,
   matchText,
   openStore,
@@ -192,6 +196,98 @@ type Rec = {
 };
 const flag = (r: Rec, name: string) => r.argv[r.argv.indexOf(name) + 1];
 
+// review-quality-2026.md E3 cross-file pairs: a finding in another changed file meets the bugs of the change. The match counts only in
+// crossRecall and union cross. Every old grounded metric reads the same-file pairs only.
+describe("cross-file pairs (E3)", () => {
+  const testFile = "src/a.test.ts";
+  const helper = "src/helper.ts";
+  const bug = {
+    id: "B1",
+    path: testFile,
+    side: "new" as const,
+    lines: [5, 5] as [number, number],
+    severityMin: "major" as const,
+    note: "n",
+  };
+  const c = {
+    id: "x",
+    title: "x",
+    language: "typescript",
+    changedLines: 10,
+    base: "b",
+    head: "h",
+    bugs: [bug],
+    traps: [],
+    extras: [],
+  } as unknown as EvalResult["cases"][number];
+  const near = item({ path: helper, line: 3, title: "The helper skips the check" });
+  const far = item({ path: "src/other.ts", line: 3, title: "The other file skips the check" });
+  const key = (i: EvalItem) => `${itemHash(i)} bug:B1 m${MATCHER_VERSION} ${MATCHER_HASH}`;
+  const store = (box: Record<string, { match: boolean; why: string }>, changed?: string[]) => ({
+    matches: { format: 1 as const, cases: { x: box }, ...(changed && { changed: { x: changed } }) },
+    labels: { format: 1 as const, cases: {}, calibration: {} },
+  });
+  const result = (items: EvalItem[]): EvalResult =>
+    ({
+      format: 1,
+      createdAt: "2026-11-28T00:00:00.000Z",
+      commit: "abc",
+      dirty: false,
+      promptVersion: "2.9",
+      cliVersion: "2.1.302",
+      runner: "fake",
+      profile: { id: "general", name: "Review", revision: "0123456789" },
+      volume: "balanced",
+      set: "probe",
+      tolerance: 0,
+      repeat: 1,
+      cases: [c],
+      runs: [{ ...caseRun(1, items), case: "x" }],
+    }) as EvalResult;
+
+  test("a finding in another changed file matches across files, and only crossRecall and union cross count it", () => {
+    const g = groundingOf(store({ [key(near)]: { match: true, why: "Same check." } }, [testFile, helper]));
+    expect(g.matches(c, near)).toEqual([]);
+    expect(g.cross?.(c, near)).toEqual(["bug:B1"]);
+    const r = result([near]);
+    const s = score(r, g);
+    expect(s.grounded).toBe(true);
+    expect(s.suite.groundedRecall).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.suite.groundedRaised).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.suite.crossRecall).toEqual({ mean: 1, min: 1, max: 1 });
+    expect(s.union).toEqual([{ k: 1, shown: 0, raised: 0, cross: 1 }]);
+    const text = summaryText(r, s);
+    expect(text).toMatch(/\ncross recall: [^\n]+100\.0%/);
+    expect(text).toContain("k=1 shown 0.0%, raised 0.0%, cross 100.0%");
+  });
+
+  test("a finding in a file outside the change gets no cross-file pair, and an open cross-file pair gives no crossRecall", () => {
+    const g = groundingOf(store({}, [testFile, helper]));
+    // No answer is needed for the unchanged file: the pair does not exist.
+    expect(g.cross?.(c, far)).toEqual([]);
+    expect(score(result([far]), g).suite.crossRecall).toEqual({ mean: 0, min: 0, max: 0 });
+    // crossRecall reads shown items only, so a hidden item gets no cross-file pair.
+    expect(g.cross?.(c, { ...near, group: "hidden", verdict: "refuted" })).toEqual([]);
+    // The changed file needs its answer. The old metrics stay grounded without it.
+    expect(g.cross?.(c, near)).toBeUndefined();
+    const s = score(result([near]), g);
+    expect(s.grounded).toBe(true);
+    expect(s.suite.crossRecall).toBeNull();
+    expect(s.union).toEqual([{ k: 1, shown: 0, raised: 0, cross: null }]);
+  });
+
+  test("a store without a changed-file list gives no crossRecall number, and the old metrics stay", () => {
+    const g = groundingOf(store({ [key(near)]: { match: true, why: "Same check." } }));
+    expect(g.cross?.(c, near)).toBeUndefined();
+    expect(g.cross?.(c, far)).toBeUndefined();
+    const s = score(result([near]), g);
+    expect(s.grounded).toBe(true);
+    expect(s.suite.groundedRecall).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.suite.crossRecall).toBeNull();
+    expect(summaryText(result([near]), s)).toMatch(/\ncross recall: [^\n]+-\s+-\n/);
+  });
+});
+
 describe("eval:label with the fake CLI (E3, E4)", () => {
   // The probe case probe-task-csv-quoting: bug B1 at src/export/csv.ts:9, trap T1 at csv.ts:8, no text, so note and why stand in.
   // Repeat 1: i1 finds B1, i2 repeats it at another line (a claimed duplicate), i3 hits T1, i4 is on a file with no gold item, and
@@ -295,7 +391,7 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       expect(plan.code).toBe(2);
       expect(plan.stdout).toContain("1 result files in 1 label sets.");
       expect(plan.stdout).toContain(
-        `Open work: 1 matcher chunk pairs (model ${MATCHER.model}, effort ${MATCHER.effort}), 0 findings without a judge label, 1 cases without calibration`,
+        `Open work: 2 matcher chunk pairs (1 cross-file; model ${MATCHER.model}, effort ${MATCHER.effort}), 0 findings without a judge label, 1 cases without calibration`,
       );
       expect(plan.stdout).toContain("Add --real");
 
@@ -336,6 +432,22 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
               },
             },
             {
+              // The cross-file step: route.ts is in the change, so i4 and i4b meet B1 of csv.ts. Neither matches it.
+              when: fx.bugs[0]?.note.slice(0, 40) ?? "",
+              seq: {
+                matcher: [
+                  {
+                    matcher: {
+                      candidates: [
+                        { index: 0, matches: [], why: "Another problem." },
+                        { index: 1, matches: [], why: "Another problem." },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+            {
               // The reuse step of repeat 2: candidate i4b, reference i4.
               when: "The export route skips the auth check",
               seq: { matcher: [{ matcher: { candidates: [{ index: 0, matches: [0], why: "Same missing check." }] } }] },
@@ -355,8 +467,8 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       expect(first.code).toBe(0);
       const runs = readRecords<Rec>(record).filter((r) => r.argv.includes("-p"));
       const kinds = runs.map((r) => (JSON.parse(flag(r, "--json-schema") ?? "{}").properties.candidates ? "matcher" : "judge"));
-      // The gold match, the calibration, the judge of repeat 1, and the reuse match of repeat 2.
-      expect(kinds).toEqual(["matcher", "judge", "judge", "matcher"]);
+      // The gold match, the cross-file step, the calibration, the judge of repeat 1, and the reuse match of repeat 2.
+      expect(kinds).toEqual(["matcher", "matcher", "judge", "judge", "matcher"]);
       for (const r of runs) {
         // E3, E4: read tools only, no agent, no Bash. The finding text stays out of stdin.
         expect(flag(r, "--tools")).toBe("Read,Grep,Glob");
@@ -387,8 +499,11 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       expect(judges[1]?.context["findings.md"]).toContain("## Finding 3");
       expect(first.stdout).toContain("must-finds labelled tp 1/1, traps labelled fp 1/1, agreement 100.0%. Not a ship gate.");
       expect(first.stdout).toContain("Line match and matcher disagree on 1 item and gold pairs.");
-      expect(first.stdout).toContain("Open work: 0 matcher chunk pairs, 0 findings without a judge label, 0 cases without calibration.");
-      expect(first.stdout).toContain("Label runs: matcher 2 ($0.01), judge 1 ($0.01), calibration 1 ($0.01), total $0.02.");
+      expect(first.stdout).toContain(
+        "Open work: 0 matcher chunk pairs (0 cross-file), 0 findings without a judge label, 0 cases without calibration.",
+      );
+      expect(first.stdout).toContain("Matcher pairs asked: 11 new, 2 of them cross-file.");
+      expect(first.stdout).toContain("Label runs: matcher 3 ($0.02), judge 1 ($0.01), calibration 1 ($0.01), total $0.03.");
 
       // The store holds the model, effort, prompt hash, and CLI version of each label. The case fixture gets nothing.
       const st = openStore(join(local, "labels", labelKey(result)));
@@ -443,6 +558,29 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       expect(rs.stderr).toBe("");
       expect(rs.code).toBe(0);
       expect(rs.stdout).toMatch(/grounded precision: [^\n]+75\.0% \(50\.0% to 100\.0%\)\s+75\.0% \(50\.0% to 100\.0%\)\s+\+0\.0 pts/);
+
+      // A store from before the cross-file step: no changed-file list and no cross-file answers. A relabel asks only the 2 cross-file
+      // pairs in one matcher run, and each old answer stays as it was.
+      const matchesFile = join(st.dir, "matches.json");
+      const full = JSON.parse(readFileSync(matchesFile, "utf8"));
+      expect(full.changed[fx.id]).toEqual([csv, route, "tests/export/csv.test.ts"]);
+      const crossKeys = [i4, i4b].map((i) => Object.keys(full.cases[fx.id]).find((k) => k.startsWith(`${itemHash(i)} bug:`)) ?? "");
+      expect(crossKeys.every((k) => k !== "")).toBe(true);
+      const oldBox: Record<string, unknown> = { ...full.cases[fx.id] };
+      for (const k of crossKeys) delete oldBox[k];
+      writeFileSync(matchesFile, JSON.stringify({ format: 1, cases: { [fx.id]: oldBox } }));
+      const stale = await label([results], local);
+      expect(stale.code).toBe(2);
+      expect(stale.stdout).toContain("Open work: 1 matcher chunk pairs (1 cross-file; model");
+      const relabel = await label([results, ...runner], local);
+      expect(relabel.stderr).toBe("");
+      expect(relabel.code).toBe(0);
+      expect(readRecords<Rec>(record).filter((r) => r.argv.includes("-p")).length).toBe(runs.length + 1);
+      expect(relabel.stdout).toContain("Matcher pairs asked: 2 new, 2 of them cross-file.");
+      expect(relabel.stdout).toContain("Label runs: matcher 1 ");
+      const after = JSON.parse(readFileSync(matchesFile, "utf8"));
+      for (const [k, e] of Object.entries(oldBox)) expect([k, after.cases[fx.id][k]]).toEqual([k, e]);
+      expect(Object.keys(after.cases[fx.id]).sort()).toEqual(Object.keys(full.cases[fx.id]).sort());
     },
     SLOW,
   );

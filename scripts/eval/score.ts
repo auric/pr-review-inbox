@@ -259,10 +259,13 @@ export type JudgeLabel = { label: "tp" | "fp"; severity: JudgeLevel; category: s
 const LEVEL: Record<Severity, number> = { nit: 0, minor: 1, major: 2, blocker: 2 };
 
 // matches: the gold keys that the matcher matched to the item, [] for none. undefined: a gold item in a file of the item has no matcher
-// answer. judge: the judge label of the item, or undefined.
+// answer. judge: the judge label of the item, or undefined. cross: the bug keys that the matcher matched to the item across files
+// (label.ts crossPair), [] for none, undefined when a cross-file pair has no matcher answer. A cross-file match claims no gold item and
+// counts only in crossRecall and union cross.
 export type Grounding = {
   matches: (c: EvalCaseInfo, i: EvalItem) => readonly string[] | undefined;
   judge: (c: EvalCaseInfo, i: EvalItem) => JudgeLabel | undefined;
+  cross?: (c: EvalCaseInfo, i: EvalItem) => readonly string[] | undefined;
 };
 
 // ReviewBench 6.2.4 (review-quality-2026.md E3): shown items claim gold items in item order. Each item claims at most one, the first
@@ -319,6 +322,7 @@ export const METRICS = [
   "notCompleted",
   "incomplete",
   "groundedRaised",
+  "crossRecall",
   "lossMain",
   "lossDemoted",
   "lossFolded",
@@ -365,7 +369,7 @@ export type Score = {
   // docs/plans/review-v2/minor-fold.md section 6.2: the same counts for the non-hidden polish items. must: items whose gold match is a
   // counted must-find. They are in gold too.
   polish: (Sec & { must: number }) | null;
-  union: { k: number; shown: number; raised: number }[];
+  union: { k: number; shown: number; raised: number; cross: number | null }[];
   finderQuestions: { asked: number; answered: number; findings: number; kept: number } | null;
   finderRisks: RiskCounts | null;
   obligations: ObligationCounts | null;
@@ -376,9 +380,10 @@ export type Score = {
 export type Sec = { runs: number; shown: number; gold: number; tp: number; fp: number; unlabeled: number };
 const SEC_KEYS = ["shown", "gold", "tp", "fp", "unlabeled"] as const;
 
-// The counted must-finds (goldOf keys) that a shown item finds and that any item raises.
-// byPass: the counted must-finds that the items of each finder pass raise (focused-passes.md WP-L2). Empty for a one-pass run.
-type Hits = { shown: Set<string>; raised: Set<string>; byPass: Map<number, Set<string>> };
+// The counted must-finds (goldOf keys) that a shown item finds and that any item raises. cross: the counted must-finds that a shown item
+// finds in its files or across files (Grounding.cross), null when a cross-file pair has no matcher answer. By the line match, cross
+// equals shown. byPass: the counted must-finds that the items of each finder pass raise (focused-passes.md WP-L2). Empty for a one-pass run.
+type Hits = { shown: Set<string>; raised: Set<string>; cross: Set<string> | null; byPass: Map<number, Set<string>> };
 // The keys that the items of each pass raise. keys(n): the counted must-find keys of item n.
 const passHits = (items: EvalItem[], keys: (n: number) => readonly string[]) => {
   const out = new Map<number, Set<string>>();
@@ -423,6 +428,10 @@ function ground(c: EvalCaseInfo, r: CaseRun, volume: Volume | null, g: Grounding
   const counted = mustFind(c, volume).map((b) => `bug:${b.id}`);
   const on = (k: string, shownOnly: boolean) => r.items.filter((i, n) => of(n).includes(k) && (!shownOnly || i.group === "main"));
   const shownKeys = counted.filter((k) => on(k, true).length);
+  const xs = r.items.map((i) => (g.cross ? g.cross(c, i) : []));
+  const crossKeys = xs.some((x) => x === undefined)
+    ? null
+    : counted.filter((k) => r.items.some((i, n) => i.group === "main" && (of(n).includes(k) || xs[n]?.includes(k))));
   const raisedKeys = counted.filter((k) => on(k, false).length);
   const loss = Object.fromEntries(STATES.map((s) => [s, 0])) as Record<State, number>;
   for (const k of raisedKeys) {
@@ -464,6 +473,7 @@ function ground(c: EvalCaseInfo, r: CaseRun, volume: Volume | null, g: Grounding
     hits: {
       shown: new Set(shownKeys),
       raised: new Set(raisedKeys),
+      cross: crossKeys && new Set(crossKeys),
       byPass: passHits(r.items, (n) => of(n).filter((k) => counted.includes(k))),
     },
     loss,
@@ -624,6 +634,7 @@ function tally(c: EvalCaseInfo, run: CaseRun, t: number, volume: Volume | null, 
     hits: {
       shown: new Set(found.map((b) => `bug:${b.id}`)),
       raised: new Set(raised.map((b) => `bug:${b.id}`)),
+      cross: new Set(found.map((b) => `bug:${b.id}`)),
       byPass: passHits(r.items, (n) => bugs.filter((b) => matches(r.items[n] as EvalItem, b, t)).map((b) => `bug:${b.id}`)),
     },
     passes: Math.max(0, ...r.items.map((i) => i.pass ?? 0)),
@@ -706,6 +717,10 @@ function metrics(ts: Tally[]): Record<Metric, number | null> {
     incomplete: sum(ts, "incomplete"),
     groundedRaised: of(
       gs((x) => x.hits.raised.size),
+      counted,
+    ),
+    crossRecall: of(
+      gs((x) => x.hits.cross?.size ?? null),
       counted,
     ),
     lossMain: loss("main"),
@@ -840,8 +855,8 @@ const subsetsOf = <T>(xs: T[], k: number): T[][] =>
   k === 0 ? [[]] : xs.flatMap((x, n) => subsetsOf(xs.slice(n + 1), k - 1).map((s) => [x, ...s]));
 
 // review-quality-2026.md E5: the mean over the k-subsets of repeats of the share of the counted must-finds that any run of the subset
-// shows (shown) or raises (raised). Grounded with labels, else by the line match. null: k is out of range, or no must-find counts.
-export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: number; raised: number } | null {
+// shows (shown) or raises (raised), and that it shows with cross-file matches (cross). Grounded with labels, else by the line match. null: k is out of range, or no must-find counts.
+export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: number; raised: number; cross: number | null } | null {
   const { runs, hits } = tallies(r, g);
   const repeats = [...new Set(runs.map((x) => x.repeat))].sort((a, b) => a - b);
   const total = r.cases.reduce((n, c) => n + mustFind(c, r.volume).length, 0);
@@ -849,13 +864,20 @@ export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: n
   const subsets = subsetsOf(repeats, k);
   let shown = 0;
   let raised = 0;
+  let cross: number | null = 0;
   for (const set of subsets)
     for (const c of r.cases) {
       const mine = runs.filter((x) => x.c.id === c.id && set.includes(x.repeat));
       shown += new Set(mine.flatMap((x) => [...hits(x).shown])).size;
       raised += new Set(mine.flatMap((x) => [...hits(x).raised])).size;
+      const xs = mine.map((x) => hits(x).cross);
+      cross = cross === null || xs.some((x) => x === null) ? null : cross + new Set(xs.flatMap((x) => [...(x ?? [])])).size;
     }
-  return { shown: shown / subsets.length / total, raised: raised / subsets.length / total };
+  return {
+    shown: shown / subsets.length / total,
+    raised: raised / subsets.length / total,
+    cross: cross === null ? null : cross / subsets.length / total,
+  };
 }
 
 // A small seeded generator (mulberry32), so the bootstrap interval is the same on each call.

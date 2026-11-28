@@ -47,6 +47,7 @@ const LABEL: Record<Metric, string> = {
   notCompleted: "failed runs: failed, cancelled, or error, per repeat",
   incomplete: "runs with coverage gaps (incomplete), per repeat",
   groundedRaised: "grounded raised: counted must-finds that any finding matches, hidden ones included",
+  crossRecall: "cross recall: grounded recall plus must-finds that a shown finding in another changed file matches, by the matcher",
   lossMain: "verifier loss, main: counted must-finds whose best finding is in main and not refuted",
   lossDemoted: "verifier loss, demoted: counted must-finds whose best finding is refuted but stays in the list",
   lossFolded: "verifier loss, folded: counted must-finds whose best finding is folded and not refuted",
@@ -76,6 +77,7 @@ const RATE = new Set<Metric>([
   "groundedRecall",
   "groundedPrecision",
   "groundedRaised",
+  "crossRecall",
   "lossMain",
   "lossDemoted",
   "lossFolded",
@@ -91,6 +93,7 @@ const DIGITS: Record<Metric, number> = {
   groundedPrecision: 1,
   groundedNoise: 2,
   groundedRaised: 1,
+  crossRecall: 1,
   lossMain: 1,
   lossDemoted: 1,
   lossFolded: 1,
@@ -264,7 +267,10 @@ export function detailText(s: Score): string {
     out.push(
       "",
       `Union recall: counted must-finds that any of k repeats shows or raises, mean over the k-subsets: ${s.union
-        .map((u) => `k=${u.k} shown ${(u.shown * 100).toFixed(1)}%, raised ${(u.raised * 100).toFixed(1)}%`)
+        .map(
+          (u) =>
+            `k=${u.k} shown ${(u.shown * 100).toFixed(1)}%, raised ${(u.raised * 100).toFixed(1)}%${s.grounded && u.cross !== null ? `, cross ${(u.cross * 100).toFixed(1)}%` : ""}`,
+        )
         .join("; ")}.`,
     );
   if (s.recallBugs.length) {
