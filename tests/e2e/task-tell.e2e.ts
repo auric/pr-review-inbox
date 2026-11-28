@@ -167,7 +167,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   const sendButton = box.getByRole("button", { name: /^Send to \S+$/ });
   await expect(box).toBeVisible();
   await expect(primary(page)).toHaveCount(1);
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(sendButton).toBeDisabled();
   await expect(box.getByText("Pushes and other git actions stay buttons.", { exact: false })).toBeVisible();
   const before = await taskRemote();
@@ -201,7 +201,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   const groups = page.locator("[data-send]");
   await expect(groups).toHaveCount(2);
   await expect(groups.first()).toContainText(/Done: 1 file changed\. Checks green\./, { timeout: 180_000 });
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(primary(page)).toBeEnabled();
 
   // A colleague changes the README title on the release base. "Open the PR" checks the base first (spec.md section 6.18.5): no dialog
@@ -223,7 +223,7 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   await expect(page.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
 
   // 6. "Open the PR as is": the push and the PR wait for this click only. The PR row still says that the base moved.
-  await more(page, "Open the PR as is");
+  await more(page, "Push and open the PR as is…");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Push and open PR" }).click();
   await expect(dialog).toBeHidden();

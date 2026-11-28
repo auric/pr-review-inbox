@@ -21,7 +21,16 @@ import type {
   TaskRowDto,
   TaskStepDto,
 } from "../../src/shared/dto";
-import { PATCH_LOST, REASON_EXITS, type StepDetail, stepDetail, type TaskBlocked, taskProfileId } from "../../src/shared/task";
+import {
+  PATCH_LOST,
+  REASON_EXITS,
+  type StepDetail,
+  stepDetail,
+  stepStrip,
+  subtaskTally,
+  type TaskBlocked,
+  taskProfileId,
+} from "../../src/shared/task";
 import { phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
 import { LogTab } from "../../src/web/tasks/LogTab";
 import {
@@ -110,7 +119,7 @@ import {
   verdictText,
   withSetup,
 } from "../../src/web/tasks/model";
-import { answersOf, QuestionsForm } from "../../src/web/tasks/Questions";
+import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
 
 console.log(`tasks-model.test.ts imported from ${Bun.resolveSync("../../src/web/tasks/model", import.meta.dir)}`);
@@ -294,7 +303,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     );
     expect(shape(v)).toEqual({
       status: "Claude has 2 questions before it writes the plan.",
-      primary: "Answer 2 questions",
+      primary: "Send answers",
       more: ["Use the recommended answers", "Stop"],
       screen: "questions",
     });
@@ -369,7 +378,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     );
     expect(shape(v)).toEqual({
       status: "Your change is ready: 80 lines.",
-      primary: "Open the PR",
+      primary: "Push and open the PR…",
       more: ["Show the diff", "Fix these too", "Start this part again"],
       screen: "ready",
     });
@@ -776,7 +785,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(shape(view(rows.baseMoved))).toEqual({
       status: "release/2.1 has 5 new commits since the branch point.",
       primary: "Update from release/2.1",
-      more: ["Open the PR as is", "Show the diff", "Start this part again"],
+      more: ["Push and open the PR as is…", "Show the diff", "Start this part again"],
       screen: "ready",
     });
   });
@@ -803,7 +812,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     expect(shape(view(rows.asks))).toEqual({
       status: "Claude says the branch needs the newest release/2.1: the new parser API is only on release/2.1.",
       primary: "Update from release/2.1",
-      more: ["Open the PR as is", "Show the diff", "Start this part again"],
+      more: ["Push and open the PR as is…", "Show the diff", "Start this part again"],
       screen: "ready",
     });
   });
@@ -811,7 +820,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
   test("AC-B55: Claude asks, but the base did not move: the line under the status and no Update button", () => {
     const v = view({ ...rows.asks, bases: moved(0) });
     expect(v.detail).toBe("Claude asked for the newest release/2.1. The branch already has it.");
-    expect(v.primary?.label).toBe("Open the PR");
+    expect(v.primary?.label).toBe("Push and open the PR…");
     expect([v.primary, ...v.more].some((a) => a?.kind === "update")).toBe(false);
   });
 
@@ -949,7 +958,7 @@ describe("the rows of Update from the base branch and Tell Claude (spec.md secti
     const stopped = { ...rows.ready, steps: [instruct({ state: "cancelled", result: "stopped", notes: [note] })] };
     expect(stoppedSend(stopped)).toEqual({ id: 30, text: "Rename the flag to useNewParser." });
     expect(view(stopped).detail).toBe(note);
-    expect(view(stopped).primary?.label).toBe("Open the PR");
+    expect(view(stopped).primary?.label).toBe("Push and open the PR…");
     const later = { ...stopped, steps: [instruct({ id: 32, item: "I2", result: "done" }), ...stopped.steps] };
     expect(stoppedSend(later)).toBeNull();
     expect(view(later).detail).toBeNull();
@@ -1342,7 +1351,7 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     );
     expect(rowStatus(row({ state: "implementing" })).text).toBe("Building");
     expect(rowStatus(row({ state: "implementing", progress: progress({ part: 1, parts: 1, ready: true }) })).text).toBe(
-      "Needs you: open the PR",
+      "Needs you: push and open the PR",
     );
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "red", step: 1, text: "x" } })).text).toBe("Needs you: tests stay red");
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "slot", step: 1, text: "x" } }))).toEqual({
@@ -1610,7 +1619,7 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
   test("implementing, ready: the repository count, and Open 2 PRs; the moved base keeps Open the PR as is", () => {
     expect(shape(view(multi([LIB, MAIN])))).toEqual({
       status: "Your change in 2 repositories is ready: 80 lines.",
-      primary: "Open 2 PRs",
+      primary: "Push and open 2 PRs…",
       more: ["Show the diff", "Start this part again"],
       screen: "ready",
     });
@@ -1620,10 +1629,10 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     expect(shape(moved2)).toMatchObject({
       status: "develop has 3 new commits since the branch point.",
       primary: "Update from develop",
-      more: ["Open the PR as is", "Show the diff", "Start this part again"],
+      more: ["Push and open the PR as is…", "Show the diff", "Start this part again"],
     });
     // One changed repository keeps the one-PR words.
-    expect(view(multi([MAIN])).primary?.label).toBe("Open the PR");
+    expect(view(multi([MAIN])).primary?.label).toBe("Push and open the PR…");
   });
 
   test("AC-B39: PRs partly open: the count, the failed repository, Try again for it, and the reason under the status", () => {
@@ -1715,7 +1724,7 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
     const picked = view({ ...tellRows().ready, bases: moved(0, { changed: true }) });
     expect(picked.status).toBe(`The base branch is now ${REL}. Update the branch before the PR.`);
     expect(picked.primary?.label).toBe(`Update from ${REL}`);
-    expect(picked.more.map((a) => a.label)).not.toContain("Open the PR as is");
+    expect(picked.more.map((a) => a.label)).not.toContain("Push and open the PR as is…");
   });
 
   test("AC-UX1 and AC-UX3 over the new rows: one primary at most, and one sentence with a full stop", () => {
@@ -1894,7 +1903,7 @@ describe("sub-task rows: one sentence and one actor (spec.md section 6.20.13)", 
 
   test("each part state has one sentence and one actor", () => {
     const cases: [Partial<TaskPartDto>, string, string][] = [
-      [{ state: "self_reviewed" }, "Ready. Open its PR.", "You"],
+      [{ state: "self_reviewed" }, "Ready. Push it and open its PR.", "You"],
       [{ state: "pr_open", remotePr: 52, waiting: ["Anna"] }, "In review by Anna.", "Anna"],
       [{ state: "changes_requested", remotePr: 52, waiting: ["Anna"] }, "Anna asks for changes.", "You"],
       [{ state: "approved", remotePr: 52 }, "Approved. Waits for the merge.", "The merger"],
@@ -2058,7 +2067,7 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
   test("a ready part opens its PR under its own name; the More menu keeps the tracker actions and no task Close", () => {
     const ready = p13({ state: "self_reviewed" });
     const v = subtaskView(subTask([p12(), ready]), ready, SUB_OPTS);
-    expect([v.status, v.primary]).toEqual(["ABC-13 (2 of 2) is ready: 80 lines.", { kind: "open-pr", label: "Open the PR" }]);
+    expect([v.status, v.primary]).toEqual(["ABC-13 (2 of 2) is ready: 80 lines.", { kind: "open-pr", label: "Push and open the PR…" }]);
     expect(v.more.map((a) => a.label)).toEqual(["Show the diff", "Start this part again", "Move in Tracker…", "Read Tracker again"]);
     expect(v.more[1]).toEqual({ kind: "restart", label: "Start this part again", part: 13 });
   });
@@ -2437,8 +2446,13 @@ describe("ps5-plan.md section 4.4: push-back questions", () => {
     expect(html.match(/Recommended/g)?.length).toBe(1);
     expect(html).not.toMatch(/id="tq-5-\d"[^>]*checked/);
     expect(html).toMatch(/id="tq-6-0"[^>]*checked/);
+    // The form starts on the recommended options, so its button shows only after a choice changes. More keeps the item.
     const plain = form([question({ id: 6, source: "loop" })]);
-    expect(plain).toContain("Use the recommended answers");
+    expect(plain).not.toContain("Use the recommended answers");
+    const q6 = question({ id: 6, source: "loop" });
+    expect(changedPicks([q6], { 6: { choice: q6.recommended, text: "note" } })).toBe(false);
+    expect(changedPicks([q6], { 6: { choice: (q6.recommended ?? 0) + 1, text: "" } })).toBe(true);
+    expect(changedPicks([pushback], { 5: { choice: null, text: "" } })).toBe(false);
   });
 
   test("a push-back card shows the check, the reason, and the proof; the warning only when the app did not find the proof", () => {
@@ -3129,7 +3143,7 @@ describe("part-session.md section 2.17: the ready row", () => {
     );
     const two = building({ docs, parts: [part({ id: 6, state: "merged" }), part({ ord: 2, state: "self_reviewed" })] });
     expect(view(two).status).toBe("Part 2 is ready: 2 tasks, 80 lines.");
-    expect(view(two).primary?.label).toBe("Open PR for part 2 of 2");
+    expect(view(two).primary?.label).toBe("Push and open the PR for part 2 of 2…");
   });
 
   test("More: Show the diff, Fix these too with points, and Start this part again before the first push", () => {
@@ -3505,9 +3519,25 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
   });
 
   test("AC-SA13: the header counts the parts, and a one-PR task shows its size", () => {
-    expect(partsHeader(stack([s1(), s2()]))).toBe("Parts: 2, one PR each");
-    expect(partsHeader(subTask([p13()]))).toBe("Sub-tasks: 4, one PR each");
-    expect(partsHeader(building())).toBeNull();
+    expect(partsHeader(stack([s1(), s2()]), "Tracker")).toBe("Parts: 2, one PR each");
+    expect(partsHeader(building(), "Tracker")).toBeNull();
+  });
+
+  test("the header, the step strip, and the part labels count the same code parts; a done sub-task without a part stands apart", () => {
+    const t = subTask([p12(), p13({ state: "merged" }), p14()]);
+    expect(partsHeader(t, "Tracker")).toBe("Sub-tasks: 3 PRs, 1 done in Tracker");
+    const n = subtaskTally(t.subtasks ?? [], t.parts);
+    expect(n).toEqual({ build: 3, done: 1, tracker: 1 });
+    expect(stepStrip({ ...t, stoppedFrom: null, subtasks: { done: n.done, total: n.build } }).steps[2]).toBe("Build sub-tasks (1 of 3)");
+    expect(partLabel(t, p14())).toBe("ABC-14 (3 of 3)");
+    // A part that builds a sub-task done in the tracker keeps it in the build count.
+    expect(subtaskTally([sub("ABC-11", { category: "done" })], [p13({ keys: ["ABC-11"] })])).toEqual({ build: 1, done: 0, tracker: 0 });
+    expect(partsHeader(subTask([p12(), p13(), p14()], { subtasks: [sub("ABC-12"), sub("ABC-13"), sub("ABC-14")] }), "Tracker")).toBe(
+      "Sub-tasks: 3 PRs",
+    );
+    // Before the approval no part exists: the header counts the sub-tasks, as the plan sentence does, and the strip shows no count.
+    expect(partsHeader(subTask([]), "Tracker")).toBe("Sub-tasks: 4");
+    expect(stepStrip({ ...subTask([]), stoppedFrom: null, subtasks: { done: 0, total: 0 } }).steps[2]).toBe("Build sub-tasks");
   });
 
   test("AC-SA13: one row per part with the part label, Drop this part, and no tracker action", () => {

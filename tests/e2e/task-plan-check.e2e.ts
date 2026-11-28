@@ -131,13 +131,22 @@ test("a major problem of the check starts one repair; the plan screen and the Pl
     interview: NO_QUESTIONS,
     spec: SPEC,
     planCheck: { summary: "One map line is wrong.", problems: [P1], coverage: NO_COVERAGE },
+    // A slow check keeps the plan screen in its run long enough to see the locked fields.
+    bySchema: { planCheck: { delayMs: 400 } },
     seq: {
       spec: [{ spec: SPEC }, { spec: { ...SPEC, repairs: [{ id: "p1", fixed: true, note: "Named line 1 of README.md." }] } }],
     },
   });
   await prepare(page);
   await buildTask(page, REPO);
+  // While the check runs, the plan fields wait for its end, and the header shows the state words of the Tasks row.
+  const note = page.getByText("You can edit when the plan is ready.");
+  await expect(note).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("radio", { name: /^Small: one PR/ })).toBeDisabled();
+  await expect(page.locator("[data-task-state]")).toHaveText("Checking the plan");
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 90_000 });
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: /^Small: one PR/ })).toBeEnabled();
   await expect(primary(page)).toHaveText("Approve the plan");
   await expect(page.locator("[data-plan-check]")).toHaveText(
     /^\S+ wrote the plan again to fix 1 problem of the check\. The Plan tab shows the result\.$/,

@@ -160,7 +160,7 @@ test("a base that is gone at the build start offers Pick a base branch, and the 
   await dialog.getByRole("button", { name: /^Use \S+$/ }).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
   await expect(page.getByText(`${REPO} into ${RELEASE}`)).toHaveCount(0);
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   // The picked base moved nothing on the server.
   expect(await taskRemote()).toEqual(before);
 });

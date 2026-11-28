@@ -6,7 +6,7 @@
 // current step, then the tabs Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. Focus moves to the
 // new primary button after a state change.
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, TriangleAlert } from "lucide-react";
+import { Ellipsis, LoaderCircle, TriangleAlert } from "lucide-react";
 import { type FormEvent, forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -62,6 +62,7 @@ import {
   questionPart,
   questionSource,
   readyNotes,
+  rowStatus,
   type SubRow,
   sendOf,
   stoppedSend,
@@ -91,6 +92,8 @@ export type TaskApi = { step: (d: 1 | -1) => void; primary: () => void; layer: (
 type Tab = "questions" | "attachments" | "spec" | "plan" | "log" | "diff";
 // The base picker of "Pick a base branch" (spec.md section 6.16.7).
 const PICK_BASE = "task-pick-base";
+// The form of Questions.tsx. The header primary "Send answers" submits it.
+const QUESTIONS_FORM = "task-questions";
 
 const TAB_LABEL: Record<Tab, string> = {
   questions: "Questions",
@@ -190,10 +193,19 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
     "log",
     ...(part?.head ? ["diff" as const] : []),
   ];
-  // The tab follows the screen: the plan files on the plan screen, else the log. A tab that the user picks stays until the screen changes.
+  // The tab follows the screen: the plan files on the plan screen, the answered questions on the questions screen of a later round, else
+  // the log. A tab that the user picks stays until the screen changes.
   const [picked, setPicked] = useState<{ screen: string; tab: Tab } | null>(null);
   const setTab = (tab: Tab) => setPicked({ screen: view.screen, tab });
-  const tab = picked?.screen === view.screen ? picked.tab : view.screen === "plan" ? "spec" : "log";
+  const answered = t.questions.some((x) => x.answer !== null);
+  const tab =
+    picked?.screen === view.screen
+      ? picked.tab
+      : view.screen === "plan"
+        ? "spec"
+        : view.screen === "questions" && answered
+          ? "questions"
+          : "log";
   const shown = tabs.includes(tab) ? tab : "log";
   const [editing, setEditing] = useState<TaskDoc | null>(null);
   const [prOpen, setPrOpen] = useState(false);
@@ -392,6 +404,8 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
         return send({ kind: "answers", input: { answers: [], recommended: true } });
       case "approve":
         return (document.getElementById(PLAN_FORM) as HTMLFormElement | null)?.requestSubmit();
+      case "send-answers":
+        return (document.getElementById(QUESTIONS_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "allow":
         return (document.getElementById(ALLOW_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "edit-plan": {
@@ -569,6 +583,10 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
       >
         {a.label}
       </Button>
+    ) : a.kind === "send-answers" ? (
+      <Button ref={primaryRef} data-primary type="submit" form={QUESTIONS_FORM} disabled={busy}>
+        {a.label}
+      </Button>
     ) : a.kind === "allow" ? (
       <Button ref={primaryRef} data-primary type="submit" form={ALLOW_FORM} disabled={busy}>
         {a.label}
@@ -584,7 +602,9 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
       </Button>
     );
   const subRows = subs && codeParts(t).length ? subtaskRows(t, opts) : [];
-  const header = partsHeader(t);
+  const header = partsHeader(t, trackerName);
+  // The state words of the Tasks row. The list, the sidebar count, and the notifications use the same function.
+  const state = rowStatus(t);
 
   return (
     <div ref={root} data-task={t.id} className="grid max-w-[920px] gap-5 px-6 pt-5 pb-10">
@@ -625,9 +645,15 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
               {subRows.find((r) => r.part?.id === focused.id)?.summary}
             </p>
           )}
-          <p id="task-status" tabIndex={-1} aria-live="polite" className="m-0 text-[15px] font-medium outline-none">
-            {view.status}
+          <p data-task-state className="m-0 text-xs text-muted-foreground">
+            {state.text}
           </p>
+          <div className="flex items-center gap-1.5">
+            {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+            <p id="task-status" tabIndex={-1} aria-live="polite" className="m-0 text-[15px] font-medium outline-none">
+              {view.status}
+            </p>
+          </div>
           {view.detail && <p className="m-0 text-sm text-ink-2">{view.detail}</p>}
           {sortNote && <p className="m-0 text-sm text-ink-2">{runner} sorts the comments. The groups show here when the run ends.</p>}
           {sortFailed && sorting?.pr === part?.pr && view.primary?.kind === "sort-comments" && (
@@ -759,6 +785,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
         t={t}
         runner={runner}
         screen={view.screen}
+        running={view.running}
         busy={busy}
         limitOpen={limitOpen}
         limit={limit}
@@ -775,7 +802,8 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
 
       <Checklist t={t} runner={runner} />
 
-      <section aria-label="Details" className="grid gap-3">
+      <section aria-label="Details" className="grid gap-2">
+        <h3 className="m-0 text-xs font-semibold text-ink-2">Details</h3>
         <div role="tablist" aria-label="Task details" className="flex flex-wrap gap-1 border-b">
           {tabs.map((k) => (
             <button
@@ -810,7 +838,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
             <SpecDocs
               t={t}
               editing={editing}
-              editable={t.state === "spec_draft" && !!t.plan && !t.plan.approved}
+              editable={t.state === "spec_draft" && !!t.plan && !t.plan.approved && !view.running}
               busy={busy}
               error={editing ? errorText : null}
               onEdit={setEditing}
@@ -893,6 +921,8 @@ function Content(props: {
   t: TaskDto;
   runner: string;
   screen: ReturnType<typeof taskView>["screen"];
+  // A step runs. The plan fields wait for its end, because the run can replace the plan.
+  running: boolean;
   busy: boolean;
   limitOpen: boolean;
   limit: string;
@@ -1009,20 +1039,24 @@ function Content(props: {
     return (
       <>
         <form id={LIMIT_FORM} hidden onSubmit={saveLimit} />
-        <PlanApproval
-          key={[...t.plan.commands.map((c) => c.id), ...t.plan.allow.map((a) => `${a.id}=${a.pattern}`)].join(",")}
-          t={t}
-          runner={runner}
-          busy={busy}
-          onSize={(size) => props.onSend({ kind: "size", size })}
-          onApprove={(input) => props.onSend({ kind: "plan", input })}
-          onBase={props.onBase}
-          onRepo={(taskRepo, add) => props.onSend({ kind: "repo", taskRepo, add })}
-          tracker={props.tracker}
-          onMove={props.onMove}
-          onHold={props.onHold}
-          limit={limit}
-        />
+        {props.running && <p className="m-0 text-sm text-ink-2">You can edit when the plan is ready.</p>}
+        {/* A disabled fieldset disables every control of the plan form inside it. */}
+        <fieldset disabled={props.running} className="m-0 min-w-0 border-0 p-0">
+          <PlanApproval
+            key={[...t.plan.commands.map((c) => c.id), ...t.plan.allow.map((a) => `${a.id}=${a.pattern}`)].join(",")}
+            t={t}
+            runner={runner}
+            busy={busy}
+            onSize={(size) => props.onSend({ kind: "size", size })}
+            onApprove={(input) => props.onSend({ kind: "plan", input })}
+            onBase={props.onBase}
+            onRepo={(taskRepo, add) => props.onSend({ kind: "repo", taskRepo, add })}
+            tracker={props.tracker}
+            onMove={props.onMove}
+            onHold={props.onHold}
+            limit={limit}
+          />
+        </fieldset>
       </>
     );
   }

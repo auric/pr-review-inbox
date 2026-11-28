@@ -37,6 +37,7 @@ import {
   type RepoAccess,
   START_MODES,
   type StartMode,
+  subtaskTally,
   type TaskBlocked,
   type TaskSize,
 } from "../../shared/task";
@@ -47,6 +48,8 @@ import type { TaskAction } from "./data";
 
 export type ActionKind =
   | "answer"
+  // The header primary of the interview questions. It submits the Questions form (Questions.tsx).
+  | "send-answers"
   | "recommended"
   | "approve"
   | "edit-plan"
@@ -157,6 +160,7 @@ export const SIZE_LINE: Record<TaskSize, string> = {
 };
 
 const STOP: Action = { kind: "stop", label: "Stop" };
+const OPEN_PR = "Push and open the PR…";
 const CLOSE: Action = { kind: "close", label: "Close the task" };
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).
 const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);
@@ -263,9 +267,15 @@ export const partsPlan = (t: Pick<TaskDto, "subtasks" | "size" | "settings">) =>
 // self-approved-plans.md section 3.1: the "Plan review" choice shows for a large plan of a task without sub-tasks.
 export const reviewChoice = (t: Pick<TaskDto, "subtasks">, size: TaskSize) => size === "large" && t.subtasks === null;
 
-// The header count of a parts plan (self-approved-plans.md section 5.1). null: one PR, so the header shows the size.
-export function partsHeader(t: Pick<TaskDto, "subtasks" | "size" | "settings" | "parts">): string | null {
-  if (t.subtasks !== null) return `Sub-tasks: ${t.subtasks.length}, one PR each`;
+// The header count of a parts plan (self-approved-plans.md section 5.1). null: one PR, so the header shows the size. A task with
+// sub-tasks counts its code parts, one PR each, as the step strip and the part labels do (subtaskTally). Before the approval it has no
+// parts, so it counts the sub-tasks, as the plan sentence does.
+export function partsHeader(t: Pick<TaskDto, "subtasks" | "size" | "settings" | "parts">, tracker: string): string | null {
+  if (t.subtasks !== null) {
+    const n = subtaskTally(t.subtasks, t.parts);
+    if (!n.build) return `Sub-tasks: ${t.subtasks.length}`;
+    return `Sub-tasks: ${plural(n.build, "PR")}${n.tracker ? `, ${n.tracker} done in ${tracker}` : ""}`;
+  }
   return partsPlan(t) ? `Parts: ${codeParts(t).length}, one PR each` : null;
 }
 
@@ -952,7 +962,7 @@ export function taskView(
       return {
         ...base,
         status: `${R} has ${plural(open.length, "question")} before it writes the plan.`,
-        primary: { kind: "answer", label: `Answer ${plural(open.length, "question")}` },
+        primary: { kind: "send-answers", label: "Send answers" },
         more: [{ kind: "recommended", label: "Use the recommended answers" }, STOP],
         screen: "questions",
         needsYou: true,
@@ -1177,22 +1187,23 @@ export function taskView(
       ...(t.points.length ? [{ kind: "fix-points" as const, label: "Fix these too" }] : []),
       ...againOf(t, part),
     ];
-    const asIs: Action = { kind: "open-pr", label: "Open the PR as is" };
+    // The open-pr click opens the confirm dialog. Only its "Push and open PR" pushes (OpenPrDialog.tsx).
+    const asIs: Action = { kind: "open-pr", label: "Push and open the PR as is…" };
     if (update && pickedStatus) return wait(pickedStatus, update, more, "ready", true);
     if (update && moved && askedStatus) return wait(askedStatus, update, [asIs, ...more], "ready", true);
     if (update && moved) return wait(`${baseNews(t)} since the branch point.`, update, [asIs, ...more], "ready", true);
     if (rows.length > 1)
       return wait(
         readyText(t, part, `Your change in ${rows.length} repositories`),
-        { kind: "open-pr", label: `Open ${plural(rows.filter((r) => r.remotePr === null).length, "PR")}` },
+        { kind: "open-pr", label: `Push and open ${plural(rows.filter((r) => r.remotePr === null).length, "PR")}…` },
         more,
         "ready",
         true,
       );
-    if (o.name) return wait(readyText(t, part, o.name), { kind: "open-pr", label: "Open the PR" }, more, "ready", true);
+    if (o.name) return wait(readyText(t, part, o.name), { kind: "open-pr", label: OPEN_PR }, more, "ready", true);
     return wait(
       readyText(t, part, n > 1 ? `Part ${part.ord}` : "Your change"),
-      { kind: "open-pr", label: n > 1 ? `Open PR for part ${part.ord} of ${n}` : "Open the PR" },
+      { kind: "open-pr", label: n > 1 ? `Push and open the PR for part ${part.ord} of ${n}…` : OPEN_PR },
       more,
       "ready",
       true,
@@ -1673,7 +1684,7 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       return { text: work || `${R} builds it.`, actor: s && work && APP_AT.has(rowPhase(s)) ? "The app" : R, action: null };
     }
     case "self_reviewed":
-      return { text: "Ready. Open its PR.", actor: "You", action: { kind: "open-pr", label: "Open the PR" } };
+      return { text: "Ready. Push it and open its PR.", actor: "You", action: { kind: "open-pr", label: OPEN_PR } };
     case "pr_open":
       if (p.adopted) return { text: `In review outside the app: PR #${p.remotePr}.`, actor: who ?? "Reviewers", action: goPr };
       return { text: who ? `In review by ${who}.` : "In review.", actor: who ?? "Reviewers", action: goPr };

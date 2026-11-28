@@ -149,8 +149,8 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   // self-approved-plans.md section 4.1: a plan that I approve myself has no spec review step.
   await expect(page.locator("[data-task]").getByRole("list", { name: "Steps", exact: true })).not.toContainText("Spec review");
   await expect(page.locator('[data-task] [aria-current="step"]')).toHaveText("Build parts (1 of 2)");
-  await expect(primary(page)).toHaveText("Open the PR");
-  await expect(row(page, 1)).toContainText("Ready. Open its PR.");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
+  await expect(row(page, 1)).toContainText("Ready. Push it and open its PR.");
   await expect(row(page, 2)).toContainText(`Waits for a review of ${KEY} (1 of 2).`);
   await expect(page.getByRole("button", { name: /^More for / })).toHaveCount(0);
   await expect(page.locator(`[data-subtask="${KEY}"]`)).toHaveCount(0);
@@ -180,7 +180,7 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   // 4. A colleague approves the PR of part 1. Part 2 starts on top of it and gets ready.
   await control("task-pr-approve");
   await expect(row(page, 1)).toContainText("Approved. Waits for the merge.", { timeout: 30_000 });
-  await expect(row(page, 2)).toContainText("Ready. Open its PR.", { timeout: 180_000 });
+  await expect(row(page, 2)).toContainText("Ready. Push it and open its PR.", { timeout: 180_000 });
   const dto = (await api(page, "GET", `/api/tasks/${id}`)).json as { parts: { ord: number; baseBranch: string }[] };
   expect(dto.parts.find((p) => p.ord === 2)?.baseBranch).toBe(branch1);
 
@@ -188,7 +188,7 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   await row(page, 2)
     .getByRole("button", { name: new RegExp(`^${KEY} \\(2 of 2\\)`) })
     .click();
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   await primary(page).click();
   await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`^Push task/${KEY}-2-\\S+ and open a PR into ${branch1}\\?$`));
   await expect(dialog.getByText(`Title: ${KEY} (part 2 of 2): Measure the lock wait`)).toBeVisible();

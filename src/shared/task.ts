@@ -324,9 +324,25 @@ export function branchName(
   return `${head}${capSlug(slug(part.title), room) || (part.kind === "small" ? "task" : "part")}`;
 }
 
+// spec.md section 6.20.13: the one count base of a task with sub-tasks, for the header, the step strip, and the part labels "(k of n)".
+// build: the code parts, one PR each. done: the code parts that merged or were dropped. tracker: the sub-tasks done in the tracker that
+// no part builds.
+export function subtaskTally(
+  subs: readonly { key: string; category: string | null }[],
+  parts: readonly { kind: PartKind; state: PartState; keys: readonly string[] }[],
+): { build: number; done: number; tracker: number } {
+  const code = parts.filter((p) => p.kind !== "spec");
+  const built = new Set(code.flatMap((p) => p.keys));
+  return {
+    build: code.length,
+    done: code.filter((p) => p.state === "merged" || p.state === "abandoned").length,
+    tracker: subs.filter((s) => s.category === "done" && !built.has(s.key)).length,
+  };
+}
+
 // spec.md section 6.12: the step strip of the Task view. current: the index of the current step, -1 for a failed task.
 // A task without a size shows the small strip. Large counts the code parts: the first one that did not merge is the current one.
-// subtasks (spec.md section 6.20.13): the done and all sub-tasks of a task that builds its Jira sub-tasks. planReview
+// subtasks (spec.md section 6.20.13): the done and all code parts of a task that builds its Jira sub-tasks (subtaskTally). planReview
 // (self-approved-plans.md section 4.1): only a large plan for a spec PR has the spec review step. The plan screen picks the self review
 // by default (section 3.1), so a plan without a stored choice shows no spec review before the spec PR opens.
 export function stepStrip(t: {
@@ -339,8 +355,11 @@ export function stepStrip(t: {
 }): { steps: string[]; current: number } {
   const code = t.parts.filter((p) => p.kind !== "spec");
   const left = code.findIndex((p) => p.state !== "merged" && p.state !== "abandoned");
+  // Before the approval the task has no parts, so the strip shows no count.
   const build = t.subtasks
-    ? `Build sub-tasks (${t.subtasks.done} of ${t.subtasks.total})`
+    ? t.subtasks.total
+      ? `Build sub-tasks (${t.subtasks.done} of ${t.subtasks.total})`
+      : "Build sub-tasks"
     : t.size === "large" && code.length
       ? `Build parts (${left < 0 ? code.length : left + 1} of ${code.length})`
       : "Build";

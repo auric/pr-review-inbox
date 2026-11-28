@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The Questions form (docs/plans/review-v2/spec.md sections 6.12 and 7.1, AC-UX5): each question with "Why it matters", radio
-// buttons with the recommended option preselected and labeled, an optional note, "Send answers", and "Use the recommended answers".
+// buttons with the recommended option preselected and labeled, an optional note, "Send answers", and "Use the recommended answers"
+// after the user changes a choice.
 // The answered questions of earlier rounds show below as a read-only list.
 import { Check, Copy, Download, TriangleAlert } from "lucide-react";
 import { useState } from "react";
@@ -32,6 +33,10 @@ export function answersOf(qs: TaskQuestionDto[], picks: Record<number, Pick>): T
   }
   return out;
 }
+
+// A choice that differs from its recommended option. "Use the recommended answers" shows only then, because the form starts on them.
+export const changedPicks = (qs: TaskQuestionDto[], picks: Record<number, Pick>) =>
+  qs.some((q) => q.kind === "choice" && recommendedOf(q) !== null && (picks[q.id]?.choice ?? null) !== recommendedOf(q));
 
 export function QuestionsForm(props: {
   task: { key: string; title: string };
@@ -157,11 +162,11 @@ export function QuestionsForm(props: {
         );
       })}
       <div className="flex flex-wrap items-center gap-2">
-        {/* spec.md section 7.1, AC-UX1: the header holds the one primary button ("Answer N questions"). */}
+        {/* spec.md section 7.1, AC-UX1: the header holds the one primary button. In the interview it is "Send answers" too. */}
         <Button type="submit" variant="outline" disabled={props.busy}>
           Send answers
         </Button>
-        {!noRecommended && (
+        {!noRecommended && changedPicks(questions, picks) && (
           <Button type="button" variant="outline" disabled={props.busy} onClick={props.onRecommended}>
             Use the recommended answers
           </Button>

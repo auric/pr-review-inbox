@@ -212,7 +212,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   // 2. The questions as a form: the recommended option is preselected and marked. Send answers.
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/);
   await expect(primary(page)).toHaveCount(1);
-  await expect(primary(page)).toHaveText("Answer 2 questions");
+  await expect(primary(page)).toHaveText("Send answers");
   const form = page.getByRole("form", { name: "Questions" });
   await expect(form.getByRole("radio", { name: /Keep it/ })).toBeChecked();
   await expect(form.getByText("Recommended", { exact: true })).toBeVisible();
@@ -231,9 +231,19 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   const file = await saved;
   expect(file.suggestedFilename()).toBe("ABC-42-questions.md");
   expect(readFileSync((await file.path()) as string, "utf8")).toBe(md);
+  // The form starts on the recommended options, so "Use the recommended answers" shows only after a change.
+  const rec = form.getByRole("button", { name: "Use the recommended answers" });
+  await expect(rec).toHaveCount(0);
+  await form.getByRole("radio", { name: /Drop it/ }).check();
+  await expect(rec).toBeVisible();
+  await form.getByRole("radio", { name: /Keep it/ }).check();
+  await expect(rec).toHaveCount(0);
+  // The header shows the state words of the Tasks row. Round 1 has no answered question, so the Log tab shows.
+  await expect(page.locator("[data-task-state]")).toHaveText("Needs you: answer the questions");
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: answer the questions");
+  await expect(page.getByRole("tab", { name: "Log" })).toHaveAttribute("aria-selected", "true");
+  // The header primary sends the form.
   await primary(page).click();
-  await expect(form.getByRole("radio", { name: /Keep it/ })).toBeFocused();
-  await form.getByRole("button", { name: "Send answers" }).click();
 
   // 3. The plan: the size, the commands, and the warning of the first build in this repository.
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
@@ -310,7 +320,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
 
   // 5. The change is ready and checked. The small point of the own review is listed. Nothing went out before the click.
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(primary(page)).toBeFocused();
   await expect(page.getByText("Say what works in the title.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Fix these too" })).toBeVisible();
@@ -320,7 +330,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
     .toEqual([
       { title: `${JIRA_ISSUE}: ${TITLE}`, body: "Part 1 of 1 is ready for its PR.", tag: expect.stringMatching(/^task-\d+-\d+$/) },
     ]);
-  expect((await notes(page)).filter((n) => n.body === "Needs you: open the PR")).toEqual([]);
+  expect((await notes(page)).filter((n) => n.body === "Needs you: push and open the PR")).toEqual([]);
   const before = await taskRemote();
   expect(Object.keys(before.heads).filter((b) => b.startsWith("task/"))).toEqual([]);
   expect(before.creates).toEqual([]);

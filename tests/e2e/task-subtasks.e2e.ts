@@ -170,7 +170,7 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
 
   // 2. The plan screen (spec.md section 6.20.5): one row per sub-task, the tracked PR, the skipped done sub-task, and the starts.
   await expect(status(page)).toHaveText("The plan is ready: 4 sub-tasks, 2 to build, about 300 changed lines.", { timeout: 90_000 });
-  await expect(page.getByText("Sub-tasks: 4, one PR each")).toBeVisible();
+  await expect(page.getByText("Sub-tasks: 4", { exact: true })).toBeVisible();
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Approve the plan");
   await expect(page.locator('[data-plan-row="ABC-11"]')).toContainText("Done in Jira. The app skips it.");
@@ -199,11 +199,14 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
   await expect(status(page)).toHaveText(/^ABC-13 \(\d of 3\) is ready(: [^.]+)?\.$/, { timeout: 180_000 });
   expect(((await api(page, "GET", `/api/tasks/${id}`)).json as { settings: { buildsAtOnce?: number } }).settings.buildsAtOnce).toBe(1);
   await expect(primary(page)).toHaveCount(1);
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(row(page, "ABC-11")).toContainText("Done in Jira.");
   await expect(row(page, "ABC-11")).toContainText("Who acts: No one");
+  // The header, the strip, and the part labels count the same 3 PRs. ABC-11 has no part.
+  await expect(page.getByText("Sub-tasks: 3 PRs, 1 done in Jira", { exact: true })).toBeVisible();
+  await expect(page.getByText("Build sub-tasks (0 of 3)")).toBeVisible();
   await expect(row(page, "ABC-12")).toContainText(`In review outside the app: PR #${tracked.pr}.`);
-  await expect(row(page, "ABC-13")).toContainText("Ready. Open its PR.");
+  await expect(row(page, "ABC-13")).toContainText("Ready. Push it and open its PR.");
   await expect(row(page, "ABC-13")).toContainText("Who acts: You");
   await expect(row(page, "ABC-13")).toContainText("Jira: To Do");
   await expect(row(page, "ABC-14")).toContainText("Waits for ABC-13 to merge.");
@@ -232,7 +235,7 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
   await row(page, "ABC-13")
     .getByRole("button", { name: /^ABC-13/ })
     .click();
-  await expect(primary(page)).toHaveText("Open the PR");
+  await expect(primary(page)).toHaveText("Push and open the PR…");
 
   // 4. Open the PR of ABC-13: one confirm, one push, one PR create with the part key in the title.
   await primary(page).click();
@@ -417,8 +420,8 @@ test("spec.md section 6.25 (AC-B156): two parts that build at once both ask; bot
   await questions.getByRole("button", { name: "Send answers" }).click();
 
   // One submit answers both questions. Each part builds again and waits for its PR click.
-  await expect(row(page, "ABC-13")).toContainText("Ready. Open its PR.", { timeout: 240_000 });
-  await expect(row(page, "ABC-14")).toContainText("Ready. Open its PR.", { timeout: 240_000 });
+  await expect(row(page, "ABC-13")).toContainText("Ready. Push it and open its PR.", { timeout: 240_000 });
+  await expect(row(page, "ABC-14")).toContainText("Ready. Push it and open its PR.", { timeout: 240_000 });
   const dto = (await api(page, "GET", `/api/tasks/${id}`)).json as {
     queued: number;
     questions: { source: string; answer: { choice: number | null } | null }[];

@@ -466,11 +466,13 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       expect(s.dto().parts.find((p) => p.id === s.p3)?.wait).toBe("Waits for ABC-11 to merge.");
       expect(s.loop.waitMerge(s.db, s.task, s.p3, { version: s.t().version }).status).toBe(409);
 
-      // The step strip counts the sub-tasks that are done in Jira or whose parts merged or were dropped.
+      // The step strip counts the code parts that merged or were dropped, of all code parts (subtaskTally). A sub-task done in Jira
+      // whose part did not end does not count, so the strip and the part labels "(k of 3)" share one base.
       expect(s.dto().strip.steps[2]).toBe("Build sub-tasks (1 of 3)");
       s.db.query("UPDATE task_subtask SET category = 'done' WHERE task = $task AND key = 'ABC-13'").run({ task: s.task });
+      expect(s.dto().strip.steps[2]).toBe("Build sub-tasks (1 of 3)");
       s.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: s.p1 });
-      expect(s.dto().strip.steps[2]).toBe("Build sub-tasks (3 of 3)");
+      expect(s.dto().strip.steps[2]).toBe("Build sub-tasks (2 of 3)");
       // A task without sub-tasks keeps its strip.
       expect(stepStrip({ size: "small", state: "implementing", stoppedFrom: null, parts: [], subtasks: null }).steps).toEqual([
         "Questions",

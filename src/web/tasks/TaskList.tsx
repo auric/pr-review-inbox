@@ -156,7 +156,8 @@ function NewTask(props: {
   const [subs, setSubs] = useState<Record<string, TaskIssueDto | string>>({});
   const [subPicks, setSubPicks] = useState<Record<string, ReadonlySet<string>>>({});
   const policy = usePolicy(props.runner, props.tracker);
-  const chosen = all.find((r) => r.key === (repo || all[0]?.key));
+  // No preselection: a fast click must not build the task in a repository that the user did not pick.
+  const chosen = all.find((r) => r.key === repo);
   const listNote = listed.isPending
     ? "Reading the other repositories…"
     : listed.error
@@ -224,7 +225,10 @@ function NewTask(props: {
       onSubmit={async (e) => {
         e.preventDefault();
         if (!TASK_KEY.test(k)) return setError(`Type a key such as ABC-12.`);
-        if (!chosen) return setError("Pick a repository.");
+        if (!chosen) {
+          setError("Pick a repository.");
+          return document.getElementById("new-task-repo")?.focus();
+        }
         setBusy(true);
         setError(null);
         try {
@@ -296,6 +300,8 @@ function NewTask(props: {
           aria-describedby="new-task-profile-help"
           className="h-8 rounded-md border border-input bg-pane px-2 text-sm"
           value={profile}
+          // The profile preselection follows the repository, so it waits for the pick.
+          disabled={!chosen}
           onChange={(e) => chosen && setPicked({ repo: chosen.key, profile: e.target.value })}
         >
           {choices.map((p) => (
@@ -432,7 +438,7 @@ function NewTask(props: {
         </p>
       )}
       <div className="sticky -bottom-3 z-[1] -mb-3 flex gap-2 bg-pane-2 pt-1 pb-3">
-        <Button type="submit" size="sm" disabled={busy || !chosen}>
+        <Button type="submit" size="sm" disabled={busy}>
           {read ? (busy ? "Starting…" : "Build this task") : busy ? "Reading…" : "Read the task"}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={close}>

@@ -93,8 +93,13 @@ test("the Build form starts a task in a repository with no pull request, and a t
   await page.getByRole("button", { name: "Build a Jira task" }).click();
   const form = page.getByRole("form", { name: "Build a Jira task" });
   await form.getByLabel("Jira key").fill(JIRA_ISSUE);
-  // PROJ1/app has no pull request. The forge list of the repositories with write names it.
+  // No repository starts picked, so a fast click asks for one and moves the focus to the field.
   const field = form.getByLabel("Main repository");
+  await expect(field).toHaveValue("");
+  await form.getByRole("button", { name: "Read the task" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Pick a repository.");
+  await expect(field).toBeFocused();
+  // PROJ1/app has no pull request. The forge list of the repositories with write names it.
   await field.fill("proj1/ap");
   const list = form.getByRole("listbox", { name: "Repositories" });
   await expect(list.getByRole("option")).toHaveText(["PROJ1/app"]);

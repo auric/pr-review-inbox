@@ -81,6 +81,7 @@ import {
   stepDetail,
   stepStrip,
   subtasksFirst,
+  subtaskTally,
   TASK_DEFAULTS,
   TASK_DOCS,
   TASK_STATE_TEXT,
@@ -1514,16 +1515,15 @@ export function partBases(db: Database, t: TaskRow, part: PartRow): TaskDto["bas
   }));
 }
 
-// spec.md section 6.20.13, the step strip of a task with sub-tasks: a sub-task is done when Jira says so, or when each of its parts
-// merged or was dropped. null for a task without sub-tasks.
+// spec.md section 6.20.13, the step strip of a task with sub-tasks: the code parts that merged or were dropped, of all code parts, as
+// the header and the part labels count them (subtaskTally). null for a task without sub-tasks.
 function subtaskCount(db: Database, t: TaskRow, rows: PartRow[]): { done: number; total: number } | null {
   if (t.subtasks !== 1) return null;
-  const subs = subtaskRows(db, t.id);
-  const closed = (key: string) => {
-    const own = rows.filter((p) => keysOf(p).includes(key));
-    return own.length > 0 && own.every((p) => p.state === "merged" || p.state === "abandoned");
-  };
-  return { done: subs.filter((s) => s.category === "done" || closed(s.key)).length, total: subs.length };
+  const n = subtaskTally(
+    subtaskRows(db, t.id),
+    rows.map((p) => ({ kind: p.kind, state: p.state, keys: keysOf(p) })),
+  );
+  return { done: n.done, total: n.build };
 }
 
 // spec.md section 6.18.2: the newest Claude step that asked for the newest base, when no update ran after it. steps: newest first.
