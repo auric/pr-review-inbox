@@ -1,6 +1,6 @@
 # Research: Opus 5.5 prompting practice against the app prompts (2026-11-27)
 
-Status: research of 2026-11-27. The variant "style55" of section 8.1 is built opt-in and not measured. Every expected effect is a guess until an eval runs. Code facts are at commit fa60e67.
+Status: research of 2026-11-27. The variant "style55" of section 8.1 is built as a hidden variant. Its pilot P-55 failed on 2026-11-28 ([results.md](../../../eval/results.md)), so it stays hidden. Every expected effect is a guess until an eval runs. Code facts are at commit fa60e67.
 
 Source rule (user, 2026-11-27): a recommendation counts only when a source written for Opus 5.5 states it, or a Claude 5 family source that an Opus 5.5 source says applies to 5.5. A practice that only older guidance states (Claude 3.x, Claude 4.x, generic prompt tips) is marked "older model, not used". Decision D1 (section 1) adds [BP] at lower priority, where [55] and [O5] are silent.
 
@@ -133,6 +133,7 @@ Both fixes change default prompt text. The repo rule says: "Every prompt change 
 - Check of B2, optional screen P-55: the fixed 10-case natural subset of the lenses3 run, repeat 1, effort medium, against the same 10 cases of baseline r6, as P-GH did (results.md, 2026-11-26). Gate as P-GH (git-history.md section 5): the noise rule passes, and grounded recall is not below the subset baseline (35.7%, 10 of 28). Estimate: about $16, because the prompt does not grow and the subset baseline costs $1.59 per case run, plus about $2 for labels.
 - P-55 commands (case IDs as in the P-GH run; they live in eval-results, which this note did not read): `bun run eval -- --set local --cases <the 10 subset IDs> --variants style55 --repeat 1 --real --out eval-results/style55/subset`, then `bun run eval:label -- eval-results/style55/subset --real`, then the scratch trim of baseline r6 to the subset and `bun run eval:compare -- <trimmed r6 result.json> <style55 result.json>`. `--candidate-replay` refuses "style55", because B2 changes the finder prompt version (scripts/eval/run.ts:345-347).
 - Limit: the 10-case subset gave paired intervals of about ±15 to 20 points (lenses3 −4.9 to +26.3, git-history −28.1 to +6.7). P-55 is a not-worse screen, not a proof of gain.
+- Result (2026-11-28): P-55 failed both parts of the gate. Grounded recall was 9 of 28 (32.1%) against 10 of 28, and the noise rule failed (1.40 against 1.25 per case). style55 stays a hidden variant. See [results.md](../../../eval/results.md).
 
 ### 8.2 Cost arm E-LOW (the main 5.5 experiment)
 

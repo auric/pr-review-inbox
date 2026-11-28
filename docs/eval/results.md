@@ -311,3 +311,23 @@ Shipped prompt 2.9 with --effort low and --reviewer-effort low (code a8e0ca3), t
 - The result files record effort low for the main agent and the rl-reviewer profile. The call records carry no effort field, so the reviewer effort is not observable. rl-reviewer ran in 2 of 10 case runs.
 - Verdict: FAIL. Grounded recall is below the subset baseline, and the point delta is below the proposed D1 stop line of −10 points. Low effort does not ship for the finder, and the full M5 run of E-LOW does not follow.
 - The twice-lite reading of M5 (union with a low run) is not measured.
+
+### 2026-11-28: P-55 style55 pilot
+
+Prompt 2.9 with the hidden variant "style55", the fixed 10-case natural subset of the lenses3 run, repeat 1, effort medium. The control is the same 10 cases of baseline r6 (20 runs, both repeats, effort medium):
+
+| Metric | Baseline | style55 |
+|---|---|---|
+| Cost per case run | $1.59 | $1.81 |
+| Minutes per case run | 4.2 | 4.1 |
+| Grounded recall | 35.7% (10/28) | 32.1% (9/28) |
+| Candidate recall | 39.3% | 32.1% |
+| Grounded noise per case | 1.25 | 1.40 (fail, the paired delta limit is 0.125) |
+| Judge fp per case run | 0.30 | 0.30 (pass) |
+
+- Paired delta of grounded recall: −3.6 points, 90% interval −14.3 to +5.3 (8 PR groups, 28 must-finds).
+- The noise rule fails because the run showed more findings. The judge marked all extra findings as true positives.
+- Labels cost $0.50.
+- eval:compare refuses a subset pair, because the set fingerprints differ. The compare ran the same code from a scratch script.
+- Verdict: FAIL on both parts of the pass rule (opus55-prompting.md section 8.1): the noise rule fails, and grounded recall is below the subset baseline.
+- Decision: style55 stays a hidden variant. It does not go into the Experimental section.

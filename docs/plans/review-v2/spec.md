@@ -42,7 +42,7 @@ Status: decided, 2026-10-22. design.md gives the reasons, the alternatives, and 
 - Shown checkboxes: "Security", "Threads and races", "Performance", "Tests", "Compatibility", "Simplify (what to delete)". Under "More checks": "Docs and comments", "Project rules", "Matches the task", "Language checklists (C++, C, Python, C#)".
 - Volume: "Only what matters", "Balanced", "Show everything". One line under it says what it does (section 1.4).
 - While the run works, the run line says "Finding problems…" and then "Checking 9 findings…". The log groups the checking events under "Check".
-- After the run, the Drafts header says the ledger in plain words, for example "2 must fix · 3 worth fixing". Must fix counts blocker and major. Worth fixing counts minor. Then the main list. Then a fold "More (4)". The run record has one line "3 refuted by the check · 1 duplicate". It opens a list with the reason of each point and Restore.
+- After the run, the Drafts header says the ledger with the card words of one SEVERITY source (blocker, major, minor, nit), then "more" for the fold and "question" for open questions, for example "1 blocker · 2 minors · 1 more · 1 question". Each severity counts the main list only. Then the main list. Then a fold "More (4)". The run record has one line "3 refuted by the check · 1 duplicate". It opens a list with the reason of each point and Restore.
 - A finding card shows: severity, a check chip ("Checked", "Low confidence", or "Not checked"), the title, the body, "When: <trigger>", the check reason ("Check: <reason> (path:line)"), the evidence, and the link "Ask Claude about this".
 - The run line of a finished run shows the time of each phase and the usage that the CLI reports, for example "Finding 8 min · Checking 3 min".
 
@@ -97,8 +97,8 @@ Path scope of project rules (instructions.ts): the target head loader also reads
 
 | Volume | Label line | Finder nit rule | Main list | Fold |
 |---|---|---|---|---|
-| quiet | "Only what matters: must-fix points. Everything else waits in a fold." | "Give no nits." | Checked blocker and major. Not checked blocker and major. No demoted finding. | "More (N)": the rest and the demoted findings, except hidden refuted findings and duplicates. |
-| balanced | "Balanced: must-fix and worth-fixing points. Unsure and refuted points wait in a fold." | "Give no nits." | Checked and not checked, except nits, unsure, and demoted findings. | "More (N)": unsure points, nits, and demoted findings. |
+| quiet | "Only what matters: blockers and majors. Everything else waits in a fold." | "Give no nits." | Checked blocker and major. Not checked blocker and major. No demoted finding. | "More (N)": the rest and the demoted findings, except hidden refuted findings and duplicates. |
+| balanced | "Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold." | "Give no nits." | Checked and not checked, except nits, unsure, and demoted findings. | "More (N)": unsure points, nits, and demoted findings. |
 | thorough | "Show everything: also small polish and unsure points." | "Give nits for small, clear improvements." | Everything except hidden refuted findings and duplicates. Unsure points carry the "Low confidence" chip. Demoted findings come last. | none |
 
 summary_json.volume stores the volume of the run. The display uses it, so an old run keeps its view after a profile change.
@@ -1548,7 +1548,7 @@ Primary button per state:
 | State | Status sentence | Primary | Secondary (More) |
 |---|---|---|---|
 | interview, running | "Claude is reading the task and the code. About 2 min left." | none | Stop |
-| interview, questions | "Claude has 3 questions before it writes the plan." | "Answer 3 questions" | Use the recommended answers, Stop |
+| interview, questions | "Claude has 3 questions before it writes the plan." | "Send answers" | Use the recommended answers, Stop |
 | spec_draft, running | "Claude is writing the plan. About 4 min left." | none | Stop |
 | spec_draft, ready | "The plan is ready: medium, 1 code PR, about 300 changed lines." | "Approve the plan" | Edit, Change size, Ask Claude again, Stop |
 | spec_draft, check waits or runs (section 6.22.9) | "Claude is checking the plan against the code." | none | Stop |
@@ -1572,7 +1572,7 @@ Primary button per state:
 | blocked preflight, base gone | "Needs you: develop no longer exists in PROJ/repo. Pick another base branch." | "Pick a base branch" | Stop |
 | blocked preflight, branch rule | "Needs you: a branch rule in PROJ/repo forbids pushes to <branch>. Pick another prefix." | "Change the branch" | Stop |
 | blocked size, large with repos | "Needs you: large tasks change one repository for now. Make it medium, or split the task." | "Make it medium" | Close the task |
-| implementing, base moved | "develop has 5 new commits since the branch point." | "Update from develop" | Open the PR as is |
+| implementing, base moved | "develop has 5 new commits since the branch point." | "Update from develop" | Push and open the PR as is… |
 | implementing, PRs partly open | "2 of 3 PRs are open. The PR for PROJ/lib failed." | "Try again for PROJ/lib" | Go to the PRs |
 | ready, submodule merged | "The PROJ/lib PR merged. PROJ/app still points at the task branch commit." | "Point PROJ/app at the merged commit" | Go to the PR |
 | stopped | "Stopped at: part 2, task T2.3, running the tests." | "Resume" | Close the task |
@@ -1594,7 +1594,7 @@ Build status rows (docs/plans/ci-builds.md, Layer A). They come after the "not p
 
 - Tell Claude: the waiting states after the build started show the box "Tell Claude" under the primary button (section 6.18.1).
 
-- Questions tab: a form. Each question shows its text, "Why it matters: …", radio buttons for the options with "Recommended" on one, which starts selected, and an optional text field "Add a note (optional)". Buttons: primary "Send answers", secondary "Use the recommended answers".
+- Questions tab: a form. Each question shows its text, "Why it matters: …", radio buttons for the options with "Recommended" on one, which starts selected, and an optional text field "Add a note (optional)". Buttons: the header primary "Send answers", the form's "Send answers", and "Use the recommended answers" after a choice changes.
 - Spec tab: the documents rendered with Markdown.tsx. "Edit" switches a document to a text area. "Save" stores it (before the first push) or commits it to the spec branch (after it; the push is a separate click).
 - Plan tab: parts with their state chips in plain words ("Planned", "Building", "Checked by Claude", "In review", "Changes asked", "Approved", "Merged"), each part's tasks with check marks, its lines against the budget ("340 of 400 lines"), and its time and usage.
 - Log tab: the steps, newest first, with the commands, exit codes, output tails (collapsed), and links to the run logs (RunLog.tsx).
@@ -1610,7 +1610,7 @@ Build status rows (docs/plans/ci-builds.md, Layer A). They come after the "not p
 - task_event kinds: needs_you (ref: step ID), part_ready (ref: part ID and head), spec_approved (ref: spec PR head). One tab claims each event (as draft_stale). The notifications setting applies.
 - Texts: "<KEY> needs you: the tests stay red." / "<KEY>: part 2 of 4 is ready for its PR." / "<KEY>: the spec is approved. You can start building."
 - No notification for a running step, a green check of the app, a commit, or a wait.
-- Section 6.30 (user decision of 2026-11-03): part_ready fires when a code part is self_reviewed and no step of it waits or runs. It replaces the needs_you wait "Needs you: open the PR". The restart recovery adds one needs_you event (ref `restart@<time>`) for each task that it stops, with the text "The app restarted and stopped this task. Continue goes on from there.". A task that builds or follows up does not stop at a restart (part-session.md section 9.5). Each part that worked waits with its restart reason, and that new wait gives a needs_you event.
+- Section 6.30 (user decision of 2026-11-03): part_ready fires when a code part is self_reviewed and no step of it waits or runs. It replaces the needs_you wait "Needs you: push and open the PR". The restart recovery adds one needs_you event (ref `restart@<time>`) for each task that it stops, with the text "The app restarted and stopped this task. Continue goes on from there.". A task that builds or follows up does not stop at a restart (part-session.md section 9.5). Each part that worked waits with its restart reason, and that new wait gives a needs_you event.
 - Build status (docs/plans/ci-builds.md, Layer A): the PR events build_failed and build_passed (ref: the source head) notify only for the user's own PRs, task PRs included. Texts: "build failed" and "build passed". They never fire on the first build read of a PR or while a build runs. Each kind fires at most once per head.
 
 ### 6.14 Edge cases
@@ -1899,7 +1899,7 @@ POST /api/tasks/:id/parts/:part/pr stays for a task with one repository. Every m
 17. AC-B40. A failed submodule push stops the parent push.
 18. AC-B41. After the submodule PR merges (fake MERGED activity with a commit), "Point PROJ/app at the merged commit" commits the gitlink at that commit and pushes with a lease after the click.
 19. AC-B42. Pre-flight: a repository without REPO_WRITE blocks before any Claude step (fake CLI call counter stays 0). A 401 on the restriction search skips the rule check. A BRANCH restriction with the exact task branch blocks with "Pick another prefix".
-20. AC-B43. A moved base shows "<base> has N new commits since the branch point." with "Update from <base>" and "Open the PR as is". A deleted base blocks with "Pick a base branch".
+20. AC-B43. A moved base shows "<base> has N new commits since the branch point." with "Update from <base>" and "Push and open the PR as is…". A deleted base blocks with "Pick a base branch".
 21. AC-B44. A proposal from the spec result shows with Add and Skip. A proposal outside context/repo-list.md is dropped. Only an added repository gets a worktree, a branch, and a PR.
 22. AC-B45. A large plan with a second repository blocks with "large tasks change one repository for now".
 
@@ -2064,13 +2064,13 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 
 - Base check (GET reads and `git ls-remote` only, no Claude): at the entry of each waiting state, when the Task view opens (at most once per BASE_CHECK_AGE per task), before the PR dialog (section 6.16.8), and after an implement result with needsBase. The waiting state shows before the base check at its entry ends. A user action in that time (Resume, answers, the line limit, the spec change, Tell Claude, the update and its Undo, the small points, a base pick, and both PR routes) waits for that check, then runs. An action during a step still gets 409.
 - Waiting state: each end of a loop driver (build, "Fix the small points too", instruct, update, restart recovery) runs the check before the driver leaves. A Stop and the app stop skip it. The change notice comes after the driver leaves, also after a failed check, so the page reads `working: false` (the Tell box can send).
-- Before the PR dialog: "Open the PR" first sends POST /api/tasks/:id/base-check. It ignores BASE_CHECK_AGE and waits for a running check. When a base had no new commits before the click and has new commits now, the dialog stays closed. The status row then shows "release/2.1 has 5 new commits since the branch point." with the primary "Update from release/2.1" and "Open the PR as is" in More. "Open the PR as is" and a failed check request open the dialog. The check never blocks the PR. For each repository with access edit: `git ls-remote --heads <url> refs/heads/<base>`. The base moved when its head differs from base_commit and, after a fetch, is not an ancestor of the task head (`git merge-base --is-ancestor`). The count is `git rev-list --count <base_commit>..<new head>`.
+- Before the PR dialog: "Push and open the PR…" first sends POST /api/tasks/:id/base-check. It ignores BASE_CHECK_AGE and waits for a running check. When a base had no new commits before the click and has new commits now, the dialog stays closed. The status row then shows "release/2.1 has 5 new commits since the branch point." with the primary "Update from release/2.1" and "Open the PR as is" in More. "Open the PR as is" and a failed check request open the dialog. The check never blocks the PR. For each repository with access edit: `git ls-remote --heads <url> refs/heads/<base>`. The base moved when its head differs from base_commit and, after a fetch, is not an ancestor of the task head (`git merge-base --is-ancestor`). The count is `git rev-list --count <base_commit>..<new head>`.
 - PR conflicts: the normal PR sync stores properties.mergeResult of each task PR ({outcome, current}; the sanitized fixture fixtures/bitbucket/dashboard-pull-requests-page.json shows `{"outcome": "CLEAN", "current": true}`). outcome "CONFLICTED" with current true marks the PR conflicted. The value "CONFLICTED" is not verified: Gate G18. No new polling loop.
 - Rows of the section 6.12 table (they replace the row "implementing, base moved"):
 
 | State | Status sentence | Primary | Secondary (More) |
 |---|---|---|---|
-| implementing, base moved (before the PR) | "release/2.1 has 5 new commits since the branch point." | "Update from release/2.1" | Open the PR as is |
+| implementing, base moved (before the PR) | "release/2.1 has 5 new commits since the branch point." | "Update from release/2.1" | Push and open the PR as is… |
 | waiting, PR conflicts | "Bitbucket reports conflicts between the PR for part 2 and release/2.1." | "Update from release/2.1" | Go to the PR |
 | waiting, base moved (PR open) | "Waiting for Anna's review. release/2.1 has 5 new commits." | "Go to the PR" | Update from release/2.1 |
 | Claude asks for the base | "Claude says the branch needs the newest release/2.1: <reason>" | "Update from release/2.1" | the More items of the state before |
@@ -2428,8 +2428,8 @@ The update and instruct routes take the part in the path or the body, as today. 
 
 #### 6.20.13 Task view
 
-- Header: key, title, "Sub-tasks: 4, one PR each", repository, profile.
-- Step strip: "Questions › Plan › Build sub-tasks (2 of 4) › Done". stepStrip gets the subtasks flag. Done counts parts merged or dropped, plus sub-tasks done in Jira.
+- Header: key, title, "Sub-tasks: 3 PRs, 1 done in Jira" (before the approval: "Sub-tasks: 4"), repository, profile.
+- Step strip: "Questions › Plan › Build sub-tasks (2 of 4) › Done". stepStrip gets the subtasks flag. Done counts code parts merged or dropped, of all code parts. No count before the parts exist.
 - The status sentence and the one primary button belong to the focused sub-task. Default focus, first match: the part of task.blocked; a part ready for its PR click; a part whose lower part merged; a part with a moved base, conflicts, or commits not on the server; the part that Claude builds; the first part that waits for review. A click on a row moves the focus.
 - Sub-task list under the status, one row each, with the actor:
 
@@ -2439,7 +2439,7 @@ The update and instruct routes take the part in the path or the body, as today. 
 | planned, review | "Waits for a review of ABC-11." | Anna | Start now |
 | planned, merge | "Waits for ABC-11 to merge." | Anna | none |
 | implementing | "Claude builds it." | Claude | none |
-| self_reviewed | "Ready. Open its PR." | you | Open the PR |
+| self_reviewed | "Ready. Push it and open its PR." | you | Push and open the PR… |
 | pr_open | "In review by Anna." | Anna | Go to the PR |
 | changes_requested | "Anna asks for changes." | you | Tell Claude (moves the focus) |
 | approved | "Approved. Waits for the merge." | merger | Go to the PR |
@@ -3102,7 +3102,7 @@ pushback.md reserves section 6.23, and add-repo.md reserves section 6.24 and AC-
 - Tell Claude answers 409 "Another part waits for you. Act on each reason first." while any part row holds a reason. The send restart of an answer or an allow takes the first open question only.
 - Run setup again (resume option setup) answers 409 "This part waits for you. Act on the first reason first." for a part whose row holds a reason. It refuses each other first reason too: with "Another part waits for you. Act on each reason first." when that reason names another part, else with the sentence above. On the red setup of the first reason of its own part, it clears that reason, the next reason moves up, and setup runs at the next GO of the part. With no first reason, the part goes on.
 - Leave it (resume option leave) replaces Dismiss since PS5-S2. It acts in state ready only, and a task leaves implementing with no waiting reason. So Leave it never moves a waiting reason up.
-- Update, Fix these too, Open the PR, and the scheduler already need task.blocked_json to be null.
+- Update, Fix these too, Push and open the PR…, and the scheduler already need task.blocked_json to be null.
 
 #### 6.25.6 UI
 
@@ -3337,14 +3337,14 @@ Acceptance criteria:
 ### 6.30 UI cleanup (user decision of 2026-11-03)
 
 - Tasks row: `TaskRowDto.progress.building` lists the ordinals of the code parts in state implementing. The meta line says "Building part 3 of 4", or "Building parts 2 and 3 of 4" while parts build at the same time. Without a part in its build, it names the first open part as before.
-- Task notifications (section 6.13): part_ready (ref: part ID and head) fires for each code part in state self_reviewed while no step of it waits or runs. The text is "Part 2 of 4 is ready for its PR.". No part_ready event fires while the part or the task holds a reason (task_part.blocked_json or task.blocked_json is set). The needs_you wait of "Needs you: open the PR" gives no event. spec_approved fires once per spec PR head while the task is in spec_approved, with "The spec is approved. You can start building.". No flow reaches spec_approved before the spec PR packages (WP-B6 to WP-B10). recoverTasks adds one needs_you event (ref `restart@<time>`) for each task that it stops. Its text is "The app restarted and stopped this task. Continue goes on from there.". Known limit: a clean stop (SIGINT, SIGTERM, or SIGHUP, src/server/main.ts stopOnSignals) cancels the runs first. A task that its cancelled run stops gets "The run was cancelled." and no event. A build that the clean stop leaves in implementing gets the event at the next start. A claim drops an event whose fact no longer holds: the part opened its PR or got a new head, the part or the task got a reason, the task left spec_approved, or the task left stopped. The digest counts each task once. This amends AC-B21 and AC-UX8: the kinds stay the three of section 6.13.
+- Task notifications (section 6.13): part_ready (ref: part ID and head) fires for each code part in state self_reviewed while no step of it waits or runs. The text is "Part 2 of 4 is ready for its PR.". No part_ready event fires while the part or the task holds a reason (task_part.blocked_json or task.blocked_json is set). The needs_you wait of "Needs you: push and open the PR" gives no event. spec_approved fires once per spec PR head while the task is in spec_approved, with "The spec is approved. You can start building.". No flow reaches spec_approved before the spec PR packages (WP-B6 to WP-B10). recoverTasks adds one needs_you event (ref `restart@<time>`) for each task that it stops. Its text is "The app restarted and stopped this task. Continue goes on from there.". Known limit: a clean stop (SIGINT, SIGTERM, or SIGHUP, src/server/main.ts stopOnSignals) cancels the runs first. A task that its cancelled run stops gets "The run was cancelled." and no event. A build that the clean stop leaves in implementing gets the event at the next start. A claim drops an event whose fact no longer holds: the part opened its PR or got a new head, the part or the task got a reason, the task left spec_approved, or the task left stopped. The digest counts each task once. This amends AC-B21 and AC-UX8: the kinds stay the three of section 6.13.
 - Jira chips of a PR: no "Build" button. POST /api/tasks keeps `originPr` for API callers. A chip with fetched text has the text button "Clear text" (accessible name "Clear text of <KEY>"). Its confirm is "Clear the <KEY> text?" with "Clear text", and the live region says "Cleared the <KEY> text.".
 - Settings, Review profiles: "Your edits to the shipped <name> profile" lists each edited field with "Edited" and, for a newer shipped value, View. It has no reset button. The small reset next to each control and "Reset to shipped" in the View dialog stay.
 - The skills index (INDEX.md) uses the shared plural: "1 file left out" and "1 key file left out".
 
 Acceptance criteria:
 1. AC-B241. With parts 2 and 3 in their build, the Tasks row says "Building parts 2 and 3 of 4". With part 2 in review and part 3 in its build, it says "Building part 3 of 4" (tests/web/tasks-model.test.ts, tests/tasks/tasks.test.ts).
-2. AC-B242. Each code part that waits for its PR gives one part_ready event per head, also when two parts build at the same time, and no needs_you event. A step of the part that runs holds the event until it ends. A reason of the part or the task holds the event until the reason ends. The browser shows "Part 1 of 1 is ready for its PR." once and no "Needs you: open the PR" (tests/tasks/notify.test.ts, tests/web/notify.test.ts, tests/e2e/task-small.e2e.ts).
+2. AC-B242. Each code part that waits for its PR gives one part_ready event per head, also when two parts build at the same time, and no needs_you event. A step of the part that runs holds the event until it ends. A reason of the part or the task holds the event until the reason ends. The browser shows "Part 1 of 1 is ready for its PR." once and no "Needs you: push and open the PR" (tests/tasks/notify.test.ts, tests/web/notify.test.ts, tests/e2e/task-small.e2e.ts).
 3. AC-B243. A task in spec_approved gives one spec_approved event with its text (tests/tasks/notify.test.ts).
 4. AC-B244. A task that the restart recovery stops gets one needs_you event with the restart text. A second recovery and the next wait check add none. A task that left stopped before the claim gives no notification (tests/tasks/notify.test.ts).
 5. AC-B245. The Jira chips of a PR have no Build button. "Clear text" asks first, Cancel and Escape keep the text, and the confirm deletes it (tests/e2e/jira.e2e.ts).
@@ -3504,10 +3504,10 @@ Screens checked against the rules:
 Small task (a one-file fix, about 80 lines):
 
 1. The user opens Tasks, clicks "Build a Jira task", enters "ABC-12" and the repository, clicks "Read the task", then "Build this task". Primary: none. Status: "Claude is reading the task and the code. About 2 min left."
-2. Status: "Claude has 2 questions before it writes the plan." Primary: "Answer 2 questions". The user keeps the recommended options and clicks "Send answers".
+2. Status: "Claude has 2 questions before it writes the plan." Primary: "Send answers". The user keeps the recommended options and clicks "Send answers".
 3. Status: "The plan is ready: small, 1 PR, about 80 changed lines." Primary: "Approve the plan". On the first task in this repository, the approval shows the command list and the warning.
 4. Status: "Claude is writing tests. About 3 min left." then "Running the tests." then "Claude checks its own change."
-5. Status: "Your change is ready and checked by Claude." Primary: "Open the PR". The confirm shows the branch, the target, the reviewers, and 80 lines. "Push and open PR".
+5. Status: "Your change is ready and checked by Claude." Primary: "Push and open the PR…". The confirm shows the branch, the target, the reviewers, and 80 lines. "Push and open PR".
 6. Status: "Waiting for Anna's review and the build. Nothing to do." Primary: "Go to the PR".
 7. After the merge: "Done. The PR merged." Primary: "Close the task".
 
@@ -3516,7 +3516,7 @@ Small task (a one-file fix, about 80 lines):
 | ABC-12  Trim spaces in user names             Size: small     |
 | Questions > Plan > [Build] > Done                             |
 | Your change is ready and checked by Claude.                   |
-| [ Open the PR ]                                   More v      |
+| [ Push and open the PR… ]                         More v      |
 |---------------------------------------------------------------|
 | Tests: 3 new, all green   Lines: 80 of 400   Time: 9 min      |
 | Questions | Spec | Plan | Log | Diff                          |

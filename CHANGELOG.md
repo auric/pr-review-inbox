@@ -9,7 +9,23 @@
 - Keys: in the post confirm and the run log, pull request keys such as q (Ask) and w (Explain) no longer act. Before, they moved the focus out of the confirm. Only Esc and ? work there.
 - Dialogs: a dialog taller than the window now scrolls inside the window. The keyboard help ("?") opens at its top, so you can read every key on a low screen.
 - Dialogs: a long dialog title now wraps before the close button. Before, the close button covered the end of the title.
-- Posts: a posted comment in "Posts to Bitbucket" now shows as plain text. Before, it showed Markdown marks such as **Blocker:**.
+- Previews: comment previews in threads, the diff, drafts, the run line, Fix, history, the Outbox, the inbox list, and "Posts to Bitbucket" now show plain text. Before, they showed Markdown marks such as **Blocker:**.
+- Speed: the app loads faster on first open. Settings, the Tasks view, the help sheet, and the Ask panel load on demand.
+- Review profiles: the Experimental section has the new switch "Second look". After the review, one more run looks only for the problems that the first run missed.
+- Review: a run whose coverage gaps repeat a run above no longer shows them in amber. Run setup lists the subagents.
+- Review: "N drafts out of date" in the post bar is a button that goes to the draft's thread.
+- Review: the run log shows expected sandbox refusals in grey as "Blocked by design".
+- Review: the review brief says which profile a change saves to, above the checks.
+- Fix: each Fix list row says why it starts ticked or not.
+- PR view: on a narrow screen, Ask, Explain, and Draft replies are in the More menu.
+- Build a Jira task: the plan screen warns when a server branch blocks the planned branch name.
+- Build a Jira task: the questions step has one "Send answers" action. "Use the recommended answers" shows after you change a choice.
+- Build a Jira task: "Open the PR" is now "Push and open the PR…", and the Tasks list says "Needs you: push and open the PR".
+- Build a Jira task: the Build form no longer preselects a repository.
+- Build a Jira task: the Task view header shows the same state words as the Tasks list, with a spinner while a step runs.
+- Build a Jira task: the plan fields are locked while the plan check or a new plan runs.
+- Build a Jira task: sub-task counts use one base. The header, the step strip, and the part labels count the same PRs.
+- Build a Jira task: the task details tabs have a "Details" heading and open on the tab of the current step.
 - Tasks: a task link opened on a narrow screen now shows the task. Before, it showed the Tasks list and the address lost the task.
 - Review profiles: "Improve prompt" now writes prompts in the style that Anthropic recommends for Opus 5.5. It uses calm wording, gives the reason for a rule, and keeps the finder broad, because a separate check step filters the findings.
 - Settings: a new Bitbucket token for the same server and user no longer cancels running reviews and task steps. A new server URL or another user still cancels them.
@@ -223,7 +239,7 @@
 - The build stops with one sentence and one button when it needs you: red tests, review points that stay, a question, a change to the plan, a file that the app does not commit, or a time limit ("Continue with 60 more minutes"). Stop and Resume work at any step. Resume starts the stopped step again from the last commit and keeps the dropped changes as a patch file.
 - Stop now ends the running Claude step at once.
 - Claude edits files only in a worktree that the app owns, with no shell, no web access, and no agents. The worktree hides the .claude folders, .mcp.json, CLAUDE.md, AGENTS.md, and git hook folders. A step that writes such a file is undone and stops the task.
-- "Open the PR" shows the branch, the target, the reviewers, and the line count. Nothing goes to Bitbucket before "Push and open PR". The app pushes only the task branch, never the target branch, and always with a lease, so it never overwrites the push of someone else. It opens one pull request, says which reviewers Bitbucket did not add, and follows the pull request in the inbox.
+- "Push and open the PR…" shows the branch, the target, the reviewers, and the line count. Nothing goes to Bitbucket before "Push and open PR". The app pushes only the task branch, never the target branch, and always with a lease, so it never overwrites the push of someone else. It opens one pull request, says which reviewers Bitbucket did not add, and follows the pull request in the inbox.
 - "Close the task" ends a task. Its branch and pull request stay.
 - This version builds small tasks: one pull request with the plan and the code. A medium or large plan waits after its approval.
 - Before the build and before each push, the app checks that the token can push to the repository, that the base branch still exists, and that no branch rule it can read forbids the task branch. A failed check stops the task with one sentence that says what to fix, and Claude starts no step.
@@ -293,7 +309,7 @@
 - A finding that the check refutes, or that repeats another finding at the same place, leaves the Drafts list. The review record lists it with the reason of the check, and Restore brings it back. The card then says "You restored it".
 - The review brief shows the checks of the profile as checkboxes, with more under "More checks", and the volume: "Only what matters", "Balanced", or "Show everything". A change saves to the profile at once.
 - The Drafts list follows the volume of the run. "Balanced" puts unsure points and nits into a "Low confidence" fold. "Only what matters" puts everything but must-fix points into a "More" fold. "Show everything" has no fold. A run keeps its view after a volume change.
-- The Drafts header and the review record count the open drafts in plain words, for example "2 must fix · 3 worth fixing · 4 low confidence".
+- The Drafts header, the review summary, and the review record count the open drafts with the card words, for example "1 blocker · 2 minors · 1 more".
 - Each finding card shows a check chip ("Checked", "Low confidence", or "Not checked"), the case that triggers the problem ("When:"), and the reason of the check. The cards in the diff show the chip too.
 - While a review runs, the run line says "Finding problems…" and then "Checking 9 findings…". A finished review shows the time of each step, and Run setup adds their tokens. The run log shows the calls of the check under "Check".
 - When the check does not finish, the review record says how many findings are not checked, with "Show log". A complete review without findings says "No problems found in the checked areas".
