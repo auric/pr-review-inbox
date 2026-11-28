@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // List pane (prototype/v3 renderList): Needs you, Waiting on others, and a folded Done group.
-// The Review runs, Ready to post, and Archive views are one flat list.
+// The Review runs and Archive views are one flat list. Ready to post adds the group "Cannot post now".
 import {
   ArchiveRestore,
   BellOff,
@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { PrRow, RunDto } from "../../shared/dto";
 import type { PrRef } from "../../shared/types";
+import { VIEW_LABEL, type View } from "../../shared/views";
 import { BUILD_WORD, buildHint } from "../pr/build";
 import type { ReadyLine } from "../publish/model";
 import { runWhy } from "../review/model";
@@ -75,6 +76,10 @@ export function ListPane(props: {
   followError: string | null;
   banner: React.ReactNode;
   filterRef: Ref<HTMLInputElement>;
+  // An empty filter result: the first other inbox view with matches, and the actions of the message.
+  elsewhere: { view: View; n: number } | null;
+  onElsewhere: (v: View) => void;
+  onClearFilter: () => void;
   onQuery: (q: string) => void;
   onRepo: (r: string | null) => void;
   onDoneOpen: (open: boolean) => void;
@@ -234,9 +239,30 @@ export function ListPane(props: {
             ),
           )
         ) : (
-          !props.candidate && (
-            <p className="m-0 px-4 py-8 text-ink-2">{props.query.trim() ? "No pull requests match this filter." : props.empty}</p>
-          )
+          !props.candidate &&
+          (props.query.trim() ? (
+            <div className="grid justify-items-start gap-3 px-4 py-8 text-ink-2">
+              <p className="m-0">No pull requests match this filter.</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Button variant="outline" size="sm" onClick={props.onClearFilter}>
+                  <X aria-hidden data-icon="inline-start" />
+                  Clear filter
+                </Button>
+                {props.elsewhere && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="px-0"
+                    onClick={() => props.elsewhere && props.onElsewhere(props.elsewhere.view)}
+                  >
+                    {props.elsewhere.n} {props.elsewhere.n === 1 ? "match" : "matches"} in {VIEW_LABEL[props.elsewhere.view]}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="m-0 px-4 py-8 text-ink-2">{props.empty}</p>
+          ))
         )}
       </div>
       <footer className="rl-wide-only flex flex-wrap gap-x-3 gap-y-1 border-t px-4 py-2 text-xs text-muted-foreground">

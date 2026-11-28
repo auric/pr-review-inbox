@@ -5,7 +5,7 @@
 // of the reviewed PR). The run log footer shows the stack line. Runs against serve.ts only: the fake Bitbucket, a temp git remote, and
 // the fake Claude Code CLI. tests/review/stack.test.ts covers the detection.
 import { expect, type Page, test } from "@playwright/test";
-import { control, E2E_TOKEN, FAKE_URL, openApp } from "./control";
+import { control, E2E_TOKEN, FAKE_URL, openAdvanced, openApp } from "./control";
 
 const TITLE = "Batch cache writes in the sync worker";
 const RUN_MS = 60_000;
@@ -25,6 +25,7 @@ test("a review with Stacked PRs on shows the stack line of the child PR in the r
   await expect(page.getByLabel("Access token")).toBeHidden();
   await control("state", {});
   await page.getByRole("button", { name: "Settings" }).click();
+  await openAdvanced(page, 1);
   const stack = page.getByLabel("Stacked PRs of profile 1", { exact: true });
   await expect(stack).not.toBeChecked();
   await stack.check();

@@ -5,7 +5,19 @@
 // and the settings section links.
 // Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake Claude Code CLI.
 import { type APIRequestContext, test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, addOwnProfiles, control, E2E_TOKEN, FAKE_URL, openApp, runAgents, runMcp, runSkills, testCheckSkill } from "./control";
+import {
+  APP_PORT,
+  addOwnProfiles,
+  control,
+  E2E_TOKEN,
+  FAKE_URL,
+  openAdvanced,
+  openApp,
+  runAgents,
+  runMcp,
+  runSkills,
+  testCheckSkill,
+} from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const TITLE = "Batch cache writes in the sync worker";
@@ -279,6 +291,7 @@ test("reset brings back the two shipped profiles", async ({ page, request }) => 
 test("skills picked in the dialog save at once and are copied into the run folder", async ({ page, request }) => {
   await connect(page);
   await openSettings(page);
+  await openAdvanced(page, 1);
   const chips = page.getByRole("list", { name: "Skills of profile 1" });
   await expect(chips).toHaveCount(0);
   await page.getByRole("button", { name: "Choose… skills of profile 1" }).click();
@@ -319,6 +332,7 @@ test("an Always use skill shows on its chip, goes first, and blocks the review w
     "Skill test-check is marked Always use, but it is not found. Enable the plugin again, or remove the Always use mark in Settings > Review profiles.";
   await connect(page);
   await openSettings(page);
+  await openAdvanced(page, 1);
   await page.getByRole("button", { name: "Choose… skills of profile 1" }).click();
   const dialog = page.getByRole("dialog", { name: "Skills of Review" });
   // Every row has the mark, as its own box outside the row label. It stays disabled until the skill is ticked.
@@ -381,6 +395,11 @@ test("an Always use skill shows on its chip, goes first, and blocks the review w
   await expect(brief.getByRole("button", { name: "Start review" })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await openSettings(page);
+  // ux-review S6: the closed Advanced fold names the missing skill.
+  await expect(page.locator("#profile-0-advanced > summary")).toHaveText(
+    "Advanced of profile 1: Not found: test-check. 2 skills, no MCP servers",
+  );
+  await openAdvanced(page, 1);
   await expect(chips.getByRole("listitem")).toHaveText(["test-check · Always, not found", "style"]);
 });
 
@@ -388,6 +407,7 @@ test("an Always use skill shows on its chip, goes first, and blocks the review w
 test("an MCP server picked in the dialog gets only its ticked tools in the run", async ({ page, request }) => {
   await connect(page);
   await openSettings(page);
+  await openAdvanced(page, 1);
   await page.getByRole("button", { name: "Choose… MCP servers of profile 1" }).click();
   const dialog = page.getByRole("dialog", { name: "MCP servers of Review" });
   await expect(dialog.getByRole("checkbox", { name: /^e2e-plugin:docs Local command, plugin e2e-plugin$/ })).toBeVisible();
@@ -477,6 +497,7 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   });
   await connect(page);
   await openSettings(page);
+  await openAdvanced(page, 1);
   await page.getByRole("button", { name: "Choose… skills of profile 1" }).click();
   const skills = page.getByRole("dialog", { name: "Skills of Review" });
   await skills.getByRole("checkbox", { name: /^test-check test-check/ }).check();
@@ -514,6 +535,7 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   await ask.getByRole("button", { name: "Cancel" }).click();
   await expect(ask).toHaveCount(0);
   await expect(copy).toBeFocused();
+  await openAdvanced(page, 4);
   await expect(page.getByRole("list", { name: "Skills of profile 4" })).toHaveCount(0);
 
   const before = puts.length;
@@ -535,6 +557,7 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
 
   await reloadSettings(page);
   for (const n of [2, 3, 4]) {
+    await openAdvanced(page, n);
     await expect(page.getByRole("list", { name: `Skills of profile ${n}` }).getByRole("listitem")).toHaveText([
       "test-check · Always",
       "style",
@@ -626,6 +649,7 @@ test("the run setup saves model, effort, and reviewer agents; the run row and th
   await expect(runRow(page).locator("[data-run-setup]")).toHaveText("Model and effort: claude-haiku-5-5, medium effort");
 
   await openSettings(page);
+  await openAdvanced(page, 1);
   // The run env names no model, so the default model and its effort are unknown. An alias has a known default effort.
   await expect(field(page, "Model", 1).locator("option").first()).toHaveText("Default");
   await expect(field(page, "Effort", 1).locator("option").first()).toHaveText("Default");
@@ -730,6 +754,7 @@ test("Language checks: on for Review and Security, saved at once, and a review r
 test("Git history: off by default, saved at once as the variant, and still on after a reload", async ({ page, request }) => {
   await connect(page);
   await openSettings(page);
+  await openAdvanced(page, 1);
   const history = field(page, "Git history", 1);
   await expect(history).not.toBeChecked();
   await expect(page.locator("#profile-0-history-help")).toHaveText(
@@ -739,6 +764,7 @@ test("Git history: off by default, saved at once as the variant, and still on af
   await saved(page);
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["git-history"]);
   await reloadSettings(page);
+  await openAdvanced(page, 1);
   await expect(field(page, "Git history", 1)).toBeChecked();
   await expect(field(page, "Git history", 2)).not.toBeChecked();
   await field(page, "Git history", 1).uncheck();
@@ -747,6 +773,33 @@ test("Git history: off by default, saved at once as the variant, and still on af
 });
 
 // The closed "Experimental" fold of each profile (src/web/settings/profiles.ts EXPERIMENTAL).
+// ux-review S6: Basics stay in view. The Advanced fold of each profile holds the rarely changed controls.
+test("Advanced: the fold starts closed with a summary, opens by keyboard, and names a field problem when closed", async ({ page }) => {
+  await connect(page);
+  await openSettings(page);
+  const fold = page.locator("#profile-0-advanced");
+  const summary = fold.locator("summary");
+  await expect(fold).not.toHaveAttribute("open");
+  await expect(summary).toHaveText("Advanced of profile 1: no skills, no MCP servers");
+  await expect(field(page, "Turn cap", 1)).toBeHidden();
+  await expect(page.getByRole("button", { name: "Choose… skills of profile 1" })).toBeHidden();
+  await expect(field(page, "Explain only", 1)).toBeVisible();
+  await expect(field(page, "Language checks", 1)).toBeVisible();
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("open");
+  await expect(field(page, "Turn cap", 1)).toBeVisible();
+  await field(page, "Thorough review", 1).check();
+  await expect(summary).toHaveText("Advanced of profile 1: Thorough review, no skills, no MCP servers");
+  await field(page, "Thorough review", 1).uncheck();
+  await field(page, "Turn cap", 1).fill("0");
+  await summary.focus();
+  await page.keyboard.press("Space");
+  await expect(fold).not.toHaveAttribute("open");
+  await expect(summary).toHaveText("Advanced of profile 1: a marked field is not saved");
+  await expect(page.getByText("Enter a turn cap from", { exact: false })).toBeVisible();
+});
+
 test("Experimental: the fold starts closed, a switch saves its variant at once, and it is still on after a reload", async ({
   page,
   request,
@@ -901,21 +954,21 @@ test("the settings section links mark the section in view: at once on a click, o
   // Scroll: the end of the pane marks the last section, also when its heading cannot reach the top. The top marks the first.
   await pane.hover({ position: { x: 8, y: 8 } });
   await page.mouse.wheel(0, 50_000);
-  await expect(current).toHaveText("Project instructions");
+  await expect(current).toHaveText("Run limits");
   await page.mouse.wheel(0, -50_000);
   await expect(current).toHaveText("Connection");
   // A heading at the top of the pane marks its section, also when the section is short.
   await pane.evaluate((e) => {
-    const h = document.getElementById("h-appearance");
+    const h = document.getElementById("h-commands");
     if (h) e.scrollTop += h.getBoundingClientRect().top - e.getBoundingClientRect().top - 20;
   });
-  await expect(current).toHaveText("Appearance");
+  await expect(current).toHaveText("Commands");
 
   // A narrow pane scrolls the links sideways and keeps the marked link in view.
   await page.setViewportSize({ width: 400, height: 800 });
   await pane.hover({ position: { x: 8, y: 8 } });
   await page.mouse.wheel(0, 50_000);
-  await expect(current).toHaveText("Project instructions");
+  await expect(current).toHaveText("Run limits");
   await expect(current).toBeInViewport({ ratio: 1 });
   await page.mouse.wheel(0, -50_000);
   await expect(current).toHaveText("Connection");

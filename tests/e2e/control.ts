@@ -103,6 +103,13 @@ export async function addOwnProfiles(page: Page): Promise<void> {
   await page.reload();
 }
 
+// ux-review S6: opens the Advanced fold of profile n (from 1) in Settings. A closed fold hides its controls from clicks.
+export async function openAdvanced(page: Page, n: number): Promise<void> {
+  const fold = page.locator(`#profile-${n - 1}-advanced`);
+  if (!(await fold.evaluate((d) => (d as HTMLDetailsElement).open))) await fold.locator("> summary").click();
+  await page.locator(`#profile-${n - 1}-setup`).waitFor({ state: "visible" });
+}
+
 // Apply and commit does real git work in a temp clone. A loaded runner can take much longer than 5 s.
 export const COMMIT_MS = 30_000;
 

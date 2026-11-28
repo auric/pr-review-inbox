@@ -65,7 +65,7 @@ export function Sidebar(props: {
   counts: Record<View, number>;
   // The PRs with a review run, and whether a review runs now.
   runs: { count: number; running: boolean };
-  // The PRs with accepted items (prototype/v3 AIVIEWS.post).
+  // The PRs with items that can post now (prototype/v3 AIVIEWS.post). A PR with only blocked drafts does not count.
   post: number;
   // The tasks that wait for the user (docs/plans/review-v2/spec.md section 6.12).
   tasks: number;

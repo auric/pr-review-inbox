@@ -24,6 +24,7 @@ export const SETTINGS_SECTIONS = [
   "commands",
   "clones",
   "instructions",
+  "limits",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 

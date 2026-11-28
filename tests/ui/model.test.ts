@@ -18,6 +18,8 @@ import {
   initials,
   movedCount,
   navIds,
+  otherMatch,
+  postGroups,
   repoTree,
   rereviewText,
   restoreWords,
@@ -102,6 +104,36 @@ describe("inbox groups", () => {
     // At the last open row, j stays. k from a folded row restarts at the top.
     expect(reduceKey(s, "j", ctx).state.selected).toBe(4);
     expect(reduceKey({ ...s, selected: 5 }, "k", ctx).state.selected).toBe(1);
+  });
+
+  test("Ready to post: rows with posts come first, rows with only blocked drafts go under Cannot post now", () => {
+    const rows = [row({ id: 1 }), row({ id: 2 }), row({ id: 3 })];
+    const blocked = new Set([2]);
+    expect(postGroups(rows, (id) => blocked.has(id)).map((g) => [g.id, g.label, g.rows.map((p) => p.id)])).toEqual([
+      ["flat", "", [1, 3]],
+      ["blocked", "Cannot post now", [2]],
+    ]);
+    // An empty group is left out, and j and k move over both groups.
+    expect(postGroups(rows, () => true).map((g) => g.id)).toEqual(["blocked"]);
+    expect(postGroups(rows, () => false).map((g) => g.id)).toEqual(["flat"]);
+    expect(
+      navIds(
+        postGroups(rows, (id) => blocked.has(id)),
+        false,
+      ),
+    ).toEqual([1, 3, 2]);
+  });
+
+  test("an empty filter names the first other inbox view with a match", () => {
+    const prs = [
+      row({ id: 1, title: "Lock fix", role: "AUTHOR", group: "quiet" }),
+      row({ id: 2, title: "Cache", role: "REVIEWER", unread: 1, group: "comments" }),
+    ];
+    // Needs you holds only row 2, so "lock" matches in My PRs.
+    expect(otherMatch(prs, "needs", "lock")).toEqual({ view: "mine", n: 1 });
+    expect(otherMatch(prs, "mine", "lock")).toEqual({ view: "following", n: 1 });
+    expect(otherMatch(prs, "needs", "nothing")).toBeNull();
+    expect(otherMatch(prs, "needs", "  ")).toBeNull();
   });
 });
 

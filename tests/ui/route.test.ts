@@ -2,7 +2,16 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 import { describe, expect, test } from "bun:test";
-import { formatRoute, type ListRoute, listRoute, navMode, parseRoute, type Route, type SettingsSection } from "../../src/web/lib/route";
+import {
+  formatRoute,
+  type ListRoute,
+  listRoute,
+  navMode,
+  parseRoute,
+  type Route,
+  SETTINGS_SECTIONS,
+  type SettingsSection,
+} from "../../src/web/lib/route";
 
 // The browser gives the path percent-encoded and the query with its "?".
 const parse = (url: string) => {
@@ -103,6 +112,15 @@ describe("unknown and stale routes", () => {
   test("an unknown settings section gives the top of Settings. A profile needs the profiles section.", () => {
     expect(parse("/settings/nothing")).toEqual({ kind: "settings", section: null, profile: null });
     expect(parse("/settings/checks/general")).toEqual({ kind: "settings", section: "checks", profile: null });
+  });
+
+  test("ux-review S7: the regrouped Settings keeps every old section URL and adds Run limits", () => {
+    for (const section of SETTINGS_SECTIONS) {
+      expect(parse(`/settings/${section}`)).toEqual({ kind: "settings", section, profile: null });
+      expect(formatRoute({ kind: "settings", section, profile: null })).toBe(`/settings/${section}`);
+    }
+    const before = ["connection", "checks", "notifications", "posts", "appearance", "profiles", "quality", "task-ids", "tracker", "ci"];
+    expect(SETTINGS_SECTIONS).toEqual(expect.arrayContaining([...before, "tasks", "commands", "clones", "instructions", "limits"]));
   });
 
   test("a percent-encoded tilde reads as the tilde, so the format gives the plain form", () => {

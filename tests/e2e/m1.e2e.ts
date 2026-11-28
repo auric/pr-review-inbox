@@ -415,7 +415,10 @@ test("settings: the section links focus each section, each section says how it s
   await expect(settings).toHaveAttribute("aria-current", "page");
   const links = page.getByRole("navigation", { name: "Settings sections" });
   await expect(links.getByRole("link").first()).toHaveText("Connection");
-  await expect(links.getByRole("link").last()).toHaveText("Project instructions");
+  // ux-review S7: four groups, and App ends with Run limits.
+  for (const group of ["Connections", "Review", "Tasks", "App"]) await expect(links.getByRole("list", { name: group })).toBeVisible();
+  await expect(links.getByRole("list", { name: "App" }).getByRole("link")).toHaveText(["Notifications", "Appearance", "Run limits"]);
+  await expect(links.getByRole("link").last()).toHaveText("Run limits");
 
   await links.getByRole("link", { name: "Clones" }).click();
   await expect(page.getByRole("heading", { name: "Clones" })).toBeFocused();
@@ -559,6 +562,28 @@ test("keys j, k, Enter, Esc, /, n, N, o, g f, and ? work", async ({ page }) => {
 });
 
 // Elements of a pane that end right of the pane edge, with 0.5 px for subpixel rounding.
+test("ux-review S14: an empty filter shows one message with Clear filter and a link to the matches in another view", async ({ page }) => {
+  await connect(page, false);
+  await nav(page, "My PRs").click();
+  const filter = page.getByLabel("Filter the list");
+  await filter.fill("export");
+  await expect(page.locator("#rows")).toContainText("No pull requests match this filter.");
+  // The detail pane shows no second message.
+  await expect(page.locator("section[aria-label='Details']")).not.toContainText("matches the filter");
+  const other = page.locator("#rows").getByRole("button", { name: /^1 match in (Needs you|Reviewing)$/ });
+  await expect(other).toBeVisible();
+  await other.click();
+  await expect(row(page, TITLE.c)).toBeVisible();
+  await expect(filter).toHaveValue("export");
+  // No view has a match: Clear filter only. It empties the field and gives the focus back to it.
+  await filter.fill("no such pull request");
+  await expect(page.locator("#rows").getByRole("button", { name: /match/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear filter" }).click();
+  await expect(filter).toHaveValue("");
+  await expect(filter).toBeFocused();
+  await expect(row(page, TITLE.c)).toBeVisible();
+});
+
 const outside = (pane: Locator, parts = "*") =>
   pane.evaluate((el, sel) => {
     const edge = el.getBoundingClientRect().right + 0.5;
@@ -647,6 +672,9 @@ test("a read row keeps its place, so the next unread row is not shown and read; 
   await expect(row(page, firstTitle)).not.toContainText("1 new");
   const chip = page.getByRole("button", { name: "1 updated · re-sort" });
   await expect(chip).toBeVisible();
+  // ux-review S3: the list header shows the sidebar count, also while the chip shows.
+  const sideCount = async () => (await nav(page, "Needs you").getAttribute("aria-label"))?.replace("Needs you: ", "");
+  await expect(page.locator("#view-name + span")).toHaveText(`${await sideCount()} pull requests`);
   // Longer than the 1 s ack batch plus one retry window.
   await page.waitForTimeout(2500);
   await expect(rows.nth(0)).toContainText(firstTitle);
@@ -661,6 +689,18 @@ test("a read row keeps its place, so the next unread row is not shown and read; 
   await expect(detailTitle(page)).toHaveText(firstTitle);
   await expect(row(page, firstTitle)).toHaveAttribute("aria-current", "true");
   expect((await prRow(request, secondTitle)).unread).toBe(1);
+});
+
+test("ux-review S3: a selected PR that leaves the view stays in the list, and the header keeps the sidebar count", async ({ page }) => {
+  await connect(page, false);
+  await park(page, TITLE.c);
+  const side = async () => Number((await nav(page, "Reviewing").getAttribute("aria-label"))?.replace("Reviewing: ", ""));
+  const before = await side();
+  await control("state", { merge: "merged" });
+  await expect.poll(side).toBe(before - 1);
+  // The selected row stays in place, but it is no longer one of the view's pull requests.
+  await expect(row(page, TITLE.c)).toBeVisible();
+  await expect(page.locator("#view-name + span")).toHaveText(`${before - 1} pull requests`);
 });
 
 test("my PR without an answer waits for review in My PRs, not in Done", async ({ page }) => {

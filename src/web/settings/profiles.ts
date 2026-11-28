@@ -495,6 +495,7 @@ export type Part =
   | "twice"
   | "history"
   | "experimental"
+  | "advanced"
   | "lenses3"
   | "handoff"
   | "architecture"
@@ -604,6 +605,23 @@ export const profileLabel = (d: Draft, i: number) => d.name.trim() || `profile $
 const count = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : `no ${word}s`);
 export const setupSummary = (d: Draft, label: string) =>
   `${label} has ${count(d.skills.length, "skill")} and ${count(d.mcp.length, "MCP server")}. Refuted findings: ${OUTCOME_NAME[d.verifier.outcome]}.`;
+// ux-review S6: the fields in the Advanced fold of a profile. The fold summary names a problem in one of them.
+export const ADVANCED_FIELDS: readonly Field[] = ["maxTurns", "model", "advisor", "reviewerModel", "verifierModel"];
+const OPT_INS: readonly (readonly [Variant, string])[] = [
+  ["stack", "Stacked PRs"],
+  ["submodules", "Submodule changes"],
+  ["twice", "Thorough review"],
+  ["git-history", "Git history"],
+];
+// The line of the closed Advanced fold: the opt-in context that is on, and the skills and MCP servers. notFound: the picked skills
+// and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not found blocks a review.
+export const advancedSummary = (d: Draft, notFound: readonly string[] = []) =>
+  (notFound.length ? `Not found: ${notFound.join(", ")}. ` : "") +
+  [
+    ...OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w),
+    count(d.skills.length, "skill"),
+    count(d.mcp.length, "MCP server"),
+  ].join(", ");
 export const copiedText = (label: string, n: number) =>
   `Saved. ${count(n, "profile")} got the skills, MCP servers, and refuted findings choice of ${label}.`;
 // spec.md section 1.8: the names of the verifier outcomes in the editor.

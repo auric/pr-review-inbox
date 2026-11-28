@@ -6,7 +6,7 @@
 // Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake Claude Code CLI, which answers arm 2 by its run folder
 // "<id>-2". tests/review/twice.test.ts covers the runs and the merge.
 import { expect, type Page, test } from "@playwright/test";
-import { control, E2E_TOKEN, FAKE_URL, openApp } from "./control";
+import { control, E2E_TOKEN, FAKE_URL, openAdvanced, openApp } from "./control";
 
 const TITLE = "Batch cache writes in the sync worker";
 const RUN_MS = 60_000;
@@ -68,6 +68,7 @@ async function connect(page: Page) {
   await control("state", {});
   // The switch saves at once. A reload shows it on.
   await page.getByRole("button", { name: "Settings" }).click();
+  await openAdvanced(page, 1);
   const twice = page.getByLabel("Thorough review of profile 1", { exact: true });
   await expect(twice).not.toBeChecked();
   await twice.check();

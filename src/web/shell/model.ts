@@ -76,7 +76,29 @@ export function filterRows(prs: PrRow[], view: View, repo: string | null, q: str
 }
 
 // "flat": the one list of the Review runs, Ready to post, and Archive views. Its label is empty, so the list shows no group head.
-export type ListGroup = { id: (typeof GROUPS)[number][0] | "flat"; label: string; rows: PrRow[] };
+// "blocked": the Ready to post rows whose accepted drafts all cannot post now.
+export type ListGroup = { id: (typeof GROUPS)[number][0] | "flat" | "blocked"; label: string; rows: PrRow[] };
+
+// The Ready to post view (ux-review S5): the rows with posts first, then the rows with only blocked drafts under their own head.
+// blockedOnly: true when the post plan of the PR has blocked drafts and no posts.
+export function postGroups(rows: PrRow[], blockedOnly: (id: number) => boolean): ListGroup[] {
+  const groups: ListGroup[] = [
+    { id: "flat", label: "", rows: rows.filter((p) => !blockedOnly(p.id)) },
+    { id: "blocked", label: "Cannot post now", rows: rows.filter((p) => blockedOnly(p.id)) },
+  ];
+  return groups.filter((g) => g.rows.length > 0);
+}
+
+// ux-review S14: the first inbox view other than the current one with rows that match q. null: no filter, or no other match.
+export function otherMatch(prs: PrRow[], current: string, q: string): { view: View; n: number } | null {
+  if (!q.trim()) return null;
+  for (const view of Object.keys(VIEWS) as View[]) {
+    if (view === current) continue;
+    const n = filterRows(prs, view, null, q).length;
+    if (n > 0) return { view, n };
+  }
+  return null;
+}
 
 // prototype/v3 grouped(): the three inbox groups, without empty ones. Rows keep the given order.
 // groupOf: the reason that places a row. A frozen list gives the reason at freeze time.

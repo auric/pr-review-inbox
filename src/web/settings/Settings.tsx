@@ -24,6 +24,7 @@ import { JiraSettings } from "./JiraSettings";
 import { ProjectInstructions } from "./ProjectInstructions";
 import { ReviewProfiles } from "./ReviewProfiles";
 import { ReviewQuality } from "./ReviewQuality";
+import { RunLimits } from "./RunLimits";
 import { TaskCommands } from "./TaskCommands";
 import { TaskRules } from "./TaskRules";
 
@@ -63,6 +64,7 @@ const HEADINGS: Record<SettingsSection, string> = {
   commands: "h-commands",
   clones: "h-clones",
   instructions: "h-instructions",
+  limits: "h-limits",
 };
 
 // A heading above this part of the pane height is in view. The line stays near the top, so a short section such as Checks also gets its turn.
@@ -175,26 +177,49 @@ export function Settings({
   const [token, setToken] = useState("");
   const memory = settings.tokenStorage === "memory";
   const missing = settings.baseUrl !== null && !settings.tokenStored;
+  // ux-review S7: four groups of sections. The page shows the sections in this order, and the section spy needs the same order.
   // The sections below Connection show only after the first connection.
-  const sections: [SettingsSection, string][] =
+  const groups: [string, [SettingsSection, string][]][] =
     settings.baseUrl === null
       ? []
       : [
-          ["connection", "Connection"],
-          ["checks", "Checks"],
-          ["notifications", "Notifications"],
-          ["posts", "Posts"],
-          ["appearance", "Appearance"],
-          ["profiles", "Review profiles"],
-          ["quality", "Review quality"],
-          ["task-ids", "Task IDs"],
-          ...(tracker ? ([["tracker", tracker.name]] as [SettingsSection, string][]) : []),
-          ["ci", "CI server"],
-          ["tasks", "Tasks"],
-          ["commands", "Commands"],
-          ["clones", "Clones"],
-          ["instructions", "Project instructions"],
+          [
+            "Connections",
+            [
+              ["connection", "Connection"],
+              ...(tracker ? ([["tracker", tracker.name]] as [SettingsSection, string][]) : []),
+              ["ci", "CI server"],
+              ["task-ids", "Task IDs"],
+            ],
+          ],
+          [
+            "Review",
+            [
+              ["profiles", "Review profiles"],
+              ["checks", "Checks"],
+              ["posts", "Posts"],
+              ["instructions", "Project instructions"],
+              ["quality", "Review quality"],
+            ],
+          ],
+          [
+            "Tasks",
+            [
+              ["tasks", "Tasks"],
+              ["commands", "Commands"],
+              ["clones", "Clones"],
+            ],
+          ],
+          [
+            "App",
+            [
+              ["notifications", "Notifications"],
+              ["appearance", "Appearance"],
+              ["limits", "Run limits"],
+            ],
+          ],
         ];
+  const sections = groups.flatMap(([, list]) => list);
   const spy = useSectionSpy(sections.map(([s]) => HEADINGS[s]));
   const { hold, pane } = spy;
   // ReviewProfiles scrolls to the profile on each new target, so the target changes only with at.
@@ -262,33 +287,45 @@ export function Settings({
             {/* The pill names the section in view, also by its shape. A narrow pane scrolls the links sideways. Its padding keeps the focus ring unclipped. */}
             <ul
               ref={spy.nav}
-              className="relative -mx-2 flex list-none flex-wrap gap-x-1 gap-y-1 p-0 text-sm max-[759px]:-mx-3 max-[759px]:flex-nowrap max-[759px]:overflow-x-auto max-[759px]:p-1 max-[759px]:[scrollbar-width:thin]"
+              className="relative -mx-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-sm max-[759px]:-mx-3 max-[759px]:flex-nowrap max-[759px]:overflow-x-auto max-[759px]:p-1 max-[759px]:[scrollbar-width:thin]"
             >
-              {sections.map(([section, label]) => {
-                const id = HEADINGS[section];
-                const on = spy.active === id;
-                return (
-                  <li key={id} className="shrink-0">
-                    <a
-                      href={`/settings/${section}`}
-                      data-sec={id}
-                      aria-current={on || undefined}
-                      className={cn(
-                        "block rounded-md px-2 py-0.5 font-medium whitespace-nowrap transition-colors duration-150",
-                        on ? "bg-sel text-foreground" : "text-pen hover:bg-hover",
-                      )}
-                      onClick={(e) => {
-                        if (!plainClick(e)) return;
-                        hold(id);
-                        jump(e, id);
-                        onSection(section);
-                      }}
-                    >
-                      {label}
-                    </a>
-                  </li>
-                );
-              })}
+              {groups.map(([group, list]) => (
+                <li key={group} className="flex min-w-0 shrink-0 items-baseline gap-x-1">
+                  <span id={`sec-group-${group}`} className="px-1 text-xs font-semibold text-muted-foreground">
+                    {group}
+                  </span>
+                  <ul
+                    aria-labelledby={`sec-group-${group}`}
+                    className="m-0 flex list-none flex-wrap gap-x-1 gap-y-1 p-0 max-[759px]:flex-nowrap"
+                  >
+                    {list.map(([section, label]) => {
+                      const id = HEADINGS[section];
+                      const on = spy.active === id;
+                      return (
+                        <li key={id} className="shrink-0">
+                          <a
+                            href={`/settings/${section}`}
+                            data-sec={id}
+                            aria-current={on || undefined}
+                            className={cn(
+                              "block rounded-md px-2 py-0.5 font-medium whitespace-nowrap transition-colors duration-150",
+                              on ? "bg-sel text-foreground" : "text-pen hover:bg-hover",
+                            )}
+                            onClick={(e) => {
+                              if (!plainClick(e)) return;
+                              hold(id);
+                              jump(e, id);
+                              onSection(section);
+                            }}
+                          >
+                            {label}
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))}
             </ul>
           </nav>
         )}
@@ -378,19 +415,24 @@ export function Settings({
             </div>
           </form>
         </section>
-        {settings.baseUrl !== null && <Checks settings={settings} />}
-        {settings.baseUrl !== null && <Notifications settings={settings} />}
-        {settings.baseUrl !== null && <AiMark settings={settings} />}
-        {settings.baseUrl !== null && <Appearance />}
-        {settings.baseUrl !== null && <ReviewProfiles settings={settings} target={target} />}
-        {settings.baseUrl !== null && <ReviewQuality />}
-        {settings.baseUrl !== null && <TaskRules settings={settings} prs={prs} selected={selected} />}
-        {settings.baseUrl !== null && <JiraSettings settings={settings} />}
-        {settings.baseUrl !== null && <CiSettings settings={settings} />}
-        {settings.baseUrl !== null && <BranchPrefixes settings={settings} />}
-        {settings.baseUrl !== null && <TaskCommands />}
-        {settings.baseUrl !== null && <Clones settings={settings} />}
-        {settings.baseUrl !== null && <ProjectInstructions />}
+        {settings.baseUrl !== null && (
+          <>
+            <JiraSettings settings={settings} />
+            <CiSettings settings={settings} />
+            <TaskRules settings={settings} prs={prs} selected={selected} />
+            <ReviewProfiles settings={settings} target={target} />
+            <Checks settings={settings} />
+            <AiMark settings={settings} />
+            <ProjectInstructions />
+            <ReviewQuality />
+            <BranchPrefixes settings={settings} />
+            <TaskCommands />
+            <Clones settings={settings} />
+            <Notifications settings={settings} />
+            <Appearance />
+            <RunLimits settings={settings} shared />
+          </>
+        )}
         <About />
         <div ref={spy.end} aria-hidden className="h-px" />
       </div>

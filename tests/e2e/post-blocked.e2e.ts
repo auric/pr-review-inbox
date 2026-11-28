@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Thread outcome (docs/plans/thread-outcome.md WP-U2): the confirm groups the drafts that cannot post by reason, refreshes while it is
-// open, and offers the thread link and the action of each reason. The post bar and the Ready to post view count them.
+// open, and offers the thread link and the action of each reason. The post bar counts them. The Ready to post view lists them under "Cannot post now" and does not count them.
 import { expect, type Page, test } from "@playwright/test";
 import { control, E2E_TOKEN, FAKE_URL, MARK, openApp, posts, writes } from "./control";
 
@@ -33,7 +33,7 @@ async function connect(page: Page) {
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
 }
 
-test("an out-of-date draft: the open confirm refreshes into its group, the bar and Ready to post count it, and the thread link and Reply to the newest as is work", async ({
+test("an out-of-date draft: the open confirm refreshes into its group, the bar counts it, Ready to post lists it under Cannot post now, and the thread link and Reply to the newest as is work", async ({
   page,
 }) => {
   await connect(page);
@@ -75,7 +75,8 @@ test("an out-of-date draft: the open confirm refreshes into its group, the bar a
   await page.keyboard.press("Escape");
   await expect(box).toBeHidden();
 
-  // The bar counts the out-of-date draft. The Ready to post view lists the PR with only a blocked draft.
+  // The bar counts the out-of-date draft. ux-review S5: Ready to post counts only PRs with posts, and lists the PR with only a
+  // blocked draft under "Cannot post now".
   const note = page.getByRole("button", { name: "1 draft out of date", exact: true });
   await expect(note).toBeVisible();
   // The note is a button: it shows the thread of the out-of-date draft.
@@ -83,9 +84,11 @@ test("an out-of-date draft: the open confirm refreshes into its group, the bar a
   await note.click();
   await expect(thread(page, ROOT)).toBeInViewport();
   expect(await page.evaluate((id) => !!document.activeElement?.closest(`#t-${id}`), ROOT)).toBe(true);
-  await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 1");
+  await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 0");
   await page.locator("#nav-post").click();
-  const row = page.locator("[data-row]", { hasText: TITLE }).first();
+  await expect(page.locator("#view-name + span")).toHaveText("0 pull requests");
+  const blocked = page.getByRole("region", { name: /^Cannot post now/ });
+  const row = blocked.locator("[data-row]", { hasText: TITLE }).first();
   await expect(row).toContainText("1 cannot post");
   await expect(row).not.toContainText("Ready:");
 

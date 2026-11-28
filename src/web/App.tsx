@@ -78,6 +78,8 @@ import {
   matches,
   movedCount,
   navIds,
+  otherMatch,
+  postGroups,
   repoTree,
   type Slot,
   statusInfo,
@@ -301,8 +303,17 @@ function Shell({ stale }: { stale: boolean }) {
       : view === "runs"
         ? runRows(all, latest, query)
         : all.filter((p) => ready.has(p.id) && matches(p, query));
+  // ux-review S3 and S5: the sidebar and the list header count the same rows. Ready to post counts only PRs with posts.
+  const postable = (p: PrRow) => !!ready.get(p.id)?.posts.length;
+  const listCount = aiView && view === "post" ? live.filter(postable).length : live.length;
   const layout = (list: PrRow[], groupOf?: (p: PrRow) => Group): ListGroup[] =>
-    aiView || archiveView ? (list.length ? [{ id: "flat", label: "", rows: list }] : []) : groupRows(list, groupOf);
+    aiView && view === "post"
+      ? postGroups(list, (id) => ready.get(id)?.posts.length === 0)
+      : aiView || archiveView
+        ? list.length
+          ? [{ id: "flat", label: "", rows: list }]
+          : []
+        : groupRows(list, groupOf);
   // A view, repository, or filter change, or the re-sort chip, gives the server order again.
   const scope = JSON.stringify([view, repo, query]);
   const prev = frozen.scope === scope ? frozen.slots : [];
@@ -721,7 +732,7 @@ function Shell({ stale }: { stale: boolean }) {
         view={showSettings || repo ? null : view}
         counts={viewCounts(all)}
         runs={{ count: all.filter((p) => latest.has(p.id)).length, running }}
-        post={all.filter((p) => ready.has(p.id)).length}
+        post={all.filter(postable).length}
         tasks={taskRows?.filter((r) => rowStatus(r).needsYou).length ?? 0}
         repos={repoTree(all)}
         repo={repo}
@@ -772,7 +783,7 @@ function Shell({ stale }: { stale: boolean }) {
               repo ??
               (view === "runs" ? "Review runs" : view === "post" ? "Ready to post" : view === "archive" ? "Archive" : VIEW_LABEL[view])
             }
-            count={rows.length}
+            count={listCount}
             groups={groups}
             updated={updated}
             onResort={() => {
@@ -799,6 +810,15 @@ function Shell({ stale }: { stale: boolean }) {
             followError={follow.error && !isStale(follow.error) ? follow.error.message : null}
             banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings()} />}
             filterRef={filterRef}
+            elsewhere={!rows.length && !repo ? otherMatch(all, view, query) : null}
+            onElsewhere={(v) => {
+              setView(v);
+              go({ mobile: "list", focus: "list" }, "focus-list");
+            }}
+            onClearFilter={() => {
+              setQuery("");
+              go({ focus: "list" }, "focus-filter");
+            }}
             onQuery={(q) => {
               setQuery(q);
               if (follow.error) follow.reset();
@@ -967,19 +987,17 @@ function Shell({ stale }: { stale: boolean }) {
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
-              ) : (
+              ) : !all.length || rows.length || !query.trim() ? (
                 <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
                   <p className="m-0">
                     {!all.length
                       ? "Pull requests appear here after the first check."
                       : rows.length
                         ? "Select a pull request in the list."
-                        : query.trim()
-                          ? "No pull request matches the filter."
-                          : "This list has no pull requests."}
+                        : "This list has no pull requests."}
                   </p>
                 </div>
-              )}
+              ) : null}
             </>
           )}
         </section>

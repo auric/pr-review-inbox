@@ -5,7 +5,9 @@ import { describe, expect, test } from "bun:test";
 import { MAX_NOTE, MAX_PROFILES, type ProfileInput, profileInput, profileList } from "../../src/shared/dto";
 import {
   ADD_ID,
+  ADVANCED_FIELDS,
   addSkills,
+  advancedSummary,
   allValid,
   change,
   copiedText,
@@ -323,6 +325,22 @@ describe("profile editor model", () => {
     );
     expect(copiedText("General", 1)).toBe("Saved. 1 profile got the skills, MCP servers, and refuted findings choice of General.");
     expect(copiedText("General", 3)).toBe("Saved. 3 profiles got the skills, MCP servers, and refuted findings choice of General.");
+  });
+
+  test("ux-review S6: the Advanced fold names the opt-in context and the tools, or a problem in its fields", () => {
+    const [plain, rich] = toDrafts([
+      p("general", "General"),
+      p("x", "X", { variants: ["twice", "stack", "lenses3"], skills: ["a", "b"], mcp: [{ server: "docs", tools: [] }] }),
+    ]) as [Draft, Draft];
+    expect(advancedSummary(plain)).toBe("no skills, no MCP servers");
+    // An Experimental switch has its own fold, so this line leaves it out.
+    expect(advancedSummary(rich)).toBe("Stacked PRs, Thorough review, 2 skills, 1 MCP server");
+    // A picked skill or MCP server that the setup lacks comes first, because an Always use skill that is missing blocks a review.
+    expect(advancedSummary(rich, ["b", "docs"])).toBe("Not found: b, docs. Stacked PRs, Thorough review, 2 skills, 1 MCP server");
+    const found = problems({ ...plain, maxTurns: "0", model: "bad model" });
+    expect(ADVANCED_FIELDS.filter((f) => found[f])).toEqual(["maxTurns", "model"]);
+    // Name, note, and prompt stay outside the fold.
+    expect(ADVANCED_FIELDS.some((f) => problems({ ...plain, name: "" })[f])).toBe(false);
   });
 
   test("the refuted findings choice: hide is the default and saves as no key; copy gives demote to the others", () => {

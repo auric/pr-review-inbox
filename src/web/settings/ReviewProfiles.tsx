@@ -42,7 +42,9 @@ import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
 import { ImproveDialog } from "./ImproveDialog";
 import {
   ADD_ID,
+  ADVANCED_FIELDS,
   addSkills,
+  advancedSummary,
   type Change,
   change,
   copiedText,
@@ -640,7 +642,7 @@ function ProfileRow(rowProps: RowProps) {
   return (
     <li
       id={profileId(i, "row")}
-      className="grid scroll-mt-16 grid-cols-[minmax(0,12rem)_minmax(0,1fr)_4.5rem_auto] items-end gap-x-3 gap-y-2.5 border-b py-3.5 @max-[559px]:grid-cols-[minmax(0,1fr)_4.5rem_auto]"
+      className="grid scroll-mt-16 grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] items-end gap-x-3 gap-y-2.5 border-b py-3.5 @max-[559px]:grid-cols-[minmax(0,1fr)_auto]"
     >
       <div className={field}>
         <span className={labelRow}>
@@ -671,25 +673,6 @@ function ProfileRow(rowProps: RowProps) {
           onChange={(e) => type({ note: e.target.value })}
           onBlur={onBlur}
           {...invalid("note")}
-        />
-      </div>
-      <div className={field}>
-        <span className={labelRow}>
-          <label htmlFor={profileId(i, "turns")}>Turn cap{of}</label>
-          {reset("maxTurns", "turns")}
-        </span>
-        <input
-          type="number"
-          id={profileId(i, "turns")}
-          inputMode="numeric"
-          min={LIMITS.minTurns}
-          max={LIMITS.maxTurns}
-          step={1}
-          className={cn(control, "tabular-nums")}
-          value={d.maxTurns}
-          onChange={(e) => type({ maxTurns: e.target.value })}
-          onBlur={onBlur}
-          {...invalid("maxTurns")}
         />
       </div>
       <span className="flex gap-0.5">
@@ -814,37 +797,59 @@ function ProfileRow(rowProps: RowProps) {
           onChange={(jiraFamily) => edit({ jiraFamily })}
           reset={reset("jiraFamily", "family")}
         />
-        <Toggle
-          id={profileId(i, "stack")}
-          label={<>Stacked PRs{of}</>}
-          help="Adds the parent and child PRs of a stacked PR. Review runs only."
-          checked={d.variants.includes("stack")}
-          onChange={(on) => edit({ variants: withVariant(d.variants, "stack", on) })}
-        />
-        <Toggle
-          id={profileId(i, "submodules")}
-          label={<>Submodule changes{of}</>}
-          help="Adds the commits of each moved submodule. Review runs only."
-          checked={d.variants.includes("submodules")}
-          onChange={(on) => edit({ variants: withVariant(d.variants, "submodules", on) })}
-        />
-        <Toggle
-          id={profileId(i, "twice")}
-          label={<>Thorough review{of}</>}
-          help="Runs the review twice at once and merges the findings. About twice the usage. Full reviews only."
-          checked={d.variants.includes("twice")}
-          onChange={(on) => edit({ variants: withVariant(d.variants, "twice", on) })}
-        />
-        <Toggle
-          id={profileId(i, "history")}
-          label={<>Git history{of}</>}
-          help={`The review reads why the changed lines were written, from the git history. Works best with a ${tracker} MCP server in this profile.`}
-          checked={d.variants.includes("git-history")}
-          onChange={(on) => edit({ variants: withVariant(d.variants, "git-history", on) })}
-        />
       </div>
       <ChecksField {...props} />
-      <RunSetup {...props} found={found} />
+      <Advanced {...props} found={found}>
+        <div className={cn(field, "w-24")}>
+          <span className={labelRow}>
+            <label htmlFor={profileId(i, "turns")}>Turn cap{of}</label>
+            {reset("maxTurns", "turns")}
+          </span>
+          <input
+            type="number"
+            id={profileId(i, "turns")}
+            inputMode="numeric"
+            min={LIMITS.minTurns}
+            max={LIMITS.maxTurns}
+            step={1}
+            className={cn(control, "tabular-nums")}
+            value={d.maxTurns}
+            onChange={(e) => type({ maxTurns: e.target.value })}
+            onBlur={onBlur}
+            {...invalid("maxTurns")}
+          />
+        </div>
+        <div className="flex flex-wrap gap-x-8 gap-y-2">
+          <Toggle
+            id={profileId(i, "stack")}
+            label={<>Stacked PRs{of}</>}
+            help="Adds the parent and child PRs of a stacked PR. Review runs only."
+            checked={d.variants.includes("stack")}
+            onChange={(on) => edit({ variants: withVariant(d.variants, "stack", on) })}
+          />
+          <Toggle
+            id={profileId(i, "submodules")}
+            label={<>Submodule changes{of}</>}
+            help="Adds the commits of each moved submodule. Review runs only."
+            checked={d.variants.includes("submodules")}
+            onChange={(on) => edit({ variants: withVariant(d.variants, "submodules", on) })}
+          />
+          <Toggle
+            id={profileId(i, "twice")}
+            label={<>Thorough review{of}</>}
+            help="Runs the review twice at once and merges the findings. About twice the usage. Full reviews only."
+            checked={d.variants.includes("twice")}
+            onChange={(on) => edit({ variants: withVariant(d.variants, "twice", on) })}
+          />
+          <Toggle
+            id={profileId(i, "history")}
+            label={<>Git history{of}</>}
+            help={`The review reads why the changed lines were written, from the git history. Works best with a ${tracker} MCP server in this profile.`}
+            checked={d.variants.includes("git-history")}
+            onChange={(on) => edit({ variants: withVariant(d.variants, "git-history", on) })}
+          />
+        </div>
+      </Advanced>
       {props.shipped && <ShippedEdits {...props} shipped={props.shipped} />}
       <Experimental {...props} />
       {errors.length > 0 && (
@@ -858,6 +863,35 @@ function ProfileRow(rowProps: RowProps) {
         </div>
       )}
     </li>
+  );
+}
+
+// ux-review S6: the rarely changed controls of a profile. The fold starts closed. Only typing in the open fold makes a field
+// invalid, so a closed fold names the problem in its summary instead of opening by itself.
+function Advanced(props: RowProps & { found: ReturnType<typeof problems>; children: ReactNode }) {
+  const { d, i, found } = props;
+  const broken = ADVANCED_FIELDS.some((f) => found[f]);
+  const { skills, servers } = props.lists;
+  const notFound = [
+    ...(skills ? d.skills.filter((id) => !skills.has(id)) : []),
+    ...(servers ? d.mcp.filter((m) => !servers.has(m.server)).map((m) => m.server) : []),
+  ];
+  return (
+    <details id={profileId(i, "advanced")} className="group col-span-full">
+      <summary className="rl-hit inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
+        <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0 self-center" />
+        Advanced<span className="sr-only"> of profile {i + 1}</span>
+        <span
+          className={cn("min-w-0 truncate text-xs font-normal", broken || notFound.length ? "text-destructive" : "text-muted-foreground")}
+        >
+          : {broken ? "a marked field is not saved" : advancedSummary(d, notFound)}
+        </span>
+      </summary>
+      <div className="mt-2 grid min-w-0 gap-3 pl-5">
+        {props.children}
+        <RunSetup {...props} />
+      </div>
+    </details>
   );
 }
 

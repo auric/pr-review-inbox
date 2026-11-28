@@ -5,7 +5,7 @@
 // picker labels.
 // Runs against serve.ts only: the fake Bitbucket and a temp data folder.
 import { expect, type Page, test } from "@playwright/test";
-import { APP_PORT, control, E2E_TOKEN, FAKE_URL, openApp } from "./control";
+import { APP_PORT, control, E2E_TOKEN, FAKE_URL, openAdvanced, openApp } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const SAVED = "Saved. New runs use these profiles.";
@@ -67,6 +67,7 @@ test("an edited field of the shipped Review profile shows Edited, resets to ship
   await expect(resetName).toHaveCount(0);
 
   await prompt(page).fill(MINE);
+  await openAdvanced(page, 1);
   await field(page, "Turn cap", 1).fill("120");
   await field(page, "Turn cap", 1).blur();
   await saved(page);
@@ -103,6 +104,7 @@ test("an edited field of the shipped Review profile shows Edited, resets to ship
 test("Duplicate adds an editable copy after the profile with every field, and the agent pickers name the main run values", async ({
   page,
 }) => {
+  await openAdvanced(page, 1);
   await field(page, "Turn cap", 1).fill("90");
   await field(page, "Turn cap", 1).blur();
   await saved(page);
@@ -121,9 +123,11 @@ test("Duplicate adds an editable copy after the profile with every field, and th
   // The copy is a user profile, so it shows no shipped edits and no field resets.
   await expect(page.getByRole("group", { name: /^Your edits to the shipped .* \(profile 2\)/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reset turn cap of profile 1 to the shipped value" })).toBeVisible();
+  await openAdvanced(page, 2);
   await expect(page.getByRole("button", { name: /^Reset .* of profile 2 to the shipped value$/ })).toHaveCount(0);
   await page.reload();
   await expect(field(page, "Name", 2)).toHaveValue("Review copy");
+  await openAdvanced(page, 1);
 
   // Review has effort Medium and no model, so the agent pickers name the main run values.
   await expect(page.locator("#profile-0-reviewer-effort option").first()).toHaveText("Same as the main run (Medium)");

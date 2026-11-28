@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Settings > Tasks, "Run limits" (docs/plans/review-v2/limits.md decision 3). Each valid change saves by itself (autosave.tsx). A field
-// with a problem holds only its own value back. The server reads each value when a run starts. No limit can be off. A typed 0 is no
-// valid number.
+// The run limits (docs/plans/review-v2/limits.md decision 3). Settings > App "Run limits" holds the limits that all runs share
+// (ux-review S7). Settings > Tasks keeps the task-only limits. Each valid change saves by itself (autosave.tsx). A field with a
+// problem holds only its own value back. The server reads each value when a run starts. No limit can be off. A typed 0 is no valid
+// number.
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -52,9 +53,17 @@ const FIELDS: Record<RunLimitKey, { label: string; unit: string; help: (runner: 
   },
 };
 
+// Reviews, Explain, Ask, Fix, and task steps use these. The other limits apply to task runs only.
+export const SHARED_LIMITS: readonly RunLimitKey[] = ["reviewMinutes", "runsAtOnce"];
+export const TASK_LIMITS: readonly RunLimitKey[] = RUN_LIMIT_KEYS.filter((k) => !SHARED_LIMITS.includes(k));
+
 const toDrafts = (l: Limits) => Object.fromEntries(RUN_LIMIT_KEYS.map((k) => [k, String(l[k])])) as Record<RunLimitKey, string>;
 
-export function RunLimits({ settings }: { settings: SettingsDto }) {
+// shared: the Settings > App section with the shared limits. Else the task-only limits and the usage resume switch, as one part of
+// Settings > Tasks. Each instance saves only its own keys, so a stale draft never overwrites a save of the other instance.
+export function RunLimits({ settings, shared = false }: { settings: SettingsDto; shared?: boolean }) {
+  const keys = shared ? SHARED_LIMITS : TASK_LIMITS;
+  const titleId = shared ? "h-limits" : "limits-title";
   const qc = useQueryClient();
   const runner = useMeta().data?.runner.short ?? "";
   const [drafts, setDrafts] = useState(() => toDrafts(settings.runLimits));
@@ -64,7 +73,7 @@ export function RunLimits({ settings }: { settings: SettingsDto }) {
     (): SettingsInput | null => {
       const s = current();
       const changed: Partial<Limits> = {};
-      for (const k of RUN_LIMIT_KEYS) {
+      for (const k of keys) {
         const n = limitOf(k);
         if (n !== null && n !== s.runLimits[k]) changed[k] = n;
       }
@@ -76,26 +85,37 @@ export function RunLimits({ settings }: { settings: SettingsDto }) {
       void qc.invalidateQueries({ queryKey: ["runs", "slots"] });
     },
   );
-  const bad = RUN_LIMIT_KEYS.some((k) => limitOf(k) === null);
+  const bad = keys.some((k) => limitOf(k) === null);
   // ps5-plan.md section 4.3, AC-B372: the usage resume saves at once, apart from the limits above.
   const usage = useSaveSettings();
 
   return (
-    <div className="grid gap-3 border-t pt-4">
+    <Wrap shared={shared}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 id="limits-title" className="m-0 text-sm font-semibold">
-          Run limits
-        </h3>
+        {shared ? (
+          <h2 id={titleId} tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
+            Run limits
+          </h2>
+        ) : (
+          <h3 id={titleId} className="m-0 text-sm font-semibold">
+            Task run limits
+          </h3>
+        )}
         <SaveStatus
-          id="limits-status"
+          id={shared ? "shared-limits-status" : "limits-status"}
           state={state}
           problem={bad ? "A marked limit is not saved. Fix it to save it." : null}
           saved="Saved. New runs use these limits."
           onRetry={() => saver.request(0)}
         />
       </div>
-      <FieldGroup role="group" aria-labelledby="limits-title" className="gap-4">
-        {RUN_LIMIT_KEYS.map((k) => {
+      {shared && (
+        <p className="m-0 -mt-2 text-xs text-muted-foreground">
+          Reviews, Explain, Ask, Fix, and task steps share these limits. Changes save as you make them.
+        </p>
+      )}
+      <FieldGroup role="group" aria-labelledby={titleId} className="gap-4">
+        {keys.map((k) => {
           const f = FIELDS[k];
           const { def, min, max } = RUN_LIMITS[k];
           const invalid = limitOf(k) === null;
@@ -135,24 +155,38 @@ export function RunLimits({ settings }: { settings: SettingsDto }) {
             </Field>
           );
         })}
-        <Field orientation="horizontal">
-          <Switch
-            id="usage-resume"
-            aria-describedby="usage-resume-help"
-            checked={settings.usageResume}
-            disabled={usage.isPending}
-            onCheckedChange={(usageResume) => usage.mutate({ baseUrl: settings.baseUrl ?? "", caFile: settings.caFile ?? "", usageResume })}
-          />
-          <FieldContent>
-            <FieldLabel htmlFor="usage-resume">Resume by itself after a usage limit</FieldLabel>
-            <FieldDescription id="usage-resume-help">
-              Off by default. When on, a part waits for the reset time that {runner} reports, then goes on once. A second limit waits for
-              your click.
-            </FieldDescription>
-            {usage.error && !(usage.error instanceof TypeError) && <FieldError>{usage.error.message}</FieldError>}
-          </FieldContent>
-        </Field>
+        {!shared && (
+          <Field orientation="horizontal">
+            <Switch
+              id="usage-resume"
+              aria-describedby="usage-resume-help"
+              checked={settings.usageResume}
+              disabled={usage.isPending}
+              onCheckedChange={(usageResume) =>
+                usage.mutate({ baseUrl: settings.baseUrl ?? "", caFile: settings.caFile ?? "", usageResume })
+              }
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="usage-resume">Resume by itself after a usage limit</FieldLabel>
+              <FieldDescription id="usage-resume-help">
+                Off by default. When on, a part waits for the reset time that {runner} reports, then goes on once. A second limit waits for
+                your click.
+              </FieldDescription>
+              {usage.error && !(usage.error instanceof TypeError) && <FieldError>{usage.error.message}</FieldError>}
+            </FieldContent>
+          </Field>
+        )}
       </FieldGroup>
-    </div>
+    </Wrap>
+  );
+}
+
+function Wrap({ shared, children }: { shared: boolean; children: ReactNode }) {
+  return shared ? (
+    <section aria-labelledby="h-limits" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
+      {children}
+    </section>
+  ) : (
+    <div className="grid gap-3 border-t pt-4">{children}</div>
   );
 }
