@@ -307,4 +307,4 @@ export function agoLong(ms: number, now: number): string {
 }
 
 // One line of plain text, cut at n characters. src/shared/outcome.ts holds it, so the PR context file cuts text the same way.
-export { snippet } from "../../shared/outcome";
+export { mdSnippet, snippet } from "../../shared/outcome";

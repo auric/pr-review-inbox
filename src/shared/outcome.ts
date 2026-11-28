@@ -20,6 +20,76 @@ export function snippet(text: string | null, n: number): string {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
+// Inline HTML tags that comments use. A wider match would eat generics such as Vec<String>.
+const HTML_TAG =
+  /<\/?(?:a|b|i|u|s|em|strong|code|pre|kbd|sub|sup|del|ins|mark|small|span|div|p|br|hr|img|h[1-6]|ul|ol|li|details|summary|table|thead|tbody|tr|th|td|blockquote)(?:\s[^<>]*)?\/?>/gi;
+const PUNCT = /[\p{P}\p{S}]/u;
+const SPACE = (c: string | undefined) => c === undefined || /\s/.test(c);
+const WORD = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+
+// CommonMark 6.2 flanking rules, simplified: a delimiter run must have the exact mark length, and "_" never opens or closes inside a word.
+function unwrap(s: string, mark: string): string {
+  const m = mark.replace(/[*~]/g, "\\$&");
+  return s.replace(new RegExp(`${m}(?=\\S)(.+?)(?<=\\S)${m}`, "g"), (all, inner: string, at: number) => {
+    const before = s[at - 1];
+    const after = s[at + all.length];
+    const opens = !PUNCT.test(inner[0] ?? "") || SPACE(before) || PUNCT.test(before ?? "");
+    const closes = !PUNCT.test(inner.at(-1) ?? "") || SPACE(after) || PUNCT.test(after ?? "");
+    const intraword = mark[0] === "_" && (WORD(before) || WORD(after));
+    const run = [before, inner[0], inner.at(-1), after].includes(mark[0]);
+    return opens && closes && !intraword && !run ? inner : all;
+  });
+}
+
+function inlinePlain(s: string): string {
+  // Escaped marks move to the private use area until the end, so no rule below sees them.
+  let t = s
+    .replace(/\\([!-/:-@[-`{-~])/g, (_, c: string) => String.fromCharCode(0xe000 + c.charCodeAt(0)))
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!?\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/<((?:https?|mailto):[^<>\s]+)>/g, "$1")
+    .replace(/<!--.*?-->/g, "")
+    .replace(HTML_TAG, " ");
+  for (const mark of ["***", "___", "**", "__", "~~", "*", "_"]) t = unwrap(t, mark);
+  return t.replace(/[\u{e000}-\u{e07f}]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
+}
+
+// The plain text of a Markdown comment, as one line. Code text stays as written.
+export function mdPlain(text: string | null): string {
+  const out: string[] = [];
+  let fence = "";
+  for (const raw of (text ?? "").split(/\r?\n/)) {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
+    if (fence) {
+      if (open && open[0] === fence[0] && open.length >= fence.length && !raw.trim().slice(open.length)) fence = "";
+      else out.push(raw);
+      continue;
+    }
+    if (open) {
+      fence = open;
+      continue;
+    }
+    if (/^ {0,3}([-*_])( *\1){2,} *$/.test(raw) || /^ {0,3}=+ *$/.test(raw)) continue;
+    const quoted = raw.replace(/^ {0,3}(> ?)+/, "");
+    const heading = /^ {0,3}#{1,6}(?:\s+|$)/.exec(quoted);
+    const line = (heading ? quoted.slice(heading[0].length).replace(/(?:^|\s+)#+\s*$/, "") : quoted).replace(
+      /^\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/,
+      "",
+    );
+    // Odd parts are code spans. They keep their text as written.
+    out.push(
+      line
+        .split(/(`+)(.+?)\1/)
+        .map((part, i) => (i % 3 === 0 ? inlinePlain(part) : i % 3 === 2 ? part : ""))
+        .join(""),
+    );
+  }
+  return out.join(" ").replace(/\s+/g, " ").trim();
+}
+
+// One line of the plain text of a Markdown comment, cut at n characters.
+export const mdSnippet = (text: string | null, n: number) => snippet(mdPlain(text), n);
+
 // An open draft that you edited or accepted. A reply run revises it and never replaces it (docs/plans/thread-outcome.md).
 export const touchedDraft = (it: ReviewItemDto) => it.status === "accepted" || (it.status === "new" && it.edited);
 

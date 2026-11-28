@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import type { MetaDto, ReviewItemDto, RunDto } from "../../shared/dto";
 import type { AnchoredFinding, Question } from "../../shared/review";
 import { Text } from "../pr/Thread";
-import { snippet } from "../pr/threads";
+import { mdSnippet, snippet } from "../pr/threads";
 import { FindingRevision, TalkLink } from "./Discuss";
 import { withdrawnNote } from "./discuss-model";
 import { Inline } from "./Inline";
@@ -198,7 +198,7 @@ export const Draft = memo(function Draft({
           {explained ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className={cn("truncate", demoted && "text-muted-foreground", closed && "text-muted-foreground line-through")}>
-                {snippet(draftTitle(it), 160)}
+                {mdSnippet(draftTitle(it), 160)}
               </span>
               <Badge variant="quiet" data-from-explain className="shrink-0">
                 From Explain
@@ -206,7 +206,7 @@ export const Draft = memo(function Draft({
             </span>
           ) : (
             <span className={cn("truncate", demoted && "text-muted-foreground", closed && "text-muted-foreground line-through")}>
-              {snippet(draftTitle(it), 160)}
+              {mdSnippet(draftTitle(it), 160)}
             </span>
           )}
           {path && (

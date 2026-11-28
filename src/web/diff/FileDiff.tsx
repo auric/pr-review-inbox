@@ -47,7 +47,7 @@ import {
 import type { AnchoredFinding } from "../../shared/review";
 import { Err, FileRowButton, FilesFold, ForgeFiles } from "../pr/Sections";
 import { Avatar, NewMark, ResolvedMark } from "../pr/Thread";
-import { firstName, snippet, type ThreadModel } from "../pr/threads";
+import { firstName, mdSnippet, type ThreadModel } from "../pr/threads";
 import { AiAvatar, CheckChip, Severity } from "../review/Drafts";
 import { checkChip, draftTitle, plural } from "../review/model";
 import type { Focus } from "../review/useReview";
@@ -628,7 +628,7 @@ function CardView({ c, ctx }: { c: Card; ctx: DiffCtx }) {
       {chip && <CheckChip label={chip} />}
       <span id={text} className="min-w-0 flex-1 truncate text-ink-2">
         <span className="sr-only">Draft from {ctx.meta.runner.short}: </span>
-        {snippet(draftTitle(it), 160)}
+        {mdSnippet(draftTitle(it), 160)}
       </span>
       {it.status === "accepted" && (
         <span className="inline-flex shrink-0 items-center gap-1 font-medium text-ink-2">
@@ -670,7 +670,7 @@ function ThreadCard({ t, text, ctx }: { t: ThreadModel; text: string; ctx: DiffC
           {!open && (
             <span className="min-w-0 flex-1 truncate text-ink-2">
               <b className="font-semibold text-foreground">{root.who.me ? "You" : firstName(root.who)}</b>:{" "}
-              {root.deleted ? `Deleted on ${forge}` : snippet(root.text, 160)}
+              {root.deleted ? `Deleted on ${forge}` : mdSnippet(root.text, 160)}
             </span>
           )}
         </button>
@@ -680,7 +680,7 @@ function ThreadCard({ t, text, ctx }: { t: ThreadModel; text: string; ctx: DiffC
           {last ? <Avatar p={last.who} /> : <MessageSquare aria-hidden className={cn(icon, "text-muted-foreground")} />}
           <span id={text} className="min-w-0 flex-1 truncate text-ink-2">
             <b className="font-semibold text-foreground">{last ? (last.who.me ? "You" : firstName(last.who)) : "Thread"}</b>:{" "}
-            {last ? snippet(last.text, 160) : `Deleted on ${forge}`}
+            {last ? mdSnippet(last.text, 160) : `Deleted on ${forge}`}
           </span>
           {drafted && (
             <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">

@@ -3,7 +3,7 @@
 
 // Pure Fix it rules (plan r3 UI-FIX, docs/plans/fix-ux.md). No DOM access, so bun test runs them directly.
 import type { FixCommitDto, FixDto, FixEditDto, ReviewItemDto } from "../../shared/dto";
-import { type FixNote, type FixTarget, fixState, names, plural, shortHash, snippet, WHY } from "../../shared/outcome";
+import { type FixNote, type FixTarget, fixState, mdSnippet, names, plural, shortHash, WHY } from "../../shared/outcome";
 import { type AnchoredFinding, type FixWhy, type Judgement, MAX_FIX_ITEMS, type ReplyPayload } from "../../shared/review";
 import { ordered, type ThreadModel } from "../pr/threads";
 import { lineText } from "../review/model";
@@ -127,7 +127,7 @@ export function fixTargets(
       accepted: ok,
       fixed,
       outcome,
-      text: snippet(it.body, 160),
+      text: mdSnippet(it.body, 160),
       tick: !outcome?.noFix && (ok || it.payload.session?.verdict === "accept"),
     });
   }
@@ -153,7 +153,7 @@ export function fixTargets(
       judgement,
       fixed,
       outcome,
-      text: snippet(head.text, 160),
+      text: mdSnippet(head.text, 160),
       tick:
         fixed === null && !outcome?.noFix && (accepted.has(t.id) || (badge === null && (judgement === "valid" || judgement === "partly"))),
     });

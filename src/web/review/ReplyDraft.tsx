@@ -46,7 +46,7 @@ import type { Turn } from "../../shared/turn";
 import { askerSide, JUDGEMENT } from "../fix/model";
 import { type DiffLine, wordDiff } from "../lib/textdiff";
 import { CopyButton, Text } from "../pr/Thread";
-import { snippet } from "../pr/threads";
+import { mdSnippet } from "../pr/threads";
 import { Hint, type Hints } from "../shell/Hint";
 import { AiAvatar, Inline } from "./Drafts";
 import { type CardState, cardFocus, EVIDENCE, plural, type ReplyCard, repliesButton, replyOf, touchedDraft, turnedStale } from "./model";
@@ -336,7 +336,7 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
   const session = !!it.payload.session;
   const who = session ? "Your session" : short;
   if (card.kind === "discarded") {
-    const line = it.body.trim() ? `Discarded reply draft: ${snippet(it.body, 140)}` : "Discarded resolve proposal";
+    const line = it.body.trim() ? `Discarded reply draft: ${mdSnippet(it.body, 140)}` : "Discarded resolve proposal";
     return (
       <article
         ref={focus.ref}

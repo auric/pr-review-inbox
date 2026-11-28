@@ -52,11 +52,11 @@ import {
   hueOf,
   type Li,
   layout,
+  mdSnippet,
   type Node,
   names,
   type Person,
   resolvedText,
-  snippet,
   splitExcerpt,
   type ThreadModel,
   turnText,
@@ -304,7 +304,7 @@ export const Thread = memo(function Thread({
               )}
               {t.task && <TaskMark task={t.task} />}
               <span className="rl-wide-pane min-w-0 flex-1 truncate text-ink-2">
-                {last ? `${last.who.me ? "You" : firstName(last.who)}: ${snippet(last.text, 160)}` : `Deleted on ${ctx.forge}`}
+                {last ? `${last.who.me ? "You" : firstName(last.who)}: ${mdSnippet(last.text, 160)}` : `Deleted on ${ctx.forge}`}
               </span>
               {replies > 0 && (
                 <IconHint hints={ctx.hints} label={`${replies} ${replies === 1 ? "reply" : "replies"}`}>
@@ -769,7 +769,7 @@ const Message = memo(function Message({ m, quote, tid, ctx }: { m: Node; quote: 
           <CornerDownRight aria-hidden className="size-[13px] shrink-0" />
           <span className="min-w-0 truncate">
             <span className="sr-only">Replies to </span>
-            {p.who.me ? "You" : firstName(p.who)}: {p.deleted ? `Deleted on ${ctx.forge}` : snippet(p.text, 64)}
+            {p.who.me ? "You" : firstName(p.who)}: {p.deleted ? `Deleted on ${ctx.forge}` : mdSnippet(p.text, 64)}
           </span>
         </button>
       )}

@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import type { MetaDto, ReviewItemDto, RunDto } from "../../shared/dto";
 import type { FindingPayload } from "../../shared/review";
 import { fullTime, useSettled } from "../pr/Thread";
-import { agoLong, snippet } from "../pr/threads";
+import { agoLong, mdSnippet } from "../pr/threads";
 import { Hint } from "../shell/Hint";
 import { useNow } from "../shell/Sidebar";
 import { AiAvatar, Dotted, Dropped, Inline, Severity } from "./Drafts";
@@ -154,7 +154,7 @@ export function Refuted({
           {hidden.map((it) => {
             const f = it.payload as FindingPayload;
             const a = it.anchor ?? f.anchor;
-            const title = snippet(draftTitle(it), 160);
+            const title = mdSnippet(draftTitle(it), 160);
             return (
               <li key={it.id} data-hidden-item={it.id} className="grid gap-1 border-b border-rule pb-2 last:border-b-0 last:pb-0">
                 <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm">

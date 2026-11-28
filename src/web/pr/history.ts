@@ -7,7 +7,7 @@ import type { ReviewItemDto, RunKind, ThreadHistoryDto } from "../../shared/dto"
 import type { ReplyOrigin, ReplyPayload } from "../../shared/review";
 import { WHY } from "../fix/model";
 import { plural, shortHash } from "../review/model";
-import { type Person, snippet, type ThreadModel } from "./threads";
+import { mdSnippet, type Person, snippet, type ThreadModel } from "./threads";
 
 // at: ms, the sort key. exact false: PR Review Inbox keeps no time for the fact, so the line shows none. at then only places the line
 // after the fact that it follows. null: no time at all, so the line goes last.
@@ -125,7 +125,7 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       exact: true,
       actor: who(m.who),
       text: `${m.id === m.rootId ? "started the thread" : "replied"}${how}`,
-      ...(m.deleted ? { tags: [`Deleted on ${names.forge}`] } : m.text ? { detail: snippet(m.text, SNIP) } : {}),
+      ...(m.deleted ? { tags: [`Deleted on ${names.forge}`] } : m.text ? { detail: mdSnippet(m.text, SNIP) } : {}),
       ...(post?.run != null && { run: post.run }),
     });
     // The fixtures comment-blocker-*.json: a task resolve keeps updatedDate. A text edit changes it (integration-check.md).
