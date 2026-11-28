@@ -369,3 +369,82 @@ Finder and reviewer effort high, verifier effort medium, the fixed 10-case natur
 - Union with r6 rep1: 13 of 28 must-finds, the same as two medium runs. The second arm costs 1.83x: fail.
 - Verdict: FAIL. High effort adds minor true points, not must-finds.
 - These numbers use the same-file matcher. A relabel with cross-file pairs follows.
+
+### 2026-11-28: cross-file rescore
+
+The label step now pairs a finding with a must-find in another changed file of the same case. A cross-file match goes into a new crossRecall row. It does not count as grounded. The relabel covered six runs on the fixed 10-case natural subset: r6 (both repeats), lenses3, effort low, style55, the Sonnet arm, and effort high.
+
+| Run | Grounded recall | Cross recall |
+|---|---|---|
+| Baseline r6 | 35.7% (10/28) | 41.1% |
+| style55 | 32.1% (9/28) | 42.9% |
+| lenses3 | 42.9% (12/28) | 53.6% |
+| effort high | 35.7% (10/28) | 50.0% |
+| effort low | 14.3% (4/28) | 17.9% |
+| Sonnet arm | 10.7% (3/28) | 14.3% |
+
+- The relabel asked 539 new matcher pairs, all cross-file. Labels cost $0.87.
+- Grounded recall, noise, and judge fp did not change, as remeasure.md 6a says. Only the cross row is new.
+- No verdict changed. lenses3 still fails on noise and judge fp. effort high still fails on noise.
+- Union cross recall: r6 rep1 plus effort high 53.6%, against 50.0% for two r6 repeats. The union of grounded must-finds stays 13 of 28 for both.
+
+### 2026-11-28: R2 second-look pilot
+
+Prompt 2.9 with the variant "second-look", the fixed 10-case natural subset, repeat 1, effort medium. The control is the same 10 cases of baseline r6 (20 runs, effort medium):
+
+| Metric | Baseline | second-look |
+|---|---|---|
+| Cost per case run | $1.59 | $3.50 (2.2x) |
+| Minutes per case run | 4.2 | 7.9 |
+| Grounded recall | 35.7% (10/28) | 35.7% (10/28) |
+| Cross recall | 41.1% | 46.4% |
+| Candidate recall | 39.3% | 46.4% |
+| Grounded noise per case | 1.25 | 1.70 (fail) |
+| fp per case | 1.30 | 1.70 |
+| Judge fp per case run | 0.30 | 0.00 (pass) |
+
+- Paired delta of grounded recall: 0.0 points, 90% interval −10.0 to +15.2 (8 PR groups, 28 must-finds).
+- Union with r6 rep1: 14 of 28 must-finds, against 13 of 28 for two r6 repeats. The gain is +3.6 points, and the limit is +4. The second arm costs 1.85x.
+- Verdict: FAIL. The noise rule fails, and the union gain is below the limit.
+- Decision: second-look stays an Experimental opt-in. It does not become a default.
+
+### 2026-11-28: Check scope (verify-scope) replay
+
+The variant "verify-scope" changes only the verify prompts. The run replayed the stored r6 finder calls with the new verifier (`--candidate-replay`), repeat 2, on the fixed 10-case natural subset. The control is the same 10 cases of baseline r6:
+
+| Metric | Baseline | verify-scope |
+|---|---|---|
+| Cost per case run | $1.59 | the same |
+| Grounded recall | 35.7% (10/28) | 35.7% (10/28) |
+| Grounded noise per case | 1.25 | 1.20 (pass) |
+
+- Paired delta of grounded recall: 0.0 points, 90% interval −4.3 to +4.8 (8 PR groups, 28 must-finds).
+- Target check: the miss analysis named two must-finds as verifier folds. The finder raised the first one in one repeat only. The verifier kept it folded as unsure. The reason changed, but the outcome did not.
+- The labels show that the finder never raised the second one. So the miss analysis gave it the wrong class. A looser match is the likely cause.
+- The other outcome flips look like verifier noise.
+- Verdict: no gain, no harm. verify-scope stays an Experimental opt-in.
+
+### 2026-11-28: Spec checks (spec-focus) pilot
+
+Prompt 2.9 with the variant "spec-focus", the fixed 10-case natural subset, repeat 1, effort medium. The control is the same 10 cases of baseline r6 (20 runs, effort medium):
+
+| Metric | Baseline | spec-focus |
+|---|---|---|
+| Cost per case run | $1.59 | $2.05 (1.29x) |
+| Minutes per case run | 4.2 | 4.7 |
+| Grounded recall | 35.7% (10/28) | 32.1% (9/28) |
+| Cross recall | 41.1% | 42.9% |
+| Candidate recall | 39.3% | 42.9% |
+| Grounded noise per case | 1.25 | 1.50 (fail) |
+| fp per case | 1.30 | 1.50 |
+| Judge fp per case run | 0.30 | 0.20 (pass) |
+
+- Paired delta of grounded recall: −3.6 points, 90% interval −15.8 to +15.4 (8 PR groups, 28 must-finds).
+- Must-finds by file type: documents 4 of 13 against 4 of 13 for the baseline. Code 5 of 15 against 6 of 15.
+- Union with r6 rep1: 13 of 28 must-finds, the same as two r6 repeats.
+- Verdict: FAIL. Grounded recall does not rise on documents, and the noise rule fails.
+- Decision: spec-focus stays an Experimental opt-in.
+
+### Summary of the 2026-11-28 wave
+
+Every variant of the wave lands near 10 of 28 must-finds on the 10-case subset. No variant beats the baseline r6. The next check is the variant "focus" (R3 pre-pass).

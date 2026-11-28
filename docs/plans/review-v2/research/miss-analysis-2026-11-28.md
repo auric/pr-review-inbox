@@ -34,7 +34,8 @@ Scope: why the review misses must-finds on the fixed 10-case natural subset. Sou
 | Cause | Misses | Note |
 |---|---|---|
 | Matcher miss | 1 | The finding sat in a helper file that the change touched. The truth sat in the test file. The label step compared only same-file pairs. |
-| Found by the finder, folded by the verifier | 2 | Reasons: the proof was in another repository or a server; "spec wording" is on the do-not-flag list. |
+| Found by the finder, folded by the verifier | 1 | Corrected on 2026-11-28 from 2. The first report gave two reasons: the proof was in another repository or a server; "spec wording" is on the do-not-flag list. The finder raised this one in one repeat only. |
+| Not raised by the finder | 1 | Corrected on 2026-11-28. The first report called it a verifier fold. The labels show that the finder never raised it. A looser match is the likely cause of the wrong class. |
 | Needs code outside the diff | 1 | The run read the file. The gap was judgment. |
 | Context that the review cannot see | 0 | |
 | Team convention or taste | 3 | One has a partly wrong premise. |
@@ -58,9 +59,9 @@ Scope: why the review misses must-finds on the fixed 10-case natural subset. Sou
 
 | Rank | Lever | Gain in must-finds |
 |---|---|---|
-| 1 | Verifier demotion rule | +2 for the union; about +1 to +3 per run (guess) |
+| 1 | Verifier demotion rule | +2 for the union; about +1 to +3 per run (guess). Measured 2026-11-28: 0. |
 | 2 | Matcher cross-file pairs | +1 for almost every run |
-| 3 | Spec-PR focus | +1 to +2 (guess) |
+| 3 | Spec-PR focus | +1 to +2 (guess). Measured 2026-11-28: −1. |
 | 4 | More repository reading | 0 to 1 |
 | 5 | Jira context | 0 on this set |
 
@@ -69,7 +70,8 @@ Scope: why the review misses must-finds on the fixed 10-case natural subset. Sou
 ## 8. Actions taken
 
 - The matcher now pairs findings and truth across files. This is eval tooling. It adds a crossRecall row, which does not count as grounded by default.
-- Two opt-in variants are built: "verify-scope" (switch "Check scope") and "spec-focus" (switch "Spec checks"). Neither is measured yet.
+- Two opt-in variants are built: "verify-scope" (switch "Check scope") and "spec-focus" (switch "Spec checks").
+- verify-scope and spec-focus tested levers 1 and 3 on 2026-11-28. Both failed: verify-scope gave no gain, and spec-focus gave 9 of 28 against 10 of 28.
 - Results: [docs/eval/results.md](../../../eval/results.md).
 
 ## 9. Limits

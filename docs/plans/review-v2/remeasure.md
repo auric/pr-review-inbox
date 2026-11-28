@@ -10,6 +10,8 @@ R1 (twice-lite, a cheaper second arm) failed on 2026-11-28 on the 10-case subset
 
 The effort high pilot failed on 2026-11-28: grounded recall 10 of 28 against 10 of 28, noise rule fail, cost 2.2x (docs/eval/results.md).
 
+On 2026-11-28, second-look (R2) failed, verify-scope gave no gain, and spec-focus failed on the 10-case subset. Each stays opt-in (docs/eval/results.md).
+
 ## 0. Short answer
 
 - Keep "git-history" opt-in and re-measure it. First measure it on gold that can score its target. The natural set cannot score "the change brings back a bug that an earlier commit fixed".
