@@ -62,6 +62,14 @@ export async function buildTask(page: Page, repo: string): Promise<void> {
   await page.waitForURL(/\/tasks\/\d+$/);
 }
 
+// Picks the branch prefix "task/" on the plan screen. The fake remote has a branch "feature", and git refs are paths, so a "feature/"
+// branch holds the approval back. The reset removes the "task/" branches.
+export async function taskPrefix(page: Page): Promise<void> {
+  await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
+  await page.getByLabel("Prefix", { exact: true }).fill("task/");
+  await page.locator("#task-branch", { hasText: /^task\// }).waitFor();
+}
+
 // Two review profiles of the user after the shipped Review profile: the edited Over-engineering and Security profiles that the
 // version 5 upgrade keeps (docs/plans/review-v2/spec.md section 1.2). Tests of the profile editor and the brief need several profiles.
 const OWN_PROFILES = [

@@ -5,7 +5,19 @@
 // Plan tab blocks "Contracts and risks", "Plan check", and "App checks", the Log labels, a problem under its sub-task label, and the
 // switch of Settings > Tasks. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, buildTask, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_URL, makeClone, openApp, pickRepo } from "./control";
+import {
+  APP_PORT,
+  buildTask,
+  control,
+  E2E_JIRA_TOKEN,
+  E2E_TOKEN,
+  FAKE_URL,
+  JIRA_URL,
+  makeClone,
+  openApp,
+  pickRepo,
+  taskPrefix,
+} from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const REPO = "PROJ1/sample-repo-2";
@@ -168,6 +180,7 @@ test("a major problem of the check starts one repair; the plan screen and the Pl
   await expect(page.getByText("Plan check", { exact: true })).toBeVisible();
   await expect(page.getByText("Plan again after the check", { exact: true })).toBeVisible();
 
+  await taskPrefix(page);
   const box = page.getByRole("checkbox", { name: "I understand" });
   if (await box.count()) await box.check();
   const done = page.waitForResponse((r) => r.url().endsWith("/plan") && r.request().method() === "POST");

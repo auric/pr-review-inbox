@@ -277,7 +277,7 @@ Run this part only with a Jira Cloud test site and an issue with an attached ima
 
 Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four pull requests that the approval covers: A and B in one repository, C in another repository, and D in any repository. The reviews of this part post nothing. Do not post on these pull requests. "(real CLI)" marks a step that runs `claude`. Open Task Manager (Windows) or `top` (Linux) before step 2.
 
-1. Open Settings, Tasks, Run limits. Set "Runs at once" to 3. Expect "Saved. New runs use these limits." [ ] pass [ ] fail
+1. Open Settings, App, Run limits. Set "Runs at once" to 3. Expect "Saved. New runs use these limits." [ ] pass [ ] fail
 2. Start a review on A, B, and C within 10 s: open each one, press Shift+R, and click "Start review". Expect each run line to show a running review. (real CLI) [ ] pass [ ] fail
 3. Open D and press Shift+R. Expect "Start review" off with the note "Claude runs 3 runs at once, your limit. Running: Review of <A>, Review of <B>, and Review of <C>." Press Esc. [ ] pass [ ] fail
 4. Open A and press q. Expect Ask off with the note "Claude is reviewing this pull request. One run per pull request." Press Esc. [ ] pass [ ] fail

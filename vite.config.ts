@@ -35,7 +35,11 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
-            { name: "vendor", test: /node_modules[\\/](@base-ui|@floating-ui|@tanstack|zod|cn|lucide-react|hono)[\\/]/ },
+            // src/web/zod.ts goes with zod. Each chunk that builds a schema imports vendor first, so jitless is set before the first schema.
+            {
+              name: "vendor",
+              test: /node_modules[\\/](@base-ui|@floating-ui|@tanstack|zod|cn|lucide-react|hono)[\\/]|src[\\/]web[\\/]zod\.ts$/,
+            },
           ],
         },
       },

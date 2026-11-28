@@ -328,7 +328,7 @@ async function shots(browser: Browser) {
   await page.setViewportSize({ width: WIDE.width, height: 1800 });
   await rest();
   await save(page, "settings-commands", page.locator("section[aria-labelledby='h-commands']"));
-  // Settings > Tasks: the branch prefixes and the run limits (docs/plans/review-v2/limits.md decision 3).
+  // Settings > Tasks: the branch prefixes and the task run limits (docs/plans/review-v2/limits.md decision 3).
   await page.goto(`${BASE}/settings/tasks`);
   await page.locator("#limit-sessionTurns").waitFor();
   await rest();
@@ -418,7 +418,7 @@ async function shots(browser: Browser) {
     await m.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   };
   await calm();
-  await toTop(m.locator("fieldset", { has: repos }), 64);
+  await toTop(m.getByRole("group", { name: "Repositories", exact: true }), 64);
   await save(m, "task-repos-plan");
   await m.locator("[data-primary]").click();
   const openPrs = m.locator("[data-primary]", { hasText: "Open 2 PRs" });

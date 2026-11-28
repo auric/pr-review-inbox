@@ -19,6 +19,7 @@ import {
   makeClone,
   openApp,
   runArgv,
+  taskPrefix,
   taskRemote,
 } from "./control";
 
@@ -146,8 +147,7 @@ const resumeBody = async (page: Page, act: () => Promise<void>) => {
 };
 
 // Connects the app, runs the interview and the plan with the scenario, and starts the build. live false turns the live gate off first.
-// task: the branch prefix "task/", which a reset removes. The remote has a branch "feature", so a "feature/" branch cannot push.
-async function startBuild(page: Page, claude: ClaudeScenario, o: { live?: boolean; task?: boolean } = {}) {
+async function startBuild(page: Page, claude: ClaudeScenario, o: { live?: boolean } = {}) {
   await control("claude", claude);
   if (o.live === false) await liveGate(false);
   await openApp(page);
@@ -166,11 +166,7 @@ async function startBuild(page: Page, claude: ClaudeScenario, o: { live?: boolea
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
-  if (o.task) {
-    await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
-    await page.getByLabel("Prefix", { exact: true }).fill("task/");
-    await expect(page.locator("#task-branch")).toHaveText(/^task\/ABC-42-/);
-  }
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 }
@@ -324,19 +320,15 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
 }) => {
   test.setTimeout(600_000);
   // Each own review confirms the blocker, so the fix rounds end at the reason blocker.
-  await startBuild(
-    page,
-    {
-      ...CLAUDE,
-      seq: {
-        "implement:build": [BUILD],
-        review: [{ review: { ...CLEAN, findings: [BLOCKER] } }],
-        "implement:fix": FIXES,
-        "implement:instruct": [{ writes: [{ path: "repo/README.md", text: "# Sample works well\n" }] }],
-      },
+  await startBuild(page, {
+    ...CLAUDE,
+    seq: {
+      "implement:build": [BUILD],
+      review: [{ review: { ...CLEAN, findings: [BLOCKER] } }],
+      "implement:fix": FIXES,
+      "implement:instruct": [{ writes: [{ path: "repo/README.md", text: "# Sample works well\n" }] }],
     },
-    { task: true },
-  );
+  });
 
   // 1. AC-B375: the blocker row offers "Go on without these fixes", which sends option without.
   await expect(primary(page)).toHaveText("Continue", { timeout: 300_000 });

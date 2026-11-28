@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Ready to post: the view counts only pull requests with something to post. Drafts that cannot post now show under "Cannot post now".
+- Inbox: the list header shows the same count as the sidebar.
+- Inbox: an empty filter shows "Clear filter" and a link to matches in another view.
+- Review profiles: the rarely changed controls are under "Advanced". The fold summary names a field problem and a missing skill or MCP server.
+- Settings: the sections are in four groups: Connections, Review, Tasks, and App. Run limits is its own App section with "Review run time" and "Runs at once". Tasks keeps the task limits.
 - Review profiles: each profile has a closed "Experimental" section at the bottom. It has switches for "Three focused passes", "Helper handoff", "Design rules", and "Companion edits and criteria". Each switch has one line that says what it costs and that it has no proven gain.
 - Review: the run details show "N changed files that no agent read." when a review did not open every changed file. The count costs no Claude usage.
 - Review profiles: the new switch "Git history" lets a review run read why the changed lines were written, from the git history. It is off by default.

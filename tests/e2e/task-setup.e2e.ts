@@ -19,6 +19,7 @@ import {
   JIRA_URL,
   makeClone,
   openApp,
+  taskPrefix,
 } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -175,6 +176,7 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page.locator("[data-command-row]", { hasText: REASON })).toHaveCount(1);
   await expect(page.getByText("Commands run one at a time by kind: setup, build, test, then lint.")).toBeVisible();
   await expect(page.locator("[data-command-local='runs']")).toHaveCount(3);
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 
@@ -267,6 +269,7 @@ test("a check that cannot run here stops the part with Run the checks again, and
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 

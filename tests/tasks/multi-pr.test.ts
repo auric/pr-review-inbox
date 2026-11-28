@@ -255,7 +255,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const v = taskView(t, { runner: "Claude", forge: "Bitbucket", now: Date.now() });
       expect(v.status).toBe("main has 2 new commits since the branch point.");
       expect(v.primary?.label).toBe("Update from main");
-      expect(v.more.map((a) => a.label)).toContain("Open the PR as is");
+      expect(v.more.map((a) => a.label)).toContain("Push and open the PR as is…");
 
       await git(["--git-dir", s.m.lib.remote, "update-ref", "-d", "refs/heads/main"], { env: s.m.lib.env });
       const r = await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows: allRows(t) });

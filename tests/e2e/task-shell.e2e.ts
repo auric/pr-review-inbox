@@ -19,6 +19,7 @@ import {
   JIRA_URL,
   makeClone,
   openApp,
+  taskPrefix,
 } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -231,6 +232,7 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(plan.getByRole("textbox", { name: "Reason for bun run gen *" })).toHaveValue(SPEC.testing.allow[0]?.reason as string);
   await expect(plan.locator("[data-allow-row='node scripts/seed.js']")).toContainText("This pattern lets Claude run any code.");
   await plan.getByRole("checkbox", { name: "Allow node scripts/seed.js" }).uncheck();
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   // The approval shows the first-use warning. Cancel sends nothing and gives the focus back to the primary button.
   await primary(page).click();
@@ -383,6 +385,7 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   const taskPath = new URL(page.url()).pathname;
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 

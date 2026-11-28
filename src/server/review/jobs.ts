@@ -525,7 +525,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   const { settings, live } = opts;
   const now = opts.now ?? Date.now;
   const dataDir = opts.dataDir ?? defaultDataDir();
-  // Settings > Tasks "Review run time", read at the start of each run. A task step gives its own time.
+  // Settings > App > Run limits "Review run time", read at the start of each run. A task step gives its own time.
   const runTimeMs = () => runLimitsOf(settings.config()?.runLimits).reviewMinutes * 60_000;
   const newRunner = (): Runner => {
     const r = createClaudeRunner({ command: opts.runnerCommand, timeoutMs: runTimeMs });
@@ -540,7 +540,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   const recovered = new WeakSet<Database>();
   // docs/plans/review-v2/spec.md section 6.26: the run pool. Insertion order: the first run is the oldest.
   const active = new Set<Job | TaskJob>();
-  // Settings > Tasks "Runs at once", read at each start.
+  // Settings > App > Run limits "Runs at once", read at each start.
   const limit = () => runLimitsOf(settings.config()?.runLimits).runsAtOnce;
   // docs/plans/review-v2/spec.md section 6.20.6: the steps of a task that builds two or more parts at the same time run beside the pool.
   // The task loop starts at most one step per part, so the parts limit of the task bounds them.

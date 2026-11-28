@@ -24,6 +24,7 @@ import {
   openApp,
   pickRepo,
   runFiles,
+  taskPrefix,
   taskRemote,
 } from "./control";
 
@@ -478,6 +479,7 @@ test("a plan over the line limit: the rule line, Change the limit, then small, C
   await page.locator("label", { has: small }).click();
   expect((await sized).status()).toBe(200);
   await expect(small).toBeChecked();
+  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   const approved = page.waitForResponse((r) => r.request().method() === "POST" && /\/api\/tasks\/\d+\/plan$/.test(r.url()));
   await primary(page).click();
