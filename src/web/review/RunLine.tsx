@@ -37,6 +37,7 @@ import {
   runCopy,
   runningText,
   runsText,
+  secondLookText,
   setupText,
   shortHash,
   skillsText,
@@ -323,6 +324,7 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
   const failedCheck = review && s.kind === "done" ? checkFailedText(run.summary) : null;
   const phases = review && s.kind === "done" ? phaseParts(run.summary) : [];
   const runs = runsText(run.summary);
+  const look = secondLookText(run.summary);
   const unread = review ? unreadText(run.summary) : null;
   const at = run.finishedAt ?? run.startedAt;
   // The log footer also shows the tokens. Here they stay in the hint.
@@ -654,6 +656,11 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
           {runs && (
             <li data-run-twice>
               <span className="text-muted-foreground">Thorough review:</span> {runs}
+            </li>
+          )}
+          {look && (
+            <li data-run-second-look>
+              <span className="text-muted-foreground">Second look:</span> {look}
             </li>
           )}
           {unread && (

@@ -202,6 +202,8 @@ describe("eval harness without --real (AC-M2)", () => {
     // focused-passes.md section 5.4: --candidate-replay refuses lenses3, because it changes the finder. style55 changes the finder too.
     expect(finderChange(base, { ...p.profile, variants: ["lenses3"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["style55"] })).toEqual(["variants"]);
+    // review-practice-2026-11-27.md R2: second-look adds a finder run, so --candidate-replay refuses it too.
+    expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
     expect(VERIFY_ONLY).toEqual(["obligations", "refute-issue", "security2-verify", "verify2"]);
     expect(finderChange(base, { ...p.profile, variants: ["refute-issue"] })).toEqual([]);
@@ -329,7 +331,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, stack, style55, submodules, twice.",
+        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, stack, style55, submodules, twice.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {

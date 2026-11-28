@@ -320,6 +320,11 @@ export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, s
     "Companion edits and criteria",
     "Checks companion edits and the task's acceptance criteria. Not measured on current prompts.",
   ],
+  [
+    "second-look",
+    "Second look",
+    "After the review, one more run reads the findings and looks only for missed problems. More usage. Not measured.",
+  ],
 ];
 
 // The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
@@ -494,6 +499,7 @@ export type Part =
   | "handoff"
   | "architecture"
   | "obligations"
+  | "second-look"
   | "model"
   | "model-id"
   | "effort"

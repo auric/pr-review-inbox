@@ -1267,9 +1267,10 @@ export function salvaged(f: Found, o: RunOutcome, line: string): Found {
 }
 
 // docs/plans/review-v2/focused-passes.md section 4.4: one Found from the usable passes of a multi-pass review, in pass order. list: at
-// least one entry. n: the pass count. gaps: the app lines of the failed and skipped passes. events: the events of all passes.
+// least one entry. n: the pass count. gaps: the app lines of the failed and skipped passes. events: the events of all passes. lens null:
+// a pass with no lens (the variant "second-look").
 export function mergeFound(
-  list: { k: number; lens: Lens; found: Found }[],
+  list: { k: number; lens: Lens | null; found: Found }[],
   n: number,
   extra: { gaps: string[]; events: RunEvent[] },
 ): Found {
@@ -1279,7 +1280,7 @@ export function mergeFound(
   const groups = overlapGroups(findings.map((f) => ({ side: f.side, anchor: f.anchor })));
   const cov = list.map((x) => x.found.summary.coverage);
   return {
-    raw: cap(list.map(({ k, lens, found }) => `# Pass ${k} of ${n} (${passLabel(lens)})\n\n${found.raw}`).join("\n")),
+    raw: cap(list.map(({ k, lens, found }) => `# Pass ${k} of ${n}${lens ? ` (${passLabel(lens)})` : ""}\n\n${found.raw}`).join("\n")),
     outcome: { ...first.outcome, events: extra.events },
     summary: {
       summary: first.summary.summary,

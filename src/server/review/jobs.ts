@@ -61,7 +61,7 @@ import {
   reviewJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
-import { CHECK_EVENT, passEvent, type RunErrorKind, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
+import { CHECK_EVENT, passEvent, type RunErrorKind, type RunEvent, SALVAGE_EVENT, SECOND_LOOK_EVENT } from "../../shared/run-log";
 import { implementJsonSchema, runLimitsOf, type TaskRunKind } from "../../shared/task";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { PrRef } from "../../shared/types";
@@ -116,6 +116,8 @@ import {
   reviewerAgent,
   SALVAGE_MAX_TURNS,
   salvageAgent,
+  secondLook,
+  secondLookTurns,
   skillLines,
   twice,
   VERIFIER,
@@ -127,6 +129,7 @@ import {
   withExplorer,
   withInstructions,
   withMcp,
+  withSecondLook,
   withSkills,
   withVerifyDelegation,
 } from "./catalog";
@@ -147,8 +150,10 @@ import {
   candidatesFile,
   discussionFile,
   earlierItem,
+  FIRST_FINDINGS,
   findingFile,
   findingsFile,
+  firstFindingsFile,
   fixStateFile,
   historyFile,
   notesFile,
@@ -1312,8 +1317,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const findStart = now();
     const own: Arm = { ws, runner: j.runner, mcpServers, used, gaps };
     // One finder process. reviewer: the rl-reviewer agent before its languages, skills, and MCP lines. tag: the event tag of a pass.
-    // a: the arm of a run of the variant "twice".
-    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own) =>
+    // a: the arm of a run of the variant "twice". turns: the turn cap of the second run of the variant "second-look".
+    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own, turns?: number) =>
       a.runner.run(
         {
           cwd: a.ws.work,
@@ -1325,11 +1330,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
             delegate,
             handoff(profile),
           ),
-          maxTurns: d
-            ? Math.min(profile.maxTurns, DISCUSS_MAX_TURNS)
-            : reply || fix
-              ? Math.max(profile.maxTurns, MIN_EDIT_TURNS)
-              : profile.maxTurns,
+          maxTurns:
+            turns ??
+            (d
+              ? Math.min(profile.maxTurns, DISCUSS_MAX_TURNS)
+              : reply || fix
+                ? Math.max(profile.maxTurns, MIN_EDIT_TURNS)
+                : profile.maxTurns),
           model: profile.model,
           effort: profile.effort,
           advisor: profile.advisor,
@@ -1404,6 +1411,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const lenses = finder && !carry ? passLenses(profile) : [];
     if (lenses.length > 1) {
       if (profile.variants.includes("twice")) log(`Review run ${j.id}: the variant twice is off, because lenses3 runs its passes.`);
+      if (profile.variants.includes("second-look"))
+        log(`Review run ${j.id}: the variant second-look is off, because lenses3 runs its passes.`);
       const n = lenses.length;
       const events: RunEvent[] = [];
       const usable: { k: number; lens: Lens; found: Found }[] = [];
@@ -1511,6 +1520,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return noted(settled(found, { name: "find", startedAt: findStart, endedAt, usage }, v));
     }
     if (b || lost !== null) {
+      if (profile.variants.includes("second-look")) log(`Review run ${j.id}: the variant second-look is off, because twice runs two runs.`);
       const line = `The review reached its turn cap (${profile.maxTurns}). These findings come from its notes so far.`;
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
@@ -1616,6 +1626,80 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!("candidates" in judged)) return noted(judged);
     const found = s ? salvaged(judged, o, line) : judged;
     if (s) find = { ...find, endedAt: s.endedAt, usage: addUsage(find.usage, usageOf(s.o)) };
+    if (finder && !carry && secondLook(profile)) {
+      // review-practice-2026-11-27.md R2: one fresh finder run reads the first findings. It is no resume (BRIEF 3.5). Like passes 2 and
+      // 3 of lenses3, it gets no questions.md line, so only the first run makes reply drafts.
+      const first = s?.o ?? o;
+      rmSync(join(ws.context, SALVAGE_NOTES), { force: true });
+      writeFileSync(join(ws.context, FIRST_FINDINGS), firstFindingsFile(found.candidates).text);
+      log(`Review run ${j.id}: a second look reads ${found.candidates.length} findings of the first run.`);
+      const turns = secondLookTurns(profile);
+      const offset = first.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
+      const at = now();
+      const mark: RunEvent = {
+        id: `${SECOND_LOOK_EVENT}start`,
+        seq: offset,
+        parent: null,
+        tool: "Pass",
+        target: `context/${FIRST_FINDINGS}`,
+        status: "ok",
+        note: "Second look: one more run looks for the problems that the first run missed.",
+        agent: null,
+        model: null,
+        tokens: null,
+        builtin: false,
+        startedAt: at,
+        endedAt: at,
+      };
+      const tag = (e: RunEvent): RunEvent => ({
+        ...e,
+        id: SECOND_LOOK_EVENT + e.id,
+        parent: e.parent === null ? null : SECOND_LOOK_EVENT + e.parent,
+        seq: e.seq + offset + 1,
+      });
+      j.db.transaction(() => upsertEvents(j.db, j.id, [mark]))();
+      notify(j.id);
+      const c = { ...context, questions: false };
+      const quiet = { ...input, questions: false };
+      // No await between this check and run(), so a later Cancel reaches the new process.
+      if (j.cancelled) return { ...cancelledEnding(first), usage: find.usage };
+      const ran = await findRun(withSecondLook(mainAgent(profile, c)), reviewerAgent(profile, c), buildPrompt(quiet), tag, own, turns);
+      const o2: RunOutcome = { ...ran, events: [mark, ...ran.events.map(tag)] };
+      const all = (extra: RunEvent[] = []): RunOutcome => ({ ...first, events: [...first.events, ...o2.events, ...extra] });
+      if (j.cancelled) return { ...cancelledEnding(all()), usage: addUsage(find.usage, usageOf(o2)) };
+      const line2 = `The second look reached its turn cap (${turns}). Its findings come from its notes so far.`;
+      const salvage: RunEvent[] = [];
+      const s2 =
+        o2.status === "failed" && o2.kind === "max_turns"
+          ? await salvagePhase(
+              j,
+              ws,
+              o2,
+              { profile, input: quiet, schema: spec.schema, rereview: null, used, mcpServers, line: line2 },
+              SECOND_LOOK_EVENT,
+              salvage,
+            )
+          : null;
+      const usage2 = s2 && "status" in s2 ? (s2.usage ?? usageOf(o2)) : addUsage(usageOf(o2), s2 ? usageOf(s2.o) : null);
+      find = { ...find, endedAt: now(), usage: addUsage(find.usage, usage2) };
+      if (s2 && "status" in s2 && s2.status === "cancelled") return { ...cancelledEnding(all(salvage)), usage: find.usage };
+      const judged2 =
+        s2 && "status" in s2
+          ? s2
+          : await judge(s2?.o ?? o2, ws, profile, servers, gaps, null, [], instructions.sources, false, subs?.gitlinks);
+      const second = "candidates" in judged2 ? (s2 ? salvaged(judged2, o2, line2) : judged2) : null;
+      const failed = "candidates" in judged2 ? null : s2 ? "max_turns" : (judged2.kind ?? judged2.status);
+      if (failed) log(`Review run ${j.id}: the second look failed: ${failed}. The first findings stay.`);
+      const merged = mergeFound([{ k: 1, lens: null, found }, ...(second ? [{ k: 2, lens: null, found: second }] : [])], 2, {
+        gaps: failed ? [`The second look failed: ${failed}. Its findings are missing.`] : [],
+        events: all(salvage).events,
+      });
+      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
+      if ("status" in v) return v;
+      const e = notedBy(merged.outcome)(settled(merged, find, v));
+      if (e.result) e.result.summary.secondLook = second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" };
+      return e;
+    }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
     return noted(settled(found, find, v));

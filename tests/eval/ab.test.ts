@@ -587,7 +587,7 @@ describe("eval:ab arguments", () => {
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, stack, style55, submodules, twice.",
+          "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, stack, style55, submodules, twice.",
         ),
       });
   });

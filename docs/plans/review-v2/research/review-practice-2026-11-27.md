@@ -66,6 +66,8 @@ Common pilot pattern: the fixed 10-case natural subset, repeat 1, effort medium,
 
 ### R2. Missed-bug pass (variant "second-look")
 
+- Status: built opt-in on 2026-11-28, not measured. Code: jobs.ts (the one-run tail after salvage), catalog.ts (secondLook, SECOND_LOOK_LINES, secondLookTurns), context-files.ts (firstFindingsFile). Turn cap: half the finder cap, rounded up. The second run gets no questions.md line, and a failed second run keeps the first findings. Tests: tests/review/second-look.test.ts.
+
 - What: after the finder, one more fresh finder run gets context/first-findings.md (titles, places, and triggers of the first run) and one rule: find real defects that the list misses; do not repeat a listed one. It is no session resume (BRIEF 3.5), the same way as salvage (jobs.ts salvagePhase). It gets a turn cap below the main finder.
 - Evidence: Reflexion "find what you missed" raises known-defect detection on every backbone, +2.9 to +12.6 points (B7, [R]). The gain is smaller for the strongest backbone, and the harness had no tools, so the effect on Opus with tools is unknown. The ledger already lists "One 'what else?' turn" (section 5, rank 8, research T7). B7 is new evidence for that idea.
 - Fit: src/server/review/jobs.ts (a phase like salvagePhase), src/server/review/catalog.ts (agent spec and lines), src/server/review/context-files.ts (the findings file), VARIANTS.

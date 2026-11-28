@@ -860,6 +860,7 @@ describe("review v3 prompt switches", () => {
       "handoff",
       "lenses3",
       "obligations",
+      "second-look",
       "stack",
       "style55",
       "submodules",

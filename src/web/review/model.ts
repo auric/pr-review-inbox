@@ -731,6 +731,14 @@ export const runCopy = (it: ReviewItemDto) => (it.payload as FindingPayload).ver
 export const runsText = (s: RunSummary | null | undefined) =>
   s?.runs ? `${s.runs.count} runs at once. ${plural(s.runs.copies, "repeated finding")} hidden.` : null;
 
+// review-practice-2026-11-27.md R2: the run setup line of a run of the variant "second-look". null: no second run.
+export const secondLookText = (s: RunSummary | null | undefined) =>
+  s?.secondLook
+    ? s.secondLook.failed !== undefined
+      ? `The second run failed (${s.secondLook.failed}). The findings of the first run stay.`
+      : `The second run found ${plural(s.secondLook.found, "more candidate")} before the check.`
+    : null;
+
 // The run setup line of a review run with changed files that no agent read. null: none, or the run did not count them.
 export const unreadText = (s: RunSummary | null | undefined) =>
   s?.unreadFiles ? `${plural(s.unreadFiles, "changed file")} that no agent read.` : null;
