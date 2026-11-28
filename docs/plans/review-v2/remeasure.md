@@ -327,6 +327,7 @@ The same run gives two readings:
   - Pass: the point delta is at least −1 SD (−5.4 points), the noise rule passes, and the cost is at most 0.8x.
   - After a pass, run repeat 2 and apply rule D2.
 - Reading 2, twice-lite (R1): compare union(r6 rep1, low run) with union(r6 rep1, r6 rep2), using the F1 script.
+  - The F1 script is `bun run eval:union -- <r6.json#1> <low.json> --against <r6.json#1> <r6.json#2>`. The second file of each pair is the second arm, so the cost rule compares the low run with r6 repeat 2. `#k` picks a repeat.
   - Pass: the union with the low run shows at most 2 fewer must-finds of 60 than the same-prompt union. The low run also costs at most 0.75x a second r6 run.
   - A pass opens a design package for "twice-lite".
 

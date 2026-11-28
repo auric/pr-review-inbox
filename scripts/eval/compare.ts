@@ -397,7 +397,7 @@ export function suiteDelta(a: Score, b: Score, names: [string, string]): string 
 }
 
 // Case truth that differs between two files: the numbers of that case do not compare.
-const truth = (r: EvalResult) =>
+export const truth = (r: EvalResult) =>
   new Map(r.cases.map((c) => [c.id, JSON.stringify([c.head, c.bugs, c.traps, c.extras ?? [], c.human ?? [], c.earlier ?? []])]));
 
 // docs/plans/review-v3.md WP-V1: two results compare only on the same case set and the same tolerance. Else the reason, for exit 2.
