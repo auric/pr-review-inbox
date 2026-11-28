@@ -17,21 +17,11 @@ import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
 import { readIssue, useTaskProfile, useTaskRepos } from "./data";
-import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount } from "./model";
+import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount, taskGroups } from "./model";
 import { RepoField } from "./RepoField";
 
 const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
 const groupHead = "m-0 flex items-center gap-2 border-b bg-pane-2 px-4 pt-[9px] pb-1.5 text-xs font-semibold text-ink-2";
-
-// The open tasks first, newest first. Done and failed tasks follow.
-export function taskGroups(rows: TaskRowDto[]): { id: "open" | "done"; label: string; rows: TaskRowDto[] }[] {
-  const open = rows.filter((r) => r.state !== "done" && r.state !== "failed");
-  const done = rows.filter((r) => r.state === "done" || r.state === "failed");
-  return [
-    ...(open.length ? [{ id: "open" as const, label: "Open", rows: open }] : []),
-    ...(done.length ? [{ id: "done" as const, label: "Done", rows: done }] : []),
-  ];
-}
 
 export function TaskList(props: {
   rows: TaskRowDto[] | undefined;

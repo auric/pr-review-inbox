@@ -23,12 +23,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { CommentDto, PrRow, ReviewItemDto } from "../../shared/dto";
 import { archived } from "../../shared/views";
-import { AskPanel } from "../ask/AskPanel";
 import { useAsks } from "../ask/data";
 import { fileCount, useDiffIndex } from "../diff/data";
 import { type DiffCtx, DiffSection, useDiffView } from "../diff/FileDiff";
 import type { Card } from "../diff/model";
 import { detailStep, type Layer } from "../keys";
+import { preloadable } from "../lib/preload";
 import { type FileRef, restoreScroll } from "../lib/route";
 import { diffRefresh } from "../live";
 import { useMeta } from "../meta";
@@ -49,6 +49,9 @@ import { Threads } from "./ThreadList";
 import { buildThreads, mergeHighlights, newMessages, ordered, type Person, passes, reveal, shownThreads, summary } from "./threads";
 import { useAck } from "./useAck";
 
+// The q key focuses the Ask box after the render that opens it. PrDetail preloads the panel on mount, so the box is there.
+const askPanel = preloadable(() => import("../ask/AskPanel").then((m) => m.AskPanel));
+const AskPanel = askPanel.Component;
 // The Explain page, its Markdown, and its diagram code load with the first open.
 const ExplainPage = lazy(() => import("../explain/ExplainPage").then((m) => ({ default: m.ExplainPage })));
 
@@ -202,6 +205,9 @@ export function PrDetail({
   const [targets, setTargets] = useState<ReadonlyMap<number, ReplyTarget>>(new Map());
   // The panel slot holds the brief or Ask. The review hook owns the brief state, so this holds only Ask.
   const [askOpen, setAskOpen] = useState(false);
+  useEffect(() => {
+    askPanel.preload().catch(() => {});
+  }, []);
   // n gives each text a new node, so a screen reader reads the same text again.
   const [said, setSaid] = useState({ text: "", n: 0 });
 
@@ -718,7 +724,9 @@ export function PrDetail({
           action={review.action}
           slot={
             askOpen && meta ? (
-              <AskPanel pr={pr} meta={meta} now={now} onClose={closeAsk} onLog={review.api.openRunLog} announce={announce} />
+              <Suspense fallback={<Skeleton className="h-24 w-full" />}>
+                <AskPanel pr={pr} meta={meta} now={now} onClose={closeAsk} onLog={review.api.openRunLog} announce={announce} />
+              </Suspense>
             ) : (
               review.brief
             )

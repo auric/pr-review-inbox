@@ -3,7 +3,17 @@
 
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Archive, ArrowLeft, Send, Terminal } from "lucide-react";
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -14,6 +24,7 @@ import { cn } from "@/lib/utils";
 import type { Group, PrRow, TaskCreateInput } from "../shared/dto";
 import { GROUPS, VIEW_LABEL, VIEWS, type View } from "../shared/views";
 import { type Effect, type KeyState, type Layer, reduceKey } from "./keys";
+import { preloadable } from "./lib/preload";
 import {
   backIsPr,
   canGoBack,
@@ -40,7 +51,7 @@ import { readyLine } from "./publish/model";
 import { useRuns } from "./review/data";
 import { latestByPr, runRows } from "./review/model";
 import { trackerOf } from "./review/tasks";
-import { Settings, type SettingsAt } from "./settings/Settings";
+import type { SettingsAt } from "./settings/Settings";
 import {
   claimEvents,
   isStale,
@@ -55,7 +66,6 @@ import {
   useSettings,
   useStatus,
 } from "./shell/data";
-import { HelpSheet } from "./shell/HelpSheet";
 import { ListPane } from "./shell/ListPane";
 import { fitList, listCap, listDefault, railOn, readListWidth, readSide, type SidePref, writeListWidth, writeSide } from "./shell/layout";
 import {
@@ -78,9 +88,18 @@ import { Sidebar, useNow } from "./shell/Sidebar";
 import { Splitter } from "./shell/Splitter";
 import { Calm } from "./states";
 import { createTask, useTasks } from "./tasks/data";
-import { rowStatus } from "./tasks/model";
-import { TaskList, taskGroups } from "./tasks/TaskList";
-import { type TaskApi, TaskView } from "./tasks/TaskView";
+import { rowStatus, taskGroups } from "./tasks/model";
+import type { TaskApi } from "./tasks/TaskView";
+
+// Views that the first page does not show load on demand. The shell preloads them after its first render, so a key press finds them.
+const settingsView = preloadable(() => import("./settings/Settings").then((m) => m.Settings));
+const helpView = preloadable(() => import("./shell/HelpSheet").then((m) => m.HelpSheet));
+const taskListView = preloadable(() => import("./tasks/TaskList").then((m) => m.TaskList));
+const taskView = preloadable(() => import("./tasks/TaskView").then((m) => m.TaskView));
+const Settings = settingsView.Component;
+const HelpSheet = helpView.Component;
+const TaskList = taskListView.Component;
+const TaskView = taskView.Component;
 
 export function App() {
   const [stale, setStale] = useState(false);
@@ -452,6 +471,10 @@ function Shell({ stale }: { stale: boolean }) {
   });
 
   useEffect(() => {
+    for (const v of [settingsView, helpView, taskListView, taskView]) v.preload().catch(() => {});
+  }, []);
+
+  useEffect(() => {
     document.title = unread > 0 ? `(${unread}) PR Review Inbox` : "PR Review Inbox";
   }, [unread]);
 
@@ -726,21 +749,23 @@ function Shell({ stale }: { stale: boolean }) {
       />
       <main className="contents">
         {tasksView ? (
-          <TaskList
-            rows={taskRows}
-            selected={showSettings ? null : shownTask}
-            focused={ks.focus === "list" && !showSettings}
-            repos={repoTree(all)}
-            tracker={trackerOf(meta.data)?.name ?? "issue"}
-            runner={meta.data.runner.short}
-            profiles={meta.data.profiles}
-            banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings()} />}
-            onSelect={openTask}
-            onOpen={openTask}
-            onCreate={onCreateTask}
-            onMenu={() => go({ mobile: "side" })}
-            onFocus={() => ks.focus !== "list" && setKs((k) => ({ ...k, focus: "list" }))}
-          />
+          <Suspense fallback={<section aria-busy="true" aria-label="Loading tasks" className="rl-pane rl-list border-r bg-pane-2" />}>
+            <TaskList
+              rows={taskRows}
+              selected={showSettings ? null : shownTask}
+              focused={ks.focus === "list" && !showSettings}
+              repos={repoTree(all)}
+              tracker={trackerOf(meta.data)?.name ?? "issue"}
+              runner={meta.data.runner.short}
+              profiles={meta.data.profiles}
+              banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings()} />}
+              onSelect={openTask}
+              onOpen={openTask}
+              onCreate={onCreateTask}
+              onMenu={() => go({ mobile: "side" })}
+              onFocus={() => ks.focus !== "list" && setKs((k) => ({ ...k, focus: "list" }))}
+            />
+          </Suspense>
         ) : (
           <ListPane
             title={
@@ -816,23 +841,27 @@ function Shell({ stale }: { stale: boolean }) {
           onFocus={() => ks.focus !== "detail" && setKs((k) => ({ ...k, focus: "detail" }))}
         >
           {showSettings && s ? (
-            <Settings
-              settings={s}
-              required={locked}
-              prs={all}
-              selected={selected}
-              at={settingsAt}
-              onSection={(section) => setSettingsRoute({ section, profile: null })}
-              // Wide: Close replaces the entry, so it adds no Back step. Narrow: the buttons go back like the browser.
-              onBack={() => (narrow ? goBack() : go({ settings: false, mobile: "list", focus: "list" }, "focus-list"))}
-              onSaved={() => go({ settings: false, mobile: "list" })}
-            />
+            <Suspense fallback={<DetailSkeleton />}>
+              <Settings
+                settings={s}
+                required={locked}
+                prs={all}
+                selected={selected}
+                at={settingsAt}
+                onSection={(section) => setSettingsRoute({ section, profile: null })}
+                // Wide: Close replaces the entry, so it adds no Back step. Narrow: the buttons go back like the browser.
+                onBack={() => (narrow ? goBack() : go({ settings: false, mobile: "list", focus: "list" }, "focus-list"))}
+                onSaved={() => go({ settings: false, mobile: "list" })}
+              />
+            </Suspense>
           ) : tasksView ? (
             <>
               <BackBar onBack={goBack} />
               {shownTask !== null ? (
                 <div key={`task-${shownTask}`} data-scroll className="relative flex-1 overflow-auto overscroll-contain">
-                  <TaskView ref={taskApi} id={shownTask} meta={meta.data} onPr={openPr} />
+                  <Suspense fallback={<DetailSkeleton />}>
+                    <TaskView ref={taskApi} id={shownTask} meta={meta.data} onPr={openPr} />
+                  </Suspense>
                 </div>
               ) : (
                 <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
@@ -955,7 +984,9 @@ function Shell({ stale }: { stale: boolean }) {
           )}
         </section>
       </main>
-      <HelpSheet open={ks.help} onOpenChange={(help) => setKs((k) => ({ ...k, help }))} />
+      <Suspense fallback={null}>
+        <HelpSheet open={ks.help} onOpenChange={(help) => setKs((k) => ({ ...k, help }))} />
+      </Suspense>
     </div>
   );
 }

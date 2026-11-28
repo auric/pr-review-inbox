@@ -22,6 +22,7 @@ import {
   type TaskPrDto,
   type TaskQuestionDto,
   type TaskRepoDto,
+  type TaskRowDto,
   type TaskStepDto,
 } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
@@ -2012,3 +2013,13 @@ export function startBranch(prefix: string, s: Pick<Start, "n" | "keys" | "title
 
 // spec.md section 6.20.2: "Continue on <branch>" needs the key of the part and the push name rule (<prefix><KEY>-).
 export const continuable = (prefix: string, key: string, branch: string) => branch.startsWith(`${prefix}${key}-`);
+
+// The open tasks first, newest first. Done and failed tasks follow.
+export function taskGroups(rows: TaskRowDto[]): { id: "open" | "done"; label: string; rows: TaskRowDto[] }[] {
+  const open = rows.filter((r) => r.state !== "done" && r.state !== "failed");
+  const done = rows.filter((r) => r.state === "done" || r.state === "failed");
+  return [
+    ...(open.length ? [{ id: "open" as const, label: "Open", rows: open }] : []),
+    ...(done.length ? [{ id: "done" as const, label: "Done", rows: done }] : []),
+  ];
+}
