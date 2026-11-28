@@ -6,6 +6,10 @@ User decision of 2026-11-27: git-history gets no paid measurement. It stays opt-
 
 Removed: runs3 on 2026-11-27, and callers, classes, parts, minor-fold, and codegraph on 2026-11-28. The rows below that name them stay as history. lenses3, handoff, architecture, and obligations have switches under "Experimental" in the profile editor.
 
+R1 (twice-lite, a cheaper second arm) failed on 2026-11-28 on the 10-case subset: the Sonnet arm and the effort-low arm each give 10 of 28 against 13 of 28 (docs/eval/results.md).
+
+The effort high pilot failed on 2026-11-28: grounded recall 10 of 28 against 10 of 28, noise rule fail, cost 2.2x (docs/eval/results.md).
+
 ## 0. Short answer
 
 - Keep "git-history" opt-in and re-measure it. First measure it on gold that can score its target. The natural set cannot score "the change brings back a bug that an earlier commit fixed".

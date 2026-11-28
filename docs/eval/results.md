@@ -331,3 +331,41 @@ Prompt 2.9 with the hidden variant "style55", the fixed 10-case natural subset o
 - eval:compare refuses a subset pair, because the set fingerprints differ. The compare ran the same code from a scratch script.
 - Verdict: FAIL on both parts of the pass rule (opus55-prompting.md section 8.1): the noise rule fails, and grounded recall is below the subset baseline.
 - Decision: style55 stays a hidden variant. It does not go into the Experimental section.
+
+### 2026-11-28: R1 cheaper second arm
+
+The Sonnet arm: finder Sonnet, verifier Opus, effort medium, the fixed 10-case natural subset, repeat 1. The control is the same 10 cases of baseline r6 (20 runs, effort medium):
+
+| Metric | Baseline | Sonnet arm |
+|---|---|---|
+| Cost per case run | $1.588 | $0.437 |
+| Minutes per case run | 4.2 | 1.4 |
+| Grounded recall | 35.7% (10/28) | 10.7% (3/28) |
+| Candidate recall | 39.3% | 7.1% |
+| Grounded noise per case | 1.25 | 0.20 |
+| Judge fp per case run | 0.30 | 0.00 |
+
+- Paired delta of grounded recall: −25.0 points, 90% interval −34.6 to −14.7 (8 PR groups, 28 must-finds).
+- Union (eval:union, rule of remeasure.md M5): r6 rep1 plus the Sonnet arm shows 10 of 28 must-finds. r6 rep1 plus r6 rep2 shows 13 of 28.
+- The Sonnet union shows 3 fewer must-finds, and the limit is 2: fail. The second arm costs 0.23x, and the limit is 0.75x: pass. Verdict: FAIL.
+- Free union with the effort-low pilot (E-LOW) as the second arm: 10 of 28 in both orders against 13 of 28. Cost 0.31x and 0.47x. Verdict: FAIL.
+- Conclusion: a cheaper second arm adds almost nothing. The gain of a second run comes from a second full medium run (Thorough review).
+
+### 2026-11-28: effort high pilot
+
+Finder and reviewer effort high, verifier effort medium, the fixed 10-case natural subset, repeat 1. The control is the same 10 cases of baseline r6 (20 runs, effort medium):
+
+| Metric | Baseline | effort high |
+|---|---|---|
+| Cost per case run | $1.59 | $3.47 (2.2x) |
+| Minutes per case run | 4.2 | 7.3 |
+| Grounded recall | 35.7% (10/28) | 35.7% (10/28) |
+| Candidate recall | 39.3% | 42.9% |
+| Grounded noise per case | 1.25 | 2.10 (fail) |
+| Judge fp per case run | 0.30 | 0.30 (pass) |
+
+- Paired delta of grounded recall: 0.0 points, 90% interval −10.0 to +15.2 (8 PR groups, 28 must-finds).
+- The noise rule fails because the run showed more findings. The judge marked all extra findings as true positives.
+- Union with r6 rep1: 13 of 28 must-finds, the same as two medium runs. The second arm costs 1.83x: fail.
+- Verdict: FAIL. High effort adds minor true points, not must-finds.
+- These numbers use the same-file matcher. A relabel with cross-file pairs follows.

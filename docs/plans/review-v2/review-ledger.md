@@ -23,6 +23,8 @@ Decision values: "user decided" means that the source records a user answer. "re
 - The user decided on 2026-11-21: postable-risks.md section 8, focused-passes.md section 11, architecture-bugs.md question 4, and WP-V7 (superseded by obligations). The reference of each ship step is the shipped default at run time.
 - Three items of 2026-11-21 are open (review-quality-2026.md section 2). The first is a precision rule for output outside gold by design. The second is a blind calibration sample of the judge tp and fp split. The third is the SG-A noise venue and limit.
 - The user decided on 2026-11-23 to build the stacked-PR and the submodule-PR context in one wave RP (stacked-prs.md, submodule-prs.md). The held "callers" run does not block it. "callers" was removed on 2026-11-28.
+- R1 (a cheaper second arm for twice) failed on 2026-11-28 on the 10-case subset: the union with the Sonnet arm or the effort-low arm shows 10 of 28 against 13 of 28 for two medium runs (docs/eval/results.md).
+- The effort high pilot failed on 2026-11-28: grounded recall 10 of 28 against 10 of 28, noise rule fail, cost 2.2x (docs/eval/results.md).
 
 ## 2. Version-bump trap
 
