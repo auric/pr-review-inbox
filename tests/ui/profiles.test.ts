@@ -487,8 +487,21 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the five unproven variants with one short help line each; style55 has no switch yet", () => {
-    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["lenses3", "handoff", "architecture", "obligations", "second-look"]);
+  test("the Experimental fold has the seven unproven variants with one short help line each; style55 has no switch yet", () => {
+    expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
+      "lenses3",
+      "handoff",
+      "architecture",
+      "obligations",
+      "second-look",
+      "verify-scope",
+      "spec-focus",
+    ]);
+    // The miss analysis of 2026-11-28: the two newest switches say that no eval measured them.
+    for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "verify-scope" || v === "spec-focus")) {
+      expect(help.endsWith("Not measured."), v).toBe(true);
+      expect(withVariant([], v, true)).toEqual([v]);
+    }
     for (const [, label, help] of EXPERIMENTAL) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);

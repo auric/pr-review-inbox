@@ -325,6 +325,16 @@ export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, s
     "Second look",
     "After the review, one more run reads the findings and looks only for missed problems. More usage. Not measured.",
   ],
+  [
+    "verify-scope",
+    "Check scope",
+    "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect. Not measured.",
+  ],
+  [
+    "spec-focus",
+    "Spec checks",
+    "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. Not measured.",
+  ],
 ];
 
 // The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
@@ -501,6 +511,8 @@ export type Part =
   | "architecture"
   | "obligations"
   | "second-look"
+  | "verify-scope"
+  | "spec-focus"
   | "model"
   | "model-id"
   | "effort"

@@ -819,10 +819,27 @@ export const HISTORY_LINES = [
   "Before you set preexisting to true, read the file at BASE with git_show, with rev BASE and the path.",
 ];
 
+// The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the variant "spec-focus". rl-main and rl-reviewer get the
+// lines last among the finder variant lines. The verify prompts do not change.
+export const specFocus = (p: Partial<Pick<Profile, "variants">>) => has(p, "spec-focus");
+export const SPEC_FOCUS_LINES = [
+  "When the change edits a spec, a design, or a plan, check each changed document for these defects:",
+  "- The document contradicts itself: a table row against its header, two numbers, or two states.",
+  "- The pull request text or a checklist claims more than the change does. Example: ticked done boxes for code that never ran.",
+  "- The change breaks a goal that the document or the pull request text states.",
+  "These are real defects, not wording. Readers build code from a spec, so a false or contradictory spec leads to wrong code.",
+  "In trigger, name the passages that disagree with path:line.",
+];
+
 // The finder variant lines after the finder rules. A line keeps its first copy, so a stacked variant adds no line twice. With lens null,
 // the lines and their order are those of "architecture" and "git-history".
 const focus = (p: Profile, lens: Lens | null) => [
-  ...new Set([...(architecture(p) ? ARCHITECTURE_LINES : []), ...(gitHistory(p) ? HISTORY_LINES : []), ...(lens ? LENS_LINES[lens] : [])]),
+  ...new Set([
+    ...(architecture(p) ? ARCHITECTURE_LINES : []),
+    ...(gitHistory(p) ? HISTORY_LINES : []),
+    ...(lens ? LENS_LINES[lens] : []),
+    ...(specFocus(p) ? SPEC_FOCUS_LINES : []),
+  ]),
 ];
 
 // spec.md section 1.4: the nit rule of each volume. The display rule of the volume works at read time.
@@ -1693,6 +1710,22 @@ const QUESTION_FINDING_LINE = QUESTION_BLOCK_RULES.at(-1) as string;
 const QUESTION_RISK_FINDING_LINE =
   "Never give duplicate for a question. Set finding to null in every verdict, except confirmed for a question or a risk.";
 
+// The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the variant "verify-scope". rl-verify and rl-verifier get
+// the lines. The finder prompts and DO_NOT_FLAG do not change, so the eval can replay the finder calls (scripts/eval/run.ts VERIFY_ONLY).
+export const verifyScope = (p: Partial<Pick<Profile, "variants">>) => has(p, "verify-scope");
+// After the unsure line. judge.ts capOf hides a refuted finding and keeps an unsure one at minor or lower.
+export const VERIFY_SCOPE_UNSURE = [
+  "The proof for or against a candidate can be outside every file and tool of this run. Examples: another repository, a server, or runtime behavior.",
+  "Then give unsure, not refuted. Refute only when a file or tool of this run shows that the candidate is wrong.",
+  "The app hides a refuted finding and keeps an unsure one, so a refute without proof hides a real defect.",
+];
+// After the do-not-flag list.
+export const VERIFY_SCOPE_DOCS = [
+  "The do-not-flag list covers the wording, style, and tone of docs, specs, and plans. It does not cover what they state.",
+  "A doc that contradicts itself, the pull request text, or the code change is a real defect. Never refute it as wording.",
+  "For such a doc defect, the two passages that disagree are the trigger. Give confirmed, and name both with path:line in reason.",
+];
+
 // spec.md section 1.6: the rules of rl-verify and rl-verifier. One rubric and one do-not-flag list for both phases.
 // questions: candidates.md holds finder questions. risks: candidates.md holds finder risks.
 export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: ReviewContext, questions = false, risks = false): string[] {
@@ -1703,6 +1736,7 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     "refuted: the code prevents the trigger, the problem is not in the change, or it is on the do-not-flag list.",
     "In reason, name the guard or the list item with path:line.",
     "unsure: the code that you can read neither confirms nor refutes it. In reason, name what is missing.",
+    ...(verifyScope(p) ? VERIFY_SCOPE_UNSURE : []),
     "question: only the author can answer the point, and no file or tool of this run answers it. Write the question in question. In reason, name what you checked.",
     "When the code or the task text answers the point, give confirmed or refuted, not question.",
     "For a candidate without a trigger, look for one. When you find it, give confirmed, and put the trigger into reason.",
@@ -1722,6 +1756,7 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     ...rubric(p).map((l) => (style55(p) && l.startsWith("nit: ") ? VERIFY_NIT_55 : l)),
     "The do-not-flag list:",
     ...DO_NOT_FLAG_ITEMS,
+    ...(verifyScope(p) ? VERIFY_SCOPE_DOCS : []),
     "Look for no new problems. A finder already ran.",
     ...(questions ? QUESTION_BLOCK_RULES.map((l) => (risks && l === QUESTION_FINDING_LINE ? QUESTION_RISK_FINDING_LINE : l)) : []),
     ...(risks ? [...RISK_BLOCK_RULES, ...(questions ? [] : PLACE_RULES)] : []),

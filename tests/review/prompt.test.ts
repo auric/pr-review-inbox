@@ -861,10 +861,12 @@ describe("review v3 prompt switches", () => {
       "lenses3",
       "obligations",
       "second-look",
+      "spec-focus",
       "stack",
       "style55",
       "submodules",
       "twice",
+      "verify-scope",
     ]);
     const { variants: _, ...old } = general;
     const parsed = profileInput.parse(old);

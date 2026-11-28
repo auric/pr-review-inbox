@@ -587,7 +587,7 @@ describe("eval:ab arguments", () => {
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, stack, style55, submodules, twice.",
+          "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, spec-focus, stack, style55, submodules, twice, verify-scope.",
         ),
       });
   });
@@ -639,6 +639,8 @@ describe("eval:ab arguments", () => {
       ["--candidate-variants", "handoff"],
       // catalog.ts checked(): the verify mode changes the finder prompt.
       ["--candidate-verifier", "off"],
+      // The miss analysis of 2026-11-28: spec-focus adds finder lines.
+      ["--candidate-variants", "spec-focus"],
     ])
       expect(parseAb(["--candidate-replay", ...flags])).toMatchObject({
         error: expect.stringContaining("--candidate-replay replays the finder of the baseline, but the candidate changes"),
@@ -650,6 +652,11 @@ describe("eval:ab arguments", () => {
     expect(parseAb(["--candidate-replay", "--candidate-variants", "obligations"])).toMatchObject({
       replay: true,
       variants: ["obligations"],
+    });
+    // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts.
+    expect(parseAb(["--candidate-replay", "--candidate-variants", "verify-scope"])).toMatchObject({
+      replay: true,
+      variants: ["verify-scope"],
     });
     // --effort changes both sides, so the finder of the replay matches its baseline.
     expect(parseAb(["--candidate-replay", "--effort", "medium"])).toMatchObject({ replay: true });

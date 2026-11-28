@@ -205,7 +205,10 @@ describe("eval harness without --real (AC-M2)", () => {
     // review-practice-2026-11-27.md R2: second-look adds a finder run, so --candidate-replay refuses it too.
     expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
-    expect(VERIFY_ONLY).toEqual(["obligations", "refute-issue", "security2-verify", "verify2"]);
+    expect(VERIFY_ONLY).toEqual(["obligations", "verify-scope", "refute-issue", "security2-verify", "verify2"]);
+    // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts. spec-focus changes the finder.
+    expect(finderChange(base, { ...p.profile, variants: ["verify-scope"] })).toEqual([]);
+    expect(finderChange(base, { ...p.profile, variants: ["spec-focus"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["refute-issue"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["refute-issue", "handoff"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["verify2"] })).toEqual([]);
@@ -331,7 +334,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, stack, style55, submodules, twice.",
+        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, spec-focus, stack, style55, submodules, twice, verify-scope.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1072,6 +1075,10 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // obligations changes only the verify prompts. handoff changes the finder.
       expect(refusal(["--variants", "obligations"])).toBeNull();
       expect(refusal(["--variants", "handoff"])).toContain("the recording ran finder prompt version");
+      // The miss analysis of 2026-11-28: verify-scope replays on a recording without it. spec-focus changes the finder.
+      expect(refusal(["--variants", "verify-scope"])).toBeNull();
+      expect(refusal(["--variants", "obligations,verify-scope"])).toBeNull();
+      expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
       // An old recording with a removed verify-only variant replays. One with a removed finder variant is refused.
       const removed = (v: string) => ({ ...a, promptVersion: `${a.promptVersion}+${v}`, profile: { ...a.profile, variants: [v] } });
       for (const v of ["verify2", "refute-issue", "security2-verify"]) expect(refusal([], removed(v))).toBeNull();

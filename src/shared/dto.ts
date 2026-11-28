@@ -204,7 +204,8 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules": docs/plans/review-v2/submodule-prs.md WP-SM2. "twice":
 // docs/plans/review-v2/thorough-review.md WP-T1a. "handoff": docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4.
 // "git-history": docs/plans/review-v2/git-history.md WP-GH1. "style55": docs/plans/review-v2/research/opus55-prompting.md section 8.1.
-// "second-look": docs/plans/review-v2/research/review-practice-2026-11-27.md R2.
+// "second-look": docs/plans/review-v2/research/review-practice-2026-11-27.md R2. "spec-focus" and "verify-scope": the miss analysis of
+// 2026-11-28 (docs/plans/review-v2/review-ledger.md).
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph") drops on read. The retired
 // trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as defaults.
@@ -215,10 +216,12 @@ export const VARIANTS = [
   "lenses3",
   "obligations",
   "second-look",
+  "spec-focus",
   "stack",
   "style55",
   "submodules",
   "twice",
+  "verify-scope",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
 export const VOLUMES = ["quiet", "balanced", "thorough"] as const;
