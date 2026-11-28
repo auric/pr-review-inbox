@@ -24,6 +24,7 @@ import {
   type TaskRepoDto,
   type TaskStepDto,
 } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
 import {
   branchName,
   type FoundItem,
@@ -154,7 +155,6 @@ export const SIZE_LINE: Record<TaskSize, string> = {
   large: "Large: the code comes in small PRs, one after another.",
 };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const STOP: Action = { kind: "stop", label: "Stop" };
 const CLOSE: Action = { kind: "close", label: "Close the task" };
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).

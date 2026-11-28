@@ -39,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
-import { copyText } from "@/lib/clipboard";
+import { copyText, useCopied } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { BuildState } from "../../shared/build";
 import type { BuildDto, PrRow } from "../../shared/dto";
@@ -69,18 +69,12 @@ const external = { target: "_blank", rel: "noopener noreferrer" } as const;
 // The branch name links to its page on the forge. copy: a visible copy button after the name (plan pr-view-v4 2.1, H3).
 function BranchRef(props: { name: string; url: string | null; forge: string; copy?: boolean; announce: (text: string) => void }) {
   const { name, announce } = props;
-  // A count, so a second copy within 1.5 s starts the time again.
-  const [copied, setCopied] = useState(0);
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => setCopied(0), 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
+  const [copied, markCopied] = useCopied();
   const href = webLink(props.url);
   const copy = () =>
     copyText(name).then((ok) => {
       if (!ok) return toast.add({ title: "The clipboard is blocked here. Select the branch name and press Ctrl+C." });
-      setCopied((n) => n + 1);
+      markCopied();
       announce(`Copied ${name}.`);
     });
   const text = "min-w-0 font-mono text-xs text-ink-2 [overflow-wrap:anywhere]";

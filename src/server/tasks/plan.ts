@@ -5,6 +5,7 @@
 // against the base commit, the plan files in the change plan format, the parse of the tasks grammar, the size conversion of the files,
 // and step.md of one task.
 import { oneLine } from "../../shared/consult";
+import { plural } from "../../shared/outcome";
 import {
   type AllowProposal,
   APP_CHECKS_MAX,
@@ -601,7 +602,6 @@ const list = (xs: string[], sep = ", ") =>
     .map((x) => item(x, sep))
     .filter(Boolean)
     .join(sep);
-const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 // The tasks grammar of spec.md section 6.4, without the "# Tasks" heading.
 export function tasksBody(p: Plan, size: TaskSize): string {

@@ -26,6 +26,7 @@ import {
   type VerifySummary,
   type Volume,
 } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
 import {
   type AnchoredFinding,
   askResult,
@@ -1174,8 +1175,6 @@ export function checkWalkthrough(text: string, files: readonly DiffFile[]): { te
   return { text: r.text, badLinks };
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 // spec.md sections 3.2 and 3.3: the run end of an explain run. Its questions become question items. It gives no finding.
 export async function judgeExplain(o: RunOutcome, ws: Workspace, servers: string[], gaps: string[]): Promise<Ending> {
   const raw = rawOutput(o);
@@ -1209,12 +1208,12 @@ export async function judgeExplain(o: RunOutcome, ws: Workspace, servers: string
   });
   const walk = checkWalkthrough(r.walkthrough, files);
   const checks = [
-    ...(walk.badLinks ? [`${count(walk.badLinks, "link", "links")} did not match the change.`] : []),
+    ...(walk.badLinks ? [`${plural(walk.badLinks, "link")} did not match the change.`] : []),
     ...(r.order.length > order.length
-      ? [`${count(r.order.length - order.length, "path of the reading order is", "paths of the reading order are")} not in the change.`]
+      ? [`${plural(r.order.length - order.length, "path of the reading order is", "paths of the reading order are")} not in the change.`]
       : []),
     ...(r.files.length > listed.length
-      ? [`${count(r.files.length - listed.length, "path of the file list is", "paths of the file list are")} not in the change.`]
+      ? [`${plural(r.files.length - listed.length, "path of the file list is", "paths of the file list are")} not in the change.`]
       : []),
   ];
   const down = unavailable(o, servers, gaps);

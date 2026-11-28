@@ -17,12 +17,12 @@ import {
   Undo2,
   Wrench,
 } from "lucide-react";
-import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { copyText } from "@/lib/clipboard";
+import { copyText, useCopied } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { type FixCommitDto, type FixEditDto, MAX_NOTE, type MetaDto, type ReviewItemDto } from "../../shared/dto";
 import { Rows } from "../diff/FileDiff";
@@ -75,16 +75,11 @@ function LogButton({ run, ctx }: { run: number; ctx: FixCtx }) {
 
 // One command with its copy button. The check shows for 1.5 s.
 export function CopyLine({ text, label, ctx }: { text: string; label: string; ctx: Pick<FixCtx, "hints" | "announce"> }) {
-  const [copied, setCopied] = useState(0);
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => setCopied(0), 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
+  const [copied, markCopied] = useCopied();
   const copy = () =>
     copyText(text).then((ok) => {
       if (!ok) return toast.add({ title: "The clipboard is blocked here. Select the command and press Ctrl+C." });
-      setCopied((n) => n + 1);
+      markCopied();
       ctx.announce("Copied");
     });
   const name = copied ? "Copied" : label;

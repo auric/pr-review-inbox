@@ -4,13 +4,12 @@
 // Notification claim flow (plan G7). The server claim gives each event to one tab only.
 import { useEffect, useRef } from "react";
 import type { Claimed, ClaimedEvent, ClaimedTaskEvent } from "../shared/dto";
+import { plural } from "../shared/outcome";
 import { liveEvents } from "./live";
 import { prKey } from "./shell/model";
 
 // pr null: a digest, or a task note with task set. A digest click opens Needs you, a task note click opens its task.
 export type Note = { title: string; body: string; tag: string; pr: number | null; task?: number };
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 type CountKind = Exclude<ClaimedEvent["kind"], RunKind>;
 type RunKind = "run_finished" | "run_failed";

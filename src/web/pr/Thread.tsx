@@ -33,7 +33,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { copyText } from "@/lib/clipboard";
+import { copyText, useCopied } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { ExcerptLine, PostDto, ReviewItemDto } from "../../shared/dto";
 import { commentUrl } from "../../shared/links";
@@ -701,18 +701,12 @@ export function ForgeLink({ href, label, hints }: { href: string; label: string;
 
 // WP16: copies the raw Markdown. The reply draft card (WP18) uses it too.
 export function CopyButton({ text, ctx }: { text: string; ctx: Pick<ThreadCtx, "hints" | "announce"> }) {
-  // A count, so a second copy within 1.5 s starts the time again.
-  const [copied, setCopied] = useState(0);
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => setCopied(0), 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
+  const [copied, markCopied] = useCopied();
   const label = copied ? "Copied" : "Copy Markdown";
   const copy = () =>
     copyText(text).then((ok) => {
       if (!ok) return toast.add({ title: "The clipboard is blocked here. Select the text and press Ctrl+C." });
-      setCopied((n) => n + 1);
+      markCopied();
       ctx.announce("Copied");
     });
   return (

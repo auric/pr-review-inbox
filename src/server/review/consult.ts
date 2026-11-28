@@ -27,6 +27,7 @@ import {
 } from "../../shared/consult";
 import type { CommentDto, FixDto, ReviewItemDto, RunSummary } from "../../shared/dto";
 import { isMe } from "../../shared/me";
+import { plural } from "../../shared/outcome";
 import { type AnchoredFinding, parseFixNotes, type ReplyPayload, type SessionMark } from "../../shared/review";
 import { byThread, newestLive, threadTurn } from "../../shared/turn";
 import { type ExcerptLine as CommentLine, threadSpot } from "../../shared/types";
@@ -123,7 +124,6 @@ type Fail = { status: 404 | 409; error: string };
 const short = (h: string) => h.slice(0, 7);
 const cut = (s: string) => (s.length > MAX_LINE ? s.slice(0, MAX_LINE) : s);
 const lineText = (a: { line: number; lineEnd: number }) => (a.lineEnd > a.line ? `${a.line}-${a.lineEnd}` : `${a.line}`);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const at = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 // ---------- Code ----------

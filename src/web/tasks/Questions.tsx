@@ -5,14 +5,14 @@
 // buttons with the recommended option preselected and labeled, an optional note, "Send answers", and "Use the recommended answers".
 // The answered questions of earlier rounds show below as a read-only list.
 import { Check, Copy, Download, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { MAX_TASK_ANSWER, type TaskAnswersInput, type TaskQuestionDto } from "../../shared/dto";
-import { copyText } from "../lib/clipboard";
+import { copyText, useCopied } from "../lib/clipboard";
 import { questionsMarkdown, recommendedOf } from "./model";
 
 type Pick = { choice: number | null; text: string };
@@ -173,22 +173,11 @@ export function QuestionsForm(props: {
 
 // The open questions as Markdown for another session. The visible text names each button. The file name keeps only safe characters.
 function ExportBar({ markdown, file }: { markdown: () => string; file: string }) {
-  // A count, so a second copy within 1.5 s starts the time again.
-  const [copied, setCopied] = useState(0);
-  const [said, setSaid] = useState("");
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => {
-      setCopied(0);
-      setSaid("");
-    }, 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
+  const [copied, markCopied] = useCopied();
   const copy = () =>
     copyText(markdown()).then((ok) => {
       if (!ok) return toast.add({ title: "The clipboard is blocked here. Select the text and press Ctrl+C." });
-      setCopied((n) => n + 1);
-      setSaid("Copied");
+      markCopied();
     });
   const save = () => {
     const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown;charset=utf-8" }));
@@ -215,7 +204,7 @@ function ExportBar({ markdown, file }: { markdown: () => string; file: string })
         Save .md
       </Button>
       <span aria-live="polite" className="sr-only">
-        {said}
+        {copied ? "Copied" : ""}
       </span>
     </div>
   );

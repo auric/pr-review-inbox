@@ -4,6 +4,7 @@
 // Pure thread rules for the detail pane (prototype/v3 derive, foldPlan, tree). No DOM access, so bun test runs them directly.
 import type { CommentDto, ExcerptLine, PrRow } from "../../shared/dto";
 import { isMe } from "../../shared/me";
+import { plural } from "../../shared/outcome";
 import { newestLive, type Turn, threadTurn } from "../../shared/turn";
 import { commentLines } from "../../shared/types";
 import { ago, clock } from "../shell/model";
@@ -295,8 +296,6 @@ export function visitText(ms: number, now: number): string {
     days === 0 ? "today" : days === 1 ? "yesterday" : new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${date} ${clock(ms)}`;
 }
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // For screen readers: "just now", "5 minutes ago", "2 hours ago", "3 days ago".
 export function agoLong(ms: number, now: number): string {

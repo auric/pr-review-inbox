@@ -4,13 +4,13 @@
 // The folder of the user's clone (plan r3): one path per repository, kept in the app database. The server checks it on save.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, FolderOpen } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { copyText } from "@/lib/clipboard";
+import { copyText, useCopied } from "@/lib/clipboard";
 import type { CloneDto } from "../../shared/dto";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
@@ -20,15 +20,9 @@ import { cloneKey, clonesChanged, dropClone, openCloneFolder, putClone } from ".
 // icons: icon buttons with the path in the tooltip, for the fix bar. of: the repository, for unique button names in a list.
 // The status sits inside the component, so a screen reader reads it also inside a modal dialog.
 export function CloneFolder({ pr, path, icons, of }: { pr: number; path: string; icons?: boolean; of?: string }) {
-  // A count, so a second copy within 1.5 s starts the time again.
-  const [copied, setCopied] = useState(0);
+  const [copied, markCopied] = useCopied();
   const [said, setSaid] = useState({ text: "", n: 0 });
   const copyRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!copied) return;
-    const h = setTimeout(() => setCopied(0), 1500);
-    return () => clearTimeout(h);
-  }, [copied]);
   const say = (text: string) => setSaid((s) => ({ text, n: s.n + 1 }));
   const open = async () => {
     try {
@@ -44,7 +38,7 @@ export function CloneFolder({ pr, path, icons, of }: { pr: number; path: string;
   const copy = () =>
     copyText(path).then((ok) => {
       if (!ok) return toast.add({ title: "The clipboard is blocked here. Select the path and press Ctrl+C." });
-      setCopied((n) => n + 1);
+      markCopied();
       say("Copied the clone path.");
     });
   const suffix = of && <span className="sr-only"> of {of}</span>;
