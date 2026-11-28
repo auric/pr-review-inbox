@@ -173,7 +173,7 @@ export type Setup = {
   argv?: string[];
   // Runs before each remote lookup, so a test can hold one.
   remote?: () => Promise<void>;
-  // Settings > Tasks run limits in config.json.
+  // The run limits of Settings > App "Run limits" and Settings > Tasks in config.json.
   runLimits?: Partial<RunLimits>;
   // Settings > Tasks "Resume by itself after a usage limit" in config.json.
   usageResume?: boolean;

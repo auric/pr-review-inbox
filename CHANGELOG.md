@@ -8,6 +8,8 @@
 - Review profiles: the rarely changed controls are under "Advanced". The fold summary names a field problem and a missing skill or MCP server.
 - Settings: the sections are in four groups: Connections, Review, Tasks, and App. Run limits is its own App section with "Review run time" and "Runs at once". Tasks keeps the task limits.
 - Review profiles: each profile has a closed "Experimental" section at the bottom. It has switches for "Three focused passes", "Helper handoff", "Design rules", and "Companion edits and criteria". Each switch has one line that says what it costs and that it has no proven gain.
+- Review profiles: the new Experimental switch "Check scope" makes the check keep a finding that it cannot disprove and treat a contradicting doc as a defect. It is off by default.
+- Review profiles: the new Experimental switch "Spec checks" checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. It is off by default.
 - Review: the run details show "N changed files that no agent read." when a review did not open every changed file. The count costs no Claude usage.
 - Review profiles: the new switch "Git history" lets a review run read why the changed lines were written, from the git history. It is off by default.
 - Replies: when you post your own reply in a thread with a Claude reply draft, the confirm offers "Also discard Claude's draft reply in this thread", ticked by default. The draft goes after your reply posts, so it no longer counts as out of date.
@@ -23,7 +25,7 @@
 - Review: the review brief says which profile a change saves to, above the checks.
 - Fix: each Fix list row says why it starts ticked or not.
 - PR view: on a narrow screen, Ask, Explain, and Draft replies are in the More menu.
-- Build a Jira task: the plan screen warns when a server branch blocks the planned branch name.
+- Build a Jira task: when a server branch blocks the planned branch name, the plan screen warns and stops plan approval until you pick another branch type.
 - Build a Jira task: the questions step has one "Send answers" action. "Use the recommended answers" shows after you change a choice.
 - Build a Jira task: "Open the PR" is now "Push and open the PR…", and the Tasks list says "Needs you: push and open the PR".
 - Build a Jira task: the Build form no longer preselects a repository.

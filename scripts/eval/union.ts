@@ -138,6 +138,8 @@ type Sum = {
   grounded: boolean;
   found: number;
   total: number;
+  // Grounded recall plus the must-finds that cross-file matches add (score.ts crossRecall). null: no labels or no cross-file answers.
+  cross: number | null;
   noise: number | null;
   judgeFp: number | null;
   cost: number | null;
@@ -162,7 +164,17 @@ export function unionSum(a: Arm, b: Arm, ids: string[]): Sum {
     return u.run;
   });
   const g: Grounding | undefined =
-    a.g && b.g ? { matches: (c, i) => owner.get(i)?.matches(c, i), judge: (c, i) => owner.get(i)?.judge(c, i) } : undefined;
+    a.g && b.g
+      ? {
+          matches: (c, i) => owner.get(i)?.matches(c, i),
+          judge: (c, i) => owner.get(i)?.judge(c, i),
+          // score.ts reads an absent cross as no cross-file match.
+          cross: (c, i) => {
+            const o = owner.get(i);
+            return o?.cross ? o.cross(c, i) : [];
+          },
+        }
+      : undefined;
   const r: EvalResult = { ...a.r, repeat: 1, cases: a.r.cases.filter((c) => ids.includes(c.id)), runs };
   const s = score(r, g);
   const bugs = s.recallBugs[0];
@@ -171,6 +183,7 @@ export function unionSum(a: Arm, b: Arm, ids: string[]): Sum {
     grounded: s.grounded,
     found: bugs?.found ?? 0,
     total: bugs?.mustFinds ?? 0,
+    cross: s.grounded ? (s.suite.crossRecall?.mean ?? null) : null,
     noise: s.suite.groundedNoise?.mean ?? null,
     // noiseRule gives the judge fp per case run of each side. Both sides are the union here.
     judgeFp: noiseRule(r, r, g, g)?.judgeFp.a ?? null,
@@ -253,6 +266,11 @@ export function unionText(pair: [Arm, Arm], against: [Arm, Arm] | null, only: st
       p.grounded ? "grounded recall" : "recall (line match)",
       pct,
       q && p.total && q.total ? `${sign((p.found / p.total - q.found / q.total) * 100, 1)} pts` : "",
+    ],
+    [
+      "cross recall",
+      (s) => (s.cross === null ? "-" : `${(s.cross * 100).toFixed(1)}%`),
+      q && p.cross !== null && q.cross !== null ? `${sign((p.cross - q.cross) * 100, 1)} pts` : "",
     ],
     ["grounded noise per case", (s) => fix(s.noise), q && p.noise !== null && q.noise !== null ? sign(p.noise - q.noise) : ""],
     ["judge fp per case", (s) => fix(s.judgeFp), q && p.judgeFp !== null && q.judgeFp !== null ? sign(p.judgeFp - q.judgeFp) : ""],

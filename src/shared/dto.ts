@@ -393,7 +393,7 @@ export type SettingsDto = {
   taskPlanCheck: boolean;
   // spec.md section 6.16.1: Settings > Tasks "Branch prefixes".
   taskBranchPrefixes: string[];
-  // Settings > Tasks run limits, with the default for each unset key.
+  // The run limits of Settings > App "Run limits" and Settings > Tasks, with the default for each unset key.
   runLimits: RunLimits;
 };
 
@@ -1546,7 +1546,7 @@ export const branchPrefix = z
   .min(1, "Invalid branch prefix.")
   .max(PREFIX_MAX, "Invalid branch prefix.")
   .refine((p) => refOk(`${p}x`), "Invalid branch prefix.");
-// Settings > Tasks run limits (limits.md decision 3). Each key is optional. A key with off also takes NO_LIMIT.
+// The run limits of Settings > App "Run limits" and Settings > Tasks (limits.md decision 3). Each key is optional. A key with off also takes NO_LIMIT.
 const runLimit = (k: keyof typeof RUN_LIMITS) =>
   z
     .number()

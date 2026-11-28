@@ -86,8 +86,8 @@ export type TaskRunKind = (typeof TASK_RUN_KINDS)[number];
 export const TASK_DOCS = ["design", "spec", "tasks", "plan"] as const;
 export type TaskDoc = (typeof TASK_DOCS)[number];
 
-// Settings > Tasks (limits.md decision 3): the run limits. config.json keeps only the changed ones, and the app ignores a key that is
-// not here. def: the value while unset. reviewMinutes: the time of each Claude run that is not a task step. runsAtOnce: the slots of the
+// The run limits (limits.md decision 3). Settings > App "Run limits" holds reviewMinutes and runsAtOnce, Settings > Tasks the rest.
+// config.json keeps only the changed ones, and the app ignores a key that is not here. def: the value while unset. reviewMinutes: the time of each Claude run that is not a task step. runsAtOnce: the slots of the
 // run pool (spec.md section 6.26). part-session.md section 2.18: sessionContextCap in tokens and sessionTurns (--max-turns of one session
 // run); 1000 turns is the profile bound (BRIEF.md). off: NO_LIMIT is a valid value. No limit has it now.
 export const RUN_LIMITS = {

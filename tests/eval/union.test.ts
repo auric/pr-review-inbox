@@ -188,6 +188,27 @@ describe("eval:union (remeasure.md F1)", () => {
     expect(t).toContain("must-finds shown (line match)");
   });
 
+  test("prints cross recall next to grounded recall and keeps the verdict on grounded must-finds", () => {
+    // B3 lives in b.ts. A finding in c.ts matches it only across files.
+    const X: Grounding = { ...G, cross: (_c, i) => (i.path === "c.ts" ? ["bug:B3"] : []) };
+    const a = result([run("x", 1, 1, [item("a.ts", 10, "B1"), item("a.ts", 30, "B2")]), run("y", 1, 1, [item("c.ts", 5, "")])]);
+    const b = result([run("x", 1, 0.5, []), run("y", 1, 0.5, [])]);
+    const crossArm = (name: string, r: EvalResult): Arm => ({ ...arm(name, r), g: X });
+    const t = unionText([crossArm("A", a), crossArm("B", b)], [arm("C", REF, 1), arm("D", REF, 2)], null);
+    expect(line(t, "grounded recall")).toMatch(/66\.7%\s+100\.0%\s+-33\.3 pts$/);
+    expect(line(t, "cross recall")).toMatch(/100\.0%\s+100\.0%\s+\+0\.0 pts$/);
+    expect(t).toContain("- must-finds: A+B 2/3, C+D 3/3, 1 fewer (limit 2): pass");
+  });
+
+  test("shows no cross recall when a cross-file pair has no matcher answer or labels are missing", () => {
+    const none: Grounding = { ...G, cross: () => undefined };
+    const t = unionText([{ ...arm("A", A), g: none }, arm("B", B(0.5))], null, null);
+    expect(line(t, "grounded recall")).toMatch(/100\.0%$/);
+    expect(line(t, "cross recall")).toMatch(/-$/);
+    const u = unionText([arm("A", A), { ...arm("B", B(0.5)), g: undefined }], null, null);
+    expect(line(u, "cross recall")).toMatch(/-$/);
+  });
+
   test("parses the arguments and picks a repeat", () => {
     expect(parseArgs(["a.json", "b.json", "--against", "c.json", "d.json", "--cases", "x,y"])).toEqual({
       pair: ["a.json", "b.json"],
