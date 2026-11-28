@@ -78,7 +78,7 @@ describe("draft groups", () => {
       expect([...g.main, ...g.fold].some(isPreexisting)).toBe(false);
     }
     // The ledger counts the main list and More only.
-    expect(ledgerParts(draftGroups(SET, summary("balanced")), null).map(ledgerText)).toEqual(["1 must fix", "1 more"]);
+    expect(ledgerParts(draftGroups(SET, summary("balanced")), null).map(ledgerText)).toEqual(["1 blocker", "1 more"]);
   });
 });
 

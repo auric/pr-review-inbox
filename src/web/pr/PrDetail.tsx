@@ -428,7 +428,8 @@ export function PrDetail({
       return;
     }
     if (box && !restoring && !wantDrafts.current) box.scrollTop = prTop.current;
-    document.getElementById("explain-btn")?.focus({ preventScroll: true });
+    // A narrow layout moves Explain into More (Header.tsx MoreMenu).
+    (document.getElementById("explain-btn") ?? document.getElementById("more-btn"))?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
     const a = want.current;
@@ -525,7 +526,7 @@ export function PrDetail({
   };
   const closeAsk = () => {
     setAskOpen(false);
-    focusAfter({ id: "ask-btn", block: "nearest", flash: false });
+    focusAfter({ id: document.getElementById("ask-btn") ? "ask-btn" : "more-btn", block: "nearest", flash: false });
   };
   const nextYour = () => {
     const ids = ordered(threads, needMe)
@@ -722,6 +723,7 @@ export function PrDetail({
           announce={announce}
           consult={review.consult}
           action={review.action}
+          replies={review.replies}
           slot={
             askOpen && meta ? (
               <Suspense fallback={<Skeleton className="h-24 w-full" />}>

@@ -116,6 +116,10 @@ export function blockedNote(list: Pick<BlockedDraft, "reason">[]): string {
   return stale ? `${all} cannot post now, ${stale} out of date` : `${all} cannot post now`;
 }
 
+// The target of the blocked note in the post bar: the first draft of blockedNote in the order of BLOCKED. null: none.
+export const firstBlocked = (list: BlockedDraft[]): BlockedDraft | null =>
+  blockedGroups(list.filter((b) => b.reason !== "older-commit"))[0]?.items[0] ?? null;
+
 // docs/plans/review-v2/stale-drafts.md F1: the post bar line of the older-commit drafts. "" when there are none.
 export function olderNote(blocked: Pick<BlockedDraft, "reason">[]): string {
   const n = blocked.filter((b) => b.reason === "older-commit").length;

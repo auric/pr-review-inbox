@@ -105,13 +105,15 @@ test("the brief: checks and the volume save to the profile at once, and Start re
   const volume = brief(page).getByRole("group", { name: "Show" });
   await expect(volume.getByRole("button", { name: "Balanced" })).toHaveAttribute("aria-pressed", "true");
   await expect(brief(page).locator("#brief-volume-line")).toHaveText(
-    "Balanced: must-fix and worth-fixing points. Unsure and refuted points wait in a fold.",
+    "Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.",
   );
   await volume.getByRole("button", { name: "Show everything" }).click();
   await expect(volume.getByRole("button", { name: "Show everything" })).toHaveAttribute("aria-pressed", "true");
-  await expect(brief(page).locator("#brief-volume-line")).toHaveText("Show everything: also small polish and unsure points.");
+  await expect(brief(page).locator("#brief-volume-line")).toHaveText("Show everything: also nits and unsure points.");
   await expect.poll(async () => (await review(page))?.volume).toBe("thorough");
-  await expect(brief(page)).toContainText("Applies to every review with this setup.");
+  await expect(brief(page).locator("[data-brief-scope]")).toHaveText(
+    "Applies to every review with this setup. A change here saves to the Review profile at once.",
+  );
 
   // The choices stay after the brief closes and opens again.
   await page.keyboard.press("Escape");
@@ -135,8 +137,8 @@ test("a two-phase run: the phase line, the ledger, the fold, the check chip, the
   await expect(runRow(page).locator("[data-phase-time]")).toHaveText([/^Finding \d+ s$/, /^Checking \d+ s$/]);
 
   // Balanced: the confirmed blocker shows. The unsure nit waits in the fold. The refuted minor stays in the run record.
-  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 must fix · 1 more · 1 question");
-  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 must fix", "1 more", "1 question"]);
+  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 more · 1 question");
+  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 blocker", "1 more", "1 question"]);
   await expect(drafts(page)).toHaveCount(1);
   const blocker = drafts(page).first();
   await expect(blocker.locator("[data-check]")).toHaveText("Checked");
@@ -192,7 +194,7 @@ test("a two-phase run: the phase line, the ledger, the fold, the check chip, the
   await expect(back).toContainText("Refuted by the check. You restored it.");
   await expect(back.locator("[data-check]")).toHaveText("Not checked");
   await expect(runRow(page).locator("[data-refuted]")).toHaveCount(0);
-  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 must fix · 1 worth fixing · 1 question");
+  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 minor · 1 question");
 
   // The run log shows the check events under Check, after the finder events.
   await runRow(page).getByRole("button", { name: "Log of the review run" }).click();
@@ -266,7 +268,7 @@ test("a volume change keeps the view of an earlier run; the next run shows every
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await expect.poll(async () => page.getByRole("button", { name: /^More \(/ }).count(), { timeout: RUN_MS }).toBe(0);
   await expect(drafts(page)).toHaveCount(2);
-  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 must fix · 1 polish · 1 question");
+  await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 nit · 1 question");
   await expect(page.getByRole("article", { name: /README\.md:1\..* Low confidence\.$/ })).toBeVisible();
 });
 

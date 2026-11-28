@@ -1390,6 +1390,10 @@ export function firstPick(stored: string | undefined, prefixes: string[]): Branc
 
 export const pickedPrefix = (p: BranchPick) => p.chip ?? p.other;
 
+// BranchCheckDto blockedBy: the warning before the approval. It names the same cause as the push error (push.ts failedText).
+export const blockedBranch = (name: string, by: string) =>
+  `The server has the branch ${by}, so git cannot create ${name}. Pick another branch type.`;
+
 // The branch part of the plan approval. existing goes only with a check of the picked prefix that found the name on the server.
 // checked: the prefix of that check.
 export function branchApproval(
@@ -1399,6 +1403,8 @@ export function branchApproval(
   const prefix = pickedPrefix(p);
   const problem = prefixProblem(prefix);
   if (problem) return { problem };
+  const blocked = check.checked === prefix && check.data?.blockedBy ? blockedBranch(check.data.name, check.data.blockedBy) : null;
+  if (blocked) return { problem: blocked };
   const found = check.checked === prefix && !!check.data?.exists.length;
   return found ? { prefix, existing: p.existing } : { prefix };
 }

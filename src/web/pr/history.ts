@@ -142,12 +142,13 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       actor: names.ai,
       text: n.why === "dropped" ? "proposed edits that could not be applied" : n.fixed && !n.why ? "proposed a fix" : "proposed no fix",
       tags: n.why && n.why !== "dropped" ? [WHY[n.why]] : [],
-      detail: snippet(n.why === "dropped" && n.drops?.length ? n.drops.join("; ") : n.reason, SNIP) || undefined,
+      // The drop lines are app text with file paths, which mdSnippet would change. The reason is Markdown of the model.
+      detail: (n.why === "dropped" && n.drops?.length ? snippet(n.drops.join("; "), SNIP) : mdSnippet(n.reason, SNIP)) || undefined,
       run: f.run,
     });
     // fix-routes.ts decline stores no time.
     if (n.declined)
-      add({ key: `d${f.run}`, at: f.at, exact: false, actor: "You", text: "declined the fix", detail: snippet(n.declined.reason, SNIP) });
+      add({ key: `d${f.run}`, at: f.at, exact: false, actor: "You", text: "declined the fix", detail: mdSnippet(n.declined.reason, SNIP) });
   }
 
   const commitOf = new Map(dto.commits.map((c) => [c.id, c]));
@@ -212,7 +213,7 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       actor: w.actor,
       text: madeText(it),
       tags,
-      detail: snippet(said || p.reason, SNIP) || undefined,
+      detail: mdSnippet(said || p.reason, SNIP) || undefined,
       ...(w.ai && { run: it.run }),
     });
 

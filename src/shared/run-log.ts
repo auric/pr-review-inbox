@@ -43,6 +43,16 @@ export const REFUSED_NOTE: Record<"allowlist" | "deny" | "check", string> = {
 // integration-check.md SU14 (Gate B30a): the safety check that refuses `cd <dir> && <command>` in every mode. The label stays check.
 export const CD_REFUSED_NOTE = "Claude Code refuses a command that starts with cd. Claude should give paths instead.";
 export const REFUSED_NOTES: readonly string[] = [...Object.values(REFUSED_NOTE), CD_REFUSED_NOTE];
+// The CLI texts of the refusals that the run sandbox gives by design (integration-check.md): a file tool outside the run folder (B8,
+// fixtures/claude-synthetic/review-agent-tree.jsonl), a tool outside --tools (U86, U89), and an agent outside the agent list (B2).
+const SANDBOX_TEXTS = [
+  "--restricted confines the file tools to the working directory",
+  "No such tool available",
+  "not found. Available agents:",
+];
+// A failed call whose note is a sandbox refusal. The run log shows it as blocked by design, not as an error. A Bash refusal
+// (REFUSED_NOTES) stays an error: in a task step, the user acts on it in Settings > Commands.
+export const sandboxRefusal = (note: string | null) => note !== null && SANDBOX_TEXTS.some((t) => note.includes(t));
 
 // docs/plans/review-v2/design.md section 5.1: the events of the verify phase share the run with the finder events. Their id and parent
 // carry this prefix, so the tool_use ids of two processes never collide, and their seq follows the last finder event.

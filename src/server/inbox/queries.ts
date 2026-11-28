@@ -19,6 +19,7 @@ import type {
   PrRow,
   PrTask,
 } from "../../shared/dto";
+import { mdSnippet } from "../../shared/outcome";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { Reviewer, Role, User } from "../../shared/types";
 import { byArchive, byInbox } from "../../shared/views";
@@ -155,11 +156,6 @@ type TurnRow = {
 type Msg = TurnMsg & { authorName: string | null; text: string; unread: boolean };
 type Turns = { yourTurn: number; cause: Cause | null; waitSince: number | null };
 
-const snippet = (s: string) => {
-  const t = s.replace(/`/g, "").replace(/\s+/g, " ").trim();
-  return t.length > SNIPPET ? `${t.slice(0, SNIPPET - 1)}…` : t;
-};
-
 // prototype/v3 derive(): the cause is the newest unread your-turn thread, else the newest your-turn thread, else the newest unread thread.
 function turnsOf(msgs: Msg[], me: string, prAuthor: boolean): Turns {
   type T = { root: number; msgs: Msg[]; last: Msg; unread: Msg | undefined };
@@ -181,7 +177,12 @@ function turnsOf(msgs: Msg[], me: string, prAuthor: boolean): Turns {
   return {
     yourTurn: your.length,
     cause: c
-      ? { thread: c.root, msg: (c.unread ?? c.last).id, author: c.last.authorName ?? c.last.authorSlug, snippet: snippet(c.last.text) }
+      ? {
+          thread: c.root,
+          msg: (c.unread ?? c.last).id,
+          author: c.last.authorName ?? c.last.authorSlug,
+          snippet: mdSnippet(c.last.text, SNIPPET),
+        }
       : null,
     waitSince,
   };

@@ -13,6 +13,7 @@ import {
   destText,
   draftKey,
   editDraft,
+  firstBlocked,
   mergePosts,
   olderNote,
   parentOf,
@@ -261,6 +262,10 @@ describe("post states", () => {
     expect(blockedGroups([older(5), ...list]).map((g) => g.reason)).toEqual(["out-of-date", "unpushed", "commit-gone", "older-commit"]);
     expect(blockedNote([older(5), ...list])).toBe("4 drafts cannot post now, 2 out of date");
     expect(blockedNote([older(5)])).toBe("");
+    // The note button goes to the first out-of-date draft. The older-commit drafts have their own line, so they never count.
+    expect(firstBlocked([older(5), ...list])?.item).toBe(2);
+    expect(firstBlocked([b(3, "unpushed"), b(1, "commit-gone")])?.item).toBe(3);
+    expect(firstBlocked([older(5)])).toBeNull();
     expect(olderNote(list)).toBe("");
     expect(olderNote([older(5), ...list])).toBe("1 draft is on an older commit. Review changes (c) carries it, or Discard.");
     expect(olderNote([older(5), older(6)])).toBe("2 drafts are on an older commit. Review changes (c) carries them, or Discard.");

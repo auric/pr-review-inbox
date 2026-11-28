@@ -1622,7 +1622,7 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
       const t = await h.toPlan();
       const name = `task/${ISSUE_KEY}-flush-the-cache-before-the-write-lock`;
       const none = await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch?prefix=task/`);
-      expect(none).toEqual({ status: 200, body: { name, exists: [], openPr: null, nextFree: `${name}-2` } });
+      expect(none).toEqual({ status: 200, body: { name, exists: [], openPr: null, nextFree: `${name}-2`, blockedBy: null } });
       await h.branchAt(name);
       await h.branchAt(`${name}-2`);
       const { id: open } = h.db
@@ -1637,10 +1637,18 @@ describe("base branch and branch check (spec.md sections 6.16.3 and 6.16.4)", ()
         exists: [{ taskRepo: null, project: "PROJ", repo: "repo", head: h.remote.target }],
         openPr: open,
         nextFree: `${name}-3`,
+        blockedBy: null,
       });
       // Without a prefix: the first prefix of Settings > Tasks.
       expect((await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch`)).body.name).toStartWith(`feature/${ISSUE_KEY}-`);
       expect((await h.json(`/api/tasks/${t.id}/branch?prefix=bad..`)).status).toBe(400);
+      // git refs are paths: a server branch "feature" blocks feature/<name>, and a branch under the name blocks it too.
+      await h.branchAt("feature");
+      expect((await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch?prefix=feature/`)).body.blockedBy).toBe("feature");
+      await h.branchAt(`${name.replace("task/", "fix/")}/old`);
+      expect((await h.json<BranchCheckDto>(`/api/tasks/${t.id}/branch?prefix=fix/`)).body.blockedBy).toBe(
+        `${name.replace("task/", "fix/")}/old`,
+      );
     },
     SLOW,
   );

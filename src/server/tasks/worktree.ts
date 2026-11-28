@@ -78,15 +78,20 @@ const lsError = (e: unknown, remote: BranchRemote) => {
   return new WorkspaceError(m, e instanceof GitError && e.stopped);
 };
 
-// The remote branches name and name-* with their heads (`git ls-remote --heads`).
-export async function remoteBranches(dataDir: string, remote: BranchRemote, name: string): Promise<Map<string, string>> {
+// The remote branches name and name-* with their heads (`git ls-remote --heads`). paths: also the branches whose path blocks name
+// (pathBlock), in the same call.
+export async function remoteBranches(dataDir: string, remote: BranchRemote, name: string, paths = false): Promise<Map<string, string>> {
   const { empty, env } = gitSetup(longPath(dataDir));
   await git(["check-ref-format", "--branch", name], { env }).catch(() => {
     throw new WorkspaceError(`${name} is not a valid branch name.`);
   });
   let out: string;
   try {
-    out = await git(["ls-remote", "--heads", "--end-of-options", remote.url, `refs/heads/${name}`, `refs/heads/${name}-*`], {
+    const parts = name.split("/");
+    const blocks = paths
+      ? [...parts.slice(0, -1).map((_, i) => `refs/heads/${parts.slice(0, i + 1).join("/")}`), `refs/heads/${name}/*`]
+      : [];
+    out = await git(["ls-remote", "--heads", "--end-of-options", remote.url, `refs/heads/${name}`, `refs/heads/${name}-*`, ...blocks], {
       env: gitEnv(empty, remote.config),
       timeoutMs: LS_REMOTE_MS,
     });
@@ -100,6 +105,13 @@ export async function remoteBranches(dataDir: string, remote: BranchRemote, name
   }
   return heads;
 }
+
+// git refs.c refs_verify_refname_available: refs are paths, so a branch "a" blocks "a/b", and "a/b/c" blocks "a/b". The first branch
+// of heads that blocks name, else null.
+export const pathBlock = (name: string, heads: Iterable<string>): string | null => {
+  for (const h of heads) if (name.startsWith(`${h}/`) || h.startsWith(`${name}/`)) return h;
+  return null;
+};
 
 // The first of name-<from>, ..., name-99 (name itself for from 1) that taken does not hold.
 export function firstFree(name: string, taken: ReadonlySet<string>, from = 1): string {

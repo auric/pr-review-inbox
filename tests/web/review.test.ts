@@ -14,6 +14,7 @@ import type {
   RunDto,
   RunnerDefaults,
   RunSlotsDto,
+  RunSummary,
 } from "../../src/shared/dto";
 import type { AnchoredFinding, Carried, Question, ReplyPayload } from "../../src/shared/review";
 import type { RunEvent } from "../../src/shared/run-log";
@@ -40,6 +41,7 @@ import {
   profileSetupText,
   questionJump,
   RUN_TEXT,
+  repeatedGaps,
   repliesButton,
   replyCard,
   replyMap,
@@ -289,6 +291,21 @@ describe("run line", () => {
     // notChecked alone does not make a run incomplete, so it adds no count.
     expect(notChecked({ ...c, skipped: [], unavailable: [] })).toMatchObject({ n: 0, label: "Not checked: 0", lines: [] });
     expect(notChecked({ read: [], skipped: [], unavailable: [], notChecked: [] }).design).toBeNull();
+  });
+
+  test("a run whose gaps an earlier row of the record lists word for word is a repeat; a new gap is not", () => {
+    const cov = (unavailable: string[], skipped: string[] = []) =>
+      ({ coverage: { read: [], skipped, unavailable, notChecked: ["Tests did not run."] } }) as unknown as RunSummary;
+    const mcp = "MCP server team-wiki: absent";
+    expect(repeatedGaps([cov([mcp]), cov([mcp]), cov([mcp], ["Reply for thread 7 dropped."]), null, cov([])])).toEqual([
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    // The first row with a gap is never a repeat, also after rows without one.
+    expect(repeatedGaps([cov([]), cov([mcp]), cov([mcp])])).toEqual([false, false, true]);
   });
 
   test("the question ledger counts open questions and points to the first one", () => {

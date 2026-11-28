@@ -1249,6 +1249,7 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
     exists: [{ taskRepo: null, project: "PROJ", repo: "repo", head: "c".repeat(40) }],
     openPr: null,
     nextFree: "task/ABC-12-trim-spaces-in-user-names-2",
+    blockedBy: null,
     ...o,
   });
 
@@ -1274,6 +1275,15 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
     expect(branchApproval({ chip: "feature/", other: "bad..", existing: "continue" }, { checked: null, data: undefined })).toEqual({
       prefix: "feature/",
     });
+  });
+
+  test("a server branch whose path blocks the planned name holds the approval back, for the checked prefix only", () => {
+    const pick = { chip: "feature/", other: "", existing: "continue" } as const;
+    const data = check({ name: "feature/ABC-12-trim", exists: [], blockedBy: "feature" });
+    expect(branchApproval(pick, { checked: "feature/", data })).toEqual({
+      problem: "The server has the branch feature, so git cannot create feature/ABC-12-trim. Pick another branch type.",
+    });
+    expect(branchApproval({ ...pick, chip: "task/" }, { checked: "feature/", data })).toEqual({ prefix: "task/" });
   });
 
   test("an invalid Other prefix holds the approval back with the prefix sentence", () => {

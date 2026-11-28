@@ -313,6 +313,18 @@ export function notChecked(c: Coverage): NotChecked {
   };
 }
 
+// The rows of the run record in screen order: true for a row whose gaps an earlier row lists word for word, such as a missing MCP
+// server of the profile. Such a row keeps its "Not checked" lines (BRIEF section 5 UX), but it is not amber. null: no result.
+export function repeatedGaps(summaries: (RunSummary | null | undefined)[]): boolean[] {
+  const seen = new Set<string>();
+  return summaries.map((s) => {
+    const lines = s ? notChecked(s.coverage).lines : [];
+    const repeat = lines.length > 0 && lines.every((l) => seen.has(l));
+    for (const l of lines) seen.add(l);
+    return repeat;
+  });
+}
+
 // The open questions of a run in screen order, for the ledger of the review record. Discarded and posted ones do not count.
 export function questionJump(items: ReviewItemDto[]): { n: number; first: number } | null {
   const qs = items.filter((i) => i.kind === "question" && i.status !== "posted" && i.status !== "discarded");
@@ -645,9 +657,9 @@ export const LANGUAGE_LABEL = "Language checklists (C++, C, Python, C#)";
 // spec.md section 1.4.
 export const VOLUME_NAME: Record<Volume, string> = { quiet: "Only what matters", balanced: "Balanced", thorough: "Show everything" };
 export const VOLUME_LINE: Record<Volume, string> = {
-  quiet: "Only what matters: must-fix points. Everything else waits in a fold.",
-  balanced: "Balanced: must-fix and worth-fixing points. Unsure and refuted points wait in a fold.",
-  thorough: "Show everything: also small polish and unsure points.",
+  quiet: "Only what matters: blockers and majors. Everything else waits in a fold.",
+  balanced: "Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.",
+  thorough: "Show everything: also nits and unsure points.",
 };
 const FOLD_NAME: Record<Volume, string | null> = { quiet: "More", balanced: "More", thorough: null };
 
@@ -746,34 +758,29 @@ export const unreadText = (s: RunSummary | null | undefined) =>
 // The title of a draft row. A finding from before review v2 has no title, so the row shows its body.
 export const draftTitle = (it: ReviewItemDto) => (it.kind === "finding" && (it.payload as FindingPayload).title?.trim()) || it.body;
 
-export type LedgerPart = { key: "must" | "worth" | "polish" | "fold" | "questions"; n: number; first: number; word: string };
+export type LedgerPart = { key: AnchoredFinding["severity"] | "fold" | "questions"; n: number; first: number; word: string };
 export const ledgerText = (p: LedgerPart) => `${p.n} ${p.word}`;
 
-// docs/plans/review-v2/design.md section 8: the open drafts in plain words, for example "2 must fix · 3 worth fixing · 4 more".
-// Must fix counts blocker and major, worth fixing minor, and polish nit, all in the main list. first: the draft that the part goes to. qs: questionJump of the run.
+// BRIEF section 5 UX: the open drafts as severity counts, with the card words of SEVERITY, for example "2 blockers · 1 nit · 4 more".
+// Each severity counts the main list only. first: the draft that the part goes to. qs: questionJump of the run.
 export function ledgerParts(g: DraftGroups, qs: { n: number; first: number } | null): LedgerPart[] {
-  const open = (l: ReviewItemDto[]) => l.filter((i) => i.status !== "discarded");
-  const sev = (it: ReviewItemDto) => (it.payload as AnchoredFinding).severity;
+  const main = g.main.filter((i) => i.status !== "discarded");
   const part = (key: LedgerPart["key"], l: ReviewItemDto[], word: string): LedgerPart[] =>
     l[0] ? [{ key, n: l.length, first: l[0].id, word }] : [];
-  const main = open(g.main);
+  const sevs = Object.keys(SEVERITY) as AnchoredFinding["severity"][];
   return [
-    ...part(
-      "must",
-      main.filter((i) => sev(i) === "blocker" || sev(i) === "major"),
-      "must fix",
-    ),
-    ...part(
-      "worth",
-      main.filter((i) => sev(i) === "minor"),
-      "worth fixing",
-    ),
-    ...part(
-      "polish",
-      main.filter((i) => sev(i) === "nit"),
-      "polish",
-    ),
-    ...(g.foldName ? part("fold", open(g.fold), g.foldName.toLowerCase()) : []),
+    ...sevs.flatMap((s) => {
+      const l = main.filter((i) => (i.payload as AnchoredFinding).severity === s);
+      const word = SEVERITY[s].toLowerCase();
+      return part(s, l, l.length === 1 ? word : `${word}s`);
+    }),
+    ...(g.foldName
+      ? part(
+          "fold",
+          g.fold.filter((i) => i.status !== "discarded"),
+          g.foldName.toLowerCase(),
+        )
+      : []),
     ...(qs ? [{ key: "questions" as const, n: qs.n, first: qs.first, word: qs.n === 1 ? "question" : "questions" }] : []),
   ];
 }

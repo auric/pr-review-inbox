@@ -584,6 +584,10 @@ function Setup({
   const more = MORE_CHECKS.filter((m) => p.modules.includes(m)).length + (p.languageChecks ? 1 : 0);
   return (
     <div className="grid gap-3 border-t pt-3" data-brief-setup>
+      {/* BRIEF Modules and volume: a change saves to the profile, so the scope shows before the first control. */}
+      <p className="m-0 text-xs text-muted-foreground" data-brief-scope>
+        Applies to every review with this setup. A change here saves to the {p.name} profile at once.
+      </p>
       <FieldSet className="min-w-0 gap-1.5">
         <FieldLegend variant="label" className="mb-0.5 text-sm font-semibold">
           Checks
@@ -635,7 +639,6 @@ function Setup({
           {VOLUME_LINE[p.volume]}
         </p>
       </div>
-      <p className="m-0 text-xs text-muted-foreground">Applies to every review with this setup.</p>
     </div>
   );
 }

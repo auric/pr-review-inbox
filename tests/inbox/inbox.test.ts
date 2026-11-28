@@ -539,6 +539,10 @@ describe("GET /api/prs and /api/prs/:id", () => {
     h.comment(other, 5, { root_id: 3, created_at: 30, tombstoned_at: 1 });
     expect((await h.row(read))?.cause).toEqual({ thread: 2, msg: 2, author: "other", snippet: "Why x? See here." });
     expect((await h.row(other))?.cause).toEqual({ thread: 4, msg: 4, author: "other", snippet: "Comment 4" });
+    // The list row shows plain text, not the Markdown marks.
+    const md = h.pr({ my_role: "AUTHOR", my_status: null, author_slug: ME });
+    h.comment(md, 6, { created_at: 10, ack_version: 0, text: "> quoted\n\n**Blocker:** see [the docs](https://example.test/x)." });
+    expect((await h.row(md))?.cause?.snippet).toBe("quoted Blocker: see the docs.");
   });
 
   test("a read your-turn PR stays in Needs you", async () => {

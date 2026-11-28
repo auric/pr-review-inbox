@@ -23,6 +23,7 @@ import {
   blockedText,
   destLabel,
   destText,
+  firstBlocked,
   mergePosts,
   olderNote,
   planItems,
@@ -37,6 +38,7 @@ type Open = { plan: PostPlanDto | null; posting: boolean; error: string | null }
 const NOTHING = "Nothing is accepted yet. Accept drafts, questions, or replies first.";
 const NONE_NOW = "No accepted draft can post now. Each group below says why.";
 const CHANGED = "The list changed while it was open. Read it again before you post.";
+const noteBtn = "rl-hit cursor-pointer rounded text-ink-2 underline underline-offset-3 hover:text-foreground";
 
 export type PostBarApi = { open(): void; close(): void; isOpen: boolean };
 
@@ -185,6 +187,13 @@ export function usePostBar(
     o.jump(b.thread);
   };
 
+  // The blocked note of the bar: the thread of the first blocked draft. A draft without a thread has its reason in the confirm only.
+  const toBlocked = () => {
+    const b = firstBlocked(blocked);
+    if (b?.thread !== undefined) o.jump(b.thread);
+    else open();
+  };
+
   const act = async (b: BlockedDraft) => {
     if (b.reason === "commit-gone") return void (await fixDraft(b, "plain", "The draft is now a plain reply in the list."));
     if (b.reason === "out-of-date")
@@ -281,7 +290,11 @@ export function usePostBar(
         {/* The counts are a live region, so a change reads out while the bar shows. */}
         <span role="status" className="contents">
           {posts.length > 0 && <span>Ready to post: {destText(posts)}</span>}
-          {blocked.length > older.length && <span className="text-ink-2">{blockedNote(blocked)}</span>}
+          {blocked.length > older.length && (
+            <button type="button" data-blocked-note className={noteBtn} onClick={toBlocked}>
+              {blockedNote(blocked)}
+            </button>
+          )}
           {older.length > 0 && (
             <span id="older-note" className="text-ink-2">
               {olderNote(older)}

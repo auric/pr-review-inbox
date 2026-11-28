@@ -189,7 +189,7 @@ import {
   subtaskDtos,
   subtaskRows,
 } from "./subtasks";
-import { firstFree, remoteBranches } from "./worktree";
+import { firstFree, pathBlock, remoteBranches } from "./worktree";
 
 type TaskSizeInput = z.infer<typeof taskSizeInput>;
 
@@ -2966,7 +2966,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     } | null;
     let heads: Map<string, string>;
     try {
-      heads = await remoteBranches(review.dataDir, await review.taskRemote(t.project, t.repo), name);
+      heads = await remoteBranches(review.dataDir, await review.taskRemote(t.project, t.repo), name, true);
     } catch (e) {
       if (e instanceof NoCloneLink) return { status: 409, error: e.message };
       return { status: 502, error: `Cannot read the branches of ${t.project}/${t.repo}. ${noUrl((e as Error).message)}` };
@@ -2977,6 +2977,7 @@ export function createTaskService(opts: TaskServiceOptions) {
       exists: head ? [{ taskRepo: null, project: t.project, repo: t.repo, head }] : [],
       openPr: pr?.id ?? null,
       nextFree: firstFree(name, new Set(heads.keys()), 2),
+      blockedBy: pathBlock(name, heads.keys()),
     };
   }
 

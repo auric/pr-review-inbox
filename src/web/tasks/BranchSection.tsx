@@ -6,7 +6,7 @@
 // A task with several repositories gets one BaseField per repository in the repository list (PlanTab.tsx RepoSection).
 // The chips are native radios, so the arrow keys move over them. The combobox follows the WAI-ARIA pattern of an editable combobox with
 // a list: the arrow keys move over the branches, Enter picks one, and Esc closes the list.
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,7 +19,7 @@ import { PREFIX_MAX, type TaskSize } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
 import { usePrs } from "../shell/data";
 import { useBranches } from "./data";
-import { type BranchPick, branchesError, branchNote, pickedPrefix, plannedBranch, prefixProblem } from "./model";
+import { type BranchPick, blockedBranch, branchesError, branchNote, pickedPrefix, plannedBranch, prefixProblem } from "./model";
 
 // The selected chip shows by its fill and its weight, not by color alone.
 const chip =
@@ -144,6 +144,12 @@ export function BranchSection(props: {
               ? `${lead} ${plannedBranch(check.checked, t, size)}.${found ? " It already exists on the server." : ""}`
               : ""}
           </p>
+          {current && check.data?.blockedBy && (
+            <p role="alert" data-branch-blocked className="m-0 flex items-start gap-1.5 text-sm text-destructive">
+              <CircleAlert aria-hidden className="mt-0.5 size-[15px] shrink-0" />
+              {blockedBranch(check.data.name, check.data.blockedBy)}
+            </p>
+          )}
           {current && check.error && (
             <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2">
               <span>Cannot check the server for this branch. {check.error.message} The app checks again before the first push.</span>

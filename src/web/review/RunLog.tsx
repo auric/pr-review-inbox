@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { MetaDto, RunDetail, RunDto } from "../../shared/dto";
-import { REFUSED_NOTES, type RunEvent, type RunEventStatus } from "../../shared/run-log";
+import { REFUSED_NOTES, type RunEvent, type RunEventStatus, sandboxRefusal } from "../../shared/run-log";
 import { agoLong } from "../pr/threads";
 import { useRaw } from "./data";
 import {
@@ -42,6 +42,16 @@ import { RelatedLines } from "./RelatedLines";
 const ST: Record<RunEventStatus, string> = { ok: "ok", error: "error", running: "…", stopped: "stop" };
 const REFUSED = new Set(REFUSED_NOTES);
 const AG_WORD: Record<RunEventStatus, string> = { ok: "done", error: "failed", running: "running", stopped: "stopped" };
+// A sandbox refusal is a failed call that the run expects. Its row reads "block" in grey, so only a real failure shows red.
+const shown = (e: RunEvent) => {
+  const blocked = e.status === "error" && sandboxRefusal(e.note);
+  return {
+    st: blocked ? "blocked" : e.status,
+    word: blocked ? "block" : ST[e.status],
+    agent: blocked ? "blocked by design" : AG_WORD[e.status],
+    note: blocked ? `Blocked by design: ${e.note}` : e.note,
+  };
+};
 // Below this depth, rows keep the indent of the cap level and drop the tree line.
 const LOG_CAP = 3;
 const icon = "size-[15px] shrink-0";
@@ -279,12 +289,13 @@ const Row = memo(function Row(props: RowProps) {
   const e = n.e;
   const tool = meta.tools[e.tool] ?? e.tool;
   // spec.md section 6.21.6: a Bash call shows its command as code and the end of its output folded. A refusal note stays text.
+  const v = shown(e);
   if (e.tool === "Bash") {
     const output = e.note && e.status !== "running" && !REFUSED.has(e.note) ? e.note : null;
     return (
       <li className="rl-lr" data-bash>
-        <div className="rl-ll" data-st={e.status}>
-          <span className="rl-ls">{ST[e.status]}</span>
+        <div className="rl-ll" data-st={v.st}>
+          <span className="rl-ls">{v.word}</span>
           <span translate="no" className="rl-lt">
             {tool}
           </span>
@@ -302,7 +313,7 @@ const Row = memo(function Row(props: RowProps) {
                 </pre>
               </details>
             ) : (
-              e.note && e.status !== "running" && <span className="rl-lnote">{e.note}</span>
+              e.note && e.status !== "running" && <span className="rl-lnote">{v.note}</span>
             )}
           </span>
           <span className="rl-ld">{dur(e)}</span>
@@ -313,14 +324,14 @@ const Row = memo(function Row(props: RowProps) {
   if (e.tool !== AGENT) {
     return (
       <li className="rl-lr">
-        <div className="rl-ll" data-st={e.status}>
-          <span className="rl-ls">{ST[e.status]}</span>
+        <div className="rl-ll" data-st={v.st}>
+          <span className="rl-ls">{v.word}</span>
           <span translate="no" className="rl-lt">
             {tool}
           </span>
           <span className="rl-lg">
             {pathText(e.target)}
-            {e.note && e.status !== "running" && <span className="rl-lnote">{e.note}</span>}
+            {e.note && e.status !== "running" && <span className="rl-lnote">{v.note}</span>}
           </span>
           <span className="rl-ld">{dur(e)}</span>
         </div>
@@ -330,20 +341,18 @@ const Row = memo(function Row(props: RowProps) {
   const open = isOpen(props.folds, e);
   const { words } = agentInfo(n);
   const ended = e.status === "ok" || e.status === "error";
-  const result = ended ? (e.note ?? "") : "";
+  const result = ended ? (v.note ?? "") : "";
   const s = seconds(e);
   const name = e.agent ?? tool;
   const details = agentDetails(e);
-  const label = [`${name} subagent`, AG_WORD[e.status], details, words, ended && s !== null ? durLong(s) : "", result]
-    .filter(Boolean)
-    .join(", ");
+  const label = [`${name} subagent`, v.agent, details, words, ended && s !== null ? durLong(s) : "", result].filter(Boolean).join(", ");
   return (
     <li className={cn("rl-lr rl-ag", open && n.kids.length > 0 && "rl-kids")}>
       <button
         id={`lg-${e.id}`}
         type="button"
         className="rl-ll cursor-pointer"
-        data-st={e.status}
+        data-st={v.st}
         aria-expanded={open}
         aria-controls={`ag-${e.id}`}
         aria-label={label}
@@ -354,7 +363,7 @@ const Row = memo(function Row(props: RowProps) {
       >
         <ChevronRight aria-hidden className="rl-lchev" />
         <span className="rl-ls">
-          {e.status === "running" ? <LoaderCircle aria-hidden className="inline size-[13px] animate-spin" /> : ST[e.status]}
+          {e.status === "running" ? <LoaderCircle aria-hidden className="inline size-[13px] animate-spin" /> : v.word}
         </span>
         <span translate="no" className="rl-lt">
           {tool}

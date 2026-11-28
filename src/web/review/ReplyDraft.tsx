@@ -44,6 +44,7 @@ import type { MetaDto, NoteDto, ReviewItemDto } from "../../shared/dto";
 import type { Judgement, ReplyOrigin, ReplyPayload } from "../../shared/review";
 import type { Turn } from "../../shared/turn";
 import { askerSide, JUDGEMENT } from "../fix/model";
+import { useNarrow } from "../lib/media";
 import { type DiffLine, wordDiff } from "../lib/textdiff";
 import { CopyButton, Text } from "../pr/Thread";
 import { mdSnippet } from "../pr/threads";
@@ -53,10 +54,14 @@ import { type CardState, cardFocus, EVIDENCE, plural, type ReplyCard, repliesBut
 import { asksFix, type ConflictText, MARKER, type Outcome, type OutcomeKind } from "./outcome";
 import { Acts, Editor, RestoreButton, type TriageCtx, type TriageMode } from "./Triage";
 
+export type RepliesMenu = { turns: readonly Turn[]; need: number; onRun: () => void };
+
 // Plan pr-view-v4 2.2: it shows when the PR has threads. turns: the turn of each thread. need: the threads whose outcome needs a reply.
 // onRun: a run with the brief profile. A click that starts no run opens a popover with the reason. The button is never disabled.
-export function DraftRepliesButton({ turns, need, onRun }: { turns: readonly Turn[]; need: number; onRun: () => void }) {
-  if (!turns.length) return null;
+// A narrow layout moves it into the More menu of the header (Header.tsx MoreMenu).
+export function DraftRepliesButton({ turns, need, onRun }: RepliesMenu) {
+  const narrow = useNarrow();
+  if (!turns.length || narrow) return null;
   const s = repliesButton(turns, need);
   const button = (
     <Button

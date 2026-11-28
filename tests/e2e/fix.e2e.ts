@@ -780,6 +780,9 @@ test("one run takes threads and findings: f on a finding ticks only it; F ticks 
   await expect(blocker).toContainText("Blocker");
   await expect(blocker).toContainText("Not accepted yet");
   await expect(blocker.getByRole("checkbox")).not.toBeChecked();
+  // Each row names its default tick rule. The list has no rule paragraphs.
+  await expect(blocker.getByRole("checkbox")).toHaveAccessibleDescription(/Not ticked by default: not accepted yet\.$/);
+  await expect(list).not.toContainText("ticks a thread at the start");
   await expect(pickFinding(page, "The README does not name")).toContainText("README.md:1");
   await list.getByRole("button", { name: "Propose fixes for 3" }).click();
   await expect(list).toBeHidden();

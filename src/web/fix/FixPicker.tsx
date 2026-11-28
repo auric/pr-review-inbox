@@ -51,6 +51,13 @@ function Outcome({ o }: { o: FixOutcome }) {
   );
 }
 
+// The rule of the default tick of a row (fixTargets why).
+const Why = ({ id, text }: { id: string; text: string }) => (
+  <span id={id} className="col-span-2 col-start-2 text-xs text-muted-foreground">
+    {text}
+  </span>
+);
+
 const fixedIn = (short: string): FixOutcome => ({ label: "Fixed in", short, noFix: false });
 
 function Row({ r, ticked, onTick }: { r: FixRow; ticked: boolean; onTick: Tick }) {
@@ -64,7 +71,7 @@ function Row({ r, ticked, onTick }: { r: FixRow; ticked: boolean; onTick: Tick }
           className="m-0 mt-[3px] accent-foreground"
           checked={ticked}
           aria-label={`${r.who}, ${r.place}`}
-          aria-describedby={about}
+          aria-describedby={`${about} ${about}-why`}
           onChange={(e) => onTick(cardKey({ kind: "thread", id: r.thread }), e.target.checked)}
         />
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
@@ -89,6 +96,7 @@ function Row({ r, ticked, onTick }: { r: FixRow; ticked: boolean; onTick: Tick }
           </span>
           {r.text}
         </span>
+        <Why id={`${about}-why`} text={r.why} />
       </label>
     </li>
   );
@@ -107,7 +115,7 @@ function FindingRow({ r, ticked, onTick }: { r: FixFindingRow; ticked: boolean; 
           className="m-0 mt-[3px] accent-foreground"
           checked={ticked}
           aria-label={`${SEVERITY[r.severity]} finding, ${r.place}`}
-          aria-describedby={about}
+          aria-describedby={`${about} ${about}-why`}
           onChange={(e) => onTick(cardKey({ kind: "finding", id: r.finding }), e.target.checked)}
         />
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
@@ -135,6 +143,7 @@ function FindingRow({ r, ticked, onTick }: { r: FixFindingRow; ticked: boolean; 
           <span className="sr-only">{state} </span>
           {r.text}
         </span>
+        <Why id={`${about}-why`} text={r.why} />
       </label>
     </li>
   );
@@ -192,11 +201,6 @@ export function FixPicker(props: {
                     <Row key={r.thread} r={r} ticked={ticks.has(cardKey({ kind: "thread", id: r.thread }))} onTick={props.onTick} />
                   ))}
                 </ul>
-                <p className="m-0 mt-1.5 text-xs text-muted-foreground">
-                  {left && `${left} `}A reply judgement of Valid or Partly valid ticks a thread at the start. Your own comments and posted
-                  findings start unticked, unless your session accepted them. A fixed thread, a fix run without a fix, and a declined fix
-                  start unticked too.
-                </p>
               </>
             )}
             {findings.length > 0 && (
@@ -214,12 +218,9 @@ export function FixPicker(props: {
                     />
                   ))}
                 </ul>
-                <p className="m-0 mt-1.5 text-xs text-muted-foreground">
-                  {!rows.length && left && `${left} `}Accepted findings, and findings that your session accepted, start ticked, unless a fix
-                  run gave no fix. A commit that fixes a finding takes it out of Ready to post.
-                </p>
               </>
             )}
+            {left && <p className="m-0 mt-1.5 text-xs text-muted-foreground">{left}</p>}
           </div>
         ) : (
           <Alert role="note">

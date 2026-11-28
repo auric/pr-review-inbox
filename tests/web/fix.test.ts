@@ -215,6 +215,7 @@ describe("Fix list", () => {
       outcome: null,
       text: "Point 10.",
       tick: true,
+      why: "Ticked by default: the reply judged it Valid.",
     });
     expect(t.rows.find((r) => r.thread === 20)).toMatchObject({ who: "You", place: "General comment", badge: "own", judgement: "valid" });
     expect(t.rows.find((r) => r.thread === 21)).toMatchObject({ who: "You", badge: "posted", judgement: "partly" });
@@ -227,6 +228,18 @@ describe("Fix list", () => {
     // An undone commit fixes nothing.
     expect(t.rows.find((r) => r.thread === 11)?.fixed).toBeNull();
     expect(fixTargets(threads, undefined, undefined).rows.some((r) => r.tick)).toBe(false);
+    // Each row names the rule of its default tick, so the list needs no rule text.
+    expect(Object.fromEntries(t.rows.map((r) => [r.thread, r.why]))).toEqual({
+      40: "Not ticked by default: fix commit eeeeeee holds its edit.",
+      15: "Not ticked by default: no reply judged it valid.",
+      14: "Not ticked by default: no reply judged it valid.",
+      13: "Not ticked by default: the reply judged it Question.",
+      12: "Not ticked by default: the reply judged it Not valid.",
+      11: "Ticked by default: the reply judged it Partly valid.",
+      10: "Ticked by default: the reply judged it Valid.",
+      21: "Not ticked by default: a finding that you posted.",
+      20: "Not ticked by default: your own comment.",
+    });
   });
 
   test("ticks: an accept of your session ticks your own and posted threads and a new finding, but not a fixed thread", () => {
@@ -243,6 +256,11 @@ describe("Fix list", () => {
     expect(t.findings.map((f) => [f.finding, f.tick])).toEqual([
       [60, true],
       [61, false],
+    ]);
+    expect(t.rows.find((r) => r.thread === 20)?.why).toBe("Ticked by default: your session accepted it.");
+    expect(t.findings.map((f) => f.why)).toEqual([
+      "Ticked by default: your session accepted it.",
+      "Not ticked by default: not accepted yet.",
     ]);
   });
 
@@ -317,6 +335,7 @@ describe("Fix list", () => {
       outcome: null,
       text: "Finding 1.",
       tick: true,
+      why: "Ticked by default: you accepted it.",
     });
     expect(t.findings[1]).toMatchObject({ finding: 2, accepted: false, tick: false });
     expect(t.findings[2]?.place).toBe("src/cache/flush.ts:8–9");

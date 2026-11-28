@@ -28,6 +28,7 @@ import {
   runCopy,
   runningText,
   runsText,
+  SEVERITY,
   SHOWN_CHECKS,
   VOLUME_LINE,
 } from "../../src/web/review/model";
@@ -147,7 +148,7 @@ describe("display groups per volume (spec.md section 1.4)", () => {
       [4, 5, 11, 12],
       [6, 7],
     ]);
-    expect(ledgerParts(g, null).map(ledgerText)).toEqual(["2 must fix", "1 worth fixing", "4 more"]);
+    expect(ledgerParts(g, null).map(ledgerText)).toEqual(["1 blocker", "1 major", "1 minor", "4 more"]);
     const quiet = draftGroups(list, summary({ volume: "quiet", verify: VERIFY }));
     expect([ids(quiet.main), ids(quiet.fold)]).toEqual([
       [1, 2],
@@ -218,26 +219,30 @@ describe("cards: chip, title, trigger, and check reason (spec.md section 1.1)", 
 });
 
 describe("ledger and refuted line", () => {
-  test("plain words: must fix, worth fixing, polish, the fold, and questions, each with its first draft", () => {
+  test("severity counts with the card words, then the fold and questions, each with its first draft", () => {
     const g = groupsOf("balanced");
-    expect(ledgerParts(g, { n: 2, first: 30 }).map((p) => [ledgerText(p), p.first])).toEqual([
-      ["2 must fix", 1],
-      ["1 worth fixing", 3],
-      ["2 more", 4],
-      ["2 questions", 30],
+    expect(ledgerParts(g, { n: 2, first: 30 }).map((p) => [p.key, ledgerText(p), p.first])).toEqual([
+      ["blocker", "1 blocker", 1],
+      ["major", "1 major", 2],
+      ["minor", "1 minor", 3],
+      ["fold", "2 more", 4],
+      ["questions", "2 questions", 30],
     ]);
-    expect(ledgerParts(groupsOf("quiet"), null).map(ledgerText)).toEqual(["2 must fix", "3 more"]);
+    expect(ledgerParts(groupsOf("quiet"), null).map(ledgerText)).toEqual(["1 blocker", "1 major", "3 more"]);
     expect(ledgerParts(groupsOf("thorough"), { n: 1, first: 30 }).map(ledgerText)).toEqual([
-      "2 must fix",
-      "2 worth fixing",
-      "1 polish",
+      "1 blocker",
+      "1 major",
+      "2 minors",
+      "1 nit",
       "1 question",
     ]);
+    // The words are the card words of SEVERITY, so the summary and the cards agree.
+    expect(SEVERITY).toEqual({ blocker: "Blocker", major: "Major", minor: "Minor", nit: "Nit" });
   });
 
   test("discarded drafts do not count, and an empty run gives no part", () => {
     const g = draftGroups([finding(1, {}, { status: "discarded" }), finding(2, { severity: "minor" }, { status: "accepted" })], summary());
-    expect(ledgerParts(g, null).map(ledgerText)).toEqual(["1 worth fixing"]);
+    expect(ledgerParts(g, null).map(ledgerText)).toEqual(["1 minor"]);
     expect(ledgerParts(draftGroups([], null), null)).toEqual([]);
   });
 
@@ -367,7 +372,7 @@ describe("checks and volume of a profile (spec.md sections 1.1 to 1.4)", () => {
   test("the labels are the module labels of the review prompt", () => {
     expect(MODULE_LABEL).toEqual(Object.fromEntries(MODULE_IDS.map((m) => [m, MODULES[m].label])) as typeof MODULE_LABEL);
     expect([...SHOWN_CHECKS, ...MORE_CHECKS].sort()).toEqual([...MODULE_IDS].sort());
-    expect(VOLUME_LINE.balanced).toBe("Balanced: must-fix and worth-fixing points. Unsure and refuted points wait in a fold.");
+    expect(VOLUME_LINE.balanced).toBe("Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.");
   });
 
   test("the editor keeps the check step: an empty model or effort saves as null, and a bad model name is a problem", () => {

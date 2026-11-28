@@ -76,7 +76,13 @@ test("an out-of-date draft: the open confirm refreshes into its group, the bar a
   await expect(box).toBeHidden();
 
   // The bar counts the out-of-date draft. The Ready to post view lists the PR with only a blocked draft.
-  await expect(page.getByText("1 draft out of date", { exact: true })).toBeVisible();
+  const note = page.getByRole("button", { name: "1 draft out of date", exact: true });
+  await expect(note).toBeVisible();
+  // The note is a button: it shows the thread of the out-of-date draft.
+  await page.locator("#post-btn").focus();
+  await note.click();
+  await expect(thread(page, ROOT)).toBeInViewport();
+  expect(await page.evaluate((id) => !!document.activeElement?.closest(`#t-${id}`), ROOT)).toBe(true);
   await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 1");
   await page.locator("#nav-post").click();
   const row = page.locator("[data-row]", { hasText: TITLE }).first();

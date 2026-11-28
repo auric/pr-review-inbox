@@ -339,9 +339,24 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   // docs/plans/thread-outcome.md: both threads have a draft now, so no thread still needs a reply and the count goes.
   await expect(replies).toHaveAccessibleName("Draft replies");
   // A pane of 520 px or less shows "Replies". Every button keeps a text label, and the stuck title hides.
-  await page.setViewportSize({ width: 400, height: 800 });
+  await page.setViewportSize({ width: 800, height: 800 });
   await expect(replies).toHaveText(/^Replies$/, { useInnerText: true });
   await expect(page.locator("#ask-btn")).toHaveText("Ask");
+  // The one pane layout moves Ask, Explain, and Draft replies into More, so Review and More stay on one row.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(A);
+  await expect(page.locator("#ask-btn, #explain-btn, #replies-btn")).toHaveCount(0);
+  // A reviewer PR: Approve and Needs work stay in the bar with Review and More.
+  await expect(page.locator("[data-actionbar] [data-review]")).toHaveCount(2);
+  expect(await barRows(page)).toBe(1);
+  await page.locator("#more-btn").click();
+  const moved = page.getByRole("menu").locator("[data-moved]");
+  await expect(moved).toHaveText(["Ask Claudeq", "Explain this PRw", "Draft replies"]);
+  await page.getByRole("menu").getByRole("menuitem", { name: "Ask Claude" }).click();
+  await expect(page.locator("#ask-q")).toBeFocused();
+  // Esc closes Ask. The focus goes back to More, the place of the Ask action.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#more-btn")).toBeFocused();
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // An own PR: More holds the session consult (docs/plans/session-consult.md). tests/e2e/consult.e2e.ts covers its dialogs.
@@ -355,4 +370,17 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   await expect(copy).not.toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("menu").getByRole("menuitem", { name: /Paste/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  // Your own PR adds Fix. The one pane layout still keeps the action bar on one row.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(D);
+  expect(await barRows(page)).toBe(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+// The rows of the visible action bar buttons, by their top edge.
+const barRows = (page: Page) =>
+  page
+    .locator("[data-actionbar] button")
+    .evaluateAll(
+      (els) => new Set(els.filter((e) => e.getClientRects().length > 0).map((e) => Math.round(e.getBoundingClientRect().top))).size,
+    );

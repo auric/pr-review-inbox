@@ -36,6 +36,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
@@ -45,7 +46,10 @@ import type { BuildState } from "../../shared/build";
 import type { BuildDto, PrRow } from "../../shared/dto";
 import { archived } from "../../shared/views";
 import type { ConsultUi } from "../consult/Consult";
+import { useNarrow } from "../lib/media";
 import { useMeta } from "../meta";
+import { repliesButton } from "../review/model";
+import type { RepliesMenu } from "../review/ReplyDraft";
 import { type ReviewStatus, useArchive, useFollow, useReviewStatus } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { prKey, taskHint } from "../shell/model";
@@ -228,21 +232,27 @@ export function BuildLine({ b, className }: { b: BuildDto | null; className?: st
   );
 }
 
+// The actions that a narrow layout moves from the action bar into More, so Review and More stay on one row.
+type Moved = { runner: string; onAsk: () => void; onExplain: () => void; replies: RepliesMenu | null };
+
 // Plan pr-view-v4 2.2 and section 9: More holds the PR link actions and, on your own PR, the session consult (session-consult.md parts A to C).
+// moved: the narrow layout only.
 function MoreMenu({
   pr,
   forge,
   announce,
   consult,
+  moved,
 }: {
   pr: PrRow;
   forge: string;
   announce: (text: string) => void;
   consult: Pick<ConsultUi, "copy" | "session" | "sessions">;
+  moved: Moved | null;
 }) {
   const web = webLink(pr.webUrl);
   const own = pr.role === "AUTHOR";
-  if (!web && !own) return null;
+  if (!web && !own && !moved) return null;
   const copyLink = (url: string) =>
     copyText(url).then((ok) =>
       ok
@@ -266,6 +276,8 @@ function MoreMenu({
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent align="end" className="w-72">
+        {moved && <MovedItems moved={moved} />}
+        {moved && (web || own) && <DropdownMenuSeparator />}
         {web && (
           <DropdownMenuGroup>
             <DropdownMenuItem render={<a href={web} {...external} />}>
@@ -295,6 +307,35 @@ function MoreMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+// The Ask, Explain, and Draft replies items of a narrow layout. Draft replies is never disabled: without a thread to answer, the
+// toast says why, as the popover of its button does.
+function MovedItems({ moved }: { moved: Moved }) {
+  const r = moved.replies && repliesButton(moved.replies.turns, moved.replies.need);
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuItem data-moved="ask" onClick={moved.onAsk}>
+        <MessageCircleQuestionMark aria-hidden />
+        Ask {moved.runner}
+        <DropdownMenuShortcut aria-hidden>q</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem data-moved="explain" onClick={moved.onExplain}>
+        <BookOpenText aria-hidden />
+        Explain this PR
+        <DropdownMenuShortcut aria-hidden>w</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      {moved.replies && r && (
+        <DropdownMenuItem
+          data-moved="replies"
+          onClick={() => (r.why ? toast.add({ title: r.why.title, description: r.why.text }) : moved.replies?.onRun())}
+        >
+          <Reply aria-hidden />
+          {r.need ? `Draft replies, ${r.need === 1 ? "1 thread" : `${r.need} threads`}` : "Draft replies"}
+        </DropdownMenuItem>
+      )}
+    </DropdownMenuGroup>
   );
 }
 
@@ -504,9 +545,11 @@ export function Header(props: {
   announce: (text: string) => void;
   consult: Pick<ConsultUi, "copy" | "session" | "sessions">;
   action: ReactNode;
+  replies: RepliesMenu | null;
   slot: ReactNode;
 }) {
   const { pr, announce } = props;
+  const narrow = useNarrow();
   const follow = useFollow();
   const archive = useArchive();
   const meta = useMeta().data;
@@ -616,26 +659,30 @@ export function Header(props: {
       </header>
       <ActionBar top={top} label={key} title={title}>
         <ReviewButtons pr={pr} forge={forge} />
-        <Hint label={`Ask ${runner} a question about this pull request. Key: q`}>
-          <Button
-            id="ask-btn"
-            size="sm"
-            variant="outline"
-            aria-label={`Ask ${runner}`}
-            aria-keyshortcuts="q"
-            aria-expanded={props.askOpen}
-            onClick={props.onAsk}
-          >
-            <MessageCircleQuestionMark aria-hidden data-icon="inline-start" />
-            Ask
-          </Button>
-        </Hint>
-        <Hint label={`${runner} explains the change in plain words: what to read first, the risks, and diagrams. Key: w`}>
-          <Button id="explain-btn" size="sm" variant="outline" aria-keyshortcuts="w" onClick={props.onExplain}>
-            <BookOpenText aria-hidden data-icon="inline-start" />
-            Explain this PR
-          </Button>
-        </Hint>
+        {!narrow && (
+          <>
+            <Hint label={`Ask ${runner} a question about this pull request. Key: q`}>
+              <Button
+                id="ask-btn"
+                size="sm"
+                variant="outline"
+                aria-label={`Ask ${runner}`}
+                aria-keyshortcuts="q"
+                aria-expanded={props.askOpen}
+                onClick={props.onAsk}
+              >
+                <MessageCircleQuestionMark aria-hidden data-icon="inline-start" />
+                Ask
+              </Button>
+            </Hint>
+            <Hint label={`${runner} explains the change in plain words: what to read first, the risks, and diagrams. Key: w`}>
+              <Button id="explain-btn" size="sm" variant="outline" aria-keyshortcuts="w" onClick={props.onExplain}>
+                <BookOpenText aria-hidden data-icon="inline-start" />
+                Explain this PR
+              </Button>
+            </Hint>
+          </>
+        )}
         {props.action}
         {/* The one pane layout has no full width. */}
         <Hint label={props.full ? "Back to three panes. Keys: z or Esc" : "Full width. Key: z"}>
@@ -652,7 +699,13 @@ export function Header(props: {
             {props.full ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
           </Button>
         </Hint>
-        <MoreMenu pr={pr} forge={forge} announce={announce} consult={props.consult} />
+        <MoreMenu
+          pr={pr}
+          forge={forge}
+          announce={announce}
+          consult={props.consult}
+          moved={narrow ? { runner, onAsk: props.onAsk, onExplain: props.onExplain, replies: props.replies } : null}
+        />
       </ActionBar>
       <nav
         aria-label="Pull request summary"

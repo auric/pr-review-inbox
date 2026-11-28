@@ -24,7 +24,7 @@ import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import { kindRuns, latestExplain, latestReview, replyMap, withQuestions } from "./model";
-import { DraftRepliesButton, type ReplyCtx } from "./ReplyDraft";
+import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
 import { TaskChips } from "./TaskChips";
@@ -67,6 +67,8 @@ export type ReviewApi = {
 
 export type ReviewUi = {
   action: ReactNode;
+  // Draft replies for the More menu of a narrow layout, where the action bar leaves out its button. null: the PR has no thread.
+  replies: RepliesMenu | null;
   brief: ReactNode;
   run: ReactNode;
   // A review run exists, so the run record goes before the Description (plan pr-view-v4 decision D3).
@@ -427,7 +429,9 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
+  const turns = o.threads.map((t) => t.turn);
   return {
+    replies: turns.length ? { turns, need, onRun: () => st.draftReplies() } : null,
     action: (
       <ReviewButton
         state={st.state}
@@ -435,7 +439,7 @@ export function useReview(
         extra={
           <>
             {"since" in rr && <RereviewButton since={rr.since} busy={st.rereviewPending} onClick={st.rereview} />}
-            <DraftRepliesButton turns={o.threads.map((t) => t.turn)} need={need} onRun={() => st.draftReplies()} />
+            <DraftRepliesButton turns={turns} need={need} onRun={() => st.draftReplies()} />
             {fix.button}
           </>
         }

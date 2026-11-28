@@ -33,10 +33,12 @@ import {
   plural,
   type RunLineState,
   relatedWarnings,
+  repeatedGaps,
   risksLabel,
   runCopy,
   runningText,
   runsText,
+  SEVERITY,
   secondLookText,
   setupText,
   shortHash,
@@ -98,14 +100,13 @@ export function RunStatus({ state, full, quiet, children }: { state: string; ful
   );
 }
 
-// The open drafts of the newest review run in plain words (docs/plans/review-v2/design.md section 8). Each part goes to its first draft.
-const GO_TO: Record<LedgerPart["key"], string> = {
-  must: "Go to the first must-fix draft",
-  worth: "Go to the first worth-fixing draft",
-  polish: "Go to the first polish draft",
-  fold: "Open the fold and go to its first draft",
-  questions: "Go to the first question",
-};
+// The open drafts of the newest review run as severity counts (ledgerParts). Each part goes to its first draft.
+const goTo = (key: LedgerPart["key"]) =>
+  key === "fold"
+    ? "Open the fold and go to its first draft"
+    : key === "questions"
+      ? "Go to the first question"
+      : `Go to the first ${SEVERITY[key].toLowerCase()} draft`;
 export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draft: number) => void }) {
   if (!parts.length) return null;
   const btn = "rl-hit group inline-flex cursor-pointer items-baseline gap-1.5 rounded";
@@ -115,7 +116,7 @@ export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draf
     <ul aria-label="Open drafts" className="m-0 flex list-none flex-wrap items-center gap-x-[18px] gap-y-1.5 p-0 text-sm">
       {parts.map((p) => (
         <li key={p.key}>
-          <Hint label={GO_TO[p.key]}>
+          <Hint label={goTo(p.key)}>
             <button type="button" data-ledger={p.key} className={btn} onClick={() => onDraft(p.first)}>
               <span className={big}>{p.n}</span> <span className={word}>{p.word}</span>
             </button>
@@ -221,6 +222,7 @@ export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
   // The review leads. The other kinds keep their order, newest first.
   const shown = [...rows.filter((r) => r.run.kind === "review"), ...rows.filter((r) => r.run.kind !== "review")];
   const title = shown[0]?.run.kind === "review" ? "Review" : rows.length > 1 ? "Last runs" : "Last run";
+  const repeats = repeatedGaps(shown.map(({ run, state }) => (state.kind === "done" ? run.summary : null)));
   return (
     <section id="s-review" aria-labelledby="h-review" className="max-w-[86ch] scroll-mt-3 pt-6">
       <h2 id="h-review" className="m-0 mb-2 text-[15px] font-bold tracking-[-0.005em]">
@@ -232,8 +234,8 @@ export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
         data-mounting={!steady || undefined}
         className="m-0 grid list-none gap-4 border-l-[3px] border-foreground py-1 pl-3.5 text-sm text-ink-2"
       >
-        {shown.map((row) => (
-          <RunRow key={row.run.kind} row={row} first={row.run.id === newest} {...props} />
+        {shown.map((row, i) => (
+          <RunRow key={row.run.kind} row={row} first={row.run.id === newest} repeat={repeats[i] === true} {...props} />
         ))}
       </ul>
     </section>
@@ -301,7 +303,19 @@ function Reveal({ id, on, children }: { id: string; on: boolean; children: React
 const revealItem = "grid grid-cols-[16px_minmax(0,1fr)] gap-2 [overflow-wrap:anywhere]";
 
 // first: the newest run. Only it can run, so only its state is a live region. Key 3 opens its log.
-function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, onExplain }: RowProps & { row: KindRun; first: boolean }) {
+// repeat: a row above lists each gap of this run, so its "Not checked" is not amber and starts closed.
+function RunRow({
+  row,
+  first,
+  repeat,
+  meta,
+  now,
+  cancelling,
+  onLog,
+  onCancel,
+  onAnswer,
+  onExplain,
+}: RowProps & { row: KindRun; first: boolean; repeat: boolean }) {
   const { run, state: s } = row;
   const review = run.kind === "review";
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -313,7 +327,8 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
   const sum = s.kind === "done" ? run.summary : null;
   const nc = sum ? notChecked(sum.coverage) : null;
   const dropped = sum?.dropped.length ?? 0;
-  const gaps = part("nc", !!nc && nc.n > 0 && firstShow(`${run.id}:${run.startedAt}`));
+  const warn = !!nc && nc.n > 0 && !repeat;
+  const gaps = part("nc", warn && firstShow(`${run.id}:${run.startedAt}`));
   const setup = part("setup");
   const read = part("read");
   const risk = part("risk");
@@ -336,8 +351,8 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
     </Hint>
   );
   const ncButton = nc && (nc.n > 0 || nc.design || dropped > 0) && (
-    <Disc on={gaps.on} controls={gaps.id} warn={nc.n > 0} onClick={gaps.flip}>
-      {nc.n > 0 && <TriangleAlert aria-hidden className={icon} />}
+    <Disc on={gaps.on} controls={gaps.id} warn={warn} onClick={gaps.flip}>
+      {warn && <TriangleAlert aria-hidden className={icon} />}
       {nc.label}
     </Disc>
   );
@@ -529,11 +544,6 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
           </button>
         </p>
       )}
-      {s.kind === "done" && s.subagents && (
-        <p className="m-0 text-muted-foreground [overflow-wrap:anywhere]" data-run-subagents>
-          Subagents: {s.subagents}
-        </p>
-      )}
       {review && s.kind === "running" && (
         <p className="m-0 text-muted-foreground">Drafts show when the review ends. You can read and reply meanwhile.</p>
       )}
@@ -624,7 +634,10 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
               <Dropped run={run} meta={meta} />
             </div>
           )}
-          <p className="m-0 text-xs text-muted-foreground">{nc.design ? `${nc.design} ` : ""}The Log shows each step.</p>
+          <p className="m-0 text-xs text-muted-foreground">
+            {repeat ? "A run above has the same gaps. " : ""}
+            {nc.design ? `${nc.design} ` : ""}The Log shows each step.
+          </p>
         </Reveal>
       )}
       {review && riskLabel && (
@@ -678,6 +691,11 @@ function RunRow({ row, first, meta, now, cancelling, onLog, onCancel, onAnswer, 
           {instructions?.short && (
             <li title={`Project instructions of this run:\n${instructions.long}`} data-run-instructions>
               <span className="text-muted-foreground">Project instructions:</span> {instructions.short}
+            </li>
+          )}
+          {s.kind === "done" && s.subagents && (
+            <li data-run-subagents className="[overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">Subagents:</span> {s.subagents}
             </li>
           )}
           {skills && (

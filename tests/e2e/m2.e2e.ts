@@ -106,7 +106,7 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   const heads = section.locator("[data-row-head]");
   await expect(page.locator("#s-overview ~ #s-drafts ~ #s-threads")).toHaveCount(1);
   await expect(section.locator("h2")).toHaveText("Drafts");
-  await expect(section.locator("[data-drafts-ledger]")).toHaveText("1 must fix · 1 worth fixing · 1 more · 1 question");
+  await expect(section.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 minor · 1 more · 1 question");
   await expect(page.getByRole("navigation", { name: "Pull request summary" }).getByRole("button", { name: "4 drafts" })).toBeVisible();
   await expect(heads).toHaveCount(4);
   await expect(heads.nth(0)).toContainText("Blocker");
@@ -116,7 +116,7 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   for (const [i, open] of [true, false, false, false].entries()) await expect(heads.nth(i)).toHaveAttribute("aria-expanded", String(open));
   await expect(page.locator("#s-threads [data-draft], #s-threads [data-draft-question]")).toHaveCount(0);
   // One button per part of the ledger. Each one goes to its first draft. The fold part opens the fold first.
-  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 must fix", "1 worth fixing", "1 more", "1 question"]);
+  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 blocker", "1 minor", "1 more", "1 question"]);
   await runLine(page).getByRole("button", { name: "1 more" }).click();
   await expect(page.getByRole("article", { name: /^Draft from Claude\. Nit\. README\.md:1\./ })).toBeFocused();
   await expect(heads.nth(2)).toHaveAttribute("aria-expanded", "true");
@@ -150,7 +150,7 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(heads.last()).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("The description does not say if a reader may see a partial batch.")).toBeVisible();
 
-  // The record names the subagents of the run. The run defined only rl-reviewer, so the refused others are built-in.
+  // Run setup names the subagents of the run. The run defined only rl-reviewer, so the refused others are built-in.
   await expect(runRow(page).locator("[data-run-subagents]")).toHaveText(
     "Subagents: general-purpose ×1 (built-in), user-agent-5 ×1 (built-in), rl-reviewer ×1 (claude-haiku-5-5)",
   );
@@ -171,7 +171,12 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(agent).toHaveAttribute("aria-expanded", "true");
   await agent.press("Space");
   await expect(agent).toHaveAttribute("aria-expanded", "false");
-  await expect(log.getByRole("button", { name: /^general-purpose subagent, failed, built-in, / })).toBeVisible();
+  // The sandbox refusals are expected: the rows read "block" in grey, not a red error.
+  await expect(log.getByRole("button", { name: /^general-purpose subagent, blocked by design, built-in, / })).toBeVisible();
+  const secret = log.locator(".rl-ll", { hasText: "secret.txt" }).first();
+  await expect(secret).toHaveAttribute("data-st", "blocked");
+  await expect(secret.locator(".rl-ls")).toHaveText("block");
+  await expect(secret).toContainText("Blocked by design: ");
   await expect(log.locator("footer [data-run-subagents]")).toContainText("rl-reviewer ×1 (claude-haiku-5-5)");
   await expect(log.locator("footer")).toContainText("Result: 3 findings, 1 question.");
   await page.keyboard.press("Escape");

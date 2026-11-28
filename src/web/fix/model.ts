@@ -28,7 +28,7 @@ export const askerSide = (j: Judgement) => j === "settled" || j === "unsettled" 
 
 // One open, unresolved thread with a live message. badge: own for your comment, posted for a finding that the app posted.
 // judgement: the newest unposted reply draft. fixed: the short hash of a fix commit that holds an edit of the thread.
-// outcome: the fix outcome of the newest fix run for the thread. tick: the tick at the start.
+// outcome: the fix outcome of the newest fix run for the thread. tick: the default tick. why: the reason of the default tick.
 export type FixRow = {
   thread: number;
   who: string;
@@ -39,10 +39,11 @@ export type FixRow = {
   outcome: FixOutcome | null;
   text: string;
   tick: boolean;
+  why: string;
 };
 
 // One open review finding that is not posted (docs/plans/fix-ux.md phase 2). place: path:line of the current anchor.
-// fixed: the short hash of the fix commit that marked it, when you restored it. tick: the tick at the start.
+// fixed: the short hash of the fix commit that marked it, when you restored it. tick, why: as in FixRow.
 export type FixFindingRow = {
   finding: number;
   severity: AnchoredFinding["severity"];
@@ -52,6 +53,7 @@ export type FixFindingRow = {
   outcome: FixOutcome | null;
   text: string;
   tick: boolean;
+  why: string;
 };
 
 // rows: the threads. findings: the findings. resolved, deleted: the threads that the list leaves out. A deleted thread has no live message.
@@ -85,6 +87,33 @@ const placeText = (t: ThreadModel) => {
   if (!a) return "General comment";
   return a.line === undefined ? a.path : `${a.path}:${lineText({ line: a.line, lineEnd: a.lineEnd ?? a.line })}`;
 };
+
+const ON = (why: string) => ({ tick: true, why: `Ticked by default: ${why}.` });
+const OFF = (why: string) => ({ tick: false, why: `Not ticked by default: ${why}.` });
+
+// The default tick of a thread row and its reason, in the order of the rules below.
+function threadTick(o: {
+  fixed: string | null;
+  outcome: FixOutcome | null;
+  session: boolean;
+  badge: FixRow["badge"];
+  judgement: Judgement | null;
+}): { tick: boolean; why: string } {
+  if (o.fixed !== null) return OFF(`fix commit ${o.fixed} holds its edit`);
+  if (o.outcome?.noFix) return OFF(`the fix outcome is ${o.outcome.label}`);
+  if (o.session) return ON("your session accepted it");
+  if (o.badge === "own") return OFF("your own comment");
+  if (o.badge === "posted") return OFF("a finding that you posted");
+  if (o.judgement === "valid" || o.judgement === "partly") return ON(`the reply judged it ${JUDGEMENT[o.judgement]}`);
+  return OFF(o.judgement ? `the reply judged it ${JUDGEMENT[o.judgement]}` : "no reply judged it valid");
+}
+
+function findingTick(accepted: boolean, session: boolean, outcome: FixOutcome | null): { tick: boolean; why: string } {
+  if (outcome?.noFix) return OFF(`the fix outcome is ${outcome.label}`);
+  if (accepted) return ON("you accepted it");
+  if (session) return ON("your session accepted it");
+  return OFF("not accepted yet");
+}
 
 // threads: in any order; the rows come in screen order. replies: GET /api/prs/:id/reply-drafts. fixes: GET /api/prs/:id/fixes.
 // findings: the finding drafts of the newest review run, in screen order.
@@ -128,7 +157,7 @@ export function fixTargets(
       fixed,
       outcome,
       text: mdSnippet(it.body, 160),
-      tick: !outcome?.noFix && (ok || it.payload.session?.verdict === "accept"),
+      ...findingTick(ok, it.payload.session?.verdict === "accept", outcome),
     });
   }
   for (const t of ordered(threads, false)) {
@@ -154,8 +183,7 @@ export function fixTargets(
       fixed,
       outcome,
       text: mdSnippet(head.text, 160),
-      tick:
-        fixed === null && !outcome?.noFix && (accepted.has(t.id) || (badge === null && (judgement === "valid" || judgement === "partly"))),
+      ...threadTick({ fixed, outcome, session: accepted.has(t.id), badge, judgement }),
     });
   }
   return out;
