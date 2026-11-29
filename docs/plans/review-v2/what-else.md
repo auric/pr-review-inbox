@@ -1,6 +1,9 @@
 # What else: one more turn in the live finder session
 
-Status: built hidden (2026-11-29). No profile switch. Pilot pending.
+Status: built hidden (2026-11-29). No profile switch. The smoke passed on 2026-11-29. The pilot failed on 2026-11-29 on cost and noise, so the variant stays hidden. See docs/eval/results.md, section "2026-11-29 twice-small and what-else".
+
+- Pilot (10 cases, repeat 1, against r6): grounded recall 14 of 28 against 11.5 of 28 (+8.9 points), noise 1.60 against 1.10 (limit +0.11), cost 1.61x (limit 1.4x).
+- Turn 2 alone gives 3 of the 14 must-finds at about $0.17 per case (6.6% of run cost) and +0.30 judge-true noise. This reading is an estimate from one repeat. The user decision is open.
 
 ## 1. Idea
 
@@ -47,7 +50,7 @@ The finder prompts, the argv without the flag, the stdin prompt, and agents.json
 - what-else changes the finder. `finderChange` reports "variants", so `--replay-find` and `--candidate-replay` refuse it against a recording without it, as for second-look.
 - The fake CLI (tests/support/fake-claude.ts) answers each later stream-json message with the last result event. The scenario field `later` replaces fields of that event per message, with `waitMs` for a pause.
 
-Smoke first (1 case, repeat 1), to check the unverified facts of section 6:
+Smoke first (1 case, repeat 1), to check the CLI facts of section 6:
 
 ```
 bun run eval -- --real --set local --cases <one case ID> --repeat 1 --variants what-else --effort medium --keep --out eval-results/what-else-smoke
@@ -68,11 +71,12 @@ Pass rule (fixed before the run):
 
 Cost guess: each step of the second turn reads the whole cached context again, and the check gets more candidates. Expect 1.2x to 1.5x per case run, about $1.90 to $2.40, so the 1.4x limit is a real risk. The 10-case pilot then costs about $19 to $24, plus about $2 for labels.
 
-## 6. Not verified
+## 6. CLI facts
 
-- A message after a result, with the review flags (`--agents`, `--agent rl-main`, `--json-schema`), gives a second result event with `structured_output`. U104 sent its message during the turn, with the implement flags.
-- The CLI reads the queued message before it ends on stdin EOF. If it does not, the second turn fails with "process" and the first findings stay. No run waits for the time limit.
-- The scope of `--max-turns` across turns. If the cap counts the whole process, the second turn gets the turns that the first turn left, and it can fail with max_turns.
-- The scope of `num_turns` and `duration_ms` in the second result. The app reads them per turn, like `usage`.
+The smoke run (1 case, repeat 1, 2026-11-29) answered these facts from its recorded finder outcome:
 
-The smoke run answers all four from its recorded finder outcome in `<result>.calls/`: `followUp.result`, its subtype, its `num_turns`, and its `total_cost_usd` against `result`.
+- Verified: a message after a result, with the review flags (`--agents`, `--agent rl-main`, `--json-schema`), gives a second result event with `structured_output`. So the CLI reads the queued message before it ends on stdin EOF.
+- Verified: `total_cost_usd` in the second result is cumulative over the turns. The cost of turn 2 is its total minus the total of turn 1.
+- Verified: `num_turns` restarts for each turn.
+- Not verified: the scope of `--max-turns` across turns. Because `num_turns` restarts, the cap seems to apply to each turn. This is a guess.
+- Not verified: the scope of `duration_ms` in the second result. The app reads it per turn, like `usage`.

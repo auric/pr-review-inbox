@@ -498,3 +498,50 @@ Two hidden variants come from free checks on saved runs. Neither has a profile s
 twice-small (size gate): the variant runs the second arm of "twice" only when the diff has at most L = 650 changed lines (added and removed rows, the eval changedLines). L was fixed before the check from saved data, and the pilot must not tune it. Free check with same-file scoring: rep1 + rep2 gated on 41 cases gives +3 must-finds (5.0 points) at 0.28x extra cost. The reverse order gives +4 (6.7 points) at 0.30x. The subset gives +2 and +3. The bootstrap 90% interval is [+1, +6]. Noise rises by 0.4 per case. Pilot: all 41 local cases, repeat 1.
 
 show-unsure: at volume balanced, a verifier-unsure finding above nit that is not a polish point moves from the fold to the main list. The check already caps it at minor. The free rescore of r6 gives +1 must-find per run (23 to 24 of 60) and +0.12 noise per case. `bun run eval:rescore -- <result.json> --show-unsure` applies the rule to a saved result.
+
+### 2026-11-29 twice-small and what-else
+
+twice-small: all 41 local cases, repeat 1, against baseline r6 (41 cases, repeat 2, 60 must-finds):
+
+| Metric | twice-small | r6 (mean of 2) | Rule |
+|---|---|---|---|
+| Grounded recall (cross-file counted) | 46.7% (28/60) | 41.7% (25) | +5.0 points |
+| Grounded recall (same file) | 24 of 60 | 23 of 60 | - |
+| Grounded noise per case | 1.73 | 1.50 | +0.23, limit 0.15 (fail) |
+| Judge fp per case run | - | - | +0.024 (pass) |
+| Cost per case run | $3.22 | $2.63 | 1.22x |
+| Minutes per case run | 5.55 | 5.30 | - |
+
+- The judge marks +0.21 of the +0.23 noise as true.
+- Subset of 10 (28 must-finds): 13 against 11.5, noise 1.10 against 1.10, cost 1.33x.
+- Attribution: the result file does not keep `summary.twiceSmall`, so the split comes from the item pass marks. Arm 2 ran on 23 of 41 cases. On those cases it found 15 against the baseline mean 15.0, at about 1.9x cost. The net +3 came from the 17 cases without arm 2, so it is run-to-run noise.
+- One run failed at $0.
+- Verdict: FAIL. The free size-gate estimate (+3 to +4 over 2 runs) did not hold.
+- `--show-unsure` rescore of this run: same-file grounded recall 41.7% against 40.0%. The cross-file grounded recall and noise rows are not computable, because the moved items have no labels.
+
+what-else smoke (1 case, repeat 1) with the real CLI:
+
+- The CLI answers a second stream-json message after the first result, with `structured_output`.
+- `total_cost_usd` is cumulative over the turns.
+- `num_turns` restarts for each turn. So `--max-turns` seems to apply to each turn. This is a guess.
+
+what-else pilot: the fixed 10-case natural subset, repeat 1, against the same 10 cases of r6 (28 must-finds):
+
+| Metric | what-else | r6 subset | Rule |
+|---|---|---|---|
+| Grounded recall (cross-file counted) | 50.0% (14/28) | 41.1% (11.5) | +8.9 points, 90% interval +1.4 to +21.4 (pass) |
+| Grounded recall (same file) | 42.9% | 35.7% | - |
+| Grounded noise per case | 1.60 | 1.10 | +0.50, limit 0.11 (fail) |
+| Judge fp per case run | 0.00 | 0.25 | pass |
+| Cost per case run | $2.56 | $1.59 | 1.61x, limit 1.4x (fail) |
+| Minutes per case run | 5.97 | 4.22 | - |
+
+- All 10 runs got a valid second turn, with a mean of 0.9 turn-2 findings.
+- Attribution: turn 2 alone gives 3 of the 14 must-finds. The turn-1 items give 11, and none overlap. Turn 2 gives 0.30 of the 1.60 noise: 3 shown items, all judge-true.
+- Turn 2 gave 8 items: 6 shown (3 hits, 3 judge-true noise) and 2 refuted to the fold.
+- Turn 2 cost about $0.17 per case, 6.6% of the run cost.
+- The cost rise over the baseline is mostly run-to-run spread. One case had a $3.76 check step. 4 of 10 cases fall inside the baseline r1-r2 cost range. The baseline itself costs $1.28 against $1.90 between its repeats.
+- Verdict: FAIL on cost and noise as measured.
+- Estimate from one repeat: the turn-2 share alone is +3 must-finds for about +11% cost and +0.30 judge-true noise. This is the best value of the wave. The noise rule decides it, and the user decision is open.
+
+Gap: the eval result json does not keep `summary.whatElse` and `summary.twiceSmall`.
