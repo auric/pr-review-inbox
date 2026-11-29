@@ -751,6 +751,14 @@ export const secondLookText = (s: RunSummary | null | undefined) =>
       : `The second run found ${plural(s.secondLook.found, "more candidate")} before the check.`
     : null;
 
+// docs/plans/review-v2/what-else.md: the run setup line of a run of the variant "what-else". null: no second turn.
+export const whatElseText = (s: RunSummary | null | undefined) =>
+  s?.whatElse
+    ? s.whatElse.failed !== undefined
+      ? `The second turn failed (${s.whatElse.failed}). The findings of the first turn stay.`
+      : `The second turn found ${plural(s.whatElse.found, "more candidate")} before the check.`
+    : null;
+
 // The run setup line of a review run with changed files that no agent read. null: none, or the run did not count them.
 export const unreadText = (s: RunSummary | null | undefined) =>
   s?.unreadFiles ? `${plural(s.unreadFiles, "changed file")} that no agent read.` : null;

@@ -44,6 +44,7 @@ import {
   shortHash,
   skillsText,
   unreadText,
+  whatElseText,
 } from "./model";
 import { linkish, revealList } from "./RiskEntries";
 import { sizeText } from "./tasks";
@@ -340,6 +341,7 @@ function RunRow({
   const phases = review && s.kind === "done" ? phaseParts(run.summary) : [];
   const runs = runsText(run.summary);
   const look = secondLookText(run.summary);
+  const more = whatElseText(run.summary);
   const unread = review ? unreadText(run.summary) : null;
   const at = run.finishedAt ?? run.startedAt;
   // The log footer also shows the tokens. Here they stay in the hint.
@@ -674,6 +676,11 @@ function RunRow({
           {look && (
             <li data-run-second-look>
               <span className="text-muted-foreground">Second look:</span> {look}
+            </li>
+          )}
+          {more && (
+            <li data-run-what-else>
+              <span className="text-muted-foreground">What else?</span> {more}
             </li>
           )}
           {unread && (

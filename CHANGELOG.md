@@ -8,6 +8,7 @@
 - Review profiles: the rarely changed controls are under "Advanced". The fold summary names a field problem and a missing skill or MCP server.
 - Settings: the sections are in four groups: Connections, Review, Tasks, and App. Run limits is its own App section with "Review run time" and "Runs at once". Tasks keeps the task limits.
 - Review profiles: each profile has a closed "Experimental" section at the bottom. It has switches for "Three focused passes", "Helper handoff", "Design rules", and "Companion edits and criteria". Each switch has one line that says what it costs and that it has no proven gain.
+- Review profiles: the new Experimental switch "What else?" asks Claude once more in the same session for defects that it did not report. It uses about 10% more usage and is off by default. Run setup shows how many more candidates it found.
 - Review profiles: the new Experimental switch "Check scope" makes the check keep a finding that it cannot disprove and treat a contradicting doc as a defect. It is off by default.
 - Review profiles: the new Experimental switch "Spec checks" checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. It is off by default.
 - Review: the run details show "N changed files that no agent read." when a review did not open every changed file. The count costs no Claude usage.

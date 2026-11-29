@@ -487,16 +487,24 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the seven unproven variants with one short help line each; style55 has no switch yet", () => {
+  test("the Experimental fold has the eight unproven variants with one short help line each; style55 has no switch yet", () => {
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
       "lenses3",
       "handoff",
       "architecture",
       "obligations",
       "second-look",
+      "what-else",
       "verify-scope",
       "spec-focus",
     ]);
+    // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
+    const [, label, help] = EXPERIMENTAL.find(([v]) => v === "what-else") ?? [];
+    expect(label).toBe("What else?");
+    expect(help).toContain("About 10% more usage.");
+    expect(help).toContain("Replaces Second look.");
+    expect(help).toContain("Three focused passes and Thorough review turn it off.");
+    expect(withVariant(["second-look"], "what-else", true)).toEqual(["second-look", "what-else"]);
     // The miss analysis of 2026-11-28: the two newest switches say that no eval measured them.
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "verify-scope" || v === "spec-focus")) {
       expect(help.endsWith("Not measured."), v).toBe(true);

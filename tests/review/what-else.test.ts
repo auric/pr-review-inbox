@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/what-else.md: the hidden variant "what-else". Runner runs and review runs with the fake CLI, a temp git remote,
+// docs/plans/review-v2/what-else.md: the opt-in variant "what-else". Runner runs and review runs with the fake CLI, a temp git remote,
 // and a temp data folder. No test starts the real CLI.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -20,6 +20,7 @@ import { createSettings } from "../../src/server/settings";
 import type { ProfileInput, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
 import { type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import type { SDKResultMessage } from "../../src/shared/run-log";
+import { whatElseText } from "../../src/web/review/model";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
@@ -306,6 +307,7 @@ describe("variant what-else (what-else.md)", () => {
       expect(off.live()).toEqual([]);
       expect(off.inputs()).toEqual([]);
       expect(plain.run.summary?.whatElse).toBeUndefined();
+      expect(whatElseText(plain.run.summary)).toBeNull();
       const h = await setup();
       h.runner.write({ fixture: h.stream(RESULT([F(3, "ONE")])) });
       const on = await h.run("what");
@@ -345,6 +347,7 @@ describe("variant what-else (what-else.md)", () => {
         ["MISSED", 2],
       ]);
       expect(d.run.summary?.whatElse).toEqual({ found: 1 });
+      expect(whatElseText(d.run.summary)).toBe("The second turn found 1 more candidate before the check.");
       expect(d.run.summary?.secondLook).toBeUndefined();
       expect(d.events.some((e) => e.id.startsWith("second:"))).toBe(false);
       // The find phase: the turns of both turns and the running cost total of the process.
@@ -391,6 +394,7 @@ describe("variant what-else (what-else.md)", () => {
       expect(h.kinds()).toEqual(["find", "verify"]);
       expect(h.shown(d)).toEqual([["FIRST", 1]]);
       expect(d.run.summary?.whatElse).toEqual({ found: 0, failed: "usage_limit" });
+      expect(whatElseText(d.run.summary)).toBe("The second turn failed (usage_limit). The findings of the first turn stay.");
       expect(d.run.summary?.coverage.skipped).toContain("The what-else turn failed: usage_limit. Its findings are missing.");
     },
     SLOW,

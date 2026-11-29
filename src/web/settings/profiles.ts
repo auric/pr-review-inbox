@@ -326,6 +326,11 @@ export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, s
     "After the review, one more run reads the findings and looks only for missed problems. More usage. Not measured.",
   ],
   [
+    "what-else",
+    "What else?",
+    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. About 10% more usage. Replaces Second look. Three focused passes and Thorough review turn it off. No proven gain.",
+  ],
+  [
     "verify-scope",
     "Check scope",
     "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect. Not measured.",
@@ -511,6 +516,7 @@ export type Part =
   | "architecture"
   | "obligations"
   | "second-look"
+  | "what-else"
   | "verify-scope"
   | "spec-focus"
   | "model"
