@@ -4,6 +4,7 @@ Status: built hidden (2026-11-29). No profile switch. The smoke passed on 2026-1
 
 - Pilot (10 cases, repeat 1, against r6): grounded recall 14 of 28 against 11.5 of 28 (+8.9 points), noise 1.60 against 1.10 (limit +0.11), cost 1.61x (limit 1.4x).
 - Turn 2 alone gives 3 of the 14 must-finds at about $0.17 per case (6.6% of run cost) and +0.30 judge-true noise. This reading is an estimate from one repeat. The user decision is open.
+- Confirm run (10 cases, repeat 2, 2026-11-29, judge-fp-only noise rule): it passes alone. Pooled with the pilot (3 repeats), grounded recall is 13.67 of 28 against 11.5 of 28, and the judge fp delta is -0.183. Cost is 1.413x against the limit 1.4x, so it fails by about 1 cent per case run. Turn 2 alone gives +1.33 must-finds per run at about +10% cost. See docs/eval/results.md, section "2026-11-29 noise rule change and what-else confirm run".
 
 ## 1. Idea
 

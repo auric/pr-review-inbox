@@ -545,3 +545,46 @@ what-else pilot: the fixed 10-case natural subset, repeat 1, against the same 10
 - Estimate from one repeat: the turn-2 share alone is +3 must-finds for about +11% cost and +0.30 judge-true noise. This is the best value of the wave. The noise rule decides it, and the user decision is open.
 
 Gap: the eval result json does not keep `summary.whatElse` and `summary.twiceSmall`.
+
+### 2026-11-29 noise rule change and what-else confirm run
+
+User decision 2026-11-29: the noise rule passes or fails on the judge fp delta only. The limits stay: 0.07 for a full run, 0.05 for a replay. The grounded noise delta is information only. Commit 15f9e96 changed compare.ts and score.ts.
+
+Re-verdict of the measured variants under the new rule (recall is grounded, cross-file counted, baseline to variant):
+
+| Variant | Cases x repeats | Recall | Delta (points) | Cost | Judge fp delta | Old verdict | New verdict | Blocker |
+|---|---|---|---|---|---|---|---|---|
+| style55 | 10 x 1 | 41.1 -> 42.9 | +1.8 | 1.14x | -0.05 | FAIL | FAIL | recall |
+| effort high | 10 x 1 | 41.1 -> 50.0 | +8.9 | 2.18x | +0.05 | FAIL | FAIL | cost |
+| second-look | 10 x 1 | 41.1 -> 46.4 | +5.4 | 2.21x | -0.25 | FAIL | FAIL | cost |
+| verify-scope (replay) | 10 x 2 | 41.1 -> 41.1 | 0.0 | 1.00x | -0.15 | FAIL | FAIL | recall |
+| spec-focus | 10 x 1 | 41.1 -> 42.9 | +1.8 | 1.29x | -0.05 | FAIL | FAIL | recall |
+| cheaper second arm | 10 x 1 | 41.1 -> 14.3 | -26.8 | 0.28x | - | FAIL | FAIL | recall |
+| effort low | 10 x 1 | 41.1 -> 17.9 | -23.2 | 0.38x | - | FAIL | FAIL | recall |
+| lenses3 | 10 x 1 | 41.1 -> 53.6 | +12.5 | 4.76x | +0.25 | FAIL | FAIL | cost and judge fp |
+| twice-small | 41 x 1 | 41.7 -> 46.7 | +5.0 (90% interval -1.6 to +12.5) | 1.23x | +0.024 | FAIL | PASS | none |
+| what-else pilot | 10 x 1 | 41.1 -> 50.0 | +8.9 (90% interval +1.4 to +21.4) | 1.61x | -0.25 | FAIL | FAIL | cost |
+
+- git-history and the 2026-11-25 twice pilot have no labels, so their rows are not computable.
+- twice-small passes on paper only. The gain came from the 17 cases where arm 2 did not run, and the interval includes zero. It is not promoted. A re-run would decide it.
+
+what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pooled is the confirm run plus the pilot (3 repeats). The baseline is r6 on the same 10 cases (2 repeats, 28 must-finds):
+
+| Metric | r6 subset | Confirm | Pooled | Rule |
+|---|---|---|---|---|
+| Grounded must-finds per run | 11, 12 | 13, 14 | 14, 13, 14 | - |
+| Grounded mean (cross-file counted) | 11.5 | 13.5 | 13.67 | limit 12.6 (pass) |
+| Same-file mean | 10 | 11 | 11.33 | - |
+| Judge fp per case run | 0.25 | 0.10 (delta -0.15) | 0.067 (delta -0.183) | pass |
+| Grounded noise per case (information) | 1.10 | 1.05 | 1.233 | - |
+| Cost per case run | $1.588 | $2.085 (1.31x) | $2.244 (1.413x) | limit $2.23 |
+| Minutes per case run | 4.2 | 5.0 | 5.33 | - |
+| Turn-2-only must-finds per run | - | 1, 0 | 3, 1, 0 | - |
+| Turn-2 cost per run | - | $0.164 | $0.165 | - |
+| Valid second turns | - | 20 of 20 | 30 of 30 | - |
+
+- Verdict: the confirm run alone passes. Pooled, it fails on cost by about 1 cent per case run.
+- Cost per run swings a lot between repeats: $2.56, $2.41, and $1.76.
+- Attribution: turn 2 alone gives 4 must-finds over 3 runs (+1.33 per run, +4.8 points). It costs about $0.165 per run (+10% of the baseline cost). The rest of the gain is turn-1 run-to-run spread, because turn 1 is the unchanged default finder.
+- The compare warns that the profile revisions differ.
+- The variant stays hidden until the user decides.
