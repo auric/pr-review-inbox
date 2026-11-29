@@ -954,6 +954,8 @@ type NoiseSide = { noise: number; judgeFp: number; unlabeled: number; judgeTp: n
 export type NoiseRule = {
   replay: boolean;
   cases: number;
+  // User decision 2026-11-29: the verdict is judgeFp.pass. noise.pass keeps the old rule of 2026-11-21 as information only.
+  pass: boolean;
   noise: { a: number; b: number; delta: number; limit: number; pass: boolean };
   judgeFp: { a: number; b: number; delta: number; limit: number; pass: boolean };
   unlabeled: [number, number];
@@ -1002,11 +1004,13 @@ export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Gro
   };
   const unlabeled = (p: typeof pa) => ids.reduce((s, id) => s + (p.get(id)?.unlabeled ?? 0), 0);
   const part = (k: "judgeFp" | "judgeTp" | "dupShown") => mean((id) => of(pb, id, k) - of(pa, id, k));
+  const judgeFp = side("judgeFp", () => (replay ? NOISE_RULE.replay.judgeFp : NOISE_RULE.full.judgeFp));
   return {
     replay,
     cases: ids.length,
+    pass: judgeFp.pass,
     noise: side("noise", (x) => (replay ? NOISE_RULE.replay.noise : NOISE_RULE.full.noiseShare * x)),
-    judgeFp: side("judgeFp", () => (replay ? NOISE_RULE.replay.judgeFp : NOISE_RULE.full.judgeFp)),
+    judgeFp,
     unlabeled: [unlabeled(pa), unlabeled(pb)],
     parts: { judgeTp: part("judgeTp"), judgeFp: part("judgeFp"), dupShown: part("dupShown") },
   };

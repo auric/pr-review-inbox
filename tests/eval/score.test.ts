@@ -981,6 +981,7 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
       expect(pass).toEqual({
         replay: false,
         cases: 2,
+        pass: true,
         noise: { a: 2, b: 2, delta: 0, limit: 0.2, pass: true },
         judgeFp: { a: 2, b: 2, delta: 0, limit: 0.07, pass: true },
         unlabeled: [0, 0],
@@ -990,8 +991,9 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
       expect(text).toContain(
         [
           "Noise rule (review-quality-2026.md section 2), full run (the finder ran), 2 matched cases:",
-          "- grounded noise per case: A 2.0000, B 2.0000, paired delta +0.0000, limit 0.2000 (10% of mean(A)): pass",
+          "- grounded noise per case (information only): A 2.0000, B 2.0000, paired delta +0.0000, old limit 0.2000 (10% of mean(A)): old rule pass",
           "- judge fp per case run: A 2.0000, B 2.0000, paired delta +0.0000, limit 0.0700: pass",
+          "- verdict: pass (judge fp only, user decision 2026-11-29)",
         ].join("\n"),
       );
       expect(text).not.toContain("without a judge label");
@@ -1018,7 +1020,7 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
       expect(r?.noise).toEqual({ a: 0, b: 0.0625, delta: 0.0625, limit: 0.08, pass: true });
       expect(r?.judgeFp).toEqual({ a: 0, b: 0.0625, delta: 0.0625, limit: 0.05, pass: false });
       expect(compareText(a, b, (id) => id, b.profile.revision, [ng, ng])).toContain(
-        "Noise rule (review-quality-2026.md section 2), verify-only replay (the finder was replayed), 1 matched case:\n- grounded noise per case: A 0.0000, B 0.0625, paired delta +0.0625, limit 0.0800: pass\n- judge fp per case run: A 0.0000, B 0.0625, paired delta +0.0625, limit 0.0500: fail",
+        "Noise rule (review-quality-2026.md section 2), verify-only replay (the finder was replayed), 1 matched case:\n- grounded noise per case (information only): A 0.0000, B 0.0625, paired delta +0.0625, old limit 0.0800: old rule pass\n- judge fp per case run: A 0.0000, B 0.0625, paired delta +0.0625, limit 0.0500: fail\n- verdict: fail (judge fp only, user decision 2026-11-29)",
       );
       // A judge tp item instead: judge fp passes. The same numbers as a full run fail noise, because M is 10% of mean(A) = 0.
       const tp = replayed(gresult([n1], runs("n1", [1, ...Array(15).fill(0)], "tp")));
@@ -1037,6 +1039,32 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
       const edge = noiseRule(at35, at37, ng, ng)?.noise;
       expect(edge?.delta).toBeGreaterThan(0.08);
       expect(edge).toMatchObject({ limit: 0.08, pass: true });
+    });
+
+    test("verdict (user decision 2026-11-29): grounded noise past its old limit with flat judge fp passes", () => {
+      // B adds one judge tp item: grounded noise +1 against the old limit 0.1, judge fp +0.
+      const a = gresult([n1], runs("n1", [1]));
+      const b = gresult([n1], [run("n1", 1, [at("fp"), at("tp")])]);
+      const r = noiseRule(a, b, ng, ng);
+      expect(r?.noise).toMatchObject({ delta: 1, limit: 0.1, pass: false });
+      expect(r?.judgeFp).toMatchObject({ delta: 0, pass: true });
+      expect(r?.pass).toBe(true);
+      const text = compareText(a, b, (id) => id, b.profile.revision, [ng, ng]);
+      expect(text).toContain("paired delta +1.0000, old limit 0.1000 (10% of mean(A)): old rule fail");
+      expect(text).toContain("- verdict: pass (judge fp only, user decision 2026-11-29)");
+    });
+
+    test("verdict (user decision 2026-11-29): judge fp past its limit fails", () => {
+      // B turns the judge tp item into a judge fp item: grounded noise +0, judge fp +1 against 0.07.
+      const a = gresult([n1], runs("n1", [1], "tp"));
+      const b = gresult([n1], runs("n1", [1]));
+      const r = noiseRule(a, b, ng, ng);
+      expect(r?.noise).toMatchObject({ delta: 0, pass: true });
+      expect(r?.judgeFp).toMatchObject({ delta: 1, limit: 0.07, pass: false });
+      expect(r?.pass).toBe(false);
+      expect(compareText(a, b, (id) => id, b.profile.revision, [ng, ng])).toContain(
+        "- verdict: fail (judge fp only, user decision 2026-11-29)",
+      );
     });
 
     test("unlabelled unmatched items count as noise and not as judge fp, and the block names their count", () => {
