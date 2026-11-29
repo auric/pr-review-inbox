@@ -107,6 +107,10 @@ export type FakeScenario = {
   byCwd?: Record<string, Partial<Omit<FakeScenario, "record" | "auth" | "match" | "byCwd">>>;
   // seeded-truth.md WP-SG1: the record of a run gets { files }, the text of every file under the cwd at the start, by path under it.
   files?: boolean;
+  // docs/plans/review-v2/what-else.md: the fields that replace those of the result event for the Nth later stream-json message, from 0.
+  // The last entry repeats. structured_output null removes that field. waitMs: the pause before that result. Absent: the last result
+  // line again.
+  later?: (Record<string, unknown> & { waitMs?: number })[];
 };
 
 export type SchemaKind =
@@ -809,10 +813,22 @@ async function main() {
   // Live input: one more result for each later message, until stdin closes. A stream with no result ended before a result, as a crash.
   const last = lines.findLast((l) => JSON.parse(l).type === "result");
   const until = Date.now() + LIVE_WAIT_MS;
+  let answered = 0;
+  const later = (l: string) => {
+    const entry = s.later?.[Math.min(answered++, s.later.length - 1)];
+    if (!entry) return { line: l, waitMs: 0 };
+    const { waitMs, ...over } = entry;
+    const e = { ...JSON.parse(l), ...over };
+    if (e.structured_output === null) delete e.structured_output;
+    return { line: JSON.stringify(e), waitMs };
+  };
   while (last !== undefined && (!eof || inbox.length) && Date.now() < until) {
     const text = inbox.shift();
-    if (text !== undefined && last) await out(placed(last));
-    else await Bun.sleep(10);
+    if (text !== undefined && last) {
+      const next = later(last);
+      if (next.waitMs) await Bun.sleep(next.waitMs);
+      await out(placed(next.line));
+    } else await Bun.sleep(10);
   }
   // An open stdin read keeps the process alive.
   if (live) process.exit(s.exitCode ?? 0);

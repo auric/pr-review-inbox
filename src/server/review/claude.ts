@@ -28,6 +28,7 @@ import {
   type RunNote,
   STALL_MS,
   stallText,
+  type Verdict,
 } from "./stream";
 
 // Gate B ran on 2.1.295. From 2.1.302, -p refuses each call that needs approval (V7), and the Bash rules of a shell step rely on it.
@@ -81,6 +82,9 @@ export type RunSpec = {
   noTools?: boolean;
   // The subagent rl-explorer with the read tools only (explorerDef). Absent: none.
   explorer?: AgentSpec;
+  // docs/plans/review-v2/what-else.md: one more user message in the same process, through stream-json input, after the first result
+  // with structured_output. Absent: no --input-format flag, and the prompt goes to stdin as today.
+  followUp?: string;
 };
 
 // docs/plans/session-consult.md part C: a fork of the user's own session. resume: the absolute path of its transcript.
@@ -158,6 +162,9 @@ export type RunOutcome = {
   loop?: Repeat | null;
   // An ImplementSpec with keep: the kept transcript, or null when no file was there to keep. Absent: no keep, or the run did not start.
   kept?: string | null;
+  // RunSpec followUp: the verdict of the second turn. The fields above then describe the first turn only. Absent: the runner sent no
+  // follow-up, because the first turn gave no result with structured_output.
+  followUp?: Verdict;
   exitCode: number | null;
   stderrTail: string;
 };
@@ -580,6 +587,7 @@ function prepare(spec: RunSpec) {
   // Never --bare: it breaks the subscription login. Never --permission-mode: 2.1.295 has no "default" choice.
   const args = [
     "-p",
+    ...(spec.followUp ? ["--input-format", "stream-json"] : []),
     "--output-format",
     "stream-json",
     "--verbose",
@@ -807,7 +815,9 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
       const shellGit = "implement" in spec && spec.appDir ? shellGitConfig(spec.appDir) : "";
       const ps = createStreamParser({ cwd, allowedTools: allowed, agents, models, shell: shell?.mode });
       parser = ps;
-      const live = "implement" in spec && !!spec.live;
+      const implement = "implement" in spec;
+      const followUp = "implement" in spec || "resume" in spec ? undefined : spec.followUp;
+      const live = ("implement" in spec && !!spec.live) || !!followUp;
       // part-session.md section 2.10: the stall and loop guards end implement runs only.
       const guard =
         "implement" in spec ? (opts.stall ?? { idleMs: STALL_MS, bashExtraMs: BASH_STALL_EXTRA_MS, openMs: OPEN_STALL_MS }) : null;
@@ -850,7 +860,9 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
         closed = true;
       };
       write(spec.prompt);
-      if (sink) self.send = write;
+      if (sink && implement) self.send = write;
+      // The result count of the first turn when the runner sent the follow-up. 0: no result yet. -1: the runner sent no follow-up.
+      let split = 0;
 
       let stopped = false;
       let exited = false;
@@ -900,8 +912,16 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
         if (guard && (ps.state.loop?.count ?? 0) >= LOOP_MAX) return end({ cut: "loop", text: LOOP_TEXT });
         if (ps.state.loopWarns > warned) {
           warned = ps.state.loopWarns;
-          write(LOOP_MESSAGE);
+          // The loop message would reach a review finder as a second turn.
+          if (implement) write(LOOP_MESSAGE);
           if (guard) onNote(LOOP_NOTE);
+        }
+        const first = ps.state.results[0];
+        if (split === 0 && followUp !== undefined && first) {
+          // A message sent before the result joins the running turn (agent-sdk/streaming-vs-single-mode). stdin closes at once, so a CLI
+          // that ignores the message ends on EOF, not at the time limit. what-else.md lists the EOF order as unverified.
+          split = first.structured_output !== undefined && !first.is_error && write(followUp) ? ps.state.results.length : -1;
+          close();
         }
         if (ps.state.results.length >= sent) close();
         arm();
@@ -937,9 +957,13 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
       if (error) throw error;
       const tail = ps.stop();
       if (tail.length) onEvents(tail);
-      const verdict = classify(ps.state, { exitCode, cancelled: self.cancelled, timedOut, guard: cut });
+      const ending = { exitCode, cancelled: self.cancelled, timedOut, guard: cut };
+      // classify picks the last result with structured_output, so each turn gets its own results.
+      const turn = (results: SDKResultMessage[]) => classify({ ...ps.state, results }, ending);
+      const verdict = split > 0 ? turn(ps.state.results.slice(0, split)) : classify(ps.state, ending);
       outcome = {
         ...verdict,
+        ...(split > 0 && { followUp: turn(ps.state.results.slice(split)) }),
         init: ps.state.inits[0] ?? null,
         events: ps.events(),
         notes: ps.state.notes,

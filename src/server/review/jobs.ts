@@ -127,6 +127,8 @@ import {
   verifierAgent,
   verifierEffort,
   verifyAgent,
+  WHAT_ELSE_PROMPT,
+  whatElse,
   withDelegation,
   withExplorer,
   withInstructions,
@@ -184,6 +186,7 @@ import {
   type Ending,
   type Found,
   failure,
+  followUpUsage,
   type Gitlinks,
   judge,
   judgeAsk,
@@ -1326,14 +1329,24 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const findStart = now();
     const own: Arm = { ws, runner: j.runner, mcpServers, used, gaps };
     // One finder process. reviewer: the rl-reviewer agent before its languages, skills, and MCP lines. tag: the event tag of a pass.
-    // a: the arm of a run of the variant "twice". turns: the turn cap of the second run of the variant "second-look".
-    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own, turns?: number) =>
+    // a: the arm of a run of the variant "twice". turns: the turn cap of the second run of the variant "second-look". followUp: the
+    // second user message of the variant "what-else" (claude.ts RunSpec followUp).
+    const findRun = (
+      main: AgentSpec,
+      reviewer: AgentSpec,
+      prompt: string,
+      tag = (e: RunEvent) => e,
+      a = own,
+      turns?: number,
+      followUp?: string,
+    ) =>
       a.runner.run(
         {
           cwd: a.ws.work,
           appDir: a.ws.app,
           ...spec,
           prompt,
+          ...(followUp !== undefined && { followUp }),
           main: withDelegation(
             withMcp(withSkills(withLanguages(main, langs), folders, always), a.used, finder || explain),
             delegate,
@@ -1419,6 +1432,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // docs/plans/review-v2/focused-passes.md sections 4.1 to 4.3: lenses3 runs its passes in sequence in this workspace, run
     // row, and run slot. A re-review, an Explain run, and every other run kind keep one pass.
     const lenses = finder && !carry ? passLenses(profile) : [];
+    // docs/plans/review-v2/what-else.md: the second turn of the one finder process. It wins over second-look (catalog.ts secondLook).
+    // It is live input, so the live gate of claude.ts SESSION_GATES also turns it off.
+    const more = finder && !carry && whatElse(profile) && gates.live;
+    if (finder && !carry && profile.variants.includes("what-else") && !more)
+      log(`Review run ${j.id}: the variant what-else is off, because lenses3, twice, or twice-small is on, or the live gate is off.`);
+    if (more && profile.variants.includes("second-look"))
+      log(`Review run ${j.id}: the variant second-look is off, because what-else asks the same finder again.`);
     if (lenses.length > 1) {
       for (const v of ["twice", "twice-small"] as const)
         if (profile.variants.includes(v)) log(`Review run ${j.id}: the variant ${v} is off, because lenses3 runs its passes.`);
@@ -1605,7 +1625,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (lost !== null) m.result?.summary.coverage.notChecked.push(`Run 2 of 2 did not start: ${lost}`);
       return gated(m.outcome ? notedBy(m.outcome)(m) : m);
     }
-    const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt);
+    const o = await findRun(
+      spec.main,
+      reviewerAgent(profile, context),
+      spec.prompt,
+      undefined,
+      own,
+      undefined,
+      more ? WHAT_ELSE_PROMPT : undefined,
+    );
     let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
     // The runner ignores a cancel that comes after the process ended.
     if (j.cancelled) return cancelled(o);
@@ -1637,6 +1665,42 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!("candidates" in judged)) return noted(judged);
     const found = s ? salvaged(judged, o, line) : judged;
     if (s) find = { ...find, endedAt: s.endedAt, usage: addUsage(find.usage, usageOf(s.o)) };
+    if (more && o.followUp) {
+      // what-else.md: the second turn gets the judge of the second look: no re-review items and no asked threads, so only the first turn
+      // makes reply drafts. A failed second turn gets no salvage run. Its findings are missing, and the first findings stay.
+      find = { ...find, usage: addUsage(find.usage, followUpUsage(o)) };
+      // The follow-up asks for defects only. The same session can repeat the answered list and the questions of the first turn, and an
+      // answer with a finding number of the first turn would drop as a coverage gap. So the second turn gives only its findings.
+      const r2 = o.followUp.result;
+      const out2 = r2?.structured_output;
+      const findingsOnly =
+        r2 && out2 && typeof out2 === "object" ? { ...r2, structured_output: { ...out2, answered: [], questions: [] } } : r2;
+      const judged2 = await judge(
+        { ...o, ...o.followUp, result: findingsOnly },
+        ws,
+        profile,
+        servers,
+        gaps,
+        null,
+        [],
+        instructions.sources,
+        false,
+        subs?.gitlinks,
+      );
+      const second = "candidates" in judged2 ? judged2 : null;
+      const failed = "candidates" in judged2 ? null : (judged2.kind ?? judged2.status);
+      if (failed) log(`Review run ${j.id}: the what-else turn failed: ${failed}. The first findings stay.`);
+      const merged = mergeFound([{ k: 1, lens: null, found }, ...(second ? [{ k: 2, lens: null, found: second }] : [])], 2, {
+        gaps: failed ? [`The what-else turn failed: ${failed}. Its findings are missing.`] : [],
+        events: o.events,
+      });
+      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
+      if ("status" in v) return v;
+      const e = noted(settled(merged, find, v));
+      if (e.result) e.result.summary.whatElse = second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" };
+      return e;
+    }
+    if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
     if (finder && !carry && secondLook(profile)) {
       // review-practice-2026-11-27.md R2: one fresh finder run reads the first findings. It is no resume (BRIEF 3.5). Like passes 2 and
       // 3 of lenses3, it gets no questions.md line, so only the first run makes reply drafts.
@@ -1713,7 +1777,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
-    return gated(noted(settled(found, find, v)));
+    const e = gated(noted(settled(found, find, v)));
+    if (more && e.result) e.result.summary.whatElse = { found: 0, failed: "not sent" };
+    return e;
   }
 
   // The skills in the run folder (review, re-review, and every task step). dest: the skills folder. root: dest from the run cwd.

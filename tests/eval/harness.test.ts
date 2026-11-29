@@ -204,6 +204,8 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(finderChange(base, { ...p.profile, variants: ["style55"] })).toEqual(["variants"]);
     // review-practice-2026-11-27.md R2: second-look adds a finder run, so --candidate-replay refuses it too.
     expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
+    // what-else.md: what-else adds a finder turn, so --replay-find and --candidate-replay refuse it like second-look.
+    expect(finderChange(base, { ...p.profile, variants: ["what-else"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
     expect(VERIFY_ONLY).toEqual(["obligations", "show-unsure", "verify-scope", "refute-issue", "security2-verify", "verify2"]);
     expect(finderChange(base, { ...p.profile, variants: ["show-unsure"] })).toEqual([]);
@@ -336,7 +338,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope.",
+        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1087,6 +1089,9 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(refusal(["--variants", "verify-scope"])).toBeNull();
       expect(refusal(["--variants", "obligations,verify-scope"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
+      // what-else.md: what-else adds a finder turn, as second-look adds a finder run.
+      expect(refusal(["--variants", "what-else"])).toContain("the recording ran finder prompt version");
+      expect(refusal(["--variants", "second-look"])).toContain("the recording ran finder prompt version");
       // An old recording with a removed verify-only variant replays. One with a removed finder variant is refused.
       const removed = (v: string) => ({ ...a, promptVersion: `${a.promptVersion}+${v}`, profile: { ...a.profile, variants: [v] } });
       for (const v of ["verify2", "refute-issue", "security2-verify"]) expect(refusal([], removed(v))).toBeNull();

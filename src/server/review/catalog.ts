@@ -800,10 +800,23 @@ export const twiceSmall = (p: Partial<Pick<Profile, "variants">>, lines: number)
   has(p, "twice-small") && !has(p, "twice") && passLenses(p).length === 0
     ? { lines, max: TWICE_SMALL_MAX_LINES, ran: lines <= TWICE_SMALL_MAX_LINES }
     : null;
-// docs/plans/review-v2/research/review-practice-2026-11-27.md R2: one more finder run after a full review with one pass. lenses3 and
-// twice win. The caller checks the run kind: a re-review, Explain, and every other run kind keep one run.
+// docs/plans/review-v2/what-else.md: one more user turn in the live finder process of a full review with one pass. lenses3, twice, and
+// twice-small win. The caller checks the run kind: a re-review, Explain, and every other run kind keep one turn.
+export const whatElse = (p: Partial<Pick<Profile, "variants">>) =>
+  has(p, "what-else") && !has(p, "twice") && !has(p, "twice-small") && passLenses(p).length === 0;
+// what-else.md: the second user message. It names no PR text, because stdin never holds PR text (BRIEF 3.5).
+export const WHAT_ELSE_PROMPT = [
+  "Look again at the change for defects that you did not report. Check each item:",
+  "1. Does the PR text or a ticked checklist claim something that the diff does not do?",
+  "2. Does a changed spec, design, or plan contradict itself or the code?",
+  "3. Does the code meet each goal that the PR or the spec states, for example uniqueness or no data loss?",
+  "4. Do new or changed tests assert the behavior, or only a fragile detail such as a substring?",
+  "Report only new defects with a concrete trigger. Do not repeat earlier findings. Return no findings when you find nothing new.",
+].join("\n");
+// docs/plans/review-v2/research/review-practice-2026-11-27.md R2: one more finder run after a full review with one pass. lenses3,
+// twice, and what-else win. The caller checks the run kind: a re-review, Explain, and every other run kind keep one run.
 export const secondLook = (p: Partial<Pick<Profile, "variants">>) =>
-  has(p, "second-look") && !has(p, "twice") && passLenses(p).length === 0;
+  has(p, "second-look") && !has(p, "twice") && passLenses(p).length === 0 && !whatElse(p);
 // R2: the turn cap of the second run stays below the finder cap. The profile cap is at least 2.
 export const secondLookTurns = (p: Pick<Profile, "maxTurns">) => Math.ceil(p.maxTurns / 2);
 // R2: the lines of the second run. rl-main gets them after its own lines. rl-reviewer does not read the list.

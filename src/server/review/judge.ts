@@ -448,6 +448,16 @@ export const usageOf = (o: RunOutcome): RunUsage | null => {
   return { costUsd: r.total_cost_usd, turns: r.num_turns, durationMs: r.duration_ms, tokens: r.usage, ...(advisor && { advisor }) };
 };
 
+// The usage of the second turn of a run with RunSpec followUp (docs/plans/review-v2/what-else.md). code.claude.com/docs/en/agent-sdk/
+// cost-tracking, streaming input mode: usage covers one turn, and total_cost_usd is the running total of the process. A crash result can
+// carry zeroed totals, so it adds nothing. The docs do not give the scope of num_turns and duration_ms. The app reads them per turn.
+export function followUpUsage(o: RunOutcome): RunUsage | null {
+  const r = o.followUp?.result;
+  if (!r || r.subtype === "error_during_execution") return null;
+  const u = usageOf({ ...o, result: r });
+  return u && { ...u, costUsd: r.total_cost_usd - (o.result?.total_cost_usd ?? 0) };
+}
+
 // The usage of both phases. tokens: the sum of each number key. The token count of the UI reads only those keys.
 export function addUsage(a: RunUsage | null, b: RunUsage | null): RunUsage | null {
   if (!a || !b) return a ?? b;
