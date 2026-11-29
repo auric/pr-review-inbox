@@ -31,7 +31,8 @@ const FLUSH_HEAD = [
 ].join("\n");
 
 // A bare remote. Each PR gets refs/pull-requests/<id>/from: the source commit, or "next", one commit after it. main is the target.
-export async function reviewRemote(root: string, prs: Record<number, "source" | "next">) {
+// extra: more files of the source commit, such as a large file for a size limit.
+export async function reviewRemote(root: string, prs: Record<number, "source" | "next">, extra: Record<string, string> = {}) {
   const empty = join(root, "empty.gitconfig");
   writeFileSync(empty, "");
   const remote = join(root, "remote.git");
@@ -60,7 +61,7 @@ export async function reviewRemote(root: string, prs: Record<number, "source" | 
   }
   const base = await commit(null, { "src/cache/flush.ts": FLUSH_BASE, "README.md": "# Sample\n" }, "base");
   const target = await commit(base, { "docs/main.md": "main\n", "CLAUDE.md": "Name each lock after the data it guards.\n" }, "main moves");
-  const source = await commit(base, { "src/cache/flush.ts": FLUSH_HEAD }, "Lock each entry");
+  const source = await commit(base, { "src/cache/flush.ts": FLUSH_HEAD, ...extra }, "Lock each entry");
   const next = await commit(source, { "docs/flush.md": "Flush order.\n" }, "Document the flush");
   // A C++ header and source and a Python file after source, for the language checks.
   const native = await commit(

@@ -85,6 +85,7 @@ import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
 import { inside, tasksRoot } from "../tasks/worktree";
 import {
   askAgent,
+  changedLineCount,
   createDocServers,
   DEFAULT_PROFILE,
   DOCS_RULE,
@@ -120,6 +121,7 @@ import {
   secondLookTurns,
   skillLines,
   twice,
+  twiceSmall,
   VERIFIER,
   VERIFY_SPLIT,
   verifierAgent,
@@ -1292,7 +1294,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // phase, so this runs before the phase finding. lost: why arm 2 did not start (section 3, row A2).
     let b: Arm | null = null;
     let lost: string | null = null;
-    if (finder && !carry && twice(profile)) {
+    const small = finder && !carry ? twiceSmall(profile, changedLineCount(changed)) : null;
+    if (small) log(`Review run ${j.id}: twice-small: ${small.lines} changed lines, limit ${small.max}, run 2 ${small.ran ? "on" : "off"}.`);
+    // The summary of a twice-small run records the size gate. A failed run has no result.
+    const gated = (e: Ending): Ending => {
+      if (small && e.result) e.result.summary.twiceSmall = small;
+      return e;
+    };
+    if (finder && !carry && (twice(profile) || small?.ran)) {
       j.twin = newRunner();
       j.abort = new AbortController();
       try {
@@ -1402,6 +1411,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         written: v.written,
         servers: names,
         demote: profile.verifier.outcome === "demote",
+        ...(profile.variants.includes("show-unsure") && { showUnsure: true }),
         placed: v.placed,
         risks: true,
         obligations: v.obligations,
@@ -1410,7 +1420,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // row, and run slot. A re-review, an Explain run, and every other run kind keep one pass.
     const lenses = finder && !carry ? passLenses(profile) : [];
     if (lenses.length > 1) {
-      if (profile.variants.includes("twice")) log(`Review run ${j.id}: the variant twice is off, because lenses3 runs its passes.`);
+      for (const v of ["twice", "twice-small"] as const)
+        if (profile.variants.includes(v)) log(`Review run ${j.id}: the variant ${v} is off, because lenses3 runs its passes.`);
       if (profile.variants.includes("second-look"))
         log(`Review run ${j.id}: the variant second-look is off, because lenses3 runs its passes.`);
       const n = lenses.length;
@@ -1592,7 +1603,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       // Row J5: the run ends after both arms, with the usage and the events of both.
       if (j.cancelled) return { ...cancelledEnding(m.outcome), usage: m.usage ?? null };
       if (lost !== null) m.result?.summary.coverage.notChecked.push(`Run 2 of 2 did not start: ${lost}`);
-      return m.outcome ? notedBy(m.outcome)(m) : m;
+      return gated(m.outcome ? notedBy(m.outcome)(m) : m);
     }
     const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt);
     let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
@@ -1698,11 +1709,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if ("status" in v) return v;
       const e = notedBy(merged.outcome)(settled(merged, find, v));
       if (e.result) e.result.summary.secondLook = second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" };
-      return e;
+      return gated(e);
     }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
-    return noted(settled(found, find, v));
+    return gated(noted(settled(found, find, v)));
   }
 
   // The skills in the run folder (review, re-review, and every task step). dest: the skills folder. root: dest from the run cwd.

@@ -182,7 +182,7 @@ const header = (r: EvalResult) => {
   // A file made before "requested" existed does not record the flags. The models and efforts that ran still show.
   const q = r.requested ?? { model: "not recorded", effort: "not recorded" };
   const runs = `${r.cases.length} case${r.cases.length === 1 ? "" : "s"} x ${r.repeat}`;
-  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}`;
+  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}${r.unsureShown ? ", unsure findings shown" : ""}`;
   const set = `set ${r.set ?? "v1"}${r.fingerprint ? ` (fingerprint ${r.fingerprint.slice(0, 12)})` : ""}, tolerance ${r.tolerance ?? 0} lines`;
   // review-quality-2026.md E2. A file made before these fields existed does not record them.
   const e2 = r.requested;

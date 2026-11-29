@@ -490,3 +490,11 @@ User decision: a cross-file match now counts as grounded. Same-file matches clai
 - spec-focus: the noise rule now passes. The documents slice was not rescored, so its verdict stays open.
 - effort high, second-look, and lenses3 still fail the noise rule. effort low and the Sonnet arm still fail on recall.
 - Unions with r6 rep1, against two r6 repeats (14 of 28): effort high 15, second-look 15, spec-focus 14, style55 12, effort low 11, Sonnet arm 11. The R1 verdicts of effort low and the Sonnet arm stay FAIL (3 fewer, limit 2). The second-look gain stays +1 must-find (+3.6 points, limit +4).
+
+### 2026-11-29 next variants
+
+Two hidden variants come from free checks on saved runs. Neither has a profile switch yet. Each needs a pilot before a decision.
+
+twice-small (size gate): the variant runs the second arm of "twice" only when the diff has at most L = 650 changed lines (added and removed rows, the eval changedLines). L was fixed before the check from saved data, and the pilot must not tune it. Free check with same-file scoring: rep1 + rep2 gated on 41 cases gives +3 must-finds (5.0 points) at 0.28x extra cost. The reverse order gives +4 (6.7 points) at 0.30x. The subset gives +2 and +3. The bootstrap 90% interval is [+1, +6]. Noise rises by 0.4 per case. Pilot: all 41 local cases, repeat 1.
+
+show-unsure: at volume balanced, a verifier-unsure finding above nit that is not a polish point moves from the fold to the main list. The check already caps it at minor. The free rescore of r6 gives +1 must-find per run (23 to 24 of 60) and +0.12 noise per case. `bun run eval:rescore -- <result.json> --show-unsure` applies the rule to a saved result.

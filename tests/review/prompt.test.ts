@@ -738,6 +738,19 @@ describe("review v3 prompt switches", () => {
   const rereviewInput = { ...full, since: "c".repeat(40), rangeBase: "d".repeat(40), earlier: [1, 2], posted: [2] };
   const withVariants = (...variants: ProfileInput["variants"]) => ({ ...general, variants });
 
+  test("twice-small and show-unsure change no prompt and no agent of a review, a re-review, or a check", () => {
+    const texts = (p: typeof general) =>
+      JSON.stringify([
+        mainAgent(p, FULL),
+        reviewerAgent(p, FULL),
+        mainAgent(p, RE),
+        reviewerAgent(p, RE),
+        verifyAgent(p, FULL),
+        verifierAgent(p, FULL),
+      ]);
+    for (const v of ["twice-small", "show-unsure"] as const) expect(texts(withVariants(v))).toBe(texts(general));
+  });
+
   test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.9)", () => {
     const threads = [{ thread: 1, replyTo: 2 }];
     const kinds: Record<string, string[]> = {
@@ -861,11 +874,13 @@ describe("review v3 prompt switches", () => {
       "lenses3",
       "obligations",
       "second-look",
+      "show-unsure",
       "spec-focus",
       "stack",
       "style55",
       "submodules",
       "twice",
+      "twice-small",
       "verify-scope",
     ]);
     const { variants: _, ...old } = general;

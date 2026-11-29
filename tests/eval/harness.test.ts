@@ -205,7 +205,9 @@ describe("eval harness without --real (AC-M2)", () => {
     // review-practice-2026-11-27.md R2: second-look adds a finder run, so --candidate-replay refuses it too.
     expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
-    expect(VERIFY_ONLY).toEqual(["obligations", "verify-scope", "refute-issue", "security2-verify", "verify2"]);
+    expect(VERIFY_ONLY).toEqual(["obligations", "show-unsure", "verify-scope", "refute-issue", "security2-verify", "verify2"]);
+    expect(finderChange(base, { ...p.profile, variants: ["show-unsure"] })).toEqual([]);
+    expect(finderChange(base, { ...p.profile, variants: ["twice-small"] })).toEqual(["variants"]);
     // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts. spec-focus changes the finder.
     expect(finderChange(base, { ...p.profile, variants: ["verify-scope"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["spec-focus"] })).toEqual(["variants"]);
@@ -334,7 +336,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, spec-focus, stack, style55, submodules, twice, verify-scope.",
+        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -589,6 +591,12 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       const again = JSON.parse(readFileSync(rescored, "utf8")) as EvalResult;
       expect(again.rescoredAt).toBeString();
       expect(score(again)).toEqual(score(result));
+      // The variant show-unsure: the flag reaches showUnsure and marks the file.
+      const unsureOut = join(dir, "unsure.json");
+      const shown = await bun([RESCORE, file, "--show-unsure", "--out", unsureOut]);
+      expect(shown.code).toBe(0);
+      expect(shown.stdout).toMatch(/Unsure findings moved from fold to main: \d+\./);
+      expect((JSON.parse(readFileSync(unsureOut, "utf8")) as EvalResult).unsureShown).toBe(true);
 
       // focused-passes.md WP-L2: each item of a lenses3 run carries its pass. The calls record 3 finder calls, then the verify call.
       const lensOut = join(dir, "lenses3");
@@ -1083,8 +1091,11 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       const removed = (v: string) => ({ ...a, promptVersion: `${a.promptVersion}+${v}`, profile: { ...a.profile, variants: [v] } });
       for (const v of ["verify2", "refute-issue", "security2-verify"]) expect(refusal([], removed(v))).toBeNull();
       // thorough-review.md section 9: twice in the recording or in this run is refused, also when both have it.
-      const twice = "a Thorough review (variant twice) cannot replay";
+      const twice = "a Thorough review (variant twice or twice-small) cannot replay";
       expect(refusal(["--variants", "twice"])).toContain(twice);
+      expect(refusal(["--variants", "twice-small"])).toContain(twice);
+      // show-unsure changes only the display after the check, so it replays.
+      expect(refusal(["--variants", "show-unsure"])).toBeNull();
       const twiceRec = { ...a, promptVersion: `${a.promptVersion}+twice`, profile: { ...a.profile, variants: ["twice"] } };
       expect(refusal([], twiceRec)).toContain(twice);
       expect(refusal(["--variants", "twice"], twiceRec)).toContain(twice);

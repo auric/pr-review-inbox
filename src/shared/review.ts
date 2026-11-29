@@ -240,6 +240,7 @@ export type WithdrawnMark = { run: number; reason: string; was: "new" | "accepte
 // run). It waits for Use the new text or Keep mine (items.ts) and never counts as a finding. dropped: Keep mine, Use the new text, or a
 // newer revision ended the wait. revisedBy: on the finding, the revision whose text the user took.
 // demoted: a refuted finding that stays in the list, last in its group (spec.md section 1.8).
+// showUnsure: the run had the variant "show-unsure" (docs/eval/results.md, section "2026-11-29 next variants"). Absent: the variant was off.
 // pushback (pushback.md section 6.23.2): Claude pushed back on the point in the judging row step. citeFound: the cite names a file of the
 // part worktree, a plan file, or answers.md. fixedBy: the commit row of "Fix it anyway", else null.
 // skipFix (ps5-plan.md D3): the user chose "Go on without these fixes". The loop fixes the point no more, and "Fix these too" lists it.
@@ -261,6 +262,7 @@ export type FindingPayload = AnchoredFinding & {
   finderSeverity?: Severity;
   discardedBy?: "verify";
   demoted?: true;
+  showUnsure?: true;
   withdrawn?: WithdrawnMark;
   revises?: number;
   discussedIn?: number;
@@ -283,9 +285,12 @@ export type DisplayGroup = "main" | "fold" | "preexisting" | "hidden";
 
 // spec.md section 1.4: the place of a finding from its check, its severity, and the volume of its run. A run without a volume is from
 // before review v2, which showed every finding. A demoted finding goes to fold (review-quality-2026.md E5). markCopy can keep demoted
-// on a copy that a later check confirmed, so the verdict must also be refuted.
+// on a copy that a later check confirmed, so the verdict must also be refuted. showUnsure at balanced: an unsure finding above nit goes to
+// main. The check caps an unsure finding at minor (judge.ts capOf), so it shows as minor.
 export function displayGroup(
-  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish"> & { verify?: Pick<VerifyMark, "verdict"> },
+  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish" | "showUnsure"> & {
+    verify?: Pick<VerifyMark, "verdict">;
+  },
   volume: Volume | undefined,
 ): DisplayGroup {
   if (p.discardedBy === "verify") return "hidden";
@@ -294,7 +299,7 @@ export function displayGroup(
   if (p.demoted && p.verify?.verdict === "refuted" && (volume === "quiet" || volume === "balanced")) return "fold";
   const check = checkOf(p);
   if (volume === "quiet") return check !== "unsure" && (p.severity === "blocker" || p.severity === "major") ? "main" : "fold";
-  if (volume === "balanced") return check !== "unsure" && p.severity !== "nit" ? "main" : "fold";
+  if (volume === "balanced") return (check !== "unsure" || p.showUnsure === true) && p.severity !== "nit" ? "main" : "fold";
   return "main";
 }
 

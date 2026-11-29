@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import type { EvalBug } from "../../scripts/eval/cases";
 import { compareText, evidenceText, summaryText } from "../../scripts/eval/compare";
-import { foldRefuted, rescore } from "../../scripts/eval/rescore";
+import { foldRefuted, rescore, showUnsure } from "../../scripts/eval/rescore";
 import {
   type CaseRun,
   type EvalCaseInfo,
@@ -675,6 +675,21 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
     // The app keeps a demoted finding in main at thorough and in a run without a volume.
     expect(foldRefuted({ ...fr, volume: "thorough" }).n).toBe(0);
     expect(foldRefuted({ ...fr, volume: null }).n).toBe(0);
+  });
+
+  test("--show-unsure moves an unsure fold item to main, so recall counts it", () => {
+    const fc = gcase("f", [gbug("F1", 10)], { traps: [], extras: [] });
+    const at = { path: "g.ts", side: "new", line: 10, lineEnd: 10 } as const;
+    const fr = gresult(
+      [fc],
+      [run("f", 1, [item({ ...at, severity: "minor", verdict: "unsure", check: "unsure", group: "fold" })])],
+      "balanced",
+    );
+    expect(score(fr).suite.recall?.mean).toBe(0);
+    const { result, n } = showUnsure(fr);
+    expect(n).toBe(1);
+    expect(score(result).suite.recall?.mean).toBe(1);
+    expect(summaryText(result)).toContain("unsure findings shown");
   });
 
   test("--fold-refuted gives each refuted item of main the group of the app", () => {

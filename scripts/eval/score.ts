@@ -196,6 +196,8 @@ export type EvalResult = {
   rereview?: boolean;
   // eval:rescore --fold-refuted moved each refuted item of main to fold. Absent: false.
   refutedFolded?: boolean;
+  // eval:rescore --show-unsure applied the display of the variant "show-unsure" to the stored groups. Absent: false.
+  unsureShown?: boolean;
   // run.ts --resume: the checkout and the CLI version of each resume, in order. commit, dirty, and cliVersion above are those of the
   // first run. Absent: no resume.
   resumes?: { commit: string; dirty: boolean; cliVersion: string; at: string }[];

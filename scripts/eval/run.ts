@@ -303,10 +303,10 @@ export function evalProfile(o: Options) {
 // The CLI calls of a result file X.json: X.calls/<case>-<repeat>-<k>.json, k from 1 in call order.
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
 type Recorded = { kind: "find" | "verify"; outcome: RunOutcome };
-// obligations.md section 8: the variants that change only the verify prompt. A replay can change them. The removed verify-only
+// obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
 // variants "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "verify-scope"] satisfies Variant[]),
+  ...(["obligations", "show-unsure", "verify-scope"] satisfies Variant[]),
   "refute-issue",
   "security2-verify",
   "verify2",
@@ -340,9 +340,10 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
   if ((rec.set ?? "v1") !== o.set) return `${it}: the recording ran set ${rec.set ?? "v1"}, but this run has set ${o.set}.`;
   if (o.repeat > rec.repeat) return `${it}: the recording has ${rec.repeat} repeats, but this run asks for ${o.repeat}.`;
   // thorough-review.md section 9: the recorder numbers a salvage call of "twice" in end order, so a replay can read the wrong call.
-  const twice = (v: unknown) => Array.isArray(v) && v.includes("twice");
+  // "twice-small" runs the same two arms on a small diff.
+  const twice = (v: unknown) => Array.isArray(v) && (v.includes("twice") || v.includes("twice-small"));
   if (twice(rec.profile.variants) || twice(profile.variants))
-    return `${it}: a Thorough review (variant twice) cannot replay. Its salvage calls have no stable order.`;
+    return `${it}: a Thorough review (variant twice or twice-small) cannot replay. Its salvage calls have no stable order.`;
   const was = finderVersion(rec.promptVersion);
   const now = finderVersion(promptVersion(profile));
   if (was !== now) return `${it}: the recording ran finder prompt version ${was}, but this run has ${now}.`;

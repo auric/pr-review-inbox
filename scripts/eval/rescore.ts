@@ -5,19 +5,20 @@
 // --tolerance N scores with another near-line tolerance (docs/plans/review-v3.md WP-V1). A local case keeps its stored truth, so a
 // local result needs the build of the set that it ran (localRefusal).
 // --fold-refuted applies the fold rule of demoted findings to an older result (review-quality-2026.md E5).
-// Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--out <file>]. Exit codes: 0 done, 2 a usage error, an unreadable file, or a local result of another build of the set.
+// --show-unsure applies the display of the variant "show-unsure" to a result (docs/eval/results.md, "2026-11-29 next variants").
+// Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--show-unsure] [--out <file>]. Exit codes: 0 done, 2 a usage error, an unreadable file, or a local result of another build of the set.
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { displayGroup } from "../../src/shared/review";
+import { displayGroup, type VerifyVerdictName } from "../../src/shared/review";
 import { buildRepo, type EvalBug, type EvalExtra, type EvalTrap, findCase, rereviewDir, setDir, setFingerprint } from "./cases";
 import { readResult, suiteDelta, summaryText } from "./compare";
 import { type EvalResult, score } from "./score";
 
 export type CaseTruth = { head: string; bugs: EvalBug[]; traps: EvalTrap[]; extras: EvalExtra[] };
-const USAGE = "Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--out <file>]";
+const USAGE = "Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--show-unsure] [--out <file>]";
 
 // current: the truth of the current fixtures by case ID. A case with no fixture keeps its stored bugs and traps.
 // tolerance: the new tolerance of the result, or undefined to keep it.
@@ -66,6 +67,29 @@ export function foldRefuted(r: EvalResult): { result: EvalResult; n: number } {
   return { result: { ...r, runs, refutedFolded: true }, n };
 }
 
+// The variant "show-unsure": an unsure item of fold moves when the mark changes its displayGroup. Only an unsure item can move. A stored
+// item has no demoted mark, so a refuted item of fold must not reach displayGroup. n: the items that moved.
+export function showUnsure(r: EvalResult): { result: EvalResult; n: number } {
+  let n = 0;
+  const runs = r.runs.map((x) => ({
+    ...x,
+    items: x.items.map((i) => {
+      if (i.group !== "fold" || i.check !== "unsure") return i;
+      const p = {
+        severity: i.severity,
+        polish: i.polish,
+        ...(i.verdict !== null && { verify: { verdict: i.verdict as VerifyVerdictName } }),
+      };
+      const volume = r.volume ?? undefined;
+      const group = displayGroup({ ...p, showUnsure: true }, volume);
+      if (group === displayGroup(p, volume)) return i;
+      n++;
+      return { ...i, group };
+    }),
+  }));
+  return { result: { ...r, runs, unsureShown: true }, n };
+}
+
 // null, or why a local result does not fit the cases in dir. dir: the cases folder of the set. run.ts hashes all selected cases, so a
 // stopped run also fails here.
 export function localRefusal(r: EvalResult, dir: string): string | null {
@@ -111,17 +135,24 @@ export async function main(argv: string[]): Promise<number> {
   let out: string | undefined;
   let tolerance: number | undefined;
   let fold = false;
+  let unsure = false;
   try {
     const { values, positionals } = parseArgs({
       args: argv,
       strict: true,
       allowPositionals: true,
-      options: { out: { type: "string" }, tolerance: { type: "string" }, "fold-refuted": { type: "boolean" } },
+      options: {
+        out: { type: "string" },
+        tolerance: { type: "string" },
+        "fold-refuted": { type: "boolean" },
+        "show-unsure": { type: "boolean" },
+      },
     });
     if (positionals.length !== 1) throw new Error("Give one result file.");
     file = positionals[0] as string;
     out = values.out;
     fold = values["fold-refuted"] === true;
+    unsure = values["show-unsure"] === true;
     tolerance = values.tolerance === undefined ? undefined : Number(values.tolerance);
     if (tolerance !== undefined && !(Number.isInteger(tolerance) && tolerance >= 0))
       throw new Error("--tolerance must be a whole number of lines, 0 or more.");
@@ -143,8 +174,13 @@ export async function main(argv: string[]): Promise<number> {
   }
   const done = rescore(before, await currentTruth(before), new Date().toISOString(), tolerance);
   const folded = fold ? foldRefuted(done.result) : null;
-  const result = folded ? folded.result : done.result;
-  const notes = [...done.notes, ...(folded ? [`Refuted findings moved from main to fold: ${folded.n}.`] : [])];
+  const shown = unsure ? showUnsure(folded?.result ?? done.result) : null;
+  const result = shown?.result ?? folded?.result ?? done.result;
+  const notes = [
+    ...done.notes,
+    ...(folded ? [`Refuted findings moved from main to fold: ${folded.n}.`] : []),
+    ...(shown ? [`Unsure findings moved from fold to main: ${shown.n}.`] : []),
+  ];
   // The labels of eval:label, when they exist. label.ts imports this module, so it loads here.
   const { loadGrounding } = await import("./label");
   const ga = loadGrounding(before);

@@ -205,7 +205,8 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // docs/plans/review-v2/thorough-review.md WP-T1a. "handoff": docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4.
 // "git-history": docs/plans/review-v2/git-history.md WP-GH1. "style55": docs/plans/review-v2/research/opus55-prompting.md section 8.1.
 // "second-look": docs/plans/review-v2/research/review-practice-2026-11-27.md R2. "spec-focus" and "verify-scope": the miss analysis of
-// 2026-11-28 (docs/plans/review-v2/review-ledger.md).
+// 2026-11-28 (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
+// variants".
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph") drops on read. The retired
 // trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as defaults.
@@ -216,11 +217,13 @@ export const VARIANTS = [
   "lenses3",
   "obligations",
   "second-look",
+  "show-unsure",
   "spec-focus",
   "stack",
   "style55",
   "submodules",
   "twice",
+  "twice-small",
   "verify-scope",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
@@ -642,6 +645,9 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // review-practice-2026-11-27.md R2: a run of the variant "second-look". found: the candidates of the second run before the check.
   // failed: why the second run gave no findings. Absent: no second run.
   secondLook?: { found: number; failed?: string };
+  // The variant "twice-small": lines: the changed lines of the diff. ran: arm 2 started, or tried to start, because lines <= max.
+  // Absent: the variant is off, "twice" or lenses3 wins, or the run is no full review.
+  twiceSmall?: { lines: number; max: number; ran: boolean };
   // A full review run: the changed files that no agent read (judge.ts unreadFiles). Absent: none, a re-review, or a run from before
   // 2026-11-28.
   unreadFiles?: number;

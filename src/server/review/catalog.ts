@@ -247,10 +247,12 @@ export const promptVersion = (p: Pick<Profile, "variants">) => [REVIEW_PROMPT_VE
 export const REVIEWER_MIN_LINES = 1200;
 export const REVIEWER_MIN_FILES = 30;
 // The delegation of a review run: the DELEGATE lines to add, or null for no rl-reviewer and no Agent tool. The caller checks the run kind.
+// The added and removed rows of the diff. The eval counts changedLines of a case the same way (scripts/eval/local.ts).
+export const changedLineCount = (files: DiffFile[]) => files.reduce((n, f) => n + f.rows.filter((r) => r.kind !== "ctx").length, 0);
 export function delegation(p: Profile, files: DiffFile[]): "auto" | "always" | null {
   if (p.explain || p.reviewer.mode === "off") return null;
   if (p.reviewer.mode === "always") return "always";
-  const lines = files.reduce((n, f) => n + f.rows.filter((r) => r.kind !== "ctx").length, 0);
+  const lines = changedLineCount(files);
   return lines >= REVIEWER_MIN_LINES || files.length >= REVIEWER_MIN_FILES ? "auto" : null;
 }
 export const DEFAULT_PROFILE: ProfileId = "general";
@@ -790,6 +792,14 @@ export const passLenses = (p: Partial<Pick<Profile, "variants">>): Lens[] => (ha
 // docs/plans/review-v2/thorough-review.md D6: two arms of a full review with one pass. lenses3 wins. The caller checks the run
 // kind: a re-review, Explain, and every other run kind keep one run.
 export const twice = (p: Partial<Pick<Profile, "variants">>) => has(p, "twice") && passLenses(p).length === 0;
+// docs/eval/results.md, section "2026-11-29 next variants": the variant "twice-small" runs arm 2 only up to this many changed lines.
+// The limit was fixed from saved runs before the pilot. Do not tune it on pilot results.
+export const TWICE_SMALL_MAX_LINES = 650;
+// twice-small: "twice" and lenses3 win. null: the variant does not apply. The caller checks the run kind like for twice.
+export const twiceSmall = (p: Partial<Pick<Profile, "variants">>, lines: number) =>
+  has(p, "twice-small") && !has(p, "twice") && passLenses(p).length === 0
+    ? { lines, max: TWICE_SMALL_MAX_LINES, ran: lines <= TWICE_SMALL_MAX_LINES }
+    : null;
 // docs/plans/review-v2/research/review-practice-2026-11-27.md R2: one more finder run after a full review with one pass. lenses3 and
 // twice win. The caller checks the run kind: a re-review, Explain, and every other run kind keep one run.
 export const secondLook = (p: Partial<Pick<Profile, "variants">>) =>

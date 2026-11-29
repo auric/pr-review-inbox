@@ -574,6 +574,8 @@ export type SettleInput = {
   servers: string[];
   // The profile keeps refuted findings in the list (verifier outcome demote).
   demote?: boolean;
+  // The profile has the variant "show-unsure". Each new finding of the run gets the mark. A carried copy keeps its own payload.
+  showUnsure?: boolean;
   // placeAnswers: the anchored finding of each confirmed finder question and finder risk, by its number in candidates.md.
   placed?: ReadonlyMap<number, AnchoredFinding>;
   // The risk check is on: each review run and each own review of a task since prompt 2.9, never the critic. Absent or false: the
@@ -932,6 +934,7 @@ export function settle(f: Found, s: SettleInput): Ending {
       ...(out.severity !== c.finding.severity && { finderSeverity: c.finding.severity }),
       ...(out.status === "discarded" && { discardedBy: "verify" as const }),
       ...(out.demoted && { demoted: true as const }),
+      ...(s.showUnsure && { showUnsure: true as const }),
     };
     const item = findingItem(payload, out.status);
     if (pre && out.status === "new") {
