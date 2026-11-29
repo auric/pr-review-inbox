@@ -26,7 +26,7 @@ import {
   matchText,
   openStore,
 } from "../../scripts/eval/label";
-import { type CaseRun, type EvalItem, type EvalResult, score } from "../../scripts/eval/score";
+import { type CaseRun, type EvalItem, type EvalResult, noiseRule, pairedDelta, score } from "../../scripts/eval/score";
 import { git, gitEnv } from "../../src/server/review/git";
 import { readRecords } from "../support/fake-claude";
 
@@ -196,8 +196,8 @@ type Rec = {
 };
 const flag = (r: Rec, name: string) => r.argv[r.argv.indexOf(name) + 1];
 
-// review-quality-2026.md E3 cross-file pairs: a finding in another changed file meets the bugs of the change. The match counts only in
-// crossRecall and union cross. Every old grounded metric reads the same-file pairs only.
+// review-quality-2026.md E3 cross-file pairs: a finding in another changed file meets the bugs of the change. From 2026-11-29 the match
+// counts as grounded. groundedRecallSameFile and union strict read the same-file pairs only.
 describe("cross-file pairs (E3)", () => {
   const testFile = "src/a.test.ts";
   const helper = "src/helper.ts";
@@ -245,46 +245,72 @@ describe("cross-file pairs (E3)", () => {
       runs: [{ ...caseRun(1, items), case: "x" }],
     }) as EvalResult;
 
-  test("a finding in another changed file matches across files, and only crossRecall and union cross count it", () => {
+  test("a finding in another changed file matches across files and counts as grounded, and the same-file row leaves it out", () => {
     const g = groundingOf(store({ [key(near)]: { match: true, why: "Same check." } }, [testFile, helper]));
     expect(g.matches(c, near)).toEqual([]);
     expect(g.cross?.(c, near)).toEqual(["bug:B1"]);
     const r = result([near]);
     const s = score(r, g);
     expect(s.grounded).toBe(true);
-    expect(s.suite.groundedRecall).toEqual({ mean: 0, min: 0, max: 0 });
-    expect(s.suite.groundedRaised).toEqual({ mean: 0, min: 0, max: 0 });
-    expect(s.suite.crossRecall).toEqual({ mean: 1, min: 1, max: 1 });
-    expect(s.union).toEqual([{ k: 1, shown: 0, raised: 0, cross: 1 }]);
+    expect(s.suite.groundedRecall).toEqual({ mean: 1, min: 1, max: 1 });
+    expect(s.suite.groundedRaised).toEqual({ mean: 1, min: 1, max: 1 });
+    // The cross-file match claims the bug, so the finding is no noise.
+    expect(s.suite.groundedNoise).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.suite.groundedRecallSameFile).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.union).toEqual([{ k: 1, shown: 1, raised: 1, strict: 0 }]);
     const text = summaryText(r, s);
-    expect(text).toMatch(/\ncross recall: [^\n]+100\.0%/);
-    expect(text).toContain("k=1 shown 0.0%, raised 0.0%, cross 100.0%");
+    expect(text).toMatch(/\ngrounded recall \(same file\): [^\n]+0\.0%/);
+    expect(text).toContain("k=1 shown 100.0%, raised 100.0%, shown same file 0.0%");
   });
 
-  test("a finding in a file outside the change gets no cross-file pair, and an open cross-file pair gives no crossRecall", () => {
+  test("a same-file match claims the bug before a cross-file match, whatever the item order", () => {
+    const same = item({ path: testFile, line: 5, title: "The test skips the check" });
+    const g = groundingOf(
+      store({ [key(near)]: { match: true, why: "Same check." }, [key(same)]: { match: true, why: "Same line." } }, [testFile, helper]),
+    );
+    for (const items of [
+      [near, same],
+      [same, near],
+    ]) {
+      const r = result(items);
+      const s = score(r, g);
+      expect(s.suite.groundedRecall).toEqual({ mean: 1, min: 1, max: 1 });
+      expect(s.suite.groundedRecallSameFile).toEqual({ mean: 1, min: 1, max: 1 });
+      // near is unmatched, as with same-file matches only. It has no judge label, so the noise rule counts it as unlabeled.
+      expect(s.suite.groundedNoise).toEqual({ mean: 1, min: 1, max: 1 });
+      expect(noiseRule(r, r, g, g)?.unlabeled).toEqual([1, 1]);
+    }
+  });
+
+  test("a finding in a file outside the change gets no cross-file pair, and an open cross-file pair leaves only the same-file row", () => {
     const g = groundingOf(store({}, [testFile, helper]));
     // No answer is needed for the unchanged file: the pair does not exist.
     expect(g.cross?.(c, far)).toEqual([]);
-    expect(score(result([far]), g).suite.crossRecall).toEqual({ mean: 0, min: 0, max: 0 });
-    // crossRecall reads shown items only, so a hidden item gets no cross-file pair.
+    expect(score(result([far]), g).suite.groundedRecall).toEqual({ mean: 0, min: 0, max: 0 });
+    // Only shown items get cross-file pairs, so a hidden item gets none.
     expect(g.cross?.(c, { ...near, group: "hidden", verdict: "refuted" })).toEqual([]);
-    // The changed file needs its answer. The old metrics stay grounded without it.
+    // The changed file needs its answer. Without it, only the same-file row has a number.
     expect(g.cross?.(c, near)).toBeUndefined();
     const s = score(result([near]), g);
-    expect(s.grounded).toBe(true);
-    expect(s.suite.crossRecall).toBeNull();
-    expect(s.union).toEqual([{ k: 1, shown: 0, raised: 0, cross: null }]);
+    expect(s.grounded).toBe(false);
+    expect(s.suite.groundedRecall).toBeNull();
+    expect(s.suite.groundedNoise).toBeNull();
+    expect(s.suite.groundedRecallSameFile).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(s.union).toEqual([{ k: 1, shown: 0, raised: 0, strict: 0 }]);
   });
 
-  test("a store without a changed-file list gives no crossRecall number, and the old metrics stay", () => {
+  test("a store without a changed-file list gives no grounded number, and the same-file row stays", () => {
     const g = groundingOf(store({ [key(near)]: { match: true, why: "Same check." } }));
     expect(g.cross?.(c, near)).toBeUndefined();
     expect(g.cross?.(c, far)).toBeUndefined();
-    const s = score(result([near]), g);
-    expect(s.grounded).toBe(true);
-    expect(s.suite.groundedRecall).toEqual({ mean: 0, min: 0, max: 0 });
-    expect(s.suite.crossRecall).toBeNull();
-    expect(summaryText(result([near]), s)).toMatch(/\ncross recall: [^\n]+-\s+-\n/);
+    const r = result([near]);
+    const s = score(r, g);
+    expect(s.grounded).toBe(false);
+    expect(s.suite.groundedRecall).toBeNull();
+    expect(s.suite.groundedRecallSameFile).toEqual({ mean: 0, min: 0, max: 0 });
+    expect(pairedDelta(r, r, g, g)?.grounded).toBe(false);
+    expect(noiseRule(r, r, g, g)).toBeNull();
+    expect(summaryText(r, s)).toMatch(/\ngrounded recall \(same file\): [^\n]+0\.0%/);
   });
 });
 

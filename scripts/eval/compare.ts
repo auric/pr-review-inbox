@@ -23,9 +23,12 @@ import {
 } from "./score";
 
 const LABEL: Record<Metric, string> = {
-  groundedRecall: "grounded recall: counted must-finds that a shown finding matches, by the matcher",
+  groundedRecall:
+    "grounded recall: counted must-finds that a shown finding matches in its files or in another changed file, by the matcher",
+  groundedRecallSameFile:
+    "grounded recall (same file): counted must-finds that a shown finding matches in its files; the grounded recall before 2026-11-29",
   groundedPrecision: "grounded precision: shown findings that claim a must-find, over those that claim a must-find or a trap",
-  groundedNoise: "grounded noise: shown findings that claim no gold item, per case",
+  groundedNoise: "grounded noise: shown findings that claim no gold item, a cross-file match included, per case",
   recall: "recall: seeded bugs with a shown finding",
   nativeRecall: "native recall: bugs decided at the head of the case with a shown finding; carried bugs stay out (old local cases)",
   humanRecall: "human recall: your own inline comments with a shown finding (local set)",
@@ -47,7 +50,6 @@ const LABEL: Record<Metric, string> = {
   notCompleted: "failed runs: failed, cancelled, or error, per repeat",
   incomplete: "runs with coverage gaps (incomplete), per repeat",
   groundedRaised: "grounded raised: counted must-finds that any finding matches, hidden ones included",
-  crossRecall: "cross recall: grounded recall plus must-finds that a shown finding in another changed file matches, by the matcher",
   lossMain: "verifier loss, main: counted must-finds whose best finding is in main and not refuted",
   lossDemoted: "verifier loss, demoted: counted must-finds whose best finding is refuted but stays in the list",
   lossFolded: "verifier loss, folded: counted must-finds whose best finding is folded and not refuted",
@@ -77,7 +79,7 @@ const RATE = new Set<Metric>([
   "groundedRecall",
   "groundedPrecision",
   "groundedRaised",
-  "crossRecall",
+  "groundedRecallSameFile",
   "lossMain",
   "lossDemoted",
   "lossFolded",
@@ -93,7 +95,7 @@ const DIGITS: Record<Metric, number> = {
   groundedPrecision: 1,
   groundedNoise: 2,
   groundedRaised: 1,
-  crossRecall: 1,
+  groundedRecallSameFile: 1,
   lossMain: 1,
   lossDemoted: 1,
   lossFolded: 1,
@@ -200,7 +202,7 @@ export function detailText(s: Score): string {
   const out = [
     s.grounded
       ? "Labels: grounded metrics come from eval:label. Ship decisions use grounded metrics only."
-      : "Labels: none. The grounded metrics show -. Run bun run eval:label (docs/eval/local.md).",
+      : "Labels: none, or no cross-file answers. The grounded metrics show -. Run bun run eval:label (docs/eval/local.md).",
   ];
   if (s.confusion) {
     const verdicts = Object.keys(s.confusion).sort();
@@ -269,7 +271,7 @@ export function detailText(s: Score): string {
       `Union recall: counted must-finds that any of k repeats shows or raises, mean over the k-subsets: ${s.union
         .map(
           (u) =>
-            `k=${u.k} shown ${(u.shown * 100).toFixed(1)}%, raised ${(u.raised * 100).toFixed(1)}%${s.grounded && u.cross !== null ? `, cross ${(u.cross * 100).toFixed(1)}%` : ""}`,
+            `k=${u.k} shown ${(u.shown * 100).toFixed(1)}%, raised ${(u.raised * 100).toFixed(1)}%${s.grounded && u.strict !== null ? `, shown same file ${(u.strict * 100).toFixed(1)}%` : ""}`,
         )
         .join("; ")}.`,
     );

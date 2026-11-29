@@ -2,6 +2,8 @@
 
 Aggregate numbers only. The local set holds company code, so no case names, paths, or finding text go here.
 
+Method note: from 2026-11-29, grounded metrics include cross-file matches (a finding that matches a must-find in another changed file of the case). Earlier sections report same-file grounded numbers. The row "grounded recall (same file)" keeps that number.
+
 ## 2026-10-31: U-V1 (eval:ab on the local set)
 
 - Local set: 16 cases, 40 must-find (26 counted at balanced), 0 must-not-raise. Effort medium, repeat 1, verifier on. Baseline (prompt 2.3): recall 30.8% (8/26), precision 34.8%, noise 0.94 per case, $29.6, 71 min.
@@ -384,7 +386,7 @@ The label step now pairs a finding with a must-find in another changed file of t
 | Sonnet arm | 10.7% (3/28) | 14.3% |
 
 - The relabel asked 539 new matcher pairs, all cross-file. Labels cost $0.87.
-- Grounded recall, noise, and judge fp did not change, as remeasure.md 6a says. Only the cross row is new.
+- Grounded recall, noise, and judge fp did not change, as remeasure.md 6a said on 2026-11-28. Only the cross row was new. From 2026-11-29, cross-file matches count as grounded (see the 2026-11-29 section).
 - No verdict changed. lenses3 still fails on noise and judge fp. effort high still fails on noise.
 - Union cross recall: r6 rep1 plus effort high 53.6%, against 50.0% for two r6 repeats. The union of grounded must-finds stays 13 of 28 for both.
 
@@ -463,3 +465,28 @@ The variant "focus" (focus-prepass.md) runs a cheap pre-pass before the finder. 
 ### Summary of the 2026-11-28 wave
 
 Every variant of the wave lands near 10 of 28 must-finds on the 10-case subset. No variant beats the baseline r6. The focus pre-pass (R3) also failed its cheap check, so no variant of the wave goes on.
+
+### 2026-11-29: grounded includes cross-file matches
+
+User decision: a cross-file match now counts as grounded. Same-file matches claim first, so a cross-file match never takes a gold item from a same-file match. The rescore used the stored labels and made no paid call. Fixed 10-case natural subset, against the same 10 cases of baseline r6 (20 runs):
+
+| Run | Grounded recall | Grounded recall (same file) | Grounded noise per case (before) | Noise rule (before) | Paired delta (before) |
+|---|---|---|---|---|---|
+| Baseline r6 | 41.1% | 35.7% | 1.10 (1.25) | - | - |
+| style55 | 42.9% | 32.1% | 1.10 (1.40) | pass (fail) | +1.8 (−3.6) |
+| lenses3 | 53.6% | 42.9% | 2.40 (2.70) | fail, judge fp fail (same) | +12.5 (+7.1) |
+| effort high | 50.0% | 35.7% | 1.80 (2.10) | fail (fail) | +8.9 (0.0) |
+| second-look | 46.4% | 35.7% | 1.40 (1.70) | fail (fail) | +5.4 (0.0) |
+| spec-focus | 42.9% | 32.1% | 1.20 (1.50) | pass (fail) | +1.8 (−3.6) |
+| verify-scope | 41.1% | 35.7% | 1.05 (1.20) | pass (pass) | 0.0 (0.0) |
+| effort low | 17.9% | 14.3% | 0.10 (0.20) | pass (pass) | −23.2 (−21.4) |
+| Sonnet arm | 14.3% | 10.7% | 0.10 (0.20) | pass (pass) | −26.8 (−25.0) |
+
+- New grounded recall equals the old cross recall of each run, and the same-file row equals the old grounded recall. No finding lost its judge label.
+- The full-run noise limit is now 0.110 per case (10% of the new baseline 1.10).
+- Judge fp deltas moved, because some baseline findings with a judge fp label now claim a must-find across files: effort high +0.050 (was 0.000), lenses3 +0.250 (was +0.200), limit 0.07. No judge fp verdict changed.
+- The full 41-case r6 baseline has cross-file answers for all cases: grounded recall 41.7%, same file 38.3%, grounded noise 1.50.
+- style55: both parts of its gate (opus55-prompting.md section 8.1) now pass. The noise rule passes, and grounded recall is not below the subset baseline. Its paired interval includes zero.
+- spec-focus: the noise rule now passes. The documents slice was not rescored, so its verdict stays open.
+- effort high, second-look, and lenses3 still fail the noise rule. effort low and the Sonnet arm still fail on recall.
+- Unions with r6 rep1, against two r6 repeats (14 of 28): effort high 15, second-look 15, spec-focus 14, style55 12, effort low 11, Sonnet arm 11. The R1 verdicts of effort low and the Sonnet arm stay FAIL (3 fewer, limit 2). The second-look gain stays +1 must-find (+3.6 points, limit +4).

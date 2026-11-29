@@ -260,8 +260,8 @@ const LEVEL: Record<Severity, number> = { nit: 0, minor: 1, major: 2, blocker: 2
 
 // matches: the gold keys that the matcher matched to the item, [] for none. undefined: a gold item in a file of the item has no matcher
 // answer. judge: the judge label of the item, or undefined. cross: the bug keys that the matcher matched to the item across files
-// (label.ts crossPair), [] for none, undefined when a cross-file pair has no matcher answer. A cross-file match claims no gold item and
-// counts only in crossRecall and union cross.
+// (label.ts crossPair), [] for none, undefined when a cross-file pair has no matcher answer. Absent: no cross-file match. From 2026-11-29
+// (user decision), a cross-file match counts as grounded. groundedRecallSameFile keeps the same-file number.
 export type Grounding = {
   matches: (c: EvalCaseInfo, i: EvalItem) => readonly string[] | undefined;
   judge: (c: EvalCaseInfo, i: EvalItem) => JudgeLabel | undefined;
@@ -322,7 +322,7 @@ export const METRICS = [
   "notCompleted",
   "incomplete",
   "groundedRaised",
-  "crossRecall",
+  "groundedRecallSameFile",
   "lossMain",
   "lossDemoted",
   "lossFolded",
@@ -369,7 +369,8 @@ export type Score = {
   // docs/plans/review-v2/minor-fold.md section 6.2: the same counts for the non-hidden polish items. must: items whose gold match is a
   // counted must-find. They are in gold too.
   polish: (Sec & { must: number }) | null;
-  union: { k: number; shown: number; raised: number; cross: number | null }[];
+  // strict: shown by same-file matches only. null: not grounded on the same-file matches.
+  union: { k: number; shown: number; raised: number; strict: number | null }[];
   finderQuestions: { asked: number; answered: number; findings: number; kept: number } | null;
   finderRisks: RiskCounts | null;
   obligations: ObligationCounts | null;
@@ -380,10 +381,9 @@ export type Score = {
 export type Sec = { runs: number; shown: number; gold: number; tp: number; fp: number; unlabeled: number };
 const SEC_KEYS = ["shown", "gold", "tp", "fp", "unlabeled"] as const;
 
-// The counted must-finds (goldOf keys) that a shown item finds and that any item raises. cross: the counted must-finds that a shown item
-// finds in its files or across files (Grounding.cross), null when a cross-file pair has no matcher answer. By the line match, cross
-// equals shown. byPass: the counted must-finds that the items of each finder pass raise (focused-passes.md WP-L2). Empty for a one-pass run.
-type Hits = { shown: Set<string>; raised: Set<string>; cross: Set<string> | null; byPass: Map<number, Set<string>> };
+// The counted must-finds (goldOf keys) that a shown item finds and that any item raises. byPass: the counted must-finds that the items
+// of each finder pass raise (focused-passes.md WP-L2). Empty for a one-pass run.
+type Hits = { shown: Set<string>; raised: Set<string>; byPass: Map<number, Set<string>> };
 // The keys that the items of each pass raise. keys(n): the counted must-find keys of item n.
 const passHits = (items: EvalItem[], keys: (n: number) => readonly string[]) => {
   const out = new Map<number, Set<string>>();
@@ -419,19 +419,27 @@ type Ground = {
   dupShown: number;
 };
 
-// null: an item has no matcher answer.
-function ground(c: EvalCaseInfo, r: CaseRun, volume: Volume | null, g: Grounding): Ground | null {
+// null: an item has no matcher answer. cross: count the cross-file matches too. The same-file matches claim first, as goldLabels does.
+// Then each shown item without a claim claims its first unclaimed cross-file bug, so a cross-file match never takes a gold item from a
+// same-file match and never leaves a labelled item without a label.
+function ground(c: EvalCaseInfo, r: CaseRun, volume: Volume | null, g: Grounding, cross: boolean): Ground | null {
   const m = r.items.map((i) => g.matches(c, i));
-  if (m.some((x) => x === undefined)) return null;
-  const of = (n: number) => m[n] ?? [];
-  const labels = goldLabels(goldOf(c), r.items, of);
+  const xs = r.items.map((i) => (cross && g.cross ? g.cross(c, i) : []));
+  if (m.some((x) => x === undefined) || xs.some((x) => x === undefined)) return null;
+  const all = goldOf(c);
+  const labels = goldLabels(all, r.items, (n) => m[n] ?? []);
+  const taken = new Set(labels.flatMap((x, n) => (x && r.items[n]?.group === "main" ? [x.key] : [])));
+  r.items.forEach((i, n) => {
+    if (i.group !== "main" || labels[n]) return;
+    const x = all.find((y) => xs[n]?.includes(y.key) && !taken.has(y.key));
+    if (!x) return;
+    labels[n] = x;
+    taken.add(x.key);
+  });
+  const of = (n: number) => [...(m[n] ?? []), ...(xs[n] ?? [])];
   const counted = mustFind(c, volume).map((b) => `bug:${b.id}`);
   const on = (k: string, shownOnly: boolean) => r.items.filter((i, n) => of(n).includes(k) && (!shownOnly || i.group === "main"));
   const shownKeys = counted.filter((k) => on(k, true).length);
-  const xs = r.items.map((i) => (g.cross ? g.cross(c, i) : []));
-  const crossKeys = xs.some((x) => x === undefined)
-    ? null
-    : counted.filter((k) => r.items.some((i, n) => i.group === "main" && (of(n).includes(k) || xs[n]?.includes(k))));
   const raisedKeys = counted.filter((k) => on(k, false).length);
   const loss = Object.fromEntries(STATES.map((s) => [s, 0])) as Record<State, number>;
   for (const k of raisedKeys) {
@@ -468,12 +476,11 @@ function ground(c: EvalCaseInfo, r: CaseRun, volume: Volume | null, g: Grounding
     });
     confusion = rows;
   }
-  const gold = new Set(goldOf(c).map((x) => x.key));
+  const gold = new Set(all.map((x) => x.key));
   return {
     hits: {
       shown: new Set(shownKeys),
       raised: new Set(raisedKeys),
-      cross: crossKeys && new Set(crossKeys),
       byPass: passHits(r.items, (n) => of(n).filter((k) => counted.includes(k))),
     },
     loss,
@@ -538,7 +545,9 @@ type Tally = {
   hits: Hits;
   // The highest finder pass of the run's items, 0 for a one-pass run.
   passes: number;
+  // ground: with cross-file matches. strict: same-file matches only.
   ground: Ground | null;
+  strict: Ground | null;
   pre: Omit<Sec, "runs"> | null;
   pol: (Omit<Sec, "runs"> & { must?: number }) | null;
 };
@@ -634,11 +643,11 @@ function tally(c: EvalCaseInfo, run: CaseRun, t: number, volume: Volume | null, 
     hits: {
       shown: new Set(found.map((b) => `bug:${b.id}`)),
       raised: new Set(raised.map((b) => `bug:${b.id}`)),
-      cross: new Set(found.map((b) => `bug:${b.id}`)),
       byPass: passHits(r.items, (n) => bugs.filter((b) => matches(r.items[n] as EvalItem, b, t)).map((b) => `bug:${b.id}`)),
     },
     passes: Math.max(0, ...r.items.map((i) => i.pass ?? 0)),
-    ground: g ? ground(c, r, volume, g) : null,
+    ground: g ? ground(c, r, volume, g, true) : null,
+    strict: g ? ground(c, r, volume, g, false) : null,
     pre: g ? preCounts(c, pre, g) : null,
     pol: g
       ? preCounts(
@@ -664,6 +673,7 @@ const meanOf = (xs: (number | null)[]) => {
 // metrics are null unless every run has its ground counts.
 function metrics(ts: Tally[]): Record<Metric, number | null> {
   const gr = ts.every((t) => t.ground !== null) ? ts.map((t) => t.ground as Ground) : null;
+  const sr = ts.every((t) => t.strict !== null) ? ts.map((t) => t.strict as Ground) : null;
   // null without ground counts, or when a run has no value.
   const gs = (f: (x: Ground) => number | null) => {
     if (!gr) return null;
@@ -719,10 +729,7 @@ function metrics(ts: Tally[]): Record<Metric, number | null> {
       gs((x) => x.hits.raised.size),
       counted,
     ),
-    crossRecall: of(
-      gs((x) => x.hits.cross?.size ?? null),
-      counted,
-    ),
+    groundedRecallSameFile: of(sr ? sr.reduce((s, x) => s + x.hits.shown.size, 0) : null, counted),
     lossMain: loss("main"),
     lossDemoted: loss("demoted"),
     lossFolded: loss("folded"),
@@ -763,20 +770,24 @@ function stats(perRepeat: Record<Metric, number | null>[]): Record<Metric, Stat>
 type RunTally = { repeat: number; c: EvalCaseInfo; t: Tally };
 
 // The tallies of the runs of known cases. The result is grounded only when every run has its ground counts. Else no run keeps them, so
-// no metric mixes the matcher and the line match.
+// no metric mixes the matcher and the line match. A result without cross-file answers keeps only its strict counts.
 function tallies(r: EvalResult, g?: Grounding): { runs: RunTally[]; grounded: boolean; hits: (x: RunTally) => Hits } {
   const byId = new Map(r.cases.map((c) => [c.id, c]));
   const runs = r.runs.flatMap((x) => {
     const c = byId.get(x.case);
     return c ? [{ repeat: x.repeat, c, t: tally(c, x, r.tolerance ?? 0, r.volume, g) }] : [];
   });
-  const grounded = g !== undefined && runs.every((x) => x.t.ground !== null && x.t.pre !== null && x.t.pol !== null);
-  if (!grounded)
-    for (const x of runs) {
+  const labelled = g !== undefined && runs.every((x) => x.t.pre !== null && x.t.pol !== null);
+  const grounded = labelled && runs.every((x) => x.t.ground !== null);
+  const strict = labelled && runs.every((x) => x.t.strict !== null);
+  for (const x of runs) {
+    if (!grounded) {
       x.t.ground = null;
       x.t.pre = null;
       x.t.pol = null;
     }
+    if (!strict) x.t.strict = null;
+  }
   return { runs, grounded, hits: (x) => x.t.ground?.hits ?? x.t.hits };
 }
 
@@ -855,8 +866,9 @@ const subsetsOf = <T>(xs: T[], k: number): T[][] =>
   k === 0 ? [[]] : xs.flatMap((x, n) => subsetsOf(xs.slice(n + 1), k - 1).map((s) => [x, ...s]));
 
 // review-quality-2026.md E5: the mean over the k-subsets of repeats of the share of the counted must-finds that any run of the subset
-// shows (shown) or raises (raised), and that it shows with cross-file matches (cross). Grounded with labels, else by the line match. null: k is out of range, or no must-find counts.
-export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: number; raised: number; cross: number | null } | null {
+// shows (shown) or raises (raised), and that it shows by same-file matches only (strict). Grounded with labels, else by the line match.
+// null: k is out of range, or no must-find counts.
+export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: number; raised: number; strict: number | null } | null {
   const { runs, hits } = tallies(r, g);
   const repeats = [...new Set(runs.map((x) => x.repeat))].sort((a, b) => a - b);
   const total = r.cases.reduce((n, c) => n + mustFind(c, r.volume).length, 0);
@@ -864,19 +876,19 @@ export function unionRecall(r: EvalResult, k: number, g?: Grounding): { shown: n
   const subsets = subsetsOf(repeats, k);
   let shown = 0;
   let raised = 0;
-  let cross: number | null = 0;
+  let strict: number | null = 0;
   for (const set of subsets)
     for (const c of r.cases) {
       const mine = runs.filter((x) => x.c.id === c.id && set.includes(x.repeat));
       shown += new Set(mine.flatMap((x) => [...hits(x).shown])).size;
       raised += new Set(mine.flatMap((x) => [...hits(x).raised])).size;
-      const xs = mine.map((x) => hits(x).cross);
-      cross = cross === null || xs.some((x) => x === null) ? null : cross + new Set(xs.flatMap((x) => [...(x ?? [])])).size;
+      const xs = mine.map((x) => x.t.strict?.hits.shown ?? null);
+      strict = strict === null || xs.some((x) => x === null) ? null : strict + new Set(xs.flatMap((x) => [...(x ?? [])])).size;
     }
   return {
     shown: shown / subsets.length / total,
     raised: raised / subsets.length / total,
-    cross: cross === null ? null : cross / subsets.length / total,
+    strict: strict === null ? null : strict / subsets.length / total,
   };
 }
 

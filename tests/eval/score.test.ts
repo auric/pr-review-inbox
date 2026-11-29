@@ -603,7 +603,7 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
     expect(s.suite.groundedRecall).toBeNull();
     expect(s.confusion).toBeNull();
     expect(s.suite.recall).toEqual(score(r).suite.recall);
-    expect(summaryText(r, s)).toContain("Labels: none.");
+    expect(summaryText(r, s)).toContain("Labels: none, or no cross-file answers.");
     expect(summaryText(r, score(r, g))).toContain("Ship decisions use grounded metrics only.");
   });
 
@@ -915,12 +915,13 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
         ]),
       ],
     );
-    expect(unionRecall(ur, 1)).toEqual({ shown: 0.5, raised: 0.75, cross: 0.5 });
-    expect(unionRecall(ur, 2)).toEqual({ shown: 1, raised: 1, cross: 1 });
+    // strict needs labels, so the line match gives null.
+    expect(unionRecall(ur, 1)).toEqual({ shown: 0.5, raised: 0.75, strict: null });
+    expect(unionRecall(ur, 2)).toEqual({ shown: 1, raised: 1, strict: null });
     expect(unionRecall(ur, 3)).toBeNull();
     expect(score(ur).union).toEqual([
-      { k: 1, shown: 0.5, raised: 0.75, cross: 0.5 },
-      { k: 2, shown: 1, raised: 1, cross: 1 },
+      { k: 1, shown: 0.5, raised: 0.75, strict: null },
+      { k: 2, shown: 1, raised: 1, strict: null },
     ]);
     // The ship rules read the spread S_R in bugs.
     expect(score(ur).recallBugs).toEqual([

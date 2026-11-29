@@ -440,6 +440,7 @@ Run them in this order, one implementer at a time.
 
 - eval:label now also compares a finding with the bugs of other changed files (review-quality-2026.md E3). Before, a correct finding in a helper next to the bug file never counted.
 - Grounded recall, precision, and noise do not change. The new row `crossRecall` and union cross show the gain. The user decides if a ship gate reads it.
+- User decision (2026-11-29): a cross-file match counts as grounded. Grounded recall, raised, noise, the paired delta, the noise rule, and the union verdicts read it. `crossRecall` and union cross are removed. The row "grounded recall (same file)" (`groundedRecallSameFile`) and union strict keep the old same-file number.
 - Relabel each old run with `bun run eval:label -- <result folder> --real`. It asks only the new pairs. The summary line "Matcher pairs asked" gives the count.
 
 ## 7. Invariants

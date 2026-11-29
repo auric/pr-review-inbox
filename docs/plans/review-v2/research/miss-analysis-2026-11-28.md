@@ -69,7 +69,7 @@ Scope: why the review misses must-finds on the fixed 10-case natural subset. Sou
 
 ## 8. Actions taken
 
-- The matcher now pairs findings and truth across files. This is eval tooling. It adds a crossRecall row, which does not count as grounded by default.
+- The matcher now pairs findings and truth across files. This is eval tooling. It adds a crossRecall row, which does not count as grounded by default. From 2026-11-29, a cross-file match counts as grounded (docs/eval/results.md).
 - Two opt-in variants are built: "verify-scope" (switch "Check scope") and "spec-focus" (switch "Spec checks").
 - verify-scope and spec-focus tested levers 1 and 3 on 2026-11-28. Both failed: verify-scope gave no gain, and spec-focus gave 9 of 28 against 10 of 28.
 - Results: [docs/eval/results.md](../../../eval/results.md).

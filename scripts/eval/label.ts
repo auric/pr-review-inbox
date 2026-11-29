@@ -226,19 +226,19 @@ export function openStore(dir: string): Store {
 }
 
 // A cross-file pair: an item and a bug that share no file, when both touch a file of the change. changed: undefined when the store has
-// no file list for the case. Only bug keys count in score.ts crossRecall, so other gold kinds get no cross-file pair.
+// no file list for the case. Only bug keys count in score.ts as cross-file matches, so other gold kinds get no cross-file pair.
 export const crossPair = (files: string[], g: Gold, changed: string[] | undefined) =>
   changed !== undefined &&
   g.kind === "bug" &&
   !shareFile(files, goldFiles(g)) &&
   shareFile(files, changed) &&
   shareFile(goldFiles(g), changed);
-// crossRecall reads shown items only, so only they get cross-file pairs.
+// score.ts counts cross-file matches of shown items only, so only they get cross-file pairs.
 const crossItem = (i: EvalItem) => i.group === "main";
 
 // The grounding of score.ts from a store. A judge label of another prompt hash does not count. matches reads the same-file pairs only,
-// so a store without cross-file answers still gives every old grounded metric. cross is undefined for every item of a case without a
-// changed-file list: an old store has no cross-file answer, so its crossRecall prints no number.
+// so a store without cross-file answers still gives the same-file metrics. cross is undefined for every item of a case without a
+// changed-file list: an old store has no cross-file answer, so its grounded metrics print no number.
 export function groundingOf(st: Pick<Store, "matches" | "labels">): Grounding {
   const golds = new Map<EvalCaseInfo, Gold[]>();
   const answers = (c: EvalCaseInfo, i: EvalItem, cross: boolean) => {
