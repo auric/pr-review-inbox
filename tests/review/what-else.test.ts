@@ -346,7 +346,9 @@ describe("variant what-else (what-else.md)", () => {
         ["FIRST", 1],
         ["MISSED", 2],
       ]);
-      expect(d.run.summary?.whatElse).toEqual({ found: 1 });
+      // costUsd: the running total after turn 2 minus the total of turn 1 (review-agent-tree.jsonl, 0.00361904).
+      expect(d.run.summary?.whatElse).toEqual({ found: 1, costUsd: expect.any(Number) });
+      expect(d.run.summary?.whatElse?.costUsd).toBeCloseTo(0.01 - 0.00361904, 10);
       expect(whatElseText(d.run.summary)).toBe("The second turn found 1 more candidate before the check.");
       expect(d.run.summary?.secondLook).toBeUndefined();
       expect(d.events.some((e) => e.id.startsWith("second:"))).toBe(false);
@@ -393,7 +395,7 @@ describe("variant what-else (what-else.md)", () => {
       expect(d.run.status).toBe("incomplete");
       expect(h.kinds()).toEqual(["find", "verify"]);
       expect(h.shown(d)).toEqual([["FIRST", 1]]);
-      expect(d.run.summary?.whatElse).toEqual({ found: 0, failed: "usage_limit" });
+      expect(d.run.summary?.whatElse).toEqual({ found: 0, failed: "usage_limit", costUsd: 0 });
       expect(whatElseText(d.run.summary)).toBe("The second turn failed (usage_limit). The findings of the first turn stay.");
       expect(d.run.summary?.coverage.skipped).toContain("The what-else turn failed: usage_limit. Its findings are missing.");
     },
@@ -453,7 +455,7 @@ describe("variant what-else (what-else.md)", () => {
       expect(h.inputs()).toEqual([WHAT_ELSE_PROMPT]);
       expect(h.finders().some((c) => c.context["first-findings.md"] !== undefined)).toBe(false);
       expect(d.run.summary?.secondLook).toBeUndefined();
-      expect(d.run.summary?.whatElse).toEqual({ found: 1 });
+      expect(d.run.summary?.whatElse).toEqual({ found: 1, costUsd: 0 });
     },
     SLOW,
   );
@@ -499,7 +501,7 @@ describe("variant what-else (what-else.md)", () => {
       expect(xp.run.kind).toBe("explain");
       expect(h.live()).toEqual([]);
       const first = await h.run("what");
-      expect(first.run.summary?.whatElse).toEqual({ found: 1 });
+      expect(first.run.summary?.whatElse).toEqual({ found: 1, costUsd: 0 });
       expect(h.live()).toHaveLength(1);
       expect(h.review.saveBrief(h.db, h.pr, { note: "", profile: "what" })).not.toBeNull();
       await h.push();

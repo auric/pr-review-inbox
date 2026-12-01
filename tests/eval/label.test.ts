@@ -38,6 +38,7 @@ const RESCORE = join(ROOT, "scripts/eval/rescore.ts");
 const NO_REAL = join(ROOT, "tests/support/no-real-claude.ts");
 const FAKE = join(ROOT, "tests/support/fake-claude.ts");
 const PLAIN = join(ROOT, "fixtures/claude-synthetic/plain.jsonl");
+const LIMIT = join(ROOT, "fixtures/claude-synthetic/usage-limit.jsonl");
 const GIT_TOOLS = ["git_log", "git_blame", "git_show", "git_diff"].map((t) => `mcp__rl-git__${t}`);
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/label.ts", import.meta.dir)}`);
@@ -159,8 +160,8 @@ const caseRun = (repeat: number, items: EvalItem[]): CaseRun => ({
 });
 
 // A stream of fixtures/claude-synthetic/ whose init lists the tools and MCP servers of the run.
-function stream(dir: string, name: string, tools: string[], servers: string[]) {
-  const lines = readFileSync(PLAIN, "utf8")
+function stream(dir: string, name: string, tools: string[], servers: string[], from = PLAIN) {
+  const lines = readFileSync(from, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((l) => {
@@ -335,6 +336,117 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
     scope: "introduced",
     why: `src/export/csv.ts:${finding} holds it.`,
   });
+
+  test(
+    "stops at the first usage limit with exit 3 and no further run, and a rerun resumes from the store",
+    async () => {
+      const dir = mkdtempSync(join(TMP, "limit-"));
+      const local = join(dir, "local");
+      const fx = findCase("probe-task-csv-quoting");
+      if (!fx) throw new Error("The probe case is missing.");
+      const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")));
+      const result = {
+        format: 1,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        commit: "abc",
+        dirty: false,
+        promptVersion: "2.9",
+        cliVersion: "2.1.302",
+        runner: "fake",
+        profile: { id: "general", name: "Review", revision: "0123456789" },
+        volume: "balanced",
+        set: "probe",
+        tolerance: 0,
+        repeat: 1,
+        cases: [
+          {
+            id: fx.id,
+            title: fx.title,
+            language: fx.language,
+            changedLines: fx.changedLines,
+            base: repo.base,
+            head: repo.head,
+            bugs: fx.bugs,
+            traps: fx.traps,
+            extras: [],
+            task: fx.task,
+          },
+        ],
+        runs: [caseRun(1, [i1, i4])],
+      } as EvalResult;
+      const results = join(dir, "results");
+      mkdirSync(results);
+      writeFileSync(join(results, "r.json"), JSON.stringify(result));
+      const record = join(dir, "calls.jsonl");
+      const matcherTools = ["Read", "Grep", "Glob", "StructuredOutput"];
+      const ok = stream(dir, "matcher", matcherTools, []);
+      const limit = stream(dir, "matcher-limit", matcherTools, [], LIMIT);
+      const scenario = (crossFixture: string) => {
+        const file = join(dir, `scenario-${crossFixture === limit ? "limit" : "ok"}.json`);
+        writeFileSync(
+          file,
+          JSON.stringify({
+            record,
+            auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+            delayMs: 1,
+            bySchema: {
+              matcher: { fixture: ok },
+              judge: {
+                fixture: stream(dir, "judge", ["Read", "Grep", "Glob", ...GIT_TOOLS, "StructuredOutput"], ["rl-git"]),
+                judge: { labels: [lab(1, "tp", "high"), lab(2, "fp", "low")], coverage: cov },
+              },
+            },
+            match: [
+              {
+                // The gold match: candidate i1, references B1 and T1.
+                when: "Values are not quoted",
+                seq: { matcher: [{ matcher: { candidates: [{ index: 0, matches: [0], why: "Same missing quoting." }] } }] },
+              },
+              {
+                // The cross-file step: i4 of route.ts meets B1 of csv.ts.
+                when: fx.bugs[0]?.note.slice(0, 40) ?? "",
+                seq: {
+                  matcher: [{ fixture: crossFixture, matcher: { candidates: [{ index: 0, matches: [], why: "Another problem." }] } }],
+                },
+              },
+              {
+                // The judge of i4.
+                when: "No auth check on the export route",
+                seq: { judge: [{ judge: { labels: [lab(1, "fp", "medium")], coverage: cov } }] },
+              },
+            ],
+          }),
+        );
+        return ["--runner", process.execPath, FAKE, file];
+      };
+      const kinds = () =>
+        readRecords<Rec>(record)
+          .filter((r) => r.argv.includes("-p"))
+          .map((r) => (JSON.parse(flag(r, "--json-schema") ?? "{}").properties.candidates ? "matcher" : "judge"));
+
+      const limited = await label([results, ...scenario(limit)], local);
+      expect(limited.code).toBe(3);
+      expect(limited.stderr).toBe("");
+      // w1.ts LABEL_LIMIT and LABEL_COST read these two lines. The summary block does not print.
+      expect(limited.stdout).toContain(
+        "\nLabel runs: matcher 2 ($0.01), judge 0 ($0.00), calibration 0 ($0.00), total $0.01.\nA matcher run ended with usage_limit. eval:label stops. The store keeps each answer, so the same command resumes.\n",
+      );
+      expect(limited.stdout).not.toContain("Open work:");
+      expect(limited.stdout).not.toContain(fx.id);
+      // The gold match, then the cross-file step with the limit. No calibration and no judge run follows.
+      expect(kinds()).toEqual(["matcher", "matcher"]);
+      const st = openStore(join(local, "labels", labelKey(result)));
+      expect(Object.keys(st.matches.cases[fx.id] ?? {}).length).toBeGreaterThan(0);
+
+      const resumed = await label([results, ...scenario(ok)], local);
+      expect(resumed.stderr).toBe("");
+      expect(resumed.code).toBe(0);
+      // The gold match comes from the store: the rerun asks only the cross-file step, the calibration, and the judge.
+      expect(kinds()).toEqual(["matcher", "matcher", "matcher", "judge", "judge"]);
+      expect(resumed.stdout).toContain("Label runs: matcher 1 ");
+    },
+    SLOW,
+  );
 
   test(
     "plans without --real, labels with the fake CLI, reuses each answer, and scores grounded metrics",

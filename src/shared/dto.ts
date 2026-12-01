@@ -644,12 +644,12 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // Absent: a one-run review.
   runs?: { count: 2; copies: number };
   // review-practice-2026-11-27.md R2: a run of the variant "second-look". found: the candidates of the second run before the check.
-  // failed: why the second run gave no findings. Absent: no second run.
-  secondLook?: { found: number; failed?: string };
+  // failed: why the second run gave no findings. costUsd: the cost of the second run with its salvage. Absent: no second run.
+  secondLook?: { found: number; failed?: string; costUsd?: number };
   // docs/plans/review-v2/what-else.md: a run of the variant "what-else". found: the candidates of the second turn before the check.
   // failed: why the second turn gave no findings. "not sent": the first turn gave no result with structured_output. Absent: the
-  // variant is off, lenses3 or twice wins, or the run is no full review.
-  whatElse?: { found: number; failed?: string };
+  // variant is off, lenses3 or twice wins, or the run is no full review. costUsd: the cost of the second turn; absent when it gave no usage.
+  whatElse?: { found: number; failed?: string; costUsd?: number };
   // The variant "twice-small": lines: the changed lines of the diff. ran: arm 2 started, or tried to start, because lines <= max.
   // Absent: the variant is off, "twice" or lenses3 wins, or the run is no full review.
   twiceSmall?: { lines: number; max: number; ran: boolean };

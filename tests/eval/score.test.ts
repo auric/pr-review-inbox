@@ -14,7 +14,9 @@ import {
   evidenceCheck,
   evidenceRefs,
   type Grounding,
+  groupBootstrap,
   type JudgeLabel,
+  judgeFpDeltas,
   noiseRule,
   overlaps,
   pairedDelta,
@@ -954,6 +956,8 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
     const d = pairedDelta(a, b);
     expect(d).toMatchObject({ delta: 0.5, low: 0, high: 1, mustFinds: 2, groups: 2, grounded: false });
     expect(pairedDelta(a, b)).toEqual(d);
+    expect(groupBootstrap([[0], [0.5, 0.5], [1]])).toEqual(groupBootstrap([[0], [0.5, 0.5], [1]]));
+    expect(groupBootstrap([[1], [0]])).toEqual({ low: d?.low ?? Number.NaN, high: d?.high ?? Number.NaN });
     expect(compareText(a, b)).toContain("Paired delta (information only): B - A hit rate per counted must-find, line match: +50.0 pts");
     expect(pairedDelta(a, { ...b, cases: [] })).toBeNull();
   });
@@ -1004,6 +1008,15 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
       const fail = noiseRule(a, gresult([n1, n2], [...runs("n1", [4, 4, 4]), ...runs("n2", [1])]), ng, ng);
       expect(fail?.noise).toMatchObject({ delta: 0.5, pass: false });
       expect(fail?.judgeFp).toMatchObject({ delta: 0.5, pass: false });
+      // judgeFpDeltas gives the per-case values that the judge fp delta averages, with the PR group of each case.
+      const failB = gresult([n1, n2], [...runs("n1", [4, 4, 4]), ...runs("n2", [1])]);
+      const deltas = judgeFpDeltas(a, failB, ng, ng);
+      expect(deltas).toEqual([
+        { case: "n1", group: "n1", delta: 0 },
+        { case: "n2", group: "n2", delta: 1 },
+      ]);
+      expect((deltas ?? []).reduce((s, x) => s + x.delta, 0) / (deltas?.length ?? 1)).toBe(fail?.judgeFp.delta ?? Number.NaN);
+      expect(judgeFpDeltas(a, b)).toBeNull();
       // Same noise, but B turns judge tp into judge fp: noise passes and judge fp fails.
       const tpA = gresult([n1, n2], [...runs("n1", [4], "tp"), ...runs("n2", [0, 0, 0])]);
       const split = noiseRule(tpA, b, ng, ng);

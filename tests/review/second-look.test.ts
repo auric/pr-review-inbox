@@ -181,7 +181,8 @@ describe("variant second-look (review-practice-2026-11-27.md R2)", () => {
         ["FIRST", 1],
         ["MISSED", 2],
       ]);
-      expect(d.run.summary?.secondLook).toEqual({ found: 1 });
+      // costUsd: the total of the second process alone (review-agent-tree.jsonl), not the find phase sum.
+      expect(d.run.summary?.secondLook).toEqual({ found: 1, costUsd: 0.00361904 });
       expect(secondLookText(d.run.summary)).toBe("The second run found 1 more candidate before the check.");
       // The mark event, then the second run, then the check.
       expect(d.events.find((e) => e.id === "second:start")).toMatchObject({ tool: "Pass", target: "context/first-findings.md" });
@@ -213,7 +214,7 @@ describe("variant second-look (review-practice-2026-11-27.md R2)", () => {
       expect(d.run.status).toBe("incomplete");
       expect(h.kinds()).toEqual(["find", "find", "verify"]);
       expect(h.shown(d)).toEqual([["FIRST", 1]]);
-      expect(d.run.summary?.secondLook).toEqual({ found: 0, failed: "usage_limit" });
+      expect(d.run.summary?.secondLook).toEqual({ found: 0, failed: "usage_limit", costUsd: 0 });
       expect(d.run.summary?.coverage.skipped).toContain("The second look failed: usage_limit. Its findings are missing.");
       expect(secondLookText(d.run.summary)).toBe("The second run failed (usage_limit). The findings of the first run stay.");
     },

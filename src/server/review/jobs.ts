@@ -1668,7 +1668,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (more && o.followUp) {
       // what-else.md: the second turn gets the judge of the second look: no re-review items and no asked threads, so only the first turn
       // makes reply drafts. A failed second turn gets no salvage run. Its findings are missing, and the first findings stay.
-      find = { ...find, usage: addUsage(find.usage, followUpUsage(o)) };
+      const usage2 = followUpUsage(o);
+      find = { ...find, usage: addUsage(find.usage, usage2) };
       // The follow-up asks for defects only. The same session can repeat the answered list and the questions of the first turn, and an
       // answer with a finding number of the first turn would drop as a coverage gap. So the second turn gives only its findings.
       const r2 = o.followUp.result;
@@ -1697,7 +1698,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
       if ("status" in v) return v;
       const e = noted(settled(merged, find, v));
-      if (e.result) e.result.summary.whatElse = second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" };
+      if (e.result)
+        e.result.summary.whatElse = {
+          ...(second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" }),
+          ...(usage2 && { costUsd: usage2.costUsd }),
+        };
       return e;
     }
     if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
@@ -1772,7 +1777,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
       if ("status" in v) return v;
       const e = notedBy(merged.outcome)(settled(merged, find, v));
-      if (e.result) e.result.summary.secondLook = second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" };
+      if (e.result)
+        e.result.summary.secondLook = {
+          ...(second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" }),
+          ...(usage2 && { costUsd: usage2.costUsd }),
+        };
       return gated(e);
     }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);

@@ -1178,7 +1178,7 @@ async function fakeEval(ids: string, variants: string[] = [], findings: unknown[
   const out = join(dir, "out");
   const file = readdirSync(out).find((f) => f.endsWith(".json")) as string;
   return {
-    calls: readRecords<Call>(record).filter((x) => x.argv.includes("-p")),
+    calls: readRecords<Call>(record).filter((x) => x.argv?.includes("-p")),
     result: JSON.parse(readFileSync(join(out, file), "utf8")) as EvalResult,
   };
 }
@@ -1514,5 +1514,31 @@ describe("submodule probe cases with the fake CLI (WP-SM3)", () => {
       expect({ checked: checked > 0, moved, failed }).toEqual({ checked: true, moved: 0, failed: 0 });
     },
     SLOW * 5,
+  );
+});
+
+// The measurement plan MS2: each run of the result copies the summary fields that the add-on estimator reads. The variants exclude
+// each other, so each field needs its own run.
+describe("summary fields in the result (measurement plan MS2)", () => {
+  const ID = "probe-clean-axis-ticks";
+  test(
+    "twice-small copies runs, twiceSmall, and unreadFiles; second-look and what-else copy their counts with costUsd",
+    async () => {
+      const small = (await fakeEval(ID, ["--variants", "twice-small"])).result.runs[0];
+      expect(small?.status).toBe("completed");
+      expect(small?.runs).toEqual({ count: 2, copies: 0 });
+      expect(small?.twiceSmall).toEqual({ lines: 24, max: 650, ran: true });
+      expect(small?.unreadFiles).toBe(3);
+      expect(small?.secondLook).toBeUndefined();
+      expect(small?.whatElse).toBeUndefined();
+      const look = (await fakeEval(ID, ["--variants", "second-look"])).result.runs[0];
+      expect(look?.secondLook).toEqual({ found: 0, costUsd: expect.any(Number) });
+      expect(look?.secondLook?.costUsd).toBeGreaterThan(0);
+      expect(look?.runs).toBeUndefined();
+      expect(look?.twiceSmall).toBeUndefined();
+      const more = (await fakeEval(ID, ["--variants", "what-else"])).result.runs[0];
+      expect(more?.whatElse).toEqual({ found: 0, costUsd: expect.any(Number) });
+    },
+    SLOW,
   );
 });

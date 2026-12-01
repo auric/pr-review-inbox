@@ -945,6 +945,11 @@ async function runCase(
           ...(ob && {
             obligations: { listed: ob.listed, met: ob.met, deferred: ob.deferred, covered: ob.covered, found: ob.found, open: ob.open },
           }),
+          ...(r.summary?.runs !== undefined && { runs: r.summary.runs }),
+          ...(r.summary?.secondLook !== undefined && { secondLook: r.summary.secondLook }),
+          ...(r.summary?.whatElse !== undefined && { whatElse: r.summary.whatElse }),
+          ...(r.summary?.twiceSmall !== undefined && { twiceSmall: r.summary.twiceSmall }),
+          ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),
           ...runFacts(d.events),
           ...(rr && { resolves }),
           // A flag only: the result file keeps the run text out.

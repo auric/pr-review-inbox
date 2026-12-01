@@ -3,7 +3,7 @@
 
 // Scoring of an eval result file (docs/plans/review-v2/spec.md section 4.3). Pure: no file, no process, no clock.
 import { repoPath } from "../../src/server/review/validate";
-import type { RunPhase, RunUsage, VerifySummary, Volume } from "../../src/shared/dto";
+import type { RunPhase, RunSummary, RunUsage, VerifySummary, Volume } from "../../src/shared/dto";
 import {
   type AnchorState,
   bugClass,
@@ -115,6 +115,12 @@ export type CaseRun = {
   finderRisks?: RiskCounts;
   // The counts of summary.obligations (obligations.md section 8). Absent in files made before this field existed, and in a run without them.
   obligations?: ObligationCounts;
+  // The same fields of the run summary (dto.ts RunSummary). Absent in files made before 2026-12-01, and in a run without them.
+  runs?: RunSummary["runs"];
+  secondLook?: RunSummary["secondLook"];
+  whatElse?: RunSummary["whatElse"];
+  twiceSmall?: RunSummary["twiceSmall"];
+  unreadFiles?: number;
   // A case with expectMention only (cases.ts): a shown finding, a question, or an open risk names one of its texts.
   mentioned?: boolean;
 };
@@ -769,11 +775,11 @@ function stats(perRepeat: Record<Metric, number | null>[]): Record<Metric, Stat>
   return out;
 }
 
-type RunTally = { repeat: number; c: EvalCaseInfo; t: Tally };
+export type RunTally = { repeat: number; c: EvalCaseInfo; t: Tally };
 
 // The tallies of the runs of known cases. The result is grounded only when every run has its ground counts. Else no run keeps them, so
 // no metric mixes the matcher and the line match. A result without cross-file answers keeps only its strict counts.
-function tallies(r: EvalResult, g?: Grounding): { runs: RunTally[]; grounded: boolean; hits: (x: RunTally) => Hits } {
+export function tallies(r: EvalResult, g?: Grounding): { runs: RunTally[]; grounded: boolean; hits: (x: RunTally) => Hits } {
   const byId = new Map(r.cases.map((c) => [c.id, c]));
   const runs = r.runs.flatMap((x) => {
     const c = byId.get(x.case);
@@ -938,13 +944,19 @@ export function pairedDelta(
   const groups = [...byGroup.values()];
   const all = groups.flat();
   if (!all.length) return null;
-  const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+  return { delta: mean(all), ...groupBootstrap(groups), mustFinds: all.length, groups: groups.length, grounded };
+}
+
+const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+
+// The 90% interval of the mean of all values, by a bootstrap over the groups (BOOTSTRAP). groups: at least one value in all.
+export function groupBootstrap(groups: number[][]): { low: number; high: number } {
   const next = seeded(BOOTSTRAP.seed);
   const means = Array.from({ length: BOOTSTRAP.samples }, () =>
     mean(Array.from({ length: groups.length }, () => groups[Math.floor(next() * groups.length)] ?? []).flat()),
   ).sort((x, y) => x - y);
   const at = (q: number) => means[Math.min(means.length - 1, Math.floor(q * means.length))] as number;
-  return { delta: mean(all), low: at(0.05), high: at(0.95), mustFinds: all.length, groups: groups.length, grounded };
+  return { low: at(0.05), high: at(0.95) };
 }
 
 // review-quality-2026.md section 2, noise rule of 2026-11-21: the limits for a verify-only replay and for a full candidate run. noiseShare:
@@ -969,32 +981,10 @@ export type NoiseRule = {
 // items only; unlabeled sums the unmatched shown items without a judge label. A replay: B, the candidate, replayed the finder (replayOf).
 // null: a side has no labels, or no case has runs in both results.
 export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Grounding): NoiseRule | null {
-  const ta = tallies(a, ga);
-  const tb = tallies(b, gb);
-  if (!ta.grounded || !tb.grounded) return null;
-  const perCase = (runs: RunTally[]) => {
-    const out = new Map<string, NoiseSide & { runs: number }>();
-    for (const x of runs) {
-      const s = out.get(x.c.id) ?? { noise: 0, judgeFp: 0, unlabeled: 0, judgeTp: 0, dupShown: 0, runs: 0 };
-      out.set(x.c.id, s);
-      s.noise += x.t.ground?.unmatched ?? 0;
-      s.judgeFp += x.t.ground?.all.fp ?? 0;
-      s.judgeTp += x.t.ground?.all.tp ?? 0;
-      s.dupShown += x.t.ground?.dupShown ?? 0;
-      s.unlabeled += x.t.ground?.all.unlabeled ?? 0;
-      s.runs++;
-    }
-    return out;
-  };
-  const pa = perCase(ta.runs);
-  const pb = perCase(tb.runs);
-  const ids = [...pa.keys()].filter((id) => pb.has(id));
-  if (!ids.length) return null;
+  const p = noisePairs(a, b, ga, gb);
+  if (!p) return null;
+  const { pa, pb, ids, of } = p;
   const mean = (f: (id: string) => number) => ids.reduce((s, id) => s + f(id), 0) / ids.length;
-  const of = (p: typeof pa, id: string, k: "noise" | "judgeFp" | "judgeTp" | "dupShown") => {
-    const s = p.get(id) as NoiseSide & { runs: number };
-    return s[k] / s.runs;
-  };
   const replay = !!b.requested?.replayOf;
   const side = (k: "noise" | "judgeFp", limit: (meanA: number) => number) => {
     const x = mean((id) => of(pa, id, k));
@@ -1014,6 +1004,49 @@ export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Gro
     unlabeled: [unlabeled(pa), unlabeled(pb)],
     parts: { judgeTp: part("judgeTp"), judgeFp: part("judgeFp"), dupShown: part("dupShown") },
   };
+}
+
+// The per-case sides of the noise rule: each side of a case sums its runs. null: as noiseRule.
+function noisePairs(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Grounding) {
+  const ta = tallies(a, ga);
+  const tb = tallies(b, gb);
+  if (!ta.grounded || !tb.grounded) return null;
+  const perCase = (runs: RunTally[]) => {
+    const out = new Map<string, NoiseSide & { runs: number; group: string }>();
+    for (const x of runs) {
+      const s = out.get(x.c.id) ?? { noise: 0, judgeFp: 0, unlabeled: 0, judgeTp: 0, dupShown: 0, runs: 0, group: x.c.group ?? x.c.id };
+      out.set(x.c.id, s);
+      s.noise += x.t.ground?.unmatched ?? 0;
+      s.judgeFp += x.t.ground?.all.fp ?? 0;
+      s.judgeTp += x.t.ground?.all.tp ?? 0;
+      s.dupShown += x.t.ground?.dupShown ?? 0;
+      s.unlabeled += x.t.ground?.all.unlabeled ?? 0;
+      s.runs++;
+    }
+    return out;
+  };
+  const pa = perCase(ta.runs);
+  const pb = perCase(tb.runs);
+  const ids = [...pa.keys()].filter((id) => pb.has(id));
+  if (!ids.length) return null;
+  const of = (p: typeof pa, id: string, k: "noise" | "judgeFp" | "judgeTp" | "dupShown") => {
+    const s = p.get(id) as NoiseSide & { runs: number };
+    return s[k] / s.runs;
+  };
+  return { pa, pb, ids, of };
+}
+
+// The paired judge fp deltas per case that noiseRule averages (B - A of the judge fp per run). group: the PR group, the case group or
+// else the case ID, for groupBootstrap. null: as noiseRule.
+export function judgeFpDeltas(
+  a: EvalResult,
+  b: EvalResult,
+  ga?: Grounding,
+  gb?: Grounding,
+): { case: string; group: string; delta: number }[] | null {
+  const p = noisePairs(a, b, ga, gb);
+  if (!p) return null;
+  return p.ids.map((id) => ({ case: id, group: p.pa.get(id)?.group ?? id, delta: p.of(p.pb, id, "judgeFp") - p.of(p.pa, id, "judgeFp") }));
 }
 
 // g: the matcher and judge labels of eval:label. Without g, or when a run has no labels, every grounded metric is null.

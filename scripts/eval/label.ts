@@ -7,7 +7,8 @@
 // Usage: bun run eval:label -- <result folder or file> [--real | --evidence] [--runner <command> <args...>]. Without --real or --runner,
 // the command prints the open work and exits with code 2. With no open work, it prints the scores and needs no CLI. --evidence prints the
 // evidence reference table of each label set and needs no CLI.
-// Exit codes: 0 done, 1 a CLI run failed or gave an invalid answer, 2 a usage error, a refused result, or the plan.
+// Exit codes: 0 done, 1 a CLI run failed or gave an invalid answer, 2 a usage error, a refused result, or the plan, 3 a usage limit.
+// After a usage limit, the same command resumes from the store.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -385,15 +386,20 @@ type Ctx = {
   tmp: string;
   cost: Record<Kind, { runs: number; usd: number; failed: number }>;
   errors: string[];
+  // eval:label sets it: the first usage limit ends the command (call).
+  stopOnLimit?: boolean;
   workspaces: number;
   bundles: Map<string, string>;
   // The new matcher answers of this run: the gold match, the cross-file step, and the reuse step.
   asked: { gold: number; cross: number; reuse: number };
 };
 
+// A run that ends with a usage limit, when the caller sets stopOnLimit. The later runs would hit the same limit.
+export class UsageLimit extends Error {}
+
 // One CLI run. A failed run counts, and its text stays out of the output: it can quote the code. The seed runs (seed-runs.ts) use it too.
 export async function call<K extends string>(
-  ctx: Pick<Ctx, "runner" | "errors"> & { cost: Record<K, { runs: number; usd: number; failed: number }> },
+  ctx: Pick<Ctx, "runner" | "errors" | "stopOnLimit"> & { cost: Record<K, { runs: number; usd: number; failed: number }> },
   kind: K,
   spec: RunSpec,
 ): Promise<RunOutcome | null> {
@@ -403,6 +409,7 @@ export async function call<K extends string>(
   c.usd += usageOf(o)?.costUsd ?? 0;
   if (o.status === "completed") return o;
   c.failed++;
+  if (o.kind === "usage_limit" && ctx.stopOnLimit) throw new UsageLimit(`A ${kind} run ended with usage_limit.`);
   ctx.errors.push(`A ${kind} run ended with ${o.kind ?? o.status}.`);
   return null;
 }
@@ -934,6 +941,9 @@ export function parseLabel(argv: string[]): { path: string; real: boolean; evide
   return { path: paths[0] as string, real, evidence, runner };
 }
 
+const costLine = (c: Ctx["cost"]) =>
+  `Label runs: matcher ${c.matcher.runs} (${usd(c.matcher.usd)}), judge ${c.judge.runs} (${usd(c.judge.usd)}), calibration ${c.calibration.runs} (${usd(c.calibration.usd)}), total ${usd(c.matcher.usd + c.judge.usd + c.calibration.usd)}.`;
+
 export async function main(argv: string[]): Promise<number> {
   const p = parseLabel(argv);
   if (!p) {
@@ -981,6 +991,7 @@ export async function main(argv: string[]): Promise<number> {
     workspaces: 0,
     bundles: new Map(),
     asked: { gold: 0, cross: 0, reuse: 0 },
+    stopOnLimit: true,
   };
   try {
     const changed = await changedFiles(groups, ctx, !!(real || runner));
@@ -1016,6 +1027,12 @@ export async function main(argv: string[]): Promise<number> {
           try {
             await labelCase(w, st, ctx);
           } catch (e) {
+            if (e instanceof UsageLimit) {
+              // w1.ts reads both lines from stdout: LABEL_LIMIT and LABEL_COST.
+              console.log(costLine(ctx.cost));
+              console.log(`${e.message} eval:label stops. The store keeps each answer, so the same command resumes.`);
+              return 3;
+            }
             // cases.ts loadCase names the case in its errors.
             const why = (e as Error).message.replaceAll(w.c.id, `case ${n + 1}`);
             ctx.errors.push(`Case ${n + 1} of label set ${gr.key.slice(0, 12)}: ${why}`);
@@ -1046,12 +1063,9 @@ export async function main(argv: string[]): Promise<number> {
       console.log(`Line match and matcher disagree on ${diff.length} item and gold pairs. The list is in ${file}.`);
     }
     const after = openWork(groups);
-    const c = ctx.cost;
     const a = ctx.asked;
     console.log(`Matcher pairs asked: ${a.gold + a.cross + a.reuse} new, ${a.cross} of them cross-file.`);
-    console.log(
-      `Label runs: matcher ${c.matcher.runs} (${usd(c.matcher.usd)}), judge ${c.judge.runs} (${usd(c.judge.usd)}), calibration ${c.calibration.runs} (${usd(c.calibration.usd)}), total ${usd(c.matcher.usd + c.judge.usd + c.calibration.usd)}.`,
-    );
+    console.log(costLine(ctx.cost));
     console.log(
       `Open work: ${after.chunks} matcher chunk pairs (${after.cross} cross-file), ${after.findings} findings without a judge label, ${after.calibrations} cases without calibration.`,
     );
