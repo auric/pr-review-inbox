@@ -1,4 +1,5 @@
 # Re-measure plan: opt-in review variants
+Status: superseded on 2026-12-01 by measurement.md (the measurement system plan). This file stays for its noise-rule record and its design SD numbers (section 6a).
 
 Status: plan of 2026-11-27, written against main a8e0ca3. It is not approved yet. The user approves each paid run. "Guess" marks an estimate. Results go to docs/eval/results.md as aggregate numbers only.
 

@@ -1,0 +1,152 @@
+# Measurement system for review variants: plan (2026-12-01)
+
+Status: plan by the Fable planner, 2026-12-01. Build approved by the user on 2026-12-01 (tools only). Paid runs (wave 1) wait for the user. This plan replaces docs/plans/review-v2/remeasure.md, which was never approved.
+
+All paths are relative to the repository root.
+
+## A. Why so many "not measured"
+
+Of the 8 Experimental switches, 3 help texts are stale, 3 variants were never measured, and 2 texts are right.
+
+- Stale: second-look (pilot 2026-11-28: +5.4 points, 2.2x cost), verify-scope (replay 10 x 2: 0.0 points, same cost), spec-focus (pilot: +1.8 points, 1.29x cost).
+- Never measured: handoff needs large PRs, and its run never started. architecture has no design-problem truth (1 seed, found 3 of 3). obligations waits for a replay planned on 2026-11-21.
+- Right: lenses3 and what-else. The what-else "about 10% more usage" is the turn-2 find cost only; the pooled run cost was 1.41x.
+
+Root causes:
+1. The status text is hand-written. Commit e04eca3 recorded the pilots in docs only, and tests/ui/profiles.test.ts:509-510 pins "Not measured.".
+2. Each pilot is 10 cases x 1 repeat. Its 90% half-width is 10 to 16 points against a +4 rule, so most "FAIL" labels mean "inconclusive".
+3. remeasure.md was never approved, so the handoff and obligations runs never started.
+
+## B. Design
+
+### B1. One estimator per mechanism
+
+The class comes from code, not from a per-variant choice.
+
+| Class | Variants | Estimator | Noise removed |
+|---|---|---|---|
+| replay | obligations, verify-scope (`VERIFY_ONLY`, run.ts:308) | `--replay-find` on the control recording, paired with the control | all finder noise |
+| rescore | show-unsure | `eval:rescore --show-unsure --out`, then `eval:label` on that file | all run noise |
+| add-on | what-else, second-look, twice-small, twice | within-run: a must-find that is shown and that no pass-1 item raised | pass-1 noise |
+| arms | handoff, architecture, spec-focus, lenses3, style55, git-history, stack, submodules | `pairedDelta` of control and variant | none |
+
+- Add-on cost is the pass-2 find cost plus the paired check-phase delta, over the control cost.
+- Other cost is the geometric mean of per-case paired ratios, with the PR-group bootstrap (`BOOTSTRAP`, score.ts:905).
+- Judge fp gets the same bootstrap on its per-case deltas.
+
+### B2. Protocol
+
+- One command runs a wave in blocks. One block is one repeat of the control, then one repeat of each arm.
+- Even blocks run in reverse order.
+- Each arm extends its own result file with `run.ts main --resume --repeat b`. Runs go one at a time.
+- A dedicated worktree pins the code. The command refuses a block when the commit or dirty state differs from block 1.
+- All arms get the same `--model <id>` and `--effort medium`.
+- The environment is `REVIEW_LOOP_EVAL_LOCAL=<frozen set folder>` and `CLAUDE_CONFIG_DIR=<run account folder>`. The result records only authMethod and the CLI version.
+- Case subsets come from a stored result file: `in:<result.json>`, `out:<result.json>` (holdout), `large` (case field), or `all`. No case ID goes into the repo.
+- The estimators pair by case ID in memory, so labels keep working and no fingerprint cut is needed.
+- The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with stored runs.
+
+### B3. Verdict
+
+d is the recall delta, c the cost ratio, j the judge fp delta, each with a 90% interval.
+
+| State | Condition |
+|---|---|
+| fail-cost | lower bound of c above 1.4 |
+| fail-fp | lower bound of j above 0.07 (replay: 0.05) |
+| harm | upper bound of d below 0 |
+| no-gain | upper bound of d below +4 |
+| pass | at the planned final block, on cases outside the 10-case subset: d at least +4, lower bound above 0, c at most 1.4, j within its limit |
+| inconclusive | all other results; the text gives d, its interval, and c |
+| not-measured | with a reason |
+
+Stops after a block apply only to the four fail states. A pass is never declared early, and block counts are fixed.
+
+### B4. Repo items
+
+- `bun run eval:measure -- --arms what-else@out:<p10.json>,handoff@large --blocks 2 --model <id> --results <folder> --real` runs the wave. Without `--real` it prints the plan and the open label work.
+- `eval:measure -- verdict <control.json> <variant.json>...` gives an offline verdict from stored files, with pooled repeats.
+- `eval:measure -- record <results folder>` runs offline. It updates `src/shared/verdicts.json`, appends an aggregate section to `docs/eval/results.md`, and rewrites a generated block in `review-ledger.md`.
+- A paid run writes only to its results folder.
+
+### B5. Gaps and labels
+
+- run.ts copies `summary.runs`, `secondLook`, `whatElse`, `twiceSmall`, and `unreadFiles` into each run.
+- `whatElse` and `secondLook` get `costUsd`.
+- eval:label stops at the first usage limit with exit 3. Its store already saves each answer, so a rerun resumes.
+
+### B6. Help texts
+
+- `src/shared/verdicts.json` has one entry per `VARIANTS` name. `verdictText()` builds the status and usage sentence.
+- `EXPERIMENTAL` help is the description plus that sentence.
+- Tests fail on a missing entry, a hand-written status, a "pass" inside the fold, a sentence over 20 words, or a ledger block that differs.
+
+## C. Work packages and waves
+
+| WP | Tier | Files | Behavior and tests | Main risk |
+|---|---|---|---|---|
+| MS1 | implementer | new `src/shared/verdicts.json` and `verdicts.ts`; `src/web/settings/profiles.ts`; `tests/ui/profiles.test.ts`; new `tests/ui/verdicts.test.ts`; `tests/e2e/m4.e2e.ts:818`; README.md:109; CHANGELOG.md; `review-ledger.md`; screenshots | Help shows the recorded status. Seed only states that results.md records. Mutation: hard-code "Not measured." and the test goes red. | Long sentences break the 20-word test. |
+| MS2 | implementer | `src/shared/dto.ts:648-655`; `src/server/review/jobs.ts:1700,1775`; `scripts/eval/run.ts:908-952`; `scripts/eval/score.ts` (CaseRun fields; export `tallies` and the bootstrap helper; per-case judge fp deltas); `scripts/eval/label.ts:395-408`; tests in `tests/eval/harness.test.ts`, `label.test.ts`, `tests/review/what-else.test.ts`, `second-look.test.ts` | The result holds the summary fields. Label exits 3 on a limit. Mutation: drop one copied field. | Older result files lack the fields; keep them optional. |
+| MS3 | implementer-xhigh | new `scripts/eval/verdict.ts` (`pool`, `addOnDelta`, `costRatio`, `verdictOf`, `reportText`); `scripts/eval/compare.ts` (`--cases-from`, `baseRevision` moves here); `scripts/eval/ab.ts` (re-export); new `tests/eval/verdict.test.ts` | One hand-built case per estimator and per state. Mutation: credit a must-find that pass 1 raised. | A wrong pairing gives a quiet wrong verdict. |
+| MS4 | implementer-xhigh | new `scripts/eval/measure.ts`; package.json; new `tests/eval/measure.test.ts` (fake CLI); `docs/eval/local.md` | Tests cover block order, resume with a higher repeat, commit refusal, stops, no case ID in output, and no repo write. Arm states: planned, running(b), labelled(b), then stopped, next block, or final. A limit cut resumes into running(b). | The limit and resume paths. |
+
+Wave 0 ($0, after MS4): run `verdict` on the stored runs, then `record`. This fills the intervals for second-look, spec-focus, style55, lenses3, verify-scope, twice-small, and what-else (3 pooled repeats).
+
+Wave 1 (paid, in this order; waits for the user):
+
+| Step | Arm and cases | Runs | Cost | Hours | Can conclude |
+|---|---|---|---|---|---|
+| 1 | Control, 41 cases x 2 blocks (the fresh baseline) | 82 | about $215 | 7.2 | not applicable |
+| 2 | show-unsure, rescore of step 1 | 0 | under $1 labels | 0.1 | yes |
+| 3 | verify-scope and obligations replays of step 1; block 2 only if open | 82 to 164 | $56 to $112 | 2 to 4 | yes for no-gain |
+| 4 | obligations on the 11 probe-obl cases, 3 blocks, 2 arms | 66 | $10 to $20 | 1.1 | yes, on its target |
+| 5 | what-else on the 31 holdout cases; block 2 only if open | 31 to 62 | $120 to $260 | 3.5 to 7 | no-gain after block 1; pass needs block 2 |
+| 6 | handoff on the large cases, 2 blocks | 2K (K unverified) | $100 to $140 at K = 10 | about 4 | cost, judge fp, mechanism only |
+| 7 | architecture on the 10-case subset, 2 blocks | 20 | $32 to $52 | 1.3 to 2 | cost and judge fp only |
+| 8 | Optional: stack and submodules probe reruns | about 45 | about $13 | 1 | probe verdict |
+
+- Labels add about $12 to $25.
+- Total: about $545 to $825 and 20 to 26 run hours, so 2 to 3 days. Without steps 6 and 7: about $415 to $630.
+- No rerun: spec-focus (20 runs cannot conclude; it keeps its wave-0 interval), second-look and lenses3 (cost is decided), style55, twice-small, twice, git-history.
+
+## D. Risks, questions, and what not to build
+
+Risks:
+- The 10-case subset is the design set of what-else, verify-scope, and spec-focus. A pass there is biased, so step 5 uses the holdout.
+- Finder-changing arms cannot show +4 points at any payable size. The 41-case half-width is 7.2 points at 2 against 2 repeats.
+- A wave takes days, so a CLI update between blocks is possible. The block order limits its effect.
+
+Questions for the user:
+1. Decided by the user on 2026-12-01: yes. The B3 verdict rule applies, with the "inconclusive" state, the clause "lower bound above 0", and holdout cases for a pass.
+2. Decided by the user on 2026-12-01: yes. The official recall gain of an add-on variant counts only the must-finds that the extra pass adds and no pass-1 item raised. The report also shows pass-1 recall against the control and any must-find that the shared check drops, as information rows.
+3. Decided by the user on 2026-12-01: the cost ratio is the geometric mean of the per-case paired ratios, with a 90% interval.
+4. Do steps 6 and 7 run? They cannot show a recall gain. The other choice is the text "cannot be measured with the current sets".
+5. Do git-history (decision of 2026-11-27) and twice (no Gate T-A) stay without paid runs? Does step 8 run?
+6. Which model ID do the runs pin?
+
+Do not build:
+- A statistics dependency, or a token cost metric (tokens vary with the same turns as cost).
+- A new label store layout, a per-case interleave, or new seeds.
+- A ledger parser, a doc-file slice, or an automatic commit.
+
+## Invariants
+
+- Verify-only variants replay, and a finder change is refused: run.ts:308-313, 335-354.
+- what-else keeps the finder prompt, agents, and argv: tests/review/what-else.test.ts:300. Items carry `pass`: judge.ts:1292, run.ts:463.
+- A resume accepts a higher `--repeat`: run.ts:359-385, 1106-1112, 1161-1167.
+- Labels are keyed by case and item hash inside a fingerprint folder: label.ts:197, 242-270.
+- Cross-file pairs exist only for shown items: label.ts:237.
+- `pairedDelta` pairs by case and bootstraps PR groups: score.ts:911-948. The noise rule reads judge fp only: score.ts:952-1011.
+- `profileRevision` hashes model, effort, and variants: catalog.ts:229-243. So the revision warning for a variant is false (`baseRevision`, ab.ts:347).
+- The what-else checklist mirrors the four miss patterns of the subset: miss-analysis-2026-11-28.md:46-51, catalog.ts:808-815.
+- Design SD is k x sqrt(1/R_A + 1/R_B), with k 8.2 for the subset and 4.4 for the full set: remeasure.md:60-71.
+
+## Unverified
+
+- The number of large cases and their cost per run. The $5 to $7 figure is derived from r6 totals.
+- The `requested.model` of the stored results.
+- The replay half-width on 41 cases (about 2.4 to 3.4 points) and the add-on half-width on 31 cases. Both are scaled guesses.
+- That the probe-obl control misses its must-finds.
+- That eval child runs log in through `CLAUDE_CONFIG_DIR`. claude.ts:195 passes the variable on.
+- That no test covers a resume with a higher repeat. MS4 adds one.
+- Whether a screenshot shows the open Experimental fold.
