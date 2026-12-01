@@ -46,6 +46,8 @@ Source: a scout run on CLI 2.1.300 and its docs, 2026-10-14. Part C uses them. G
 - Finding: when the review run read the head, the stored excerpt is the code at the head. When the head moved, the app compares the anchored lines with the head file. The same text quotes the line at the head. Other text marks the finding outdated and quotes the line from the excerpt of the review head. Without the cache, the text names both heads.
 - PR Review Inbox's AI view (may be wrong): the newest open reply draft (judgement, text, reason, origin), the fix state (edits proposed, committed, or the fix run note), and for a finding its severity, category, evidence, confidence, status, and marks.
 - Copy uses `copyText` in the click handler and announces "Copied N items for your session." in the live region. It saves nothing.
+- "Copy items only" (user decision 2026-12-01): a second footer button with the same enabled rules. Its text keeps the header and the items, and replaces "What to do" and the steps with the one data rule for its own tag. Use: the user copies from several PRs into one session and needs the steps only once. It announces "Copied N items only, without the steps." The size line shows the size of the full copy.
+- A posted comment: after the outbox confirms a post, it starts a sync. The new comment then shows as a T item in the next copy, and an open dialog refetches on the "changed" event.
 - Route: GET /api/prs/:id/consult. Own PRs only.
 
 ## 3. Part B: Paste the answer (removed 2026-10-20)

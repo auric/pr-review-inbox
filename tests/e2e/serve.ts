@@ -720,6 +720,8 @@ let jiraSecrets = createSecrets(null, "jira-token");
 let liveGate = true;
 // spec.md section 6.22.5: the plan check stays off, so the task tests approve the plan at once. /__control/plan-check turns it on.
 let planCheck = false;
+// The sync after a confirmed post, as in main.ts. Off by default, so a test can see the confirmed outbox row before the sync removes it.
+let postSync = false;
 function boot() {
   const live = createLive();
   const stored = createSettings({ dir: dataDir, secrets, jiraSecrets });
@@ -752,7 +754,13 @@ function boot() {
     repoRemote,
     sessionGates: { ...SESSION_GATES, live: liveGate },
   });
-  const outbox = createOutbox({ settings, live });
+  const outbox = createOutbox({
+    settings,
+    live,
+    onConfirmed: () => {
+      if (postSync) void sync.syncNow();
+    },
+  });
   const server = startServer({
     port: APP_PORT,
     token: randomBytes(32).toString("hex"),
@@ -787,6 +795,7 @@ r[key("POST", "/__control/reset")] = async () => {
   await removeDir(dataDir);
   mkdirSync(dataDir);
   planCheck = false;
+  postSync = false;
   secrets = createSecrets(null);
   jiraSecrets = createSecrets(null, "jira-token");
   sc = { ...INITIAL };
@@ -855,6 +864,11 @@ r[key("POST", "/__control/claude")] = async (req) => {
 // spec.md section 6.22.5: turns the plan check on or off for the next spec runs. /__control/reset turns it off.
 r[key("POST", "/__control/plan-check")] = async (req) => {
   planCheck = ((await req.json()) as { on: boolean }).on;
+  return NO_CONTENT;
+};
+// Turns the sync after a confirmed post on or off. /__control/reset turns it off.
+r[key("POST", "/__control/post-sync")] = async (req) => {
+  postSync = ((await req.json()) as { on: boolean }).on;
   return NO_CONTENT;
 };
 r[key("POST", "/__control/restart")] = async () => {

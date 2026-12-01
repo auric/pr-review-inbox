@@ -250,7 +250,8 @@ export type ThreadResolveResult =
   | { status: 200; thread: number; resolved: boolean }
   | { status: 403 | 404 | 409 | 502; error: string; reason?: ThreadResolveError["reason"] };
 
-export function createOutbox(opts: { settings: Settings; live: Live; now?: () => number }) {
+// onConfirmed: runs after a comment post is confirmed. The caller starts a sync, so the comment table gets the new comment.
+export function createOutbox(opts: { settings: Settings; live: Live; now?: () => number; onConfirmed?: (pr: number) => void }) {
   const { settings, live } = opts;
   const now = opts.now ?? Date.now;
   const recovered = new WeakSet<Database>();
@@ -395,9 +396,10 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
     }
     if (!db.query(SQL.sent).run({ id: r.id, now: now() }).changes) return;
     notify(r.pr);
+    let confirmed = false;
     try {
       const c = await forge.createComment(ref, { text: r.body, parentId: dest.kind === "reply" ? dest.parentId : undefined, anchor });
-      move(db, r.id, "sent", "confirmed", null, c);
+      confirmed = move(db, r.id, "sent", "confirmed", null, c);
     } catch (e) {
       if (refused(e)) {
         // v3 R2 (U4): Bitbucket can refuse a context line. The drop route can move the finding to the general comment.
@@ -420,6 +422,7 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
       }
     }
     notify(r.pr);
+    if (confirmed) opts.onConfirmed?.(r.pr);
   }
 
   // confirmed: a remote comment matches. none: the remote comments hold no match. unclear: the check could not run.
@@ -453,6 +456,7 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
       return "none";
     }
     move(db, id, "unknown", "confirmed", null, hit);
+    opts.onConfirmed?.(r.pr);
     return "confirmed";
   }
 

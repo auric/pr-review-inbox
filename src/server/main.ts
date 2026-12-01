@@ -85,7 +85,7 @@ if (import.meta.main && codegraphMcpAt >= 0) {
   const settings = createSettings();
   const sync = createSyncEngine({ settings, live });
   const review = createReviewJobs({ settings, live });
-  const outbox = createOutbox({ settings, live });
+  const outbox = createOutbox({ settings, live, onConfirmed: () => void sync.syncNow() });
   // Before the server starts, so no download runs.
   const db = settings.db();
   try {

@@ -108,8 +108,10 @@ async function setup(mark = false) {
   const sync = createSyncEngine({ settings, live });
   // A runner command that never runs: no test starts a review.
   const review = createReviewJobs({ settings, live, dataDir: dir, runnerCommand: [process.execPath, "--version"] });
+  // The PR of each onConfirmed call.
+  const confirmed: number[] = [];
   const make = () => {
-    const outbox = createOutbox({ settings, live });
+    const outbox = createOutbox({ settings, live, onConfirmed: (pr) => confirmed.push(pr) });
     return { outbox, app: createApp({ port: PORT, token: SESSION, live, settings, sync, review, outbox }) };
   };
   let cur: { outbox: Outbox; app: ReturnType<typeof createApp> } = make();
@@ -151,6 +153,7 @@ async function setup(mark = false) {
   return {
     world,
     posts,
+    confirmed,
     fake,
     sync,
     settings,
@@ -364,6 +367,32 @@ describe("reply posts", () => {
     expect(r.body).toMatchObject({ state: "confirmed", remoteId: FIRST_ID, attempts: 1 });
     await s.settle();
     expect(s.sent()).toBe(1);
+  });
+
+  test("onConfirmed runs once with the PR after a confirmed post", async () => {
+    const s = await setup();
+    await s.reply();
+    await s.settle();
+    expect((await s.list())[0]?.state).toBe("confirmed");
+    expect(s.confirmed).toEqual([s.pr]);
+  });
+
+  test("onConfirmed runs once with the PR when the check confirms an unknown post", async () => {
+    const s = await setup();
+    s.posts.drop = true;
+    await s.reply();
+    await s.settle();
+    expect((await s.list())[0]).toMatchObject({ state: "confirmed", attempts: 1 });
+    expect(s.confirmed).toEqual([s.pr]);
+  });
+
+  test("onConfirmed does not run for a failed post", async () => {
+    const s = await setup();
+    s.fake.routes[key("POST", `${PR_PATH}/comments`)] = refuse(400);
+    await s.reply();
+    await s.settle();
+    expect((await s.list())[0]?.state).toBe("failed");
+    expect(s.confirmed).toEqual([]);
   });
 
   test("A9: the sender checks an unknown post at once and confirms it", async () => {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Copy for your session: a comment that you just posted is in the copy at once. Before, it showed only after the next check.
+- Copy for your session: the new button "Copy items only" copies the PR facts and the items without the steps. Use it to add the points of more pull requests to one session.
 - Ready to post: the view counts only pull requests with something to post. Drafts that cannot post now show under "Cannot post now".
 - Inbox: the list header shows the same count as the sidebar.
 - Inbox: an empty filter shows "Clear filter" and a link to matches in another view.

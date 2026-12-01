@@ -85,76 +85,86 @@ async function startReply(page: Page, text: string) {
   await replyBox(page).fill(text);
 }
 
-test("A8: two of the drafts are accepted, and exactly those two texts post after the confirm", async ({ page }) => {
-  await connect(page);
-  await reviewed(page);
-  // Accept moves the focus to the next untriaged draft, so the keys a and d triage the rest.
-  await drafts(page).nth(0).getByRole("button", { name: "Accept" }).click();
-  await expect(drafts(page).nth(1)).toBeFocused();
-  await page.keyboard.press("a");
-  await expect(drafts(page).nth(2)).toBeFocused();
-  await page.keyboard.press("d");
-  await expect(drafts(page).nth(2)).toHaveAccessibleName("Discarded draft. README.md:1.");
-  await expect(drafts(page).nth(2).locator("[data-row-head]")).toContainText(
-    "The README does not name the flush order.README.md:1Discarded",
-  );
-  // The question follows the findings in the same list. The focus and the open row go on to it.
-  const question = page.locator("[data-draft-question]");
-  await expect(question).toBeFocused();
-  await question.getByRole("button", { name: "Discard" }).click();
-  await expect(question).toHaveAccessibleName("Discarded question");
-  await expect(question.locator("[data-row-head]")).toContainText("Must flush() stay atomic for readers?Discarded");
-  await expect(page.getByText("Ready to post: 2 inline comments")).toBeVisible();
-  await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 1");
+// The run with sync on starts a sync after each confirmed post, as main.ts does. The sync removes the confirmed outbox row.
+const SYNCED = ", with the sync after the post";
 
-  // Esc closes the confirm, and nothing posts.
-  await page.keyboard.press("p");
-  const box = confirmBox(page);
-  await expect(box).toHaveAccessibleName("Post 2 inline comments to PROJ1/sample-repo-2 #1001?");
-  await expect(postButton(box)).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(box).toBeHidden();
-  await expect(page.locator("#post-btn")).toBeFocused();
-  expect(await posts()).toEqual([]);
+for (const sync of [false, true])
+  test(`A8: two of the drafts are accepted, and exactly those two texts post after the confirm${sync ? SYNCED : ""}`, async ({ page }) => {
+    await connect(page);
+    if (sync) await control("post-sync", { on: true });
+    await reviewed(page);
+    // Accept moves the focus to the next untriaged draft, so the keys a and d triage the rest.
+    await drafts(page).nth(0).getByRole("button", { name: "Accept" }).click();
+    await expect(drafts(page).nth(1)).toBeFocused();
+    await page.keyboard.press("a");
+    await expect(drafts(page).nth(2)).toBeFocused();
+    await page.keyboard.press("d");
+    await expect(drafts(page).nth(2)).toHaveAccessibleName("Discarded draft. README.md:1.");
+    await expect(drafts(page).nth(2).locator("[data-row-head]")).toContainText(
+      "The README does not name the flush order.README.md:1Discarded",
+    );
+    // The question follows the findings in the same list. The focus and the open row go on to it.
+    const question = page.locator("[data-draft-question]");
+    await expect(question).toBeFocused();
+    await question.getByRole("button", { name: "Discard" }).click();
+    await expect(question).toHaveAccessibleName("Discarded question");
+    await expect(question.locator("[data-row-head]")).toContainText("Must flush() stay atomic for readers?Discarded");
+    await expect(page.getByText("Ready to post: 2 inline comments")).toBeVisible();
+    await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 1");
 
-  // The confirm shows the destination and the exact text of each comment.
-  await page.keyboard.press("p");
-  const items = box.getByRole("list", { name: "Comments to post" }).getByRole("listitem");
-  await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("flush.ts:3");
-  await expect(items.nth(0)).toContainText("Inline comment");
-  await expect(items.nth(0)).toContainText(LOCK);
-  // The default markSeverity setting starts each finding with its severity in bold.
-  await expect(items.nth(0).locator("strong", { hasText: "Blocker:" })).toHaveCount(1);
-  await expect(items.nth(1)).toContainText("flush.ts:5");
-  await postButton(box).click();
-  await expect(box).toBeHidden();
-  await expect(page.locator("[data-post]", { hasText: "Posted." })).toHaveCount(2);
-  // Plan v3 WP13b: a posted row links to its comment on the PR link of the server.
-  const link = (id: number) => `${FAKE_URL}/projects/PROJ1/repos/sample-repo-2/pull-requests/1001/overview?commentId=${id}`;
-  await expect(page.locator(`[data-post] a[href="${link(4_000_001)}"], [data-post] a[href="${link(4_000_002)}"]`)).toHaveCount(2);
-  await expect(drafts(page)).toHaveCount(1);
-  await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 0");
+    // Esc closes the confirm, and nothing posts.
+    await page.keyboard.press("p");
+    const box = confirmBox(page);
+    await expect(box).toHaveAccessibleName("Post 2 inline comments to PROJ1/sample-repo-2 #1001?");
+    await expect(postButton(box)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(box).toBeHidden();
+    await expect(page.locator("#post-btn")).toBeFocused();
+    expect(await posts()).toEqual([]);
 
-  const sent = await posts();
-  expect(sent.map((b) => b.text)).toEqual([`${MARK}**Blocker:** ${LOCK}`, `${MARK}**Minor:** ${RELEASE}`]);
-  expect(sent.map((b) => [b.anchor?.path, b.anchor?.line, b.parent])).toEqual([
-    ["src/cache/flush.ts", 3, undefined],
-    ["src/cache/flush.ts", 5, undefined],
-  ]);
+    // The confirm shows the destination and the exact text of each comment.
+    await page.keyboard.press("p");
+    const items = box.getByRole("list", { name: "Comments to post" }).getByRole("listitem");
+    await expect(items).toHaveCount(2);
+    await expect(items.nth(0)).toContainText("flush.ts:3");
+    await expect(items.nth(0)).toContainText("Inline comment");
+    await expect(items.nth(0)).toContainText(LOCK);
+    // The default markSeverity setting starts each finding with its severity in bold.
+    await expect(items.nth(0).locator("strong", { hasText: "Blocker:" })).toHaveCount(1);
+    await expect(items.nth(1)).toContainText("flush.ts:5");
+    await postButton(box).click();
+    await expect(box).toBeHidden();
+    if (sync) {
+      await expect(page.locator("[data-post]")).toHaveCount(0);
+      await expect(page.locator("[data-thread]", { hasText: "flush.ts:" })).toHaveCount(2);
+    } else {
+      await expect(page.locator("[data-post]", { hasText: "Posted." })).toHaveCount(2);
+      // Plan v3 WP13b: a posted row links to its comment on the PR link of the server.
+      const link = (id: number) => `${FAKE_URL}/projects/PROJ1/repos/sample-repo-2/pull-requests/1001/overview?commentId=${id}`;
+      await expect(page.locator(`[data-post] a[href="${link(4_000_001)}"], [data-post] a[href="${link(4_000_002)}"]`)).toHaveCount(2);
+    }
+    await expect(drafts(page)).toHaveCount(1);
+    await expect(page.locator("#nav-post")).toHaveAccessibleName("Ready to post: 0");
 
-  // The next check brings the comments back as threads, so the outbox rows go away.
-  await control("state", {});
-  await expect(page.locator("[data-post]")).toHaveCount(0);
-  const posted = page.locator("[data-thread]", { hasText: "flush.ts:" });
-  await expect(posted).toHaveCount(2);
-  await posted.first().locator("button[aria-expanded]").first().click();
-  await expect(posted.first()).toContainText("Posted from a Claude Code review");
-  await expect(posted.first().getByRole("link", { name: "Open this thread in Bitbucket" })).toHaveAttribute(
-    "href",
-    /\/overview\?commentId=400000[12]$/,
-  );
-});
+    const sent = await posts();
+    expect(sent.map((b) => b.text)).toEqual([`${MARK}**Blocker:** ${LOCK}`, `${MARK}**Minor:** ${RELEASE}`]);
+    expect(sent.map((b) => [b.anchor?.path, b.anchor?.line, b.parent])).toEqual([
+      ["src/cache/flush.ts", 3, undefined],
+      ["src/cache/flush.ts", 5, undefined],
+    ]);
+
+    // The next check brings the comments back as threads, so the outbox rows go away.
+    await control("state", {});
+    await expect(page.locator("[data-post]")).toHaveCount(0);
+    const posted = page.locator("[data-thread]", { hasText: "flush.ts:" });
+    await expect(posted).toHaveCount(2);
+    await posted.first().locator("button[aria-expanded]").first().click();
+    await expect(posted.first()).toContainText("Posted from a Claude Code review");
+    await expect(posted.first().getByRole("link", { name: "Open this thread in Bitbucket" })).toHaveAttribute(
+      "href",
+      /\/overview\?commentId=400000[12]$/,
+    );
+  });
 
 test("the detail keys do nothing in the post confirm: q, w, d, and a leave the confirm open and the draft untriaged", async ({ page }) => {
   await connect(page);
@@ -176,28 +186,33 @@ test("the detail keys do nothing in the post confirm: q, w, d, and a leave the c
   expect(await posts()).toEqual([]);
 });
 
-test("A9: the connection drops after Bitbucket accepts; the outcome is unknown, and Post again finds it with no second post", async ({
-  page,
-}) => {
-  await connect(page);
-  await reviewed(page);
-  await drafts(page).nth(0).getByRole("button", { name: "Accept" }).click();
-  await expect(page.getByText("Ready to post: 1 inline comment")).toBeVisible();
-  // The POST is stored, then the connection drops. The check cannot read the comments yet.
-  await posts({ drop: true, hide: true });
-  await page.keyboard.press("p");
-  await postButton(confirmBox(page)).click();
-  const out = page.locator("[data-post]");
-  await expect(out).toContainText("Outcome unknown.");
-  await expect(out).toContainText(/Could not read (all|the) comments on Bitbucket/);
-  await expect(out.getByRole("button", { name: "Drop" })).toBeVisible();
-  expect(await posts({ hide: false })).toHaveLength(1);
+for (const sync of [false, true])
+  test(`A9: the connection drops after Bitbucket accepts; the outcome is unknown, and Post again finds it with no second post${sync ? SYNCED : ""}`, async ({
+    page,
+  }) => {
+    await connect(page);
+    if (sync) await control("post-sync", { on: true });
+    await reviewed(page);
+    await drafts(page).nth(0).getByRole("button", { name: "Accept" }).click();
+    await expect(page.getByText("Ready to post: 1 inline comment")).toBeVisible();
+    // The POST is stored, then the connection drops. The check cannot read the comments yet.
+    await posts({ drop: true, hide: true });
+    await page.keyboard.press("p");
+    await postButton(confirmBox(page)).click();
+    const out = page.locator("[data-post]");
+    await expect(out).toContainText("Outcome unknown.");
+    await expect(out).toContainText(/Could not read (all|the) comments on Bitbucket/);
+    await expect(out.getByRole("button", { name: "Drop" })).toBeVisible();
+    expect(await posts({ hide: false })).toHaveLength(1);
 
-  await out.getByRole("button", { name: "Post again" }).click();
-  await expect(out).toContainText("Posted.");
-  await expect(page.getByText("The comment is on Bitbucket already. Nothing was posted again.")).toBeVisible();
-  expect(await posts()).toHaveLength(1);
-});
+    await out.getByRole("button", { name: "Post again" }).click();
+    if (sync) {
+      await expect(out).toHaveCount(0);
+      await expect(page.locator("[data-thread]", { hasText: "flush.ts:" })).toHaveCount(1);
+    } else await expect(out).toContainText("Posted.");
+    await expect(page.getByText("The comment is on Bitbucket already. Nothing was posted again.")).toBeVisible();
+    expect(await posts()).toHaveLength(1);
+  });
 
 test("a failed inline post shows the reason and moves to the general comment", async ({ page }) => {
   await connect(page);

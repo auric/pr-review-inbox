@@ -223,13 +223,14 @@ function CopyBody({ pr, announce, onClose, finalFocus, onSession }: Body & { onS
   const { groups, tick } = useGroups();
   const copyBtn = useRef<HTMLButtonElement>(null);
   const t = useMemo(() => q.data && consultText(q.data, groups, "copy"), [q.data, groups]);
-  const copy = async () => {
+  // rules: false copies the items without the steps, for a session that already has them from a first copy.
+  const copy = async (rules: boolean) => {
     if (!q.data || !t?.ids.length) return;
     // Each copy gets a new tag suffix.
-    const fresh = consultText(q.data, groups, "copy");
+    const fresh = consultText(q.data, groups, "copy", { rules });
     if (!(await copyText(fresh.text)))
       return void toast.add({ title: "The clipboard is blocked here. Allow the clipboard for this page and copy again." });
-    announce(`Copied ${plural(fresh.ids.length, "item")} for your session.`);
+    announce(`Copied ${plural(fresh.ids.length, "item")}${rules ? " for your session." : " only, without the steps."}`);
     onClose();
   };
   return (
@@ -256,7 +257,7 @@ function CopyBody({ pr, announce, onClose, finalFocus, onSession }: Body & { onS
           </p>
         </>
       )}
-      <DialogFooter>
+      <DialogFooter className="sm:flex-wrap">
         {onSession && (
           <Button variant="ghost" className="sm:mr-auto" onClick={onSession}>
             <History aria-hidden data-icon="inline-start" />
@@ -266,7 +267,11 @@ function CopyBody({ pr, announce, onClose, finalFocus, onSession }: Body & { onS
         <Button variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button ref={copyBtn} id="consult-copy" disabled={!t?.ids.length} aria-describedby="consult-size" onClick={() => void copy()}>
+        <Button variant="outline" id="consult-copy-items" disabled={!t?.ids.length} onClick={() => void copy(false)}>
+          <ClipboardCopy aria-hidden data-icon="inline-start" />
+          Copy items only
+        </Button>
+        <Button ref={copyBtn} id="consult-copy" disabled={!t?.ids.length} aria-describedby="consult-size" onClick={() => void copy(true)}>
           <ClipboardCopy aria-hidden data-icon="inline-start" />
           {t?.ids.length ? `Copy ${plural(t.ids.length, "item")}` : "Copy"}
         </Button>

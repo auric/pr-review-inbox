@@ -238,7 +238,7 @@ export async function control(
 ): Promise<void>;
 export async function control(action: "state", change: Partial<Scenario>): Promise<void>;
 export async function control(action: "claude", change: ClaudeScenario): Promise<void>;
-export async function control(action: "plan-check", change: { on: boolean }): Promise<void>;
+export async function control(action: "plan-check" | "post-sync", change: { on: boolean }): Promise<void>;
 export async function control(action: string, change?: Partial<Scenario> | ClaudeScenario | { on: boolean }) {
   const res = await fetch(`${FAKE_URL}/__control/${action}`, {
     method: "POST",

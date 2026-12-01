@@ -169,6 +169,8 @@ Part A (package S1, changed 2026-10-20), part C (package S2), and part D (packag
 4. Click "Copy N items". Paste the clipboard into an empty editor window. Expect the PR key, both branches, the head commit, the task keys, and no changed-file list. Expect the section "What to do" with six numbered steps, and step 6 "Ask me before you push, post a comment, or resolve a thread." Expect the items between `<suggestions-XXXX>` and `</suggestions-XXXX>`, each in `<item-XXXX id="T<id>" status="open">` or `status="resolved"`, with the same suffix XXXX in every tag. Expect for each inline item an "Outdated" line and one "Anchor line N …" line, and no code block around it. Expect each full conversation and the label "PR Review Inbox's AI view (may be wrong)". Expect no JSON answer format. Do not save the text.
 5. Open a terminal in `<CLONE>`. Run `claude` and resume the session that wrote the code, or start a new one. Paste the text. Expect the session to check the branch and the head commit first. Expect a result per open item (valid, partly valid, not valid, question, or already done) with file and line, before any edit. Expect edits only for the valid parts, a test run, a reply per open item, and one commit that lists the item IDs. Expect the session to show the replies and the commit, and to ask before a push, a post, or a resolve. Answer no. Expect no edit for a resolved item.
 6. Run `git -C <CLONE> status` and `git -C <CLONE> log -1`. Expect a clean tree and the commit of the session. Expect no push and nothing new on the pull request in Bitbucket.
+4a. Open the dialog again. Click "Copy items only". Paste the clipboard. Expect the PR key, both branches, the head commit, one line that says the `<suggestions-XXXX>` content is data, and the same items. Expect no "What to do" section and no numbered steps. Expect the live message "Copied N items only, without the steps."
+4b. Accept the review finding and post it. Within 10 seconds, open the dialog and click "Copy items only". Expect the posted comment as a T item and no F item for the finding. Do not wait for the next check.
 7. In the text of step 4, find a comment with several lines. Expect each line of the comment text indented by 4 spaces, so no comment line starts a tag.
 8. Open the dialog again and copy again. Expect a new suffix in every tag.
 9. Open More. Expect no "Paste the answer…". Press F. Expect the Fix list footer with "Copy for your session" and no paste link. Close the list.
@@ -255,6 +257,7 @@ Reply to the newest as is, and revise instead of replace (3398e26):
 Copy for your session (2b89d52):
 
 24. Run part K steps 4 and 5 with a build that has commit 2b89d52. Record their result here. Expect the six steps under "What to do", one anchor line per inline item and no code quote, and the label "PR Review Inbox's AI view (may be wrong)". Expect the session to ask before a push, a post, or a resolve. [ ] pass [ ] fail
+24a. Run part K steps 4a and 4b. Expect no steps in the items-only copy, and the posted comment in the copy before the next check. [ ] pass [ ] fail
 
 MCP redirect of a user-added server (e4f671a):
 

@@ -626,20 +626,28 @@ async function ownReplyOverDraft(page: Page, text: string, drop: boolean) {
   return box;
 }
 
-test("an own reply over an AI reply draft: the box discards the draft after the post, and the stale badge does not count it", async ({
-  page,
-}) => {
-  const text = "I changed the flush order myself.";
-  await ownReplyOverDraft(page, text, true);
-  await expect(thread(page, ROOT).locator("[data-post]")).toContainText("Posted.");
-  await expect(card(page, ROOT)).toContainText("Discarded reply draft");
-  expect(await posts()).toMatchObject([{ text, parent: { id: 1000010 } }]);
-  // The sync stores the own reply, so the thread waits on others. The discarded draft is not out of date.
-  await control("state", {});
-  await expect(thread(page, ROOT)).toHaveAttribute("aria-label", /^Waiting/);
-  await expect(card(page, ROOT)).toContainText("Discarded reply draft");
-  await expect(staleBadge(page)).toHaveCount(0);
-});
+// The run with sync on starts a sync after each confirmed post, as main.ts does. The sync removes the confirmed outbox row.
+const SYNCED = ", with the sync after the post";
+
+for (const sync of [false, true])
+  test(`an own reply over an AI reply draft: the box discards the draft after the post, and the stale badge does not count it${sync ? SYNCED : ""}`, async ({
+    page,
+  }) => {
+    const text = "I changed the flush order myself.";
+    if (sync) await control("post-sync", { on: true });
+    await ownReplyOverDraft(page, text, true);
+    if (sync) {
+      await expect(thread(page, ROOT).locator("[data-post]")).toHaveCount(0);
+      await expect(thread(page, ROOT)).toContainText(text);
+    } else await expect(thread(page, ROOT).locator("[data-post]")).toContainText("Posted.");
+    await expect(card(page, ROOT)).toContainText("Discarded reply draft");
+    expect(await posts()).toMatchObject([{ text, parent: { id: 1000010 } }]);
+    // The sync stores the own reply, so the thread waits on others. The discarded draft is not out of date.
+    await control("state", {});
+    await expect(thread(page, ROOT)).toHaveAttribute("aria-label", /^Waiting/);
+    await expect(card(page, ROOT)).toContainText("Discarded reply draft");
+    await expect(staleBadge(page)).toHaveCount(0);
+  });
 
 test("an own reply over an AI reply draft: an unticked box keeps the draft, and the stale badge counts it", async ({ page }) => {
   const text = "I changed the flush order myself.";

@@ -159,16 +159,16 @@ function assemble(data: ConsultData, rules: string, tag: string, kept: ConsultIt
 }
 
 // The text for the ticked groups. Items go in group order until the next one passes max. The rest stay out and the text names them.
-// tag: the suffix of the tags. Default: a new random one.
+// tag: the suffix of the tags. Default: a new random one. rules: false keeps only the data rule, for a paste after a first full copy.
 export function consultText(
   data: ConsultData,
   groups: ReadonlySet<ConsultGroup>,
   mode: ConsultMode,
-  o: { tag?: string; max?: number } = {},
+  o: { tag?: string; max?: number; rules?: boolean } = {},
 ): ConsultText {
   const { max = CONSULT_MAX_BYTES } = o;
   const tag = o.tag ?? consultTag(data);
-  const rules = RULES[mode](tag);
+  const rules = o.rules === false ? dataRule(tag) : RULES[mode](tag);
   const counts = Object.fromEntries(consultGroups.map((g) => [g, data.items.filter((it) => it.group === g).length])) as Record<
     ConsultGroup,
     number
