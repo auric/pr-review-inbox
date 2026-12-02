@@ -373,11 +373,14 @@ bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<mo
 bun run eval:measure -- record <wave folder> [--design <d.json>]
 bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--final]
 bun run eval:measure -- record <variant> --not-measured "<reason>"
+bun run eval:measure -- record <variant> --probe "<sentence>"
 ```
 
 - The wave form recomputes each arm from the files of the folder, with the pairing of the wave. It records the variants of each arm.
 - The stored form recomputes the verdict as the offline verdict does. The variant files must add the named variant to the control.
-- The not-measured form records a reason without numbers. The reason is one sentence of at most 12 words, with no digit.
+- The not-measured form records a reason without numbers. The reason is one sentence of at most 12 words, with no digit. It refuses to replace a measured verdict.
+- The probe form sets only the probe result of the entry: one sentence of at most 20 words, never the word "pass". Digits are allowed. Without an entry, it makes a not-measured entry with the reason "No run on real pull requests yet.". The help and the ledger line show the sentence after the status. The other forms keep it.
+- The wave form records only an arm with one variant. It prints one line for an arm with more than one variant.
 - Each call writes `src/shared/verdicts.json`, appends one section to `docs/eval/results.md`, and rewrites the block between `<!-- verdicts:begin -->` and `<!-- verdicts:end -->` in `docs/plans/review-v2/review-ledger.md`. The Experimental help texts read `verdicts.json`. Nothing runs, and nothing is committed.
 - The wave form refuses an arm that is not stopped or final, a result file that does not hold the cases of the plan, and a recomputed state that differs from `state.json`. A wave with a design set needs `--design` with the same cases.
 - A recomputed not-measured state refuses. Record it with `--not-measured`. A ledger without the two markers refuses before any write.

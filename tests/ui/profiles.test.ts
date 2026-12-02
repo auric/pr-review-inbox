@@ -507,7 +507,8 @@ describe("stack, submodules, twice, and git history switches", () => {
     expect(withVariant(["second-look"], "what-else", true)).toEqual(["second-look", "what-else"]);
     // measurement.md B6: the help ends with the recorded verdict (src/shared/verdicts.json), which names its usage.
     expect(help).toContain(verdictText("what-else"));
-    expect(help).toContain("Compared with the review without it: known problems found");
+    expect(help).toContain("The extra step added known problems found");
+    expect(help).toContain("times the review without it.");
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "verify-scope" || v === "spec-focus")) {
       expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);

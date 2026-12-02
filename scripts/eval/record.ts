@@ -28,9 +28,12 @@ import { type Estimates, estimate, storedVerdict, verdictOf } from "./verdict";
 export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--design <d.json>]
        bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--final]
        bun run eval:measure -- record <variant> --not-measured "<reason>"
+       bun run eval:measure -- record <variant> --probe "<sentence>"
 A wave folder records each arm that is stopped or final. It refuses a state that differs from state.json.
 --design: the result file of the design set. A wave with a design set needs it.
-The reason is one sentence of at most 12 words.`;
+The reason is one sentence of at most 12 words, with no digit. It does not replace a measured verdict.
+--probe sets only the probe result of the entry. Without an entry, it makes a not-measured one. The sentence has at most 20 words.
+An arm with more than one variant is not recorded.`;
 
 const ROOT = resolve(import.meta.dir, "../..");
 export type Paths = { verdicts: string; results: string; ledger: string };
@@ -97,14 +100,29 @@ export function reasonRefusal(reason: string): string | null {
   return null;
 }
 
+const readVerdicts = (paths: Paths): Verdicts =>
+  existsSync(paths.verdicts) ? verdictsFile.parse(JSON.parse(readFileSync(paths.verdicts, "utf8"))) : {};
+
+// Why a probe sentence is refused, or null. tests/ui/verdicts.test.ts: a fold help never says pass.
+export function probeRefusal(probe: string): string | null {
+  if (!/^[A-Z].*\.$/.test(probe) || /[.!?]\s/.test(probe))
+    return "Refused: the probe result must be one sentence with a capital and a full stop.";
+  if (probe.split(/\s+/).length > 20) return "Refused: the probe result has more than 20 words.";
+  if (/\bpass\b/i.test(probe)) return "Refused: the probe result must not say pass.";
+  return null;
+}
+
 // Writes the items: verdicts.json in VARIANTS order, one appended section of results.md, and the ledger block from verdicts.json only.
 // The ledger block must exist, so a missing marker refuses before any write.
 export function write(items: Item[], title: string, paths: Paths = PATHS) {
   const ledger = readFileSync(paths.ledger, "utf8");
   const [a, b] = [ledger.indexOf(LEDGER_BEGIN), ledger.indexOf(LEDGER_END)];
   if (a < 0 || b < a) throw new Error(`Refused: review-ledger.md has no ${LEDGER_BEGIN} and ${LEDGER_END} block.`);
-  const old: Verdicts = existsSync(paths.verdicts) ? verdictsFile.parse(JSON.parse(readFileSync(paths.verdicts, "utf8"))) : {};
-  const next: Verdicts = { ...old, ...Object.fromEntries(items.map((x) => [x.variant, x.entry])) };
+  const old = readVerdicts(paths);
+  // A probe sentence stays until record --probe sets another.
+  const keep = (x: Item): VerdictEntry =>
+    x.entry.probe === undefined && old[x.variant]?.probe != null ? { ...x.entry, probe: old[x.variant]?.probe } : x.entry;
+  const next: Verdicts = { ...old, ...Object.fromEntries(items.map((x) => [x.variant, keep(x)])) };
   const ordered = Object.fromEntries(VARIANTS.flatMap((v) => (next[v] ? [[v, next[v]]] : [])));
   writeFileSync(paths.verdicts, `${JSON.stringify(ordered, null, 2)}\n`);
   const date = items[0]?.entry.recorded ?? "";
@@ -126,7 +144,7 @@ const firstJson = (dir: string) => {
 // measure.ts gives each arm the folder <part>-<variants>, and a verdict at block b saw the runs of repeats 1 to b.
 const upTo = (r: EvalResult, b: number): EvalResult => ({ ...r, runs: r.runs.filter((x) => x.repeat <= b) });
 
-// The items of a wave folder: each arm that is stopped or final, recomputed with the pairing of measure.ts.
+// The items of a wave folder: each arm of one variant that is stopped or final, recomputed with the pairing of measure.ts.
 export async function waveItems(folder: string, designFile: string | undefined, date: string): Promise<Item[]> {
   const { loadGrounding } = await import("./label");
   const plan = JSON.parse(readFileSync(join(folder, "plan.json"), "utf8")) as Plan;
@@ -140,6 +158,11 @@ export async function waveItems(folder: string, designFile: string | undefined, 
   const control = readResult(firstJson(join(folder, "control")));
   const items: Item[] = [];
   for (const arm of plan.arms) {
+    // The verdict of a+b belongs to the pair, not to a or b alone.
+    if (arm.variants.length > 1) {
+      console.log(`Arm ${arm.name} has more than one variant; not recorded.`);
+      continue;
+    }
     const s = st.parts[arm.part];
     if (!s || (s.at !== "stopped" && s.at !== "final") || s.state === null)
       throw new Error(`Refused: arm ${arm.name} is not stopped or final. Record the wave when each arm is done.`);
@@ -155,7 +178,7 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     if (v.state !== s.state)
       throw new Error(`Refused: arm ${arm.name} recomputes to ${v.state}, but state.json has ${s.state}. Nothing is written.`);
     const entry = entryOf(e, v.state, { design, source: "wave", date });
-    for (const variant of arm.variants as Variant[]) items.push({ variant, entry, controlRepeats: e.arms.control.repeats });
+    items.push({ variant: arm.variants[0] as Variant, entry, controlRepeats: e.arms.control.repeats });
   }
   return items;
 }
@@ -172,16 +195,32 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
         class: { type: "string" },
         final: { type: "boolean" },
         "not-measured": { type: "string" },
+        probe: { type: "string" },
       },
     });
     const [first, control, variantFiles, ...extra] = positionals;
     if (!first || extra.length) throw new Error(RECORD_USAGE);
     const known = (VARIANTS as readonly string[]).includes(first);
+    const extraFlags = values["cases-from"] || values.design || values.class || values.final;
+    if (values.probe !== undefined) {
+      const probe = values.probe.trim();
+      if (!known || control || extraFlags || values["not-measured"] !== undefined) throw new Error(RECORD_USAGE);
+      const why = probeRefusal(probe);
+      if (why) throw new Error(why);
+      const now = readVerdicts(paths)[first as Variant];
+      const entry = { ...(now ?? notMeasured("No run on real pull requests yet.", date)), probe };
+      write([{ variant: first as Variant, entry, controlRepeats: null }], `probe result of ${first}`, paths);
+      console.log(`Recorded the probe result of ${first}.`);
+      return 0;
+    }
     if (values["not-measured"] !== undefined) {
       const reason = values["not-measured"].trim();
-      if (!known || control || values["cases-from"] || values.design || values.class || values.final) throw new Error(RECORD_USAGE);
+      if (!known || control || extraFlags) throw new Error(RECORD_USAGE);
       const why = reasonRefusal(reason);
       if (why) throw new Error(why);
+      const now = readVerdicts(paths)[first as Variant];
+      if (now && now.state !== "not-measured")
+        throw new Error(`Refused: ${first} has the measured state ${now.state}. --not-measured does not replace a measured verdict.`);
       write([{ variant: first as Variant, entry: notMeasured(reason, date), controlRepeats: null }], `${first} not measured`, paths);
       console.log(`Recorded ${first}: not-measured.`);
       return 0;
@@ -189,6 +228,10 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     if (!control) {
       if (known || values["cases-from"] || values.class || values.final) throw new Error(RECORD_USAGE);
       const items = await waveItems(resolve(first), values.design, date);
+      if (!items.length) {
+        console.log("No arm of the wave is recorded. Nothing is written.");
+        return 0;
+      }
       write(items, `verdicts of a wave, ${items.map((x) => x.variant).join(", ")}`, paths);
       for (const x of items) console.log(`Recorded ${x.variant}: ${x.entry.state}.`);
       return 0;

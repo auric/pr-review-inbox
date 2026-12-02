@@ -59,7 +59,7 @@ describe("the Experimental help texts", () => {
       const t = verdictText(v);
       for (const s of sentences(t)) expect(words(s), `${v}: ${s}`).toBeLessThanOrEqual(20);
       if (VERDICTS[v]?.state !== "not-measured") expect(t, v).toMatch(/^Measured on \d+ cases: /);
-      else expect(t, v).not.toMatch(/\d/);
+      else expect(VERDICTS[v]?.reason ?? "", v).not.toMatch(/\d/);
       expect(t, v).not.toMatch(/claude/i);
     }
   });
@@ -92,9 +92,25 @@ describe("the Experimental help texts", () => {
       "Measured on 41 cases: too much usage. Compared with the review without it: usage 12.34 times.",
     );
     expect(entryText({ ...base, c: null })).toBe(
-      "Measured on 41 cases: no proven gain. Compared with the review without it: known problems found -12.3 points (90% range -45.6 to +78.9).",
+      "Measured on 41 cases: gain not proven yet. Compared with the review without it: known problems found -12.3 points (90% range -45.6 to +78.9).",
     );
-    expect(entryText({ ...base, d: null, c: null })).toBe("Measured on 41 cases: no proven gain.");
+    expect(entryText({ ...base, d: null, c: null })).toBe("Measured on 41 cases: gain not proven yet.");
     expect(entryText({ ...base, state: "pass" })).toStartWith("Measured on 41 cases: proven gain.");
+    // Class addon: d is the credit of the extra step, never a difference to the review without it.
+    const addon = { ...base, class: "addon" as const, costKind: "add-on" as const };
+    expect(entryText(addon)).toBe(
+      "Measured on 41 cases: gain not proven yet. The extra step added known problems found -12.3 points (90% range -45.6 to +78.9). Usage 12.34 times the review without it.",
+    );
+    expect(entryText({ ...addon, d: null })).toBe("Measured on 41 cases: gain not proven yet. Usage 12.34 times the review without it.");
+    expect(entryText({ ...addon, c: null })).not.toContain("Usage");
+    expect(entryText({ ...addon, d: null, c: null })).toBe("Measured on 41 cases: gain not proven yet.");
+    for (const state of ["pass", "inconclusive", "no-gain", "harm", "fail-cost", "fail-fp"] as const)
+      for (const s of sentences(entryText({ ...addon, state }))) expect(words(s), s).toBeLessThanOrEqual(20);
+    // A probe sentence follows the status.
+    const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
+    expect(entryText({ ...base, probe })).toEndWith(` ${probe}`);
+    expect(entryText({ ...base, state: "not-measured", reason: "No run on real pull requests yet.", probe })).toBe(
+      `Not measured. No run on real pull requests yet. ${probe}`,
+    );
   });
 });

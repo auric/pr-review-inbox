@@ -107,6 +107,18 @@ Wave 1 (paid, in this order; waits for the user):
 | 8 | Stack and submodules probe reruns (runs, user, 2026-12-02) | about 45 | about $13 | 1 | probe verdict |
 
 - Labels add about $12 to $25.
+- Steps 4 and 8 run by hand, not through eval:measure. They use the probe set, scored by line match, with no labels.
+- Step 4 runs the control, then the variant as a replay of the control recording:
+
+```
+bun run eval -- --real --set probe --cases <the probe-obl cases> --repeat 3 --model claude-opus-5-5 --effort medium --out eval-results/obligations/probe-base
+bun run eval -- --real --set probe --cases <the probe-obl cases> --repeat 3 --model claude-opus-5-5 --effort medium --variants obligations --replay-find <probe-base result.json> --out eval-results/obligations/probe-obligations
+bun run eval:compare -- <probe-base result.json> <probe-obligations result.json>
+```
+
+- Step 8 runs the commands of docs/eval/local.md (stack and submodule probe cases) with `--repeat 3 --model claude-opus-5-5 --effort medium`.
+- eval:compare gives the counts. Judge them by hand: step 4 by the rule of question 7, step 8 by stacked-prs.md:285 and submodule-prs.md:264.
+- Record each result with `bun run eval:measure -- record <variant> --probe "<one sentence>"`. The sentence gives the counts.
 - Total: steps 6 and 7 do not run, so wave 1 costs about $415 to $630 with step 8 and labels included.
 - No rerun: spec-focus (20 runs cannot conclude; it keeps its wave-0 interval), second-look and lenses3 (cost is decided), style55, twice-small, twice, git-history.
 
@@ -124,6 +136,7 @@ Questions for the user:
 4. Decided by the user on 2026-12-02: steps 6 and 7 do not run. The help texts of handoff and architecture say that the current sets cannot measure them.
 5. Decided by the user on 2026-12-02: git-history and twice stay without paid runs. Step 8 (the stack and submodules probe reruns) runs.
 6. Decided by the user on 2026-12-02: the runs pin claude-opus-5-5.
+7. Decided by the user on 2026-12-02: the step-4 rule. obligations finds at least 6 of the 8 omissions in each of 3 repeats, the control finds fewer, and 0 false findings on the 3 met cases.
 
 Do not build:
 - A statistics dependency, or a token cost metric (tokens vary with the same turns as cost).
@@ -150,4 +163,4 @@ Do not build:
 - That the probe-obl control misses its must-finds.
 - That eval child runs log in through `CLAUDE_CONFIG_DIR`. claude.ts:195 passes the variable on.
 - That no test covers a resume with a higher repeat. MS4 adds one.
-- Whether a screenshot shows the open Experimental fold.
+- Resolved (MS1, 2026-12-02): no committed screenshot shows the open Experimental fold. `settings-profiles` shows the page top, and scripts/screenshots.ts does not open the fold.

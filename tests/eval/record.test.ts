@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { EvalBug } from "../../scripts/eval/cases";
 import { casesHash, main as measureMain, type Plan, type Saved } from "../../scripts/eval/measure";
-import { entryOf, main, notMeasured, PATHS, type Paths, reasonRefusal, write } from "../../scripts/eval/record";
+import { entryOf, main, notMeasured, PATHS, type Paths, probeRefusal, reasonRefusal, write } from "../../scripts/eval/record";
 import type { CaseRun, EvalCaseInfo, EvalItem, EvalResult, Grounding } from "../../scripts/eval/score";
 import { estimate, VERDICT_RULE, verdictOf } from "../../scripts/eval/verdict";
 import { LEDGER_BEGIN, LEDGER_END, ledgerBlock, verdictsFile } from "../../src/shared/verdicts";
@@ -267,6 +267,49 @@ describe("eval:measure record, stored files and not-measured", () => {
     );
   });
 
+  test("--not-measured refuses to replace a measured verdict", async () => {
+    const p = copies();
+    const [c, v] = [join(TMP, "stored", "c2.json"), join(TMP, "stored", "v2.json")];
+    save(c, control);
+    save(v, costly);
+    expect((await quiet(() => main(["lenses3", c, v], p, DATE))).code).toBe(0);
+    const before = text(p);
+    const r = await quiet(() => main(["lenses3", "--not-measured", "The current eval sets cannot measure it."], p, DATE));
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("lenses3 has the measured state fail-cost");
+    expect(text(p)).toBe(before);
+  });
+
+  test("--probe sets only the probe sentence, makes a not-measured entry when none exists, and other forms keep it", async () => {
+    const p = copies();
+    const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
+    expect(probeRefusal(probe)).toBeNull();
+    expect(probeRefusal("It did pass the probe.")).toContain("pass");
+    expect(probeRefusal(`${"word ".repeat(20)}end.`.replace(/^w/, "W"))).toContain("20 words");
+    expect((await quiet(() => main(["obligations", "--probe", "no capital"], p, DATE))).code).toBe(2);
+    expect((await quiet(() => main(["obligations", "--probe", probe], p, DATE))).code).toBe(0);
+    const read = () => verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
+    expect(read().obligations).toEqual({ ...notMeasured("No run on real pull requests yet.", DATE), probe });
+    expect(readFileSync(p.ledger, "utf8")).toContain(
+      `- obligations: not-measured (${DATE}). No run on real pull requests yet. Probe: ${probe}`,
+    );
+    // A not-measured record keeps the probe sentence.
+    expect((await quiet(() => main(["obligations", "--not-measured", "Its replay on the current set has not run."], p, DATE))).code).toBe(
+      0,
+    );
+    expect(read().obligations).toMatchObject({ reason: "Its replay on the current set has not run.", probe });
+    // --probe on a measured entry keeps its numbers, and a later stored record keeps the probe sentence.
+    const [c, v] = [join(TMP, "stored", "c3.json"), join(TMP, "stored", "v3.json")];
+    save(c, control);
+    save(v, costly);
+    expect((await quiet(() => main(["lenses3", c, v], p, DATE))).code).toBe(0);
+    const measured = read().lenses3;
+    expect((await quiet(() => main(["lenses3", "--probe", probe], p, DATE))).code).toBe(0);
+    expect(read().lenses3).toEqual({ ...measured, probe } as never);
+    expect((await quiet(() => main(["lenses3", c, v], p, DATE))).code).toBe(0);
+    expect(read().lenses3?.probe).toBe(probe);
+  });
+
   test("eval:measure dispatches record and prints its usage on bad arguments", async () => {
     const r = await quiet(() => measureMain(["record"]));
     expect(r.code).toBe(2);
@@ -277,7 +320,7 @@ describe("eval:measure record, stored files and not-measured", () => {
 describe("eval:measure record, a wave folder", () => {
   // A two-block wave: arm 1 stopped with fail-cost at block 1, and the control ran on to block 2 with a much higher cost. A recompute on
   // all control repeats would give c below 1.4, so only the cut to block 1 keeps fail-cost.
-  function makeWave(o: { state?: Saved["parts"][string]; design?: string | null } = {}) {
+  function makeWave(o: { state?: Saved["parts"][string]; design?: string | null; pair?: boolean } = {}) {
     const dir = join(TMP, `wave-${++n}`);
     const ctl = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)]));
     save(join(dir, "control", "t-c.json"), ctl);
@@ -292,6 +335,9 @@ describe("eval:measure record, a wave folder", () => {
       control: { cases: casesHash(CASES.map((c) => c.id)), count: 4 },
       arms: [
         { part: "arm1", name: "lenses3@all", variants: ["lenses3"], class: "arms", cases: casesHash(CASES.map((c) => c.id)), count: 4 },
+        ...(o.pair
+          ? [{ part: "arm2", name: "handoff+style55@all", variants: ["handoff", "style55"], class: "arms" as const, cases: "x", count: 4 }]
+          : []),
       ],
       commit: "abc",
       dirty: false,
@@ -301,7 +347,11 @@ describe("eval:measure record, a wave folder", () => {
     } satisfies Plan;
     const st: Saved = {
       format: 1,
-      parts: { control: { at: "final", b: 2, state: null }, arm1: o.state ?? { at: "stopped", b: 1, state: "fail-cost" } },
+      parts: {
+        control: { at: "final", b: 2, state: null },
+        arm1: o.state ?? { at: "stopped", b: 1, state: "fail-cost" },
+        ...(o.pair && { arm2: { at: "final", b: 2, state: "inconclusive" } as const }),
+      },
       verdicts: [{ part: "arm1", b: 1, state: "fail-cost", why: "w" }],
     };
     save(join(dir, "plan.json"), plan);
@@ -320,6 +370,15 @@ describe("eval:measure record, a wave folder", () => {
     expect(readFileSync(p.results, "utf8")).toContain("verdicts of a wave, lenses3 (eval:measure record)");
     expect(readFileSync(p.results, "utf8")).toContain("Control repeats: 1.");
     expect(text(p)).not.toContain("wombat");
+  });
+
+  test("an arm with more than one variant is not recorded under each single variant", async () => {
+    const p = copies();
+    const r = await quiet(() => main([makeWave({ pair: true })], p, DATE));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Arm handoff+style55@all has more than one variant; not recorded.");
+    const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
+    expect(Object.keys(v)).toEqual(["lenses3"]);
   });
 
   test("refuses a state that differs from state.json, an arm that is not done, and a missing design set; nothing is written", async () => {
