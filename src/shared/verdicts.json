@@ -1,0 +1,296 @@
+{
+  "architecture": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "The current eval sets cannot measure it."
+  },
+  "git-history": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "Its pilot has no labels under the current score."
+  },
+  "handoff": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "The current eval sets cannot measure it."
+  },
+  "lenses3": {
+    "state": "fail-cost",
+    "class": "arms",
+    "d": {
+      "value": 0.125,
+      "low": -0.035714,
+      "high": 0.304348
+    },
+    "c": {
+      "value": 4.721967,
+      "low": 4.183155,
+      "high": 5.381806
+    },
+    "j": {
+      "value": 0.25,
+      "low": -0.3,
+      "high": 0.888889
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "obligations": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "Its replay on the current set has not run."
+  },
+  "second-look": {
+    "state": "fail-cost",
+    "class": "addon",
+    "d": {
+      "value": 0.107143,
+      "low": 0,
+      "high": 0.217391
+    },
+    "c": {
+      "value": 2.000459,
+      "low": 1.617039,
+      "high": 2.521008
+    },
+    "j": {
+      "value": -0.25,
+      "low": -0.5,
+      "high": 0
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "show-unsure": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "No rescore of the current set has run yet."
+  },
+  "spec-focus": {
+    "state": "inconclusive",
+    "class": "arms",
+    "d": {
+      "value": 0.017857,
+      "low": -0.113636,
+      "high": 0.189655
+    },
+    "c": {
+      "value": 1.074129,
+      "low": 0.849086,
+      "high": 1.410977
+    },
+    "j": {
+      "value": -0.05,
+      "low": -0.4,
+      "high": 0.333333
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "stack": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "Measured only on its own probe set."
+  },
+  "style55": {
+    "state": "inconclusive",
+    "class": "arms",
+    "d": {
+      "value": 0.017857,
+      "low": -0.1,
+      "high": 0.116667
+    },
+    "c": {
+      "value": 1.033248,
+      "low": 0.847869,
+      "high": 1.255024
+    },
+    "j": {
+      "value": -0.05,
+      "low": -0.4,
+      "high": 0.333333
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "submodules": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "Measured only on its own probe set."
+  },
+  "twice": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-02",
+    "source": null,
+    "reason": "Only a two-case pilot without labels ran."
+  },
+  "twice-small": {
+    "state": "inconclusive",
+    "class": "addon",
+    "d": {
+      "value": 0.033333,
+      "low": 0,
+      "high": 0.0625
+    },
+    "c": {
+      "value": 1.420539,
+      "low": 1.222798,
+      "high": 1.64261
+    },
+    "j": {
+      "value": 0.02439,
+      "low": -0.057143,
+      "high": 0.104651
+    },
+    "costKind": "whole run",
+    "cases": 41,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "verify-scope": {
+    "state": "inconclusive",
+    "class": "replay",
+    "d": {
+      "value": 0,
+      "low": -0.043478,
+      "high": 0.047619
+    },
+    "c": {
+      "value": 1,
+      "low": 0.991108,
+      "high": 1.010497
+    },
+    "j": {
+      "value": -0.15,
+      "low": -0.4,
+      "high": 0.1
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 2,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  },
+  "what-else": {
+    "state": "inconclusive",
+    "class": "addon",
+    "d": {
+      "value": 0.047619,
+      "low": 0.014493,
+      "high": 0.078431
+    },
+    "c": {
+      "value": 1.362623,
+      "low": 1.227184,
+      "high": 1.506428
+    },
+    "j": {
+      "value": -0.183333,
+      "low": -0.462963,
+      "high": 0.1
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 3,
+    "design": true,
+    "recorded": "2026-12-02",
+    "source": "stored",
+    "reason": null
+  }
+}

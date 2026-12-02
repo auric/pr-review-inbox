@@ -18,6 +18,7 @@ import {
   type Variant,
   type VerifierOutcome,
 } from "../../shared/dto";
+import { verdictText } from "../../shared/verdicts";
 
 // The inline limits of profileInput in src/shared/dto.ts. tests/ui/profiles.test.ts pins them.
 export const LIMITS = {
@@ -306,41 +307,25 @@ export type Change =
 export const withVariant = (list: readonly Variant[], v: Variant, on: boolean): Variant[] =>
   VARIANTS.filter((x) => (x === v ? on : list.includes(x)));
 
-// The switches of the closed "Experimental" fold of each profile: variant, label, help. None has a proven gain on current prompts.
-export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, string])[] = [
-  [
-    "lenses3",
-    "Three focused passes",
-    "Three passes, each with a different focus, then one merged list. About 5 times the usage. More findings, but no proven gain.",
-  ],
-  ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run. Not measured."],
-  ["architecture", "Design rules", "Adds rules for design problems. Not measured alone."],
-  [
-    "obligations",
-    "Companion edits and criteria",
-    "Checks companion edits and the task's acceptance criteria. Not measured on current prompts.",
-  ],
-  [
-    "second-look",
-    "Second look",
-    "After the review, one more run reads the findings and looks only for missed problems. More usage. Not measured.",
-  ],
+// The switches of the closed "Experimental" fold of each profile: variant, label, description. The help adds the recorded verdict
+// (src/shared/verdicts.json). A description never states a measured result.
+const FOLD: readonly (readonly [Extract<Variant, Part>, string, string])[] = [
+  ["lenses3", "Three focused passes", "Three passes, each with a different focus, then one merged list."],
+  ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run."],
+  ["architecture", "Design rules", "Adds rules for design problems."],
+  ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria."],
+  ["second-look", "Second look", "After the review, one more run reads the findings and looks only for missed problems."],
   [
     "what-else",
     "What else?",
-    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. About 10% more usage. Replaces Second look. Three focused passes and Thorough review turn it off. No proven gain.",
+    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Replaces Second look. Three focused passes and Thorough review turn it off.",
   ],
-  [
-    "verify-scope",
-    "Check scope",
-    "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect. Not measured.",
-  ],
-  [
-    "spec-focus",
-    "Spec checks",
-    "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals. Not measured.",
-  ],
+  ["verify-scope", "Check scope", "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect."],
+  ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
 ];
+export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, string])[] = FOLD.map(
+  ([v, label, description]) => [v, label, `${description} ${verdictText(v)}`] as const,
+);
 
 // The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
 export const SHIPPED_FIELDS = [

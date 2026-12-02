@@ -588,3 +588,63 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - Attribution: turn 2 alone gives 4 must-finds over 3 runs (+1.33 per run, +4.8 points). It costs about $0.165 per run (+10% of the baseline cost). The rest of the gain is turn-1 run-to-run spread, because turn 1 is the unchanged default finder.
 - The compare warns that the profile revisions differ.
 - The variant stays hidden until the user decides.
+
+### 2026-12-02: verdict of what-else, stored files (eval:measure record)
+
+- what-else: inconclusive (2026-12-02, stored files), class addon, d +4.8 (+1.4 to +7.8) points, c 1.36 (1.23 to 1.51) whole run, j -0.183 (-0.463 to +0.100), 10 cases, 3 variant repeats, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of second-look, stored files (eval:measure record)
+
+- second-look: fail-cost (2026-12-02, stored files), class addon, d +10.7 (+0.0 to +21.7) points, c 2.00 (1.62 to 2.52) whole run, j -0.250 (-0.500 to +0.000), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of twice-small, stored files (eval:measure record)
+
+- twice-small: inconclusive (2026-12-02, stored files), class addon, d +3.3 (+0.0 to +6.3) points, c 1.42 (1.22 to 1.64) whole run, j +0.024 (-0.057 to +0.105), 41 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of spec-focus, stored files (eval:measure record)
+
+- spec-focus: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-11.4 to +19.0) points, c 1.07 (0.85 to 1.41) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of style55, stored files (eval:measure record)
+
+- style55: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-10.0 to +11.7) points, c 1.03 (0.85 to 1.26) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of lenses3, stored files (eval:measure record)
+
+- lenses3: fail-cost (2026-12-02, stored files), class arms, d +12.5 (-3.6 to +30.4) points, c 4.72 (4.18 to 5.38) whole run, j +0.250 (-0.300 to +0.889), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-02: verdict of verify-scope, stored files (eval:measure record)
+
+- verify-scope: inconclusive (2026-12-02, stored files), class replay, d +0.0 (-4.3 to +4.8) points, c 1.00 (0.99 to 1.01) whole run, j -0.150 (-0.400 to +0.100), 10 cases, 2 variant repeats, design set. Control repeats: 2.
+
+### 2026-12-02: architecture not measured (eval:measure record)
+
+- architecture: not-measured (2026-12-02). The current eval sets cannot measure it.
+
+### 2026-12-02: git-history not measured (eval:measure record)
+
+- git-history: not-measured (2026-12-02). Its pilot has no labels under the current score.
+
+### 2026-12-02: handoff not measured (eval:measure record)
+
+- handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
+
+### 2026-12-02: obligations not measured (eval:measure record)
+
+- obligations: not-measured (2026-12-02). Its replay on the current set has not run.
+
+### 2026-12-02: show-unsure not measured (eval:measure record)
+
+- show-unsure: not-measured (2026-12-02). No rescore of the current set has run yet.
+
+### 2026-12-02: stack not measured (eval:measure record)
+
+- stack: not-measured (2026-12-02). Measured only on its own probe set.
+
+### 2026-12-02: submodules not measured (eval:measure record)
+
+- submodules: not-measured (2026-12-02). Measured only on its own probe set.
+
+### 2026-12-02: twice not measured (eval:measure record)
+
+- twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.

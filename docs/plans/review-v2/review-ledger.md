@@ -108,6 +108,28 @@ Decision values: "user decided" means that the source records a user answer. "re
 | Minor fold: variant "minor-fold", WP-MF1 and WP-MF2 | minor-fold.md | defaults by the orchestrator (section 10); paused by the user on 2026-11-21 | Paused after the Gate MF-A probe (2026-11-21); removed 2026-11-28 | e56c6ce; minor-fold.md section 6.7 | The probe passed rules 2 to 4: polishRecall 100%, polishTraps 0, recall 87.5% to 91.7%, trap rate 0 on both sides. Rule 1 failed: the judge gives fp to the TODO bug, "not a merge blocker". No local-set run. WP-MF3 is not started. |
 | Postable risks: link a confirmed risk to its draft (WP-PR0) | postable-risks.md | recommended; section 8 user decided (2026-11-21) | WP-PR1 and WP-PR2 built with WP-RC4 | None | Only found risks make drafts since prompt 2.9, so the fromRisk question counts (Q3) stay at 0. |
 
+### Recorded verdicts
+
+`bun run eval:measure -- record` writes this block from `src/shared/verdicts.json` (measurement.md B4). Do not edit it by hand. d is the recall delta in points, c the cost ratio, and j the judge fp delta per run, each with its 90% interval.
+
+<!-- verdicts:begin -->
+- architecture: not-measured (2026-12-02). The current eval sets cannot measure it.
+- git-history: not-measured (2026-12-02). Its pilot has no labels under the current score.
+- handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
+- lenses3: fail-cost (2026-12-02, stored files), class arms, d +12.5 (-3.6 to +30.4) points, c 4.72 (4.18 to 5.38) whole run, j +0.250 (-0.300 to +0.889), 10 cases, 1 variant repeat, design set.
+- obligations: not-measured (2026-12-02). Its replay on the current set has not run.
+- second-look: fail-cost (2026-12-02, stored files), class addon, d +10.7 (+0.0 to +21.7) points, c 2.00 (1.62 to 2.52) whole run, j -0.250 (-0.500 to +0.000), 10 cases, 1 variant repeat, design set.
+- show-unsure: not-measured (2026-12-02). No rescore of the current set has run yet.
+- spec-focus: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-11.4 to +19.0) points, c 1.07 (0.85 to 1.41) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set.
+- stack: not-measured (2026-12-02). Measured only on its own probe set.
+- style55: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-10.0 to +11.7) points, c 1.03 (0.85 to 1.26) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set.
+- submodules: not-measured (2026-12-02). Measured only on its own probe set.
+- twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.
+- twice-small: inconclusive (2026-12-02, stored files), class addon, d +3.3 (+0.0 to +6.3) points, c 1.42 (1.22 to 1.64) whole run, j +0.024 (-0.057 to +0.105), 41 cases, 1 variant repeat, design set.
+- verify-scope: inconclusive (2026-12-02, stored files), class replay, d +0.0 (-4.3 to +4.8) points, c 1.00 (0.99 to 1.01) whole run, j -0.150 (-0.400 to +0.100), 10 cases, 2 variant repeats, design set.
+- what-else: inconclusive (2026-12-02, stored files), class addon, d +4.8 (+1.4 to +7.8) points, c 1.36 (1.23 to 1.51) whole run, j -0.183 (-0.463 to +0.100), 10 cases, 3 variant repeats, design set.
+<!-- verdicts:end -->
+
 ## 4. Order and dependencies
 
 1. "preexisting" passed Gate A and shipped in prompt 2.9. "refute-issue" failed Gate VR-A and was removed on 2026-11-27. "callers" was removed on 2026-11-28. A new candidate needs the SG-A baseline (section 2).

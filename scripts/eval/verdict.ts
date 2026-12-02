@@ -6,6 +6,7 @@
 // ID, no path, and no finding text.
 import { parseArgs } from "node:util";
 import type { Variant } from "../../src/shared/dto";
+import { CLASSES, type Class, type State } from "../../src/shared/verdicts";
 import { baseRevision, onlyCases, readResult, refusal } from "./compare";
 import { VERIFY_ONLY } from "./run";
 import {
@@ -30,8 +31,7 @@ export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2
 --design: the result file of the design set. A compared case in it refuses a pass.
 --final: this is the planned final block. Without it, no pass.`;
 
-export const CLASSES = ["arms", "addon", "replay", "rescore"] as const;
-export type Class = (typeof CLASSES)[number];
+export { CLASSES, type Class, STATES, type State } from "../../src/shared/verdicts";
 
 // measurement.md B1: the variants whose extra pass marks its items with pass 2.
 export const ADD_ON: readonly string[] = ["what-else", "second-look", "twice-small", "twice"] satisfies Variant[];
@@ -70,9 +70,6 @@ export const VERDICT_RULE = {
 } as const;
 // The float error of a mean, so a value exactly at a limit counts as at the limit (as noiseRule does).
 const EPS = 1e-9;
-
-export const STATES = ["fail-cost", "fail-fp", "harm", "no-gain", "pass", "inconclusive", "not-measured"] as const;
-export type State = (typeof STATES)[number];
 
 // One result of an arm with its eval:label labels.
 export type Arm = { r: EvalResult; g?: Grounding };
@@ -457,6 +454,29 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   return out.join("\n");
 }
 
+export type StoredOptions = { control: string; variant: string; cls?: Class; casesFrom?: string; design?: string; final: boolean };
+// The estimates and the verdict of stored result files: each file is cut to the --cases-from cases before the repeats pool. variants: the
+// variants that the variant profile has and the control profile lacks. eval:measure record calls it too.
+export async function storedVerdict(o: StoredOptions) {
+  // label.ts imports compare.ts, so it loads here.
+  const { loadGrounding } = await import("./label");
+  const idsOf = (p: string | undefined) => (p === undefined ? undefined : new Set(readResult(p).cases.map((c) => c.id)));
+  const only = idsOf(o.casesFrom);
+  const arm = (list: string) =>
+    pool(
+      list.split(",").map((p) => {
+        const r = readResult(p);
+        return { r: only ? onlyCases(r, only) : r, g: loadGrounding(r) };
+      }),
+    );
+  const [control, variant] = [arm(o.control), arm(o.variant)];
+  const derived = storedClass(control.r, variant.r);
+  const e: Estimates = { ...estimate(control, variant, chosenClass(o.cls, derived)), derived };
+  const design = idsOf(o.design);
+  const variants = variantsOf(variant.r).filter((v) => !variantsOf(control.r).includes(v));
+  return { e, v: verdictOf(e, { final: o.final, design }), design, variants };
+}
+
 // The CLI. eval:measure verdict calls it too. Returns the exit code.
 export async function main(argv: string[]): Promise<number> {
   try {
@@ -474,21 +494,15 @@ export async function main(argv: string[]): Promise<number> {
     });
     const asked = values.class as Class | undefined;
     if (!values.control || !values.variant || (asked !== undefined && !CLASSES.includes(asked))) throw new Error(USAGE);
-    // label.ts imports compare.ts, so it loads here.
-    const { loadGrounding } = await import("./label");
-    const idsOf = (p: string | undefined) => (p === undefined ? undefined : new Set(readResult(p).cases.map((c) => c.id)));
-    const only = idsOf(values["cases-from"]);
-    const arm = (list: string) =>
-      pool(
-        list.split(",").map((p) => {
-          const r = readResult(p);
-          return { r: only ? onlyCases(r, only) : r, g: loadGrounding(r) };
-        }),
-      );
-    const [control, variant] = [arm(values.control), arm(values.variant)];
-    const derived = storedClass(control.r, variant.r);
-    const e = { ...estimate(control, variant, chosenClass(asked, derived)), derived };
-    console.log(reportText(e, verdictOf(e, { final: values.final === true, design: idsOf(values.design) })));
+    const { e, v } = await storedVerdict({
+      control: values.control,
+      variant: values.variant,
+      cls: asked,
+      casesFrom: values["cases-from"],
+      design: values.design,
+      final: values.final === true,
+    });
+    console.log(reportText(e, v));
     return 0;
   } catch (e) {
     console.error((e as Error).message);

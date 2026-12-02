@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/measurement.md B2 and MS4: a wave of review variants in blocks against one control. Each block runs, labels,
-// and gives the MS3 verdict of each arm. "verdict" gives the offline verdict of stored result files. Usage: see USAGE.
+// and gives the MS3 verdict of each arm. "verdict" gives the offline verdict of stored result files. "record" writes a verdict to the repo
+// (record.ts). Usage: see USAGE.
 // Exit codes: 0 done, 1 a failed step, 2 a usage error, a refusal, or no --real (the plan prints), 3 the usage limit (run the same
 // command again after the reset), 130 stopped. The output and the wave files hold no case ID and no finding text.
 import { createHash } from "node:crypto";
@@ -21,6 +22,7 @@ import { type Arm, type Class, classOf, estimate, reportText, type State, VERDIC
 
 export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--design <result.json>] [--real] [--runner <command> <args...>]
        bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json>] [--final]
+       bun run eval:measure -- record <wave folder> | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
 An arm is <variant>[+<variant>]@<subset>. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --effort: the effort of all runs. Default: medium. --design: the result file of the design set. A compared case in it refuses a pass.
@@ -677,6 +679,8 @@ function verdictCli(argv: string[]): Promise<number> {
 
 export async function main(argv: string[], deps: Deps = DEPS): Promise<number> {
   if (argv[0] === "verdict") return verdictCli(argv.slice(1));
+  // record.ts imports this module.
+  if (argv[0] === "record") return (await import("./record")).main(argv.slice(1));
   const o = parseMeasure(argv);
   if ("error" in o) {
     console.error(`${o.error}\n${USAGE}`);

@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { MAX_NOTE, MAX_PROFILES, type ProfileInput, profileInput, profileList } from "../../src/shared/dto";
+import { verdictText } from "../../src/shared/verdicts";
 import {
   ADD_ID,
   ADVANCED_FIELDS,
@@ -501,15 +502,19 @@ describe("stack, submodules, twice, and git history switches", () => {
     // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
     const [, label, help] = EXPERIMENTAL.find(([v]) => v === "what-else") ?? [];
     expect(label).toBe("What else?");
-    expect(help).toContain("About 10% more usage.");
     expect(help).toContain("Replaces Second look.");
     expect(help).toContain("Three focused passes and Thorough review turn it off.");
     expect(withVariant(["second-look"], "what-else", true)).toEqual(["second-look", "what-else"]);
-    // The miss analysis of 2026-11-28: the two newest switches say that no eval measured them.
+    // measurement.md B6: the help ends with the recorded verdict (src/shared/verdicts.json), which names its usage.
+    expect(help).toContain(verdictText("what-else"));
+    expect(help).toContain("Compared with the review without it: known problems found");
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "verify-scope" || v === "spec-focus")) {
-      expect(help.endsWith("Not measured."), v).toBe(true);
+      expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);
     }
+    // The user decision of 2026-12-02: the help of handoff and architecture says that the current sets cannot measure them.
+    for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "handoff" || v === "architecture"))
+      expect(help.endsWith("Not measured. The current eval sets cannot measure it."), v).toBe(true);
     for (const [, label, help] of EXPERIMENTAL) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);

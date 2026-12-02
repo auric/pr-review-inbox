@@ -815,7 +815,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   const handoff = field(page, "Helper handoff", 1);
   await expect(handoff).not.toBeChecked();
   await expect(page.locator("#profile-0-handoff-help")).toHaveText(
-    "Helper agents report their open questions and risks to the main run. Not measured.",
+    "Helper agents report their open questions and risks to the main run. Not measured. The current eval sets cannot measure it.",
   );
   await handoff.check();
   await saved(page);
