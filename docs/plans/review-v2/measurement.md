@@ -1,6 +1,6 @@
 # Measurement system for review variants: plan (2026-12-01)
 
-Status: plan by the Fable planner, 2026-12-01. Build approved by the user on 2026-12-01 (tools only). Paid runs (wave 1) wait for the user. This plan replaces docs/plans/review-v2/remeasure.md, which was never approved.
+Status: plan by the Fable planner, 2026-12-01. Build approved by the user on 2026-12-01 (tools only). Paid runs (wave 1) still wait for the user's start. This plan replaces docs/plans/review-v2/remeasure.md, which was never approved.
 
 All paths are relative to the repository root.
 
@@ -31,6 +31,7 @@ The class comes from code, not from a per-variant choice.
 | arms | handoff, architecture, spec-focus, lenses3, style55, git-history, stack, submodules | `pairedDelta` of control and variant | none |
 
 - Add-on cost is the pass-2 find cost plus the paired check-phase delta, over the control cost.
+- When a run records no pass-2 cost, the add-on c is the whole-run ratio (decided 2026-12-02). twice and twice-small never record it, and older files lack it.
 - Other cost is the geometric mean of per-case paired ratios, with the PR-group bootstrap (`BOOTSTRAP`, score.ts:905).
 - Judge fp gets the same bootstrap on its per-case deltas.
 
@@ -101,12 +102,12 @@ Wave 1 (paid, in this order; waits for the user):
 | 3 | verify-scope and obligations replays of step 1; block 2 only if open | 82 to 164 | $56 to $112 | 2 to 4 | yes for no-gain |
 | 4 | obligations on the 11 probe-obl cases, 3 blocks, 2 arms | 66 | $10 to $20 | 1.1 | yes, on its target |
 | 5 | what-else on the 31 holdout cases; block 2 only if open | 31 to 62 | $120 to $260 | 3.5 to 7 | no-gain after block 1; pass needs block 2 |
-| 6 | handoff on the large cases, 2 blocks | 2K (K unverified) | $100 to $140 at K = 10 | about 4 | cost, judge fp, mechanism only |
-| 7 | architecture on the 10-case subset, 2 blocks | 20 | $32 to $52 | 1.3 to 2 | cost and judge fp only |
-| 8 | Optional: stack and submodules probe reruns | about 45 | about $13 | 1 | probe verdict |
+| 6 | Not run (user, 2026-12-02): handoff on the large cases, 2 blocks | 2K (K unverified) | $100 to $140 at K = 10 | about 4 | cost, judge fp, mechanism only |
+| 7 | Not run (user, 2026-12-02): architecture on the 10-case subset, 2 blocks | 20 | $32 to $52 | 1.3 to 2 | cost and judge fp only |
+| 8 | Stack and submodules probe reruns (runs, user, 2026-12-02) | about 45 | about $13 | 1 | probe verdict |
 
 - Labels add about $12 to $25.
-- Total: about $545 to $825 and 20 to 26 run hours, so 2 to 3 days. Without steps 6 and 7: about $415 to $630.
+- Total: steps 6 and 7 do not run, so wave 1 costs about $415 to $630 with step 8 and labels included.
 - No rerun: spec-focus (20 runs cannot conclude; it keeps its wave-0 interval), second-look and lenses3 (cost is decided), style55, twice-small, twice, git-history.
 
 ## D. Risks, questions, and what not to build
@@ -120,9 +121,9 @@ Questions for the user:
 1. Decided by the user on 2026-12-01: yes. The B3 verdict rule applies, with the "inconclusive" state, the clause "lower bound above 0", and holdout cases for a pass.
 2. Decided by the user on 2026-12-01: yes. The official recall gain of an add-on variant counts only the must-finds that the extra pass adds and no pass-1 item raised. The report also shows pass-1 recall against the control and any must-find that the shared check drops, as information rows.
 3. Decided by the user on 2026-12-01: the cost ratio is the geometric mean of the per-case paired ratios, with a 90% interval.
-4. Do steps 6 and 7 run? They cannot show a recall gain. The other choice is the text "cannot be measured with the current sets".
-5. Do git-history (decision of 2026-11-27) and twice (no Gate T-A) stay without paid runs? Does step 8 run?
-6. Which model ID do the runs pin?
+4. Decided by the user on 2026-12-02: steps 6 and 7 do not run. The help texts of handoff and architecture say that the current sets cannot measure them.
+5. Decided by the user on 2026-12-02: git-history and twice stay without paid runs. Step 8 (the stack and submodules probe reruns) runs.
+6. Decided by the user on 2026-12-02: the runs pin claude-opus-5-5.
 
 Do not build:
 - A statistics dependency, or a token cost metric (tokens vary with the same turns as cost).

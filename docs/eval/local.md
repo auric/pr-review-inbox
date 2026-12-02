@@ -362,7 +362,8 @@ bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<mo
 
 - The repeats of several files of one arm pool, paired by case ID. `--cases-from` keeps only the cases of that file on both arms. `--design` gives the design set: a compared case in it refuses a pass. Without `--final`, no pass.
 - The class comes from the variants that the variant profile has and the control profile lacks. No such variant gives arms.
-- `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Stored add-on files hold no pass-2 cost, so only arms gives them a cost verdict. Another `--class` must be the derived class.
+- For class addon, c is the add-on cost when each variant run records a pass-2 cost. When one run records none, c is the whole-run ratio for the whole arm, and the report says so. twice, twice-small, and older files record no pass-2 cost.
+- `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Another `--class` must be the derived class.
 - An add-on arm in which no run has an item of pass 2 gives not-measured, never no-gain. The report gives the count of runs with an item of pass 2.
 - `bun scripts/eval/verdict.ts --control <a.json> --variant <b.json>` takes the same flags.
 

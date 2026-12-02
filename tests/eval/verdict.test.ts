@@ -287,18 +287,23 @@ describe("costRatio (measurement.md B1, user decision 2026-12-01)", () => {
     expect(c.addOn?.pass2).toBeCloseTo(0.05, 12);
     expect(c.addOn?.check).toBeCloseTo(0.1, 12);
     expect(c.addOn?.missing).toBe(0);
+    expect(c.addOn?.estimator).toBe("add-on");
     expect(c.addOn?.whole?.value).toBeCloseTo(1.6, 12);
   });
 
-  test("add-on: a run without the whatElse or secondLook cost makes that part not computable", () => {
+  test("add-on: one run without the whatElse or secondLook cost makes c the whole-run ratio for the arm", () => {
     const a = result(two, [run(ID(1), 1, []), run(ID(2), 1, [])]);
-    const b = result(two, [run(ID(1), 1, [], { whatElse: { found: 1 } }), run(ID(2), 1, [], { secondLook: { found: 1, costUsd: 0.2 } })]);
+    const b = result(two, [
+      run(ID(1), 1, [], { usage: usage(1.5), whatElse: { found: 1 } }),
+      run(ID(2), 1, [], { usage: usage(2), secondLook: { found: 1, costUsd: 0.2 } }),
+    ]);
     const c = costRatio(a, b, true);
-    expect(c.ratio).toBeNull();
-    expect(c.addOn).toMatchObject({ pass2: null, missing: 1, runs: 2, check: 0 });
-    expect(c.addOn?.whole?.value).toBeCloseTo(1, 12);
+    expect(c.addOn).toMatchObject({ pass2: null, missing: 1, runs: 2, check: 0, estimator: "whole" });
+    expect(c.ratio?.value).toBeCloseTo(Math.sqrt(1.5 * 2), 12);
+    expect(c.ratio).toEqual(c.addOn?.whole ?? null);
     const older = result(two, [run(ID(1), 1, [item("p2", { pass: 2 })]), run(ID(2), 1, [])]);
-    expect(costRatio(a, older, true).addOn).toMatchObject({ pass2: null, missing: 2 });
+    expect(costRatio(a, older, true).addOn).toMatchObject({ pass2: null, missing: 2, estimator: "whole" });
+    expect(costRatio(a, older, true).ratio?.value).toBeCloseTo(1, 12);
   });
 });
 
@@ -411,14 +416,30 @@ describe("estimate and reportText", () => {
     for (const s of [ID(1), ID(2), ID(3), "quokka", "zebra", "secret", "noise"]) expect(text).not.toContain(s);
   });
 
-  test("addon: the report gives the add-on rows and a not computable pass-2 cost", () => {
+  test("addon: the report gives the add-on rows and the whole-run c when no run records a pass-2 cost", () => {
     const e = estimate({ r: ADD_CONTROL, g: G }, { r: ADD_VARIANT, g: G }, "addon");
     const text = reportText(e, verdictOf(e, { final: false }));
     expect(text).toContain("Information: add-on must-finds per repeat: 1. By the shown-only rule");
     expect(text).toContain("Pass-2 find cost: not computable (5 of 5 variant runs record no whatElse or secondLook cost)");
-    expect(text).toContain("c (control + pass-2 find + check-phase delta, over control): not computable.");
+    expect(text).toContain("c, estimator whole run (no pass-2 cost recorded), variant over control run cost: ");
+    expect(text).not.toContain("Whole-run cost ratio");
     expect(text).toContain("variant 1.00; control (all items) 0.00");
     for (const s of ["quokka", "zebra", "secret"]) expect(text).not.toContain(s);
+  });
+
+  test("addon: a recorded pass-2 cost names the add-on estimator and keeps the whole-run ratio as information", () => {
+    const cost = {
+      ratio: { value: 1.15, low: 1.1, high: 1.2 },
+      cases: 2,
+      skipped: 0,
+      addOn: { pass2: 0.05, missing: 0, runs: 4, check: 0.1, whole: { value: 1.6, low: 1.5, high: 1.7 }, estimator: "add-on" as const },
+    };
+    const text = reportText(est({ cls: "addon", cost }), { state: "inconclusive", why: "x" });
+    expect(text).toContain(
+      "c, estimator add-on (control + pass-2 find + check-phase delta, over control): 1.15, 90% interval 1.10 to 1.20",
+    );
+    expect(text).toContain("Pass-2 find cost: +5.0% of the control cost. Check-phase delta: +10.0% of the control cost.");
+    expect(text).toContain("Whole-run cost ratio (information): 1.60, 90% interval 1.50 to 1.70");
   });
 
   test("refuses arms of other fixtures, and warns when the arms differ in more than their variants", () => {

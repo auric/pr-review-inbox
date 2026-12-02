@@ -55,8 +55,7 @@ const variantsOf = (r: EvalResult) => [...((r.profile.variants as string[] | und
 export const storedClass = (control: EvalResult, variant: EvalResult): Class =>
   classOf(variantsOf(variant).filter((v) => !variantsOf(control).includes(v)));
 
-// --class: the class to use, or why it is refused. An explicit arms is allowed on any variant: wave 0 needs it for a cost verdict of
-// stored add-on files, which hold no pass-2 cost.
+// --class: the class to use, or why it is refused. An explicit arms is allowed on any variant.
 export function chosenClass(asked: Class | undefined, derived: Class): Class {
   if (asked === undefined || asked === derived || asked === "arms") return asked ?? derived;
   throw new Error(`Refused: --class ${asked} does not fit the variant. Its class is ${derived}. Only arms can override it.`);
@@ -249,12 +248,20 @@ function geoMean(xs: { group: string; ratio: number }[]): Interval | null {
 
 // ratio: c of the verdict, null when it cannot be computed. cases: the paired cases with a cost on both arms. skipped: the others.
 // addOn: pass2 and check are the means over the cases of the pass-2 find cost and of the paired check-phase delta, each over the control
-// cost of the case; null when not computable. missing: the variant runs without a pass-2 cost. whole: the whole-run ratio.
+// cost of the case; null when not computable. missing: the variant runs without a pass-2 cost. whole: the whole-run ratio. estimator:
+// "whole" when a variant run records no pass-2 cost, so c is the whole-run ratio (measurement.md B1, decided 2026-12-02).
 export type Cost = {
   ratio: Interval | null;
   cases: number;
   skipped: number;
-  addOn?: { pass2: number | null; missing: number; runs: number; check: number | null; whole: Interval | null };
+  addOn?: {
+    pass2: number | null;
+    missing: number;
+    runs: number;
+    check: number | null;
+    whole: Interval | null;
+    estimator: "add-on" | "whole";
+  };
 };
 
 // measurement.md B1 and question 3 (user decision 2026-12-01): the geometric mean of the per-case paired ratios of the mean run cost,
@@ -281,11 +288,14 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
   };
   const pass2 = share((x) => (x.p2 === null ? null : x.p2 / x.ca));
   const check = share((x) => (x.check === null ? null : x.check / x.ca));
+  const estimator = pass2 === null ? "whole" : "add-on";
   const ratio =
-    pass2 === null || check === null
-      ? null
-      : geoMean(costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })));
-  return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole } };
+    pass2 === null
+      ? whole
+      : check === null
+        ? null
+        : geoMean(costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })));
+  return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole, estimator } };
 }
 
 // j: the paired judge fp delta per run, variant - control (score.ts judgeFpDeltas). a, b: the judge fp per run of each arm. unlabeled:
@@ -413,9 +423,13 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   if (cost.addOn) {
     const a = cost.addOn;
     out.push(
-      `c (control + pass-2 find + check-phase delta, over control): ${cost.ratio ? `${ci(cost.ratio)} (geometric mean over ${many(cost.cases, "case")}${skipped})` : "not computable"}.`,
+      `c, estimator ${a.estimator === "whole" ? "whole run (no pass-2 cost recorded), variant over control run cost" : "add-on (control + pass-2 find + check-phase delta, over control)"}: ${cost.ratio ? `${ci(cost.ratio)} (geometric mean over ${many(cost.cases, "case")}${skipped})` : "not computable"}.`,
       `Pass-2 find cost: ${a.pass2 === null ? `not computable (${a.missing} of ${many(a.runs, "variant run")} record no whatElse or secondLook cost)` : `${pct(a.pass2)} of the control cost`}. Check-phase delta: ${a.check === null ? "not computable (a run has no check phase usage)" : `${pct(a.check)} of the control cost`}.`,
-      `Whole-run cost ratio (information): ${a.whole ? `${ci(a.whole)} (geometric mean over ${many(cost.cases, "case")}${skipped})` : "not computable"}.`,
+      ...(a.estimator === "add-on"
+        ? [
+            `Whole-run cost ratio (information): ${a.whole ? `${ci(a.whole)} (geometric mean over ${many(cost.cases, "case")}${skipped})` : "not computable"}.`,
+          ]
+        : []),
     );
   } else
     out.push(

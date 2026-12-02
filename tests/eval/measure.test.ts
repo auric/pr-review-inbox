@@ -454,6 +454,8 @@ describe("eval:measure verdict (offline)", () => {
     const derived = await capture(() => main(["verdict", control, variant]));
     expect(derived.code).toBe(0);
     expect(derived.text).toContain("Class addon. Control: 1 repeat, 2 runs.");
+    expect(derived.text).toContain("Verdict: fail-cost.");
+    expect(derived.text).toContain("c, estimator whole run (no pass-2 cost recorded), variant over control run cost: 2.00");
     const arms = await capture(() => main(["verdict", control, variant, "--class", "arms"]));
     expect(arms.code).toBe(0);
     expect(arms.text).toContain("Verdict: fail-cost.");
