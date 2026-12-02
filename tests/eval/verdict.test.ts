@@ -513,8 +513,14 @@ describe("verdict.ts CLI", () => {
     for (const s of ["quokka", TMP, "results", "zebra"]) expect(r.stdout).not.toContain(s);
   });
 
+  test("without --class, the class comes from the variants of the files (MS4)", () => {
+    const r = cli(["--control", files.control, "--variant", files.v1]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("\nClass arms. Control:");
+  });
+
   test("a missing flag or an unknown class prints the usage and exits 2", () => {
-    expect(cli(["--control", files.control, "--variant", files.v1]).code).toBe(2);
+    expect(cli(["--control", files.control]).code).toBe(2);
     const r = cli(["--control", files.control, "--variant", files.v1, "--class", "other"]);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("Usage: bun scripts/eval/verdict.ts");

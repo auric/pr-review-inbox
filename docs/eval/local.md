@@ -330,6 +330,46 @@ Ship decisions use grounded metrics only. Grounded metrics come from the matcher
 - Gate: build variant "quotes" only when the shares of judge fp are clearly above those of judge tp and must-find.
 - Give the `baseline` folder, not `eval-results/w1`. That folder also holds the probe smoke run, and a `baseline-earlier-<stamp>` folder of a cut run, which the current build of the set refuses.
 
+## Measure a variant (eval:measure)
+
+`bun run eval:measure` runs a wave of docs/plans/review-v2/measurement.md: the control and each arm in blocks, the labels, and the verdict of each arm after each block. Point `REVIEW_LOOP_EVAL_LOCAL` at the frozen set and `CLAUDE_CONFIG_DIR` at the run account first.
+
+```
+bun run eval:measure -- --arms what-else@out:<pilot result.json>,verify-scope@all --blocks 2 --model <model ID> --results <folder> --real
+```
+
+- An arm is `<variant>[+<variant>]@<subset>`. `in:<result.json>` takes the cases of that file, and `out:<result.json>` takes the other cases of the local set. The file must come from the same build of the set. `large` takes the cases whose case field `large` is true (rules 5). `all` takes all cases.
+- `large` here is the case field. It is not the `--large` rule of eval:ab, which takes the cases that give the shipped profile the rl-reviewer agent.
+- The class of an arm comes from its variants. obligations and verify-scope are replay. show-unsure is rescore. what-else, second-look, twice-small, and twice are addon. All other variants are arms. The command refuses an arm with variants of two classes.
+- The control is the shipped profile without a variant. It runs the cases of all arms in each block, also after an arm stops. The wave ends when no arm is live.
+- Without `--real`, the command prints the plan: the arms with their classes and case counts, the block order, the runs per block, and the files. For an existing wave folder, it also prints the saved states and the open label work. It starts no CLI, writes nothing, and exits with code 2.
+- `--real` needs `--model`. All runs get the same `--model` and `--effort` (default medium). Before block 1, the command checks `claude auth status` and writes `plan.json`: a hash of the case IDs of each arm, the blocks, the verdict rule, the commit and the dirty state, the model, the effort, the CLI version, and authMethod.
+- Block order: an odd block runs the control, then the arms in the given order. An even block runs the arms in reverse order, then the control. A replay or rescore arm runs right after the control, because it uses the control recording (`--replay-find`, or the `--show-unsure` rescore).
+- The control and each arm have a folder in the results folder with one result file. Block 1 starts the file. Each later block extends it with run.ts `--resume <file> --repeat <block>`. A run that failed in a block runs again in the next block.
+- After each block, eval:label runs on each file with new runs. Then each arm gets its verdict against the control on the cases of the arm. Only fail-cost, fail-fp, harm, and no-gain stop an arm before its final block. A pass needs the final block. The block count does not change.
+- `state.json` keeps the state of the control and each arm after each step: planned, running(b), ran(b) (the labels are open), labelled(b), next(b), stopped(state), or final(state). The transition table is in scripts/eval/measure.ts.
+- A usage limit in a run or in eval:label saves the state and exits with code 3. Run the same command again after the limit resets. It continues at the cut step.
+- Refusals, with exit code 2: a block when the commit or the dirty state differs from `plan.json`, a rerun with other arms, blocks, model, effort, or design set, and a results folder that holds result files that the wave did not make. New runs never pool with stored runs. A new CLI version between blocks prints a warning only.
+- A paid wave writes only in the results folder and in the labels folder of the local set (`<set>/labels/`, the eval:label store). The results folder must not change the git state of the checkout: use a folder outside it or in `eval-results/`.
+- The output names no case and shows no finding text.
+- Exit codes: 0 done, 1 a failed step, 2 a usage error, a refusal, or no `--real`, 3 the usage limit, 130 stopped.
+
+### Offline verdict
+
+```
+bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<more.json>] [--cases-from <c.json>] [--design <d.json>] [--final] [--class arms]
+```
+
+- The repeats of several files of one arm pool, paired by case ID. `--cases-from` keeps only the cases of that file on both arms. `--design` gives the design set: a compared case in it refuses a pass. Without `--final`, no pass.
+- The class comes from the variants that the variant profile has and the control profile lacks. No such variant gives arms.
+- `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Stored add-on files hold no pass-2 cost, so only arms gives them a cost verdict. Another `--class` must be the derived class.
+- An add-on arm in which no run has an item of pass 2 gives not-measured, never no-gain. The report gives the count of runs with an item of pass 2.
+- `bun scripts/eval/verdict.ts --control <a.json> --variant <b.json>` takes the same flags.
+
+### Cut the cases of a comparison
+
+`bun run eval:compare -- <a.json> <b.json> --cases-from <c.json>` compares only the cases of the third file on both sides. The cut pairs the common cases by case truth, not by the set fingerprint. So a cut full-set result pairs with a subset result, and the labels still apply.
+
 ## Seeded set (eval:seed)
 
 `bun run eval:seed -- <command>` makes the seeded set of docs/plans/review-v2/seeded-truth.md. It plants defects (seeds) into the natural set, checks them, and builds a frozen set in `eval-seeds/set/`. The seeds hold private code, and git ignores `eval-seeds/`. `REVIEW_LOOP_EVAL_SEEDS` sets another seeds folder. The natural set is the folder of `REVIEW_LOOP_EVAL_LOCAL` (default `eval-local/`). Build it, and run the last eval:ab step of Gate A, before you seed.

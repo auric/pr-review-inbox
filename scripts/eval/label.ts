@@ -860,6 +860,10 @@ function openWork(groups: Group[], lists?: Map<string, Record<string, string[]>>
   return { chunks: chunks + cross, cross, findings, calibrations, gold };
 }
 
+// eval:measure without --real: the open work of result files with no CLI run, no git call, and no write. A case without a stored
+// changed-file list gives no cross-file pairs here, so the count is a lower bound.
+export const openLabelWork = (files: string[]) => openWork(groupsOf(files.map((file) => ({ file, r: readResult(file) }))));
+
 // The changed files of each case without a stored list, from the merge base to the head, as workspace.ts gives BASE to the judge.
 // --no-renames lists both paths of a rename. Git only, no CLI run. A case whose repository fails keeps no list and gets no cross-file
 // pairs. save: store the lists also in a label set without a store, so a plan without --real writes no new store. Returns the lists by

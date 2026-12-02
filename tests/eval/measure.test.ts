@@ -1,0 +1,871 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/review-v2/measurement.md MS4: bun run eval:measure. Stand-ins of run.ts and label.ts drive the wave logic on a temp local
+// set; one wave runs the real run.ts and eval:label with the fake CLI. Every CLI path gets the fake CLI. No real claude.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { setFingerprint } from "../../scripts/eval/cases";
+import {
+  advance,
+  blockOrder,
+  casesHash,
+  DEPS,
+  type Deps,
+  FAIL,
+  main,
+  type Plan,
+  parseArm,
+  parseMeasure,
+  planRefusal,
+  type Saved,
+  type Step,
+  stepText,
+  subsetIds,
+} from "../../scripts/eval/measure";
+import { callsDir, parseOptions } from "../../scripts/eval/run";
+import { type CaseRun, type EvalCaseInfo, type EvalResult, keptRun } from "../../scripts/eval/score";
+import { chosenClass, classOf, type Estimates, reportText, storedClass, verdictOf } from "../../scripts/eval/verdict";
+import { readRecords } from "../support/fake-claude";
+import { claudeStream } from "../support/review-fixture";
+import { makeNaturalSet, type NaturalSet } from "../support/seed-fixture";
+
+console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/measure.ts", import.meta.dir)}`);
+
+const SLOW = 180_000;
+const ROOT = resolve(import.meta.dir, "../..");
+const FAKE = join(ROOT, "tests/support/fake-claude.ts");
+const TMP = mkdtempSync(join(tmpdir(), "rl-eval-measure-test-"));
+const ENV = ["REVIEW_LOOP_EVAL_LOCAL", "REVIEW_LOOP_DATA_DIR", "REVIEW_LOOP_SECRETS"] as const;
+const savedEnv = ENV.map((k) => [k, process.env[k]] as const);
+let nat: NaturalSet;
+let ids: string[];
+let scenario: string;
+let runner: string[];
+
+beforeAll(async () => {
+  nat = await makeNaturalSet(join(TMP, "fx"));
+  process.env.REVIEW_LOOP_EVAL_LOCAL = nat.dir;
+  ids = [nat.host, nat.mergeHost].sort();
+  scenario = join(TMP, "scenario.json");
+  writeFileSync(
+    scenario,
+    JSON.stringify({
+      record: join(TMP, "calls.jsonl"),
+      auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(TMP, "projects") },
+      fixture: claudeStream(TMP, "measure", "claude-synthetic/review-agent-tree.jsonl", {
+        summary: "Fake review.",
+        risks: [],
+        questions: [],
+        coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+        findings: [],
+      }),
+      delayMs: 1,
+    }),
+  );
+  runner = ["--runner", process.execPath, FAKE, scenario];
+}, SLOW);
+afterAll(() => {
+  for (const [k, v] of savedEnv)
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  rmSync(TMP, { recursive: true, force: true, maxRetries: 3 });
+});
+
+const read = <T = EvalResult>(file: string) => JSON.parse(readFileSync(file, "utf8")) as T;
+const jsonIn = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
+const fileIn = (dir: string) => join(dir, jsonIn(dir)[0] as string);
+let folders = 0;
+const folder = (name: string) => join(TMP, `${name}-${++folders}`);
+const fingerprintOf = (list: string[]) =>
+  setFingerprint(
+    list.map((id) => ({
+      id,
+      hash: createHash("sha256")
+        .update(readFileSync(join(nat.dir, "cases", id, "case.json"), "utf8"))
+        .digest("hex"),
+    })),
+  );
+const info = (id: string): EvalCaseInfo => ({
+  id,
+  title: "Synthetic title",
+  language: "typescript",
+  changedLines: 20,
+  base: "b",
+  head: "h",
+  bugs: [],
+  traps: [],
+  extras: [],
+});
+// A result of the given cases with no run, as run.ts starts one. A list with a case outside the natural set gets no real fingerprint.
+function synth(list: string[], variants: string[], repeat: number, createdAt = new Date().toISOString()): EvalResult {
+  const known = list.every((id) => existsSync(join(nat.dir, "cases", id, "case.json")));
+  return {
+    format: 1,
+    createdAt,
+    commit: "abc123",
+    dirty: false,
+    promptVersion: "2.9",
+    cliVersion: "2.1.300",
+    runner: "fake",
+    profile: { id: "general", name: "Review", revision: `rev-${variants.join("+")}`, variants },
+    volume: "balanced",
+    requested: { model: "opus", effort: "medium" },
+    set: "local",
+    tolerance: 3,
+    fingerprint: known ? fingerprintOf(list) : "synthetic",
+    repeat,
+    cases: list.map(info),
+    runs: [],
+  };
+}
+const caseRun = (id: string, repeat: number, cost: number, limit: boolean): CaseRun => ({
+  case: id,
+  repeat,
+  run: 1,
+  status: limit ? "failed" : "completed",
+  errorKind: limit ? "usage_limit" : null,
+  error: null,
+  model: "opus",
+  effort: "medium",
+  effortDefault: null,
+  startedAt: 1,
+  finishedAt: 2,
+  minutes: 1,
+  usage: { costUsd: cost } as CaseRun["usage"],
+  items: [],
+  dropped: [],
+  questions: 0,
+});
+// A result file with the given cases, for in: and out: subsets and foreign files.
+function caseFile(name: string, list: string[], createdAt?: string) {
+  const f = join(TMP, `${name}.json`);
+  writeFileSync(f, JSON.stringify(synth(list, [], 1, createdAt)));
+  return f;
+}
+
+// Console output of f, captured.
+async function capture(f: () => Promise<number>) {
+  const lines: string[] = [];
+  const out = { log: console.log, error: console.error, warn: console.warn };
+  const keep = (...a: unknown[]) => {
+    lines.push(a.map(String).join(" "));
+  };
+  console.log = keep;
+  console.error = keep;
+  console.warn = keep;
+  try {
+    return { code: await f(), text: lines.join("\n") };
+  } finally {
+    Object.assign(console, out);
+  }
+}
+const noCaseId = (text: string) => {
+  for (const id of ids) expect(text).not.toContain(id);
+};
+
+type Call = {
+  kind: "run" | "label";
+  part: string;
+  repeat?: number;
+  resume?: boolean;
+  replay?: string | null;
+  variants?: string[];
+  cases?: number;
+};
+type Script = {
+  limit?: (c: Call) => boolean;
+  labelCode?: (part: string, n: number) => number;
+  cost?: Record<string, number>;
+  checkout?: () => { commit: string; dirty: boolean };
+  version?: () => string;
+  verdict?: Deps["verdict"];
+  // Each step prints a case ID, as a leak would.
+  leak?: boolean;
+};
+// Stand-ins of run.ts main and label.ts main. The run stand-in parses the arguments with run.ts parseOptions, writes a synthetic
+// result, and keeps the kept runs on --resume, as run.ts does.
+function standIns(s: Script = {}) {
+  const calls: Call[] = [];
+  let labels = 0;
+  const deps: Deps = {
+    run: async (argv) => {
+      const p = parseOptions(argv);
+      if ("error" in p) throw new Error(p.error);
+      const variants = p.variants ?? [];
+      const list = p.cases.split(",");
+      const call: Call = {
+        kind: "run",
+        part: basename(p.resume ? dirname(p.resume) : p.out),
+        repeat: p.repeat,
+        resume: p.resume !== null,
+        replay: p.replayFind,
+        variants,
+        cases: list.length,
+      };
+      calls.push(call);
+      if (s.leak) console.log(`Run of ${list.join(", ")}.`);
+      const limit = s.limit?.(call) ?? false;
+      let file: string;
+      let r: EvalResult;
+      if (p.resume) {
+        file = p.resume;
+        const saved = read(file);
+        r = { ...saved, repeat: p.repeat, runs: saved.runs.filter(keptRun) };
+      } else {
+        mkdirSync(callsDir(join(p.out, "x.json")), { recursive: true });
+        file = join(p.out, "2026-12-02T00-00-00-000Z-abc123.json");
+        r = synth(list, variants, p.repeat);
+      }
+      const cost = s.cost?.[variants.join("+")] ?? 1;
+      for (let k = 1; k <= p.repeat; k++)
+        for (const id of list) if (!r.runs.some((x) => x.case === id && x.repeat === k)) r.runs.push(caseRun(id, k, cost, limit));
+      writeFileSync(file, JSON.stringify(r));
+      return 0;
+    },
+    label: async (argv) => {
+      const part = basename(dirname(argv[0] as string));
+      calls.push({ kind: "label", part });
+      if (s.leak) console.error(`Label of ${ids.join(", ")}.`);
+      return s.labelCode?.(part, ++labels) ?? 0;
+    },
+    check: async () => ({ ok: true, version: s.version?.() ?? "2.1.300" }),
+    checkout: async () => s.checkout?.() ?? { commit: "abc123", dirty: false },
+    verdict: s.verdict ?? DEPS.verdict,
+  };
+  return { deps, calls };
+}
+const runs = (calls: Call[]) => calls.filter((c) => c.kind === "run");
+const argv = (results: string, arms: string, more: string[] = []) => [
+  "--arms",
+  arms,
+  "--blocks",
+  "2",
+  "--model",
+  "opus",
+  "--results",
+  results,
+  ...more,
+  ...runner,
+];
+const stateOf = (results: string) => read<Saved>(join(results, "state.json"));
+const steps = (results: string) => Object.fromEntries(Object.entries(stateOf(results).parts).map(([k, v]) => [k, stepText(v)]));
+
+describe("arms and classes (measurement.md B1)", () => {
+  test("the class of each variant comes from code, and an arm of two classes is refused", () => {
+    expect(classOf(["what-else"])).toBe("addon");
+    expect(classOf(["second-look"])).toBe("addon");
+    expect(classOf(["twice-small"])).toBe("addon");
+    expect(classOf(["twice"])).toBe("addon");
+    expect(classOf(["verify-scope"])).toBe("replay");
+    expect(classOf(["obligations", "verify-scope"])).toBe("replay");
+    // show-unsure is in VERIFY_ONLY, but it rescores.
+    expect(classOf(["show-unsure"])).toBe("rescore");
+    expect(classOf(["lenses3", "handoff"])).toBe("arms");
+    expect(classOf([])).toBe("arms");
+    expect(() => classOf(["what-else", "lenses3"])).toThrow("Refused: the variants what-else, lenses3 have different classes");
+    expect(() => parseArm("what-else+verify-scope@all", 1)).toThrow("different classes (addon, replay)");
+  });
+
+  test("the arm parser: variants, subsets, folders, and refusals", () => {
+    expect(parseArm("what-else@out:C:/x/p10.json", 1)).toEqual({
+      part: "arm1",
+      dir: "arm1-what-else",
+      name: "what-else@out",
+      variants: ["what-else"],
+      subset: { kind: "out", file: resolve("C:/x/p10.json") },
+      cls: "addon",
+    });
+    expect(parseArm("lenses3+handoff@large", 2)).toMatchObject({ dir: "arm2-lenses3+handoff", subset: { kind: "large" }, cls: "arms" });
+    for (const bad of ["what-else", "what-else@", "what-else@in", "what-else@all:x", "nope@all", "what-else+what-else@all"])
+      expect(() => parseArm(bad, 1)).toThrow("Refused:");
+  });
+
+  test("stored files: the class of the variants that the variant profile has and the control lacks; --class arms overrides", () => {
+    const plain = synth(ids, [], 1);
+    expect(storedClass(plain, synth(ids, ["what-else"], 1))).toBe("addon");
+    expect(storedClass(plain, plain)).toBe("arms");
+    expect(storedClass(synth(ids, ["lenses3"], 1), synth(ids, ["lenses3", "verify-scope"], 1))).toBe("replay");
+    expect(storedClass(plain, { ...plain, unsureShown: true })).toBe("rescore");
+    expect(chosenClass(undefined, "addon")).toBe("addon");
+    expect(chosenClass("arms", "addon")).toBe("arms");
+    expect(chosenClass("replay", "replay")).toBe("replay");
+    expect(() => chosenClass("addon", "arms")).toThrow("Refused: --class addon does not fit the variant. Its class is arms.");
+    expect(() => chosenClass("rescore", "replay")).toThrow("Refused:");
+  });
+
+  test("subsets: in, out, all, and large, with refusals in counts only", () => {
+    const all = [{ id: "a" }, { id: "b", large: undefined }, { id: "c" }];
+    const f = caseFile("subset-ac", ["a", "c"]);
+    expect(subsetIds({ kind: "in", file: f }, all, 1)).toEqual(["a", "c"]);
+    expect(subsetIds({ kind: "out", file: f }, all, 1)).toEqual(["b"]);
+    expect(subsetIds({ kind: "all" }, all, 1)).toEqual(["a", "b", "c"]);
+    expect(() => subsetIds({ kind: "large" }, all, 1)).toThrow("Refused: the local set has no large field");
+    expect(
+      subsetIds(
+        { kind: "large" },
+        [
+          { id: "a", large: true },
+          { id: "b", large: false },
+        ],
+        1,
+      ),
+    ).toEqual(["a"]);
+    const other = caseFile("subset-x", ["a", "zebracorn-x"]);
+    expect(() => subsetIds({ kind: "out", file: other }, all, 3)).toThrow(
+      "Refused: 1 of 2 cases in the out: file of arm 3 are not in the local set.",
+    );
+  });
+
+  test("the options: --real needs --model, --real and --runner refuse each other, and --blocks keeps the --repeat limit", () => {
+    const base = ["--arms", "lenses3@all", "--blocks", "2", "--results", "r"];
+    expect(parseMeasure([...base, "--real"])).toEqual({ error: "--real needs --model, so each run pins the same model." });
+    expect(parseMeasure([...base, ...runner])).toEqual({ error: "--real needs --model, so each run pins the same model." });
+    expect(parseMeasure([...base, "--model", "opus", "--real", ...runner])).toEqual({ error: "Pass --real or --runner, not both." });
+    expect(parseMeasure(["--arms", "lenses3@all", "--blocks", "11", "--results", "r"])).toEqual({ error: "--blocks must be 1 to 10." });
+    expect(parseMeasure([...base, "--effort", "huge"])).toMatchObject({ error: expect.stringContaining("--effort must be one of") });
+    expect(parseMeasure(base)).toMatchObject({ real: false, model: null, effort: "medium", blocks: 2 });
+  });
+});
+
+describe("block order and arm states (measurement.md B2)", () => {
+  const arms = [
+    { part: "arm1", cls: "arms" as const },
+    { part: "arm2", cls: "replay" as const },
+    { part: "arm3", cls: "addon" as const },
+    { part: "arm4", cls: "rescore" as const },
+  ];
+
+  test("odd blocks run the control first; even blocks reverse the finder arms and run the control last; replay and rescore follow it", () => {
+    expect(blockOrder(1, arms)).toEqual(["control", "arm2", "arm4", "arm1", "arm3"]);
+    expect(blockOrder(2, arms)).toEqual(["arm3", "arm1", "control", "arm2", "arm4"]);
+    expect(blockOrder(3, arms)).toEqual(blockOrder(1, arms));
+    expect(blockOrder(4, arms.slice(0, 1))).toEqual(["arm1", "control"]);
+  });
+
+  test("each transition of the table", () => {
+    const B = 2;
+    const run1: Step = { at: "running", b: 1 };
+    expect(advance({ at: "planned" }, { kind: "start", b: 1 })).toEqual(run1);
+    expect(advance({ at: "next", b: 2 }, { kind: "start", b: 2 })).toEqual({ at: "running", b: 2 });
+    expect(advance(run1, { kind: "ran" })).toEqual({ at: "ran", b: 1 });
+    expect(advance({ at: "ran", b: 1 }, { kind: "labelled" })).toEqual({ at: "labelled", b: 1 });
+    const lab = (b: number): Step => ({ at: "labelled", b });
+    for (const state of FAIL) expect(advance(lab(1), { kind: "verdict", state, blocks: B })).toEqual({ at: "stopped", b: 1, state });
+    expect(advance(lab(1), { kind: "verdict", state: "inconclusive", blocks: B })).toEqual({ at: "next", b: 2 });
+    expect(advance(lab(1), { kind: "verdict", state: "not-measured", blocks: B })).toEqual({ at: "next", b: 2 });
+    expect(advance(lab(2), { kind: "verdict", state: "pass", blocks: B })).toEqual({ at: "final", b: 2, state: "pass" });
+    expect(advance(lab(2), { kind: "verdict", state: "inconclusive", blocks: B })).toEqual({ at: "final", b: 2, state: "inconclusive" });
+    expect(advance(lab(1), { kind: "control", live: true, blocks: B })).toEqual({ at: "next", b: 2 });
+    expect(advance(lab(1), { kind: "control", live: false, blocks: B })).toEqual({ at: "final", b: 1, state: null });
+    expect(advance(lab(2), { kind: "control", live: true, blocks: B })).toEqual({ at: "final", b: 2, state: null });
+  });
+
+  test("each other pair throws, and a pass before the final block throws", () => {
+    expect(() => advance({ at: "planned" }, { kind: "start", b: 2 })).toThrow("Invalid transition: planned on start.");
+    expect(() => advance({ at: "next", b: 3 }, { kind: "start", b: 2 })).toThrow("Invalid transition");
+    expect(() => advance({ at: "planned" }, { kind: "ran" })).toThrow("Invalid transition");
+    expect(() => advance({ at: "running", b: 1 }, { kind: "labelled" })).toThrow("Invalid transition");
+    expect(() => advance({ at: "ran", b: 1 }, { kind: "verdict", state: "harm", blocks: 2 })).toThrow("Invalid transition");
+    expect(() => advance({ at: "final", b: 2, state: "pass" }, { kind: "start", b: 3 })).toThrow("Invalid transition");
+    expect(() => advance({ at: "stopped", b: 1, state: "harm" }, { kind: "start", b: 2 })).toThrow("Invalid transition");
+    expect(() => advance({ at: "running", b: 1 }, { kind: "control", live: true, blocks: 2 })).toThrow("Invalid transition");
+    expect(() => advance({ at: "labelled", b: 1 }, { kind: "verdict", state: "pass", blocks: 2 })).toThrow(
+      "A pass in block 1 of 2 is not allowed.",
+    );
+  });
+
+  test("planRefusal names the first setting that differs from plan.json", () => {
+    const key = {
+      blocks: 2,
+      model: "opus",
+      effort: "medium",
+      design: null,
+      control: { cases: "h", count: 2 },
+      arms: [{ part: "arm1", name: "lenses3@all", variants: ["lenses3"], class: "arms" as const, cases: "h", count: 2 }],
+    };
+    expect(planRefusal(key, key)).toBeNull();
+    expect(planRefusal(key, { ...key, model: null })).toBeNull();
+    expect(planRefusal(key, { ...key, blocks: 3 })).toBe(
+      "Refused: the wave in this folder ran --blocks 2, but this command has --blocks 3.",
+    );
+    expect(planRefusal(key, { ...key, model: "sonnet" })).toContain("--model opus");
+    expect(planRefusal(key, { ...key, effort: "high" })).toContain("--effort medium");
+    expect(planRefusal(key, { ...key, design: "d" })).toContain("another --design set");
+    expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: lenses3@all");
+  });
+});
+
+describe("the add-on guard (measurement.md MS4)", () => {
+  const addOn = {
+    value: 0,
+    low: 0,
+    high: 0,
+    mustFinds: 5,
+    groups: 3,
+    grounded: true,
+    credited: [0],
+    shownOnly: [0],
+    shown: { variant: 1, control: 1 },
+    pass1: 1,
+    loss: { variant: 0, control: 0 },
+    perRepeat: 5,
+    pass2: { runs: 0, of: 10 },
+  };
+  const e = (runs: number): Estimates => ({
+    cls: "addon",
+    ids: ["x"],
+    groups: 3,
+    arms: { control: { repeats: 1, runs: 10 }, variant: { repeats: 1, runs: 10 } },
+    d: addOn,
+    addOn: { ...addOn, pass2: { runs, of: 10 } },
+    cost: { ratio: { value: 1.1, low: 1, high: 1.2 }, cases: 3, skipped: 0 },
+    j: { value: 0, low: -0.01, high: 0.01, a: 0, b: 0, unlabeled: [0, 0] },
+    warnings: [],
+  });
+
+  test("an add-on arm without a pass-2 item is not-measured, never no-gain; the report gives the count", () => {
+    const none = verdictOf(e(0), { final: true });
+    expect(none).toEqual({
+      state: "not-measured",
+      why: "No variant run has an item of pass 2. The add-on did not run or found nothing, or the file predates the pass mark.",
+    });
+    expect(verdictOf(e(1), { final: true }).state).toBe("no-gain");
+    expect(reportText(e(0), none)).toContain("Information: variant runs with an item of pass 2: 0 of 10.");
+    expect(reportText({ ...e(1), cls: "arms", derived: "addon" }, none)).toContain("Class arms (it overrides the derived class addon).");
+  });
+});
+
+describe("eval:measure verdict (offline)", () => {
+  test("derives the class from the files, prints the override of --class arms, and refuses another class", async () => {
+    const dir = folder("verdict");
+    mkdirSync(dir);
+    const control = join(dir, "c.json");
+    const variant = join(dir, "v.json");
+    const withRuns = (r: EvalResult, cost: number) => ({
+      ...r,
+      runs: r.cases.map((c) => caseRun(c.id, 1, cost, false)),
+    });
+    writeFileSync(control, JSON.stringify(withRuns(synth(ids, [], 1), 1)));
+    writeFileSync(variant, JSON.stringify(withRuns(synth(ids, ["what-else"], 1), 2)));
+    const derived = await capture(() => main(["verdict", control, variant]));
+    expect(derived.code).toBe(0);
+    expect(derived.text).toContain("Class addon. Control: 1 repeat, 2 runs.");
+    const arms = await capture(() => main(["verdict", control, variant, "--class", "arms"]));
+    expect(arms.code).toBe(0);
+    expect(arms.text).toContain("Verdict: fail-cost.");
+    expect(arms.text).toContain("Class arms (it overrides the derived class addon).");
+    const wrong = await capture(() => main(["verdict", control, variant, "--class", "replay"]));
+    expect(wrong.code).toBe(2);
+    expect(wrong.text).toContain("Refused: --class replay does not fit the variant. Its class is addon.");
+    expect((await capture(() => main(["verdict", control]))).code).toBe(2);
+    for (const t of [derived.text, arms.text]) {
+      noCaseId(t);
+      expect(t).not.toContain(dir);
+    }
+  });
+});
+
+describe("the wave with stand-ins of run.ts and eval:label", () => {
+  test("the dry run starts no CLI, writes nothing, and prints the plan without a case ID", async () => {
+    const results = folder("dry");
+    const fail = async () => {
+      throw new Error("The dry run started a step.");
+    };
+    const deps: Deps = { run: fail, label: fail, check: fail, checkout: fail, verdict: DEPS.verdict };
+    const host = caseFile("dry-host", [nat.host]);
+    const { code, text } = await capture(() =>
+      main(["--arms", `what-else@out:${host},verify-scope@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
+    );
+    expect(code).toBe(2);
+    expect(existsSync(results)).toBe(false);
+    expect(text).toContain("eval:measure plan: 2 blocks, model not given (--real needs it), effort medium.");
+    expect(text).toContain("Control: the shipped profile without a variant, 2 cases.");
+    expect(text).toContain("Arm 1 what-else@out: class addon, 1 case.");
+    expect(text).toContain("Arm 3 show-unsure@in: class rescore, 1 case, no run (eval:rescore --show-unsure of the control).");
+    expect(text).toContain("Block 1: control, arm 2 verify-scope@all, arm 3 show-unsure@in, arm 1 what-else@out.");
+    expect(text).toContain("Block 2: arm 1 what-else@out, control, arm 2 verify-scope@all, arm 3 show-unsure@in.");
+    expect(text).toContain(
+      "Runs per block: 5 (control 2, arm 1 what-else@out 1, arm 2 verify-scope@all 2, arm 3 show-unsure@in 0). Total runs: 10 at most.",
+    );
+    expect(text).toContain("arm3-show-unsure/rescore.json");
+    noCaseId(text);
+  });
+
+  test(
+    "a full wave: block order, --resume with --repeat b, the replay of the control, the rescore after it, labels, and final states",
+    async () => {
+      const results = folder("wave");
+      const host = caseFile("wave-host", [nat.host]);
+      // The steps print case IDs: the output guard replaces each one.
+      const { deps, calls } = standIns({ leak: true });
+      const arms = `lenses3@all,verify-scope@all,show-unsure@all,what-else@in:${host}`;
+      const { code, text } = await capture(() => main(argv(results, arms), deps));
+      expect(code).toBe(0);
+      const controlFile = fileIn(join(results, "control"));
+      const r = runs(calls);
+      expect(r.map((c) => `${c.part}#${c.repeat}`)).toEqual([
+        "control#1",
+        "arm2-verify-scope#1",
+        "arm1-lenses3#1",
+        "arm4-what-else#1",
+        "arm4-what-else#2",
+        "arm1-lenses3#2",
+        "control#2",
+        "arm2-verify-scope#2",
+      ]);
+      expect(r.map((c) => c.resume)).toEqual([false, false, false, false, true, true, true, true]);
+      expect(r.filter((c) => c.part === "arm2-verify-scope").map((c) => c.replay)).toEqual([controlFile, controlFile]);
+      expect(r.filter((c) => c.part !== "arm2-verify-scope").every((c) => c.replay === null)).toBe(true);
+      expect(r.find((c) => c.part === "control")?.variants).toEqual([]);
+      expect(r.find((c) => c.part === "arm4-what-else")?.cases).toBe(1);
+      const labels = calls.filter((c) => c.kind === "label").map((c) => c.part);
+      expect(labels).toEqual([
+        "control",
+        "arm2-verify-scope",
+        "arm3-show-unsure",
+        "arm1-lenses3",
+        "arm4-what-else",
+        "arm4-what-else",
+        "arm1-lenses3",
+        "control",
+        "arm2-verify-scope",
+        "arm3-show-unsure",
+      ]);
+      const rescored = read(join(results, "arm3-show-unsure", "rescore.json"));
+      expect(rescored.unsureShown).toBe(true);
+      expect(rescored.runs.length).toBe(4);
+      expect(read(controlFile).runs.map((x) => `#${x.repeat}`)).toEqual(["#1", "#1", "#2", "#2"]);
+      expect(steps(results)).toEqual({
+        control: "final(done, block 2)",
+        arm1: "final(not-measured, block 2)",
+        arm2: "final(not-measured, block 2)",
+        arm3: "final(not-measured, block 2)",
+        arm4: "final(not-measured, block 2)",
+      });
+      const plan = read<Plan>(join(results, "plan.json"));
+      expect(plan).toMatchObject({
+        blocks: 2,
+        model: "opus",
+        effort: "medium",
+        commit: "abc123",
+        dirty: false,
+        cliVersion: "2.1.300",
+        authMethod: "claude.ai",
+        design: null,
+        control: { cases: casesHash(ids), count: 2 },
+      });
+      expect(plan.arms.map((a) => [a.name, a.class, a.count])).toEqual([
+        ["lenses3@all", "arms", 2],
+        ["verify-scope@all", "replay", 2],
+        ["show-unsure@all", "rescore", 2],
+        ["what-else@in", "addon", 1],
+      ]);
+      expect(plan.arms[3]?.cases).toBe(casesHash([nat.host]));
+      expect(plan.rule).toEqual({ gain: 0.04, cost: 1.4, judgeFp: { replay: 0.05, full: 0.07 } });
+      for (const f of ["plan.json", "state.json"]) {
+        const t = readFileSync(join(results, f), "utf8");
+        noCaseId(t);
+        expect(t).not.toContain(TMP);
+      }
+      expect(text).toContain("[block 1/2] control: run, running(1)");
+      expect(text).toContain("[block 2/2] arm 4 what-else@in: verdict not-measured, final(not-measured, block 2)");
+      expect(text).toContain("The wave is complete.");
+      expect(text).toContain("Run of <case>, <case>.");
+      expect(text).toContain("Label of <case>, <case>.");
+      noCaseId(text);
+      // A rerun of a complete wave runs nothing.
+      const again = standIns();
+      expect((await capture(() => main(argv(results, arms), again.deps))).code).toBe(0);
+      expect(again.calls).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a usage limit in the run step saves running(b) and exits 3; the rerun resumes into it and runs nothing twice",
+    async () => {
+      const results = folder("limit");
+      let cut = true;
+      const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 && cut });
+      const first = await capture(() => main(argv(results, "lenses3@all,verify-scope@all"), s1.deps));
+      expect(first.code).toBe(3);
+      expect(first.text).toContain("The usage limit is reached: control, block 2, step run. The state is saved.");
+      expect(steps(results)).toEqual({ control: "running(2)", arm1: "ran(2)", arm2: "next(2)" });
+      cut = false;
+      const s2 = standIns();
+      const second = await capture(() => main(argv(results, "lenses3@all,verify-scope@all"), s2.deps));
+      expect(second.code).toBe(0);
+      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}${c.resume ? " resume" : ""}`)).toEqual([
+        "control#2 resume",
+        "arm2-verify-scope#2 resume",
+      ]);
+      expect(s2.calls.filter((c) => c.kind === "label").map((c) => c.part)).toEqual(["arm1-lenses3", "control", "arm2-verify-scope"]);
+      const control = read(fileIn(join(results, "control")));
+      expect(control.runs.every(keptRun)).toBe(true);
+      expect(control.runs.length).toBe(4);
+      expect(steps(results).arm1).toBe("final(not-measured, block 2)");
+      noCaseId(first.text + second.text);
+    },
+    SLOW,
+  );
+
+  test(
+    "a usage limit of eval:label (exit 3) saves ran(b); the rerun labels again and runs no case",
+    async () => {
+      const results = folder("label-limit");
+      const s1 = standIns({ labelCode: (part, n) => (part === "arm1-lenses3" && n === 2 ? 3 : 0) });
+      const first = await capture(() => main(argv(results, "lenses3@all"), s1.deps));
+      expect(first.code).toBe(3);
+      expect(first.text).toContain("The usage limit is reached: arm 1 lenses3@all, block 1, step label.");
+      expect(steps(results)).toEqual({ control: "labelled(1)", arm1: "ran(1)" });
+      const s2 = standIns();
+      expect((await capture(() => main(argv(results, "lenses3@all"), s2.deps))).code).toBe(0);
+      expect(s2.calls.slice(0, 1)).toEqual([{ kind: "label", part: "arm1-lenses3" }]);
+      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual(["arm1-lenses3#2", "control#2"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a later block is refused when the commit or the dirty state differs from plan.json; a new CLI version only warns",
+    async () => {
+      for (const change of [
+        { commit: "def456", dirty: false },
+        { commit: "abc123", dirty: true },
+      ]) {
+        const results = folder("commit");
+        let n = 0;
+        // plan.json and its check take the first two calls. Block 2 sees the change.
+        const s = standIns({ checkout: () => (++n <= 2 ? { commit: "abc123", dirty: false } : change) });
+        const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+        expect(code).toBe(2);
+        expect(text).toContain("Refused: the wave runs at commit abc123, but the checkout is at");
+        expect(runs(s.calls).map((c) => c.repeat)).toEqual([1, 1]);
+        expect(steps(results)).toEqual({ control: "next(2)", arm1: "next(2)" });
+        // The rerun at the changed checkout is refused before any run.
+        const again = standIns({ checkout: () => change });
+        expect((await capture(() => main(argv(results, "lenses3@all"), again.deps))).code).toBe(2);
+        expect(again.calls).toEqual([]);
+      }
+      const results = folder("cli");
+      let k = 0;
+      const s = standIns({ version: () => (++k > 1 ? "2.1.301" : "2.1.300") });
+      const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+      expect(code).toBe(0);
+      expect(text).toContain("Warning: the wave started with CLI 2.1.300. Block 2 runs CLI 2.1.301.");
+    },
+    SLOW,
+  );
+
+  test("a results folder that changes the git state of the checkout is refused before block 1, and its plan files go", async () => {
+    const results = folder("tracked");
+    let n = 0;
+    const s = standIns({ checkout: () => ({ commit: "abc123", dirty: ++n > 1 }) });
+    const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+    expect(code).toBe(2);
+    expect(text).toContain("Refused: the results folder changes the git state of this checkout.");
+    expect(existsSync(join(results, "plan.json"))).toBe(false);
+    expect(existsSync(join(results, "state.json"))).toBe(false);
+    expect(existsSync(results)).toBe(false);
+    expect(runs(s.calls)).toEqual([]);
+  });
+
+  test(
+    "a rerun with other arms, blocks, model, or effort than plan.json is refused before any step",
+    async () => {
+      const results = folder("mismatch");
+      const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
+      expect((await capture(() => main(argv(results, "lenses3@all"), s.deps))).code).toBe(3);
+      const host = caseFile("mismatch-host", [nat.host]);
+      const variants = [
+        argv(results, "lenses3@all").map((x) => (x === "2" ? "3" : x)),
+        argv(results, "lenses3@all", ["--effort", "high"]),
+        argv(results, "lenses3@all").map((x) => (x === "opus" ? "sonnet" : x)),
+        argv(results, "spec-focus@all"),
+        argv(results, `lenses3@in:${host}`),
+      ];
+      for (const a of variants) {
+        const again = standIns();
+        const { code, text } = await capture(() => main(a, again.deps));
+        expect(code).toBe(2);
+        expect(text).toContain("Refused: the wave in this folder ran");
+        expect(again.calls).toEqual([]);
+      }
+    },
+    SLOW,
+  );
+
+  test("a results folder with result files that the wave did not make is refused, also in the dry run", async () => {
+    const results = folder("foreign");
+    mkdirSync(results);
+    writeFileSync(join(results, "stored.json"), JSON.stringify(synth(ids, [], 1)));
+    const s = standIns();
+    const real = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+    expect(real.code).toBe(2);
+    expect(real.text).toContain(
+      "Refused: the results folder holds 1 result file that this wave did not make. New runs never pool with stored runs.",
+    );
+    expect(s.calls).toEqual([]);
+    const dry = await capture(() => main(["--arms", "lenses3@all", "--blocks", "2", "--results", results], s.deps));
+    expect(dry.code).toBe(2);
+    expect(dry.text).toContain("Refused: the results folder holds 1 result file");
+    // A stored file copied into the folder of the control after the plan: it is older than plan.json.
+    const cut = folder("foreign-cut");
+    const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
+    expect((await capture(() => main(argv(cut, "lenses3@all"), s1.deps))).code).toBe(3);
+    writeFileSync(join(cut, "control", "old.json"), JSON.stringify(synth(ids, [], 1, "2026-01-01T00:00:00.000Z")));
+    const s2 = standIns();
+    const again = await capture(() => main(argv(cut, "lenses3@all"), s2.deps));
+    expect(again.code).toBe(2);
+    expect(again.text).toContain("Refused: the results folder holds 1 result file");
+    expect(s2.calls).toEqual([]);
+  });
+
+  test(
+    "a fail state stops only its arm; the control keeps running the union; the dry run shows the saved states",
+    async () => {
+      const results = folder("stop");
+      const host = caseFile("stop-host", [nat.host]);
+      // lenses3 costs 3 times the control: fail-cost after block 1 with the real verdict.
+      const s = standIns({ cost: { lenses3: 3 } });
+      const arms = `lenses3@all,spec-focus@in:${host}`;
+      const { code, text } = await capture(() => main(argv(results, arms), s.deps));
+      expect(code).toBe(0);
+      expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}:${c.cases}`)).toEqual([
+        "control#1:2",
+        "arm1-lenses3#1:2",
+        "arm2-spec-focus#1:1",
+        "arm2-spec-focus#2:1",
+        "control#2:2",
+      ]);
+      expect(steps(results)).toEqual({
+        control: "final(done, block 2)",
+        arm1: "stopped(fail-cost, block 1)",
+        arm2: "final(not-measured, block 2)",
+      });
+      expect(text).toContain("[block 1/2] arm 1 lenses3@all: verdict fail-cost, stopped(fail-cost, block 1)");
+      expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
+        ["arm1", 1, "fail-cost"],
+        ["arm2", 1, "not-measured"],
+        ["arm2", 2, "not-measured"],
+      ]);
+      const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", results], s.deps));
+      expect(dry.code).toBe(2);
+      expect(dry.text).toContain(
+        "Saved state: control final(done, block 2); arm 1 lenses3@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
+      );
+      expect(dry.text).toContain(
+        "Open label work: 0 matcher chunk pairs or more, 0 findings without a judge label, 0 cases without calibration.",
+      );
+      noCaseId(text + dry.text);
+    },
+    SLOW,
+  );
+
+  test(
+    "no pass before the final block: the verdict gets final only in the last block",
+    async () => {
+      const results = folder("pass");
+      const finals: boolean[] = [];
+      const s = standIns({
+        verdict: (_c, _v, _cls, o) => {
+          finals.push(o.final);
+          return o.final
+            ? { state: "pass", why: "All pass conditions hold.", text: "Verdict: pass." }
+            : { state: "inconclusive", why: "Not final.", text: "Verdict: inconclusive." };
+        },
+      });
+      expect((await capture(() => main(argv(results, "lenses3@all"), s.deps))).code).toBe(0);
+      expect(finals).toEqual([false, true]);
+      expect(steps(results).arm1).toBe("final(pass, block 2)");
+    },
+    SLOW,
+  );
+});
+
+// Every file under dir with its size and time, by path.
+function snapshot(dir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (d: string) => {
+    for (const f of readdirSync(d)) {
+      const p = join(d, f);
+      const s = statSync(p);
+      if (s.isDirectory()) walk(p);
+      else out.set(relative(dir, p), `${s.size} ${s.mtimeMs}`);
+    }
+  };
+  if (existsSync(dir)) walk(dir);
+  return out;
+}
+
+describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
+  test(
+    "block 2 resumes each file with a higher repeat, the replay arm replays the control recording, and nothing is written outside the results folder and the labels folder",
+    async () => {
+      const results = folder("e2e");
+      // The clean case: no gold, so eval:label has no open work and calls no CLI.
+      const clean = caseFile("e2e-clean", [nat.mergeHost]);
+      const before = snapshot(TMP);
+      const repoResults = snapshot(join(ROOT, "eval-results"));
+      const deps: Deps = { ...DEPS, checkout: async () => ({ commit: "abc123", dirty: false }) };
+      const { code, text } = await capture(() => main(argv(results, `spec-focus@in:${clean},verify-scope@in:${clean}`), deps));
+      expect(text).not.toContain("The usage limit");
+      expect(code).toBe(0);
+      const control = fileIn(join(results, "control"));
+      const replay = fileIn(join(results, "arm2-verify-scope"));
+      const spec = fileIn(join(results, "arm1-spec-focus"));
+      for (const f of [control, replay, spec]) {
+        const r = read(f);
+        expect(r.runs.map((x) => `#${x.repeat} ${x.status}`)).toEqual(["#1 completed", "#2 completed"]);
+        expect(r.repeat).toBe(2);
+        expect(r.resumes?.length).toBe(1);
+        expect(r.requested?.model).toBe("opus");
+        expect(r.requested?.effort).toBe("medium");
+      }
+      expect(read(replay).requested?.replayOf).toBe(basename(control));
+      expect(read(replay).profile.variants).toEqual(["verify-scope"]);
+      expect(read(spec).profile.variants).toEqual(["spec-focus"]);
+      expect(read(control).profile.variants).toEqual([]);
+      // The replay arm takes its finder calls of repeat 2 from the control recording of repeat 2.
+      const finds = (f: string, k: number) =>
+        readdirSync(callsDir(f))
+          .filter((x) => x.startsWith(`${nat.mergeHost}-${k}-`))
+          .map((x) => read<{ kind: string; outcome: unknown }>(join(callsDir(f), x)))
+          .filter((x) => x.kind === "find")
+          .map((x) => JSON.stringify(x.outcome));
+      for (const k of [1, 2]) {
+        expect(finds(replay, k).length).toBeGreaterThan(0);
+        expect(finds(replay, k)).toEqual(finds(control, k));
+      }
+      // The model calls of the fake CLI: each call of the control and spec-focus, and only the verify calls of the replay arm.
+      const kinds = (f: string) => readdirSync(callsDir(f)).map((x) => read<{ kind: string }>(join(callsDir(f), x)).kind);
+      const live = readRecords<{ argv: string[] }>(join(TMP, "calls.jsonl")).filter((x) => x.argv.includes("-p")).length;
+      expect(live).toBe(kinds(control).length + kinds(spec).length + kinds(replay).filter((x) => x === "verify").length);
+      expect(steps(results)).toEqual({
+        control: "final(done, block 2)",
+        arm1: "final(not-measured, block 2)",
+        arm2: "final(not-measured, block 2)",
+      });
+      // A paid run writes only in the results folder and in the labels folder of the local set. The fake CLI keeps its own record.
+      const after = snapshot(TMP);
+      const own = (p: string) =>
+        [relative(TMP, results), relative(TMP, join(nat.dir, "labels")), "calls.jsonl", "projects"].some(
+          (x) => p === x || p.startsWith(`${x}${sep}`),
+        );
+      const changed = [...after].filter(([p, v]) => before.get(p) !== v && !own(p)).map(([p]) => p);
+      const gone = [...before.keys()].filter((p) => !after.has(p));
+      expect(changed).toEqual([]);
+      expect(gone).toEqual([]);
+      expect(existsSync(join(nat.dir, "labels"))).toBe(true);
+      expect(snapshot(join(ROOT, "eval-results"))).toEqual(repoResults);
+      expect(readRecords(join(TMP, "calls.jsonl")).length).toBeGreaterThan(0);
+      noCaseId(text);
+      for (const f of ["plan.json", "state.json"]) noCaseId(readFileSync(join(results, f), "utf8"));
+    },
+    SLOW,
+  );
+});

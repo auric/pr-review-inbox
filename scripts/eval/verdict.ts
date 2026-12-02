@@ -5,7 +5,9 @@
 // Usage: see USAGE. Exit codes: 0 done, 2 a usage error, an unreadable file, or a refusal. The report holds aggregates only: no case
 // ID, no path, and no finding text.
 import { parseArgs } from "node:util";
+import type { Variant } from "../../src/shared/dto";
 import { baseRevision, onlyCases, readResult, refusal } from "./compare";
+import { VERIFY_ONLY } from "./run";
 import {
   BOOTSTRAP,
   type CaseRun,
@@ -21,14 +23,44 @@ import {
   tallies,
 } from "./score";
 
-export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] --class arms|addon|replay|rescore [--cases-from <c.json>] [--design <subset.json>] [--final]
+export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json>] [--final]
 --control, --variant: the result files of each arm. The repeats of several files pool, paired by case ID.
+--class: the estimator. Default: the class of the variants that the variant profile has and the control profile lacks. arms is allowed on any variant. Another class must be the derived one.
 --cases-from: keep only the cases of this result file on both arms.
 --design: the result file of the design set. A compared case in it refuses a pass.
 --final: this is the planned final block. Without it, no pass.`;
 
 export const CLASSES = ["arms", "addon", "replay", "rescore"] as const;
 export type Class = (typeof CLASSES)[number];
+
+// measurement.md B1: the variants whose extra pass marks its items with pass 2.
+export const ADD_ON: readonly string[] = ["what-else", "second-look", "twice-small", "twice"] satisfies Variant[];
+
+// measurement.md B1: the class of an arm from its variants. show-unsure is in VERIFY_ONLY, but it only changes the display, so it rescores.
+// No variant: arms. Throws on variants of different classes.
+export function classOf(variants: readonly string[]): Class {
+  const of = (v: string): Class =>
+    v === "show-unsure" ? "rescore" : VERIFY_ONLY.includes(v) ? "replay" : ADD_ON.includes(v) ? "addon" : "arms";
+  const found = [...new Set(variants.map(of))];
+  if (found.length > 1)
+    throw new Error(
+      `Refused: the variants ${variants.join(", ")} have different classes (${found.join(", ")}). Measure each class in its own arm.`,
+    );
+  return found[0] ?? "arms";
+}
+
+// The variants of a stored result. eval:rescore --show-unsure keeps the profile and sets unsureShown.
+const variantsOf = (r: EvalResult) => [...((r.profile.variants as string[] | undefined) ?? []), ...(r.unsureShown ? ["show-unsure"] : [])];
+// The class of stored result files: the variants that the variant profile has and the control profile lacks.
+export const storedClass = (control: EvalResult, variant: EvalResult): Class =>
+  classOf(variantsOf(variant).filter((v) => !variantsOf(control).includes(v)));
+
+// --class: the class to use, or why it is refused. An explicit arms is allowed on any variant: wave 0 needs it for a cost verdict of
+// stored add-on files, which hold no pass-2 cost.
+export function chosenClass(asked: Class | undefined, derived: Class): Class {
+  if (asked === undefined || asked === derived || asked === "arms") return asked ?? derived;
+  throw new Error(`Refused: --class ${asked} does not fit the variant. Its class is ${derived}. Only arms can override it.`);
+}
 
 // measurement.md B3, decided by the user on 2026-12-01. gain: d in recall share (0.04 is 4 points). cost: c. judgeFp: j, the limits of
 // the noise rule.
@@ -104,7 +136,7 @@ export type Delta = Interval & { mustFinds: number; groups: number; grounded: bo
 // The add-on rows. credited, shownOnly: the sums over the cases per repeat, in repeat order. shownOnly is the rule of the earlier scratch
 // counts: shown, and shown by no item outside pass 2. The other rows are means per repeat. pass1: shown by an item outside pass 2.
 // loss: raised by an item outside pass 2 and shown by no item; the control row counts all its items. perRepeat: the counted must-finds of
-// the paired cases.
+// the paired cases. pass2: the variant runs with an item of pass 2, of all variant runs.
 export type AddOn = Delta & {
   credited: number[];
   shownOnly: number[];
@@ -112,6 +144,7 @@ export type AddOn = Delta & {
   pass1: number;
   loss: { variant: number; control: number };
   perRepeat: number;
+  pass2: { runs: number; of: number };
 };
 
 // measurement.md B1 and question 2 (user decision 2026-12-01): a must-find counts for the add-on in a run when the run shows it and no
@@ -181,6 +214,7 @@ export function addOnDelta(control: Arm, variant: Arm): AddOn | null {
     pass1: pass1 / rv,
     loss: { variant: lossV / rv, control: lossC / rc },
     perRepeat: [...keys.values()].reduce((s, x) => s + x.size, 0),
+    pass2: { runs: variant.r.runs.filter((x) => x.items.some((i) => i.pass === 2)).length, of: variant.r.runs.length },
   };
 }
 
@@ -274,9 +308,10 @@ function judgeFp(control: Arm, variant: Arm): JudgeFp | null {
 }
 
 // ids: the paired case IDs, for the design set only and never printed. arms: the repeats and runs of each arm after the pairing.
-// warnings: the arms differ in more than their variants.
+// warnings: the arms differ in more than their variants. derived: the class of the variants, when --class arms overrides it.
 export type Estimates = {
   cls: Class;
+  derived?: Class;
   ids: string[];
   groups: number;
   arms: { control: { repeats: number; runs: number }; variant: { repeats: number; runs: number } };
@@ -327,6 +362,12 @@ export function verdictOf(e: Estimates, o: { final: boolean; design?: ReadonlySe
   const c = e.cost.ratio;
   if (c && c.low > R.cost + EPS) return { state: "fail-cost", why: `The lower bound of c is above ${R.cost}.` };
   if (!d) return { state: "not-measured", why: "No counted must-find has runs on both arms." };
+  // Without a pass-2 item, the add-on estimator counts 0 for each must-find, which would read as no-gain.
+  if (e.addOn?.pass2.runs === 0)
+    return {
+      state: "not-measured",
+      why: "No variant run has an item of pass 2. The add-on did not run or found nothing, or the file predates the pass mark.",
+    };
   if (!d.grounded || !j) return { state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." };
   if (j.low > jLimit + EPS) return { state: "fail-fp", why: `The lower bound of j is above +${jLimit}.` };
   if (d.high < -EPS) return { state: "harm", why: "The upper bound of d is below 0." };
@@ -358,7 +399,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   const arm = (x: { repeats: number; runs: number }) => `${many(x.repeats, "repeat")}, ${many(x.runs, "run")}`;
   const out = [
     `Verdict: ${v.state}. ${v.why}`,
-    `Class ${e.cls}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
+    `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
     ...e.warnings.map((w) => `Warning: ${w}`),
   ];
   const what = e.cls === "addon" ? "must-finds that a run shows and that no item outside pass 2 raised" : "variant - control hit rate";
@@ -393,6 +434,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
       `Information: shown must-finds per repeat: variant ${num(addOn.shown.variant)}, control ${num(addOn.shown.control)} ${of}.`,
       `Information: must-finds shown by an item outside pass 2, per repeat: variant ${num(addOn.pass1)}, control ${num(addOn.shown.control)} ${of}.`,
       `Information: must-finds raised outside pass 2 and shown by no item, per repeat: variant ${num(addOn.loss.variant)}; control (all items) ${num(addOn.loss.control)}.`,
+      `Information: variant runs with an item of pass 2: ${addOn.pass2.runs} of ${addOn.pass2.of}.`,
     );
   }
   out.push(
@@ -401,10 +443,11 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   return out.join("\n");
 }
 
-if (import.meta.main) {
+// The CLI. eval:measure verdict calls it too. Returns the exit code.
+export async function main(argv: string[]): Promise<number> {
   try {
     const { values } = parseArgs({
-      args: process.argv.slice(2),
+      args: argv,
       strict: true,
       options: {
         control: { type: "string" },
@@ -415,8 +458,8 @@ if (import.meta.main) {
         final: { type: "boolean" },
       },
     });
-    const cls = values.class as Class;
-    if (!values.control || !values.variant || !CLASSES.includes(cls)) throw new Error(USAGE);
+    const asked = values.class as Class | undefined;
+    if (!values.control || !values.variant || (asked !== undefined && !CLASSES.includes(asked))) throw new Error(USAGE);
     // label.ts imports compare.ts, so it loads here.
     const { loadGrounding } = await import("./label");
     const idsOf = (p: string | undefined) => (p === undefined ? undefined : new Set(readResult(p).cases.map((c) => c.id)));
@@ -428,10 +471,15 @@ if (import.meta.main) {
           return { r: only ? onlyCases(r, only) : r, g: loadGrounding(r) };
         }),
       );
-    const e = estimate(arm(values.control), arm(values.variant), cls);
+    const [control, variant] = [arm(values.control), arm(values.variant)];
+    const derived = storedClass(control.r, variant.r);
+    const e = { ...estimate(control, variant, chosenClass(asked, derived)), derived };
     console.log(reportText(e, verdictOf(e, { final: values.final === true, design: idsOf(values.design) })));
+    return 0;
   } catch (e) {
     console.error((e as Error).message);
-    process.exit(2);
+    return 2;
   }
 }
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

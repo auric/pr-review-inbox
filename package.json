@@ -41,6 +41,7 @@
     "eval:oracle": "bun scripts/eval/oracle.ts",
     "eval:seed": "bun scripts/eval/seed.ts",
     "eval:w1": "bun scripts/eval/w1.ts",
+    "eval:measure": "bun scripts/eval/measure.ts",
     "gate:ci": "bun scripts/gate/ci.ts",
     "gate:jira": "bun scripts/gate/jira.ts",
     "screenshots": "bun run build && node scripts/screenshots.ts"
