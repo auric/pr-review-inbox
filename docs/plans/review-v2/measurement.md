@@ -137,7 +137,7 @@ Do not build:
 - Labels are keyed by case and item hash inside a fingerprint folder: label.ts:197, 242-270.
 - Cross-file pairs exist only for shown items: label.ts:237.
 - `pairedDelta` pairs by case and bootstraps PR groups: score.ts:911-948. The noise rule reads judge fp only: score.ts:952-1011.
-- `profileRevision` hashes model, effort, and variants: catalog.ts:229-243. So the revision warning for a variant is false (`baseRevision`, ab.ts:347).
+- `profileRevision` hashes model, effort, and variants: catalog.ts:229-243. So the revision warning for a variant is false (`baseRevision`, compare.ts:441).
 - The what-else checklist mirrors the four miss patterns of the subset: miss-analysis-2026-11-28.md:46-51, catalog.ts:808-815.
 - Design SD is k x sqrt(1/R_A + 1/R_B), with k 8.2 for the subset and 4.4 for the full set: remeasure.md:60-71.
 

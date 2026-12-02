@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Prints the scores of eval result files (docs/plans/review-v2/spec.md section 4.3).
-// Usage: bun run eval:compare <a.json> <b.json>. Exit codes: 0 done, 2 a usage error, an unreadable file, or a refusal().
+// Usage: bun run eval:compare <a.json> <b.json> [--cases-from <c.json>]. Exit codes: 0 done, 2 a usage error, an unreadable file, or a
+// refusal().
 import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { type Profile, profileRevision } from "../../src/server/review/catalog";
 import {
   BOOTSTRAP,
   EVIDENCE_LABELS,
@@ -409,23 +412,49 @@ export const truth = (r: EvalResult) =>
   new Map(r.cases.map((c) => [c.id, JSON.stringify([c.head, c.bugs, c.traps, c.extras ?? [], c.human ?? [], c.earlier ?? []])]));
 
 // docs/plans/review-v3.md WP-V1: two results compare only on the same case set and the same tolerance. Else the reason, for exit 2.
-export function refusal(a: EvalResult, b: EvalResult): string | null {
+// byCase: the results pair by case ID (--cases-from, verdict.ts). A result file holds no case hash, so the truth of each common case
+// replaces the set fingerprint.
+export function refusal(a: EvalResult, b: EvalResult, byCase = false): string | null {
   if (!!a.rereview !== !!b.rereview)
     return "A and B ran different modes: one ran --rereview, the other did not. Compare two --rereview results.";
-  if ((a.fingerprint ?? null) !== (b.fingerprint ?? null))
+  const tb = truth(b);
+  const changed = byCase ? [...truth(a)].filter(([id, t]) => tb.has(id) && tb.get(id) !== t).length : 0;
+  if (changed)
+    return `A and B ran different fixtures of ${changed} common case${changed === 1 ? "" : "s"}. Run both on one build of the local set.`;
+  if (!byCase && (a.fingerprint ?? null) !== (b.fingerprint ?? null))
     return `A and B ran different case sets: fingerprint ${a.fingerprint?.slice(0, 12) ?? "none"} and ${b.fingerprint?.slice(0, 12) ?? "none"}. Run both on one build of the local set and with the same --cases.`;
   if ((a.tolerance ?? 0) !== (b.tolerance ?? 0))
     return `A and B use different tolerances: ${a.tolerance ?? 0} and ${b.tolerance ?? 0} lines. Re-score one with bun run eval:rescore --tolerance.`;
   return null;
 }
 
-// revB: the profile revision of B to compare with A. eval:ab passes the candidate revision without its added variants and modules.
-// g: the eval:label labels of A and B, when they exist.
+// --cases-from: the cases and runs of r whose case ID is in ids. The fingerprint stays, because eval:label keys the labels by it.
+export const onlyCases = (r: EvalResult, ids: ReadonlySet<string>): EvalResult => ({
+  ...r,
+  cases: r.cases.filter((c) => ids.has(c.id)),
+  runs: r.runs.filter((x) => ids.has(x.case)),
+});
+
+type Stored = EvalResult["profile"] & Profile;
+// docs/plans/review-v2/measurement.md Invariants: profileRevision hashes the variants, so B gives its revision without the variants and
+// modules that A lacks. A stored profile that does not give back its stored revision (an older or partial one) keeps the stored revision.
+export function baseRevision(a: EvalResult, b: EvalResult): string {
+  const [pa, pb] = [a.profile as Stored, b.profile as Stored];
+  const keep = <T>(x: T[], y: T[]) => x.filter((v) => y.includes(v));
+  try {
+    if (profileRevision(pb) !== pb.revision) return pb.revision;
+    return profileRevision({ ...pb, modules: keep(pa.modules, pb.modules), variants: keep(pa.variants, pb.variants) });
+  } catch {
+    return pb.revision;
+  }
+}
+
+// revB: the profile revision of B to compare with A. g: the eval:label labels of A and B, when they exist.
 export function compareText(
   a: EvalResult,
   b: EvalResult,
   name = (id: string) => id,
-  revB = b.profile.revision,
+  revB = baseRevision(a, b),
   g: [Grounding | undefined, Grounding | undefined] = [undefined, undefined],
 ): string {
   const sa = score(a, g[0]);
@@ -510,14 +539,18 @@ export function readResult(path: string): EvalResult {
 }
 
 if (import.meta.main) {
-  const files = process.argv.slice(2);
-  if (files.length !== 2) {
-    console.error("Usage: bun run eval:compare <a.json> <b.json>");
-    process.exit(2);
-  }
   try {
-    const [a, b] = [readResult(files[0] as string), readResult(files[1] as string)];
-    const refused = refusal(a, b);
+    const { values, positionals } = parseArgs({
+      args: process.argv.slice(2),
+      options: { "cases-from": { type: "string" } },
+      allowPositionals: true,
+    });
+    if (positionals.length !== 2) throw new Error("Usage: bun run eval:compare <a.json> <b.json> [--cases-from <c.json>]");
+    const from = values["cases-from"];
+    const ids = from === undefined ? null : new Set(readResult(from).cases.map((c) => c.id));
+    const cut = (r: EvalResult) => (ids ? onlyCases(r, ids) : r);
+    const [a, b] = positionals.map((p) => cut(readResult(p))) as [EvalResult, EvalResult];
+    const refused = refusal(a, b, ids !== null);
     if (refused) throw new Error(refused);
     // label.ts imports this module, so it loads here.
     const { loadGrounding } = await import("./label");

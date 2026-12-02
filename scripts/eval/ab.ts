@@ -21,6 +21,8 @@ import { main as buildMain, type Manifest, seededSet } from "./local";
 import { callsDir, checkoutState, evalProfile, finderChange, parseOptions, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, finished, keptRun, LIMIT_EXIT, score } from "./score";
 
+export { baseRevision } from "./compare";
+
 const REPO = resolve(import.meta.dir, "../..");
 export const USAGE = `Usage: bun run eval:ab -- [--repeat N] [--candidate-repeat N] [--candidate-variants a,b] [--candidate-modules a,b] [--effort ${EFFORTS.join("|")}] [--candidate-effort ${EFFORTS.join("|")}]
   [--candidate-reviewer-effort ${EFFORTS.join("|")}] [--candidate-reviewer-mode ${REVIEWER_MODES.join("|")}] [--candidate-verifier ${VERIFIER_MODES.join("|")}] [--candidate-verifier-effort ${EFFORTS.join("|")}] [--candidate-verifier-model sonnet]
@@ -342,14 +344,6 @@ export function largeBaseline(
   return { ...a, fingerprint: subset, cases: a.cases.filter((c) => keep.has(c.id)), runs: a.runs.filter((r) => keep.has(r.case)) };
 }
 
-type Stored = EvalResult["profile"] & Profile;
-// The profile revision of the candidate without what eval:ab added: its variants and modules cut to those of the baseline.
-export function baseRevision(a: EvalResult, b: EvalResult): string {
-  const [pa, pb] = [a.profile as Stored, b.profile as Stored];
-  const keep = <T>(x: T[], y: T[]) => x.filter((v) => y.includes(v));
-  return profileRevision({ ...pb, modules: keep(pa.modules, pb.modules), variants: keep(pa.variants, pb.variants) });
-}
-
 // The runs that did not finish: a failed, cancelled, or error run. An incomplete run finished with gaps and counts.
 export const failedRuns = (r: EvalResult) => r.runs.filter((x) => !finished(x)).length;
 
@@ -362,7 +356,7 @@ const time = (r: EvalResult) => `${total(r, (x) => x.minutes).toFixed(1)} min`;
 export function modeText(mode: Mode, a: EvalResult, b: EvalResult, files: [string, string]): string {
   // compareText: the A and B headers and the warnings come before the first blank line.
   const order = [...new Set([...a.cases, ...b.cases].map((c) => c.id))];
-  const head = compareText(a, b, (id) => `case ${order.indexOf(id) + 1}`, baseRevision(a, b)).split("\n\n")[0] ?? "";
+  const head = compareText(a, b, (id) => `case ${order.indexOf(id) + 1}`).split("\n\n")[0] ?? "";
   const repeats = a.repeat === b.repeat ? `${a.repeat}` : `${a.repeat} (baseline), ${b.repeat} (candidate)`;
   return [
     `== ${titleOf(mode)}: ${a.cases.length} cases x ${repeats} ==`,
