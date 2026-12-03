@@ -119,7 +119,7 @@ bun run eval:compare -- <probe-base result.json> <probe-obligations result.json>
 - Step 8 runs the commands of docs/eval/local.md (stack and submodule probe cases) with `--repeat 3 --model claude-opus-5-5 --effort medium`.
 - eval:compare gives every number the rules need. No labels and no code change are necessary.
 - Step 4: the line "Recall in bugs per repeat" of each arm gives the must-finds found in each repeat (n: x/8). The 3 met cases add nothing to the 8.
-- Step 4: a false finding is any shown finding on one of the 3 met cases, trap hits included. Read the `false positives` row of those 3 cases. A value above 0 gets a manual read before the verdict.
+- Step 4: a false finding is a finding that obligations adds on one of the 3 met cases (user, 2026-12-03). The find stage is replayed, so read the `delta` column (B minus A) of the `false positives` row of those 3 cases. Each delta must be 0 or below. A delta above 0 gets a manual read before the verdict.
 - Step 8: read `trap rate`, `failed runs`, and the per-case `recall` rows. The cost rise is B divided by A on the "all cases" row of `cost per case`.
 - Judge step 4 by the rule of question 7, and step 8 by stacked-prs.md:285 and submodule-prs.md:264.
 - Record each result with `bun run eval:measure -- record <variant> --probe "<one sentence>"`. The sentence gives the counts.
