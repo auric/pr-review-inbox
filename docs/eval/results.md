@@ -648,3 +648,14 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-02: twice not measured (eval:measure record)
 
 - twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.
+
+### 2026-12-04: verdicts of a wave, show-unsure, verify-scope, obligations, what-else (eval:measure record)
+
+- show-unsure: inconclusive (2026-12-04, wave files), class rescore, d +4.2 (+0.8 to +7.8) points, c 1.00 (1.00 to 1.00) whole run, j +0.073 (+0.000 to +0.183), 41 cases, 2 variant repeats, design set. Control repeats: 2.
+- verify-scope: inconclusive (2026-12-04, wave files), class replay, d +0.8 (-2.1 to +4.3) points, c 1.00 (0.99 to 1.01) whole run, j +0.073 (+0.022 to +0.138), 41 cases, 2 variant repeats, design set. Control repeats: 2.
+- obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set. Control repeats: 2.
+- what-else: inconclusive (2026-12-04, wave files), class addon, d +0.0 (+0.0 to +0.0) points, c 1.16 (1.09 to 1.22) add-on, j +0.032 (-0.069 to +0.114), 31 cases, 1 variant repeat. Control repeats: 1.
+
+### 2026-12-04: verdict of what-else, stored files (eval:measure record)
+
+- what-else: inconclusive (2026-12-04, stored files), class addon, d +1.6 (+0.0 to +5.0) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats. Control repeats: 2.

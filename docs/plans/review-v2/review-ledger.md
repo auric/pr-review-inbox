@@ -117,17 +117,17 @@ Decision values: "user decided" means that the source records a user answer. "re
 - git-history: not-measured (2026-12-02). Its pilot has no labels under the current score.
 - handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
 - lenses3: fail-cost (2026-12-02, stored files), class arms, d +12.5 (-3.6 to +30.4) points, c 4.72 (4.18 to 5.38) whole run, j +0.250 (-0.300 to +0.889), 10 cases, 1 variant repeat, design set.
-- obligations: not-measured (2026-12-02). Its replay on the current set has not run.
+- obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set.
 - second-look: fail-cost (2026-12-02, stored files), class addon, d +10.7 (+0.0 to +21.7) points, c 2.00 (1.62 to 2.52) whole run, j -0.250 (-0.500 to +0.000), 10 cases, 1 variant repeat, design set.
-- show-unsure: not-measured (2026-12-02). No rescore of the current set has run yet.
+- show-unsure: inconclusive (2026-12-04, wave files), class rescore, d +4.2 (+0.8 to +7.8) points, c 1.00 (1.00 to 1.00) whole run, j +0.073 (+0.000 to +0.183), 41 cases, 2 variant repeats, design set.
 - spec-focus: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-11.4 to +19.0) points, c 1.07 (0.85 to 1.41) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set.
 - stack: not-measured (2026-12-02). Measured only on its own probe set.
 - style55: inconclusive (2026-12-02, stored files), class arms, d +1.8 (-10.0 to +11.7) points, c 1.03 (0.85 to 1.26) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set.
 - submodules: not-measured (2026-12-02). Measured only on its own probe set.
 - twice: not-measured (2026-12-02). Only a two-case pilot without labels ran.
 - twice-small: inconclusive (2026-12-02, stored files), class addon, d +3.3 (+0.0 to +6.3) points, c 1.42 (1.22 to 1.64) whole run, j +0.024 (-0.057 to +0.105), 41 cases, 1 variant repeat, design set.
-- verify-scope: inconclusive (2026-12-02, stored files), class replay, d +0.0 (-4.3 to +4.8) points, c 1.00 (0.99 to 1.01) whole run, j -0.150 (-0.400 to +0.100), 10 cases, 2 variant repeats, design set.
-- what-else: inconclusive (2026-12-02, stored files), class addon, d +4.8 (+1.4 to +7.8) points, c 1.36 (1.23 to 1.51) whole run, j -0.183 (-0.463 to +0.100), 10 cases, 3 variant repeats, design set.
+- verify-scope: inconclusive (2026-12-04, wave files), class replay, d +0.8 (-2.1 to +4.3) points, c 1.00 (0.99 to 1.01) whole run, j +0.073 (+0.022 to +0.138), 41 cases, 2 variant repeats, design set.
+- what-else: inconclusive (2026-12-04, stored files), class addon, d +1.6 (+0.0 to +5.0) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats.
 <!-- verdicts:end -->
 
 ## 4. Order and dependencies

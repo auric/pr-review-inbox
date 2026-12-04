@@ -68,18 +68,30 @@
     "reason": null
   },
   "obligations": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-02",
-    "source": null,
-    "reason": "Its replay on the current set has not run."
+    "state": "inconclusive",
+    "class": "replay",
+    "d": {
+      "value": 0.016667,
+      "low": -0.008772,
+      "high": 0.046875
+    },
+    "c": {
+      "value": 1.060932,
+      "low": 1.043825,
+      "high": 1.079571
+    },
+    "j": {
+      "value": 0.02439,
+      "low": -0.026316,
+      "high": 0.085366
+    },
+    "costKind": "whole run",
+    "cases": 41,
+    "repeats": 2,
+    "design": true,
+    "recorded": "2026-12-04",
+    "source": "wave",
+    "reason": null
   },
   "second-look": {
     "state": "fail-cost",
@@ -108,18 +120,30 @@
     "reason": null
   },
   "show-unsure": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-02",
-    "source": null,
-    "reason": "No rescore of the current set has run yet."
+    "state": "inconclusive",
+    "class": "rescore",
+    "d": {
+      "value": 0.041667,
+      "low": 0.008333,
+      "high": 0.077586
+    },
+    "c": {
+      "value": 1,
+      "low": 1,
+      "high": 1
+    },
+    "j": {
+      "value": 0.073171,
+      "low": 0,
+      "high": 0.182927
+    },
+    "costKind": "whole run",
+    "cases": 41,
+    "repeats": 2,
+    "design": true,
+    "recorded": "2026-12-04",
+    "source": "wave",
+    "reason": null
   },
   "spec-focus": {
     "state": "inconclusive",
@@ -245,51 +269,51 @@
     "state": "inconclusive",
     "class": "replay",
     "d": {
-      "value": 0,
-      "low": -0.043478,
-      "high": 0.047619
+      "value": 0.008333,
+      "low": -0.020548,
+      "high": 0.043478
     },
     "c": {
-      "value": 1,
-      "low": 0.991108,
-      "high": 1.010497
+      "value": 0.999141,
+      "low": 0.988981,
+      "high": 1.011084
     },
     "j": {
-      "value": -0.15,
-      "low": -0.4,
-      "high": 0.1
+      "value": 0.073171,
+      "low": 0.021739,
+      "high": 0.138298
     },
     "costKind": "whole run",
-    "cases": 10,
+    "cases": 41,
     "repeats": 2,
     "design": true,
-    "recorded": "2026-12-02",
-    "source": "stored",
+    "recorded": "2026-12-04",
+    "source": "wave",
     "reason": null
   },
   "what-else": {
     "state": "inconclusive",
     "class": "addon",
     "d": {
-      "value": 0.047619,
-      "low": 0.014493,
-      "high": 0.078431
+      "value": 0.015625,
+      "low": 0,
+      "high": 0.05
     },
     "c": {
-      "value": 1.362623,
-      "low": 1.227184,
-      "high": 1.506428
+      "value": 1.162323,
+      "low": 1.110996,
+      "high": 1.220647
     },
     "j": {
-      "value": -0.183333,
-      "low": -0.462963,
-      "high": 0.1
+      "value": -0.048387,
+      "low": -0.148148,
+      "high": 0.055556
     },
-    "costKind": "whole run",
-    "cases": 10,
-    "repeats": 3,
-    "design": true,
-    "recorded": "2026-12-02",
+    "costKind": "add-on",
+    "cases": 31,
+    "repeats": 2,
+    "design": false,
+    "recorded": "2026-12-04",
     "source": "stored",
     "reason": null
   }
