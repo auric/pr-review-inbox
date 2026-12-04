@@ -659,3 +659,15 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-04: verdict of what-else, stored files (eval:measure record)
 
 - what-else: inconclusive (2026-12-04, stored files), class addon, d +1.6 (+0.0 to +5.0) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats. Control repeats: 2.
+
+### 2026-12-02: probe result of stack (eval:measure record)
+
+- stack: not-measured (2026-12-02). Measured only on its own probe set. Probe: Probe 2026-12-04, 4 cases, 3 repeats: both problems each repeat, as without it, trap hits 0% against 13.3%, usage 1.09x.
+
+### 2026-12-02: probe result of submodules (eval:measure record)
+
+- submodules: not-measured (2026-12-02). Measured only on its own probe set. Probe: Probe 2026-12-04, 3 cases, 3 repeats: both problems each repeat against 1, 0, 1, no false finding, usage 0.52x.
+
+### 2026-12-04: probe result of obligations (eval:measure record)
+
+- obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set. Probe: Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x.

@@ -143,6 +143,7 @@ Questions for the user:
 5. Decided by the user on 2026-12-02: git-history and twice stay without paid runs. Step 8 (the stack and submodules probe reruns) runs.
 6. Decided by the user on 2026-12-02: the runs pin claude-opus-5-5.
 7. Decided by the user on 2026-12-02: the step-4 rule. obligations finds at least 6 of the 8 omissions in each of 3 repeats, the control finds fewer, and 0 false findings on the 3 met cases.
+8. Step 4 reading (2026-12-05): the user delegated the reading of "the control finds fewer". On advice, it is read in total: the control found 22 of 24 and obligations 24 of 24. "In each of 3 repeats" belongs to the obligations clause.
 
 Do not build:
 - A statistics dependency, or a token cost metric (tokens vary with the same turns as cost).

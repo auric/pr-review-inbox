@@ -91,7 +91,8 @@
     "design": true,
     "recorded": "2026-12-04",
     "source": "wave",
-    "reason": null
+    "reason": null,
+    "probe": "Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x."
   },
   "second-look": {
     "state": "fail-cost",
@@ -183,7 +184,8 @@
     "design": false,
     "recorded": "2026-12-02",
     "source": null,
-    "reason": "Measured only on its own probe set."
+    "reason": "Measured only on its own probe set.",
+    "probe": "Probe 2026-12-04, 4 cases, 3 repeats: both problems each repeat, as without it, trap hits 0% against 13.3%, usage 1.09x."
   },
   "style55": {
     "state": "inconclusive",
@@ -223,7 +225,8 @@
     "design": false,
     "recorded": "2026-12-02",
     "source": null,
-    "reason": "Measured only on its own probe set."
+    "reason": "Measured only on its own probe set.",
+    "probe": "Probe 2026-12-04, 3 cases, 3 repeats: both problems each repeat against 1, 0, 1, no false finding, usage 0.52x."
   },
   "twice": {
     "state": "not-measured",
