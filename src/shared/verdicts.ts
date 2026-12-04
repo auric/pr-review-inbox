@@ -58,7 +58,8 @@ const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
 export function entryText(v: VerdictEntry): string {
   const probe = v.probe ? ` ${v.probe}` : "";
   if (v.state === "not-measured") return `Not measured. ${v.reason ?? "No result is recorded."}${probe}`;
-  const range = (d: Interval) => `known problems found ${pts(d.value)} points (90% range ${pts(d.low)} to ${pts(d.high)})`;
+  const range = (d: Interval) =>
+    `known problems found ${pts(d.value)} points${d.high - d.low <= 1e-9 ? ", the same in every run" : ` (90% range ${pts(d.low)} to ${pts(d.high)})`}`;
   const times = v.c ? `${v.c.value.toFixed(2)} times` : null;
   let rest: string;
   if (v.class === "addon")

@@ -365,6 +365,7 @@ bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<mo
 - For class addon, c is the add-on cost when each variant run records a pass-2 cost. When one run records none, c is the whole-run ratio for the whole arm, and the report says so. twice, twice-small, and older files record no pass-2 cost.
 - `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Another `--class` must be the derived class.
 - An add-on arm in which no run has an item of pass 2 gives not-measured, never no-gain. The report gives the count of runs with an item of pass 2.
+- A d range of zero width never gives no-gain (user decision 2026-12-04). The other rules still apply, so such a range below +4 points gives inconclusive or a fail state. The help text says "the same in every run" in place of the range.
 - `bun scripts/eval/verdict.ts --control <a.json> --variant <b.json>` takes the same flags.
 
 ### Record a verdict
@@ -382,7 +383,7 @@ bun run eval:measure -- record <variant> --probe "<sentence>"
 - The probe form sets only the probe result of the entry: one sentence of at most 20 words, never the word "pass". Digits are allowed. Without an entry, it makes a not-measured entry with the reason "No run on real pull requests yet.". The help and the ledger line show the sentence after the status. The other forms keep it.
 - The wave form records only an arm with one variant. It prints one line for an arm with more than one variant.
 - Each call writes `src/shared/verdicts.json`, appends one section to `docs/eval/results.md`, and rewrites the block between `<!-- verdicts:begin -->` and `<!-- verdicts:end -->` in `docs/plans/review-v2/review-ledger.md`. The Experimental help texts read `verdicts.json`. Nothing runs, and nothing is committed.
-- The wave form refuses an arm that is not stopped or final, a result file that does not hold the cases of the plan, and a recomputed state that differs from `state.json`. A wave with a design set needs `--design` with the same cases.
+- The wave form refuses an arm that is not stopped or final, a result file that does not hold the cases of the plan, and a recomputed state that differs from `state.json`. One exception applies: a stored no-gain that recomputes to inconclusive with a zero-width d records the recomputed state. Record prints one line for that arm. A wave with a design set needs `--design` with the same cases.
 - A recomputed not-measured state refuses. Record it with `--not-measured`. A ledger without the two markers refuses before any write.
 - The written text holds aggregates only: no case ID, no path, and no finding text.
 

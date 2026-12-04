@@ -63,6 +63,8 @@ d is the recall delta, c the cost ratio, j the judge fp delta, each with a 90% i
 
 Stops after a block apply only to the four fail states. A pass is never declared early, and block counts are fixed.
 
+Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule changed after a wave result was seen: an add-on arm with 0 credits in one repeat got a 0-to-0 range and stopped. The bootstrap unit is the case group, so the range showed no spread, not a small gain.
+
 ### B4. Repo items
 
 - `bun run eval:measure -- --arms what-else@out:<p10.json>,handoff@large --blocks 2 --model <id> --results <folder> --real` runs the wave. Without `--real` it prints the plan and the open label work.

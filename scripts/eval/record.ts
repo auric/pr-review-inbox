@@ -23,7 +23,7 @@ import {
 import { onlyCases, readResult } from "./compare";
 import { casesHash, type Plan, type Saved } from "./measure";
 import type { EvalResult } from "./score";
-import { type Estimates, estimate, storedVerdict, verdictOf } from "./verdict";
+import { EPS, type Estimates, estimate, storedVerdict, verdictOf } from "./verdict";
 
 export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--design <d.json>]
        bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--final]
@@ -175,7 +175,9 @@ export async function waveItems(folder: string, designFile: string | undefined, 
       arm.class,
     );
     const v = verdictOf(e, { final: s.b === plan.blocks, ...(design && { design }) });
-    if (v.state !== s.state)
+    const guarded = s.state === "no-gain" && v.state === "inconclusive" && e.d !== null && e.d.high - e.d.low <= EPS;
+    if (guarded) console.log(`Arm ${arm.name}: the zero-width guard changed the stored verdict no-gain to inconclusive.`);
+    else if (v.state !== s.state)
       throw new Error(`Refused: arm ${arm.name} recomputes to ${v.state}, but state.json has ${s.state}. Nothing is written.`);
     const entry = entryOf(e, v.state, { design, source: "wave", date });
     items.push({ variant: arm.variants[0] as Variant, entry, controlRepeats: e.arms.control.repeats });

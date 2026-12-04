@@ -106,6 +106,14 @@ describe("the Experimental help texts", () => {
     expect(entryText({ ...addon, d: null, c: null })).toBe("Measured on 41 cases: gain not proven yet.");
     for (const state of ["pass", "inconclusive", "no-gain", "harm", "fail-cost", "fail-fp"] as const)
       for (const s of sentences(entryText({ ...addon, state }))) expect(words(s), s).toBeLessThanOrEqual(20);
+    // A zero-width range of d has no range text (user decision 2026-12-04).
+    const flat = { value: 0, low: 0, high: 0 };
+    expect(entryText({ ...addon, d: flat, c: { value: 1.15, low: 1.1, high: 1.2 } })).toBe(
+      "Measured on 41 cases: gain not proven yet. The extra step added known problems found +0.0 points, the same in every run. Usage 1.15 times the review without it.",
+    );
+    expect(entryText({ ...base, d: flat })).toBe(
+      "Measured on 41 cases: gain not proven yet. Compared with the review without it: known problems found +0.0 points, the same in every run, usage 12.34 times.",
+    );
     // A probe sentence follows the status.
     const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
     expect(entryText({ ...base, probe })).toEndWith(` ${probe}`);

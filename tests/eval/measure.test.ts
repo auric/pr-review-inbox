@@ -403,7 +403,7 @@ describe("the add-on guard (measurement.md MS4)", () => {
   const addOn = {
     value: 0,
     low: 0,
-    high: 0,
+    high: 0.02,
     mustFinds: 5,
     groups: 3,
     grounded: true,

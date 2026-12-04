@@ -355,6 +355,14 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
     expect(verdictOf(est({ d }), FINAL).state).toBe("no-gain");
   });
 
+  test("a zero-width range of d never gives no-gain (user decision 2026-12-04)", () => {
+    const d = { value: 0, low: 0, high: 0, mustFinds: 10, groups: 2, grounded: true };
+    const v = verdictOf(est({ d }), FINAL);
+    expect(v.state).toBe("inconclusive");
+    expect(v.why).toContain("the range of d has no spread");
+    expect(verdictOf(est({ d: { ...d, high: 0.0001 } }), FINAL).state).toBe("no-gain");
+  });
+
   test("inconclusive: the interval of d spans the rule, and the text names each open condition", () => {
     const d = { value: 0.03, low: -0.02, high: 0.08, mustFinds: 10, groups: 2, grounded: true };
     expect(verdictOf(est({ d }), FINAL)).toEqual({

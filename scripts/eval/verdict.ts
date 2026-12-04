@@ -69,7 +69,7 @@ export const VERDICT_RULE = {
   judgeFp: { replay: NOISE_RULE.replay.judgeFp, full: NOISE_RULE.full.judgeFp },
 } as const;
 // The float error of a mean, so a value exactly at a limit counts as at the limit (as noiseRule does).
-const EPS = 1e-9;
+export const EPS = 1e-9;
 
 // One result of an arm with its eval:label labels.
 export type Arm = { r: EvalResult; g?: Grounding };
@@ -378,9 +378,12 @@ export function verdictOf(e: Estimates, o: { final: boolean; design?: ReadonlySe
   if (!d.grounded || !j) return { state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." };
   if (j.low > jLimit + EPS) return { state: "fail-fp", why: `The lower bound of j is above +${jLimit}.` };
   if (d.high < -EPS) return { state: "harm", why: "The upper bound of d is below 0." };
-  if (d.high < R.gain - EPS) return { state: "no-gain", why: `The upper bound of d is below +${R.gain * 100} points.` };
+  // A zero-width range shows no spread, not a small gain, so it never gives no-gain (user decision 2026-12-04).
+  const flat = d.high - d.low <= EPS;
+  if (!flat && d.high < R.gain - EPS) return { state: "no-gain", why: `The upper bound of d is below +${R.gain * 100} points.` };
   const inDesign = o.design ? e.ids.filter((id) => o.design?.has(id)).length : 0;
   const no = [
+    ...(flat && d.high < R.gain - EPS ? ["the range of d has no spread, so it cannot show no-gain"] : []),
     ...(d.value < R.gain - EPS ? [`d is below +${R.gain * 100} points`] : []),
     ...(d.low <= EPS ? ["the lower bound of d is not above 0"] : []),
     ...(c === null ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : []),

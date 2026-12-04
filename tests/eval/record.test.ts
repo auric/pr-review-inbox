@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/measurement.md B4 and MS1: eval:measure record on hand-built result files and temp copies of the three repo
-// files. No real claude, no real result file, no label store.
+// files. No real claude, no real result file, and only empty label stores.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -400,5 +400,30 @@ describe("eval:measure record, a wave folder", () => {
     const ok = await quiet(() => main([makeWave({ design: hash }), "--design", design], p, DATE));
     expect(ok.code).toBe(0);
     expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lenses3?.design).toBe(true);
+  });
+
+  // Both arms find no must-find at the same cost, with an empty label store: d is 0 to 0 and recomputes to inconclusive.
+  function flatWave(state: Saved["parts"][string]) {
+    const dir = makeWave({ state });
+    const runs = CASES.map((c) => run(c.id, 1, 1));
+    const flat = (variants: string[]) => ({ ...result(runs, variants), fingerprint: "fp-flat" });
+    save(join(dir, "control", "t-c.json"), flat([]));
+    save(join(dir, "arm1-lenses3", "t-c.json"), flat(["lenses3"]));
+    mkdirSync(join(TMP, "local", "labels", "fp-flat"), { recursive: true });
+    return dir;
+  }
+
+  test("a stored no-gain with a zero-width d records the recomputed inconclusive and says so; another mismatch refuses", async () => {
+    const p = copies();
+    const before = text(p);
+    const harm = await quiet(() => main([flatWave({ at: "stopped", b: 1, state: "harm" })], p, DATE));
+    expect(harm.code).toBe(2);
+    expect(harm.out).toContain("recomputes to inconclusive, but state.json has harm");
+    expect(text(p)).toBe(before);
+    const r = await quiet(() => main([flatWave({ at: "stopped", b: 1, state: "no-gain" })], p, DATE));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Arm lenses3@all: the zero-width guard changed the stored verdict no-gain to inconclusive.");
+    const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).lenses3;
+    expect(v).toMatchObject({ state: "inconclusive", d: { value: 0, low: 0, high: 0 } });
   });
 });
