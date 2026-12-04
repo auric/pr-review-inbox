@@ -1266,7 +1266,7 @@ describe("a step with the Bash tool", () => {
         mode: "allowlist",
         rules: ["echo *"],
         checks: [],
-        commands: [{ command: "echo build", state: "ok", ms: expect.any(Number) }],
+        commands: [{ command: "echo build", state: "ok", ms: expect.any(Number), output: "built" }],
         refused: 0,
       });
       await resetWorktree(s.wt, s.base);
@@ -1318,6 +1318,38 @@ describe("a step with the Bash tool", () => {
   );
 
   test(
+    "D7: the step detail lists each Bash command with its output while the run goes on",
+    async () => {
+      const s = await setup();
+      s.scenario({
+        bash: [
+          { command: "echo one", output: "first" },
+          { command: "echo two", output: "second", waitMs: 4_000 },
+        ],
+      });
+      const done = s.step({ shell: SHELL });
+      const live = () => {
+        const r = s.db.query("SELECT detail_json FROM task_step WHERE task = $task AND state = 'running'").get({ task: s.task }) as {
+          detail_json: string;
+        } | null;
+        return r ? JSON.parse(r.detail_json).shell : null;
+      };
+      const until = Date.now() + 20_000;
+      while (live()?.commands?.length !== 2 && Date.now() < until) await Bun.sleep(50);
+      expect(live().commands).toEqual([
+        { command: "echo one", state: "ok", ms: expect.any(Number), output: "first" },
+        { command: "echo two", state: "running", ms: expect.any(Number) },
+      ]);
+      const { outcome } = await done;
+      expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).shell.commands).toEqual([
+        { command: "echo one", state: "ok", ms: expect.any(Number), output: "first" },
+        { command: "echo two", state: "ok", ms: expect.any(Number), output: "second" },
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
     "D3: over 5 refused commands with allowlist refusals, the run ends and the task keeps building for the loop; deny refusals alone stop it",
     async () => {
       const s = await setup();
@@ -1339,6 +1371,8 @@ describe("a step with the Bash tool", () => {
       const detail = JSON.parse(s.stepRow(ask.outcome?.step as number).detail_json);
       expect(detail.shell.refused).toBe(6);
       expect(detail.shell.commands.map((c: { state: string }) => c.state)).toEqual(Array(6).fill("refused"));
+      // A refusal keeps its own display, so its note is no output.
+      expect(detail.shell.commands.some((c: { output?: string }) => "output" in c)).toBe(false);
 
       s.scenario({ bash: refused("deny", 6, "curl x") });
       const deny = await s.step({ shell: SHELL });

@@ -19,3 +19,7 @@ export const fileUrl = (repoUrl: string, path: string, at: string, line: number)
 
 // prUrl: the PR link (PR links.self).
 export const commentUrl = (prUrl: string, id: number) => `${prUrl.replace(/\/+$/, "")}/overview?commentId=${id}`;
+
+// The issue link of a task key from the "Task link" setting, such as https://tracker.example.com/browse/{key}.
+export const taskUrl = (link: string | null | undefined, key: string): string | null =>
+  link ? link.replaceAll("{key}", encodeURIComponent(key)) : null;

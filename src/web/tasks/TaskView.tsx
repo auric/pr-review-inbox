@@ -14,14 +14,15 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { MetaDto, TaskDto, TaskPartDto } from "../../shared/dto";
+import { taskUrl } from "../../shared/links";
 import { type TaskDoc, taskProfileId } from "../../shared/task";
 import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
-import { BuildLine } from "../pr/Header";
+import { BuildLine, webLink } from "../pr/Header";
 import { confirmPosts, fetchPlan } from "../publish/data";
 import { RunLog } from "../review/RunLog";
 import { trackerOf } from "../review/tasks";
-import { ApiError } from "../shell/data";
+import { ApiError, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { ALLOW_FORM, AllowAskForm } from "./AllowAsk";
 import { TaskFiles } from "./Attachments";
@@ -40,6 +41,7 @@ import {
   codeParts,
   currentPart,
   defaultFocus,
+  docList,
   fixThreads,
   goneBase,
   NO_MERGE,
@@ -78,7 +80,7 @@ import {
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
 import { AddApproval, AskAgain, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
 import { AnsweredList, QuestionsForm } from "./Questions";
-import { docList, SpecDocs } from "./SpecDocs";
+import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
 import { TellClaude } from "./TellClaude";
@@ -171,6 +173,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
   // spec.md section 6.20.10: the part whose move failed after a good push. Its next move click is "Try again" (the target change only).
   const [retry, setRetry] = useState<number | null>(null);
   const qc = useQueryClient();
+  const taskLink = useSettings().data?.taskLink ?? null;
   // spec.md section 6.20.12: the status read when the view opens. The server reads at most once per minute.
   const source = tracker?.id;
   useEffect(() => {
@@ -605,14 +608,30 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
   const header = partsHeader(t, trackerName);
   // The state words of the Tasks row. The list, the sidebar count, and the notifications use the same function.
   const state = rowStatus(t);
+  const keyUrl = webLink(taskUrl(taskLink, t.key));
 
   return (
     <div ref={root} data-task={t.id} className="grid max-w-[920px] gap-5 px-6 pt-5 pb-10">
       <header className="grid gap-2.5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <code translate="no" className="font-mono text-sm text-ink-2">
-            {t.key}
-          </code>
+          {keyUrl ? (
+            <a
+              href={keyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open ${t.key} in a new tab`}
+              className="rounded-[4px] text-pen hover:underline"
+            >
+              <code translate="no" className="font-mono text-sm">
+                {t.key}
+              </code>
+              <span className="sr-only">, opens a new tab</span>
+            </a>
+          ) : (
+            <code translate="no" className="font-mono text-sm text-ink-2">
+              {t.key}
+            </code>
+          )}
           <h2 className="m-0 min-w-0 text-[19px] font-bold tracking-[-0.01em] [overflow-wrap:anywhere]">{t.title}</h2>
           {header ? (
             <span className="text-sm text-ink-2">{header}</span>

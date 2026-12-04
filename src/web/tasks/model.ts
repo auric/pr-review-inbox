@@ -38,13 +38,26 @@ import {
   START_MODES,
   type StartMode,
   subtaskTally,
+  TASK_DOCS,
   type TaskBlocked,
+  type TaskDoc,
   type TaskSize,
 } from "../../shared/task";
 import { phaseRow, type RowPhase, rowPhase } from "../../shared/task-status";
 import { namedBuild } from "../pr/build";
 import { attachmentRows, sizeText } from "../review/tasks";
 import type { TaskAction } from "./data";
+
+// The Spec tab (SpecDocs.tsx): the file name of each plan file, and the files that the task has.
+export const DOC_FILE: Record<TaskDoc, string> = { plan: "plan.md", design: "design.md", spec: "spec.md", tasks: "tasks.md" };
+
+export const docList = (t: Pick<TaskDto, "docs">) => TASK_DOCS.filter((d) => typeof t.docs?.[d] === "string");
+
+// "Copy all": each listed file under its name as a heading line, a blank line between the files.
+export const allDocsText = (t: Pick<TaskDto, "docs">) =>
+  docList(t)
+    .map((d) => `# ${DOC_FILE[d]}\n\n${String(t.docs?.[d]).trimEnd()}\n`)
+    .join("\n");
 
 export type ActionKind =
   | "answer"

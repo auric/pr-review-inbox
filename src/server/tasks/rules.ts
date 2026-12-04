@@ -182,9 +182,6 @@ export function validTaskLink(raw: string): string | null {
   return null;
 }
 
-export const taskUrl = (link: string | null | undefined, key: string): string | null =>
-  link ? link.replaceAll("{key}", encodeURIComponent(key)) : null;
-
 export function taskHash(input: TaskInput, rules: TaskRule[], link: string | null): string {
   const r = rules.map(({ source, pattern, keys }) => ({ source, pattern, keys: keys ?? null }));
   return createHash("sha256")

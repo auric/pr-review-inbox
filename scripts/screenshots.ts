@@ -288,6 +288,11 @@ async function shots(browser: Browser) {
   await toTop(page.locator("#plan-contracts"), 16);
   await rest();
   await save(page, "task-plan-check");
+  // The Spec tab: the plan file with its Copy button, and "Copy all".
+  await page.getByRole("tab", { name: "Spec" }).click();
+  await toTop(page.getByRole("button", { name: "Copy all" }), 16);
+  await rest();
+  await save(page, "task-spec");
   await page.locator("[data-primary]").click();
   await page.getByRole("dialog").getByRole("button", { name: "I understand" }).click();
   // The code step asks to allow a command (spec.md section 6.21.4). Continue takes "Allow once".
@@ -304,6 +309,17 @@ async function shots(browser: Browser) {
   await toTop(page.locator("[data-step-out]").first(), 360);
   await rest();
   await save(page, "task-files");
+  // spec.md section 6.21.6: the commands that Claude ran, each with its output folded and a Copy button.
+  const shell = page
+    .locator("[data-step-shell]")
+    .filter({ has: page.locator("[data-shell-command]") })
+    .first();
+  await shell.locator("summary").first().click();
+  await shell.locator("[data-shell-command] summary").first().focus();
+  await page.keyboard.press("Enter");
+  await toTop(shell, 120);
+  await rest();
+  await save(page, "task-shell-output");
   // The base of the task moves (spec.md section 6.18.5). The app checks the base at most once a minute when the view loads, so the page
   // loads again until the row shows "Update from <base>" with the Tell Claude box under it.
   moveDemoBase();

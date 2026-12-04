@@ -33,6 +33,9 @@ export type RunEvent = {
   endedAt: number | null;
 };
 
+// The note of a Bash call keeps the last OUTPUT_BYTES bytes of its output (spec.md section 6.21, D7).
+export const OUTPUT_BYTES = 4096;
+
 // docs/plans/review-v2/spec.md section 6.21.4: the note of a Bash call that Claude Code refused, by what refused it. check: a Claude Code
 // safety check, which also refuses in Most commands mode. The run log shows it as text, not as command output.
 export const REFUSED_NOTE: Record<"allowlist" | "deny" | "check", string> = {

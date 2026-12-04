@@ -1260,24 +1260,31 @@ export type StepOutcome = {
   resetsAt: number | null;
 };
 
-// D7: the Bash commands of a step for its detail, in run order.
+// D7: the Bash commands of a step for its detail, in run order. output: the end of the output, but not the text of a refusal. live: the
+// run goes on, so a command without a result runs.
 const SHELL_COMMANDS_MAX = 50;
-function shellDetail(shell: StepShell, events: readonly RunEvent[], refused: number): StepDetail["shell"] {
+function shellDetail(shell: StepShell, events: readonly RunEvent[], refused: number, live = false): StepDetail["shell"] {
   const commands = events
     .filter((e) => e.tool === "Bash")
     .slice(0, SHELL_COMMANDS_MAX)
-    .map((e) => ({
-      command: e.target,
-      state:
+    .map((e) => {
+      const state =
         e.status === "ok"
           ? ("ok" as const)
           : e.status === "error"
             ? REFUSED_NOTES.includes(e.note ?? "")
               ? ("refused" as const)
               : ("error" as const)
-            : ("stopped" as const),
-      ms: Math.max(0, (e.endedAt ?? e.startedAt) - e.startedAt),
-    }));
+            : live && e.status === "running"
+              ? ("running" as const)
+              : ("stopped" as const);
+      return {
+        command: e.target,
+        state,
+        ms: Math.max(0, (e.endedAt ?? e.startedAt) - e.startedAt),
+        ...(state !== "refused" && state !== "running" && e.note !== null && { output: e.note }),
+      };
+    });
   return { mode: shell.mode, rules: shell.rules, checks: shell.checks ?? [], commands, refused };
 }
 
@@ -1395,6 +1402,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   let cut: string | null = null;
   // The notes that the run wrote during the run (part-session.md section 2.10). endStep writes the notes again.
   const runNotes: string[] = [];
+  // The Bash calls of the run so far, for the live shell detail.
+  const bash = new Map<string, RunEvent>();
   const row = taskRow(db, i.task);
   const session = i.session;
   const start: ImplementRunStart = {
@@ -1445,6 +1454,21 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       runNotes.push(text);
       patchStep(d, step, { notes: [...stepDetailOf(d, step).notes, text] });
     },
+    ...(i.shell && {
+      events: (d: Database, events: RunEvent[]) => {
+        const shell = i.shell;
+        let changed = false;
+        for (const e of events)
+          if (e.tool === "Bash" && (bash.has(e.id) || bash.size < SHELL_COMMANDS_MAX)) {
+            bash.set(e.id, e);
+            changed = true;
+          }
+        if (!changed || !step || !shell) return;
+        const all = [...bash.values()];
+        const refusedNow = all.filter((e) => e.status === "error" && REFUSED_NOTES.includes(e.note ?? "")).length;
+        patchStep(d, step, { shell: shellDetail(shell, all, refusedNow, true) });
+      },
+    }),
     after: async (o, early, servers, gaps) => {
       runOut = o;
       // The git state goes back before any other git call of the app reads the cache.

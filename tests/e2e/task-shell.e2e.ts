@@ -287,6 +287,13 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(ran.locator("[data-step-shell] p")).toHaveText("Commands: allowlist, 3 patterns");
   await ran.getByText(/^Commands \S+ ran \(2\)$/).click();
   await expect(ran.locator("[data-shell-command='ok'] code")).toHaveText(["cmake --build repo/build", "ctest --test-dir repo/build"]);
+  // Each command shows the end of its output folded, with a Copy button.
+  const built = ran.locator("[data-shell-command='ok']").first();
+  await expect(built.getByRole("button", { name: "Copy the output of cmake --build repo/build" })).toBeVisible();
+  await expect(built.locator("pre")).toBeHidden();
+  await built.getByText("Output", { exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(built.locator("pre")).toHaveText("[100%] Built target flush");
   // The run log shows each command as code and its output folded.
   await ran.getByRole("button", { name: "Run log" }).click();
   const bash = page.locator("[data-bash]");

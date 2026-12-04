@@ -848,13 +848,21 @@ export const stepDetail = z.object({
     .nullable()
     .default(null),
   // spec.md section 6.21: a Claude step with the Bash tool. rules: the allow patterns of the run. checks: the approved checks that the
-  // step could run. commands: at most 50, in run order. refused: the number of refused commands.
+  // step could run. commands: at most 50, in run order. running: only while the run goes on. output: the last OUTPUT_BYTES of the output.
+  // refused: the number of refused commands.
   shell: z
     .object({
       mode: z.enum(SHELL_MODES),
       rules: z.array(z.string()),
       checks: z.array(z.string()).default([]),
-      commands: z.array(z.object({ command: z.string(), state: z.enum(["ok", "error", "refused", "stopped"]), ms: z.number() })),
+      commands: z.array(
+        z.object({
+          command: z.string(),
+          state: z.enum(["ok", "error", "refused", "stopped", "running"]),
+          ms: z.number(),
+          output: z.string().optional(),
+        }),
+      ),
       refused: z.number().int(),
     })
     .nullable()

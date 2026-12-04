@@ -76,6 +76,7 @@ import type { Live } from "../live";
 import { log } from "../log";
 import { marked } from "../publish/plan";
 import type { Settings } from "../settings";
+import { OUTPUT_MS } from "../tasks/checks";
 import { noteTaskWaits } from "../tasks/notify";
 import { keepTaskLines } from "../tasks/pr";
 import { taskRepos } from "../tasks/repos";
@@ -464,6 +465,9 @@ export type ImplementRunStart = {
   // A note of the run for the Log while it runs, such as the loop warning (part-session.md section 2.10).
   // each: a user message (part-session.md section 2.9) gets a note for each send, also with the same text.
   note?: (db: Database, text: string, each?: boolean) => void;
+  // The new or changed events of the run while it runs, at most once per OUTPUT_MS (checks.ts). It runs in a transaction. after() gets
+  // all events, so a batch that is still held at the run end does not come.
+  events?: (db: Database, events: RunEvent[]) => void;
   after: (o: RunOutcome | null, early: Ending | null, servers: string[], gaps: string[]) => Promise<Ending>;
   finish: (db: Database, run: { id: number; head: string | null }, e: Ending) => (() => void) | undefined;
 };
@@ -2244,6 +2248,22 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     let servers: string[] = [];
     let gaps: string[] = [];
     let notes: string[] = [];
+    let held: RunEvent[] = [];
+    let sent = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flushEvents = () => {
+      timer = null;
+      const evs = held;
+      held = [];
+      sent = Date.now();
+      // An error in a timer callback ends the process.
+      try {
+        j.db.transaction(() => t.events?.(j.db, evs))();
+        notify(j.id, undefined, t.task);
+      } catch (err) {
+        log(`Task run ${j.id}: could not record the live events: ${(err as Error).message}`);
+      }
+    };
     const c = await check();
     const cwd = longPath(t.cwd);
     const repo = join(cwd, "repo");
@@ -2308,6 +2328,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
               (events) => {
                 j.db.transaction(() => upsertEvents(j.db, j.id, events))();
                 notify(j.id, undefined, t.task);
+                if (!t.events) return;
+                held.push(...events);
+                const wait = sent + OUTPUT_MS - Date.now();
+                if (wait <= 0) flushEvents();
+                else timer ??= setTimeout(flushEvents, wait);
               },
               (text) => {
                 j.db.transaction(() => t.note?.(j.db, text))();
@@ -2320,6 +2345,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       } catch (err) {
         early = failure("process", (err as Error).message);
       } finally {
+        if (timer) clearTimeout(timer);
         // The index is no file of the step, so it goes before the path check. The codegraph cache keeps a copy for the next step.
         for (const dir of had ? [run] : [graph, run])
           try {

@@ -19,6 +19,7 @@ import {
   type TaskRule,
   taskPreviewInput,
 } from "../shared/dto";
+import { taskUrl } from "../shared/links";
 import { DEFAULT_BRANCH_PREFIXES, runLimitsOf } from "../shared/task";
 import type { PullRequest } from "../shared/types";
 import { ForgeError } from "./bitbucket/client";
@@ -53,7 +54,6 @@ import {
   type TaskRunner,
   taskHash,
   taskInput,
-  taskUrl,
   validTaskLink,
   writeTasks,
 } from "./tasks/rules";

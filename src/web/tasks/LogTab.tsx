@@ -12,7 +12,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
-import { limitText, type StepDetail } from "../../shared/task";
+import { limitText, OUTPUT_TAIL, type StepDetail } from "../../shared/task";
+import { CopyButton, OutputFold } from "../lib/CopyButton";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
 import {
@@ -278,36 +279,11 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
           {d.diffStat.files} {d.diffStat.files === 1 ? "file" : "files"}, +{d.diffStat.added} −{d.diffStat.removed}
         </p>
       )}
-      {d.commands.map((c, i) => {
-        // A row of a step that ended while the command ran, such as at an app restart, shows "stopped".
-        const live = c.running && look === "running";
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: commands run in their stored order and never move.
-          <details key={i} data-command={live ? "running" : undefined} className="rounded-[5px] border bg-pane px-2 py-1 text-xs">
-            <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="font-medium">{c.name}</span>
-              <code translate="no" className="font-mono [overflow-wrap:anywhere] text-ink-2">
-                {c.argv.join(" ")}
-              </code>
-              <span className={cn(!live && c.exit !== 0 && look !== "expected" && "font-semibold text-destructive")}>
-                {live
-                  ? "running"
-                  : (c.notRun ??
-                    (c.timedOut && c.timeoutSec !== null
-                      ? `time limit ${limitText(c.timeoutSec)}`
-                      : c.exit === null
-                        ? "stopped"
-                        : `exit ${c.exit}`))}
-              </span>
-              <span className="text-muted-foreground">{seconds(c.ms)}</span>
-            </summary>
-            <pre translate="no" className="m-0 mt-1 max-h-72 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
-              {c.tail.trimEnd() || (live ? "(no output yet)" : "(no output)")}
-            </pre>
-          </details>
-        );
-      })}
-      {d.shell && <ShellRows shell={d.shell} runner={runner} />}
+      {d.commands.map((c, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: commands run in their stored order and never move.
+        <CommandRow key={i} c={c} look={look} />
+      ))}
+      {d.shell && <ShellRows shell={d.shell} runner={runner} look={look} />}
       {d.out && <OutFiles out={d.out} task={task} step={s.id} runner={runner} />}
       {d.allowAsk && (
         <div className="grid gap-0.5 text-xs text-ink-2">
@@ -371,6 +347,43 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   );
 }
 
+// One command of a check step, its output folded. A row of a step that ended while the command ran, such as at an app restart, shows
+// "stopped".
+function CommandRow({ c, look }: { c: StepDetail["commands"][number]; look: StepLook }) {
+  const pre = useRef<HTMLPreElement>(null);
+  const live = c.running && look === "running";
+  return (
+    <details data-command={live ? "running" : undefined} className="rounded-[5px] border bg-pane px-2 py-1 text-xs">
+      <summary className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="font-medium">{c.name}</span>
+        <code translate="no" className="font-mono [overflow-wrap:anywhere] text-ink-2">
+          {c.argv.join(" ")}
+        </code>
+        <span className={cn(!live && c.exit !== 0 && look !== "expected" && "font-semibold text-destructive")}>
+          {live
+            ? "running"
+            : (c.notRun ??
+              (c.timedOut && c.timeoutSec !== null
+                ? `time limit ${limitText(c.timeoutSec)}`
+                : c.exit === null
+                  ? "stopped"
+                  : `exit ${c.exit}`))}
+        </span>
+        <span className="text-muted-foreground">{seconds(c.ms)}</span>
+        <CopyButton
+          text={c.tail}
+          select={pre}
+          label={`Copy the output of ${c.name}`}
+          title={`Copy the output. The app keeps only the last ${OUTPUT_TAIL / 1024} KB of it.`}
+        />
+      </summary>
+      <pre ref={pre} translate="no" className="m-0 mt-1 max-h-72 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
+        {c.tail.trimEnd() || (live ? "(no output yet)" : "(no output)")}
+      </pre>
+    </details>
+  );
+}
+
 // task-builder-v2.md section 7.6: the files that the run left in ./out, each with its Download link, and one line for the skipped ones.
 function OutFiles({ out, task, step, runner }: { out: NonNullable<StepDetail["out"]>; task: number; step: number; runner: string }) {
   const n = out.skipped.length + out.more;
@@ -406,9 +419,9 @@ function OutFiles({ out, task, step, runner }: { out: NonNullable<StepDetail["ou
 
 const outRoute = (task: number, step: number, n: number) => `/api/tasks/${task}/steps/${step}/out/${n}`;
 
-// spec.md section 6.21.6: the mode of a runner step with the Bash tool, and the commands that the runner ran, folded. The run log holds the
-// end of the output of each command.
-function ShellRows({ shell, runner }: { shell: NonNullable<StepDetail["shell"]>; runner: string }) {
+// spec.md section 6.21.6: the mode of a runner step with the Bash tool, and the commands that the runner ran, folded, each with the end
+// of its output. The list grows while the run goes on.
+function ShellRows({ shell, runner, look }: { shell: NonNullable<StepDetail["shell"]>; runner: string; look: StepLook }) {
   const n = shell.commands.length;
   return (
     <div data-step-shell className="grid gap-1">
@@ -422,16 +435,23 @@ function ShellRows({ shell, runner }: { shell: NonNullable<StepDetail["shell"]>;
             Commands {runner} ran ({n})
           </summary>
           <ol className="m-0 mt-1 grid list-none gap-1 p-0">
-            {shell.commands.map((c, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the commands keep their run order and never move.
-              <li key={i} data-shell-command={c.state} className="flex flex-wrap items-baseline gap-x-2">
-                <code translate="no" className="min-w-0 font-mono [overflow-wrap:anywhere]">
-                  {c.command}
-                </code>
-                <span className={cn(c.state === "ok" ? "text-ink-2" : "font-semibold text-destructive")}>{c.state}</span>
-                <span className="text-muted-foreground">{seconds(c.ms)}</span>
-              </li>
-            ))}
+            {shell.commands.map((c, i) => {
+              // A step that ended without its final detail, such as at an app restart, keeps a running command. It shows "stopped".
+              const state = c.state === "running" && look !== "running" ? "stopped" : c.state;
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the commands keep their run order and never move.
+                <li key={i} data-shell-command={state} className="flex flex-wrap items-baseline gap-x-2">
+                  <code translate="no" className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                    {c.command}
+                  </code>
+                  <span className={cn(state === "ok" || state === "running" ? "text-ink-2" : "font-semibold text-destructive")}>
+                    {state}
+                  </span>
+                  {state !== "running" && <span className="text-muted-foreground">{seconds(c.ms)}</span>}
+                  {c.output !== undefined && <OutputFold text={c.output} name={c.command} className="basis-full" />}
+                </li>
+              );
+            })}
           </ol>
         </details>
       )}

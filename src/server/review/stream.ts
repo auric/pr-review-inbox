@@ -20,13 +20,12 @@ import type {
   SDKTaskStartedMessage,
   SDKUserMessage,
 } from "../../shared/run-log";
-import { CD_REFUSED_NOTE, REFUSED_NOTE } from "../../shared/run-log";
+import { CD_REFUSED_NOTE, OUTPUT_BYTES, REFUSED_NOTE } from "../../shared/run-log";
 import type { ShellMode } from "../../shared/task";
 
 const NOTE_MAX = 300;
 // spec.md section 6.21 (D7): the Log tab shows each Bash command and the end of its output.
 const COMMAND_MAX = 4000;
-const OUTPUT_BYTES = 4096;
 // Over this number of refused Bash commands, the runner ends the run.
 export const REFUSED_MAX = 5;
 export const TIME_LIMIT_TEXT = "The run passed its time limit.";

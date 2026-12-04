@@ -2,16 +2,9 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 import { afterAll, describe, expect, test } from "bun:test";
-import {
-  createTaskRunner,
-  DEFAULT_TASK_RULES,
-  extractSkipping,
-  taskHash,
-  taskInput,
-  taskUrl,
-  validTaskLink,
-} from "../../src/server/tasks/rules";
+import { createTaskRunner, DEFAULT_TASK_RULES, extractSkipping, taskHash, taskInput, validTaskLink } from "../../src/server/tasks/rules";
 import type { TaskRule } from "../../src/shared/dto";
+import { taskUrl } from "../../src/shared/links";
 
 // Budgets well above the defaults, so a normal pattern does not time out on a busy machine.
 const runner = createTaskRunner({ budgetMs: 5_000, retryBudgetMs: 5_000 });

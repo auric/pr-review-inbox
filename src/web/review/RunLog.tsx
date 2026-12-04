@@ -7,6 +7,7 @@ import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { OutputFold } from "@/lib/CopyButton";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import type { MetaDto, RunDetail, RunDto } from "../../shared/dto";
@@ -304,14 +305,7 @@ const Row = memo(function Row(props: RowProps) {
               {e.target}
             </code>
             {output !== null ? (
-              <details>
-                <summary className="w-fit cursor-pointer rounded text-muted-foreground hover:text-foreground [[data-st=error]_&]:text-destructive">
-                  Output
-                </summary>
-                <pre translate="no" className="m-0 max-h-72 overflow-auto font-[inherit] whitespace-pre-wrap text-ink-2">
-                  {output.trimEnd() || "(no output)"}
-                </pre>
-              </details>
+              <OutputFold text={output} name={e.target} />
             ) : (
               e.note && e.status !== "running" && <span className="rl-lnote">{v.note}</span>
             )}

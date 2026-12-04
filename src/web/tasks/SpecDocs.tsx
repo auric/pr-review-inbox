@@ -2,18 +2,16 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The Spec tab (docs/plans/review-v2/spec.md section 6.12): the plan files rendered as Markdown. Before the approval, "Edit" switches a
-// file to a text area and "Save" stores it. A tasks grammar error keeps the old text and names the line (spec.md section 6.14).
+// file to a text area and "Save" stores it. "Copy" copies one file, and "Copy all" copies every file. A tasks grammar error keeps the old text and names the line (spec.md section 6.14).
 import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { TaskDto } from "../../shared/dto";
-import { TASK_DOCS, type TaskDoc } from "../../shared/task";
+import type { TaskDoc } from "../../shared/task";
+import { CopyButton } from "../lib/CopyButton";
 import { Text } from "../pr/Thread";
-
-const NAME: Record<TaskDoc, string> = { plan: "plan.md", design: "design.md", spec: "spec.md", tasks: "tasks.md" };
-
-export const docList = (t: Pick<TaskDto, "docs">) => TASK_DOCS.filter((d) => typeof t.docs?.[d] === "string");
+import { allDocsText, docList, DOC_FILE as NAME } from "./model";
 
 export function SpecDocs(props: {
   t: TaskDto;
@@ -32,6 +30,11 @@ export function SpecDocs(props: {
   const dir = t.specDir.replace(/\/+$/, "");
   return (
     <div className="grid gap-5">
+      <div className="flex">
+        <CopyButton text={() => allDocsText(t)} title={`Copy ${docs.map((d) => NAME[d]).join(", ")}`}>
+          Copy all
+        </CopyButton>
+      </div>
       {docs.map((d) => {
         const text = t.docs?.[d] as string;
         const on = editing === d;
@@ -42,11 +45,13 @@ export function SpecDocs(props: {
               <h3 id={`doc-${d}`} translate="no" className="m-0 font-mono text-sm font-semibold">
                 {dir}/{NAME[d]}
               </h3>
+              <CopyButton text={text} label={`Copy ${NAME[d]}`} className="ml-auto">
+                Copy
+              </CopyButton>
               {props.editable && !on && (
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="ml-auto"
                   aria-label={`Edit ${NAME[d]}`}
                   onClick={() => {
                     setDraft({ doc: d, text });
