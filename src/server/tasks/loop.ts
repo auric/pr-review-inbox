@@ -76,6 +76,8 @@ import {
   commitTask,
   endStep,
   insertStep,
+  MARK,
+  madeSet,
   PATCH_LOST,
   type PathProblem,
   partBudget,
@@ -402,23 +404,74 @@ export function resumeProblem(
   return null;
 }
 
-// The content of each changed path of every worktree. A fix step often edits a file that the implement step changed: its path stays in
-// git status, so only the content shows the change.
-async function snapshot(trees: readonly RepoTree[]): Promise<string> {
-  const out: string[] = [];
+// The changed paths of every worktree, from the main repository root, with the status and a hash of the content of each. A fix step
+// often edits a file that the implement step changed: its path stays in git status, so only the content shows the change. tracked: the
+// paths that git tracks only.
+type Seen = Map<string, { xy: string; h: string }>;
+async function seen(trees: readonly RepoTree[], tracked = false): Promise<Seen> {
+  const out: Seen = new Map();
   for (const t of trees) {
     if (!t.wt) continue;
     for (const e of await status(t.wt)) {
+      if (tracked && e.xy === "??") continue;
       const p = join(t.wt.repo, ...e.path.split("/"));
       let h = "gone";
       try {
         h = lstatSync(p).isFile() ? Bun.hash(readFileSync(p)).toString(36) : "other";
       } catch {}
-      out.push(`${t.full}/${e.path}\0${e.xy}\0${h}`);
+      out.set(t.full ? `${t.full}/${e.path}` : e.path, { xy: e.xy, h });
     }
   }
-  return out.sort().join("\n");
+  return out;
 }
+
+// true: a and b hold the same changes, apart from the paths of skip.
+function sameSeen(a: Seen, b: Seen, skip: ReadonlySet<string>) {
+  const key = (m: Seen) =>
+    [...m]
+      .filter(([p]) => !skip.has(p))
+      .map(([p, v]) => `${p}\0${v.xy}\0${v.h}`)
+      .sort()
+      .join("\n");
+  return key(a) === key(b);
+}
+
+// The "diff --git" line of a path in a patch. git quote.c (sq_must_quote, quote_c_style): with core.quotePath on, a path with a control
+// byte, a byte from 0x7f, '"', or '\' is C-quoted with its prefix inside the quotes.
+function diffLine(p: string) {
+  const esc: Record<number, string> = { 7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r", 34: '"', 92: "\\" };
+  let q = "";
+  let quoted = false;
+  for (const b of Buffer.from(p)) {
+    const e = esc[b] ?? (b < 0x20 || b >= 0x7f ? b.toString(8).padStart(3, "0") : null);
+    quoted ||= e !== null;
+    q += e === null ? String.fromCharCode(b) : `\\${e}`;
+  }
+  return quoted ? `diff --git "a/${q}" "b/${q}"` : `diff --git a/${p} b/${p}`;
+}
+
+// The paths that lie in the repository at full, by path from its root. full "" is the main repository.
+const inTree = (full: string, paths: Iterable<string>) =>
+  [...paths].flatMap((p) => (!full ? [p] : p.startsWith(`${full}/`) ? [p.slice(full.length + 1)] : []));
+
+// The patch without the sections of paths. Each section starts at its "diff --git" line (git-diff(1), Generating patches).
+export function dropFiles(patch: string, paths: readonly string[]): string {
+  if (!paths.length) return patch;
+  const drop = new Set(paths.map(diffLine));
+  return patch
+    .split(/^(?=diff --git )/m)
+    .filter((s) => !drop.has(s.slice(0, s.indexOf("\n"))))
+    .join("");
+}
+
+// fix-setup-checks.md section 4.1: the tracked files and deletions that were clean before the commands and are changed after them. A
+// path that was dirty before can hold work of Claude, such as a lock file of a package install in Bash, so it never counts. A folder, a
+// link, and a gitlink never count, so a commit never leaves out the new pointer of a submodule.
+const madeOf = (before: ReadonlySet<string>, after: Seen) =>
+  [...after]
+    .filter(([p, v]) => v.xy !== "??" && v.h !== "other" && !before.has(p))
+    .map(([p]) => p)
+    .sort();
 
 // context/failure.md of a fix step after red checks: the failed commands with the end of their output, each marked against the checks on
 // the part base. All tails together stay within FAILURE_TAIL (spec.md section 0, OUTPUT_TAIL: 32 KB sent to Claude).
@@ -562,8 +615,6 @@ type Ctx = {
 type DriverMode = "build" | "instruct" | "update";
 // ps4-plan.md section 2.5: the rows of a follow-up run, which map to the phase following.
 const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
-// ps4-plan.md section 1 item 5: the restart mark of a part. The guards of GO read only the rows after it. The baseline is exempt.
-const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)";
 const isFollow = (r: { kind: string; item: string | null }) =>
   r.kind === "instruct" || (r.kind === "fix" && (r.item === "points" || r.item === "pushback"));
 // ps6-ps7-plan.md AC-B392: the note of a comment run whose fixes a reset removed before their commit.
@@ -665,6 +716,8 @@ const Q = {
     ORDER BY id DESC LIMIT 1`,
   claudeAfter: `SELECT 1 FROM task_step WHERE part = $part AND id > $id AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')
     LIMIT 1`,
+  setupMade: `SELECT json_extract(detail_json, '$.made') AS made FROM task_step WHERE part = $part AND kind = 'check' AND item = 'setup'
+    AND id > ${MARK}`,
   claudeRan: `SELECT 1 FROM task_step WHERE part = $part AND run IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') AND id > ${MARK} LIMIT 1`,
   // part-session.md section 9.3.3, guard review: the newest commit of Claude's work (no plan commit, line-end repair, plan change, or
@@ -1113,8 +1166,9 @@ export function createLoop(opts: LoopOptions) {
     ];
   }
 
-  // The files of the last green setup stay out of StepDetail.dirtyBefore: the setup mark holds them, and they can be many.
-  const setupFiles = (c: Ctx) => new Set(readSetupMark(c.wt)?.files ?? []);
+  // The files of the last green setup and the command-made set (fix-setup-checks.md section 4.2) are app files. They stay out of
+  // StepDetail.dirtyBefore, continue.md, and the guard checks. The setup mark holds the setup files, and they can be many.
+  const appFiles = (c: Ctx) => new Set([...(readSetupMark(c.wt)?.files ?? []), ...madeSet(c.db, c.part.id, c.wt)]);
 
   // The plan file that Claude ticks (spec.md section 6.4), as a path in the main repository.
   const tasksPath = (c: Pick<Ctx, "specDir" | "size">) => specPath(c.specDir, c.size === "small" ? "plan" : "tasks");
@@ -1158,7 +1212,7 @@ export function createLoop(opts: LoopOptions) {
     const prev = all.at(-1);
     const reset = prev ? (marks.find((r) => r.id >= prev.id) ?? null) : newest;
     if (resumed && !reset && (!prev || prev.detail.session?.id === partSession(c.db, c.part.id)?.sessionId)) return null;
-    const own = setupFiles(c);
+    const own = appFiles(c);
     const paths = (await dirty(c.trees)).filter((p) => !own.has(p));
     const parts: string[] = [];
     if (paths.length) {
@@ -1177,7 +1231,10 @@ export function createLoop(opts: LoopOptions) {
       const file = join(dirname(patchFile(dataDir, c.db, c.id, reset.id)), basename(reset.patch).replace(/-\d+\.patch$/, ".patch"));
       for (const t of c.trees) {
         const f = treePatch(file, t);
-        if (existsSync(f)) parts.push(t.full ? `(repository ${t.full})\n${readFileSync(f, "utf8")}` : readFileSync(f, "utf8"));
+        if (!existsSync(f)) continue;
+        // fix-setup-checks.md section 4.2: a patch saved before a path joined the command-made set can still hold it.
+        const text = dropFiles(readFileSync(f, "utf8"), inTree(t.full, own));
+        if (text) parts.push(t.full ? `(repository ${t.full})\n${text}` : text);
       }
     }
     const last = c.db.query(Q.lastClaude).get({ part: c.part.id }) as { detail_json: string } | null;
@@ -1253,7 +1310,7 @@ export function createLoop(opts: LoopOptions) {
       guard(c);
       const attempt =
         o.row === undefined ? nextAttempt(c, mode, item) : (c.db.query(Q.rowAttempt).get({ id: o.row }) as { attempt: number }).attempt;
-      const own = setupFiles(c);
+      const own = appFiles(c);
       const before = (await dirty(c.trees)).filter((p) => !own.has(p));
       const session =
         o.session !== undefined ? o.session : SESSION_MODES.has(mode) ? await sessionOf(c, o.purpose ?? "build", o.again === true) : null;
@@ -1261,8 +1318,9 @@ export function createLoop(opts: LoopOptions) {
       const joined = !!session && mode !== "resolve";
       const cont = joined ? await freshFiles(c, session.resume !== null) : null;
       // check-fix.md item 1: a fix run that changes no file stops the fixes. spec.md section 6.18.2: a send that changes no file commits
-      // nothing. A run that continues a cut run finishes kept changes, so it may change none.
-      const snap = (mode === "fix" || mode === "instruct") && !o.extra?.length ? await snapshot(c.trees) : null;
+      // nothing. A run that continues a cut run finishes kept changes, so it may change none. The command-made set after the run stays
+      // out of the compare (fix-setup-checks.md section 4.2).
+      const snap = (mode === "fix" || mode === "instruct") && !o.extra?.length ? await seen(c.trees) : null;
       const answers = stepAnswers(c.db, c.id);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
@@ -1330,7 +1388,7 @@ export function createLoop(opts: LoopOptions) {
       }
       await s.done;
       changed(c.id);
-      const unchanged = snap !== null && snap === (await snapshot(c.trees));
+      const unchanged = snap !== null && sameSeen(snap, await seen(c.trees), madeSet(c.db, c.part.id, c.wt));
       return { r: out as StepOutcome | null, shell, unchanged };
     }
   }
@@ -1585,7 +1643,8 @@ export function createLoop(opts: LoopOptions) {
     return out;
   }
 
-  // The approved checks with their step row. A stop kills the commands (AC-B19). baseline: the checks on the part base.
+  // The approved checks with their step row. A stop kills the commands (AC-B19). baseline: the checks on the part base. made: the tracked
+  // paths that the commands changed (fix-setup-checks.md section 4.1), also in StepDetail.made.
   async function checks(c: Ctx, item: string, kinds = CHECK_KINDS, baseline = false) {
     guard(c);
     const ac = new AbortController();
@@ -1593,6 +1652,7 @@ export function createLoop(opts: LoopOptions) {
     try {
       changed(c.id);
       const head = (await clean(c)) ? await headOf(c.wt) : null;
+      const before = new Set(await dirty(c.trees));
       const r = await checkStep({
         db: c.db,
         dataDir,
@@ -1609,21 +1669,23 @@ export function createLoop(opts: LoopOptions) {
         now,
         onChange: () => changed(c.id),
       });
-      if (r.status === "ran") patchStep(c.db, r.step, { head, commandsHash: checksHash(c, kinds) });
+      const made = r.status === "ran" ? madeOf(before, await seen(c.trees, true)) : [];
+      if (r.status === "ran") patchStep(c.db, r.step, { head, commandsHash: checksHash(c, kinds), made });
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
       if (r.green || !heldByOther(c)) guard(c);
-      return r;
+      return { ...r, made };
     } finally {
       leave(aborts, c.id, ac);
     }
   }
 
-  // The worktree has no change but the files of the last green setup.
+  // The worktree has no change but the files of the last green setup and the command-made set.
   async function clean(c: Ctx) {
     const own = new Set(readSetupMark(c.wt)?.files ?? []);
-    return (await status(c.wt)).every((e) => e.xy === "??" && own.has(e.path));
+    const made = madeSet(c.db, c.part.id, c.wt);
+    return (await status(c.wt)).every((e) => (e.xy === "??" && own.has(e.path)) || made.has(e.path));
   }
 
   const checksHash = (c: Ctx, kinds: readonly CommandKind[]) =>
@@ -1638,7 +1700,7 @@ export function createLoop(opts: LoopOptions) {
     const d = stepDetail.parse(JSON.parse(r.detail_json));
     if (d.head !== (await headOf(c.wt)) || d.commandsHash !== checksHash(c, CHECK_KINDS)) return false;
     if (!c.db.query(Q.claudeAfter).get({ part: c.part.id, id: r.id })) return true;
-    const own = setupFiles(c);
+    const own = appFiles(c);
     return !(await dirty(c.trees)).some((p) => !own.has(p));
   }
 
@@ -1657,8 +1719,8 @@ export function createLoop(opts: LoopOptions) {
   async function matchBase(c: Ctx) {
     if (c.part.adopted || !c.who || stepAfterCommit(c.db, c.part.id)) return;
     const trees = [
-      { wt: c.wt, base: c.base, head: await headOf(c.wt) },
-      ...(await changedSubs(c)).map((s) => ({ wt: s.tree.wt as Worktree, base: s.base, head: s.head })),
+      { wt: c.wt, full: "", base: c.base, head: await headOf(c.wt) },
+      ...(await changedSubs(c)).map((s) => ({ wt: s.tree.wt as Worktree, full: s.tree.full, base: s.base, head: s.head })),
     ];
     const key = `${c.part.id}:${trees.map((x) => x.head).join(",")}`;
     if (baseMatched.has(key)) return;
@@ -1666,13 +1728,17 @@ export function createLoop(opts: LoopOptions) {
     for (const x of trees)
       if ((await changedLines(x.wt, x.base, x.head, [], true)).lines !== (await changedLines(x.wt, x.base, x.head, [])).lines) off.push(x);
     // The repair commit takes every tracked change, so each worktree must equal its HEAD first. A later check at these heads tries again.
+    // The command-made set does not count: the repair leaves it on disk and out of the commit (fix-setup-checks.md section 4.2).
+    const made = madeSet(c.db, c.part.id, c.wt);
     for (const t of off.length ? c.trees : [])
       if (t.wt && (t.row.role === "main" || t.row.access === "edit")) {
-        if ((await wtGit(t.wt, ["diff", "--name-only", "--ignore-submodules=all", "HEAD"])).trim()) return;
+        const kept = new Set(inTree(t.full, made));
+        const diff = (await wtGit(t.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", "HEAD"])).split("\0");
+        if (diff.some((p) => p && !kept.has(p))) return;
       }
     baseMatched.add(key);
     if (!off.length) return;
-    for (const x of off) await matchEol(x.wt, [], undefined, x.base);
+    for (const x of off) await matchEol(x.wt, [], undefined, x.base, inTree(x.full, made));
     const message = `${c.label}: Match the line endings of the base`;
     await commitTask({
       db: c.db,
@@ -1685,6 +1751,7 @@ export function createLoop(opts: LoopOptions) {
       allow: [],
       trees: c.trees,
       asIs: true,
+      keepOut: (await dirty(c.trees)).filter((p) => made.has(p)),
       now,
     });
     changed(c.id);
@@ -1729,11 +1796,14 @@ export function createLoop(opts: LoopOptions) {
   async function commit(c: Ctx, item: string, message: string, allow: string[], own: string[] = []): Promise<number | null> {
     guard(c);
     if (!c.who) block(c, { kind: "error", cause: "app", step: null, text: "Needs you: set user.name and user.email in your git config." });
+    // fix-setup-checks.md section 4.2: the paths that only the setup or check commands changed stay on disk and out of the commit.
+    const made = madeSet(c.db, c.part.id, c.wt);
     // spec.md section 6.16.5, Size: a large build that changes a submodule stops. c.size is "small" for a part of a stack plan.
     if (c.t.size === "large")
       for (const s of c.trees)
-        if (s.row.role === "submodule" && s.wt && (await status(s.wt)).length)
+        if (s.row.role === "submodule" && s.wt && (await status(s.wt)).some((e) => !made.has(`${s.full}/${e.path}`)))
           block(c, { kind: "size", cause: "large_repos", step: null, text: LARGE_REPOS_TEXT });
+    const keepOut = (await dirty(c.trees)).filter((p) => made.has(p));
     const ticks = await ticksOf(c);
     const r = await commitTask({
       db: c.db,
@@ -1746,6 +1816,7 @@ export function createLoop(opts: LoopOptions) {
       allow,
       own,
       trees: c.trees,
+      keepOut,
       now,
     });
     if (r.status === "refused") block(c, { kind: "denied_path", cause: "commit", step: null, text: deniedText(r.problems) });
@@ -1971,27 +2042,34 @@ export function createLoop(opts: LoopOptions) {
   // Saves the uncommitted changes as a patch, then returns the worktree to its last commit (spec.md section 6.7, Continue). Several
   // repositories: a patch per changed worktree, then the reset deepest first (section 6.16.6). The row of step names the first saved
   // patch, or PATCH_LOST: it marks the reset for the Continue rule (workOf). A second reset with the same step never replaces a patch, and
-  // it keeps a mark that names a saved patch, because continue.md reads the work of the step from it.
+  // it keeps a mark that names a saved patch, because continue.md reads the work of the step from it. fix-setup-checks.md section 4.2: the
+  // patch leaves out the command-made set, so no later step gets those paths back as work. When only those paths changed, the reset
+  // still runs, because an update and a plan change need the last commit, but the step gets no mark.
   async function undo(trees: RepoTree[], db: Database, id: number, step: number): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
     if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
+    const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
+    const made = part === null ? new Set<string>() : madeSet(db, part, main);
     const first = patchFile(dataDir, db, id, step);
     let file = first;
     for (let n = 1; trees.some((t) => existsSync(treePatch(file, t))); n++) file = first.replace(/\.patch$/, `.${n}.patch`);
     let saved: string | null = null;
+    let work = trees.some((t) => !t.wt && noneDirty(trees, t));
     for (const t of trees) {
       if (!t.wt) continue;
-      const paths = (await status(t.wt)).map((e) => e.path);
+      const paths = (await status(t.wt)).map((e) => e.path).filter((p) => !made.has(t.full ? `${t.full}/${p}` : p));
       if (!paths.length) continue;
+      work = true;
       const s = await savePatch(t.wt, treePatch(file, t), paths).catch((e) => {
         log(`Task ${id}: could not save the patch of step ${step}: ${noUrl((e as Error).message)}`);
         return null;
       });
       saved ??= s;
     }
-    if (!saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
+    if (work && !saved) log(`Task ${id}: the reset of step ${step} saved no patch.`);
     if (trees.length === 1) await resetWorktree(main, await headOf(main));
     else await resetTrees(trees, await headOf(main));
+    if (!work) return null;
     const had = stepDetailOf(db, step).patch;
     if (had === null || had === PATCH_LOST) patchStep(db, step, { patch: saved ? basename(saved) : PATCH_LOST });
     closeComments(db, step);
@@ -2497,8 +2575,8 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // spec.md section 6.7: the setup commands run before the first step in a worktree, and again when the mark of the worktree does not
-  // hold the hash of the current list. A reset that removed a file of the green setup deletes the mark (resetWorktree), and so does
-  // "Run setup again". A failed run leaves no mark, so the next build runs setup again.
+  // hold the hash of the current list. A reset that removed a file of the green setup deletes the mark (resetWorktree), and so does a
+  // reset after a setup that changed a tracked path, and "Run setup again". A failed run leaves no mark, so the next build runs setup again.
   async function setup(c: Ctx) {
     const list = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
     const hash = setupHash(list);
@@ -2525,7 +2603,14 @@ export function createLoop(opts: LoopOptions) {
           text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.`,
         });
     }
-    writeSetupMark(c.wt, { hash, files: (await untracked()).filter((p) => !before.has(p)) });
+    // A run again without a reset can write the same bytes, so its own made is empty. The setup rows after the restart mark still name the
+    // tracked paths that a reset would restore.
+    const dirtyNow = new Set(await dirty(c.trees));
+    const setupMade = (c.db.query(Q.setupMade).all({ part: c.part.id }) as { made: string | null }[]).flatMap((x) =>
+      x.made ? (JSON.parse(x.made) as string[]) : [],
+    );
+    const tracked = [...new Set(setupMade)].filter((p) => dirtyNow.has(p)).sort();
+    writeSetupMark(c.wt, { hash, files: (await untracked()).filter((p) => !before.has(p)), changed: tracked });
   }
 
   // part-session.md sections 2.3 and 2.6: the build run of the open tasks. Done true with every open task ticked goes to the gate. Else
@@ -3270,13 +3355,21 @@ export function createLoop(opts: LoopOptions) {
       c = await context(db, taskRow(db, id) as TaskRow, part, "update");
       c.phase = ctx.phase;
       await countLines(c);
+      // fix-setup-checks.md section 4.2: the reset at the update start drops a setup mark whose setup changed a tracked path, so setup
+      // runs again before the checks. A red setup keeps the update with its own reason, as red checks do.
+      try {
+        await setup(c);
+      } catch (e) {
+        if (!(e instanceof Halt) || !c.waited) throw e;
+      }
       // spec.md section 6.18.3, Checks (Q56): red keeps the update and waits for the user. No fix step runs before Continue (Q-SM6).
-      const k = await checks(c, itemOf(db, row));
-      send(c, k.green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
+      const k = c.waited ? null : await checks(c, itemOf(db, row));
+      const green = k?.green === true;
+      send(c, green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
       db.transaction(() => {
         endStep(db, row, "ok", { notes: stepDetailOf(db, row).notes }, now());
-        patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), result: k.green ? "green" : "red" } });
-        if (!k.green)
+        patchStep(db, row, { update: { ...(stepDetailOf(db, row).update as UpdateDetail), result: green ? "green" : "red" } });
+        if (k && !k.green)
           setReason(db, id, {
             kind: "red",
             cause: "update",
@@ -3287,7 +3380,7 @@ export function createLoop(opts: LoopOptions) {
       changed(id);
       // Q57: Claude wrote code in a resolve step, so the own review runs.
       phase = "review";
-      if (k.green && resolved) await ownReview(c);
+      if (green && resolved) await ownReview(c);
       if (taskRow(db, id)?.state === "implementing" && free(db, id) && !stopping.has(id)) {
         modes.delete(id);
         await buildParts(db, id);
@@ -3881,7 +3974,8 @@ export function createLoop(opts: LoopOptions) {
 
     // POST /api/tasks/:id/parts/:part/restart (part-session.md sections 2.12 and 9.3.2): "Start this part again" before the first push.
     // The patch of the work is saved, refs/rl/task/<id>/backup/part-<ord>-<n> keeps the old head, and each edit repository goes back to its
-    // start. Then the restart mark, RESTART, and the reasons of the part go. The baseline and the setup mark stay. The next run is a new
+    // start. Then the restart mark, RESTART, and the reasons of the part go. The baseline stays. The setup mark stays, unless setup changed
+    // a tracked path (resetWorktree). The next run is a new
     // session (ps4-plan.md section 1 items 5 to 7).
     async restart(db: Database, id: number, partId: number, input: { version: number }): Promise<TaskResult> {
       const t = load(db, id, input.version);

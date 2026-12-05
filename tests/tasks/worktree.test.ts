@@ -304,6 +304,50 @@ describe("commit and setup mark (spec.md section 6.7)", () => {
     },
     SLOW,
   );
+
+  test(
+    "fix-setup-checks.md section 4.2: a setup mark with changed tracked paths goes with any reset; an empty changed list keeps the mark",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const last = await headOf(wt);
+      const hash = setupHash([{ argv: ["make", "configure"], timeoutSec: 600 }]);
+      writeSetupMark(wt, { hash, files: [], changed: [] });
+      await resetWorktree(wt, last);
+      expect(readSetupMark(wt)).toEqual({ hash, files: [], changed: [] });
+      writeFileSync(join(wt.repo, "README.md"), "stamp 1\n");
+      writeSetupMark(wt, { hash, files: [], changed: ["README.md"] });
+      expect(readSetupMark(wt)?.changed).toEqual(["README.md"]);
+      await resetWorktree(wt, last);
+      expect(existsSync(setupMark(wt))).toBe(false);
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).not.toBe("stamp 1\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: commitStep keepOut leaves a tracked change and a delete on disk and out of the commit, byte for byte",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      // CRLF in a file that HEAD holds with LF: the line end match must not touch a kept file.
+      const stamp = "// built 1\r\n// at 2\r\n";
+      writeFileSync(join(wt.repo, "README.md"), stamp);
+      rmSync(join(wt.repo, ".gitignore"));
+      expect(await commitStep(wt, "K-1: kept only", WHO, [], true, ["README.md", ".gitignore"])).toBeNull();
+      writeFileSync(join(wt.repo, "src", "app.ts"), "changed\n");
+      rmSync(join(wt.repo, "sub", "code.ts"));
+      expect(await commitStep(wt, "K-1 T1.1: Change", WHO, [], true, ["README.md", ".gitignore"])).not.toBeNull();
+      expect((await wtGit(wt, ["show", "--name-status", "--format=", "HEAD"])).trim().split("\n")).toEqual([
+        "M\tsrc/app.ts",
+        "D\tsub/code.ts",
+      ]);
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe(stamp);
+      expect(existsSync(join(wt.repo, ".gitignore"))).toBe(false);
+      expect((await status(wt)).map((e) => `${e.xy} ${e.path}`)).toEqual([" D .gitignore", " M README.md"]);
+    },
+    SLOW,
+  );
 });
 
 describe("line endings (spec.md section 6.7, AC-B170)", () => {

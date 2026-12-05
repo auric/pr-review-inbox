@@ -497,11 +497,12 @@ export function ignoredChanges(before: IgnoredSnapshot, after: IgnoredSnapshot):
 }
 
 // The setup commands ran in this worktree. The mark lives in the git folder of the worktree, so a new worktree has none. It holds the
-// setupHash of the list that ran and files: the new paths that git does not ignore, which the green setup made. A mark from before
-// WP-R1a holds the plain hash; its files are null.
+// setupHash of the list that ran and files: the new paths that git does not ignore, which the green setup made. changed: the tracked
+// paths that the green setup changed (fix-setup-checks.md section 4.2). A mark from before WP-R1a holds the plain hash; its files are
+// null.
 export const setupMark = (wt: Worktree) => join(wt.admin, "rl-setup-done");
-export type SetupMark = { hash: string; files: string[] | null };
-const setupMarkJson = z.object({ hash: z.string(), files: z.array(z.string()) });
+export type SetupMark = { hash: string; files: string[] | null; changed?: string[] };
+const setupMarkJson = z.object({ hash: z.string(), files: z.array(z.string()), changed: z.array(z.string()).optional() });
 
 export function readSetupMark(wt: Worktree): SetupMark | null {
   let text: string;
@@ -518,7 +519,8 @@ export function readSetupMark(wt: Worktree): SetupMark | null {
   }
 }
 
-export const writeSetupMark = (wt: Worktree, mark: { hash: string; files: string[] }) => writeFileSync(setupMark(wt), JSON.stringify(mark));
+export const writeSetupMark = (wt: Worktree, mark: { hash: string; files: string[]; changed?: string[] }) =>
+  writeFileSync(setupMark(wt), JSON.stringify(mark));
 
 // sha256 of the setup commands in run order, argv and timeout of each (spec.md section 6.7). A changed list runs setup again.
 export const setupHash = (list: readonly Pick<TaskCommand, "argv" | "timeoutSec">[]) =>
@@ -566,8 +568,8 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
 
 // Returns the worktree to commit last (spec.md section 6.8): links go first, so no later step follows them out of repo/. Then
 // `git reset --hard` and `git clean -ffd`. git-clean(1): the second -f also removes nested repositories, and each removed path prints
-// a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone. An old mark without files goes when
-// the clean removed any path.
+// a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
+// because the reset restores it. An old mark without files goes when the clean removed any path.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
 // `sparse-checkout reapply` hides those paths again.
 export async function resetWorktree(wt: Worktree, last: string, links: string[] = []) {
@@ -580,7 +582,8 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   await wtGit(wt, ["reset", "-q", "--hard", last]);
   const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
-  const lost = mark?.files ? mark.files.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed;
+  const lost =
+    !!mark?.changed?.length || (mark?.files ? mark.files.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
   if (lost) rmSync(setupMark(wt), { force: true });
   await wtGit(wt, ["sparse-checkout", "reapply"]);
 }
@@ -776,9 +779,16 @@ function setEol(wt: Worktree, path: string, w: string, to: "lf" | "crlf") {
 // ends equals ref again. A file with mixed line ends at ref and a binary file stay as written. A new file and a file with no line end
 // at ref follow the text, eol, and crlf attributes of the repository: git stores a text file with LF. The "* -text" of the cache
 // (info/attributes) hides those attributes, so an empty git folder reads them from the worktree. only: these paths, for a paused merge.
-// ref: HEAD for a commit, the part base for the repair.
-export async function matchEol(wt: Worktree, added: readonly string[], only?: readonly string[], ref = "HEAD") {
+// ref: HEAD for a commit, the part base for the repair. skip: the paths that the commit leaves out, which stay as they are on disk.
+export async function matchEol(
+  wt: Worktree,
+  added: readonly string[],
+  only?: readonly string[],
+  ref = "HEAD",
+  skip: readonly string[] = [],
+) {
   const keep = only && new Set(only);
+  const out = new Set(skip);
   // git-diff(1) --raw -z: ":<mode> <mode> <oid> <oid> <status>" NUL "<path>" NUL. The old side is the blob at ref.
   const raw = (
     await wtGit(wt, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=all", "--diff-filter=AM", ref])
@@ -788,7 +798,7 @@ export async function matchEol(wt: Worktree, added: readonly string[], only?: re
   for (let k = 0; k + 1 < raw.length; k += 2) {
     const [mode, , oid, , kind] = (raw[k] as string).slice(1).split(" ");
     const path = raw[k + 1] as string;
-    if (keep && !keep.has(path)) continue;
+    if ((keep && !keep.has(path)) || out.has(path)) continue;
     if (kind === "A") loose.push(path);
     else if (mode?.startsWith("100")) info += `${mode} ${oid}\t${path}\0`;
   }
@@ -841,19 +851,23 @@ export async function commitIndex(wt: Worktree, message: string, who: { name: st
 }
 
 // spec.md section 6.7: the line ends first (matchEol), then `git add -u` (tracked changes and deletes), `git add` of add (the new files
-// that the commit takes), then commitIndex. null: nothing to commit. eol false: the line ends stay, for the repair.
+// that the commit takes), then commitIndex. null: nothing to commit. eol false: the line ends stay, for the repair. keepOut: the tracked
+// paths that go back to HEAD in the index, so the commit leaves them out and the files stay on disk (fix-setup-checks.md section 4.2).
 export async function commitStep(
   wt: Worktree,
   message: string,
   who: { name: string; email: string },
   add: readonly string[],
   eol = true,
+  keepOut: readonly string[] = [],
 ): Promise<string | null> {
   if (!message.trim()) throw new WorkspaceError("A commit needs a message.");
   refusePaused(wt);
-  if (eol) await matchEol(wt, add);
+  if (eol) await matchEol(wt, add, undefined, "HEAD", keepOut);
   await wtGit(wt, ["add", "-u"]);
   if (add.length) await wtGit(wt, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: `${add.join("\0")}\0` });
+  if (keepOut.length)
+    await wtGit(wt, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: `${keepOut.join("\0")}\0` });
   if (!(await wtGit(wt, ["diff", "--cached", "--name-only", "-z"])).length) return null;
   return commitIndex(wt, message, who);
 }

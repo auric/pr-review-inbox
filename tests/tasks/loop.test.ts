@@ -4,27 +4,38 @@
 // docs/plans/review-v2/spec.md sections 6.2, 6.7, and 6.14, and part-session.md (AC-B10 to AC-B13, AC-B19, AC-B20, AC-B293 to
 // AC-B305): the build loop of a small task part. loop-fixture.ts holds the setup: the fake CLI, the check script, and a temp bare remote.
 // No test starts the real CLI, reaches a forge, or touches the user's clone or data folder.
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { store, taskFileDir } from "../../src/server/context/attachments";
 import { DEFAULT_PROFILE, obligationRules, profileOf, RISK_BLOCK_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/context-files";
-import { git } from "../../src/server/review/git";
+import { git, gitEnv } from "../../src/server/review/git";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
-import { cutJson, PATCH_LOST, type StepOutcome, startStep } from "../../src/server/tasks/implement";
-import { changedLines, createLoop, globMatch, LOCK_GLOBS, REVIEW_FIX_TRIES, TEST_FIX_TRIES, tickTask } from "../../src/server/tasks/loop";
+import { cutJson, madeSet, mainPath, PATCH_LOST, type StepOutcome, startStep } from "../../src/server/tasks/implement";
+import {
+  changedLines,
+  createLoop,
+  dropFiles,
+  globMatch,
+  LOCK_GLOBS,
+  REVIEW_FIX_TRIES,
+  TEST_FIX_TRIES,
+  tickTask,
+} from "../../src/server/tasks/loop";
 import { pushTaskBranch, staleText } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
-import { ignoredSnapshot, openWorktree, readSetupMark, status } from "../../src/server/tasks/worktree";
+import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, status } from "../../src/server/tasks/worktree";
 import type { ProfileInput, RunConflict, RunSummary, TaskAllowInput, TaskDto } from "../../src/shared/dto";
 import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { callKey, readRecords } from "../support/fake-claude";
 import { logOf, pngOf } from "../support/fake-jira";
+import { IDENTITY } from "./fixture";
 import {
   type Call,
   CLEAN,
@@ -2182,6 +2193,336 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
     },
     SLOW,
   );
+});
+
+// The build command of these tests rewrites each tracked file of its argv on each run, as a build rewrites a build stamp header.
+// stamp-off.txt turns the rewrite off. The setup command writes README.md, which the base tracks, with the same bytes on each run.
+const STAMP = `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const dir = import.meta.dir;
+if (process.argv[2] === "setup") {
+  appendFileSync(join(dir, "setups.log"), "run\\n");
+  writeFileSync("README.md", "configured\\n");
+} else if (!existsSync(join(dir, "stamp-off.txt")))
+  for (const p of process.argv.slice(2)) writeFileSync(p, "// built " + Date.now() + " " + Math.random() + "\\n");
+`;
+
+describe("tracked files that the commands change stay out of the commit (fix-setup-checks.md section 4)", () => {
+  const BASE_STAMP = "// stamp 0\n";
+  const PLAN = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/plan.md#Feature" };
+  const NOTE = (paths: string[]) =>
+    `Not committed: ${paths.length} ${paths.length === 1 ? "file" : "files"} that your setup or check commands changed (${paths.join(", ")}).`;
+  const withStamp = (s: Awaited<ReturnType<typeof setup>>, paths = ["stamp.h"], withSetup = false) => {
+    writeFileSync(join(s.root, "stamp.ts"), STAMP);
+    const bun = (args: string[]) => [process.execPath, join(s.root, "stamp.ts"), ...args];
+    const commands = [
+      ...(withSetup ? [{ id: "s", name: "configure", kind: "setup", argv: bun(["setup"]), timeoutSec: 60 }] : []),
+      { id: "b", name: "stamp", kind: "build", argv: bun(paths), timeoutSec: 60 },
+      { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+    ];
+    s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+  };
+  const atHead = async (s: Awaited<ReturnType<typeof setup>>, p: string) => {
+    const w = await s.wt();
+    return git([`--git-dir=${w.admin}`, "show", `HEAD:${p}`], { env: w.env });
+  };
+  const detail = (x: Step) => JSON.parse(x.detail_json) as { made: string[]; notes: string[]; dirtyBefore: string[] };
+  const commitRows = (s: Awaited<ReturnType<typeof setup>>, item = "build") =>
+    s.steps().filter((x) => x.kind === "commit" && x.item === item);
+
+  test(
+    "a check that rewrites a tracked stamp leaves it on disk and out of the commit with the note; the guard checks and dirtyBefore ignore it",
+    async () => {
+      const s = await setup({
+        main: { "stamp.h": BASE_STAMP },
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          review: [{ review: review([point("blocker")]) }],
+          "implement:fix": [{ pointVerdicts: [PLAN] }],
+        },
+      });
+      withStamp(s);
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "question", cause: "claude" });
+      expect(
+        s
+          .steps()
+          .filter((x) => x.kind === "check")
+          .map((x) => detail(x).made),
+      ).toEqual([["stamp.h"], []]);
+      expect(detail(commitRows(s)[0] as Step).notes).toContain(NOTE(["stamp.h"]));
+      expect(await atHead(s, "stamp.h")).toBe(BASE_STAMP);
+      const w = await s.wt();
+      expect(readFileSync(join(w.repo, "stamp.h"), "utf8")).toStartWith("// built ");
+      expect(await status(w)).toEqual([{ xy: " M", path: "stamp.h" }]);
+      // The judging run changed no file. Its gate runs no command, because only the stamp is dirty.
+      const flow = s.flow();
+      expect(flow.slice(flow.indexOf("fix:review:ok"))).toEqual(["fix:review:ok"]);
+      expect(s.phases.slice(-2).map((p) => `${p.event}>${p.to}`)).toEqual(["RUN_DONE>checking", "CHECKS_GREEN>idle"]);
+      expect(detail(s.steps().find((x) => x.kind === "fix" && x.item === "review") as Step).dirtyBefore).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a file that Claude wrote and a check rewrote goes in with the check's bytes; a Bash rewrite and a Bash delete go in; the stamp stays out",
+    async () => {
+      const s = await setup({
+        main: { "stamp.h": BASE_STAMP, "gen/version.h": "// version 0\n" },
+        seq: {
+          "implement:build": [
+            {
+              writes: [TEST_FILE, WORKS, { path: "repo/gen/version.h", text: "// version 1\n" }],
+              ticks: TICK,
+              bash: [
+                { command: "sed -i s/1/2/ src/app.ts", files: [{ path: "repo/src/app.ts", text: "export const app = 2;\n" }], output: "" },
+                { command: "rm README.md", run: [[process.execPath, "-e", "require('node:fs').rmSync('repo/README.md')"]], output: "" },
+              ],
+            },
+          ],
+        },
+      });
+      s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+      withStamp(s, ["stamp.h", "gen/version.h"]);
+      await s.build();
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      const base = s.steps().find((x) => x.kind === "check" && x.item === "base") as Step;
+      expect(detail(base).made).toEqual(["gen/version.h", "stamp.h"]);
+      const w = await s.wt();
+      const shown = (await git([`--git-dir=${w.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: w.env })).trim().split("\n");
+      expect(shown).toEqual(expect.arrayContaining(["D\tREADME.md", "M\tgen/version.h", "M\tsrc/app.ts", "A\tsrc/feature.ts"]));
+      expect(shown.some((l) => l.endsWith("stamp.h"))).toBe(false);
+      // fix-setup-checks.md section 4.2, Limits: the commit holds the bytes of the check that ran after Claude's Write.
+      expect(await atHead(s, "gen/version.h")).toStartWith("// built ");
+      expect(await atHead(s, "src/app.ts")).toBe("export const app = 2;\n");
+      expect(await atHead(s, "stamp.h")).toBe(BASE_STAMP);
+      expect(detail(commitRows(s)[0] as Step).notes).toContain(NOTE(["stamp.h"]));
+      expect(await status(w)).toEqual([{ xy: " M", path: "stamp.h" }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a Claude Bash rewrite of the stamp after the baseline stays out; continue.md and its diff leave the stamp out",
+    async () => {
+      const make = { command: "make", files: [{ path: "repo/stamp.h", text: "// built by bash\n" }], output: "" };
+      const s = await setup({
+        main: { "stamp.h": BASE_STAMP },
+        sessionGates: { resume: false, live: true, resolve: false },
+        seq: {
+          "implement:build": [
+            { writes: [TODO], implement: QUESTION, bash: [make] },
+            { writes: [TEST_FILE, WORKS], ticks: TICK },
+          ],
+        },
+      });
+      s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+      withStamp(s);
+      await s.build();
+      const w = await s.wt();
+      expect(readFileSync(join(w.repo, "stamp.h"), "utf8")).toBe("// built by bash\n");
+      const q = s.db.query("SELECT id FROM task_question WHERE task = $t").get({ t: s.task }) as { id: number };
+      expect(s.loop.answer(s.db, s.task, { version: s.t().version, answers: [{ question: q.id, choice: 0 }] }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      const second = s.runCalls().filter((c) => s.modeOf(c) === "build")[1] as Call;
+      expect(second.context["continue.md"]).toContain("- src/feature.ts");
+      expect(second.context["continue.md"]).not.toContain("stamp.h");
+      expect(second.context["continue-diff.md"]).toContain("src/feature.ts");
+      expect(second.context["continue-diff.md"]).not.toContain("stamp.h");
+      const builds = s.steps().filter((x) => x.kind === "implement");
+      expect(detail(builds[1] as Step).dirtyBefore).toEqual(["src/feature.ts"]);
+      expect(await atHead(s, "stamp.h")).toBe(BASE_STAMP);
+      expect(detail(commitRows(s)[0] as Step).notes).toContain(NOTE(["stamp.h"]));
+    },
+    SLOW,
+  );
+
+  test(
+    "Start again resets the set, so a Bash rewrite goes in; setup that changed a tracked path runs again after the reset and stays out",
+    async () => {
+      const make = { command: "make", files: [{ path: "repo/stamp.h", text: "// built by bash\n" }], output: "" };
+      const s = await setup({
+        main: { "stamp.h": BASE_STAMP },
+        seq: {
+          "implement:build": [
+            { writes: [TEST_FILE, WORKS], ticks: TICK },
+            { writes: [TEST_FILE, WORKS], ticks: TICK, bash: [make] },
+          ],
+        },
+      });
+      s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+      withStamp(s, ["stamp.h"], true);
+      const setups = () => readFileSync(join(s.root, "setups.log"), "utf8").split("\n").filter(Boolean).length;
+      await s.build();
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      expect(readSetupMark(await s.wt())?.changed).toEqual(["README.md"]);
+      expect(detail(commitRows(s)[0] as Step).notes).toContain(NOTE(["README.md", "stamp.h"]));
+      expect(setups()).toBe(1);
+      // Run setup again writes the same bytes, so its own made is empty. The mark still names README.md, so a reset runs setup again.
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "setup", part: s.part().id }).status).toBe(202);
+      await until(() => !s.loop.running(s.task));
+      expect(setups()).toBe(2);
+      expect(
+        detail(
+          s
+            .steps()
+            .filter((x) => x.item === "setup")
+            .at(-1) as Step,
+        ).made,
+      ).toEqual([]);
+      expect(readSetupMark(await s.wt())?.changed).toEqual(["README.md"]);
+      // After the restart mark, no check rewrites the stamp. Only Claude's Bash command does.
+      writeFileSync(join(s.root, "stamp-off.txt"), "1\n");
+      expect((await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version })).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      expect(setups()).toBe(3);
+      expect(s.flow().filter((x) => x.startsWith("check:setup:"))).toEqual(["check:setup:ok", "check:setup:ok", "check:setup:ok"]);
+      expect(await atHead(s, "stamp.h")).toBe("// built by bash\n");
+      expect(await atHead(s, "README.md")).not.toBe("configured\n");
+      const last = commitRows(s).at(-1) as Step;
+      expect(detail(last).notes).toContain(NOTE(["README.md"]));
+      expect(readFileSync(join((await s.wt()).repo, "README.md"), "utf8")).toBe("configured\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a lock file that a Claude Bash install changed goes in, also when a check rewrites it later: a path dirty before a check is never command-made",
+    async () => {
+      const install = { command: "bun install", files: [{ path: "repo/deps.lock", text: "resolved left-pad 1\n" }], output: "" };
+      const s = await setup({
+        main: { "deps.txt": "none\n", "deps.lock": "resolved none\n" },
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS, { path: "repo/deps.txt", text: "left-pad\n" }], ticks: TICK, bash: [install] }],
+        },
+      });
+      s.db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
+      // The build resolves the lock file again when the manifest names a new package, as a package tool does.
+      const lock = `import { readFileSync, writeFileSync } from "node:fs";
+if (readFileSync("deps.txt", "utf8").includes("left-pad")) writeFileSync("deps.lock", "resolved left-pad " + Math.random() + "\\n");
+`;
+      writeFileSync(join(s.root, "lock.ts"), lock);
+      const commands = [
+        { id: "b", name: "lock", kind: "build", argv: [process.execPath, join(s.root, "lock.ts")], timeoutSec: 60 },
+        { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+      ];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+      await s.build();
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      expect(
+        s
+          .steps()
+          .filter((x) => x.kind === "check")
+          .map((x) => detail(x).made),
+      ).toEqual([[], []]);
+      expect(await atHead(s, "deps.txt")).toBe("left-pad\n");
+      expect(await atHead(s, "deps.lock")).toStartWith("resolved left-pad ");
+      expect(detail(commitRows(s)[0] as Step).notes.some((n) => n.includes("setup or check commands"))).toBe(false);
+      expect(await status(await s.wt())).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a reset saves no command-made path in its patch, and the continue-diff.md of the next run leaves the stamp out",
+    async () => {
+      const fix = (n: number) => ({ writes: [{ path: "repo/src/feature.ts", text: `export const feature = 'works ${n}';\n` }] });
+      const s = await setup({
+        main: { "stamp.h": BASE_STAMP },
+        mode: "late-red",
+        runLimits: { testFixTries: 1 },
+        seq: { "implement:fix": [1, 2, 3, 4].map(fix) },
+      });
+      withStamp(s);
+      await s.build();
+      expect(s.blocked()?.text).toBe("Needs you: the checks of part 1 stay red after 1 try.");
+      expect(readFileSync(join((await s.wt()).repo, "stamp.h"), "utf8")).toStartWith("// built ");
+      // The newest fix row reads unchecked, as after a stop before its checks, so the Continue rule resets the work.
+      const last = s
+        .steps()
+        .filter((x) => x.kind === "fix")
+        .at(-1) as Step;
+      s.db
+        .query("UPDATE task_step SET detail_json = json_set(detail_json, '$.checked', json('false')) WHERE id = $id")
+        .run({ id: last.id });
+      const before = s.runCalls().length;
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      const name = JSON.parse((s.steps().find((x) => x.id === last.id) as Step).detail_json).patch as string;
+      const patch = readFileSync(join(dirname(patchFile(s.dataDir, s.db, s.task, last.id)), name), "utf8");
+      expect(patch).toContain("diff --git a/src/feature.ts b/src/feature.ts");
+      expect(patch).not.toContain("stamp.h");
+      const next = s.runCalls()[before] as Call;
+      expect(next.context["continue-diff.md"]).toContain("src/feature.ts");
+      expect(next.context["continue-diff.md"]).not.toContain("stamp.h");
+    },
+    SLOW,
+  );
+
+  test("mainPath: a Write or Edit target in each stream form names the file from the main repository root", () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-fs2-path-")));
+    dirs.push(dir);
+    const wt = { dir, repo: join(dir, "repo") };
+    expect(mainPath(wt, "repo/src/x.ts")).toBe("src/x.ts");
+    expect(mainPath(wt, "./repo/src/x.ts")).toBe("src/x.ts");
+    expect(mainPath(wt, join(dir, "repo", "src", "x.ts"))).toBe("src/x.ts");
+    expect(mainPath(wt, "repo/lib/lib.c")).toBe("lib/lib.c");
+    // An added repository sits beside repo/, so its path from the main root starts with ../ as in dirty().
+    expect(mainPath(wt, "lib/x.c")).toBe("../lib/x.c");
+    expect(mainPath(wt, "../outside.txt")).toBeNull();
+    if (process.platform === "win32") {
+      // The real CLI streams an absolute Windows target: a drive letter and backslashes, in any case, also with \\?\ in front.
+      const win = join(dir, "repo", "src", "x.ts");
+      const drive = win[0] as string;
+      const flip = (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase()) + win.slice(1);
+      expect(win).toMatch(/^[A-Za-z]:\\/);
+      expect(mainPath(wt, flip)).toBe("src/x.ts");
+      expect(mainPath(wt, win.replaceAll("\\", "/"))).toBe("src/x.ts");
+      expect(mainPath(wt, `\\\\?\\${win}`)).toBe("src/x.ts");
+      expect(mainPath(wt, `//?/${win.replaceAll("\\", "/")}`)).toBe("src/x.ts");
+    }
+  });
+
+  test("madeSet: check rows after the restart mark, less the Write and Edit targets in any form and case", () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-fs2-set-")));
+    dirs.push(dir);
+    const wt = { dir, repo: join(dir, "repo") };
+    const db = new Database(":memory:");
+    cleanup.push(() => db.close());
+    db.run("CREATE TABLE task_step (id INTEGER PRIMARY KEY, part INTEGER, kind TEXT, item TEXT, detail_json TEXT)");
+    const row = db.query("INSERT INTO task_step (part, kind, item, detail_json) VALUES (1, $kind, $item, $d)");
+    row.run({ kind: "check", item: "base", d: JSON.stringify({ made: ["old.h"] }) });
+    row.run({ kind: "commit", item: "restart", d: "{}" });
+    row.run({ kind: "check", item: "base", d: JSON.stringify({ made: ["stamp.h", "src/App.ts", "lib/lib.c"] }) });
+    const abs = join(dir, "repo", "src", "app.ts");
+    row.run({ kind: "implement", item: "build", d: JSON.stringify({ written: [abs, "./repo/lib/lib.c"] }) });
+    row.run({ kind: "check", item: "base", d: JSON.stringify({ made: ["other.h"] }) });
+    expect([...madeSet(db, 1, wt)].sort()).toEqual(["other.h", "stamp.h"]);
+    expect([...madeSet(db, 2, wt)]).toEqual([]);
+  });
+
+  test("dropFiles: the saved patch loses the sections of the given paths, also a path that git quotes", async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-fs2-patch-")));
+    dirs.push(dir);
+    const empty = join(dir, "empty.gitconfig");
+    writeFileSync(empty, "");
+    const env = { ...gitEnv(empty), ...IDENTITY };
+    const files = { "a.txt": "a\n", "stamp.h": "0\n", "st\u00e4mp one.h": "0\n" };
+    await git(["init", "-q", dir], { env });
+    for (const [p, t] of Object.entries(files)) writeFileSync(join(dir, p), t);
+    await git(["-C", dir, "add", "-A"], { env });
+    await git(["-C", dir, "commit", "-q", "-m", "base"], { env });
+    for (const p of Object.keys(files)) writeFileSync(join(dir, p), "1\n");
+    const patch = await git(["-C", dir, "diff", "--binary", "--no-color", "HEAD"], { env });
+    expect(patch).toContain('diff --git "a/st\\303\\244mp one.h" "b/st\\303\\244mp one.h"');
+    const left = dropFiles(patch, ["stamp.h", "st\u00e4mp one.h"]);
+    expect(left).toContain("diff --git a/a.txt b/a.txt");
+    expect(left).not.toContain("stamp");
+    expect(left).not.toContain("st\\303\\244mp");
+    expect(dropFiles(patch, [])).toBe(patch);
+  });
 });
 
 describe("commands that Claude may run (spec.md section 6.21)", () => {

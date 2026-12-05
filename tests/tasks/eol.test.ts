@@ -4,7 +4,10 @@
 // docs/plans/review-v2/spec.md section 6.7, Line endings, Repair (AC-B171): a part with line-ending-only changes from before the line
 // end rule gets one forward commit. Temp bare remotes only. The repair pushes nothing.
 import { afterEach, expect, test } from "bun:test";
-import { type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
 import { IDENTITY } from "./fixture";
 import { builtTask, cleanup, headOf, KEY, SLOW, write } from "./update-fixture";
 
@@ -78,6 +81,29 @@ test(
     expect(s.part().head).toBe(head);
     expect(await headOf(w)).toBe(head);
     expect(repairs(s)).toBe(0);
+  },
+  SLOW,
+);
+
+test(
+  "fix-setup-checks.md section 4.2: a dirty path of the command-made set does not stop the repair, and it stays on disk byte for byte",
+  async () => {
+    const s = await builtTask();
+    const { w, head } = await oldCommit(s);
+    // A check rewrote sub/code.ts with CRLF line ends, as a build on Windows writes a stamp. The repair leaves it as it is.
+    const stamp = "// built 1\r\n";
+    await write(w, { "sub/code.ts": stamp });
+    const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+    endStep(s.db, step, "ok", { made: ["sub/code.ts"] });
+    await s.loop.matchBase(s.db, s.task, s.part().id);
+    const fixed = s.part().head;
+    expect(fixed).not.toBe(head);
+    expect(repairs(s)).toBe(1);
+    expect((await wtGit(w, ["show", "--name-only", "--format=", fixed])).trim().split("\n")).toEqual(["README.md", "src/app.ts"]);
+    expect(readFileSync(join(w.repo, "sub", "code.ts"), "utf8")).toBe(stamp);
+    expect(await status(w)).toEqual([{ xy: " M", path: "sub/code.ts" }]);
+    const row = s.steps().find((x) => x.kind === "commit" && x.item === "eol");
+    expect(row?.detail.notes).toContain("Not committed: 1 file that your setup or check commands changed (sub/code.ts).");
   },
   SLOW,
 );

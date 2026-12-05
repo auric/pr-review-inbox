@@ -7,11 +7,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
+import { git } from "../../src/server/review/git";
 import { taskDto } from "../../src/server/tasks/tasks";
-import { status } from "../../src/server/tasks/worktree";
+import { headOf, status, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { readRecords } from "../support/fake-claude";
-import { builtTask, cleanup, implement, KEY, remoteCommit, SLOW, until } from "./update-fixture";
+import { builtTask, cleanup, implement, KEY, multiTask, remoteCommit, SLOW, until } from "./update-fixture";
 
 for (const m of ["tasks/loop", "tasks/implement", "tasks/tasks", "tasks/update", "review/jobs", "review/claude"])
   console.log(`instruct.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -452,6 +453,60 @@ describe("Tell Claude (spec.md section 6.18.2)", () => {
       // The loop of the app works on the send. A second send waits for it.
       const busy = await call({ version: s.t().version, text: "Again." });
       expect([busy.status, busy.body.error]).toEqual([409, "Claude or the checks are working."]);
+    },
+    SLOW,
+  );
+});
+
+describe("tracked files that the commands change (fix-setup-checks.md section 4)", () => {
+  test(
+    "a check that changes a file in an edit submodule leaves it out of the commit; a later Write there commits it with the new gitlink",
+    async () => {
+      const s = await multiTask({
+        seq: {
+          "implement:instruct": [
+            { writes: [{ path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const two = 2;\n" }] },
+            { writes: [{ path: "repo/lib/lib.c", text: "int lib = 3;\n" }] },
+          ],
+        },
+      });
+      // The build appends a line to each file of its argv, as a build rewrites a stamp.
+      const stamp = join(s.root, "stamp.ts");
+      writeFileSync(
+        stamp,
+        'import { appendFileSync } from "node:fs";\nfor (const p of process.argv.slice(2)) appendFileSync(p, "# built " + Date.now() + " " + Math.random() + "\\n");\n',
+      );
+      const commands = [
+        { id: "b", name: "stamp", kind: "build", argv: [process.execPath, stamp, "README.md", "lib/lib.c"], timeoutSec: 60 },
+        { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+      ];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c WHERE repo = 'app'").run({ c: JSON.stringify(commands) });
+      const shown = async (w: { admin: string; env: Record<string, string> }) =>
+        (await git([`--git-dir=${w.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: w.env })).trim().split("\n");
+      // The first send changes only the main repository. The check makes the gitlink of lib dirty, but a gitlink is never command-made.
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add two." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      const check = s.steps().find((x) => x.kind === "check");
+      expect(check?.detail.made).toEqual(["README.md", "lib/lib.c"]);
+      expect(await shown(await s.wt())).toEqual(["M\tsrc/feature.ts"]);
+      const commits = () => s.steps().filter((x) => x.kind === "commit");
+      expect(commits().at(-1)?.detail.notes).toEqual([
+        expect.stringMatching(/^Commit [0-9a-f]{40}$/),
+        "Not committed: 2 files that your setup or check commands changed (README.md, lib/lib.c).",
+      ]);
+      const libHead = await headOf((await s.tree("lib")).wt as Worktree);
+      // The second send writes lib.c, so lib commits it with the bytes of the check, and the main commit takes the new gitlink.
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Change lib." }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toBeNull();
+      const lib = (await s.tree("lib")).wt as Worktree;
+      expect(await headOf(lib)).not.toBe(libHead);
+      expect(await shown(lib)).toEqual(["M\tlib.c"]);
+      expect(await shown(await s.wt())).toEqual(["M\tlib"]);
+      expect(await git([`--git-dir=${lib.admin}`, "show", "HEAD:lib.c"], { env: lib.env })).toStartWith("int lib = 3;\n# built ");
+      expect(commits().at(-1)?.detail.notes).toContain("Not committed: 1 file that your setup or check commands changed (README.md).");
+      expect(readFileSync(join((await s.wt()).repo, "README.md"), "utf8")).toContain("# built ");
     },
     SLOW,
   );

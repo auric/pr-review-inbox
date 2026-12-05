@@ -999,7 +999,7 @@ PartContext gains `unpushed`: task_part.pushed is NULL. It is NULL for a new bra
 
 The phase machine orders the work of one part. It is flat, so machineMermaid prints it (machine.ts:135-147). Like the other two machines, it has no actions. Each part has its own phase.
 
-**Where the phase lives.** The phase is the open task_step row of the part. A part has at most one open step row (spec.md section 6.20.6), with two exceptions. An open update row can sit beside exactly one open resolve or check row of the same update (WP-5). The phase is then that of the resolve or check row. One waiting instruct row, a message for the next GO (2.9), can sit beside one other open row (ps4-plan.md WP-7). The phase is then that of the other row. After a restart, failSteps leaves no open row except a kept waiting message (9.5). That row has not run, so every phase is idle.
+**Where the phase lives.** The phase is the open task_step row of the part. A part has at most one open step row (spec.md section 6.20.6), with two exceptions. An open update row can sit beside exactly one open resolve or check row of the same update (WP-5), or beside the setup row that runs before its checks (fix-setup-checks.md section 4.2). The phase is then that of the resolve or check row. One waiting instruct row, a message for the next GO (2.9), can sit beside one other open row (ps4-plan.md WP-7). The phase is then that of the other row. After a restart, failSteps leaves no open row except a kept waiting message (9.5). That row has not run, so every phase is idle.
 
 **Restart mark.** Start again writes a commit row with item restart (ps4-plan.md section 1 item 5). The guards critic, review, and claudeRan, and the build and work commit reads, read only rows after the mark. The baseline guard ignores the mark.
 
@@ -1515,7 +1515,7 @@ Unpushed with no replies: POST /parts/:part/push fits this row (PS5-C). For this
 5. The machines are pure: no actions, no invoke, and no createActor. machine.ts imports only xstate and types.
 6. Each mutating route sends one user event or one reason exit (9.3.6).
 7. Every event has a sender, or it is in RESERVED with its owner package.
-8. A part has at most one open step row, with two exceptions. An open update row can sit beside exactly one open resolve or check row of the same update (WP-5). One waiting instruct row can sit beside one other open row (WP-7). The phase is that of the open row, of the resolve or check row, or of the row beside the waiting instruct row. The shared `phaseRow` (src/shared/task-status.ts) picks this row.
+8. A part has at most one open step row, with two exceptions. An open update row can sit beside exactly one open resolve or check row of the same update (WP-5), or beside the setup row that runs before its checks (fix-setup-checks.md section 4.2). One waiting instruct row can sit beside one other open row (WP-7). The phase is that of the open row, of the resolve or check row, or of the row beside the waiting instruct row. The shared `phaseRow` (src/shared/task-status.ts) picks this row.
 9. After a restart, each state takes the recovery transition of 9.5. No waiting part row is lost.
 10. Only the user's Stop and an error that no reason covers send STOP from implementing or ready.
 

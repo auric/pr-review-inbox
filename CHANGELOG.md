@@ -9,6 +9,7 @@
 - Tasks: the part repo has a .git folder, so builds that write to .git/hooks work.
 - Tasks: hooks that a build installs never run on app commits. Each part has its own hooks folder. The app removes a hook that a Claude step wrote, also after an app restart.
 - Tasks: the app no longer sets CI=1 for your setup and check commands.
+- Tasks: tracked files that your setup or check commands rewrite, such as a build stamp, stay on disk and out of task commits. The commit row names them.
 
 - Review profiles: the help of each "Experimental" switch now shows its measured result: the change in known problems found with its 90% range, the case count, and the usage. A switch without a measurement says why.
 - Copy for your session: a comment that you just posted is in the copy at once. Before, it showed only after the next check.

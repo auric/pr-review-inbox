@@ -1,6 +1,6 @@
 # Fix setup and checks in the part repo
 
-Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2, WP-FS4, and WP-FS5 are not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
+Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2 is built. WP-FS4 and WP-FS5 are not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
 
 ## 0. Summary
 
@@ -157,8 +157,10 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 ### 4.1 Telling a command change from a Claude change
 
 - App-run commands: the `checks()` wrapper (loop.ts:1589-1621) takes the snapshot of loop.ts:407-421 (the changed tracked paths with a content hash) before and after each check step: setup, baseline, gate, and Run the checks again. `made` holds the tracked paths that are new in git status after the step, or whose hash changed. The check step stores it as `StepDetail.made`.
+  - As built: `made` holds files and deletes only. A folder, a link, and a gitlink never count. Else a check that changes a file in an edit submodule puts its gitlink path into the set. A later commit of that submodule then loses its new pointer. Paths are from the main repository root, as `dirty()` gives them. A `written` path counts after `repo/` goes, with the case fold of pathRules.
 - Claude: a Write or Edit target of a Claude step (StepDetail.written, implement.ts:1458) is Claude's change. Nothing else counts as Claude's.
 - The command-made set of a part: the paths in the `made` of any check row after the restart mark, less every path in the `written` of any Claude row after the restart mark. Keep only the paths that are dirty now. A path that Claude wrote since the restart mark always goes into the commit, even when a later check rewrote it.
+- As built (round 2): `made` holds only the paths that were clean before the step. A path that was dirty before can hold Claude's work, such as a lock file of a package install in Bash. A check that rewrites it then keeps it in the commit. The rule fails toward the commit, never toward a drop.
 - Claude's own Bash builds: the app sees no command boundaries inside a Claude step, only `written`. The baseline runs the build on a clean tree before the first Claude step, so it records a build stamp before Claude's first Bash build. A path in the set stays command-made even when Claude's Bash rewrites it later. A tracked change that neither a Write or Edit nor a snapshot explains (for example `sed -i`, or a code generator) still goes into the commit, as today.
 
 ### 4.2 Effects
@@ -169,7 +171,21 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - Setup: the setup mark gains `changed`, the tracked paths that a green setup changed. resetWorktree drops the mark when `changed` is not empty, so setup runs again after a reset (worktree.ts:462-476).
 - Limits:
   - A path that Claude wrote and a command then rewrote goes in with the command's bytes.
-  - A part with no baseline row learns the path at its first gate check. A Bash rewrite with the same bytes before that is not seen.
+  - A stamp that Claude's Bash build writes before the first check that sees it clean goes into the commit, as before WP-FS2. This happens with a red or missing baseline, for example after the restart mark.
+  - A command that rewrites a denied path or a path of a read-only submodule still blocks the commit. This is not a regression: before WP-FS2 the commit took that path and the path check refused it too.
+- As built (WP-FS2):
+  - commitStep passes the kept paths to matchEol as `skip`, so the line end match does not change a kept file on disk (Q2).
+  - The `large_repos` stop of a large build ignores the paths of the set in a submodule.
+  - The path check before the commit still judges a kept path. The file stays on disk for the next Claude step. So a command that rewrites a denied path, such as `.gitmodules`, still blocks the commit with `denied_path`.
+  - The fix-run compare computes the set after the run. So a Write or Edit of a kept path counts as a change of the fix run.
+  - The line end repair (matchBase) counts the set as clean. It skips the set in matchEol and in its commit, so it runs with a dirty stamp.
+  - The pointer after a submodule merge (pointer.ts) counts the set as clean. Its commit takes only the gitlink of the index.
+  - The patch of a reset (undo) leaves the set out. When only the set is dirty, the reset still runs, because an update and a plan change need the last commit, but the step gets no patch mark. continue-diff.md drops the sections of the set from a saved patch (dropFiles).
+  - The update from the base runs setup before its checks. Its reset can drop the setup mark. A red setup there keeps the update with the red/setup reason, as red checks keep it. The update row can then sit beside the setup row (part-session.md invariant 8).
+  - `written` targets go through mainPath: the stream keeps a target in the part folder relative, also as ./repo/x (Gate B17 shape), and any other target as written. mainPath resolves each form from the part folder, so an added repository gets its ../ path.
+  - SetupMark.changed is optional. A mark from before WP-FS2 has none and keeps the old reset rule.
+  - SetupMark.changed holds the dirty paths in `made` of every setup row after the restart mark, not only of the newest row. "Run setup again" without a reset can write the same bytes. Its own `made` is then empty, but a reset still restores the path.
+  - No machine changes: no state, event, or guard is new (section 6). Only two facts change. The checks guard (gateDone) ignores the set. A reset that drops the setup mark makes the setup guard hold.
 
 ## 5. C. Claude finds a fix (fallback)
 
@@ -364,6 +380,8 @@ When no proposal of the step is open, the next reason follows: any approved give
   - As built: item 9 and the cut runs with a link in cut_json are in tests/tasks/implement.test.ts, because the Claude step and cut run fixtures live there. checks.test.ts checks that app-run commands get no CI variable.
   - The restart wipe: implement.test.ts (a cut implement step and a cut resolve step with hooks, and a clean one with no note), repos.test.ts (submodule worktrees), added.test.ts (the added worktree), and gitstate.test.ts (the other part keeps its hooks).
 - WP-FS2 (tests/tasks/loop.test.ts, worktree.test.ts):
+  - As built: the loop.test.ts block "tracked files that the commands change stay out of the commit" holds the stamp, the Write, the `sed -i` and delete, the Bash rewrite with continue.md, and the Start again with setup rows. worktree.test.ts holds the commitStep keepOut and the setup mark reset. The gitlink row is in tests/tasks/instruct.test.ts, because the submodule fixture (multiTask) lives in update-fixture.ts.
+  - Round 2: loop.test.ts adds the lock file of a Bash install, the reset patch with continue-diff.md, mainPath, madeSet, and dropFiles. pointer.test.ts, eol.test.ts, and update.test.ts each add one row with a dirty kept path or a dropped setup mark.
   - A check script rewrites a tracked stamp. The commit leaves it out with the note.
   - A Claude Edit of the same path takes it in.
   - A deletion and a gitlink still go in.
@@ -409,7 +427,7 @@ When no proposal of the step is open, the next reason follows: any approved give
 | WP | Scope (files) | Tier |
 |---|---|---|
 | WP-FS1 (A, the smallest useful first package), built | The G-FS1 tests first. worktree.ts (openWorktree, gitLinkOk, restoreGitLink, restorePaths, resetWorktree, hooks path), gitstate.ts, implement.ts:300, shell.ts shellEnv, review/workspace.ts gitSetup (retire no-hooks), SPARSE only if Q4 = yes, the tests of section 10, README, CHANGELOG, spec 6.8, BRIEF 3.5:155. Plus the CI removal of WP-FS3 (Q1). As built: openWorktree retires no-hooks, because it made that folder; gitSetup does not change. SPARSE does not change (Q4 = no). | implementer-xhigh |
-| WP-FS2 (B) | loop.ts (checks wrapper, set, setupFiles, clean, gateDone, snapshot, commit keepOut), worktree.ts (commitStep, setup mark, resetWorktree), implement.ts commitTask note, shared/task.ts StepDetail.made, tests, README:232, CHANGELOG | implementer-xhigh |
+| WP-FS2 (B), built | loop.ts (checks wrapper, set, setupFiles, clean, gateDone, snapshot, commit keepOut), worktree.ts (commitStep, setup mark, resetWorktree), implement.ts commitTask note, shared/task.ts StepDetail.made, tests, README:232, CHANGELOG. As built: setupFiles became appFiles. matchEol gained `skip`. madeSet, mainPath, and MARK moved to implement.ts, so pointer.ts can use them. The update runs setup before its checks. tests/tasks/fixture.ts and part-session.md invariant 8 allow the setup row beside the update row. spec.md 6.7 and BRIEF 3.5 state the rule. Section 4.2 lists the differences. | implementer-xhigh |
 | WP-FS3 (CI), folded into WP-FS1 | Q1 = remove: checks.ts checkEnv adds no `CI=1`. BRIEF 3.5, spec 6.7, checks.test.ts, README, and CHANGELOG. No setting, migration, dto, web, or capability line. | done in WP-FS1 |
 | WP-FS4 (C1, repair run) | machine.ts guard, loop.ts (resume option, repairRun, factsOf, Q.started, red_before text), implement.ts prompt and tool list, capabilities.ts facts, shared/task.ts, web model.ts, TaskView, LogTab, tests, README, screenshot | implementer-xhigh |
 | WP-FS5 (C2, proposals) | shared/task.ts schema, loop.ts proposal checks and reason, tasks.ts Q.setCommands, routes.ts route, web CommandProposal.tsx, data.ts, model.ts, demo data, screenshots, tests, README, CHANGELOG | implementer-xhigh |

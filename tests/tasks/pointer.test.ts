@@ -5,7 +5,10 @@
 // merged. The merge commit comes from the MERGED activity (Gate G17), else from properties.mergeCommit, else the user confirms the newest
 // base commit. Temp bare remotes and the fake Bitbucket. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { git } from "../../src/server/review/git";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { gitlinkAt } from "../../src/server/tasks/update";
@@ -125,6 +128,35 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
         error: `The merge commit ${"f".repeat(12)} is not on main of PROJ/lib.`,
       });
       expect((await appRemoteHead(s)).trim()).toBe(appHead);
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: a dirty path of the command-made set does not refuse the pointer, and it stays on disk out of the commit",
+    async () => {
+      const { s, op, lib, merge } = await merged();
+      const wt = await s.wt();
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      // A change that no check made still refuses the pointer.
+      writeFileSync(join(wt.repo, "src", "app.ts"), "export const app = 2;\n");
+      await click();
+      expect(s.flow().slice(-1)).toEqual(["commit:pointer:failed"]);
+      expect(rowOf(dto(s), "lib").error).toBe("PROJ/app has changes that are not committed.");
+      writeFileSync(join(wt.repo, "src", "app.ts"), "export const app = 1;\n");
+      // A check rewrote README.md, so it is in the command-made set of the part.
+      writeFileSync(join(wt.repo, "README.md"), "built 1\n");
+      const step = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      endStep(s.db, step, "ok", { made: ["README.md"] });
+      await click();
+      expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/app:ok"]);
+      expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(merge);
+      const shown = await git([`--git-dir=${wt.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: wt.env });
+      expect(shown.trim()).toBe("M\tlib");
+      expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("built 1\n");
     },
     SLOW,
   );

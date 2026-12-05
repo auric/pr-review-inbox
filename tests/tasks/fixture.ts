@@ -28,8 +28,8 @@ export const HIDDEN = [
 export const SHOWN = ["README.md", "src/app.ts", "sub/code.ts", ".github/workflows/ci.yml", ".gitignore"];
 
 // part-session.md section 9.7, invariant 8: the parts of a database that hold two or more open step rows, with "<kind>:<item>" of
-// each. Two pairs are no hit: loop.ts driveUpdate keeps its update row open while one resolve run or the checks of that update ("U<n>")
-// run. The phase is then the phase of that row. ps4-plan.md WP-7: one waiting instruct row (a message for the next GO) waits beside one
+// each. Two pairs are no hit: loop.ts driveUpdate keeps its update row open while one resolve run, the checks of that update ("U<n>"),
+// or the setup before those checks (fix-setup-checks.md section 4.2) run. The phase is then the phase of that row. ps4-plan.md WP-7: one waiting instruct row (a message for the next GO) waits beside one
 // other open row.
 export const openTwice = (db: Database) =>
   (
@@ -44,7 +44,7 @@ export const openTwice = (db: Database) =>
     const rows = x.rows.split(" ");
     const item = rows.find((r) => r.startsWith("update:"))?.slice("update:".length);
     if (x.n === 2 && x.queued === 1) return false;
-    return !(x.n === 2 && item !== undefined && rows.some((r) => r === `resolve:${item}` || r === `check:${item}`));
+    return !(x.n === 2 && item !== undefined && rows.some((r) => r === `resolve:${item}` || r === `check:${item}` || r === "check:setup"));
   });
 
 export const IDENTITY = {

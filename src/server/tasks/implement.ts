@@ -1080,6 +1080,36 @@ async function untracked(dir: string, wts: readonly Worktree[]): Promise<string[
 
 const foldPath = (p: string) => p.split("/").map(fold).join("/");
 
+// ps4-plan.md section 1 item 5: the restart mark of a part. The guards of GO read only the rows after it. The baseline is exempt.
+export const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)";
+const MADE_SQL = `SELECT json_extract(detail_json, '$.made') AS made, json_extract(detail_json, '$.written') AS written FROM task_step
+  WHERE part = $part AND id > ${MARK} AND kind IN ('check', ${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")})`;
+
+// A Write or Edit target (StepDetail written) as a path from the main repository root, as dirty() gives it: an added repository
+// beside repo/ starts with "../". The stream keeps a target in the part folder relative ("repo/x", "./repo/x"), and any other target
+// as written. null: a target outside the part folder. Win32 path names: \\?\ turns off the path parsing; the target means the same file.
+export function mainPath(wt: Pick<Worktree, "dir" | "repo">, target: string): string | null {
+  const abs = resolve(wt.dir, target.replace(/^[\\/]{2}\?[\\/]/, ""));
+  return inside(wt.dir, abs) ? relative(wt.repo, abs).replaceAll("\\", "/") : null;
+}
+
+// fix-setup-checks.md section 4.1: the command-made set of a part, from the main repository root. These are the paths in StepDetail.made
+// of the check steps after the restart mark, less the Write and Edit targets of the Claude steps after it, with the case fold of
+// pathRules. A path stays in the set when a Claude Bash command rewrites it. The caller keeps the paths that are dirty now.
+export function madeSet(db: Database, part: number, wt: Pick<Worktree, "dir" | "repo">): Set<string> {
+  const rows = db.query(MADE_SQL).all({ part }) as { made: string | null; written: string | null }[];
+  const list = (s: string | null) => (s ? (JSON.parse(s) as string[]) : []);
+  const mine = new Set(
+    rows.flatMap((r) =>
+      list(r.written).flatMap((p) => {
+        const m = mainPath(wt, p);
+        return m === null ? [] : [foldPath(m)];
+      }),
+    ),
+  );
+  return new Set(rows.flatMap((r) => list(r.made)).filter((p) => !mine.has(foldPath(p))));
+}
+
 // The new files of a shell step that StepDetail.bashFiles holds, and that context/failure.md of the next step lists.
 export const BASH_FILES_MAX = 20;
 export const bashLine = (p: string) => `Write ${p} with the Write tool, so it is committed.`;
@@ -1105,6 +1135,9 @@ export async function commitTask(i: {
   trees?: readonly RepoTree[];
   // The line end repair (spec.md section 6.7): the tracked changes as they are, with no new file and no line end match.
   asIs?: boolean;
+  // fix-setup-checks.md section 4.2: the changed tracked paths, from the main repository root, that only the setup or check commands
+  // changed. They stay on disk and out of the commits.
+  keepOut?: readonly string[];
   now?: () => number;
 }): Promise<CommitResult> {
   const now = i.now ?? Date.now;
@@ -1143,20 +1176,33 @@ export async function commitTask(i: {
       removed += Number(r) || 0;
     }
   };
+  // A kept path goes to the deepest repository that holds it, by path from the root of that repository.
+  const fulls = trees ? trees.flatMap((t) => (t.wt ? [t.full] : [])) : [""];
+  const holder = (p: string) => fulls.filter((f) => !f || p.startsWith(`${f}/`)).reduce((a, b) => (b.length > a.length ? b : a), "");
+  const kept: string[] = [];
+  const keepIn = (full: string) => {
+    const ps = (i.keepOut ?? []).filter((p) => holder(p) === full);
+    kept.push(...ps);
+    return ps.map((p) => (full ? p.slice(full.length + 1) : p));
+  };
   // spec.md section 6.16.6, Commit step: deepest repository first, one message. The parent's `git add -u` then takes the new gitlink. An
   // added repository is no child of the main repository, so a step can change it alone: the main head then stays.
   const subs: { tree: RepoTree; commit: string }[] = [];
   for (const t of trees ? deepestFirst(trees) : []) {
     if (t.row.role === "main" || !t.wt || t.row.access !== "edit") continue;
     const from = await headOf(t.wt);
-    const commit = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs);
+    const commit = await commitStep(t.wt, i.message, i.who, add.get(t.wt.repo) ?? [], !i.asIs, keepIn(t.full));
     if (!commit) continue;
     await count(t.wt, from, commit);
     subs.push({ tree: t, commit });
   }
   const last = await headOf(i.wt);
-  const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs);
+  const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""));
   if (!made && !subs.length) return { status: "empty" };
+  kept.sort();
+  const keptNote = kept.length
+    ? `Not committed: ${kept.length} ${kept.length === 1 ? "file" : "files"} that your setup or check commands changed (${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ` and ${kept.length - 3} more` : ""}).`
+    : null;
   const commit = made ?? last;
   if (made) await count(i.wt, last, made);
   const step = i.db.transaction(() => {
@@ -1165,6 +1211,7 @@ export async function commitTask(i: {
       ...(made ? [`Commit ${made}`] : []),
       ...subs.map((s) => `Commit ${s.commit} in ${s.tree.full}`),
       ...(leftNote ? [leftNote] : []),
+      ...(keptNote ? [keptNote] : []),
     ];
     endStep(i.db, id, "ok", { diffStat: { files, added, removed, lines: added + removed }, notes }, now());
     i.db.query("UPDATE task_part SET head = $head, updated_at = $now WHERE id = $id").run({ id: i.part, head: commit, now: now() });

@@ -7,6 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { git } from "../review/git";
 import { type BranchRemote, fetchInto, gitSetup, longPath } from "../review/workspace";
+import { madeSet } from "./implement";
 import { fullPath, type TaskRepoRow, taskRepos } from "./repos";
 import { commitPointer } from "./update";
 import { headOf, openRepoTrees, openWorktree, resetWorktree, status } from "./worktree";
@@ -48,7 +49,7 @@ export async function commitGitlink(i: {
   dataDir: string;
   db: Database;
   t: TaskRef;
-  part: { ord: number; branch: string };
+  part: { id: number; ord: number; branch: string };
   sub: TaskRepoRow;
   commit: string;
   who: { name: string; email: string };
@@ -71,8 +72,15 @@ export async function commitGitlink(i: {
   const path = fullPath(rows, i.sub);
   if (!tree?.wt || i.sub.parent !== rows.find((r) => r.role === "main")?.id)
     return { error: `${path} is not an editable submodule of ${t.project}/${t.repo}.` };
+  // fix-setup-checks.md section 4.2: the command-made set stays on disk and out of commits, so it does not count as a change. The pointer
+  // commit takes only the gitlink of the index.
+  const made = madeSet(i.db, part.id, main);
   for (const w of [main, tree.wt])
-    if ((await status(w)).some((e) => w !== main || e.path.replace(/\/+$/, "") !== path))
+    if (
+      (await status(w)).some(
+        (e) => (w !== main || e.path.replace(/\/+$/, "") !== path) && !made.has(w === main ? e.path : `${tree.full}/${e.path}`),
+      )
+    )
       return { error: `${w === main ? `${t.project}/${t.repo}` : path} has changes that are not committed.` };
   await commitPointer(main, path, i.commit, `${t.key}: point ${path} at the merged commit`, i.who);
   if ((await headOf(tree.wt)) !== i.commit) await resetWorktree(tree.wt, i.commit);

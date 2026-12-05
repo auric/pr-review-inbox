@@ -4,16 +4,16 @@
 // docs/plans/review-v2/spec.md sections 6.18.3 to 6.18.5 (WP-TU1, AC-B58 to AC-B65): "Update from <base>" of a built small task part.
 // Temp bare remotes, the fake CLI, and a bun script as the test command. The update pushes nothing.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { git } from "../../src/server/review/git";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
-import { insertStep } from "../../src/server/tasks/implement";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { pushTaskBranch } from "../../src/server/tasks/push";
 import { recoverTasks, taskDto, UPDATE_RESTART } from "../../src/server/tasks/tasks";
 import { gitlinkAt, inMerge, inRebase, markerLeft } from "../../src/server/tasks/update";
-import { status, type Worktree, wtGit } from "../../src/server/tasks/worktree";
+import { readSetupMark, setupHash, status, type Worktree, writeSetupMark, wtGit } from "../../src/server/tasks/worktree";
 import { MERGE_CONFLICTED, RESOLVE_STOPS } from "../../src/shared/task";
 import { readRecords } from "../support/fake-claude";
 import {
@@ -76,6 +76,43 @@ const pushArgs = (s: S, commit: string, lease: string | null) => {
 };
 
 describe("Update from the base branch (spec.md section 6.18.3)", () => {
+  test(
+    "fix-setup-checks.md section 4.2: the reset at the update start drops a setup mark with changed paths, so setup runs before the checks",
+    async () => {
+      const s = await builtTask();
+      const script = join(s.root, "setup.ts");
+      const lines = [
+        'import { appendFileSync, writeFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'appendFileSync(join(import.meta.dir, "setups.log"), "run\\n");',
+        'writeFileSync("README.md", "configured\\n");',
+      ];
+      writeFileSync(script, `${lines.join("\n")}\n`);
+      const configure = { id: "s", name: "configure", kind: "setup", argv: [process.execPath, script], timeoutSec: 60 };
+      const commands = [
+        configure,
+        { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+      ];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+      // The state after a green setup that rewrote the tracked README.md: the file, the mark, and the setup row with made.
+      const w = await s.wt();
+      await write(w, { "README.md": "configured\n" });
+      writeSetupMark(w, { hash: setupHash([configure]), files: [], changed: ["README.md"] });
+      const row = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "setup", state: "running" });
+      endStep(s.db, row, "ok", { made: ["README.md"] });
+      await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+      const from = s.phases.length;
+      expect((await update(s)).status).toBe(202);
+      expect(s.flow()).toEqual(["check:setup:ok", "update:U1:ok", "check:setup:ok", "check:U1:ok"]);
+      expect(order(s, from)).toEqual([...UPDATED, "CHECKS_GREEN>idle"]);
+      expect(readFileSync(join(s.root, "setups.log"), "utf8").split("\n").filter(Boolean)).toHaveLength(1);
+      expect(readSetupMark(w)?.changed).toEqual(["README.md"]);
+      expect(readFileSync(join(w.repo, "README.md"), "utf8")).toBe("configured\n");
+      expect(s.blocked()).toBeNull();
+    },
+    SLOW,
+  );
+
   test(
     "AC-B58, AC-B59: the picked release/2.1 base, fetched by name; before the first push a rebase with no merge commit",
     async () => {
