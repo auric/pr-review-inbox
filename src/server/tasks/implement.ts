@@ -66,16 +66,18 @@ import {
   UNTRUSTED,
 } from "../review/workspace";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
-import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, movedText, snapGit, stopGit } from "./gitstate";
+import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, hooksNote, movedText, restoreHooks, snapGit, stopGit } from "./gitstate";
 import { fullPath, reposFile, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
 import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskRow } from "./tasks";
 import {
   addedFolders,
   adminOf,
+  clearHooks,
   clearNone,
   commitStep,
   deepestFirst,
+  gitFileOk,
   gitLinkOk,
   headOf,
   type IgnoredSnapshot,
@@ -271,7 +273,7 @@ export function outFile(dataDir: string, db: Database, task: number, step: numbe
 }
 
 // spec.md section 6.8: after each Claude step, each changed path passes deniedPath (edits.ts) and the sparse patterns, and it is no
-// link. A nested repository, a changed repo/.git file, and a file outside repo/ fail too. A CI configuration path passes only when
+// link. A nested repository, a changed repo/.git link, and a file outside repo/ fail too. A CI configuration path passes only when
 // allow (the Files of the step's task) lists it. context: the files that the app wrote to context/, by path under context/. Absent:
 // no check outside repo/, as before a commit. ignored: the ignored files before the step. A Claude step may change none of them: the
 // allow-list is empty, because a commit never holds an ignored file. The checks write build outputs between the steps, so the
@@ -297,7 +299,9 @@ export async function pathCheck(wt: Worktree, o: CheckOptions): Promise<PathChec
 // restart recovery reads them with blocking git calls (keepCut).
 export function pathRules(wt: Worktree, o: CheckOptions, entries: StatusEntry[], ignoredNow?: IgnoredSnapshot): PathCheck {
   const problems = new Map<string, string>();
-  if (!gitLinkOk(wt)) problems.set(".git", "The step changed the git link of the worktree.");
+  // keepCut checks a run that a restart cut before openWorktree moved the part to the link. In a live step, checkGit has already put
+  // back the link of the snapshot.
+  if (!gitLinkOk(wt) && !gitFileOk(wt)) problems.set(".git", "The step changed the git link of the worktree.");
   const allow = new Set(o.allow.map((f) => (repoPath(f) ?? f).split("/").map(fold).join("/")));
   const take = o.add && new Set(o.add);
   const changed = [...new Set(entries.filter((e) => !take || e.xy !== "??" || take.has(e.path)).map((e) => e.path))];
@@ -631,6 +635,23 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
     else patchStep(db, s.id, { checked: false, notes: [...notes, cutNote(why)] });
   } catch (e) {
     log(`Task ${s.task}: could not check the run of step ${s.id} after the restart: ${noUrl((e as Error).message)}`);
+  }
+}
+
+// fix-setup-checks.md section 3.3: a Claude run that the restart cut got no restore of the hooks folder. So recoverTasks empties the
+// hooks folder of each worktree of its part, before any app-run command runs again. It blocks and never throws.
+export const cutHooksNote = (paths: readonly string[]) =>
+  `The app stopped during the run, so it emptied the hooks folder: ${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}. A setup or build command that installs hooks puts them back.`;
+
+export function clearCutHooks(db: Database, dataDir: string, s: Pick<CutStep, "id" | "task" | "part">) {
+  try {
+    const part = db.query("SELECT ord FROM task_part WHERE id = $id").get({ id: s.part }) as { ord: number } | null;
+    if (!part) return;
+    const data = longPath(dataDir);
+    const removed = clearHooks(data, partDir(data, db, s.task, part.ord));
+    if (removed.length) patchStep(db, s.id, { notes: [...stepDetailOf(db, s.id).notes, cutHooksNote(removed)] });
+  } catch (e) {
+    log(`Task ${s.task}: could not empty the hooks folders of step ${s.id} after the restart: ${noUrl((e as Error).message)}`);
   }
 }
 
@@ -1394,6 +1415,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   // git-deny.md fix F: the git state before the step, and what the step changed in it.
   let snap: GitSnap | null = null;
   let moved: string[] = [];
+  // fix-setup-checks.md section 3.3: the hook paths that the step changed. The app puts them back with no stop.
+  let hooked: string[] = [];
   let runOut: RunOutcome | null = null;
   // task-builder-v2.md section 7.6: the run ID from started(), and the files of ./out that after() kept.
   let runId: number | null = null;
@@ -1477,6 +1500,11 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       } catch (err) {
         broken = `The app could not restore the git state after the step: ${noUrl((err as Error).message)}`;
       }
+      try {
+        if (snap) hooked = restoreHooks(snap);
+      } catch (err) {
+        broken ??= `The app could not restore the hooks folder after the step: ${noUrl((err as Error).message)}`;
+      }
       // A run that never started has an empty ./out. collectOut never throws, so a failed copy never fails the run.
       if (runId !== null) outFiles = collectOut(join(wt.dir, OUT), taskDir(i.review.dataDir, db, i.task), String(runId));
       written = [...new Set((o?.events ?? []).filter((x) => FILE_TOOLS.has(x.tool) && x.status === "ok" && x.target).map((x) => x.target))];
@@ -1543,6 +1571,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             ...runNotes,
             ...(broken ? [broken] : []),
             ...(moved.length ? [movedText(moved)] : []),
+            ...(hooked.length ? [hooksNote(hooked)] : []),
             ...problems.map((p) => `${p.path}: ${p.reason}`),
             ...(undo ? undoNotes(undo, problems) : []),
             ...(keep && bashFiles.length ? [bashNote(bashFiles)] : []),

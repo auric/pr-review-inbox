@@ -3,7 +3,18 @@
 
 // Fake `claude` CLI for tests. It replays a stream-json fixture and never calls a model.
 // Usage: bun tests/support/fake-claude.ts <scenario.json> <claude arguments>
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -593,6 +604,8 @@ async function main() {
       continue;
     }
     mkdirSync(dirname(p), { recursive: true });
+    // A write in place of a link replaces the link, as rm and a new file do. repo/.git is such a link.
+    if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(p);
     if (w.junction !== undefined) symlinkSync(w.junction, p, "junction");
     else {
       writeFileSync(p, w.text ?? "");

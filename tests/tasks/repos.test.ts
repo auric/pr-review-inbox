@@ -25,7 +25,19 @@ import {
   resolveTaskRepos,
   taskRepos,
 } from "../../src/server/tasks/repos";
-import { headOf, openRepoTrees, openWorktree, type RepoTree, resetTrees, status, wtGit } from "../../src/server/tasks/worktree";
+import {
+  clearHooks,
+  gitLinkOk,
+  headOf,
+  hooksDir,
+  openRepoTrees,
+  openWorktree,
+  type RepoTree,
+  resetTrees,
+  status,
+  type Worktree,
+  wtGit,
+} from "../../src/server/tasks/worktree";
 import { LARGE_REPOS_TEXT, REPO_REASON } from "../../src/shared/task";
 import { type FakeBitbucket, startFakeBitbucket } from "../support/fake-bitbucket";
 import { depsOf, gitmodules, type MultiOptions, mainCache, multiRepo, OTHER_URL } from "./repos-fixture";
@@ -283,6 +295,21 @@ describe("nested worktrees (spec.md section 6.16.5, Worktrees; section 6.16.6, R
     // The sparse patterns hide .gitmodules in each worktree.
     expect(existsSync(p.at(".gitmodules"))).toBe(false);
     expect(existsSync(p.at("lib/.gitmodules"))).toBe(false);
+    // fix-setup-checks.md section 3.2: each submodule worktree has the .git link and its own hooks folder. Plain git finds it.
+    for (const wt of [lib, deep] as Worktree[]) {
+      expect(gitLinkOk(wt)).toBe(true);
+      const plain = Bun.spawnSync(["git", "-C", wt.repo, "rev-parse", "HEAD"], { env: wt.env, stdout: "pipe" });
+      expect(plain.stdout.toString().trim()).toBe(await headOf(wt));
+      expect(hooksDir(wt)).not.toBe(hooksDir(p.main));
+    }
+    // The restart recovery empties the hooks folder of each worktree of the part, through the cache entries.
+    for (const wt of [p.main, lib, deep] as Worktree[]) writeFileSync(join(wt.repo, ".git", "hooks", "pre-commit"), "x\n");
+    expect(clearHooks(s.dataDir, p.main.dir).sort()).toEqual([
+      "repo/.git/hooks/pre-commit",
+      "repo/lib/.git/hooks/pre-commit",
+      "repo/lib/deep/.git/hooks/pre-commit",
+    ]);
+    for (const wt of [p.main, lib, deep] as Worktree[]) expect(readdirSync(hooksDir(wt))).toEqual([]);
   });
 
   test("git clean -ffd in the parent keeps the gitlink folders; the reset returns every repository deepest first", async () => {

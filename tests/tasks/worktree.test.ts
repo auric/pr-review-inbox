@@ -5,12 +5,14 @@
 // names, the reuse and the rebuild, the reset with links and nested repositories, the patch, and the commit without hooks. Temp git
 // repositories only. The user's clone is a temp clone that no call touches.
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -18,16 +20,23 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { git, gitEnv } from "../../src/server/review/git";
+import { checkEnv } from "../../src/server/tasks/checks";
+import { checkGit, snapGit } from "../../src/server/tasks/gitstate";
 import { changedLines } from "../../src/server/tasks/loop";
+import { shellEnv } from "../../src/server/tasks/shell";
 import { commitPointer, continueUpdate, gitlinkAt, mergeInto } from "../../src/server/tasks/update";
 import {
   branchName,
   commitStep,
   freeBranch,
+  gitFileOk,
+  gitLinkOk,
   headOf,
+  hooksDir,
   inside,
   linksOn,
   newFiles,
@@ -37,6 +46,7 @@ import {
   readSetupMark,
   removeWorktree,
   resetWorktree,
+  restorePaths,
   SEQUENCER,
   SPARSE,
   savePatch,
@@ -119,7 +129,7 @@ describe("task worktree", () => {
       const cfg = async (k: string) => (await wtGit(wt, ["config", "--worktree", "--get", k])).trim();
       expect(await cfg("core.symlinks")).toBe("false");
       expect(await cfg("core.autocrlf")).toBe("false");
-      expect(await cfg("core.hooksPath")).toBe(join(s.dataDir, "git", "no-hooks"));
+      expect(await cfg("core.hooksPath")).toBe(hooksDir(wt));
       const show = (await wtGit(wt, ["show", "-s", "--format=%an|%ae|%cn|%ce|%s|%P", "HEAD"])).trim();
       expect(show).toBe(`${WHO.name}|${WHO.email}|${WHO.name}|${WHO.email}|K-1 T1.1: Change the app|${s.base}`);
       const tree = async (rev: string) => (await wtGit(wt, ["ls-tree", "-r", rev])).trim().split("\n");
@@ -146,15 +156,16 @@ describe("task worktree", () => {
       const again = await s.open();
       expect(again.admin).toBe(wt.admin);
       expect(existsSync(join(wt.repo, "notes.txt"))).toBe(true);
-      // A changed repo/.git file is written again on open.
+      // fix-setup-checks.md section 6.5: a file in place of the repo/.git link is written again on open.
+      rmSync(join(wt.repo, ".git"));
       writeFileSync(join(wt.repo, ".git"), `gitdir: ${s.clone.replaceAll("\\", "/")}/.git\n`);
       const fixed = await s.open();
-      expect(readFileSync(join(wt.repo, ".git"), "utf8").trim()).toBe(`gitdir: ${fixed.admin.replaceAll("\\", "/")}`);
-      // A link in place of repo/.git goes without its target.
+      expect(gitLinkOk(fixed)).toBe(true);
+      // A link elsewhere goes without its target.
       rmSync(join(wt.repo, ".git"));
       symlinkSync(join(s.clone, ".git"), join(wt.repo, ".git"), "junction");
       await s.open();
-      expect(lstatSync(join(wt.repo, ".git")).isFile()).toBe(true);
+      expect(gitLinkOk(wt)).toBe(true);
       expect(existsSync(join(s.clone, ".git", "HEAD"))).toBe(true);
       rmSync(wt.dir, { recursive: true, force: true, maxRetries: 3 });
       const made = await s.open();
@@ -522,6 +533,213 @@ describe("the commit and the recovery git calls", () => {
       // Control: git status without GIT_OPTIONAL_LOCKS=0 writes the index.
       await git([`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "status", "--porcelain"], { env: wt.env, cwd: wt.repo });
       expect(readFileSync(index).equals(before)).toBe(false);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/fix-setup-checks.md section 3.6, gate G-FS1: repo/.git is a link to the worktree git folder. The project tools run
+// plain `git -C repo` with no --git-dir, as a build in a normal clone does. implement.test.ts checks item 9 with a Claude step.
+describe("gate G-FS1: the repo/.git link (fix-setup-checks.md section 3.6)", () => {
+  // A hook that appends its name to marker.
+  const hookAt = (root: string, marker: string) => {
+    const src = join(root, "hook-src");
+    writeFileSync(src, `#!/bin/sh\necho pre-commit >> "${marker.replaceAll("\\", "/")}"\n`, { mode: 0o755 });
+    return src;
+  };
+  const plainGit = (env: Record<string, string>, repo: string, args: string[]) => {
+    const p = Bun.spawnSync(["git", "-C", repo, ...args], { env, stdout: "pipe", stderr: "pipe" });
+    return { code: p.exitCode, out: p.stdout.toString().trim(), err: p.stderr.toString().trim() };
+  };
+  const same = (a: string, b: string) => {
+    const n = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+    return n(a) === n(b);
+  };
+  // The env of an app-run command (checks.ts checkEnv with Isolate home) and of a Bash command of a Claude step (shell.ts shellEnv).
+  const envs = (root: string) => {
+    const home = join(root, "home");
+    mkdirSync(home, { recursive: true });
+    const run = { ...checkEnv(home), ...IDENTITY };
+    const shellGlobal = join(root, "shell.gitconfig");
+    writeFileSync(shellGlobal, "");
+    const bash = { ...shellEnv(checkEnv(home), { mode: "any", bashTimeoutSec: 60 }, shellGlobal), ...IDENTITY };
+    return { run, bash };
+  };
+  const logged = async <T>(f: () => Promise<T>) => {
+    const lines: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(" ")));
+    try {
+      return { value: await f(), lines };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  test(
+    "items 1 to 5 and 8: git through the link finds the branch, the hooks folder of the part, and the worktree entry; a hook runs only for app-run git",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const { run, bash } = envs(s.root);
+      const link = join(wt.repo, ".git");
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(gitLinkOk(wt)).toBe(true);
+      // Item 1, with the absolute commondir.
+      expect(readFileSync(join(wt.admin, "commondir"), "utf8")).toBe(`${s.cache.replaceAll("\\", "/")}\n`);
+      expect(plainGit(run, wt.repo, ["rev-parse", "HEAD"])).toMatchObject({ code: 0, out: await headOf(wt) });
+      expect(plainGit(run, wt.repo, ["symbolic-ref", "HEAD"]).out).toBe("refs/heads/feature/K-1-thing");
+      expect(same(plainGit(run, wt.repo, ["rev-parse", "--git-common-dir"]).out, s.cache)).toBe(true);
+      // Item 2.
+      expect(plainGit(run, wt.repo, ["status", "--porcelain"])).toMatchObject({ code: 0, out: "" });
+      expect(plainGit(run, wt.repo, ["describe", "--always", "--dirty"]).out).toMatch(/^[0-9a-f]{7,}$/);
+      writeFileSync(join(wt.repo, "README.md"), "dirty\n");
+      expect(plainGit(run, wt.repo, ["describe", "--always", "--dirty"]).out).toMatch(/^[0-9a-f]{7,}-dirty$/);
+      // Item 3.
+      const hooks = plainGit(run, wt.repo, ["rev-parse", "--git-path", "hooks"]);
+      expect(hooks.code).toBe(0);
+      expect(same(hooks.out, hooksDir(wt))).toBe(true);
+      expect(same(join(wt.admin, "hooks"), hooksDir(wt))).toBe(true);
+      // Item 8: a plain copy, as the configure step of the reported project does it.
+      const marker = join(s.root, "hook-ran.txt");
+      copyFileSync(hookAt(s.root, marker), join(link, "hooks", "pre-commit"));
+      expect(existsSync(join(hooksDir(wt), "pre-commit"))).toBe(true);
+      // Item 4: no hook on an app commit, nor on a commit of Bash git.
+      expect(await commitStep(wt, "K-1 T1.1: app commit", WHO, [])).toBe(await headOf(wt));
+      expect(existsSync(marker)).toBe(false);
+      writeFileSync(join(wt.repo, "README.md"), "bash\n");
+      expect(plainGit(bash, wt.repo, ["commit", "-q", "-a", "-m", "bash commit"])).toMatchObject({ code: 0 });
+      expect(existsSync(marker)).toBe(false);
+      // Control: the same hook runs for a commit of an app-run command, as in a normal clone.
+      writeFileSync(join(wt.repo, "README.md"), "run\n");
+      expect(plainGit(run, wt.repo, ["commit", "-q", "-a", "-m", "run commit"])).toMatchObject({ code: 0 });
+      expect(readFileSync(marker, "utf8").trim()).toBe("pre-commit");
+      expect(plainGit(run, wt.repo, ["status", "--porcelain"]).out).toBe("");
+      // Item 5: the cache lists the worktree, and prune keeps its entry.
+      const list = await git([`--git-dir=${s.cache}`, "worktree", "list", "--porcelain"], { env: s.r.env });
+      expect(list.split("\n").some((l) => l.startsWith("worktree ") && same(l.slice("worktree ".length), wt.repo))).toBe(true);
+      await git([`--git-dir=${s.cache}`, "worktree", "prune"], { env: s.r.env });
+      expect(existsSync(join(wt.admin, "HEAD"))).toBe(true);
+      const again = await s.open();
+      expect(again.admin).toBe(wt.admin);
+      expect(await headOf(again)).toBe(plainGit(run, wt.repo, ["rev-parse", "HEAD"]).out);
+    },
+    SLOW,
+  );
+
+  test(
+    "item 6: the delete of the part folder removes the link and keeps the git folder until the prune",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const head = await headOf(wt);
+      await rm(wt.dir, { recursive: true, force: true, maxRetries: 3 });
+      expect(lstatSync(join(wt.repo, ".git"), { throwIfNoEntry: false })).toBeUndefined();
+      for (const f of ["HEAD", "index", "commondir", "gitdir", "config.worktree"]) expect(existsSync(join(wt.admin, f))).toBe(true);
+      expect(existsSync(hooksDir(wt))).toBe(true);
+      await removeWorktree(wt);
+      expect(existsSync(wt.admin)).toBe(false);
+      expect((await git([`--git-dir=${s.cache}`, "rev-parse", "refs/heads/feature/K-1-thing"], { env: s.r.env })).trim()).toBe(head);
+    },
+    SLOW,
+  );
+
+  test(
+    "item 7: the git state check restores a link that a step replaced with a file or a folder",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const link = join(wt.repo, ".git");
+      for (const plant of [
+        () => writeFileSync(link, `gitdir: ${s.clone.replaceAll("\\", "/")}/.git\n`),
+        () => {
+          mkdirSync(join(link, "refs"), { recursive: true });
+          writeFileSync(join(link, "HEAD"), "ref: refs/heads/main\n");
+        },
+      ]) {
+        const snap = await snapGit([wt]);
+        rmSync(link);
+        plant();
+        expect(await checkGit(snap)).toEqual(["repo/.git"]);
+        expect(gitLinkOk(wt)).toBe(true);
+        expect(existsSync(join(wt.admin, "HEAD"))).toBe(true);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "section 3.5: an old part with a gitdir file and the shared hooks folder moves to the link on open, with no checkout change",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      // The layout of the older version: a gitdir file, the relative commondir that git writes, and the shared hooks folder.
+      const shared = join(s.dataDir, "git", "no-hooks");
+      rmSync(shared, { force: true });
+      mkdirSync(shared);
+      writeFileSync(join(shared, "pre-commit"), "#!/bin/sh\nexit 1\n");
+      await wtGit(wt, ["config", "--worktree", "core.hooksPath", shared]);
+      rmSync(join(wt.repo, ".git"));
+      writeFileSync(join(wt.repo, ".git"), `gitdir: ${wt.admin.replaceAll("\\", "/")}\n`);
+      writeFileSync(join(wt.admin, "commondir"), "../..\n");
+      expect(gitFileOk(wt)).toBe(true);
+      expect(gitLinkOk(wt)).toBe(false);
+      // Work and build output that the move must keep.
+      writeFileSync(join(wt.repo, "README.md"), "work\n");
+      mkdirSync(join(wt.repo, "ignored"));
+      writeFileSync(join(wt.repo, "ignored", "out.o"), "obj\n");
+      const index = readFileSync(join(wt.admin, "index"));
+      const first = await logged(() => s.open());
+      const moved = first.value;
+      expect(moved.admin).toBe(wt.admin);
+      expect(gitLinkOk(moved)).toBe(true);
+      expect(readFileSync(join(wt.admin, "commondir"), "utf8")).toBe(`${s.cache.replaceAll("\\", "/")}\n`);
+      expect((await wtGit(moved, ["config", "--worktree", "--get", "core.hooksPath"])).trim()).toBe(hooksDir(moved));
+      expect(readFileSync(join(moved.repo, "README.md"), "utf8")).toBe("work\n");
+      expect(readFileSync(join(moved.repo, "ignored", "out.o"), "utf8")).toBe("obj\n");
+      expect(readFileSync(join(wt.admin, "index")).equals(index)).toBe(true);
+      // The shared folder is an empty file now, and the log names what it held.
+      expect(lstatSync(shared).isFile()).toBe(true);
+      expect(readFileSync(shared, "utf8")).toBe("");
+      expect(first.lines).toContain(`Removed the old shared hooks folder ${shared}. It held: pre-commit.`);
+      // A second open logs nothing about it.
+      const second = await logged(() => s.open());
+      expect(second.lines.filter((l) => l.includes("hooks folder"))).toEqual([]);
+      expect(readdirSync(hooksDir(moved))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "section 6.5: restorePaths and resetWorktree write the link again, and a link elsewhere goes without its target",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const link = join(wt.repo, ".git");
+      const victim = join(s.root, "victim");
+      mkdirSync(victim);
+      writeFileSync(join(victim, "keep.txt"), "keep\n");
+      // Missing.
+      rmSync(link);
+      await restorePaths(wt, [".git"]);
+      expect(gitLinkOk(wt)).toBe(true);
+      // A link elsewhere.
+      rmSync(link);
+      symlinkSync(victim, link, "junction");
+      await resetWorktree(wt, s.base);
+      expect(gitLinkOk(wt)).toBe(true);
+      expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep\n");
+      // A folder.
+      rmSync(link);
+      mkdirSync(join(link, "hooks"), { recursive: true });
+      writeFileSync(join(link, "hooks", "pre-commit"), "x\n");
+      await restorePaths(wt, [".git"]);
+      expect(gitLinkOk(wt)).toBe(true);
+      expect(readdirSync(hooksDir(wt))).toEqual([]);
+      // A missing config.worktree does not stop the open, and the hooks path comes back.
+      rmSync(join(wt.admin, "config.worktree"));
+      const again = await s.open();
+      expect(again.admin).toBe(wt.admin);
+      expect((await wtGit(again, ["config", "--worktree", "--get", "core.hooksPath"])).trim()).toBe(hooksDir(again));
     },
     SLOW,
   );

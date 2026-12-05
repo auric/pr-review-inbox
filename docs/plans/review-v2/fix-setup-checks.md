@@ -1,16 +1,18 @@
 # Fix setup and checks in the part repo
 
-Status: design of 2026-12-04, not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. Open questions are in section 14.
+Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2, WP-FS4, and WP-FS5 are not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
 
 ## 0. Summary
 
 - A. The part repo gets a `.git` folder. The app replaces the `.git` file of each task worktree with a link (a junction on Windows, a symbolic link elsewhere) to the worktree's git folder. App git, push, update, and reset stay as they are. Parts in progress move to the new layout in place when they next open.
-- Hooks. A hook that a project writes never runs on app commits. Each part gets its own hooks folder. A hook that Claude writes, directly or through its own Bash build, goes away after its step. The old shared `no-hooks` folder goes away.
+- Hooks. A hook that a project writes never runs on app commits. Each part gets its own hooks folder. A hook that Claude writes, directly or through its own Bash build, goes away after its step. After an app restart, the recovery empties the hooks folders of each part whose Claude step the restart cut. The old shared `no-hooks` folder goes away.
 - B. A tracked file that a setup or check command rewrites, such as a build stamp header, stays out of the commit. The app records which paths each app-run command changes. Claude owns a path only through its Write or Edit tool.
-- C (fallback). "Let Claude find a fix" starts a read-only Claude run. The run names a cause, or it proposes a command change. A proposed command never runs before the user clicks Approve.
-- Finding. The app sets `CI=1` for every app-run command today (question Q1). In the reported project, CI mode reads its own variable, not `CI`, so `CI=1` does not turn it on there.
+- C (fallback). "Let Claude find a fix" starts a read-only Claude run. The run names a cause, or it proposes a command change. A proposed command never runs before the user clicks Approve. Only the user starts it, with a button (Q3).
+- CI (Q1, decided). The app no longer sets `CI=1` for app-run commands. There is no switch and no migration. WP-FS1 holds this change. In the reported project, CI mode reads its own variable, not `CI`, so `CI=1` did not turn it on there.
 
 ## 1. Today
+
+This section describes the code before WP-FS1. Sections 1.6 and 1.7 changed with WP-FS1.
 
 ### 1.1 Setup failure
 
@@ -68,7 +70,8 @@ Status: design of 2026-12-04, not started. It follows the user decision of 2026-
 ### 1.7 CI=1
 
 - checkEnv sets `CI=1` for every setup, build, test, and lint command (checks.ts:35, BRIEF 3.5:159). A normal clone has no such variable.
-- In the reported project, CI mode turns on signing and uploads, but it reads its own variable, not `CI` (investigation of 2026-12-04). So `CI=1` does not turn it on there. Other projects can differ. Question Q1 decides.
+- In the reported project, CI mode turns on signing and uploads, but it reads its own variable, not `CI` (investigation of 2026-12-04). So `CI=1` does not turn it on there. Other projects can differ.
+- Decision Q1 (2026-12-04): remove `CI=1`. WP-FS1 removed it from checkEnv, with no switch and no migration. childEnv still passes a `CI` variable that the app process itself has, as a shell passes it to a normal clone.
 
 ## 2. Rules for this design
 
@@ -99,6 +102,7 @@ Status: design of 2026-12-04, not started. It follows the user decision of 2026-
 - These places need the link form too: pathRules (the `.git` problem, implement.ts:300), restorePaths (worktree.ts:491), and resetWorktree (worktree.ts:473).
 - Unchanged: push from the cache (BRIEF 3.6:179), update from base (wtGit, update.ts:148-241), reset, the cache config check (git.ts:170-171 reads the cache, not the git folder), and the submodule and added-repo worktrees. They all get the same link, through one code path.
 - Cleanup: removeWorktree removes the part folder, then prunes (worktree.ts:501-504). The rm must remove the link and keep its target (gate G-FS1 item 6).
+- As built: gitstate reads the link as "link <target>", a file as its raw bytes, and a folder as its tree. The raw bytes keep the restart snapshot of a part in the older layout comparable. pathRules also accepts the gitdir file of the older layout, because keepCut checks a cut run before openWorktree moves the part. In a live step, checkGit has already put back the link of the snapshot.
 - Known gap against a normal clone: the refs and the config live in the cache. A script that reads `.git/refs/heads/<branch>` or `.git/config` as a file finds nothing. A normal clone after a gc has packed refs too, so robust scripts do not do that.
 
 ### 3.3 Hooks
@@ -109,10 +113,15 @@ Status: design of 2026-12-04, not started. It follows the user decision of 2026-
 - Claude steps: after each Claude step, the app restores `<admin>/hooks` to its state before the step. This is no stop and no denied path; the Log gets one note when the app removed a file. So a hook that Claude writes, directly or through its own Bash build, never runs outside the sandbox. The next app-run setup or build installs the project's hook again.
 - App-run commands: no override. A hook that an approved setup or check command installed runs for their git, as in a normal clone, for example in a test that commits.
 - The old shared folder: on the first open, the app logs the names of any files in `<dataDir>/git/no-hooks`, removes the folder, and writes an empty file at that path. An old worktree config that still names it then finds no hooks. Each open also rewrites the value in config.worktree.
+- As built: the open writes the worktree config only when the link is wrong or config.worktree is missing. The link comes last, so a right link means that an earlier open wrote the config. A Claude step cannot keep a change of config.worktree, because gitstate puts it back. This saves one git spawn per open (AC-B299 hit its 15 s wait under load).
+- As built: the restore compares each entry of the folder. A new entry goes, without a walk into a link. A changed or deleted file comes back with its mode, and an unchanged file stays as it is. A failed restore stops the task, as a failed git state restore does.
+- As built: the restore runs in startStep (implement.ts), right after checkGit. startStep is the only caller of snapGit and checkGit. Every Claude step in a part repo starts there: tests, implement, fix, instruct, and resolve. The repair run of WP-FS4 must start there too. The spec, interview, and plan check runs use a sanitized snapshot. The critic and own review runs get only read tools (claude.ts prepare). So they need no restore.
+- After an app restart: a Claude step that the restart cut got no restore after it. So recoverTasks empties the hooks folder of each worktree of its part (clearCutHooks, implement.ts). It finds the main, submodule, and added worktrees through the gitdir files of the cache entries (worktreesUnder, worktree.ts). It needs no state from before the step, and it covers resolve steps too. recoverTasks runs at the first database open (jobs.ts open, review.start at the app start), so no app-run command runs before it. The step notes get one note with the removed paths. Hooks from an approved setup are then missing until a setup or build command installs them again, as before WP-FS1.
 
-### 3.4 Hidden project files (question Q4)
+### 3.4 Hidden project files (Q4: they stay hidden)
 
 - Sparse checkout hides `.gitmodules`, `.githooks/`, and `.husky/` (worktree.ts:22-35). A build that copies a hook source from there, or that reads `.gitmodules`, fails as fault 1 did.
+- Decision Q4 (2026-12-04): no. SPARSE does not change. The rest of this section records the option that the user declined.
 - If the user agrees, remove those three patterns. Edits stay denied, because sparseHidden has its own list (implement.ts:110-124), and so does the edit rule (spec.md:1411). App git runs no hook.
 - `.claude/`, `.mcp.json`, CLAUDE.md, CLAUDE.local.md, AGENTS.md, and `.codegraph/` stay hidden. They steer Claude Code itself.
 
@@ -135,6 +144,14 @@ Status: design of 2026-12-04, not started. It follows the user decision of 2026-
 
 If items 1, 5, 6, or 8 fail, the package stops and reports. Option 1 then needs a new user decision.
 
+Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 pass. Item 9 is an open manual gate. A Linux run is still open.
+
+- Items 1 to 5 and 8: plain `git -C <repo>` with the env of an app-run command. As a control, a hook that a plain copy put into `<repo>/.git/hooks` runs for a commit with that env. It does not run for an app commit, nor for a commit with the shellEnv env.
+- Item 6: the delete of the part folder leaves HEAD, index, commondir, gitdir, config.worktree, and hooks in the git folder. The prune then removes the entry, and the branch stays.
+- Item 7: a file or a folder in place of the link is the item `repo/.git`, and the link comes back.
+- Item 9: OPEN, a manual gate with the real CLI. The user runs it. In each shell mode (allowlist, Most commands, Unrestricted), a step tries an Edit of `repo/.git/hooks/x` and a Bash `>` redirect to it. Record for each try: refused or written, and the refusal text. Two facts stay unverified until then. First, does the CLI follow the junction, so that a path inside the part folder by text counts as outside? Second, does the CLI have its own rule for paths under `.git/`? No gate wrote there before, because `.git` was a file.
+- Item 9, what the app side shows now. The fake claude test passes: a Bash build that writes `repo/.git/hooks` gives no path problem and no git state item. The hooks folder goes back with one note. The app sets no Claude Code sandbox: shell.json has no `sandbox` key. `--restricted` confines only Edit and Write (integration-check.md U72, U83). Allow and deny rules match the command text only (shell.md V4). So a build that Claude starts writes through the link. A direct `>` redirect outside the working folders is refused in allowlist mode and runs in the other modes (V19, SU9). Nothing read so far shows a refusal, so the reverse link is not built.
+
 ## 4. B. Changes that commands make
 
 ### 4.1 Telling a command change from a Claude change
@@ -148,7 +165,7 @@ If items 1, 5, 6, or 8 fail, the package stops and reports. Option 1 then needs 
 
 - Commit: commitTask passes the set as `keepOut`. commitStep unstages those paths after `git add -u` (worktree.ts:744). The commit row gets "Not committed: N files that your setup or check commands changed (path, ...)".
 - Views: setupFiles(c) (loop.ts:1117), clean() (loop.ts:1623-1627), gateDone (loop.ts:1635-1643), dirtyBefore (loop.ts:1256-1257), and continue.md (loop.ts:1161) treat the set as app files. The fix-run snapshot (loop.ts:1265, 1333) leaves them out.
-- Restore: none (question Q2, recommended). The files stay as the command left them, so no data is lost and setup state stays. Update from base already saves a patch and resets first (loop.ts:3150). A reset restores everything.
+- Restore: none (decision Q2). The files stay as the command left them, so no data is lost and setup state stays. Update from base already saves a patch and resets first (loop.ts:3150). A reset restores everything.
 - Setup: the setup mark gains `changed`, the tracked paths that a green setup changed. resetWorktree drops the mark when `changed` is not empty, so setup runs again after a reset (worktree.ts:462-476).
 - Limits:
   - A path that Claude wrote and a command then rewrote goes in with the command's bytes.
@@ -164,7 +181,7 @@ If items 1, 5, 6, or 8 fail, the package stops and reports. Option 1 then needs 
 | Project files, when the change of this part breaks a check | yes | Yes, in the normal fix runs (unchanged) | Medium. The own review and the user's look before push cover it. |
 | Worktree-local files: ignored files, `.git/*`, git config | no | No. A file there feeds the next app-run command outside the sandbox, with no review. pathRules refuses ignored writes (implement.ts:329-333), and gitstate restores the git folder (BRIEF 3.5:157). | High |
 | App command store: argv, time limit, a new setup command | no | A proposal only. Each one needs the user's Approve, and nothing runs before it. | High, gated |
-| App env: CI, Isolate home, shell mode | no | No. These are user settings with their own warnings. | High |
+| App env: Isolate home, shell mode | no | No. These are user settings with their own warnings. The app sets no CI variable (Q1). | High |
 
 ### 5.2 The run
 
@@ -185,7 +202,7 @@ If items 1, 5, 6, or 8 fail, the package stops and reports. Option 1 then needs 
 
 ### 5.3 Start and bound
 
-- A button on `red/setup`, `red/setup_time`, `red/check_env`, `red/checks`, and `question/red_before`. It is the resume option `repair` with the part. Auto start is question Q3.
+- A button on `red/setup`, `red/setup_time`, `red/check_env`, `red/checks`, and `question/red_before`. It is the resume option `repair` with the part. There is no auto start (decision Q3).
 - The route refuses with 409 while a driver works, when the reason has no check step, and at the cap. The cap is REPAIR_MAX = 3 repair rows per part after the restart mark, counted from the rows. At the cap, the button hides and the text says "Change the commands in Settings, Commands."
 - `question/red_before`: "Let Claude find a fix" becomes the main button. Continue moves to More and keeps its behavior. The reason text drops "Continue lets Claude try to fix it."
 
@@ -319,15 +336,16 @@ When no proposal of the step is open, the next reason follows: any approved give
 - SetupMark gains `changed`.
 - Route: POST /api/tasks/:id/commands/:step, with zod input {version, decisions: [{n, choice: approve | discard}]}.
 - tasks.ts: Q.setCommands updates commands_json only.
-- Q1 (if b): repo_task_settings gets a CI switch column (migration 061).
+- Q1 = remove: no CI switch column and no migration.
 
 ## 9. Prompts (ASD-STE100)
 
 - Part-repo facts (capabilityLines, capabilities.ts:86-120, for every build, fix, and repair run):
   - "The part repo is a git worktree. Its .git is a link to the app's git folder. Refs and config live in the shared folder."
   - "The app's git runs no hook. A hook that a build writes to .git/hooks never runs on app commits."
-  - "The app runs the approved commands in repo/, with no token." Then "It sets CI=1." when on, and "HOME is a temp folder." when Isolate home is on.
-  - "Your Bash commands use your real HOME and do not set CI."
+  - "The git in your Bash commands runs no hook. After each step, the app removes a hook that the step wrote."
+  - "The app runs the approved commands in repo/, with no token." Then "HOME is a temp folder." when Isolate home is on. The app sets no CI variable (Q1).
+  - "Your Bash commands use your real HOME."
   - "Sparse checkout hides <list>. You cannot edit those paths."
 - Repair lines (fix mode, purpose repair):
   - "./context/failure.md holds the output of the failed commands. ./context/step.md lists the commands and the facts of the part repo."
@@ -343,6 +361,8 @@ When no proposal of the step is open, the next reason follows: any approved give
 ## 10. Tests (the fake claude only, local repos only, no live service)
 
 - WP-FS1: the G-FS1 items in tests/tasks/worktree.test.ts. Also: migration of a `.git` file to the link; the no-hooks folder retired with its file names logged; shellEnv carries the hooks override (shell.test.ts); gitstate link restore (gitstate.test.ts); and recover.test.ts with a link in cut_json.
+  - As built: item 9 and the cut runs with a link in cut_json are in tests/tasks/implement.test.ts, because the Claude step and cut run fixtures live there. checks.test.ts checks that app-run commands get no CI variable.
+  - The restart wipe: implement.test.ts (a cut implement step and a cut resolve step with hooks, and a clean one with no note), repos.test.ts (submodule worktrees), added.test.ts (the added worktree), and gitstate.test.ts (the other part keeps its hooks).
 - WP-FS2 (tests/tasks/loop.test.ts, worktree.test.ts):
   - A check script rewrites a tracked stamp. The commit leaves it out with the note.
   - A Claude Edit of the same path takes it in.
@@ -350,7 +370,7 @@ When no proposal of the step is open, the next reason follows: any approved give
   - Setup `changed` plus a reset runs setup again.
   - gateDone and continue.md ignore the stamp.
   - A fake Bash rewrite after the baseline stays out.
-- WP-FS3: checkEnv with the switch off and on; the Settings save; the capability line.
+- WP-FS3 (folded into WP-FS1 by Q1): checkEnv adds no CI variable (checks.test.ts). No switch, Settings save, or capability line exists.
 - WP-FS4 (tests/tasks/machine.test.ts, which covers every state and event pair with the new guard; a new tests/tasks/repair.test.ts):
   - `red/setup`, then repair, then setup again before the baseline, and the baseline still runs.
   - `red_before`, then repair, then env with a quote, gives `red/check_env` with the quote.
@@ -378,7 +398,8 @@ When no proposal of the step is open, the next reason follows: any approved give
   - "Hooks that a build installs never run on app commits."
   - "Files that your commands rewrite stay out of task commits."
   - "Let Claude find a fix for failed setup or checks, with command changes that you approve."
-  - Q1: "CI=1 is now a per-repository switch."
+  - Q1: "The app no longer sets CI=1 for your setup and check commands."
+- README for Q1: "The app sets no CI variable, as a normal clone has none."
 - spec.md: 6.7 (Setup, Baseline, Commit, the repair run), 6.8 (worktree link, hooks), 6.21.7. BRIEF: 3.5:155 (link and per-part hooks), 3.5:158-159 (proposals, CI).
 - task-builder-v2.md 7.2: add the option "Let Claude find a fix" to the setup, check_env, and check_base asks. Add the cause `command_change` ("Claude proposes a command change"; primary "Approve"; other "Discard").
 - Screenshots: add a demo task in the `command` state. Regenerate with `bun run screenshots` in WP-FS5. WP-FS4 adds the button image.
@@ -387,12 +408,12 @@ When no proposal of the step is open, the next reason follows: any approved give
 
 | WP | Scope (files) | Tier |
 |---|---|---|
-| WP-FS1 (A, the smallest useful first package) | The G-FS1 tests first. worktree.ts (openWorktree, gitLinkOk, restoreGitLink, restorePaths, resetWorktree, hooks path), gitstate.ts, implement.ts:300, shell.ts shellEnv, review/workspace.ts gitSetup (retire no-hooks), SPARSE only if Q4 = yes, the tests of section 10, README, CHANGELOG, spec 6.8, BRIEF 3.5:155 | implementer-xhigh |
+| WP-FS1 (A, the smallest useful first package), built | The G-FS1 tests first. worktree.ts (openWorktree, gitLinkOk, restoreGitLink, restorePaths, resetWorktree, hooks path), gitstate.ts, implement.ts:300, shell.ts shellEnv, review/workspace.ts gitSetup (retire no-hooks), SPARSE only if Q4 = yes, the tests of section 10, README, CHANGELOG, spec 6.8, BRIEF 3.5:155. Plus the CI removal of WP-FS3 (Q1). As built: openWorktree retires no-hooks, because it made that folder; gitSetup does not change. SPARSE does not change (Q4 = no). | implementer-xhigh |
 | WP-FS2 (B) | loop.ts (checks wrapper, set, setupFiles, clean, gateDone, snapshot, commit keepOut), worktree.ts (commitStep, setup mark, resetWorktree), implement.ts commitTask note, shared/task.ts StepDetail.made, tests, README:232, CHANGELOG | implementer-xhigh |
-| WP-FS3 (CI, after Q1) | checks.ts checkEnv, tasks.ts settings and migration 061, dto, web CommandsEditor, capability line, tests, README | implementer |
+| WP-FS3 (CI), folded into WP-FS1 | Q1 = remove: checks.ts checkEnv adds no `CI=1`. BRIEF 3.5, spec 6.7, checks.test.ts, README, and CHANGELOG. No setting, migration, dto, web, or capability line. | done in WP-FS1 |
 | WP-FS4 (C1, repair run) | machine.ts guard, loop.ts (resume option, repairRun, factsOf, Q.started, red_before text), implement.ts prompt and tool list, capabilities.ts facts, shared/task.ts, web model.ts, TaskView, LogTab, tests, README, screenshot | implementer-xhigh |
 | WP-FS5 (C2, proposals) | shared/task.ts schema, loop.ts proposal checks and reason, tasks.ts Q.setCommands, routes.ts route, web CommandProposal.tsx, data.ts, model.ts, demo data, screenshots, tests, README, CHANGELOG | implementer-xhigh |
-| WP-FS6 (after Q3 = b or c) | loop.ts auto start, a run limit in Settings | implementer |
+| WP-FS6, not built (Q3 = a button only) | loop.ts auto start, a run limit in Settings | none |
 
 - The smallest useful first package is WP-FS1. It fixes fault 1 with no Claude run and closes the shared-hooks gap.
 
@@ -409,17 +430,17 @@ When no proposal of the step is open, the next reason follows: any approved give
 9. task_step.kind allows fix (037_task_update.sql:7). blocked_json and detail_json are JSON, so A, B, and C need no SQL migration.
 10. The cache is per repository and shared with reviews (workspace.ts:294-296). A changes nothing in it apart from the absolute commondir of each task worktree.
 
-## 14. Open questions
+## 14. Decisions (user, 2026-12-04)
 
-1. Q1. `CI=1` for app-run commands (checks.ts:35). Options: (a) keep it; (b) a per-repository switch, default off; (c) remove it. A normal clone has no CI variable. The reported project's CI mode reads its own variable, so `CI=1` does not turn it on. `CI=1` keeps many test runners out of watch mode.
-2. Q2. Tracked files that commands rewrite. Options: (a) leave them on disk, out of the commit and out of Claude's change lists; (b) restore them after each check step. Recommendation: (a). Restore can undo a setup that patches tracked files, and update and reset already restore.
-3. Q3. Start of the repair run. Options: (a) a button only; (b) one automatic run per failure; (c) automatic, with a run limit in Settings (default 1). Recommendation: (a) first. A and B remove the two known causes, and every run costs usage.
-4. Q4. Show `.gitmodules`, `.githooks/`, and `.husky/` on disk, with edits still denied. Options: (a) yes; (b) no. This is optional: neither reported fault needs it. It gives parity with a normal clone, but it changes a BRIEF 3.5:155 safety rule, so it needs the user's approval. WP-FS1 does not wait for it; without an answer, the default is (b).
+1. Q1. `CI=1` for app-run commands: remove it (option c). No switch and no migration. WP-FS3 became this removal and is part of WP-FS1. A normal clone has no CI variable. Test runners that look for `CI` to leave watch mode now run as in the user's shell.
+2. Q2. Tracked files that commands rewrite: they stay on disk (option a), out of the commit and out of Claude's change lists. That is WP-FS2.
+3. Q3. Start of the repair run: a button only (option a). WP-FS6 is not built.
+4. Q4. `.gitmodules`, `.githooks/`, and `.husky/` stay hidden (option b). SPARSE does not change.
 
-Unverified, checked by gate G-FS1 or by the implementer:
+Checked by gate G-FS1 (section 3.6), or still unverified:
 
-- git resolves an absolute commondir through a junction or link. Worktree prune keeps the entry.
-- Bun creates a junction with `symlinkSync(..., "junction")`, and `rm` of the part folder does not follow it.
+- Verified: git resolves an absolute commondir through a junction. Worktree prune keeps the entry. With the relative `../..` that git writes, git through the junction says "not a git repository".
+- Verified: Bun creates a junction with `symlinkSync(..., "junction")`, and `rm` of the part folder does not follow it.
 - Whether Claude Code `--restricted` refuses Edit under `repo/.git`. gitstate restores that folder either way.
 - Where a fix run's tool list is built (implement.ts or agents.ts).
 - Some hook installers refuse to install while core.hooksPath is set. The per-part path keeps that behavior.

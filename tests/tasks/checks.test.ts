@@ -177,7 +177,7 @@ describe("app-run checks", () => {
   );
 
   test(
-    "the env has no API key, no nested-session marker, no git variable, CI=1, and a temp HOME when isolate_home is on",
+    "the env has no API key, no nested-session marker, no git variable, no CI variable, and a temp HOME when isolate_home is on",
     async () => {
       const s = await setup();
       const saved = { ...process.env };
@@ -197,6 +197,8 @@ describe("app-run checks", () => {
         SSH_ASKPASS: "askpass",
         NODE_OPTIONS: "--require evil.js",
       });
+      // fix-setup-checks.md Q1: the app adds no CI variable. A CI runner of this test suite sets its own, which the app passes through.
+      for (const k of Object.keys(process.env)) if (k.toUpperCase() === "CI") delete process.env[k];
       const dump = `console.log(JSON.stringify({ env: process.env, home: require("fs").existsSync(process.env.HOME) }))`;
       s.save([cmd("env", "test", dump)]);
       const r = await s.run();
@@ -211,11 +213,11 @@ describe("app-run checks", () => {
         "GIT_CONFIG_COUNT",
         "SSH_ASKPASS",
         "NODE_OPTIONS",
+        "CI",
       ])
         expect(keys).not.toContain(k);
       expect(keys.some((k) => k.startsWith("CLAUDE_CODE_"))).toBe(false);
       expect(JSON.stringify(out.env)).not.toContain("secret-token-77");
-      expect(out.env.CI).toBe("1");
       expect(out.home).toBe(true);
       expect(out.env.HOME).not.toBe(homedir());
       expect(out.env.HOME?.startsWith(realpathSync.native(tmpdir())) || out.env.HOME?.startsWith(tmpdir())).toBe(true);

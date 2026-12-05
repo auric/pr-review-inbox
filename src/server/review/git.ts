@@ -105,7 +105,7 @@ export function userGitEnv(): Record<string, string> {
 }
 
 // A path under the empty global config file. No file or folder can exist under a file, so no hook runs and no repository is found.
-const underFile = (emptyGlobal: string, name: string) => join(emptyGlobal, name);
+export const underFile = (emptyGlobal: string, name: string) => join(emptyGlobal, name);
 
 // The env of every git child. Only fetch gets extra config, for example the auth header.
 // emptyGlobal: an empty file. It replaces ~/.gitconfig and the XDG config, so no user filter, hook, or helper runs.

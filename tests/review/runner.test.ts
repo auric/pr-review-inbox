@@ -756,8 +756,10 @@ describe("shell steps", () => {
         "GIT_CONFIG_COUNT",
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_KEY_0",
+        "GIT_CONFIG_KEY_1",
         "GIT_CONFIG_NOSYSTEM",
         "GIT_CONFIG_VALUE_0",
+        "GIT_CONFIG_VALUE_1",
         "GIT_TERMINAL_PROMPT",
       ]);
       // git-deny.md fix B: an empty file of the app beside shell.json, never the file of gitSetup.
@@ -772,9 +774,11 @@ describe("shell steps", () => {
       ]);
       expect(env).toMatchObject({
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_COUNT: "2",
         GIT_CONFIG_KEY_0: "credential.helper",
         GIT_CONFIG_VALUE_0: "",
+        GIT_CONFIG_KEY_1: "core.hooksPath",
+        GIT_CONFIG_VALUE_1: join(spec.appDir as string, "empty.gitconfig", "no-hooks"),
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
         CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",

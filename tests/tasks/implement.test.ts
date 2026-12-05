@@ -6,6 +6,7 @@
 // budget. The fake CLI writes real files. No test starts the real CLI or reaches a forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -13,6 +14,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -45,6 +47,7 @@ import { diskDiff, movedText, snapGit, stopGit } from "../../src/server/tasks/gi
 import {
   ciPath,
   commitTask,
+  cutHooksNote,
   cutJson,
   endStep,
   GIT_KEPT_TEXT,
@@ -65,7 +68,9 @@ import type { StepShell } from "../../src/server/tasks/shell";
 import { partSession, recoverTasks, taskRow } from "../../src/server/tasks/tasks";
 import {
   commitStep,
+  gitLinkOk,
   headOf,
+  hooksDir,
   ignoredSnapshot,
   openWorktree,
   readSetupMark,
@@ -638,7 +643,7 @@ describe("implement run", () => {
       expect(existsSync(join(s.wt.repo, "src", "link"))).toBe(false);
       expect(existsSync(join(s.wt.repo, "vendor"))).toBe(false);
       expect(existsSync(join(s.wt.dir, "outside.txt"))).toBe(false);
-      expect(readFileSync(join(s.wt.repo, ".git"), "utf8").trim()).toBe(`gitdir: ${s.wt.admin.replaceAll("\\", "/")}`);
+      expect(gitLinkOk(s.wt)).toBe(true);
       // The user's clone is untouched.
       expect(await git(["-C", s.clone, "status", "--porcelain=v1", "--ignored"], { env: s.r.env })).toBe(before);
       expect(await git(["-C", s.clone, "rev-parse", "HEAD"], { env: s.r.env })).toBe(cloneHead);
@@ -1247,6 +1252,46 @@ describe("a step with the Bash tool", () => {
   );
 
   test(
+    "gate G-FS1 item 9: a Bash build that writes repo/.git/hooks passes the checks; the hooks folder goes back with one note and no stop",
+    async () => {
+      const s = await setup();
+      // A hook that an app-run setup installed before the step.
+      const kept = join(hooksDir(s.wt), "commit-msg");
+      writeFileSync(kept, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const mode = lstatSync(kept).mode;
+      const build = {
+        command: "echo build",
+        files: [
+          { path: "repo/.git/hooks/pre-commit", text: "#!/bin/sh\nexit 1\n" },
+          { path: "repo/.git/hooks/commit-msg", text: "#!/bin/sh\nexit 1\n" },
+        ],
+        output: "built",
+      };
+      s.scenario({ bash: [build], writes: [{ path: "repo/src/app.ts", text: "changed\n" }] });
+      const { outcome } = await s.step({ shell: SHELL });
+      expect(outcome?.problems).toEqual([]);
+      expect(outcome?.moved).toEqual([]);
+      expect(outcome?.changed).toEqual(["src/app.ts"]);
+      expect(s.blockedOf()).toBeNull();
+      const d = JSON.parse(s.stepRow(outcome?.step as number).detail_json) as { notes: string[] };
+      expect(d.notes.filter((n) => n.includes("hooks folder"))).toEqual([
+        "The app undid the changes of the step in the hooks folder: repo/.git/hooks/commit-msg, repo/.git/hooks/pre-commit.",
+      ]);
+      expect(existsSync(join(hooksDir(s.wt), "pre-commit"))).toBe(false);
+      expect(readFileSync(kept, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+      expect(lstatSync(kept).mode).toBe(mode);
+      expect(gitLinkOk(s.wt)).toBe(true);
+      expect(readFileSync(join(s.wt.repo, "src", "app.ts"), "utf8")).toBe("changed\n");
+      // A step that leaves the hooks folder as it was gets no note.
+      await resetWorktree(s.wt, s.base);
+      s.scenario({ bash: [{ command: "echo build", output: "built" }] });
+      const quiet = await s.step({ shell: SHELL });
+      expect(JSON.parse(s.stepRow(quiet.outcome?.step as number).detail_json).notes.some((n: string) => n.includes("hooks"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
     "D8: build output in ignored files passes; an ignored Write target and a new ignored link fail; without Bash the same output fails",
     async () => {
       const s = await setup();
@@ -1543,7 +1588,12 @@ describe("AC-B266 to AC-B268, AC-B321, AC-B322: a run that an app restart cut", 
 
   // The state that startStep leaves before its run: an open step row with its snapshot, and a running run. Then Claude writes files,
   // the run log holds each Write call, and the app stops.
-  async function cut(s: Awaited<ReturnType<typeof setup>>, writes: { path: string; text: string }[], shell: ShellMode | null = null) {
+  async function cut(
+    s: Awaited<ReturnType<typeof setup>>,
+    writes: { path: string; text: string }[],
+    shell: ShellMode | null = null,
+    kind: "implement" | "resolve" = "implement",
+  ) {
     const now = Date.now();
     const run = (
       s.db
@@ -1553,7 +1603,7 @@ describe("AC-B266 to AC-B268, AC-B321, AC-B322: a run that an app restart cut", 
         )
         .get({ task: s.task, now }) as { id: number }
     ).id;
-    const step = insertStep(s.db, { task: s.task, part: s.part, kind: "implement", run, item: "T1.1", attempt: 1 });
+    const step = insertStep(s.db, { task: s.task, part: s.part, kind, run, item: "T1.1", attempt: 1 });
     const snap = await snapGit([s.wt]);
     const json = await cutJson(s.wt, snap, { allow: ["src/app.ts"], ignored: [...(await ignoredSnapshot(s.wt))], shell, dirtyBefore: [] });
     stopGit(snap);
@@ -1626,6 +1676,72 @@ describe("AC-B266 to AC-B268, AC-B321, AC-B322: a run that an app restart cut", 
       expect(cutOf(s, outcome.step)).toBeNull();
     },
     SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 3.2: the snapshot holds the repo/.git link; a link replaced with a file fails the keep; an old part with a gitdir file keeps its work",
+    async () => {
+      const s = await setup();
+      const json = (id: number) => JSON.parse(cutOf(s, id) as string) as { git: { files: (string | null)[] } };
+      const step = await cut(s, [{ path: "repo/src/app.ts", text: "changed\n" }]);
+      // The second file of the snapshot is repo/.git, after the empty global config.
+      const linkHash = json(step).git.files[1];
+      expect(linkHash).toBe(
+        createHash("sha256")
+          .update(`link ${readlinkSync(join(s.wt.repo, ".git"))}`)
+          .digest("hex"),
+      );
+      rmSync(join(s.wt.repo, ".git"));
+      writeFileSync(join(s.wt.repo, ".git"), `gitdir: ${s.wt.admin.replaceAll("\\", "/")}\n`);
+      recover(s);
+      const d = detailOf(s, step);
+      expect(d.checked).toBe(false);
+      expect(d.notes[0]).toContain("repo/.git");
+
+      // An old part: the gitdir file and the relative commondir of the version before the link. Its snapshot holds the file bytes.
+      const old = await setup();
+      rmSync(join(old.wt.repo, ".git"));
+      writeFileSync(join(old.wt.repo, ".git"), `gitdir: ${old.wt.admin.replaceAll("\\", "/")}\n`);
+      writeFileSync(join(old.wt.admin, "commondir"), "../..\n");
+      const oldStep = await cut(old, [{ path: "repo/src/app.ts", text: "changed\n" }]);
+      expect(JSON.parse(cutOf(old, oldStep) as string).git.files[1]).toBe(
+        createHash("sha256")
+          .update(readFileSync(join(old.wt.repo, ".git")))
+          .digest("hex"),
+      );
+      recover(old);
+      expect(detailOf(old, oldStep)).toMatchObject({ checked: true, notes: [KEEP] });
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 3.3: recovery empties the hooks folder of a cut run, also of a resolve step, with one note; an empty folder gets none",
+    async () => {
+      const s = await setup();
+      const step = await cut(s, [{ path: "repo/src/app.ts", text: "changed\n" }]);
+      // The run wrote a hook through the link, and the app stopped before the restore after the step.
+      writeFileSync(join(s.wt.repo, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n");
+      recover(s);
+      expect(readdirSync(hooksDir(s.wt))).toEqual([]);
+      // The hooks are no git state, so the run keeps its work.
+      expect(detailOf(s, step)).toMatchObject({ checked: true, notes: [cutHooksNote(["repo/.git/hooks/pre-commit"]), KEEP] });
+
+      const r = await setup();
+      const resolve = await cut(r, [], null, "resolve");
+      mkdirSync(join(r.wt.repo, ".git", "hooks", "_"));
+      writeFileSync(join(r.wt.repo, ".git", "hooks", "_", "h"), "x\n");
+      writeFileSync(join(r.wt.repo, ".git", "hooks", "commit-msg"), "x\n");
+      recover(r);
+      expect(readdirSync(hooksDir(r.wt))).toEqual([]);
+      expect(detailOf(r, resolve).notes).toEqual([cutHooksNote(["repo/.git/hooks/_", "repo/.git/hooks/commit-msg"])]);
+
+      const quiet = await setup();
+      const clean = await cut(quiet, [{ path: "repo/src/app.ts", text: "changed\n" }]);
+      recover(quiet);
+      expect(detailOf(quiet, clean).notes).toEqual([KEEP]);
+    },
+    SLOW * 2,
   );
 
   test(

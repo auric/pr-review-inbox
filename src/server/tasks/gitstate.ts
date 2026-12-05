@@ -5,26 +5,31 @@
 // git through `bash -c` (Gate B34), so the app saves the state before the step and puts it back after the step. The files go back before
 // any other git call of the app reads them.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, watchCache, worktreeNames } from "../review/git";
-import { gitSync, headOf, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
+import { gitSync, headOf, hooksDir, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
 
 // The files of the git folder of a worktree that git reads, besides the index and SEQUENCER.
 const ADMIN_FILES = ["HEAD", "commondir", "gitdir", "config.worktree", "info/sparse-checkout"];
 
 // quiet: the file goes back, but a change of it is no item. git status of a step rewrites the index, and a restore removes what a step
-// staged past the commit of the app. tree: a file or a folder (SEQUENCER), with bytes from readTree.
-type FileSnap = { path: string; label: string; bytes: Buffer | null; quiet?: boolean; tree?: boolean };
+// staged past the commit of the app. tree: a file or a folder (SEQUENCER), with bytes from readTree. link: repo/.git, with bytes from
+// readLink.
+type FileSnap = { path: string; label: string; bytes: Buffer | null; quiet?: boolean; tree?: boolean; link?: boolean };
 type CacheSnap = {
   cache: string;
   env: Record<string, string>;
   state: Map<string, string>;
   watch: ReturnType<typeof watchCache>;
 };
+// One entry of a hooks folder. bytes: the content of a file, or the target of a link.
+type HookEntry = { kind: "dir" | "file" | "link" | "other"; mode: number; bytes: Buffer | null };
+// The hooks folder of a worktree at the step start, by path under it ("" is the folder itself).
+type HookSnap = { wt: Worktree; path: string; entries: Map<string, HookEntry> };
 // heads: the HEAD commit of each worktree at the step start.
-export type GitSnap = { files: FileSnap[]; caches: CacheSnap[]; heads: { wt: Worktree; head: string }[] };
+export type GitSnap = { files: FileSnap[]; caches: CacheSnap[]; heads: { wt: Worktree; head: string }[]; hooks: HookSnap[] };
 
 function read(path: string): Buffer | null {
   try {
@@ -69,7 +74,27 @@ function putTree(path: string, bytes: Buffer | null) {
   }
 }
 
-const readOf = (f: Omit<FileSnap, "bytes">) => (f.tree ? readTree(f.path) : read(f.path));
+// fix-setup-checks.md section 3.2: the git link as "link <target>". A file keeps its raw bytes, so the restart snapshot of an older
+// version, with the gitdir file, still compares. A folder is its tree. The read never follows the link.
+const LINK = "link ";
+function readLink(path: string): Buffer | null {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isSymbolicLink()) return Buffer.from(`${LINK}${readlinkSync(path)}`);
+  return st.isDirectory() ? readTree(path) : read(path);
+}
+
+// openWorktree leaves the link or, in an older version, the file.
+function putLink(path: string, bytes: Buffer | null) {
+  const text = bytes?.toString();
+  if (!text?.startsWith(LINK)) return put(path, bytes);
+  rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(text.slice(LINK.length), path, "junction");
+}
+
+const readOf = (f: Omit<FileSnap, "bytes">) => (f.link ? readLink(f.path) : f.tree ? readTree(f.path) : read(f.path));
+const putOf = (f: Omit<FileSnap, "bytes">) => (f.link ? putLink : f.tree ? putTree : put);
 const same = (a: Buffer | null, b: Buffer | null) => (a === null || b === null ? a === b : a.equals(b));
 const rel = (wt: Worktree, p: string) => relative(wt.dir, p).replaceAll("\\", "/");
 
@@ -92,7 +117,7 @@ function gitFiles(wts: readonly Worktree[]): Omit<FileSnap, "bytes">[] {
   if (global) out.push({ path: global, label: `git/${basename(global)}` });
   for (const wt of wts) {
     const link = join(wt.repo, ".git");
-    out.push({ path: link, label: rel(wt, link) });
+    out.push({ path: link, label: rel(wt, link), link: true });
     const admin = `${basename(wt.cache)}/worktrees/${basename(wt.admin)}`;
     for (const f of ADMIN_FILES) out.push({ path: join(wt.admin, f), label: `${admin}/${f}` });
     for (const f of SEQUENCER) out.push({ path: join(wt.admin, f), label: `${admin}/${f}`, tree: true });
@@ -123,7 +148,8 @@ export async function snapGit(wts: readonly Worktree[]): Promise<GitSnap> {
     const files: FileSnap[] = gitFiles(wts).map((f) => ({ ...f, bytes: readOf(f) }));
     const heads: GitSnap["heads"] = [];
     for (const wt of wts) heads.push({ wt, head: await headOf(wt) });
-    return { files, caches, heads };
+    const hooks = wts.map((wt) => ({ wt, path: hooksDir(wt), entries: hookEntries(hooksDir(wt)) }));
+    return { files, caches, heads, hooks };
   } catch (e) {
     stopGit({ caches });
     throw e;
@@ -140,7 +166,7 @@ export async function checkGit(s: GitSnap): Promise<string[]> {
     for (const f of s.files) {
       if (same(readOf(f), f.bytes)) continue;
       if (!f.quiet) moved.push(f.label);
-      (f.tree ? putTree : put)(f.path, f.bytes);
+      putOf(f)(f.path, f.bytes);
     }
     for (const c of s.caches)
       await exclusive(c.cache, async () => {
@@ -210,6 +236,58 @@ export async function checkGit(s: GitSnap): Promise<string[]> {
       throw new Error(`HEAD of ${rel(h.wt, h.wt.repo)} is at ${now.slice(0, 12)}, not at ${want.slice(0, 12)} as the app left it.`);
   }
   return moved;
+}
+
+// The entries under path, parents first. lstat: the walk never follows a link.
+function hookEntries(path: string): Map<string, HookEntry> {
+  const out = new Map<string, HookEntry>();
+  const walk = (sub: string) => {
+    const p = sub ? join(path, ...sub.split("/")) : path;
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (!st) return;
+    const kind = st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
+    const bytes = kind === "file" ? readFileSync(p) : kind === "link" ? Buffer.from(readlinkSync(p)) : null;
+    out.set(sub, { kind, mode: st.mode, bytes });
+    if (kind === "dir") for (const n of readdirSync(p).sort()) walk(sub ? `${sub}/${n}` : n);
+  };
+  walk("");
+  return out;
+}
+
+const sameEntry = (a: HookEntry | undefined, b: HookEntry | undefined) =>
+  a !== undefined && b !== undefined && a.kind === b.kind && a.mode === b.mode && same(a.bytes, b.bytes);
+
+// fix-setup-checks.md section 3.3: puts the hooks folder of each worktree back as it was at the step start, so no hook that the step
+// wrote runs for the git of an app-run command. An unchanged file stays, so its mode and time stay too. Returns the changed paths
+// through repo/.git, from the part folder.
+export function restoreHooks(s: Pick<GitSnap, "hooks">): string[] {
+  const out: string[] = [];
+  for (const h of s.hooks) {
+    const now = hookEntries(h.path);
+    const diff = [...new Set([...now.keys(), ...h.entries.keys()])].filter((k) => !sameEntry(now.get(k), h.entries.get(k))).sort();
+    const at = (k: string) => (k ? join(h.path, ...k.split("/")) : h.path);
+    // Deepest first: each changed entry goes, except a folder that stays a folder. rmSync removes a link, not its target.
+    for (const k of [...diff].reverse()) {
+      const is = now.get(k);
+      if (is && !(is.kind === "dir" && h.entries.get(k)?.kind === "dir")) rmSync(at(k), { recursive: true, force: true, maxRetries: 3 });
+    }
+    // Parents first: a missing or changed entry comes back with its mode. A changed folder keeps its entries.
+    for (const k of diff) {
+      const was = h.entries.get(k);
+      if (was?.kind === "dir") mkdirSync(at(k), { recursive: true });
+      else if (was?.kind === "file" && was.bytes) writeFileSync(at(k), was.bytes);
+      else if (was?.kind === "link" && was.bytes) symlinkSync(was.bytes.toString(), at(k));
+      if (was?.kind === "dir" || was?.kind === "file") chmodSync(at(k), was.mode & 0o7777);
+    }
+    out.push(...diff.map((k) => rel(h.wt, join(h.wt.repo, ".git", "hooks", ...(k ? k.split("/") : [])))));
+  }
+  return out;
+}
+
+// The Log note of restoreHooks, with at most three paths.
+export function hooksNote(paths: readonly string[]) {
+  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : "";
+  return `The app undid the changes of the step in the hooks folder: ${paths.slice(0, 3).join(", ")}${more}.`;
 }
 
 // spec.md section 6.8: what a step changed in the git state, as a clause with at most three items. The update of a resolve step puts it

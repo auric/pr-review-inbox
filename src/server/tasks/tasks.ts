@@ -129,7 +129,7 @@ import {
   usedBytes,
 } from "./files";
 import { approvalsOf, partGate } from "./gates";
-import { type CutStep, keepCut } from "./implement";
+import { type CutStep, clearCutHooks, keepCut } from "./implement";
 import {
   type Answer,
   afterAnswers,
@@ -230,6 +230,9 @@ const SQL = {
   // docs/plans/review-v2/part-session.md section 2.5: the Claude steps whose run the restart cut. A resolve step has no snapshot.
   cut: `SELECT id, task, part, run, cut_json AS cut FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct')`,
+  // fix-setup-checks.md section 3.3: every Claude step whose run the restart cut, also a resolve step, gets its hooks folders emptied.
+  cutHooks: `SELECT id, task, part FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
+    AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')`,
   // spec.md section 6.25.3: part rows hold reasons only while the task builds. part-session.md section 9.4 rule 6: held stays, unless
   // $all.
   clearWaits: `UPDATE task_part SET blocked_json = NULL WHERE task = $id AND blocked_json IS NOT NULL
@@ -361,6 +364,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
   db.transaction(() => {
     const tasks = db.query(SQL.running).all() as { id: number; version: number }[];
     const cut = dataDir === undefined ? [] : (db.query(SQL.cut).all() as CutStep[]);
+    const hooked = dataDir === undefined ? [] : (db.query(SQL.cutHooks).all() as Pick<CutStep, "id" | "task" | "part">[]);
     const all = db.query(SQL.open).all() as {
       id: number;
       task: number;
@@ -390,6 +394,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
     }
     db.query(SQL.restartUpdates).run();
     db.query(SQL.failSteps).run({ now, keep: JSON.stringify(keep.map((o) => o.id)) });
+    for (const s of hooked) clearCutHooks(db, dataDir as string, s);
     for (const s of cut) keepCut(db, dataDir as string, s);
     for (const { id } of tasks) {
       const t = taskRow(db, id);

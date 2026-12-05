@@ -20,6 +20,7 @@ import {
   type ShellMode,
   type TaskCommand,
 } from "../../shared/task";
+import { underFile } from "../review/git";
 import type { Refusal } from "../review/stream";
 import { longPath } from "../review/workspace";
 
@@ -231,6 +232,7 @@ export function checkRules(
 
 // D5: the real HOME stays, so ssh finds its keys and config. No askpass program, no git credential helper, and no prompt. git-deny.md fix
 // B: git reads no system config and takes emptyGlobal (shellGitConfig) in place of the user config, so no stored helper of the user runs.
+// fix-setup-checks.md section 3.3: the env key wins over the hooks path of the worktree config, so git in Bash runs no hook.
 // V13: the CLI reads the Bash time limits from the env. Windows env names ignore case, so a set name replaces each spelling of it. Gate
 // B31: V15 resets the cwd after each command, so only allowlist mode sets it. The other modes let `cd repo` carry over to the next command.
 export function shellEnv(
@@ -242,9 +244,11 @@ export function shellEnv(
   const set: Record<string, string> = {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: emptyGlobal,
-    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_COUNT: "2",
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "core.hooksPath",
+    GIT_CONFIG_VALUE_1: underFile(emptyGlobal, "no-hooks"),
     GIT_TERMINAL_PROMPT: "0",
     GCM_INTERACTIVE: "never",
     CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",

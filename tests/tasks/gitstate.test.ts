@@ -5,12 +5,25 @@
 // the changes of Claude, also with two steps on one cache. "Claude" here is git that runs past the app's git(), as a Bash command does.
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { git } from "../../src/server/review/git";
-import { checkGit, diskDiff, diskSnapOf, snapGit, stopGit } from "../../src/server/tasks/gitstate";
-import { openWorktree } from "../../src/server/tasks/worktree";
+import { checkGit, diskDiff, diskSnapOf, restoreHooks, snapGit, stopGit } from "../../src/server/tasks/gitstate";
+import { clearHooks, gitLinkOk, hooksDir, openWorktree } from "../../src/server/tasks/worktree";
 import { taskCache, taskRemote } from "./fixture";
 
 for (const m of ["tasks/gitstate", "review/git"])
@@ -98,6 +111,77 @@ describe("fix F: who changed a ref during the step", () => {
       expect(existsSync(join(s.cache, "commondir"))).toBe(false);
       expect(s.at("refs/rl/task/1/base")).toBe(s.base);
       expect(() => s.claude(["config", "--file", join(s.cache, "config"), "--get", "core.hooksPath"])).toThrow();
+    },
+    SLOW,
+  );
+});
+
+// fix-setup-checks.md sections 3.2 and 3.3: the repo/.git link is git state, and the hooks folder of each part goes back after a step
+// with no item.
+describe("the git link and the hooks folder of a part", () => {
+  test(
+    "a link elsewhere is an item and the link comes back; restoreHooks removes a new hook, restores a changed or deleted one with its mode, and keeps an unchanged one",
+    async () => {
+      const s = await setup();
+      const link = join(s.a.repo, ".git");
+      const victim = join(s.root, "victim");
+      mkdirSync(victim);
+      writeFileSync(join(victim, "keep.txt"), "keep\n");
+      const hooks = hooksDir(s.a);
+      writeFileSync(join(hooks, "commit-msg"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      mkdirSync(join(hooks, "_"));
+      writeFileSync(join(hooks, "_", "h"), "lib\n");
+      const mode = lstatSync(join(hooks, "commit-msg")).mode;
+      const old = new Date("2020-01-01T00:00:00Z");
+      utimesSync(join(hooks, "_", "h"), old, old);
+      const snap = await snapGit([s.a]);
+      rmSync(link);
+      symlinkSync(victim, link, "junction");
+      writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n");
+      writeFileSync(join(hooks, "commit-msg"), "#!/bin/sh\nexit 1\n");
+      chmodSync(join(hooks, "commit-msg"), 0o644);
+      rmSync(join(hooks, "pre-push"));
+      expect(await checkGit(snap)).toEqual(["repo/.git"]);
+      expect(gitLinkOk(s.a)).toBe(true);
+      expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep\n");
+      expect(restoreHooks(snap)).toEqual(["repo/.git/hooks/commit-msg", "repo/.git/hooks/pre-commit", "repo/.git/hooks/pre-push"]);
+      expect(readdirSync(hooks).sort()).toEqual(["_", "commit-msg", "pre-push"]);
+      expect(readFileSync(join(hooks, "commit-msg"), "utf8")).toBe("#!/bin/sh\nexit 0\n");
+      expect(lstatSync(join(hooks, "commit-msg")).mode).toBe(mode);
+      expect(readFileSync(join(hooks, "pre-push"), "utf8")).toBe("#!/bin/sh\nexit 0\n");
+      expect(lstatSync(join(hooks, "_", "h")).mtimeMs).toBe(old.getTime());
+      expect(restoreHooks(snap)).toEqual([]);
+      // The folder itself replaced with a link: the link goes without its target, and the folder comes back.
+      rmSync(hooks, { recursive: true, force: true });
+      symlinkSync(victim, hooks, "junction");
+      expect(restoreHooks(snap)).toEqual([
+        "repo/.git/hooks",
+        "repo/.git/hooks/_",
+        "repo/.git/hooks/_/h",
+        "repo/.git/hooks/commit-msg",
+        "repo/.git/hooks/pre-push",
+      ]);
+      expect(lstatSync(hooks).isSymbolicLink()).toBe(false);
+      expect(readdirSync(hooks).sort()).toEqual(["_", "commit-msg", "pre-push"]);
+      expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep\n");
+      // The other part has its own hooks folder, and the restart recovery of part 1 leaves it as it is.
+      expect(hooksDir(s.b)).not.toBe(hooks);
+      expect(readdirSync(hooksDir(s.b))).toEqual([]);
+      writeFileSync(join(hooksDir(s.b), "pre-commit"), "b\n");
+      expect(clearHooks(join(s.root, "data"), s.a.dir).sort()).toEqual([
+        "repo/.git/hooks/_",
+        "repo/.git/hooks/commit-msg",
+        "repo/.git/hooks/pre-push",
+      ]);
+      expect(readdirSync(hooks)).toEqual([]);
+      expect(readdirSync(hooksDir(s.b))).toEqual(["pre-commit"]);
+      // A link in place of the folder goes without its target.
+      rmSync(hooks, { recursive: true, force: true });
+      symlinkSync(victim, hooks, "junction");
+      expect(clearHooks(join(s.root, "data"), s.a.dir)).toEqual(["repo/.git/hooks"]);
+      expect(lstatSync(hooks).isDirectory() && !lstatSync(hooks).isSymbolicLink()).toBe(true);
+      expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep\n");
     },
     SLOW,
   );

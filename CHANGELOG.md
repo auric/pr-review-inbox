@@ -6,6 +6,9 @@
 - Tasks: the task key in the task header is a link that opens the Jira issue in a new tab. It uses the "Task link" setting.
 - Tasks: each command row in the Log tab has a Copy button for its output. The app keeps only the last 64 KB of a command output.
 - Tasks: the Log tab shows the output of each command that Claude ran, folded, with a Copy button. The list updates while Claude works. The run log Output folds have a Copy button too.
+- Tasks: the part repo has a .git folder, so builds that write to .git/hooks work.
+- Tasks: hooks that a build installs never run on app commits. Each part has its own hooks folder. The app removes a hook that a Claude step wrote, also after an app restart.
+- Tasks: the app no longer sets CI=1 for your setup and check commands.
 
 - Review profiles: the help of each "Experimental" switch now shows its measured result: the change in known problems found with its 90% range, the case count, and the usage. A switch without a measurement says why.
 - Copy for your session: a comment that you just posted is in the copy at once. Before, it showed only after the next check.

@@ -6,13 +6,26 @@
 // The task folder also holds patches/. The worktree comes from the bare cache of the repository, never from the user's clone.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { BRANCH_SUFFIX_MAX, type TaskCommand } from "../../shared/task";
 import { dbStem } from "../context/attachments";
+import { log } from "../log";
 import { GitError, git, gitEnv, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
 import { ADDED_ROOT, fullPath, sourceOf, type TaskRepoRow } from "./repos";
@@ -44,11 +57,12 @@ export type Worktree = {
   dir: string;
   repo: string;
   context: string;
-  // <cache>/worktrees/<name>: the git folder of the worktree. git gets it in --git-dir, so repo/.git is never read.
+  // <cache>/worktrees/<name>: the git folder of the worktree. git gets it in --git-dir, so repo/.git is never read. repo/.git is a link
+  // to it, for the git calls of the project tools (fix-setup-checks.md section 3.2).
   admin: string;
   cache: string;
   branch: string;
-  // The env of every git call in the worktree: the isolated config and the empty hooks folder.
+  // The env of every git call in the worktree: the isolated config, and a hooks path that no folder can have.
   env: Record<string, string>;
 };
 
@@ -187,7 +201,7 @@ export async function takenBranches(dataDir: string, cache: string, remote: Bran
   return taken;
 }
 
-// git in the worktree. --git-dir and --work-tree name both folders, so a changed repo/.git file cannot point git at another repository.
+// git in the worktree. --git-dir and --work-tree name both folders, so a changed repo/.git cannot point git at another repository.
 // git(1) GIT_OPTIONAL_LOCKS=0: a read such as git status does not refresh and write the index. A write still takes its lock.
 export function wtGit(wt: Worktree, args: string[], o: { stdin?: string; extra?: Record<string, string>; signal?: AbortSignal } = {}) {
   return git([`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args], {
@@ -233,17 +247,28 @@ export function adminOf(cache: string, repo: string): string | null {
   return null;
 }
 
-// true: repo/.git names the git folder of the worktree.
+// true: repo/.git is a link to the git folder of the worktree.
 export function gitLinkOk(wt: Pick<Worktree, "repo" | "admin">) {
+  const p = join(wt.repo, ".git");
   try {
-    const text = readFileSync(join(wt.repo, ".git"), "utf8");
-    return lstatSync(join(wt.repo, ".git")).isFile() && /^gitdir: (.+)\r?\n?$/.test(text) && norm(text.slice(8).trim()) === norm(wt.admin);
+    return lstatSync(p).isSymbolicLink() && norm(readlinkSync(p)) === norm(wt.admin);
   } catch {
     return false;
   }
 }
 
-// Writes repo/.git again. A link or a folder in its place goes first.
+// true: repo/.git is the gitdir file of the layout before WP-FS1, with the git folder of the worktree. openWorktree replaces it.
+export function gitFileOk(wt: Pick<Worktree, "repo" | "admin">) {
+  const p = join(wt.repo, ".git");
+  try {
+    const text = readFileSync(p, "utf8");
+    return lstatSync(p).isFile() && /^gitdir: (.+)\r?\n?$/.test(text) && norm(text.slice(8).trim()) === norm(wt.admin);
+  } catch {
+    return false;
+  }
+}
+
+// Writes repo/.git again as the link to the git folder. What is in its place goes first.
 export async function restoreGitLink(wt: Pick<Worktree, "repo" | "admin">) {
   const p = join(wt.repo, ".git");
   const st = lstatSync(p, { throwIfNoEntry: false });
@@ -252,7 +277,93 @@ export async function restoreGitLink(wt: Pick<Worktree, "repo" | "admin">) {
   else if (st) await rm(p, { force: true });
   // A step can delete the folder of a submodule worktree.
   mkdirSync(wt.repo, { recursive: true });
-  writeFileSync(p, `gitdir: ${wt.admin.replaceAll("\\", "/")}\n`);
+  // Node fs.symlink: the type applies on Windows only. A junction needs no privilege and holds an absolute target.
+  symlinkSync(wt.admin, p, "junction");
+}
+
+// The hooks folder of a part (fix-setup-checks.md section 3.3). A project hook that a build writes to repo/.git/hooks lands here.
+export const hooksDir = (wt: Pick<Worktree, "admin">) => join(wt.admin, "hooks");
+
+const dirsIn = (p: string) => {
+  try {
+    return readdirSync(p);
+  } catch {
+    return [];
+  }
+};
+
+// The git folders of the worktrees under dir, with the repo/.git path that each gitdir file names. It reads every cache of
+// <dataDir>/git (cachePath), so it finds the main, submodule, and added worktrees of a part with no database row.
+export function worktreesUnder(dataDir: string, dir: string): { admin: string; link: string }[] {
+  const root = join(dataDir, "git");
+  const want = `${norm(dir)}/`;
+  const out: { admin: string; link: string }[] = [];
+  for (const project of dirsIn(root))
+    for (const c of dirsIn(join(root, project))) {
+      const entries = join(root, project, c, "worktrees");
+      for (const n of c.endsWith(".git") ? dirsIn(entries) : []) {
+        try {
+          const link = readFileSync(join(entries, n, "gitdir"), "utf8").trim();
+          if (norm(link).startsWith(want)) out.push({ admin: join(entries, n), link });
+        } catch {}
+      }
+    }
+  return out;
+}
+
+// fix-setup-checks.md section 3.3: empties the hooks folder of each worktree under dir. A link in its place goes without its target.
+// Returns the removed paths through repo/.git, from dir.
+export function clearHooks(dataDir: string, dir: string): string[] {
+  const out: string[] = [];
+  for (const w of worktreesUnder(dataDir, dir)) {
+    const hooks = hooksDir(w);
+    const label = (n: string) => relative(dir, join(w.link, "hooks", n)).replaceAll("\\", "/");
+    const st = lstatSync(hooks, { throwIfNoEntry: false });
+    if (st && (!st.isDirectory() || st.isSymbolicLink())) {
+      rmSync(hooks, { force: true });
+      out.push(label(""));
+    } else
+      for (const n of dirsIn(hooks).sort()) {
+        rmSync(join(hooks, n), RM_TREE);
+        out.push(label(n));
+      }
+    mkdirSync(hooks, { recursive: true });
+  }
+  return out;
+}
+
+// fix-setup-checks.md section 3.2: an absolute commondir, the hooks folder, the worktree config, then the link. Through the link, the
+// relative commondir that git writes names a folder of the part (gate G-FS1). Each write runs only when its value differs, because a
+// git call in the worktree can read the file at the same time.
+async function linkGitFolder(wt: Worktree) {
+  const commondir = join(wt.admin, "commondir");
+  const common = `${wt.cache.replaceAll("\\", "/")}\n`;
+  if (!existsSync(commondir) || readFileSync(commondir, "utf8") !== common) writeFileSync(commondir, common);
+  mkdirSync(hooksDir(wt), { recursive: true });
+  // The link comes last, so a right link means that an open wrote the config before it. A Claude step cannot keep a change of
+  // config.worktree: gitstate.ts puts the file back. This skips one git spawn per open.
+  if (gitLinkOk(wt) && existsSync(join(wt.admin, "config.worktree"))) return;
+  // git-config(1) --list -z: "key\nvalue" NUL, with the key in lower case. A missing config.worktree fails the list, and the writes
+  // below make it again.
+  const list = await wtGit(wt, ["config", "--worktree", "--list", "-z"]).catch(() => "");
+  const now = new Set(list.split("\0"));
+  for (const [k, v] of worktreeConfig(hooksDir(wt)))
+    if (!now.has(`${k.toLowerCase()}\n${v}`)) await wtGit(wt, ["config", "--worktree", k, v]);
+  if (!gitLinkOk(wt)) await restoreGitLink(wt);
+}
+
+// fix-setup-checks.md section 3.3: the hooks folder that older versions shared between all parts goes. An empty file takes its path,
+// so an old worktree config that still names it finds no hook.
+function retireNoHooks(gitDir: string) {
+  const p = join(gitDir, "no-hooks");
+  const st = lstatSync(p, { throwIfNoEntry: false });
+  if (st?.isFile()) return;
+  if (st?.isDirectory() && !st.isSymbolicLink()) {
+    const names = readdirSync(p);
+    if (names.length) log(`Removed the old shared hooks folder ${p}. It held: ${names.join(", ")}.`);
+    rmSync(p, RM_TREE);
+  } else if (st) rmSync(p, { force: true });
+  writeFileSync(p, "");
 }
 
 export type WorktreeInput = {
@@ -287,8 +398,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     await git(["check-ref-format", "--branch", branch], { env: plain }).catch(() => {
       throw new WorkspaceError(`${branch} is not a valid branch name.`);
     });
-  const hooks = join(gitDir, "no-hooks");
-  mkdirSync(hooks, { recursive: true });
+  retireNoHooks(gitDir);
   // gitEnv sets its own core.hooksPath, so commits and checkouts of the app run no hook (spec.md section 6.7).
   const env = gitEnv(empty);
   const dir = partDir(dataDir, i.db, i.task, i.ord);
@@ -302,7 +412,8 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const found = existsSync(repo) ? adminOf(cache, repo) : null;
     if (found) {
       const wt: Worktree = { dir, repo, context, admin: found, cache, branch, env };
-      if (!gitLinkOk(wt)) await restoreGitLink(wt);
+      // A part of an older version has a gitdir file and the shared hooks folder. It moves to the link here, with no checkout.
+      await linkGitFolder(wt);
       const head = await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "");
       if (i.detach ? !head.trim() : head.trim() === `refs/heads/${branch}`) return wt;
     }
@@ -321,7 +432,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
     const wt: Worktree = { dir, repo, context, admin, cache, branch, env };
     // sparse-checkout enables extensions.worktreeConfig, so the --worktree values stay in the git folder of this worktree.
     await wtGit(wt, ["sparse-checkout", "set", "--no-cone", ...SPARSE]);
-    for (const [k, v] of worktreeConfig(hooks)) await wtGit(wt, ["config", "--worktree", k, v]);
+    await linkGitFolder(wt);
     await wtGit(wt, ["checkout", "-q"]);
     return wt;
   });

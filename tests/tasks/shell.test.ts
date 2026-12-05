@@ -307,9 +307,12 @@ describe("child env of a shell step", () => {
       PATH: "/usr/bin",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/data/runs/1/app/empty.gitconfig",
-      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_COUNT: "2",
       GIT_CONFIG_KEY_0: "credential.helper",
       GIT_CONFIG_VALUE_0: "",
+      // fix-setup-checks.md section 3.3: a hooks path under the empty file, where no folder can exist.
+      GIT_CONFIG_KEY_1: "core.hooksPath",
+      GIT_CONFIG_VALUE_1: join("/data/runs/1/app/empty.gitconfig", "no-hooks"),
       GIT_TERMINAL_PROMPT: "0",
       GCM_INTERACTIVE: "never",
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",

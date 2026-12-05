@@ -23,16 +23,16 @@ export const CHECK_KINDS: readonly CommandKind[] = ["build", "test", "lint"];
 type StepCommand = StepDetail["commands"][number];
 export type CommandResult = StepCommand & { stopped: boolean };
 
-// spec.md section 6.7: the scrubbed child env (BRIEF section 7, "Child environment") plus CI=1. The GIT_* and SSH_ASKPASS variables go
-// too, as for every git child (git.ts baseEnv): they can name another repository, config, or credential prompt. home: the folder for
-// HOME, and USERPROFILE on Windows (Node os.homedir() reads it there). null keeps the user's home.
+// spec.md section 6.7: the scrubbed child env (BRIEF section 7, "Child environment"). The app adds no CI variable, as a normal clone has
+// none (fix-setup-checks.md Q1). The GIT_* and SSH_ASKPASS variables go too, as for every git child (git.ts baseEnv): they can name
+// another repository, config, or credential prompt. home: the folder for HOME, and USERPROFILE on Windows (Node os.homedir() reads it
+// there). null keeps the user's home.
 export function checkEnv(home: string | null): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(childEnv())) {
     if (/^GIT_/i.test(k) || /^SSH_ASKPASS$/i.test(k) || /^CLAUDE_CODE_DISABLE_BACKGROUND_TASKS$/i.test(k)) continue;
     env[k] = v;
   }
-  env.CI = "1";
   if (home !== null) {
     for (const k of Object.keys(env)) if (/^(HOME|USERPROFILE)$/i.test(k)) delete env[k];
     env.HOME = home;

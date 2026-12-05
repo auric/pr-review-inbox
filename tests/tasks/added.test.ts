@@ -6,13 +6,14 @@
 // of the task, the update from its base, and its PR with links. Temp bare remotes, the fake Bitbucket, and the fake CLI. No test reaches
 // a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { treeCheck } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { taskDto } from "../../src/server/tasks/tasks";
+import { clearHooks, gitLinkOk, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { addedTask, BRANCH, type Call, cleanup, KEY, remoteCommit, SLOW } from "./update-fixture";
 
@@ -75,6 +76,15 @@ describe("an added repository (spec.md section 6.16.5)", () => {
         ["added", "../repos/PROJ/lib", BRANCH],
       ]);
       const main = trees[0]?.wt;
+      // fix-setup-checks.md section 3.2: the added worktree has the .git link too. Plain git finds it, and the path check below ignores it.
+      const lib = trees[1]?.wt as Worktree;
+      expect(gitLinkOk(lib)).toBe(true);
+      const plain = Bun.spawnSync(["git", "-C", lib.repo, "rev-parse", "HEAD"], { env: lib.env, stdout: "pipe" });
+      expect(plain.stdout.toString().trim()).toBe(await headOf(lib));
+      // The restart recovery empties the hooks folder of the added worktree too.
+      writeFileSync(join(lib.repo, ".git", "hooks", "pre-commit"), "x\n");
+      expect(clearHooks(s.dataDir, main?.dir as string)).toEqual(["repos/PROJ/lib/.git/hooks/pre-commit"]);
+      expect(readdirSync(join(lib.admin, "hooks"))).toEqual([]);
       writeFileSync(join(main?.dir as string, "repos", "PROJ", "lib", "client.c"), "int client;\n");
       const ok = await treeCheck(trees, { allow: [], context: new Map() });
       expect([ok.check.changed, ok.check.problems]).toEqual([["../repos/PROJ/lib/client.c"], []]);
