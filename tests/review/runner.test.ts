@@ -4,7 +4,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { mainUsage, resumeShape, sessionArgs } from "../../scripts/gate/session";
 import { explorerAgent, type Profile, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import {
@@ -1622,6 +1622,35 @@ describe("part sessions", () => {
     use("m3", null, "/w/b.txt");
     res("m3", null, "same");
     expect(p.state.loop?.count).toBe(3);
+  });
+
+  test("a Write target in the run folder gets one form: relative, with /, without ./ or \\\\?\\; a path outside stays as written", () => {
+    const cwd = resolve("/w");
+    const p = createStreamParser({ cwd, allowedTools: new Set(["Write"]) });
+    const target = (file_path: string) => {
+      const id = `t${p.events().length}`;
+      p.line(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Write", input: { file_path } }] } }));
+      return p.events().find((e) => e.id === id)?.target;
+    };
+    expect(target("./repo/x.ts")).toBe("repo/x.ts");
+    expect(target("repo\\src\\x.ts")).toBe("repo/src/x.ts");
+    expect(target(join(cwd, "repo", "x.ts"))).toBe("repo/x.ts");
+    expect(target(cwd)).toBe(".");
+    expect(target("")).toBe("");
+    expect(target("../x.ts")).toBe("../x.ts");
+    const out = join(resolve("/other"), "x.ts");
+    expect(target(out)).toBe(out.replaceAll("\\", "/"));
+    if (process.platform === "win32") {
+      const win = join(cwd, "repo", "src", "x.ts");
+      expect(win).toMatch(/^[A-Za-z]:\\/);
+      expect(target(win)).toBe("repo/src/x.ts");
+      expect(target(win.replaceAll("\\", "/"))).toBe("repo/src/x.ts");
+      expect(target(`\\\\?\\${win}`)).toBe("repo/src/x.ts");
+      expect(target(`//?/${win.replaceAll("\\", "/")}`)).toBe("repo/src/x.ts");
+      expect(target(`\\\\?\\${out}`)).toBe(`//?/${out.replaceAll("\\", "/")}`);
+      // \\?\UNC\ names a share, never a folder in the run folder.
+      expect(target("\\\\?\\UNC\\host\\share\\repo\\x.ts")).toBe("//?/UNC/host/share/repo/x.ts");
+    }
   });
 
   test("AC-B277: stream input: the prompt is the first message, a second message reaches the run, and stdin closes after its result", async () => {

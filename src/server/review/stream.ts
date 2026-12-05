@@ -2,7 +2,6 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Turns Claude Code stream-json lines into run_event upserts and a final verdict. Pure: no I/O.
-import { isAbsolute, relative, sep } from "node:path";
 import type {
   ContentBlock,
   RunCut,
@@ -22,6 +21,7 @@ import type {
 } from "../../shared/run-log";
 import { CD_REFUSED_NOTE, OUTPUT_BYTES, REFUSED_NOTE } from "../../shared/run-log";
 import type { ShellMode } from "../../shared/task";
+import { rootPath } from "./paths";
 
 const NOTE_MAX = 300;
 // spec.md section 6.21 (D7): the Log tab shows each Bash command and the end of its output.
@@ -111,12 +111,7 @@ export type StreamState = {
 
 const slash = (p: string) => p.replaceAll("\\", "/");
 
-function relPath(cwd: string, p: string) {
-  if (!isAbsolute(p)) return slash(p);
-  const r = relative(cwd, p);
-  if (r === "") return ".";
-  return r === ".." || r.startsWith(`..${sep}`) || isAbsolute(r) ? slash(p) : slash(r);
-}
+const relPath = (cwd: string, p: string) => (p === "" ? "" : (rootPath(cwd, p) ?? slash(p)));
 
 function targetOf(tool: string, input: Record<string, unknown>, cwd: string) {
   const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : undefined);

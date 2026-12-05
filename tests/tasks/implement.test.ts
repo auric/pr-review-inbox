@@ -311,7 +311,7 @@ describe("implement run", () => {
       expect([row.kind, row.state, row.part, row.item, row.attempt, row.run]).toEqual(["implement", "ok", s.part, "T1.1", 1, outcome.run]);
       // spec.md section 6.7, Commit: the step row keeps the Write targets from the part folder, so the commit after a restart has them.
       // implement-ok.jsonl holds a Write call with a path relative to the cwd.
-      expect(JSON.parse(row.detail_json).written).toEqual(["repo/src/new.ts", "./repo/a.txt"]);
+      expect(JSON.parse(row.detail_json).written).toEqual(["repo/src/new.ts", "repo/a.txt"]);
       const run = s.db
         .query("SELECT kind, pr, task, status, source_head FROM review_run WHERE id = $id")
         .get({ id: outcome.run }) as Record<string, unknown>;
@@ -931,6 +931,40 @@ describe("implement run", () => {
     SLOW,
   );
 
+  test(
+    "spec.md section 6.7: a new file goes into the commit for a Write target with \\\\?\\ in front, and for each older stored form",
+    async () => {
+      const s = await setup();
+      const who = { name: "Ada Example", email: "ada@example.invalid" };
+      const long = join(s.wt.dir, "repo", "src", "long.ts");
+      s.scenario({ writes: [{ path: "repo/src/long.ts", text: "long\n", stream: `\\\\?\\${long}` }] });
+      const { outcome } = await s.step();
+      expect(outcome?.problems).toEqual([]);
+      expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).written).toEqual(["repo/src/long.ts", "repo/a.txt"]);
+      // Rows of older versions keep the target as the CLI streamed it.
+      for (const p of ["slash.ts", "dot.ts", "back.ts"]) writeFileSync(join(s.wt.repo, "src", p), `${p}\n`);
+      const old = insertStep(s.db, { task: s.task, part: s.part, kind: "fix", item: "T1.1" });
+      const abs = (p: string) => join(s.wt.dir, "repo", "src", p);
+      endStep(s.db, old, "ok", {
+        written: [`//?/${abs("slash.ts").replaceAll("\\", "/")}`, "./repo/src/dot.ts", `\\\\?\\${abs("back.ts")}`],
+      });
+      const done = await commitTask({
+        db: s.db,
+        task: s.task,
+        part: s.part,
+        wt: s.wt,
+        item: "T1.1",
+        message: "K-1 T1.1: Add\n",
+        who,
+        allow: [],
+      });
+      if (done.status !== "committed") throw new Error(JSON.stringify(done));
+      const names = (await wtGit(s.wt, ["show", "--name-status", "--format=", "HEAD"])).trim().split("\n");
+      expect(names).toEqual(["A\tsrc/back.ts", "A\tsrc/dot.ts", "A\tsrc/long.ts", "A\tsrc/slash.ts"]);
+    },
+    SLOW,
+  );
+
   test("the path rules", () => {
     for (const p of [
       ".claude/x",
@@ -1247,6 +1281,24 @@ describe("a step with the Bash tool", () => {
       s.scenario({ bash: [{ ...gen, files: [{ path: "repo/src/gen2.ts", text: "gen\n" }] }] });
       const plain = await s.step({});
       expect(JSON.parse(s.stepRow(plain.outcome?.step as number).detail_json).bashFiles).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "D8: a Write target streamed as ./repo/ counts as a Write: an ignored one fails the step, and a new one is no Bash file",
+    async () => {
+      const s = await setup();
+      s.scenario({ writes: [{ path: "repo/src/new.ts", text: "new\n", stream: "./repo/src/new.ts" }] });
+      const ok = await s.step({ shell: SHELL });
+      expect(ok.outcome?.problems).toEqual([]);
+      const d = JSON.parse(s.stepRow(ok.outcome?.step as number).detail_json);
+      expect([d.written, d.bashFiles]).toEqual([["repo/src/new.ts", "repo/a.txt"], []]);
+      await resetWorktree(s.wt, s.base);
+      s.scenario({ writes: [{ path: "repo/ignored/written.txt", text: "by Write\n", stream: "./repo/ignored/written.txt" }] });
+      const bad = await s.step({ shell: SHELL });
+      expect(bad.outcome?.problems).toEqual([{ path: "ignored/written.txt", reason: "A step may not write a file that git ignores." }]);
+      expect(existsSync(join(s.wt.repo, "ignored", "written.txt"))).toBe(false);
     },
     SLOW,
   );
@@ -1784,6 +1836,21 @@ describe("AC-B266 to AC-B268, AC-B321, AC-B322: a run that an app restart cut", 
       expect(detailOf(s, step)).toMatchObject({ checked: true, notes: [KEEP] });
     },
     SLOW * 2,
+  );
+
+  test(
+    "AC-B268: an allowlist run with an ignored Write target in an older stored form (./repo/) does not keep its work",
+    async () => {
+      const s = await setup();
+      const step = await cut(s, [{ path: "./repo/ignored/evil.js", text: "planted\n" }], "allowlist");
+      recover(s);
+      const d = detailOf(s, step);
+      expect(d.checked).toBe(false);
+      expect(d.notes).toEqual([
+        "The app stopped during the run. The path check failed for ignored/evil.js. Continue resets the work and keeps a patch.",
+      ]);
+    },
+    SLOW,
   );
 
   test(

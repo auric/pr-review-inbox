@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { z } from "zod";
 import type { RunConflict, RunUsage } from "../../shared/dto";
 import type { RunCut, RunErrorKind } from "../../shared/run-log";
@@ -52,6 +52,7 @@ import { deniedPath, fold } from "../review/edits";
 import { gitEnv } from "../review/git";
 import type { ImplementRunStart, InstructionRepo, ReviewJobs } from "../review/jobs";
 import { addUsage, type Ending, failure, judgeTask, usageOf } from "../review/judge";
+import { rootPath } from "../review/paths";
 import { REFUSED_MAX, type Refusal } from "../review/stream";
 import { repoPath } from "../review/validate";
 import {
@@ -620,7 +621,7 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
           // jobs.ts implementSteps deletes an index that the run made before its path check.
           if (!cut.graph) rmSync(join(repo, ".codegraph"), { recursive: true, force: true, maxRetries: 3 });
           written = [...new Set((db.query(WRITES_SQL).all({ run: s.run }) as { target: string }[]).map((r) => r.target))];
-          const own = cut.shell ? written.filter((p) => p.startsWith("repo/")).map((p) => p.slice("repo/".length)) : undefined;
+          const own = cut.shell ? repoTargets(wt, written) : undefined;
           // writeContext deletes context/ before each step, so the next step reads none of it.
           const o = { allow: cut.allow, context: new Map(), skip: ["context"], ignored: new Map(cut.ignored), written: own };
           const check = pathRules(wt, o, statusSync(wt), ignoredSnapshotSync(wt));
@@ -1060,7 +1061,13 @@ async function claimedFiles(db: Database, part: number, dir: string, wts: readon
   const written = (db.query(WRITTEN_SQL).all({ part }) as { detail_json: string }[]).flatMap(
     (r) => stepDetail.parse(JSON.parse(r.detail_json)).written,
   );
-  const claimed = [...written.map((p) => resolve(dir, p)), ...own];
+  const claimed = [
+    ...written.flatMap((p) => {
+      const r = rootPath(dir, p);
+      return r === null ? [] : [join(dir, r)];
+    }),
+    ...own,
+  ];
   const out = new Map<string, Awaited<ReturnType<typeof newFiles>>>();
   for (const wt of wts) {
     const mine = claimed.filter((p) => wts.find((w) => inside(w.repo, p)) === wt).map((p) => relative(wt.repo, p).replaceAll("\\", "/"));
@@ -1085,13 +1092,19 @@ export const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part 
 const MADE_SQL = `SELECT json_extract(detail_json, '$.made') AS made, json_extract(detail_json, '$.written') AS written FROM task_step
   WHERE part = $part AND id > ${MARK} AND kind IN ('check', ${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")})`;
 
-// A Write or Edit target (StepDetail written) as a path from the main repository root, as dirty() gives it: an added repository
-// beside repo/ starts with "../". The stream keeps a target in the part folder relative ("repo/x", "./repo/x"), and any other target
-// as written. null: a target outside the part folder. Win32 path names: \\?\ turns off the path parsing; the target means the same file.
+// A Write or Edit target (StepDetail written, any form that rootPath reads) as a path from the main repository root, as dirty() gives
+// it: an added repository beside repo/ starts with "../". null: a target outside the part folder.
 export function mainPath(wt: Pick<Worktree, "dir" | "repo">, target: string): string | null {
-  const abs = resolve(wt.dir, target.replace(/^[\\/]{2}\?[\\/]/, ""));
-  return inside(wt.dir, abs) ? relative(wt.repo, abs).replaceAll("\\", "/") : null;
+  const r = rootPath(wt.dir, target);
+  return r === null ? null : relative(wt.repo, join(wt.dir, r)).replaceAll("\\", "/");
 }
+
+// D8: the Write and Edit targets of files under repo/, from the main repository root.
+const repoTargets = (wt: Pick<Worktree, "dir" | "repo">, written: readonly string[]) =>
+  written.flatMap((p) => {
+    const m = mainPath(wt, p);
+    return m === null || m === "" || m === ".." || m.startsWith("../") ? [] : [m];
+  });
 
 // fix-setup-checks.md section 4.1: the command-made set of a part, from the main repository root. These are the paths in StepDetail.made
 // of the check steps after the restart mark, less the Write and Edit targets of the Claude steps after it, with the case fold of
@@ -1563,8 +1576,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       refused = o?.refused ?? [];
       killed = e.status === "failed" && refused.length > REFUSED_MAX;
       if (i.shell) shellRun = shellDetail(i.shell, o?.events ?? [], refused.length);
-      // D8: the Write and Edit targets under repo/, from the main repository root.
-      const own = i.shell ? written.filter((p) => p.startsWith("repo/")).map((p) => p.slice("repo/".length)) : undefined;
+      const own = i.shell ? repoTargets(wt, written) : undefined;
       if (!broken)
         try {
           if (fresh) {

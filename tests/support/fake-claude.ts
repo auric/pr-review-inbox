@@ -63,12 +63,13 @@ export type FakeScenario = {
   planCheck?: unknown;
   // Part 6 (spec.md section 6.7): the implement result (properties.specChange). Absent: the echo. writes: the files that the run
   // writes before its stream, by path relative to the cwd. A path outside the cwd is refused, as --restricted refuses it (Gate B17), and
-  // the record gets { refused: path }. junction: a folder link to that target in place of a file.
+  // the record gets { refused: path }. junction: a folder link to that target in place of a file. stream: the file_path of the
+  // Write call, in place of the absolute path, as the real CLI streams other forms (Gate B17).
   implement?: unknown;
   // pushback.md section 6.23.2: the verdicts of a judging run, one per "## Point <id>:" heading of ./context/failure.md in order. The
   // last entry repeats, and null gives that point no entry. They follow the points of the implement result.
   pointVerdicts?: ({ verdict: "fixed" | "pushback"; why?: string | null; reason?: string; cite?: string } | null)[];
-  writes?: { path: string; text?: string; junction?: string }[];
+  writes?: { path: string; text?: string; junction?: string; stream?: string }[];
   // part-session.md section 2.3: after writes, an Edit of the plan file at path that ticks each task heading `### [ ] <id> `.
   ticks?: { path: string; ids: string[] };
   // The init of an implement run lists no Bash, as Claude Code on Windows without Git Bash (spec.md section 6.21, V12).
@@ -614,7 +615,7 @@ async function main() {
         JSON.stringify({
           type: "assistant",
           parent_tool_use_id: null,
-          message: { content: [{ type: "tool_use", id, name: "Write", input: { file_path: p, content: w.text ?? "" } }] },
+          message: { content: [{ type: "tool_use", id, name: "Write", input: { file_path: w.stream ?? p, content: w.text ?? "" } }] },
         }),
         JSON.stringify({
           type: "user",
