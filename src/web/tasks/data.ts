@@ -201,9 +201,10 @@ export type TaskAction =
   | { kind: "size"; size: TaskSize }
   | { kind: "stop" | "close" }
   // ps4-plan.md section 4: leave gives back the reason before a follow-up in ready, disarm cancels an armed usage resume, and part ends
-  // the hold of that part. ps5-plan.md D2 and D3: without is "Go on without these fixes", and setup with part is "Run setup again". The
-  // server refuses part together with any other option (400).
-  | { kind: "resume"; option?: "leave" | "disarm" | "without" | "setup"; part?: number }
+  // the hold of that part. ps5-plan.md D2 and D3: without is "Go on without these fixes", and setup with part is "Run setup again".
+  // fix-setup-checks.md section 5.3: repair with part is "Let Claude find a fix". The server refuses part together with any other option
+  // (400).
+  | { kind: "resume"; option?: "leave" | "disarm" | "without" | "setup" | "repair"; part?: number }
   // ps4-plan.md section 4: Hold, Skip, and Start again of one part.
   | { kind: "hold" | "skip" | "restart"; part: number }
   // ps5-plan.md D1: "Change the limit" sets the line limit of the task.

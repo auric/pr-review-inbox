@@ -1,6 +1,6 @@
 # Fix setup and checks in the part repo
 
-Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2 is built. WP-FS4 and WP-FS5 are not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
+Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2 is built. WP-FS4 is built. Sections 5.5 and 5.6 list where it differs. WP-FS5 is not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
 
 ## 0. Summary
 
@@ -241,6 +241,37 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - After Approve, GO runs setup when the setup hash changed, and the gate when the check list hash changed (loop.ts:1629-1639). The baseline does not run again. onBase compares by argv, so failure.md says "the command `<old argv>` also failed on the part base" (loop.ts:375-383).
 - Scope: the repository, as the plan approval and Settings do (tasks.ts:612-615). The panel says "This changes the command for every task of <repo>."
 
+### 5.5 As built (WP-FS4)
+
+- Tools: claude.ts implementArgs builds `--tools`, `--allowedTools`, and the rl-main tools from IMPLEMENT_TOOLS. ImplementSpec readOnly uses READ_TOOLS instead. jobs.ts ImplementRunStart readOnly and implement.ts StepInput repair pass it on. Bash still comes from the repository mode.
+- Open manual gate G-FS4: a real-CLI resume of a repair run without Edit and Write. Gate B37 U99 covers a resume without Bash and Agent only. The user runs it. Build a part, and stop it at a red check. Click "Let Claude find a fix". Check the init tools and the result of the resumed run.
+- Session: the repair run resumes the part session only when the resume guard holds. Else it runs with no session and keeps no transcript. So the first build run of a part never resumes a repair run. A repair run gets no continue files and no Bash file lines. Q.claudeRan and Q.lastClaude leave out repair rows, so a later build run gets no continue.md from a repair run.
+- Prompt: implementPrompt has its own repair branch for a new run and for a resumed run. It has no change, plan, tick, test, or ./out rule. Its mode line is `- Mode: repair`. capabilityLines takes readOnly and says "You have no Edit or Write tool."
+- Facts: partRepoLines holds the part-repo facts of section 9. Every manifest gets them: build, fix, instruct, and repair runs, and the build-tool list of the interview and spec runs. The Bash lines come only with Bash. The HOME line comes only with Isolate home on.
+- commandChange: WP-FS4 adds no commandChange field to implementResult. So the JSON schema refuses it, and no note is needed. The prompt asks Claude to name a wrong command in summary. Claude gives its ID and the argument list or time limit that works. That outcome is "nothing usable", and the Log row shows the summary. WP-FS5 adds the field.
+- step.md: it lists the reason key, each failed command, its result, and its base result. It lists up to 200 changed paths since the part base, every approved command with its time limit, and partRepoLines. Setup never runs on the base. step.md is trusted, so it holds no reason text: a reason text can hold a quote from command output. failure.md is checkFailure of the check row.
+- Check step: a reason that names a check row uses it. A red/check_env of a fix run names the fix row. The route then takes the check row with the same item before it (Q.checkBefore). The check row must hold a failed command.
+- Outcomes: the new reason keeps `step` = the check row. So "See why", "Change the time limit", and "Run setup again" act as before. The code line of setup has no "Continue runs the fixes", because Continue runs setup again. A cause whose quote the output lacks adds the note REPAIR_QUOTE_LOST. It counts as nothing usable. "Nothing usable" adds "Claude found no fix." to the reason text and to the row notes.
+- No pile-up: the repair row stores the reason that it left (repair.set). When the route sees that reason again, it takes the reason before that run. So the texts of three runs do not add up.
+- Cap: the count leaves out a row that the loop wrote for the same click (repair.again). requeue writes such a row after a first cut or a failed resume. The count also leaves out a waiting row that a stop cancelled. endStep keeps StepDetail.repair. The route answers 202.
+- Store: before a repair run, startStep copies each changed tracked file. It also copies each untracked file that git does not ignore. The copies go to `<task folder>/repair/part-<ord>/`, outside the part folder and the git folders. snap.json comes last and names the step row. No repair run starts without the store.
+- Put-back: after the run, the app puts back each file that the run changed, apart from the command-made set. It runs right after the hooks restore and before the path check, on every run end. It also runs when the git state restore or the hooks restore failed. Git is denied in a repair run, so HEAD has not moved. The step then fails with the first error, but no change of the run stays. A tracked file that was clean goes back to HEAD. A new untracked file goes. A file that was changed or untracked before gets its bytes and mode from the store. So the work of the part stays. A folder, a link, and a gitlink never count. No write follows a link.
+- Patch and note: savePatchSync writes `<step>.repair.patch` first, and `-<task_repo>` for other repositories. The row gets the note "The app put back N files that the run changed: <paths>. <file> holds the changes." StepDetail.patch stays null, because a patch mark means a reset to the Continue rule. A failed put-back stops the task, as a failed git state restore does.
+- Ignored files: the put-back leaves them. The existing path check judges them (ignoredChanges).
+- Restart: section 5.6 holds the recovery of a cut repair run.
+- Rows after the run: claude() handles the end of a repair run as for any fix row. This covers a denied path, a git state change, an allow request, a question, a cut, and a failed run. Continue on a repair row whose state is not ok writes it again, as for a follow-up row (goOnReason requeue). So "Continue gives one more run" holds. After an allow request or a question, Continue runs no repair. GO runs the failed commands again.
+- Cancel: Stop, Skip, and Start again (stopSends) cancel a waiting repair row. Hold (cancelRepairs) cancels it too. The note is "Stopped. The search for a fix did not start." partIdle treats a waiting repair row as a waiting message. A restart fails a waiting row (SQL.failSteps).
+- UI: rowPhase maps fix/repair to following, so Hold is not offered. The working text is "<runner> looks for why the commands fail." The stage badge is "Find a fix", and a stop says "looking for why a command fails". model.ts repairsOf counts the rows as loop.ts does. At the cap the button hides, and the detail line says "Change the commands in Settings, Commands." The Log row "Find a fix" shows the cause, the quote, and "<runner> says: <summary>".
+
+### 5.6 Recovery of a cut repair run (WP-FS4 round 2)
+
+- Before: SQL.cut found the cut repair row as a fix row, and keepCut checked it as any run. When the git state check and the path check passed, keepCut kept the work. So the changes of the repair run could reach a commit. In Most commands or Unrestricted mode, keepCut did not keep the work. Continue then reset the part with a patch, and that patch held the changes of the repair run too.
+- After: SQL.cut also reads kind and item. For a repair row, keepCut first puts back the files of the run from the store. It writes the patch and the note. The put-back needs snap.json of the same step row. Then keepCut checks the git state and the path check as before. The shell mode does not count, because no file of the run stays.
+- When the checks pass, the step gets checked and the note "The app stopped during the repair run. It put back the files of the run, and the git state passed the check. Continue keeps the work of the part."
+- When the git state differs or the path check fails, the step stays unchecked. Continue resets the part with a patch, and that patch holds only the work of the part.
+- When the store is missing or names another step, the app cannot put back the files. The step stays unchecked with a note, and Continue resets the part with a patch. This happens only when something deleted the store during the run.
+- A part with several repositories has no git snapshot. Its repair row gets the put-back and the note, and it stays unchecked, as before.
+
 ## 6. State machines
 
 The task and part machines do not change. Reasons live in blocked_json, and the task stays `implementing` or `ready`.
@@ -301,7 +332,11 @@ The task and part machines do not change. Reasons live in blocked_json, and the 
 | running | the run ends without a result | failed | error/run (loop.ts:1390-1396) |
 | running | first turn cap or time limit | running (attempt + 1) | existing RUN_CUT |
 | running | Stop, or the app stops | cancelled | existing |
-| running | app restart | failed | error/restart (existing recovery) |
+| running | app restart | failed | error/restart. keepCut puts back the files of the run first (section 5.6). |
+| failed (an ended row whose state is not ok) | Continue on its reason | a new waiting row with repair.again | goOnReason requeue, as for a follow-up row (as built) |
+| waiting | app restart | failed | SQL.failSteps (as built) |
+
+As built: Stop, Skip, and Start again cancel through stopSends. Hold cancels through cancelRepairs. The cancel note is "Stopped. The search for a fix did not start." A first cut and a failed resume write the next row through requeue with repair.again. So the cap counts one click once.
 
 ### 6.3 Proposal decision (StepDetail.proposals[n].decision)
 
@@ -397,6 +432,7 @@ When no proposal of the step is open, the next reason follows: any approved give
   - The cap gives 409. A busy driver gives 409.
   - The backstop restores a tracked Bash change.
   - The prompt snapshot. tests/web/tasks-model.test.ts covers the buttons per reason key.
+  - As built: tests/tasks/repair.test.ts holds these cases. The setup case checks the argv with no Edit or Write, no session, and step.md. It also checks a first build run with the full rules and no continue.md. Other cases: the resumed repair run and its prompt, and the env, code, and nothing-usable outcomes. Also: the quote check, no pile-up, the cap, the other 409 cases, a cut, and Continue after a second cut. The backstop case covers a clean file, a changed file, a new untracked file, and an untracked build file. It also covers the command-made set, the patch, and the note. Also: a repair run that an app restart cut, a check_env of a fix run, and a repair in ready. Hold, Skip, and Start again run through their routes. The last case cancels a waiting row through stopSends. machine.test.ts holds the guard in its table, the guard grid, the Mermaid diagram, and the repair edges. tests/web/tasks-model.test.ts holds the button per reason key, the cap, and the Find a fix Log row. tests/e2e/task-shell.e2e.ts clicks the main button on red_before.
 - WP-FS5:
   - A proposal for the build argv gives reason `command`. Approve writes commands_json, and the gate runs with the new argv.
   - Discard gives the reason before.
@@ -429,7 +465,7 @@ When no proposal of the step is open, the next reason follows: any approved give
 | WP-FS1 (A, the smallest useful first package), built | The G-FS1 tests first. worktree.ts (openWorktree, gitLinkOk, restoreGitLink, restorePaths, resetWorktree, hooks path), gitstate.ts, implement.ts:300, shell.ts shellEnv, review/workspace.ts gitSetup (retire no-hooks), SPARSE only if Q4 = yes, the tests of section 10, README, CHANGELOG, spec 6.8, BRIEF 3.5:155. Plus the CI removal of WP-FS3 (Q1). As built: openWorktree retires no-hooks, because it made that folder; gitSetup does not change. SPARSE does not change (Q4 = no). | implementer-xhigh |
 | WP-FS2 (B), built | loop.ts (checks wrapper, set, setupFiles, clean, gateDone, snapshot, commit keepOut), worktree.ts (commitStep, setup mark, resetWorktree), implement.ts commitTask note, shared/task.ts StepDetail.made, tests, README:232, CHANGELOG. As built: setupFiles became appFiles. matchEol gained `skip`. madeSet, mainPath, and MARK moved to implement.ts, so pointer.ts can use them. The update runs setup before its checks. tests/tasks/fixture.ts and part-session.md invariant 8 allow the setup row beside the update row. spec.md 6.7 and BRIEF 3.5 state the rule. Section 4.2 lists the differences. | implementer-xhigh |
 | WP-FS3 (CI), folded into WP-FS1 | Q1 = remove: checks.ts checkEnv adds no `CI=1`. BRIEF 3.5, spec 6.7, checks.test.ts, README, and CHANGELOG. No setting, migration, dto, web, or capability line. | done in WP-FS1 |
-| WP-FS4 (C1, repair run) | machine.ts guard, loop.ts (resume option, repairRun, factsOf, Q.started, red_before text), implement.ts prompt and tool list, capabilities.ts facts, shared/task.ts, web model.ts, TaskView, LogTab, tests, README, screenshot | implementer-xhigh |
+| WP-FS4 (C1, repair run), built | machine.ts guard, loop.ts (resume option, repairRun, factsOf, Q.started, red_before text), implement.ts prompt and tool list, capabilities.ts facts, shared/task.ts, web model.ts, TaskView, LogTab, tests, README, screenshot. As built: the tool list is in claude.ts implementArgs, through jobs.ts. shared/task-status.ts maps the repair row to following. shared/dto.ts takes the option. tasks.ts cancels a waiting row and reads the item of a cut row. worktree.ts has savePatchSync. TaskView needs no change. Sections 5.5 and 5.6 list the differences. | implementer-xhigh |
 | WP-FS5 (C2, proposals) | shared/task.ts schema, loop.ts proposal checks and reason, tasks.ts Q.setCommands, routes.ts route, web CommandProposal.tsx, data.ts, model.ts, demo data, screenshots, tests, README, CHANGELOG | implementer-xhigh |
 | WP-FS6, not built (Q3 = a button only) | loop.ts auto start, a run limit in Settings | none |
 
@@ -460,6 +496,6 @@ Checked by gate G-FS1 (section 3.6), or still unverified:
 - Verified: git resolves an absolute commondir through a junction. Worktree prune keeps the entry. With the relative `../..` that git writes, git through the junction says "not a git repository".
 - Verified: Bun creates a junction with `symlinkSync(..., "junction")`, and `rm` of the part folder does not follow it.
 - Whether Claude Code `--restricted` refuses Edit under `repo/.git`. gitstate restores that folder either way.
-- Where a fix run's tool list is built (implement.ts or agents.ts).
+- Answered by WP-FS4: claude.ts implementArgs builds the tool list of every implement run. ImplementSpec readOnly drops Edit and Write.
 - Some hook installers refuse to install while core.hooksPath is set. The per-part path keeps that behavior.
 - Which reason the reported task ended with: `red_before`, then `red/check_env`.

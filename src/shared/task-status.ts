@@ -24,7 +24,8 @@ export function rowPhase(s: Pick<TaskStepDto, "kind" | "item">): RowPhase | null
     case "tests":
       return "building";
     case "fix":
-      if (s.item === "points" || s.item === "pushback") return "following";
+      // fix-setup-checks.md section 6.1: GO takes a waiting repair row to following.
+      if (s.item === "points" || s.item === "pushback" || s.item === "repair") return "following";
       return s.item === "review" || s.item === "critic" ? "judging" : "fixing";
     case "instruct":
       return "following";

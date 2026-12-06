@@ -5,7 +5,9 @@
 // task worktree, the path check after the step, the reset with the saved patch, the step row, and the time and cost budget of the part.
 import type { Database } from "bun:sqlite";
 import {
+  chmodSync,
   closeSync,
+  copyFileSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -100,12 +102,14 @@ import {
   restorePaths,
   type StatusEntry,
   savePatch,
+  savePatchSync,
   setupMark,
   status,
   statusSync,
   taskDir,
   type Worktree,
   wtGit,
+  wtGitSync,
 } from "./worktree";
 
 // spec.md section 6.8: the names that the sparse patterns hide. "!**/<name>" hides the name at any depth, "!/<name>" at the root only.
@@ -580,9 +584,12 @@ export async function cutJson(wt: Worktree, snap: GitSnap, c: Omit<CutSnap, "git
 }
 
 // A Claude step that ran at the last stop, as recoverTasks finds it before it ends the step. cut: its task_step.cut_json.
-export type CutStep = { id: number; task: number; part: number; run: number; cut: string | null };
+// kind and item name a repair row (fix-setup-checks.md section 5.2).
+export type CutStep = { id: number; task: number; part: number; run: number; kind?: string; item?: string | null; cut: string | null };
 
 const KEEP_NOTE = "The app stopped during the run. The git state and the changed files passed the checks, so Continue keeps the work.";
+export const REPAIR_KEEP_NOTE =
+  "The app stopped during the repair run. It put back the files of the run, and the git state passed the check. Continue keeps the work of the part.";
 const cutNote = (why: string) => `The app stopped during the run. ${why} Continue resets the work and keeps a patch.`;
 // finish() takes the same targets: the Write and Edit calls that ended without an error.
 const WRITES_SQL = `SELECT target FROM run_event WHERE run = $run AND tool IN (${[...FILE_TOOLS].map((t) => `'${t}'`).join(", ")})
@@ -594,7 +601,22 @@ const WRITES_SQL = `SELECT target FROM run_event WHERE run = $run AND tool IN ($
 // a database transaction. It never throws. Only a part with one repository has the snapshot.
 export function keepCut(db: Database, dataDir: string, s: CutStep) {
   try {
-    if (s.cut === null) return;
+    // fix-setup-checks.md section 5.2: the changes of a repair run never stay. The put-back comes before every other check.
+    const repair = s.kind === "fix" && s.item === "repair";
+    let put: string | null = null;
+    if (repair)
+      try {
+        put = putBackCut(db, dataDir, s);
+      } catch (e) {
+        const why = `The app could not put back the files of the repair run: ${noUrl((e as Error).message)}`;
+        patchStep(db, s.id, { checked: false, notes: [...stepDetailOf(db, s.id).notes, cutNote(why)] });
+        return;
+      }
+    const putNotes = put ? [put] : [];
+    if (s.cut === null) {
+      if (put) patchStep(db, s.id, { notes: [...stepDetailOf(db, s.id).notes, ...putNotes] });
+      return;
+    }
     const t = taskRow(db, s.task);
     const part = db.query("SELECT ord, branch FROM task_part WHERE id = $id").get({ id: s.part }) as { ord: number; branch: string } | null;
     if (!t || !part) return;
@@ -610,7 +632,8 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
       const cache = cachePath(data, { project: t.project, repo: t.repo, id: s.task });
       const admin = adminOf(cache, repo);
       // Such a command can change any file that the app reads, past each check of the app.
-      if (cut.shell === "any" || cut.shell === "unrestricted") why = "Claude could run any command in the run.";
+      // A repair run left no file of its own after the put-back, so its shell mode does not count.
+      if (!repair && (cut.shell === "any" || cut.shell === "unrestricted")) why = "Claude could run any command in the run.";
       else if (!admin) why = "The worktree of the part is gone.";
       else {
         const env = gitEnv(join(data, "git", "empty.gitconfig"));
@@ -632,11 +655,34 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
       why = `The app could not check the run: ${noUrl((e as Error).message)}`;
     }
     const notes = stepDetailOf(db, s.id).notes;
-    if (why === null) patchStep(db, s.id, { checked: true, written, dirtyBefore, notes: [...notes, KEEP_NOTE] });
-    else patchStep(db, s.id, { checked: false, notes: [...notes, cutNote(why)] });
+    if (why === null)
+      patchStep(db, s.id, { checked: true, written, dirtyBefore, notes: [...notes, ...putNotes, repair ? REPAIR_KEEP_NOTE : KEEP_NOTE] });
+    else patchStep(db, s.id, { checked: false, notes: [...notes, ...putNotes, cutNote(why)] });
   } catch (e) {
     log(`Task ${s.task}: could not check the run of step ${s.id} after the restart: ${noUrl((e as Error).message)}`);
   }
+}
+
+// fix-setup-checks.md section 5.2: the put-back of a repair run that the restart cut, from the store that the run start wrote. It throws
+// when the store is missing or belongs to another step.
+function putBackCut(db: Database, dataDir: string, s: CutStep): string | null {
+  const part = db.query("SELECT ord FROM task_part WHERE id = $id").get({ id: s.part }) as { ord: number } | null;
+  if (!part) throw new Error("The part is gone.");
+  const data = longPath(dataDir);
+  const store = repairStore(data, db, s.task, part.ord);
+  const snap = readRepairSnap(store);
+  if (snap?.step !== s.id) throw new Error("The app has no copy of the files from before the run.");
+  const env = gitEnv(join(data, "git", "empty.gitconfig"));
+  const trees: BackTree[] = snap.trees.map((t) => ({
+    full: t.full,
+    id: t.id,
+    wt: t.wt && existsSync(t.wt.admin) ? { ...t.wt, env } : null,
+  }));
+  const main = trees.find((t) => t.id === null)?.wt;
+  if (!main) throw new Error("The worktree of the part is gone.");
+  const note = putBack(store, snap, trees, madeSet(db, s.part, main), repairPatch(data, db, s.task, s.id));
+  rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+  return note;
 }
 
 // fix-setup-checks.md section 3.3: a Claude run that the restart cut got no restore of the hooks folder. So recoverTasks empties the
@@ -699,6 +745,7 @@ const PURPOSE_TITLE: Record<SessionPurpose, string> = {
   comments: "PR comments",
   ci: "Fix the red build",
   resolve: "Resolve the conflicts",
+  repair: "Find why a command fails",
 };
 
 // pushback.md section 6.23.8, fix mode: only when failure.md holds review points.
@@ -715,6 +762,18 @@ const POINTS_LINES = [
   "Agree with a point only when the code or the plan supports it. Push back only with proof, never to save work.",
   "The user reads each push-back and decides. A wrong fix costs the user more than a push-back with a clear reason.",
   "When ./context/answers.md says to fix a point anyway, fix it and do not push back again. When you cannot fix it, set question.",
+];
+
+// fix-setup-checks.md section 9, purpose repair. WP-FS4 has no commandChange field, so a wrong command goes into summary.
+const REPAIR_LINES = (bash: boolean) => [
+  "./context/failure.md holds the output of the failed commands. ./context/step.md lists the commands and the facts of the part repo.",
+  "Find why the command fails. Change no file. You have no Edit or Write tool.",
+  ...(bash ? ["Run the failing command first to see the failure."] : []),
+  "Decide one cause. code: the change of this part breaks the command. env: the computer lacks a tool, a host, or a file. command: the approved argument list or time limit is wrong.",
+  "For code or env, set checkCause and copy the line of the output that shows the cause into quote.",
+  "For command, set no checkCause. In summary, name the command ID and the argument list or time limit that works.",
+  "Do not change the project to suit the app. The project must build in the part repo as in a normal clone.",
+  "Do not propose a variable or switch that turns on CI mode, signing, uploads, or deploy steps.",
 ];
 
 // part-session.md section 2.3, purpose comments (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B): the PR comments of the part.
@@ -739,7 +798,7 @@ const COMMENT_LINES = [
 // the skill lines of the profile (skillLines with context/skills) and the MCP lines. They stand after the rules too. caps: the manifest
 // of the step (task-builder-v2.md section 4). caps.commands: the step has the Bash tool. null: no manifest and no Bash (a resolve step).
 // session: a run of a part session (part-session.md section 2.3). A resumed run gets the rules digest instead of the full rules, because compaction can drop the first prompt. points: failure.md of a fix run holds
-// review points (pushback.md section 6.23.8).
+// review points (pushback.md section 6.23.8). repair: a repair run of mode fix (fix-setup-checks.md section 9), with no Edit and no Write.
 export function implementPrompt(
   mode: StepMode,
   specDir: string,
@@ -751,6 +810,7 @@ export function implementPrompt(
   caps: Capabilities | null = null,
   session: SessionPrompt | null = null,
   points = false,
+  repair = false,
 ): string {
   // ps6-ps7-plan.md section 1 item 2: only a message run has "Your instructions". The comments stay in context/comments.md.
   const comments = mode === "instruct" && session?.purpose === "comments";
@@ -829,7 +889,7 @@ export function implementPrompt(
   // spec.md section 6.21, D3, D6, and D7.
   const ask =
     "When Claude Code refuses a command that the step needs, do not try another form of it. End the step: set allowRequest with the narrowest pattern, the refused command, and a reason. Set done to false.";
-  const capLines = caps ? capabilityLines(caps) : [];
+  const capLines = caps ? capabilityLines(caps, repair) : [];
   // An exception to the role line, right after it. A resolve step makes no new file.
   const outLines = mode === "resolve" ? [] : [OUT_LINE];
   // Gate B31: the read block of allowlist mode refuses every cd. The other modes run `cd repo && <command>`.
@@ -844,8 +904,12 @@ export function implementPrompt(
               "Use paths such as repo/src/file.ts. Never run cd. For a tool that must run in the repository, use its folder option, such as make -C repo or npm --prefix repo.",
             ]
           : ["Do not try another form of a refused command.", "You may run `cd repo` before a command that must run in the repository."]),
-        "Change files only with the Edit and Write tools. Read a file before you edit it. Never write files with Bash redirection, tee, or a heredoc.",
-        `When ./context/${comments ? "comments.md" : "failure.md"} lists new files that a Bash command wrote, write each file that the step needs with the Write tool.`,
+        ...(repair
+          ? ["Never write files with Bash redirection, tee, or a heredoc."]
+          : [
+              "Change files only with the Edit and Write tools. Read a file before you edit it. Never write files with Bash redirection, tee, or a heredoc.",
+              `When ./context/${comments ? "comments.md" : "failure.md"} lists new files that a Bash command wrote, write each file that the step needs with the Write tool.`,
+            ]),
         "Pipe long build output through `tail -n 200`.",
         `Write long command output to a file in ./${SCRATCH}, and read its end with tail -n 200.`,
         "Give each remote command a time limit. Use the time-limit method of its skill when the skill names one. Else wrap the command in `timeout <seconds>` on the build host.",
@@ -860,6 +924,29 @@ export function implementPrompt(
         ? "When they fail, a fix step gets their output."
         : "You cannot run them. When they fail, a fix step gets their output."
   }`;
+  // fix-setup-checks.md section 9: a repair run changes no file, so it gets none of the change, plan, tick, or ./out rules.
+  if (repair) {
+    const own = [
+      "You look for why an approved setup or check command fails in ./repo. You change no file, and you post nothing. Git is denied.",
+      ...(checks.length ? [`You can run the approved checks yourself: ${checks.map((c) => `\`${c}\``).join(", ")}.`] : []),
+      ...capLines,
+      ...shellLines,
+      "Read ./context/step.md first. It names the reason, the failed commands, and every approved command.",
+    ];
+    const rules = [
+      result,
+      untrusted,
+      ...userLines,
+      ...(session?.resume != null ? [] : [...lines.mcp, ...lines.skills, EXPLORER_RULE]),
+      AGENT_PARAMS_RULE,
+    ];
+    const ask = REPAIR_LINES(shell !== null);
+    return (
+      session?.resume != null
+        ? [...own, ...rules, "", `# Run ${session.resume}: ${PURPOSE_TITLE.repair}`, "", ...ask, "", "- Mode: repair"]
+        : [...own, ...ask, ...rules, "", "- Mode: repair", ...(project ? ["", project.trimEnd()] : [])]
+    ).join("\n");
+  }
   // part-session.md section 2.2: the rules digest of a resumed run, then the purpose of this run. The command lines of each run come
   // again, because an Allow once, a new saved pattern, or the checks switch changes them between runs (spec.md section 6.21, D3).
   if (session?.resume != null)
@@ -1027,7 +1114,8 @@ export function patchStep(db: Database, id: number, detail: Partial<StepDetailIn
 }
 
 // The instruct, update, resolve, and tries keys that the loop wrote at the start of the step stay (spec.md section 6.18.6). A saved patch
-// stays too: it marks a reset for the Continue rule. The findings of a "Fix it anyway" row stay (pushback.md section 6.23.6).
+// stays too: it marks a reset for the Continue rule. The findings of a "Fix it anyway" row stay (pushback.md section 6.23.6). The
+// repair key of a repair row stays (fix-setup-checks.md section 6.2).
 export function endStep(db: Database, id: number, state: StepState, detail: Partial<StepDetail>, now = Date.now()) {
   const prev = stepDetailOf(db, id);
   const keep = {
@@ -1037,6 +1125,7 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
     patch: prev.patch,
     findings: prev.findings,
     tries: prev.tries,
+    repair: prev.repair,
   };
   db.query(STEP_SQL.end).run({ id, state, detail: JSON.stringify(stepDetail.parse({ ...keep, ...detail })), now });
 }
@@ -1292,6 +1381,9 @@ export type StepInput = {
   caps?: Capabilities;
   // Mode fix: context/failure.md holds review points, so the prompt gets the lines of pushback.md section 6.23.8.
   points?: boolean;
+  // fix-setup-checks.md section 5.2: a repair run. It has no Edit and no Write tool, and the app puts back each tracked file that it
+  // changed, apart from the command-made set.
+  repair?: true;
   // part-session.md section 2.2: a run of the part session. keep: the folder of the kept transcript. resume: the kept file to fork, null
   // for a fresh session; why: the reason for a fresh session. heads: the HEAD of each worktree at the run start. turns: --max-turns of
   // a build run (Settings > Tasks "Session run turns"). Absent: no session run.
@@ -1409,6 +1501,146 @@ export function instructionRepos(db: Database, task: number, allow: readonly str
   });
 }
 
+// fix-setup-checks.md section 5.2, Backstop. Before a repair run, the app copies each changed tracked file and each untracked file that
+// git does not ignore into a folder of the task, outside the part folder and the git folders, with snap.json last. No Write or Edit
+// reaches it, and a restart keeps it, so the recovery can put back a cut run too (keepCut). A folder, a link, and a gitlink never count.
+type BackTree = { full: string; wt: Worktree | null; id: number | null };
+const backWt = z.object({
+  dir: z.string(),
+  repo: z.string(),
+  context: z.string(),
+  admin: z.string(),
+  cache: z.string(),
+  branch: z.string(),
+});
+const repairSnap = z.object({
+  step: z.number().int(),
+  trees: z.array(z.object({ full: z.string(), id: z.number().int().nullable(), wt: backWt.nullable() })),
+  // gone: a tracked file that was deleted before the run.
+  files: z.array(z.object({ tree: z.number().int(), path: z.string(), gone: z.boolean(), mode: z.number().int() })),
+});
+type RepairSnap = z.infer<typeof repairSnap>;
+export const repairStore = (dataDir: string, db: Database, task: number, ord: number) =>
+  join(taskDir(dataDir, db, task), "repair", `part-${ord}`);
+const storeFile = (store: string, tree: number, path: string) => join(store, "files", String(tree), ...path.split("/"));
+
+// The changed tracked files and the untracked files that git does not ignore. mode null: the file is gone.
+function changedFiles(wt: Worktree): { path: string; untracked: boolean; mode: number | null }[] {
+  return statusSync(wt).flatMap((e) => {
+    const s = lstatSync(join(wt.repo, ...e.path.split("/")), { throwIfNoEntry: false });
+    return s && !s.isFile() ? [] : [{ path: e.path, untracked: e.xy === "??", mode: s ? s.mode : null }];
+  });
+}
+
+export function snapRepair(store: string, step: number, trees: readonly BackTree[]): RepairSnap {
+  rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+  const files: RepairSnap["files"] = [];
+  trees.forEach((t, n) => {
+    if (!t.wt) return;
+    for (const f of changedFiles(t.wt)) {
+      if (f.mode !== null) {
+        const to = storeFile(store, n, f.path);
+        mkdirSync(join(to, ".."), { recursive: true });
+        copyFileSync(join(t.wt.repo, ...f.path.split("/")), to);
+      }
+      files.push({ tree: n, path: f.path, gone: f.mode === null, mode: f.mode ?? 0 });
+    }
+  });
+  const snap: RepairSnap = {
+    step,
+    trees: trees.map((t) => ({
+      full: t.full,
+      id: t.id,
+      wt: t.wt && { dir: t.wt.dir, repo: t.wt.repo, context: t.wt.context, admin: t.wt.admin, cache: t.wt.cache, branch: t.wt.branch },
+    })),
+    files,
+  };
+  mkdirSync(store, { recursive: true });
+  writeFileSync(join(store, "snap.json"), JSON.stringify(snap));
+  return snap;
+}
+
+function readRepairSnap(store: string): RepairSnap | null {
+  try {
+    return repairSnap.parse(JSON.parse(readFileSync(join(store, "snap.json"), "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+// Deletes path under root. A link on the way goes instead, so the delete never follows it out of root.
+function removeUnderSync(root: string, path: string) {
+  const link = linksOn(root, path)[0];
+  const p = join(root, ...(link ?? path).split("/"));
+  if (inside(root, p) && p !== root) rmSync(p, { recursive: !link, force: true, maxRetries: 3 });
+}
+
+// Puts back each file that the repair run changed, apart from the command-made set (made), after a patch of the changes per repository
+// in file. A tracked file that was clean goes back to HEAD, and a new untracked file goes. A file that was changed or untracked before
+// gets its bytes and mode from the store, so the work of the part stays. It blocks, so the restart recovery can call it. Returns the
+// note, or null when the run changed no such file.
+function putBack(store: string, snap: RepairSnap, trees: readonly BackTree[], made: ReadonlySet<string>, file: string): string | null {
+  const back: { n: number; path: string; key: string; was: RepairSnap["files"][number] | undefined; untracked: boolean }[] = [];
+  trees.forEach((t, n) => {
+    if (!t.wt) return;
+    const repo = t.wt.repo;
+    const now = new Map(changedFiles(t.wt).map((f) => [f.path, f]));
+    const before = new Map(snap.files.filter((f) => f.tree === n).map((f) => [f.path, f]));
+    for (const path of new Set([...now.keys(), ...before.keys()])) {
+      const key = t.full ? `${t.full}/${path}` : path;
+      if (made.has(key)) continue;
+      const was = before.get(path);
+      const cur = now.get(path);
+      const same =
+        !!was &&
+        !!cur &&
+        (was.gone || cur.mode === null
+          ? was.gone && cur.mode === null
+          : (was.mode & 0o111) === (cur.mode & 0o111) &&
+            readFileSync(storeFile(store, n, path)).equals(readFileSync(join(repo, ...path.split("/")))));
+      if (!same) back.push({ n, path, key, was, untracked: cur?.untracked ?? false });
+    }
+  });
+  if (!back.length) return null;
+  const saved: string[] = [];
+  trees.forEach((t, n) => {
+    const paths = back.filter((b) => b.n === n).map((b) => b.path);
+    if (!t.wt || !paths.length) return;
+    const f = savePatchSync(t.wt, t.id === null ? file : file.replace(/\.patch$/, `-${t.id}.patch`), paths);
+    if (f) saved.push(basename(f));
+  });
+  trees.forEach((t, n) => {
+    const wt = t.wt;
+    if (!wt) return;
+    const head: string[] = [];
+    for (const b of back.filter((x) => x.n === n)) {
+      if (!b.was && !b.untracked) {
+        head.push(b.path);
+        continue;
+      }
+      removeUnderSync(wt.repo, b.path);
+      if (b.was && !b.was.gone) {
+        const p = join(wt.repo, ...b.path.split("/"));
+        mkdirSync(join(p, ".."), { recursive: true });
+        copyFileSync(storeFile(store, n, b.path), p);
+        chmodSync(p, b.was.mode & 0o777);
+      }
+    }
+    if (!head.length) return;
+    const list = join(store, `head-${n}`);
+    writeFileSync(list, `${head.join("\0")}\0`);
+    wtGitSync(wt, ["checkout", "-q", "HEAD", `--pathspec-from-file=${list}`, "--pathspec-file-nul"]);
+    wtGitSync(wt, ["sparse-checkout", "reapply"]);
+  });
+  const keys = back.map((b) => b.key).sort();
+  const files = keys.length === 1 ? "1 file" : `${keys.length} files`;
+  return `The app put back ${files} that the run changed: ${listOf(keys)}.${saved.length ? ` ${saved.join(", ")} holds the changes.` : ""}`;
+}
+
+// The patch of the files that a repair run changed, beside the patch files of the steps.
+const repairPatch = (dataDir: string, db: Database, task: number, step: number) =>
+  patchFile(dataDir, db, task, step).replace(/\.patch$/, ".repair.patch");
+
 // Starts one Claude step in the run slot. Over the cost limit of the part, it sets blocked budget and starts nothing (spec.md section
 // 6.7).
 export async function startStep(i: StepInput): Promise<StepStart> {
@@ -1427,9 +1659,20 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   // spec.md section 6.21.5: the new files before a shell step, so the step can name the new files that its Bash commands wrote.
   const wts = i.trees && i.trees.length > 1 ? i.trees.flatMap((t) => (t.wt ? [t.wt] : [])) : [wt];
   let fresh: Set<string> | null = null;
+  const backTrees: BackTree[] =
+    i.trees && i.trees.length > 1
+      ? i.trees.map((t) => ({ full: t.full, wt: t.wt, id: t.row.role === "main" ? null : t.row.id }))
+      : [{ full: "", wt, id: null }];
+  // fix-setup-checks.md section 5.2: no repair run starts without its store, so no change of the run stays.
+  const store = i.repair ? repairStore(i.review.dataDir, db, i.task, i.part.ord) : null;
+  let kept: RepairSnap | null = null;
   try {
     ignored = await ignoredSnapshot(wt);
     if (i.shell) fresh = new Set((await untracked(wt.dir, wts)).map(foldPath));
+    if (store) {
+      if (i.step == null) throw new Error("A repair run needs its waiting step row.");
+      kept = snapRepair(store, i.step, backTrees);
+    }
   } catch (e) {
     const b: TaskBlocked = { kind: "error", step: null, text: `Needs you: ${noUrl((e as Error).message)}` };
     db.transaction(() => {
@@ -1477,6 +1720,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   let moved: string[] = [];
   // fix-setup-checks.md section 3.3: the hook paths that the step changed. The app puts them back with no stop.
   let hooked: string[] = [];
+  // fix-setup-checks.md section 5.2: the note of the files that the app put back after a repair run.
+  let putNote: string | null = null;
   let runOut: RunOutcome | null = null;
   // task-builder-v2.md section 7.6: the run ID from started(), and the files of ./out that after() kept.
   let runId: number | null = null;
@@ -1516,11 +1761,13 @@ export async function startStep(i: StepInput): Promise<StepStart> {
           ? { ord: i.part.ord, tasksFile: session.tasksFile, resume: session.resume ? session.run : null, purpose: session.purpose }
           : null,
         i.points === true,
+        i.repair === true,
       ),
     maxTurns: i.mode === "implement" ? (session?.turns ?? RUN_LIMITS.sessionTurns.def) : STEP_TURNS[i.mode],
     // part-session.md section 2.10: no step time. The process cap stays.
     timeoutMs: RUN_TIME_MAX_MS,
     ...(i.shell && { shell: i.shell }),
+    ...(i.repair && { readOnly: true as const }),
     ...(i.mode === "resolve" && session?.resume != null && { noExplorer: true as const }),
     // part-session.md section 2.9: live input for the runs that can take a message. jobs drops it while the live gate is off.
     ...(session && {
@@ -1564,6 +1811,16 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         if (snap) hooked = restoreHooks(snap);
       } catch (err) {
         broken ??= `The app could not restore the hooks folder after the step: ${noUrl((err as Error).message)}`;
+      }
+      // Before the path check, so the check sees the tree without the changes of the repair run. It runs also after a failed restore
+      // above: git is denied in a repair run, so HEAD has not moved, and no change of the run may stay.
+      try {
+        if (store && kept) {
+          putNote = putBack(store, kept, backTrees, madeSet(db, i.part.id, wt), repairPatch(i.review.dataDir, db, i.task, step));
+          rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+        }
+      } catch (err) {
+        broken ??= `The app could not put back the files that the repair run changed: ${noUrl((err as Error).message)}`;
       }
       // A run that never started has an empty ./out. collectOut never throws, so a failed copy never fails the run.
       if (runId !== null) outFiles = collectOut(join(wt.dir, OUT), taskDir(i.review.dataDir, db, i.task), String(runId));
@@ -1631,6 +1888,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             ...(broken ? [broken] : []),
             ...(moved.length ? [movedText(moved)] : []),
             ...(hooked.length ? [hooksNote(hooked)] : []),
+            ...(putNote ? [putNote] : []),
             ...problems.map((p) => `${p.path}: ${p.reason}`),
             ...(undo ? undoNotes(undo, problems) : []),
             ...(keep && bashFiles.length ? [bashNote(bashFiles)] : []),

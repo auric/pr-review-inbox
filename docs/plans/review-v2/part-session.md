@@ -1257,6 +1257,7 @@ Phase machine (new).
 ```mermaid
 stateDiagram-v2
   [*] --> idle
+  idle --> following: GO if repair
   idle --> setup: GO if setup
   idle --> baseline: GO if baseline
   idle --> following: GO if follow

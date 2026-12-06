@@ -123,6 +123,8 @@ export type ImplementSpec = {
   keep?: string;
   resume?: string;
   live?: boolean;
+  // docs/plans/review-v2/fix-setup-checks.md section 5.2: a repair run gets no Edit and no Write tool.
+  readOnly?: true;
 };
 
 // Gate B37 (part-session.md section 4) passed in full with CLI 2.1.323: resume (U97, U98, U101, U103), live (U104), and a resume
@@ -673,7 +675,8 @@ export function resumeArgs(spec: ResumeSpec) {
 // keep, resume, and live (part-session.md sections 2.2 and 2.9) give the argv of scripts/gate/session.ts sessionArgs, which Gate B37
 // checks. A transcript replays as trusted history, so keep and resume stay outside the files that the step can change.
 export function implementArgs(spec: ImplementSpec) {
-  const builtins = [...IMPLEMENT_TOOLS, ...(spec.shell ? ["Bash"] : [])];
+  const files = spec.readOnly ? READ_TOOLS : IMPLEMENT_TOOLS;
+  const builtins = [...files, ...(spec.shell ? ["Bash"] : [])];
   checkAgentFields([spec, ...(spec.explorer ? [spec.explorer] : [])]);
   if (spec.shell && !spec.appDir) throw new Error("A shell step needs an app folder outside the step folder.");
   if (spec.explorer && !spec.appDir) throw new Error("A step with rl-explorer needs an app folder outside the step folder.");
@@ -709,7 +712,7 @@ export function implementArgs(spec: ImplementSpec) {
     "--tools",
     [...builtins, ...(agentsFile ? ["Agent"] : [])].join(","),
     "--allowedTools",
-    [...IMPLEMENT_TOOLS, ...(mcp?.allow ?? [])].join(","),
+    [...files, ...(mcp?.allow ?? [])].join(","),
     // A deny rule wins over every allow rule. The other tools of a user server stay off.
     ...(deny.length ? ["--disallowedTools", deny.join(",")] : []),
     ...(settings ? ["--settings", settings] : []),

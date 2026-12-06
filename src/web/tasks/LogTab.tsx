@@ -238,13 +238,17 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   const critic = s.kind === "review" && s.item === "critic";
   // spec.md section 6.22.9: the plan check run and its repair.
   const specItem = s.kind === "spec" && (s.item === "check" || s.item === "repair") ? s.item : null;
+  // fix-setup-checks.md section 7: the repair run is "Find a fix".
+  const repair = s.kind === "fix" && s.item === "repair";
   const patch = d.patch ? patchText(d.patch, false) : null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", st.className)} />
-        <span className="font-semibold">{critic ? "Quick review" : specItem ? SPEC_ITEM[specItem] : KIND[s.kind]}</span>
-        {s.item && !critic && !specItem && (
+        <span className="font-semibold">
+          {critic ? "Quick review" : specItem ? SPEC_ITEM[specItem] : repair ? "Find a fix" : KIND[s.kind]}
+        </span>
+        {s.item && !critic && !specItem && !repair && (
           <code translate="no" className="font-mono text-xs text-ink-2">
             {s.item}
           </code>
@@ -269,6 +273,7 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
         )}
       </div>
       {session && <p className="m-0 text-xs text-ink-2">{session}</p>}
+      {repair && <RepairLines d={d} runner={runner} />}
       {d.baseline && (
         <p className="m-0 text-xs text-ink-2">
           The approved checks on the part base, before the first step of {runner}. The fix steps compare with this run.
@@ -343,6 +348,29 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
           {n}
         </p>
       ))}
+    </>
+  );
+}
+
+// fix-setup-checks.md section 7: the cause and the quote of a repair run, and Claude's summary. The notes of the row show the backstop.
+const CAUSE_TEXT = { env: "outside the code", code: "the change of this part" } as const;
+function RepairLines({ d, runner }: { d: StepDetail; runner: string }) {
+  const cause = d.repair?.cause;
+  return (
+    <>
+      {cause && (
+        <p className="m-0 text-xs text-ink-2 [overflow-wrap:anywhere]">
+          Cause: {CAUSE_TEXT[cause]}. {runner} quotes:{" "}
+          <code translate="no" className="font-mono text-foreground">
+            {d.repair?.quote}
+          </code>
+        </p>
+      )}
+      {d.summary && (
+        <p className="m-0 text-xs whitespace-pre-wrap text-ink-2">
+          {runner} says: {d.summary}
+        </p>
+      )}
     </>
   );
 }

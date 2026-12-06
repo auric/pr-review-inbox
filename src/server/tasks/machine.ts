@@ -214,6 +214,8 @@ export type PhaseEvent = { type: (typeof PHASE_EVENTS)[number] };
 
 // part-session.md section 9.3.3, Context: the loop computes each fact from SQLite rows and the worktree before each send.
 export const PHASE_GUARDS = [
+  // fix-setup-checks.md section 6.1: a waiting repair row after the restart mark.
+  "repair",
   "setup",
   "baseline",
   "follow",
@@ -251,6 +253,8 @@ export const phaseMachine = setup({
     idle: {
       on: {
         GO: [
+          // fix-setup-checks.md section 6.1: before setup, so a repair runs before a setup that is due again.
+          { guard: "repair", target: "following" },
           { guard: "setup", target: "setup" },
           { guard: "baseline", target: "baseline" },
           { guard: "follow", target: "following" },

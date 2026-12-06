@@ -1729,14 +1729,16 @@ export const taskVersionInput = z.object({ version });
 // POST /api/tasks/:id/resume (build-redesign.md section 2.2). Absent option: Continue applies the Continue rule. ps4-plan.md section 4:
 // "leave" restores the reason before a follow-up in ready, "disarm" cancels an armed usage resume, and part names a held part.
 // ps5-plan.md D3: "without" is "Go on without these fixes" of the reason blocker. D2: "setup" is "Run setup again" of the part in part.
+// fix-setup-checks.md section 5.3: "repair" is "Let Claude find a fix" of the part in part.
+const PART_OPTIONS = new Set(["setup", "repair"]);
 export const taskResumeInput = z
   .object({
     version,
-    option: z.enum(["leave", "disarm", "without", "setup"]).optional(),
+    option: z.enum(["leave", "disarm", "without", "setup", "repair"]).optional(),
     part: z.number().int().positive().optional(),
   })
-  .refine((v) => v.option !== "setup" || v.part !== undefined, { message: "Give the part of the setup." })
-  .refine((v) => v.option === undefined || v.option === "setup" || v.part === undefined, {
+  .refine((v) => !PART_OPTIONS.has(v.option ?? "") || v.part !== undefined, { message: "Give the part of the option." })
+  .refine((v) => v.option === undefined || PART_OPTIONS.has(v.option) || v.part === undefined, {
     message: "Give a part or an option, not both.",
   });
 export type TaskResumeInput = z.infer<typeof taskResumeInput>;

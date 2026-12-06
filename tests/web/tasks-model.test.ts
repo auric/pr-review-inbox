@@ -24,6 +24,7 @@ import type {
 import {
   PATCH_LOST,
   REASON_EXITS,
+  REPAIR_REASONS,
   type StepDetail,
   stepDetail,
   stepStrip,
@@ -82,9 +83,11 @@ import {
   questionPart,
   questionSource,
   questionsMarkdown,
+  REPAIR_CAP_LINE,
   REPOS_SHOWN,
   readyNotes,
   repairAnswer,
+  repairsOf,
   repoChoices,
   repoMatches,
   repoName,
@@ -392,7 +395,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       canSetup: true,
     });
     const at = (t: TaskDto) => withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label);
-    expect(at(red)).toEqual(["See why", "Run setup again", "Stop"]);
+    expect(at(red)).toEqual(["Let Claude find a fix", "See why", "Run setup again", "Stop"]);
     const checks = { ...red, blocked: { kind: "red" as const, cause: "checks" as const, step: 5, text: "Needs you: red." } };
     expect(at({ ...checks, steps: [step({ id: 5, kind: "check", part: 7, item: "checks", state: "failed" })] })).not.toContain(
       "Run setup again",
@@ -430,11 +433,17 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(view(t))).toEqual({
       status: text,
       primary: "Change the time limit",
-      more: ["See why", "Continue", "Stop"],
+      more: ["See why", "Continue", "Let Claude find a fix", "Stop"],
       screen: "build",
     });
     expect(timedOutSetup(t)).toMatchObject({ name: "venv", timeoutSec: 600 });
-    expect(withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label)).toEqual(["See why", "Continue", "Run setup again", "Stop"]);
+    expect(withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label)).toEqual([
+      "See why",
+      "Continue",
+      "Let Claude find a fix",
+      "Run setup again",
+      "Stop",
+    ]);
     // A failed setup without a time limit, and a check that is no setup, take Continue.
     expect(view({ ...t, steps: [setupStep(false)] }).primary?.label).toBe("Continue");
     expect(view({ ...t, steps: [{ ...setupStep(true), item: "T1.1" }] }).primary?.label).toBe("Continue");
@@ -2980,7 +2989,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
   // The web action of each exit route. The reason update keeps "Try again" on the update route, which Continue also runs (part-session.md
   // section 9.4, "Continue does").
   const KINDS: Record<string, (ActionKind | null)[]> = {
-    "POST /tasks/:id/resume": ["resume", "continue-part"],
+    "POST /tasks/:id/resume": ["resume", "continue-part", "repair"],
     "POST /tasks/:id/answers": ["answer"],
     "PUT /repos/:project/:repo/task-settings": ["time-limit"],
     "POST /tasks/:id/spec-change/:step": ["review-change"],
@@ -3029,15 +3038,94 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
 
   test("the Needs-you row: Continue, then Start this part again while unpushed, See why when the reason names a step, and Stop", () => {
     const at = (key: string) => seeded(key).more.map((a) => a.kind);
-    expect(at("red/checks")).toEqual(["restart", "see-why", "stop"]);
-    // task-builder-v2.md section 6.3: a check that cannot run here offers no fix and no restart.
+    expect(at("red/checks")).toEqual(["repair", "restart", "see-why", "stop"]);
+    // task-builder-v2.md section 6.3: a check that cannot run here offers no fix run and no restart.
     expect(seeded("red/check_env").primary).toEqual({ kind: "resume", label: "Run the checks again" });
-    expect(at("red/check_env")).toEqual(["see-why", "stop"]);
+    expect(at("red/check_env")).toEqual(["repair", "see-why", "stop"]);
     expect(at("stuck/stall")).toEqual(["restart", "see-why", "stop"]);
     expect(at("denied_path/path")).toEqual(["see-why", "stop"]);
     expect(at("blocker")).toEqual(["without", "see-why", "stop"]);
     expect(at("budget/time")).toEqual(["see-why", "stop"]);
     expect(seeded("unfinished").primary).toEqual({ kind: "resume", label: "Continue" });
+  });
+
+  // fix-setup-checks.md sections 5.3 and 7: "Let Claude find a fix" per reason key, its part, and the cap.
+  test("Let Claude find a fix: in More of the four red keys, the main button of red_before with Continue in More, hidden at the cap", () => {
+    const fix = { kind: "repair" as const, label: "Let Claude find a fix", part: 7 };
+    const all = (v: TaskView) => [v.primary, ...v.more];
+    for (const key of ["red/setup", "red/setup_time", "red/check_env", "red/checks"]) {
+      const v = seeded(key);
+      expect([key, v.more.filter((a) => a.kind === "repair")]).toEqual([key, [fix]]);
+      expect([key, v.detail]).toEqual([key, null]);
+    }
+    const before = seeded("question/red_before");
+    expect(before.primary).toEqual(fix);
+    expect(before.more.map((a) => a.kind)).toEqual(["resume", "see-why", "stop"]);
+    for (const key of Object.keys(REASON_EXITS).filter((k) => !(REPAIR_REASONS as readonly string[]).includes(k)))
+      expect([key, all(seeded(key)).some((a) => a?.kind === "repair")]).toEqual([key, false]);
+    // A reason with no step has no check step, so the server refuses it.
+    const noStep = view(building({ blocked: { kind: "red", cause: "checks", step: null, text: "x" } }));
+    expect(all(noStep).some((a) => a?.kind === "repair")).toBe(false);
+    // Three repair rows of the part after its restart mark hide the button. A row of the same click and a cancelled row with no run do
+    // not count, and a restart mark resets the count.
+    const repairRow = (id: number, o: Partial<TaskStepDto> = {}, again = false) =>
+      step({
+        id,
+        kind: "fix",
+        part: 7,
+        item: "repair",
+        state: "ok",
+        run: id,
+        detail: stepDetail.parse({
+          repair: { from: "question/red_before", step: 4, before: { kind: "question", step: 4, text: "x" }, again },
+        }),
+        ...o,
+      });
+    const b = { kind: "question" as const, cause: "red_before" as const, step: 4, text: "Needs you: red before." };
+    const s4 = step({ id: 4, kind: "check", part: 7, item: "checks", state: "failed" });
+    const at = (rows: TaskStepDto[]) => view(building({ blocked: b, steps: [...rows, s4] }));
+    expect(
+      repairsOf({ steps: [repairRow(12), repairRow(11, {}, true), repairRow(10, { state: "cancelled", run: null }), repairRow(9)] }, 7),
+    ).toBe(2);
+    const capped = at([repairRow(12), repairRow(11), repairRow(10)]);
+    expect(capped.primary).toEqual({ kind: "resume", label: "Continue" });
+    expect(all(capped).some((a) => a?.kind === "repair")).toBe(false);
+    expect(capped.detail).toBe(REPAIR_CAP_LINE);
+    const mark = step({ id: 13, kind: "commit", part: 7, item: "restart" });
+    expect(at([mark, repairRow(12), repairRow(11), repairRow(10)]).primary).toEqual(fix);
+    expect(at([repairRow(12), repairRow(11), repairRow(10, {}, true)]).primary).toEqual(fix);
+  });
+
+  test("the Log tab titles a repair row Find a fix, with the cause, the quote, Claude's summary, and the put-back note", () => {
+    const note = "The app put back 1 file that the run changed: README.md. 9.repair.patch holds the changes.";
+    const row = step({
+      id: 9,
+      kind: "fix",
+      part: 7,
+      item: "repair",
+      state: "ok",
+      run: 3,
+      detail: stepDetail.parse({
+        summary: "The tool rl-gen is missing on this computer.",
+        notes: [note],
+        repair: {
+          from: "red/setup",
+          step: 4,
+          before: { kind: "red", cause: "setup", step: 4, text: "x" },
+          cause: "env",
+          quote: "ERROR: rl-gen not found",
+        },
+      }),
+    });
+    const html = renderToStaticMarkup(
+      createElement(LogTab, { t: building({ steps: [row] }), runner: R, onRunLog: () => {}, onDiff: () => {} }),
+    );
+    expect(html).toContain("Find a fix");
+    expect(html).toContain("Cause: outside the code.");
+    expect(html).toContain("ERROR: rl-gen not found");
+    expect(html).toContain(`${R} says: The tool rl-gen is missing on this computer.`);
+    expect(html).toContain(note);
+    expect(html).not.toContain(">repair<");
   });
 });
 
@@ -3051,12 +3139,14 @@ describe("ps5-plan.md section 4.2: the request of each action", () => {
     expect(sendOf("continue-part", 7)).toEqual({ kind: "resume", part: 7 });
     // AC-B376: "Run setup again" is the resume option setup with the part, not the old /parts/:part/setup route.
     expect(sendOf("setup", 7)).toEqual({ kind: "resume", option: "setup", part: 7 });
+    // fix-setup-checks.md section 5.3: "Let Claude find a fix" is the resume option repair with the part.
+    expect(sendOf("repair", 7)).toEqual({ kind: "resume", option: "repair", part: 7 });
     expect(sendOf("hold", 7)).toEqual({ kind: "hold", part: 7 });
     expect(sendOf("push", 7)).toEqual({ kind: "push", part: 7 });
     expect(sendOf("stop", 7)).toEqual({ kind: "stop" });
     expect(sendOf("close", null)).toEqual({ kind: "close" });
     for (const k of ["skip", "restart", "open-pr", "change-limit", "see-why"] as const) expect([k, sendOf(k, 7)]).toEqual([k, null]);
-    for (const k of ["setup", "hold", "push", "continue-part"] as const) expect([k, sendOf(k, null)]).toEqual([k, null]);
+    for (const k of ["setup", "repair", "hold", "push", "continue-part"] as const) expect([k, sendOf(k, null)]).toEqual([k, null]);
   });
 });
 

@@ -336,6 +336,13 @@ const TASK_FLUSH = [
 ].join("\n");
 
 const BENCH = "hyperfine 'bun run bench:flush'";
+// The test of the screenshot message. It fails, so the checks go red.
+const THROW_TEST = `import { expect, test } from "bun:test";
+
+test("flush releases the lock when write throws", () => {
+  expect("held").toBe("released");
+});
+`;
 
 // A task of several repositories (docs/plans/review-v2/spec.md section 6.16): ABC-10720 on PROJ1/app, which holds the submodule PROJ1/lib.
 // The plan changes lib/lock.c in the submodule and adds a test in the main repository, and the spec run proposes PROJ1/sample-repo-4.
@@ -528,6 +535,25 @@ runner.write({
       },
     ],
     "implement:fix": [{ writes: [{ path: "repo/src/cache/flush.ts", text: TASK_FLUSH }] }],
+    // fix-setup-checks.md section 5.3: the message of scripts/screenshots.ts adds a test that fails. "bun test" also failed on the part
+    // base, which has no test, so the part stops at red_before with "Let Claude find a fix".
+    "implement:instruct": [{ writes: [{ path: "repo/tests/throw.test.ts", text: THROW_TEST }] }],
+    // fix-setup-checks.md section 5.2: "Let Claude find a fix" names a code cause and quotes the failed test of the output.
+    "implement:repair": [
+      {
+        implement: {
+          summary:
+            "The command runs, and the new test of this part fails. The test expects the released lock state. The fix belongs in the code.",
+          done: true,
+          tests: [],
+          question: null,
+          specChange: "",
+          notes: [],
+          checkCause: { cause: "code", quote: "(fail) flush releases the lock when write throws" },
+          coverage: READ_FLUSH,
+        },
+      },
+    ],
   },
   // The repair run holds the problems of the check, so it matches first.
   match: [

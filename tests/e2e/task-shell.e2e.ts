@@ -373,6 +373,8 @@ test("a fix step that changes no file asks; the approved checks switch gives the
       "implement:build": [{ writes: [{ path: "repo/tests/readme.test.ts", text: README_TEST }, todo], ticks: { path: "*", ids: ["*"] } }],
       // Try 1 changes no file. Try 2 makes the test pass.
       "implement:fix": [{ writes: [] }, { writes: [{ path: "repo/README.md", text: "# Sample works\n" }] }],
+      // fix-setup-checks.md section 5.2: the repair run names no cause.
+      "implement:repair": [{ writes: [] }],
     },
   } satisfies ClaudeScenario);
   await openApp(page);
@@ -396,12 +398,18 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 
-  // The part base has no test, so the test command failed there too (check-fix.md item 1). Continue lets the fix runs start.
-  await expect(status(page)).toHaveText(
-    'Needs you: the check "test" of part 1 also failed on the part base. See why. Continue lets Claude try to fix it.',
-    { timeout: 180_000 },
-  );
+  // The part base has no test, so the test command failed there too (check-fix.md item 1). fix-setup-checks.md section 5.3: "Let Claude
+  // find a fix" is the main button. The repair run names no cause, so the reason comes back with the note and a Find a fix row.
+  const redBefore = 'Needs you: the check "test" of part 1 also failed on the part base. See why.';
+  await expect(status(page)).toHaveText(redBefore, { timeout: 180_000 });
+  await expect(primary(page)).toHaveText("Let Claude find a fix");
   await primary(page).click();
+  await expect(status(page)).toHaveText(`${redBefore} Claude found no fix.`, { timeout: 180_000 });
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.locator("[data-task-item]", { hasText: "Find a fix" })).toHaveCount(1);
+  // Continue moved to More. It lets the fix runs start.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Continue" }).click();
 
   // The fix run changes no file: the task asks at once, with Continue and See why.
   await expect(status(page)).toHaveText("Needs you: the fix run of part 1 changed no file. See why.", { timeout: 180_000 });

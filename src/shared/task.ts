@@ -225,8 +225,14 @@ export const SESSION_PURPOSES = [
   "comments",
   "ci",
   "resolve",
+  // fix-setup-checks.md section 5.2: a read-only run that looks for why a setup or check command fails.
+  "repair",
 ] as const;
 export type SessionPurpose = (typeof SESSION_PURPOSES)[number];
+// fix-setup-checks.md section 5.3: the repair rows of one part after its restart mark that the user started.
+export const REPAIR_MAX = 3;
+// fix-setup-checks.md section 5.3: the reasons that offer "Let Claude find a fix".
+export const REPAIR_REASONS = ["red/setup", "red/setup_time", "red/check_env", "red/checks", "question/red_before"] as const;
 // part-session.md section 2.2: context/continue-diff.md of a fresh session holds at most this many bytes of the diff.
 export const CONTINUE_DIFF_MAX = 2 * 1024 * 1024;
 // spec.md section 6.18: the text of "Tell Claude" (MAX_QUESTION of spec.md section 0), the conflict stops of one repository in one
@@ -491,6 +497,8 @@ const RUN_ENDS = { primary: CONTINUE, other: [AGAIN, SEE_WHY, STOP, LEAVE] };
 const KEPT = { primary: CONTINUE, other: [AGAIN, STOP, LEAVE] };
 const PATH = { primary: CONTINUE, other: [SEE_WHY, STOP, LEAVE] };
 const PLAIN = { primary: CONTINUE, other: [STOP] };
+// fix-setup-checks.md section 5.3: the resume option repair with the part. It hides at REPAIR_MAX.
+const REPAIR = exit("Let Claude find a fix", "POST /tasks/:id/resume", { option: "repair" });
 
 // Key: "<kind>/<cause>", or "<kind>" for a kind without a cause. "usage/armed" is the usage reason with armed true.
 export const REASON_EXITS = {
@@ -498,15 +506,18 @@ export const REASON_EXITS = {
     primary: exit("Answer", "POST /tasks/:id/answers"),
     other: [exit("Use the recommended answers", "POST /tasks/:id/answers"), STOP],
   },
-  "question/red_before": PATH,
+  "question/red_before": { primary: REPAIR, other: [CONTINUE, SEE_WHY, STOP, LEAVE] },
   "question/no_change": RUN_ENDS,
   "question/task_done": PLAIN,
   "question/paused": PLAIN,
-  "red/checks": RUN_ENDS,
+  "red/checks": { primary: CONTINUE, other: [REPAIR, AGAIN, SEE_WHY, STOP, LEAVE] },
   // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
-  "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [SEE_WHY, STOP, LEAVE] },
-  "red/setup": { primary: CONTINUE, other: [SEE_WHY, STOP] },
-  "red/setup_time": { primary: exit("Change the time limit", "PUT /repos/:project/:repo/task-settings"), other: [CONTINUE, SEE_WHY, STOP] },
+  "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [REPAIR, SEE_WHY, STOP, LEAVE] },
+  "red/setup": { primary: CONTINUE, other: [REPAIR, SEE_WHY, STOP] },
+  "red/setup_time": {
+    primary: exit("Change the time limit", "PUT /repos/:project/:repo/task-settings"),
+    other: [CONTINUE, REPAIR, SEE_WHY, STOP],
+  },
   "red/update": {
     primary: CONTINUE,
     other: [
@@ -884,6 +895,21 @@ export const stepDetail = z.object({
   // ps5-plan.md D5: the try of a fix run of the checks ("Test-fix tries"), or the round of a judging run (REVIEW_FIX_TRIES). The loop
   // writes it at the run start, so the running row has it.
   tries: z.object({ n: z.number().int(), of: z.number().int() }).nullable().default(null),
+  // fix-setup-checks.md section 6.2: a repair row. from: the REPAIR_REASONS key of the reason. step: the failed check row. before: the
+  // reason that the click cleared. again: the loop wrote the row for one more run of the same click, so the cap does not count it.
+  // cause, quote: the checkCause of the result. set: the reason that the run left.
+  repair: z
+    .object({
+      from: z.string(),
+      step: z.number().int(),
+      before: taskBlocked,
+      again: z.boolean().optional(),
+      cause: z.enum(["env", "code"]).nullable().optional(),
+      quote: z.string().nullable().optional(),
+      set: taskBlocked.nullable().optional(),
+    })
+    .nullable()
+    .default(null),
 });
 export type StepDetail = z.infer<typeof stepDetail>;
 // The keys with a default can be left out of a patch.

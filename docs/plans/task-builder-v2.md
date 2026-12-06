@@ -182,10 +182,10 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 | plan_change | spec_change | Claude wants to change the plan | Accept the change | Reject the change |
 | outside | new | Claude cannot do a task in its sandbox | Move it to your checklist | Tell Claude how; Drop the task |
 | allow | allow | Claude asks to run a command | Allow once | Allow for this repository; Refuse |
-| check_env | new | A check cannot run on this computer | Run the checks again | Drop it for this task; Run it on <host>; Edit the command; Change the time limit |
-| check_base | question/red_before | A check fails on the base branch too | Go on without it | Let Claude fix it too |
+| check_env | new | A check cannot run on this computer | Run the checks again | Let Claude find a fix; Drop it for this task; Run it on <host>; Edit the command; Change the time limit |
+| check_base | question/red_before | A check fails on the base branch too | Go on without it | Let Claude find a fix (fix-setup-checks.md WP-FS4); Let Claude fix it too |
 | check_red | red/checks, question/no_change | The checks stay red | Give Claude more tries | Tell Claude; Start this part again |
-| setup | red/setup, red/setup_time | The setup commands failed | Run setup again | Change the time limit; Edit the commands |
+| setup | red/setup, red/setup_time | The setup commands failed | Run setup again | Let Claude find a fix; Change the time limit; Edit the commands |
 | review | blocker | Claude's review found points it could not fix | One more round | Go on without these fixes |
 | unsafe | denied_path/path, git_state, commit | The app undid a change that it does not allow | Continue | Start this part again |
 | cut | stuck/*, unfinished, error/run, legacy kinds | Claude stopped before the part was done | Continue | Start this part again |

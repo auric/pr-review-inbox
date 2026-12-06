@@ -100,6 +100,8 @@ const ENDED: Partial<Record<PhaseEventType, Row[]>> = { WAIT: [[null, "idle"]], 
 const PHASE_TABLE: Record<Phase, Partial<Record<PhaseEventType, Row[]>>> = {
   idle: {
     GO: [
+      // fix-setup-checks.md section 6.1: a waiting repair row comes before a setup that is due again.
+      ["repair", "following"],
       ["setup", "setup"],
       ["baseline", "baseline"],
       ["follow", "following"],
@@ -415,14 +417,25 @@ describe("phase machine (part-session.md section 9.3.3)", () => {
           pairs++;
         }
       }
-    // idle GO alone has 2^7 combinations.
-    expect(pairs).toBeGreaterThan(128);
+    // idle GO alone has 2^8 combinations.
+    expect(pairs).toBeGreaterThan(256);
   });
 
-  test("GO with every fact true picks setup; with no fact true it is refused", () => {
+  test("GO with every fact true picks the repair run; without repair it picks setup; with no fact true it is refused", () => {
     const all = Object.fromEntries(PHASE_GUARDS.map((g) => [g, true])) as PhaseContext;
-    expect(phaseStep("idle", "GO", all)).toEqual({ can: true, to: "setup" });
+    expect(phaseStep("idle", "GO", all)).toEqual({ can: true, to: "following" });
+    expect(phaseStep("idle", "GO", { ...all, repair: false })).toEqual({ can: true, to: "setup" });
     expect(phaseStep("idle", "GO")).toEqual({ can: false, to: "idle" });
+  });
+
+  // fix-setup-checks.md section 6.1: the repair run maps to following. It ends with WAIT or STOPPED, or goes on after a first cut.
+  test("repair: GO with repair alone goes to following, and following ends at idle by WAIT, STOPPED, or a second cut", () => {
+    expect(phaseStep("idle", "GO", { ...NO_FACTS, repair: true })).toEqual({ can: true, to: "following" });
+    expect(phaseStep("idle", "GO", { ...NO_FACTS, repair: true, setup: true, baseline: true })).toEqual({ can: true, to: "following" });
+    expect(phaseStep("following", "WAIT")).toEqual({ can: true, to: "idle" });
+    expect(phaseStep("following", "STOPPED")).toEqual({ can: true, to: "idle" });
+    expect(phaseStep("following", "RUN_CUT", { ...NO_FACTS, firstCut: true })).toEqual({ can: true, to: "following" });
+    expect(phaseStep("following", "RUN_CUT")).toEqual({ can: true, to: "idle" });
   });
 });
 
@@ -765,6 +778,7 @@ describe("machineMermaid", () => {
   test("the phase machine diagram (part-session.md section 9.3.7)", () => {
     expect(machineMermaid(phaseMachine)).toBe(`stateDiagram-v2
   [*] --> idle
+  idle --> following: GO if repair
   idle --> setup: GO if setup
   idle --> baseline: GO if baseline
   idle --> following: GO if follow

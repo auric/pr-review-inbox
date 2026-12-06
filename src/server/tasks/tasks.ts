@@ -228,8 +228,8 @@ const SQL = {
       cut_json = NULL
     WHERE state IN ('waiting', 'running') AND id NOT IN (SELECT value FROM json_each($keep))`,
   // docs/plans/review-v2/part-session.md section 2.5: the Claude steps whose run the restart cut. A resolve step has no snapshot.
-  cut: `SELECT id, task, part, run, cut_json AS cut FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
-    AND kind IN ('tests', 'implement', 'fix', 'instruct')`,
+  cut: `SELECT id, task, part, run, kind, item, cut_json AS cut FROM task_step WHERE state = 'running' AND run IS NOT NULL
+    AND part IS NOT NULL AND kind IN ('tests', 'implement', 'fix', 'instruct')`,
   // fix-setup-checks.md section 3.3: every Claude step whose run the restart cut, also a resolve step, gets its hooks folders emptied.
   cutHooks: `SELECT id, task, part FROM task_step WHERE state = 'running' AND run IS NOT NULL AND part IS NOT NULL
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')`,
@@ -255,14 +255,22 @@ const SQL = {
       AND json_type(detail_json, '$.instruct') = 'object' AND json_extract(detail_json, '$.instruct.result') IS NULL`,
   cancelSends: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
     WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'instruct' AND state = 'waiting'`,
+  cancelRepairs: `UPDATE task_step SET state = 'cancelled', ended_at = $now, detail_json = json_insert(detail_json, '$.notes[#]', $note)
+    WHERE task = $task AND ($part IS NULL OR part = $part) AND kind = 'fix' AND item = 'repair' AND state = 'waiting'`,
 };
 
 export const SEND_STOPPED = "Stopped. The message did not run. The text is back in the box.";
+export const REPAIR_STOPPED = "Stopped. The search for a fix did not start.";
 // ps4-plan.md WP-7: a Stop of the task, a Skip, or a Start again of the part ends each message that waits for the next GO. part null:
-// every part of the task.
+// every part of the task. fix-setup-checks.md section 6.2: a waiting repair row ends too.
 export function stopSends(db: Database, task: number, part: number | null, now = Date.now()) {
   db.query(SQL.stopSends).run({ task, part });
   db.query(SQL.cancelSends).run({ task, part, now, note: SEND_STOPPED });
+  cancelRepairs(db, task, part, now);
+}
+// fix-setup-checks.md section 6.2: a Hold of the part ends its waiting repair row too.
+export function cancelRepairs(db: Database, task: number, part: number | null, now = Date.now()) {
+  db.query(SQL.cancelRepairs).run({ task, part, now, note: REPAIR_STOPPED });
 }
 
 type StateRow = { state: TaskState; stopped_from: TaskState | null; size: TaskSize | null; version: number; settings_json: string };

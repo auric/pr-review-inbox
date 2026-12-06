@@ -499,7 +499,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
         kind: "question",
         cause: "red_before",
         step: (red[0] as Step).id,
-        text: 'Needs you: the check "test" of part 1 also failed on the part base. See why. Continue lets Claude try to fix it.',
+        text: 'Needs you: the check "test" of part 1 also failed on the part base. See why.',
       });
       expect(JSON.parse((red[0] as Step).detail_json).redBefore).toBe(true);
       expect(rowStatus(taskDto(s.db, s.t())).needsYou).toBe(true);

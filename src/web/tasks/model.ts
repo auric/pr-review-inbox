@@ -34,6 +34,8 @@ import {
   type PlanProblem,
   type PlanSeverity,
   REASON_EXITS,
+  REPAIR_MAX,
+  REPAIR_REASONS,
   type RepoAccess,
   START_MODES,
   type StartMode,
@@ -112,6 +114,8 @@ export type ActionKind =
   // ps5-plan.md sections 3 and 4.5: the resume options without ("Go on without these fixes") and leave ("Leave it", ready only).
   | "without"
   | "leave"
+  // fix-setup-checks.md section 5.3: the resume option repair ("Let Claude find a fix") with the part of the reason.
+  | "repair"
   // ps6-ps7-plan.md section 4, PS6-C: the PR comments of a task PR. sort-comments starts the reply run of the PR, send-comments sends the
   // Fix groups to the part session, push-post pushes and then posts the accepted replies, and post-replies posts them.
   | "sort-comments"
@@ -137,7 +141,8 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
     case "continue-part":
       return part === null ? null : { kind: "resume", part };
     case "setup":
-      return part === null ? null : { kind: "resume", option: "setup", part };
+    case "repair":
+      return part === null ? null : { kind: "resume", option: kind, part };
     case "hold":
     case "push":
       return part === null ? null : { kind, part };
@@ -320,6 +325,23 @@ const AGAIN_KEYS = new Set(
     .map(([key]) => key),
 );
 const reasonKey = (b: Pick<TaskBlocked, "kind" | "cause">) => (b.cause ? `${b.kind}/${b.cause}` : b.kind);
+// fix-setup-checks.md section 5.3: the repair rows of a part after its restart mark that count against REPAIR_MAX, as loop.ts counts
+// them. A row that the loop wrote again for the same click, and a row that a stop cancelled before its run, do not count.
+export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
+  const mark = Math.max(0, ...t.steps.filter((s) => s.part === part && s.kind === "commit" && s.item === "restart").map((s) => s.id));
+  return t.steps.filter(
+    (s) =>
+      s.part === part &&
+      s.id > mark &&
+      s.kind === "fix" &&
+      s.item === "repair" &&
+      s.detail.repair?.again !== true &&
+      !(s.state === "cancelled" && s.run === null),
+  ).length;
+}
+const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
+// The detail line of a reason at REPAIR_MAX.
+export const REPAIR_CAP_LINE = "Change the commands in Settings, Commands.";
 const holdOf = (part: number | null): Action[] => (part === null ? [] : [{ kind: "hold", label: "Hold", part }]);
 const againOf = (t: TaskDto, p: TaskPartDto): Action[] =>
   restartable(t, p) ? [{ kind: "restart", label: "Start this part again", part: p.id }] : [];
@@ -624,6 +646,8 @@ function workText(
     case "following":
       if (s.kind === "instruct")
         return isComments(s) ? `${runner} works on the PR comments${forRef}.` : `${runner} works on your instructions${forRef}.`;
+      // fix-setup-checks.md section 5.2: the repair run changes no file.
+      if (s.item === "repair") return `${runner} looks for why the commands${of} fail.`;
       return s.item === "points"
         ? `${runner} fixes the listed points${of}.`
         : `${runner} fixes the review points that you chose to fix${forRef}.`;
@@ -658,7 +682,7 @@ export const STAGE_TEXT: Record<RowPhase, string> = {
 export function stageBadge(t: Pick<TaskDto, "steps">, p: Pick<TaskPartDto, "id" | "state">): string | null {
   const s = partStep(t, p.id);
   const stage = s && rowPhase(s);
-  const text = stage ? STAGE_TEXT[stage] : null;
+  const text = s?.kind === "fix" && s.item === "repair" ? "Find a fix" : stage ? STAGE_TEXT[stage] : null;
   return text === PART_STATE_TEXT[p.state] ? null : text;
 }
 
@@ -781,7 +805,9 @@ const DOING: Partial<Record<TaskStepDto["kind"], string>> = {
 // spec.md section 6.22.9: the plan check and its repair are spec steps with an item.
 const SPEC_ITEMS: Record<string, string> = { check: "checking the plan", repair: "writing the plan again" };
 const doingOf = (s: TaskStepDto): string[] => {
-  const d = (s.kind === "spec" && s.item ? SPEC_ITEMS[s.item] : undefined) ?? DOING[s.kind];
+  const d =
+    (s.kind === "spec" && s.item ? SPEC_ITEMS[s.item] : undefined) ??
+    (s.kind === "fix" && s.item === "repair" ? "looking for why a command fails" : DOING[s.kind]);
   return d ? [d] : [];
 };
 
@@ -1060,9 +1086,15 @@ export function taskView(
     // own form (a plan change, an allow request, an open question), and resume refuses the slot wait.
     const leave: Action[] = t.state === "ready" ? [{ kind: "leave", label: "Leave it" }] : [];
     const go: Action = { kind: "resume", label: "Continue" };
+    // fix-setup-checks.md section 5.3: "Let Claude find a fix" on a failed setup or check with its step. At REPAIR_MAX it hides, and the
+    // detail line says what to do. The server refuses the same cases with 409.
+    const repairable = REPAIR_KEYS.has(reasonKey(b)) && b.step !== null && !!owner;
+    const capped = repairable && repairsOf(t, owner.id) >= REPAIR_MAX;
+    const fix: Action[] = repairable && !capped ? [{ kind: "repair", label: "Let Claude find a fix", part: owner.id }] : [];
     const blocked = (primary: Action | null, more: Action[], screen: Screen = "build"): TaskView => ({
       ...base,
       status: b.text,
+      ...(capped && { detail: REPAIR_CAP_LINE }),
       primary,
       more,
       screen,
@@ -1070,11 +1102,12 @@ export function taskView(
     });
     switch (b.kind) {
       case "red":
-        if (timedOutSetup(t)) return blocked({ kind: "time-limit", label: "Change the time limit" }, [...why, go, STOP]);
+        if (timedOutSetup(t)) return blocked({ kind: "time-limit", label: "Change the time limit" }, [...why, go, ...fix, STOP]);
         // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
-        if (b.cause === "check_env") return blocked({ kind: "resume", label: "Run the checks again" }, [...why, STOP, ...leave]);
+        if (b.cause === "check_env") return blocked({ kind: "resume", label: "Run the checks again" }, [...fix, ...why, STOP, ...leave]);
         // spec.md section 6.18.3, Checks: red checks after an update offer "Undo the update".
         return blocked(go, [
+          ...fix,
           ...(t.canUndoUpdate ? [{ kind: "undo-update", label: "Undo the update" } as const] : []),
           ...again,
           ...why,
@@ -1087,6 +1120,8 @@ export function taskView(
         // check-fix.md: a question of the app, such as a fix step that changed no file, names its step. pushback.md: each push-back
         // question has its point.
         const open = openQuestions(t, "loop");
+        // fix-setup-checks.md section 5.3: on red_before, "Let Claude find a fix" is the main button, and Continue moves to More.
+        if (!open.length && fix[0]) return blocked(fix[0], [go, ...again, ...why, STOP, ...leave]);
         if (!open.length) return blocked(go, [...again, ...why, STOP, ...leave]);
         const judge = open.every((q) => q.point !== null);
         const label = !judge ? "Answer the question" : open.length === 1 ? "Judge the push-back" : `Judge ${open.length} push-backs`;

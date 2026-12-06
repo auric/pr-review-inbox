@@ -461,6 +461,8 @@ export type ImplementRunStart = {
   // part-session.md section 2.2: ImplementSpec keep, resume, and live. Each gate of SESSION_GATES that is off drops its field. after()
   // gets the kept transcript in o.kept.
   session?: { keep: string; resume?: string; live?: boolean };
+  // docs/plans/review-v2/fix-setup-checks.md section 5.2: ImplementSpec readOnly, for a repair run.
+  readOnly?: true;
   started: (db: Database, run: number) => void;
   // A note of the run for the Log while it runs, such as the loop warning (part-session.md section 2.10).
   // each: a user message (part-session.md section 2.9) gets a note for each send, also with the same text.
@@ -2318,6 +2320,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 advisor: j.profile.advisor,
                 timeoutMs: t.timeoutMs,
                 ...(!t.noExplorer && { explorer: explorerAgent(j.profile) }),
+                ...(t.readOnly && { readOnly: true as const }),
                 ...(t.shell && { shell: { ...t.shell, dataDir, origins: originsOf(settings.config()) } }),
                 ...(t.session && {
                   keep: t.session.keep,

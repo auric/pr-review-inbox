@@ -212,8 +212,8 @@ export function wtGit(wt: Worktree, args: string[], o: { stdin?: string; extra?:
   });
 }
 
-// git that blocks, for the restart recovery inside a database transaction (tasks.ts recoverTasks). The recovery only compares, so the
-// calls must not write. GIT_OPTIONAL_LOCKS=0 as in wtGit.
+// git that blocks, for the restart recovery inside a database transaction (tasks.ts recoverTasks). The recovery only compares, apart
+// from the put-back of a cut repair run (fix-setup-checks.md section 5.2). GIT_OPTIONAL_LOCKS=0 as in wtGit.
 const SYNC_MS = 60_000;
 export function gitSync(args: string[], env: Record<string, string>, cwd?: string): string {
   const p = Bun.spawnSync(["git", ...args], {
@@ -563,6 +563,33 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
     return file;
   } finally {
     await rm(tmp, RM_TREE);
+  }
+}
+
+// savePatch that blocks, for the put-back of a repair run (fix-setup-checks.md section 5.2), also inside the restart recovery. A list
+// file in place of stdin, because gitSync has no stdin.
+export function savePatchSync(wt: Worktree, file: string, paths: string[]): string | null {
+  const list = paths.filter((p) => p && !p.endsWith("/") && linksOn(wt.repo, p).length === 0);
+  if (!list.length) return null;
+  const tmp = mkdtempSync(join(tmpdir(), "rl-patch-"));
+  try {
+    const index = join(tmp, "index");
+    const from = join(tmp, "paths");
+    copyFileSync(join(wt.admin, "index"), index);
+    writeFileSync(from, `${list.join("\0")}\0`);
+    const git = (args: string[]) =>
+      gitSync(
+        [`--git-dir=${wt.admin}`, `--work-tree=${wt.repo}`, "--literal-pathspecs", ...args],
+        { ...wt.env, GIT_INDEX_FILE: index },
+        wt.repo,
+      );
+    git(["add", "-A", "--sparse", `--pathspec-from-file=${from}`, "--pathspec-file-nul"]);
+    const diff = git(["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"]);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, diff);
+    return file;
+  } finally {
+    rmSync(tmp, RM_TREE);
   }
 }
 

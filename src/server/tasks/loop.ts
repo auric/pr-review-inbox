@@ -33,6 +33,8 @@ import {
   limitText,
   PART_STATE_TEXT,
   type PartState,
+  REPAIR_MAX,
+  REPAIR_REASONS,
   RESOLVE_STOPS,
   RUN_LIMITS,
   refusedLine,
@@ -67,7 +69,7 @@ import { TIME_LIMIT_TEXT } from "../review/stream";
 import { repoPath } from "../review/validate";
 import { type BranchRemote, type ContextFile, cachePath, locked, longPath, noUrl } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
-import { buildShell, manifest } from "./capabilities";
+import { buildShell, manifest, partRepoLines } from "./capabilities";
 import { CHECK_KINDS, type ChecksResult, checkStep, envFault } from "./checks";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { movedReason } from "./gitstate";
@@ -103,6 +105,7 @@ import {
   baseCheckOf,
   budgetOf,
   buildsAtOnceOf,
+  cancelRepairs,
   currentPart,
   docsOf,
   dropSessions,
@@ -234,6 +237,14 @@ const NO_TEST_FILE = "Claude added or changed no test file.";
 const SETUP_WAITS = "This part waits for you. Act on the first reason first.";
 // The note of "Fix these too" with no open point.
 const NO_POINTS = "No point waits for a fix.";
+// fix-setup-checks.md sections 5.2 and 5.3: the 409 texts of "Let Claude find a fix", and the notes of a repair run.
+const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
+const NO_CHECK_STEP = "The reason names no failed setup or check step.";
+export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Commands.`;
+export const NO_FIX = "Claude found no fix.";
+export const REPAIR_QUOTE_LOST = "Claude named a cause, but the output of the failed commands does not hold its quote.";
+// The changed paths that context/step.md of a repair run lists.
+const REPAIR_PATHS = 200;
 // ps4-plan.md section 4: the texts of Hold, Skip, Start again, and the usage arm.
 const HOLD_WHEN = (ord: number) => `Hold works while Claude builds or fixes part ${ord}.`;
 const HOLD_FIRST = (ord: number) => `Hold part ${ord} first.`;
@@ -474,8 +485,12 @@ const madeOf = (before: ReadonlySet<string>, after: Seen) =>
     .sort();
 
 // context/failure.md of a fix step after red checks: the failed commands with the end of their output, each marked against the checks on
-// the part base. All tails together stay within FAILURE_TAIL (spec.md section 0, OUTPUT_TAIL: 32 KB sent to Claude).
-export function checkFailure(r: Extract<ChecksResult, { status: "ran" }>, base: readonly BaseRun[] | null = null): ContextFile {
+// the part base. All tails together stay within FAILURE_TAIL (spec.md section 0, OUTPUT_TAIL: 32 KB sent to Claude). A repair run gets
+// the commands of a stored check row (fix-setup-checks.md section 5.2).
+export function checkFailure(
+  r: Extract<ChecksResult, { status: "ran" }> | { commands: StepDetail["commands"] },
+  base: readonly BaseRun[] | null = null,
+): ContextFile {
   const failed = r.commands.filter((c) => c.exit !== 0 && !c.skipped);
   const skipped = r.commands.filter((c) => c.skipped).map((c) => oneLine(c.name));
   const each = Math.floor(FAILURE_TAIL / Math.max(1, failed.length));
@@ -617,6 +632,9 @@ type DriverMode = "build" | "instruct" | "update";
 const FOLLOW = "(kind = 'instruct' OR (kind = 'fix' AND item IN ('points', 'pushback')))";
 const isFollow = (r: { kind: string; item: string | null }) =>
   r.kind === "instruct" || (r.kind === "fix" && (r.item === "points" || r.item === "pushback"));
+// fix-setup-checks.md section 6.2: a repair row is a fix row with item repair. It leaves no work of its own.
+const NOT_REPAIR = "NOT (kind = 'fix' AND item IS 'repair')";
+const isRepair = (r: { kind: string; item: string | null }) => r.kind === "fix" && r.item === "repair";
 // ps6-ps7-plan.md AC-B392: the note of a comment run whose fixes a reset removed before their commit.
 const RESET_COMMENTS = "The app reset the work before its commit, so it writes no Fixed-in draft for this run.";
 // What a driver does first with the uncommitted work of each part that builds (build-redesign.md section 2.2). false: nothing. true:
@@ -697,7 +715,7 @@ const Q = {
     ORDER BY id DESC LIMIT 1`,
   // spec.md section 6.21.5: the last Claude step of a part that ended.
   lastClaude: `SELECT detail_json FROM task_step WHERE part = $part AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')
-    AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1`,
+    AND ${NOT_REPAIR} AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1`,
   // build-redesign.md section 2.2: the rows of a part after its last commit, with the run end of each Claude step.
   work: `SELECT s.id, s.kind, s.item, s.state, s.attempt, s.run, json_extract(s.detail_json, '$.patch') AS patch,
       CASE WHEN s.kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') THEN s.detail_json END AS detail_json,
@@ -709,8 +727,19 @@ const Q = {
   // spec.md section 6.7, Baseline: the checks on the part base, and whether the part ran them or a Claude step already.
   baseline: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item = 'base' AND state IN ('ok', 'failed')
     ORDER BY id DESC LIMIT 1`,
-  started: `SELECT 1 FROM task_step WHERE part = $part AND (kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')
+  // fix-setup-checks.md section 6.1: a repair row changes no file, so the baseline still runs after it.
+  started: `SELECT 1 FROM task_step WHERE part = $part AND ((kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') AND ${NOT_REPAIR})
     OR (kind = 'check' AND item = 'base' AND state IN ('ok', 'failed'))) LIMIT 1`,
+  // fix-setup-checks.md sections 5.3 and 6.1: the oldest waiting repair row of a part, and the repair rows that the user started. A row
+  // that the loop wrote again for the same click, and a row that a stop cancelled before its run, do not count.
+  repair: `SELECT id FROM task_step WHERE part = $part AND kind = 'fix' AND item = 'repair' AND state = 'waiting' AND id > ${MARK}
+    ORDER BY id LIMIT 1`,
+  repairs: `SELECT COUNT(*) AS n FROM task_step WHERE part = $part AND kind = 'fix' AND item = 'repair' AND id > ${MARK}
+    AND json_extract(detail_json, '$.repair.again') IS NOT 1 AND NOT (state = 'cancelled' AND run IS NULL)`,
+  lastRepair: `SELECT detail_json FROM task_step WHERE part = $part AND kind = 'fix' AND item = 'repair' AND state = 'ok' AND id > ${MARK}
+    ORDER BY id DESC LIMIT 1`,
+  // The check row before a fix row of the gate: its failure.md came from that row.
+  checkBefore: `SELECT id FROM task_step WHERE part = $part AND kind = 'check' AND item = $item AND id < $id ORDER BY id DESC LIMIT 1`,
   // part-session.md section 2.6: the last gate checks of a part (every check but setup and the baseline), and a Claude step after them.
   lastGate: `SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'check' AND item NOT IN ('setup', 'base')
     ORDER BY id DESC LIMIT 1`,
@@ -719,7 +748,7 @@ const Q = {
   setupMade: `SELECT json_extract(detail_json, '$.made') AS made FROM task_step WHERE part = $part AND kind = 'check' AND item = 'setup'
     AND id > ${MARK}`,
   claudeRan: `SELECT 1 FROM task_step WHERE part = $part AND run IS NOT NULL
-    AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') AND id > ${MARK} LIMIT 1`,
+    AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve') AND ${NOT_REPAIR} AND id > ${MARK} LIMIT 1`,
   // part-session.md section 9.3.3, guard review: the newest commit of Claude's work (no plan commit, line-end repair, plan change, or
   // restart mark), and the own reviews after it. The last own review of one repository at one head that ended ok (spec.md section 6.7).
   buildCommit: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'build' AND state = 'ok' AND id > ${MARK}
@@ -780,7 +809,7 @@ const Q = {
   unhold: `UPDATE task_part SET blocked_json = NULL, updated_at = $now WHERE id = $id AND task = $task
     AND json_extract(blocked_json, '$.kind') = 'held'`,
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
-  open: "SELECT id, kind, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
+  open: "SELECT id, kind, item, state FROM task_step WHERE part = $part AND state IN ('waiting', 'running') ORDER BY id",
   // ps4-plan.md section 2.3: unpushed is task_part.pushed NULL with no pushed task_pr row of the part.
   pushedPr: "SELECT 1 FROM task_pr WHERE part = $part AND pushed IS NOT NULL LIMIT 1",
   // Skip and Start again: the reasons and the open loop questions of the part go. Start again also drops the old heads.
@@ -1033,10 +1062,12 @@ export function createLoop(opts: LoopOptions) {
     enter(active, id, part);
     return true;
   };
-  // A waiting message (WP-7) does not keep the part busy: Skip and Start again end it (stopSends).
+  // A waiting message (WP-7) and a waiting repair row do not keep the part busy: Skip and Start again end them (stopSends).
   const partIdle = (db: Database, id: number, part: number) =>
     !active.get(id)?.has(part) &&
-    (db.query(Q.open).all({ part }) as { kind: string; state: string }[]).every((o) => o.kind === "instruct" && o.state === "waiting");
+    (db.query(Q.open).all({ part }) as { kind: string; item: string | null; state: string }[]).every(
+      (o) => (o.kind === "instruct" || isRepair(o)) && o.state === "waiting",
+    );
   // The version move of a change of a part row only.
   const bump = (db: Database, id: number, version: number) => {
     if (db.query(Q.bump).run({ id, version, now: now() }).changes !== 1) throw new Error(TASK_CHANGED);
@@ -1312,33 +1343,39 @@ export function createLoop(opts: LoopOptions) {
         o.row === undefined ? nextAttempt(c, mode, item) : (c.db.query(Q.rowAttempt).get({ id: o.row }) as { attempt: number }).attempt;
       const own = appFiles(c);
       const before = (await dirty(c.trees)).filter((p) => !own.has(p));
-      const session =
+      const repair = o.purpose === "repair";
+      let session =
         o.session !== undefined ? o.session : SESSION_MODES.has(mode) ? await sessionOf(c, o.purpose ?? "build", o.again === true) : null;
+      // fix-setup-checks.md section 5.2: a repair run joins the part session only when it resumes it. So the first build run of a part
+      // never resumes a repair run, and a repair run gets no continue files.
+      if (repair && session?.resume == null) session = null;
       // part-session.md section 2.13: a resolve fork gets no continue files. The dirty paths of a conflict stop are the unmerged files.
       const joined = !!session && mode !== "resolve";
-      const cont = joined ? await freshFiles(c, session.resume !== null) : null;
+      const cont = joined && !repair ? await freshFiles(c, session?.resume != null) : null;
       // check-fix.md item 1: a fix run that changes no file stops the fixes. spec.md section 6.18.2: a send that changes no file commits
       // nothing. A run that continues a cut run finishes kept changes, so it may change none. The command-made set after the run stays
       // out of the compare (fix-setup-checks.md section 4.2).
-      const snap = (mode === "fix" || mode === "instruct") && !o.extra?.length ? await seen(c.trees) : null;
+      const snap = (mode === "fix" || mode === "instruct") && !repair && !o.extra?.length ? await seen(c.trees) : null;
       const answers = stepAnswers(c.db, c.id);
       // spec.md section 6.17: the task text and the included files as they are at this step. Section 6.20.3: a part gets the files of the
       // task and of its own sub-tasks only.
       const task = taskFilesOf(c.db, dataDir, c.t, filesFor(c));
       const shell = shellOf(c, mode, item);
       // task-builder-v2.md section 4: the prompt states the tools of this run. A resolve run has no manifest.
+      const repoSet = repoSettings(c.db, c.t.project, c.t.repo);
       const caps = SHELL_STEPS.has(mode)
         ? manifest(shell, {
             repo: `${c.t.project}/${c.t.repo}`,
-            mode: repoSettings(c.db, c.t.project, c.t.repo).shellMode,
+            mode: repoSet.shellMode,
             origins: originsOf(settings.config()),
+            isolateHome: repoSet.isolateHome,
           })
         : null;
       const refused = SHELL_STEPS.has(mode) ? [...refusedOf(c.db, c.id)].map(refusedLine) : [];
       const extra = [...refused, ...rejectedLines(c, item), ...(cont ? [cont.line] : []), ...(o.extra ?? [])];
       const stepMd = o.step(attempt);
-      // spec.md section 6.21.5: a resolve step may make no new file.
-      const failure = mode === "resolve" ? o.failure : bashFailure(o.failure, bashLeft(c));
+      // spec.md section 6.21.5: a resolve step may make no new file, and a repair step makes none.
+      const failure = mode === "resolve" || repair ? o.failure : bashFailure(o.failure, bashLeft(c));
       let out: StepOutcome | null = null;
       const s = await startStep({
         db: c.db,
@@ -1374,6 +1411,7 @@ export function createLoop(opts: LoopOptions) {
         ...(session && { session }),
         ...(o.points && { points: true }),
         ...(o.tries && { tries: o.tries }),
+        ...(repair && { repair: true as const }),
         dirtyBefore: before,
         now,
       });
@@ -1964,7 +2002,7 @@ export function createLoop(opts: LoopOptions) {
           kind: "question",
           cause: "red_before",
           step: k.step,
-          text: `Needs you: ${checkList(old)} of part ${c.part.ord} also failed on the part base. See why. Continue lets Claude try to fix it.`,
+          text: `Needs you: ${checkList(old)} of part ${c.part.ord} also failed on the part base. See why.`,
         });
       }
       if (tries >= fixTries) {
@@ -2658,6 +2696,7 @@ export function createLoop(opts: LoopOptions) {
     const setups = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
     return {
       ...NO_FACTS,
+      repair: c.db.query(Q.repair).get({ part: c.part.id }) !== null,
       setup: readSetupMark(c.wt)?.hash !== setupHash(setups),
       baseline: !c.db.query(Q.started).get({ part: c.part.id }),
       follow: c.db.query(Q.follow).get({ part: c.part.id }) !== null,
@@ -2691,6 +2730,8 @@ export function createLoop(opts: LoopOptions) {
           await checks(c, "base", CHECK_KINDS, true);
           send(c, { type: "CLEAN" });
         } else if (at === "following") {
+          // fix-setup-checks.md section 6.1: the repair guard comes first, and a repair run always ends with a reason.
+          if (facts.repair) await repairRun(c);
           if (!(await followRun(c)) && c.mode !== "build") return;
           if (once) return;
         } else if (at === "building") await buildRun(c);
@@ -2788,6 +2829,124 @@ export function createLoop(opts: LoopOptions) {
       })();
     askPushbacks(c, r.step, back, points);
     return true;
+  }
+
+  // fix-setup-checks.md section 5.2: the repair run of the oldest waiting repair row. A read-only run finds why the failed commands of
+  // the check row of the reason fail. It always ends with a reason, in the order of the 5.2 table: claude() sets the reason of a denied
+  // path, a git state change, an allow request, a cut, and a failed run. Then an env cause, a code cause, and nothing usable. A cause
+  // counts only when the output of a failed command holds its quote. The phase is following at the start.
+  async function repairRun(c: Ctx): Promise<never> {
+    const q = c.db.query(Q.repair).get({ part: c.part.id }) as { id: number };
+    const row = (c.db.query(Q.renew).get({ id: q.id, part: c.part.id, task: c.id, now: now() }) as { id: number } | null)?.id ?? q.id;
+    const rep = stepDetailOf(c.db, row).repair as NonNullable<StepDetail["repair"]>;
+    const check = c.db.query(Q.step).get({ id: rep.step, task: c.id }) as StepRow;
+    const commands = stepDetail.parse(JSON.parse(check.detail_json)).commands;
+    const failed = commands.filter((x) => x.exit !== 0 && !x.skipped);
+    const setup = check.item === "setup";
+    const base = setup ? null : baselineOf(c);
+    const text = await repairFile(c, rep, failed, base);
+    const r = await claude(c, "fix", "repair", {
+      allow: allFiles(c),
+      step: () => text,
+      failure: checkFailure({ commands }, base),
+      row,
+      purpose: "repair",
+    });
+    const cause = r.result.checkCause;
+    const found = cause !== null && quoteFound(cause.quote, failed);
+    const quote = found ? oneLine(cause.quote) : "";
+    const next: TaskBlocked =
+      found && cause.cause === "env"
+        ? setup
+          ? {
+              kind: "red",
+              cause: "setup",
+              step: rep.step,
+              text: `Needs you: Claude says that the setup commands of part ${c.part.ord} fail outside the code: "${quote}". Fix the computer or the command, then click Continue.`,
+            }
+          : {
+              kind: "red",
+              cause: "check_env",
+              step: rep.step,
+              text: `Needs you: Claude says that the checks of part ${c.part.ord} fail outside the code: "${quote}". Fix the computer or the command, then run the checks again.`,
+            }
+        : found
+          ? {
+              ...rep.before,
+              text: `${rep.before.text} Claude says the change of this part breaks ${setup ? "the setup commands" : checkList(failed)}.${setup ? "" : " Continue runs the fixes."}`,
+            }
+          : { ...rep.before, text: `${rep.before.text} ${NO_FIX}` };
+    const d = stepDetailOf(c.db, r.step);
+    patchStep(c.db, r.step, {
+      repair: { ...(d.repair ?? rep), cause: found ? cause.cause : null, quote: found ? cause.quote : null, set: next },
+      notes: [...d.notes, ...(cause && !found ? [REPAIR_QUOTE_LOST] : []), ...(found ? [] : [NO_FIX])],
+    });
+    block(c, next);
+  }
+
+  // fix-setup-checks.md section 5.2, Inputs: context/step.md of a repair run. The reason, each failed command with its result and its
+  // run on the part base, the paths that the part changed since its base, every approved command, and the facts of the part repo.
+  async function repairFile(
+    c: Ctx,
+    rep: NonNullable<StepDetail["repair"]>,
+    failed: StepDetail["commands"],
+    base: readonly BaseRun[] | null,
+  ): Promise<ContextFile> {
+    const repo = repoSettings(c.db, c.t.project, c.t.repo);
+    const kindOf = new Map(repo.commands.map((x) => [x.id, x.kind]));
+    const own = appFiles(c);
+    const diff = (await wtGit(c.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", c.base])).split("\0");
+    const paths = [...new Set([...diff, ...(await dirty(c.trees))])].filter((p) => p && !own.has(p)).sort();
+    const result = (x: StepDetail["commands"][number]) =>
+      x.notRun
+        ? `did not start: ${oneLine(x.notRun)}`
+        : x.timedOut
+          ? `reached its time limit of ${limitText(x.timeoutSec ?? 0)}`
+          : `${x.exit === null ? "no exit code" : `exit ${x.exit}`} after ${x.ms} ms`;
+    const onBaseText = (x: StepDetail["commands"][number]) => {
+      const b = kindOf.get(x.id ?? "") === "setup" ? null : onBase(x, base);
+      if (!b) return "not run";
+      if (!b.red) return "green";
+      return b.same ? "red with the same argument list" : `red with \`${oneLine(b.argv.join(" "))}\``;
+    };
+    const lines = [
+      "# Find why a command fails",
+      "",
+      `- Part: ${c.part.ord}`,
+      // step.md is trusted. A reason text can hold a quote from command output, so only the reason key goes in.
+      `- Reason: ${rep.from}`,
+      "",
+      "## Failed commands",
+      "",
+      ...failed.flatMap((x) => [
+        `### ${oneLine(x.name)} (ID ${x.id ?? "none"}, kind ${kindOf.get(x.id ?? "") ?? "unknown"})`,
+        "",
+        `- Command: \`${oneLine(x.argv.join(" "))}\``,
+        `- Result: ${result(x)}`,
+        `- On the part base: ${onBaseText(x)}`,
+        "",
+      ]),
+      "## Paths that this part changed since its base",
+      "",
+      ...(paths.length
+        ? [
+            ...paths.slice(0, REPAIR_PATHS).map((p) => `- ${oneLine(p)}`),
+            ...(paths.length > REPAIR_PATHS ? [`- and ${paths.length - REPAIR_PATHS} more`] : []),
+          ]
+        : ["None."]),
+      "",
+      "## Approved commands",
+      "",
+      ...repo.commands.map(
+        (x) => `- ${x.id} (${x.kind}) ${oneLine(x.name)}: \`${oneLine(x.argv.join(" "))}\`, time limit ${limitText(x.timeoutSec)}`,
+      ),
+      "",
+      "## The part repo",
+      "",
+      ...partRepoLines({ commands: shellOf(c, "fix", "repair") !== null, isolateHome: repo.isolateHome }).map((l) => `- ${l}`),
+      "",
+    ];
+    return { name: "step.md", text: lines.join("\n") };
   }
 
   // part-session.md section 9.3.3: the build of one part. When no guard of GO holds, the part has no work: REVIEWED and PART_READY.
@@ -3006,7 +3165,9 @@ export function createLoop(opts: LoopOptions) {
     const r = db.query(Q.step).get({ id: row, task: id }) as { part: number; kind: StepMode; item: string };
     const attempt = (db.query(Q.attempt).get({ part: r.part, kind: r.kind, item: r.item }) as { n: number }).n;
     const next = insertStep(db, { task: id, part: r.part, kind: r.kind, item: r.item, attempt, state: "waiting" }, at);
-    const { instruct: info, findings } = stepDetailOf(db, row);
+    const { instruct: info, findings, repair } = stepDetailOf(db, row);
+    // fix-setup-checks.md section 5.3: one more run of the same click does not count against REPAIR_MAX.
+    if (repair) patchStep(db, next, { repair: { from: repair.from, step: repair.step, before: repair.before, again: true } });
     if (info)
       patchStep(db, next, {
         instruct: {
@@ -3647,6 +3808,38 @@ export function createLoop(opts: LoopOptions) {
     return { status: 202, task: dto(db, id) };
   }
 
+  // fix-setup-checks.md sections 5.3 and 6.4: option repair is "Let Claude find a fix" of a part. The reason of the part must be one of
+  // REPAIR_REASONS and name its failed check row. A reason of a fix run names the fix row, so the check row before it counts. The
+  // reason clears in the transaction that writes the waiting repair row, and the part runs on (GO takes the repair guard first). A reason
+  // that an earlier repair run left keeps the reason before that run, so the texts of the runs do not pile up.
+  function repairOf(db: Database, t: TaskRow, partId: number): TaskResult {
+    const id = t.id;
+    if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+    if (drivers.has(id) || closing) return conflict(db, id, BUSY);
+    const b = blockedOf(t);
+    const from = b ? (b.cause ? `${b.kind}/${b.cause}` : b.kind) : null;
+    if (!b || !REPAIR_REASONS.some((k) => k === from) || partOf(db, b) !== partId) return conflict(db, id, NO_REPAIR);
+    const row = b.step === null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
+    const check =
+      row?.kind === "check"
+        ? row.id
+        : row?.kind === "fix" && row.item !== null && row.item !== "repair"
+          ? ((db.query(Q.checkBefore).get({ part: partId, item: row.item, id: row.id }) as { id: number } | null)?.id ?? null)
+          : null;
+    const commands = check === null ? [] : stepDetailOf(db, check).commands;
+    if (check === null || !commands.some((x) => x.exit !== 0 && !x.skipped)) return conflict(db, id, NO_CHECK_STEP);
+    if ((db.query(Q.repairs).get({ part: partId }) as { n: number }).n >= REPAIR_MAX) return conflict(db, id, REPAIR_CAP);
+    const last = db.query(Q.lastRepair).get({ part: partId }) as { detail_json: string } | null;
+    const prior = last ? stepDetail.parse(JSON.parse(last.detail_json)).repair : null;
+    const before = prior?.set && Bun.deepEquals(prior.set, b) ? prior.before : b;
+    goOnReason(db, t, b, true, () => {
+      const attempt = (db.query(Q.attempt).get({ part: partId, kind: "fix", item: "repair" }) as { n: number }).n;
+      const step = insertStep(db, { task: id, part: partId, kind: "fix", item: "repair", attempt, state: "waiting" }, now());
+      patchStep(db, step, { repair: { from: from as string, step: check, before } });
+    });
+    return { status: 202, task: dto(db, id) };
+  }
+
   // The checks of a mutation: the task and its version.
   function load(db: Database, id: number, version: number): TaskRow | TaskResult {
     const t = taskRow(db, id);
@@ -3666,7 +3859,8 @@ export function createLoop(opts: LoopOptions) {
       first?.();
       if (b) setBlocked(db, { task: id, version: t.version }, null, now());
       if (!free(db, id)) return false;
-      if (step && isFollow(step) && step.state !== "ok") requeue(db, id, step.id);
+      // fix-setup-checks.md section 6.2: a repair run that failed, was cut twice, or that a restart cut runs once more, as a follow-up.
+      if (step && (isFollow(step) || isRepair(step)) && step.state !== "ok") requeue(db, id, step.id);
       return true;
     })();
     if (go) goOn(db, id, partOf(db, b), reset, b);
@@ -3912,6 +4106,7 @@ export function createLoop(opts: LoopOptions) {
       const b: TaskBlocked = { kind: "held", step: open.id, part: partId, text: HELD_TEXT(part.ord) };
       db.transaction(() => {
         db.query(Q.hold).run({ id: partId, task: id, b: JSON.stringify(b), now: now() });
+        cancelRepairs(db, id, partId, now());
         bump(db, id, t.version);
       })();
       review.cancelPart(db, id, partId);
@@ -4065,6 +4260,7 @@ export function createLoop(opts: LoopOptions) {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       if (input.option === "setup") return setupAgainOf(db, t, input.part ?? 0);
+      if (input.option === "repair") return repairOf(db, t, input.part ?? 0);
       if (input.part !== undefined) return resumePart(db, t, input.part);
       const b = blockedOf(t);
       const usage = (t.state === "implementing" || t.state === "ready") && b?.kind === "usage" ? b : null;

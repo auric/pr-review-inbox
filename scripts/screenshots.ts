@@ -20,6 +20,8 @@ const START_MS = 60_000;
 const RUN_MS = 60_000;
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 400, height: 860 };
+// The browser takes the locale and the time zone of this computer by default. The README shots use English text and one zone.
+const LOCALE = { locale: "en-US", timezoneId: "UTC" } as const;
 
 // Starts the demo and resolves when it prints its URL.
 function startDemo(temp: string): Promise<ChildProcess> {
@@ -130,7 +132,7 @@ async function review(page: Page, brief?: () => Promise<void>) {
 }
 
 async function shots(browser: Browser) {
-  const ctx = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce" });
+  const ctx = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
   const page = await ctx.newPage();
   await page.goto(`${BASE}/`);
   await openPr(page, "Take the cache lock");
@@ -332,6 +334,23 @@ async function shots(browser: Browser) {
   }
   await rest();
   await save(page, "task-update");
+  // fix-setup-checks.md section 5.3: a message adds a test that fails, and "bun test" also failed on the part base (scripts/demo.ts
+  // "implement:instruct"). The part stops at red_before, and "Let Claude find a fix" is the main button.
+  await page.locator("#tell-text").fill("Add a test for a write that throws.");
+  await page
+    .locator("[data-tell]")
+    .getByRole("button", { name: /^Send to / })
+    .click();
+  const repair = page.locator("[data-primary]", { hasText: "Let Claude find a fix" });
+  await repair.waitFor({ timeout: 3 * RUN_MS });
+  // The repair run names a code cause with a quote of the test output (scripts/demo.ts "implement:repair"). The reason comes back, and
+  // the Log tab shows the Find a fix row with the cause.
+  await repair.click();
+  await page.locator("[data-task-item]", { hasText: "Find a fix" }).waitFor({ timeout: 3 * RUN_MS });
+  await repair.waitFor({ timeout: 3 * RUN_MS });
+  await toTop(page.locator("[data-task]"));
+  await rest();
+  await save(page, "task-repair");
 
   // Settings > Commands: "Commands Claude may run" of the task repository, with the pattern of the plan (spec.md section 6.21.8).
   await page.goto(`${BASE}/settings/commands`);
@@ -361,7 +380,7 @@ async function shots(browser: Browser) {
   await save(page, "settings-quality");
   await ctx.close();
 
-  const narrow = await browser.newContext({ viewport: NARROW, colorScheme: "light", reducedMotion: "reduce" });
+  const narrow = await browser.newContext({ viewport: NARROW, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
   const phone = await narrow.newPage();
   await phone.goto(`${BASE}/`);
   await row(phone, "Take the cache lock").waitFor();
@@ -369,7 +388,7 @@ async function shots(browser: Browser) {
   await narrow.close();
 
   // The same view in the dark theme.
-  const dark = await browser.newContext({ viewport: WIDE, colorScheme: "dark", reducedMotion: "reduce" });
+  const dark = await browser.newContext({ viewport: WIDE, colorScheme: "dark", reducedMotion: "reduce", ...LOCALE });
   const night = await dark.newPage();
   await night.goto(`${BASE}/`);
   await openPr(night, "Take the cache lock");
@@ -381,7 +400,7 @@ async function shots(browser: Browser) {
   // Explain this PR (docs/plans/review-v2/spec.md section 3.1), after the inbox shots, so both of them show the same run record.
   // w opens the page, and its one button starts the run. The page shows the walkthrough with its diagram (scripts/demo.ts EXPLAIN).
   for (const scheme of ["light", "dark"] as const) {
-    const c = await browser.newContext({ viewport: WIDE, colorScheme: scheme, reducedMotion: "reduce" });
+    const c = await browser.newContext({ viewport: WIDE, colorScheme: scheme, reducedMotion: "reduce", ...LOCALE });
     const p = await c.newPage();
     await p.goto(`${BASE}/`);
     await openPr(p, "Take the cache lock");
@@ -406,7 +425,7 @@ async function shots(browser: Browser) {
   // lists the repositories with a base picker each and the proposal of the spec run. The build changes both repositories, so the PR
   // dialog has two rows. The task comes last, so the sidebar of the shots above keeps its task count, and after ABC-10688, so the fake CLI
   // gives it its own runs. The Build form lists only repositories with PRs, so the task starts through the API, as the page sends it.
-  const multi = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce" });
+  const multi = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
   const m = await multi.newPage();
   await m.goto(`${BASE}/`);
   const made = await m.evaluate(async () => {
@@ -448,7 +467,7 @@ async function shots(browser: Browser) {
   // A task with sub-tasks (spec.md section 6.20, scripts/demo.ts SUB_*): ABC-10730 of PROJ1/sample-repo-4. The plan screen lists each
   // sub-task with its start, then the Task view lists the rows after the first part is built. It comes after ABC-10720, so the fake
   // CLI gives it its own runs.
-  const subs = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce" });
+  const subs = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
   const s = await subs.newPage();
   await s.goto(`${BASE}/`);
   const created = await s.evaluate(async () => {

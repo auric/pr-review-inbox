@@ -7,13 +7,15 @@ import type { Database } from "bun:sqlite";
 import { NETWORK_TOOLS, type ShellMode, type StepMode } from "../../shared/task";
 import { checkRules, deniedPrograms, hostsOf, type StepShell } from "./shell";
 import { repoSettings } from "./tasks";
+import { SPARSE } from "./worktree";
 
 // A build host of Settings > Tasks (TB-11). No setting holds one yet, so production passes none.
 export type BuildHost = { name: string; alias: string; platform: string; dir: string };
 
 // repo: <project>/<repo> of the main repository. Its mode applies to every repository of the task (D5). commands: the build runs get the
 // Bash tool. rules: the saved patterns, with "Allow once" patterns for a step. denied: the programs that shell.json denies, besides git and
-// hosts (deniedPrograms). hosts: the Bitbucket and Jira host names. buildHosts: only when ssh runs.
+// hosts (deniedPrograms). hosts: the Bitbucket and Jira host names. buildHosts: only when ssh runs. isolateHome: the "Isolate home"
+// setting of the repository; absent or false: the lines name no HOME of the app-run commands.
 export type Capabilities = {
   repo: string;
   mode: ShellMode;
@@ -23,6 +25,7 @@ export type Capabilities = {
   denied: string[];
   hosts: string[];
   buildHosts: BuildHost[];
+  isolateHome?: boolean;
 };
 
 export const SHELL_MODE_TEXT: Record<ShellMode, string> = { allowlist: "Allowlist", any: "Most commands", unrestricted: "Unrestricted" };
@@ -48,7 +51,7 @@ export function buildShell(
 // shell: the shell that the run gets, null for no Bash tool. mode: the mode of the main repository.
 export function manifest(
   shell: StepShell | null,
-  i: { repo: string; mode: ShellMode; origins: readonly string[]; buildHosts?: readonly BuildHost[] },
+  i: { repo: string; mode: ShellMode; origins: readonly string[]; buildHosts?: readonly BuildHost[]; isolateHome?: boolean },
 ): Capabilities {
   const rules = shell?.rules ?? [];
   const denied = shell ? deniedPrograms(shell.mode, rules) : [];
@@ -62,6 +65,7 @@ export function manifest(
     denied,
     hosts: hostsOf(i.origins),
     buildHosts: ssh ? [...(i.buildHosts ?? [])] : [],
+    ...(i.isolateHome !== undefined && { isolateHome: i.isolateHome }),
   };
 }
 
@@ -73,8 +77,8 @@ export function capabilities(
   _runKind: Exclude<StepMode, "resolve"> | "interview" | "spec",
   origins: readonly string[] = [],
 ): Capabilities {
-  const mode = repoSettings(db, t.project, t.repo).shellMode;
-  return manifest(buildShell(db, t, origins), { repo: `${t.project}/${t.repo}`, mode, origins });
+  const { shellMode: mode, isolateHome } = repoSettings(db, t.project, t.repo);
+  return manifest(buildShell(db, t, origins), { repo: `${t.project}/${t.repo}`, mode, origins, isolateHome });
 }
 
 export const UNRESTRICTED_LINE =
@@ -82,8 +86,25 @@ export const UNRESTRICTED_LINE =
 export const NO_COMMANDS_LINE = "Claude cannot run commands in this task. Pick a mode in Settings > Tasks.";
 export const TRY_FIRST_RULE = "Try a command before you say that you cannot run it. Quote the refusal when it comes.";
 
-// The prompt lines of a manifest. Each sentence has at most 20 words, except the pattern list of an allowlist.
-export function capabilityLines(m: Capabilities): string[] {
+// spec.md section 6.8: the paths that the sparse patterns hide, from SPARSE.
+const HIDDEN = [...new Set(SPARSE.filter((p) => p.startsWith("!")).map((p) => p.replace(/^!(\*\*)?\//, "")))];
+
+// fix-setup-checks.md section 9: the facts of the part repo. commands: the run has the Bash tool.
+export function partRepoLines(m: Pick<Capabilities, "commands" | "isolateHome">): string[] {
+  const home = m.isolateHome ? " HOME is a temp folder." : "";
+  return [
+    "The part repo is a git worktree. Its .git is a link to the app's git folder. Refs and config live in the shared folder.",
+    "The app's git runs no hook. A hook that a build writes to .git/hooks never runs on app commits.",
+    ...(m.commands ? ["The git in your Bash commands runs no hook. After each step, the app removes a hook that the step wrote."] : []),
+    `The app runs the approved commands in repo/, with no token.${home}`,
+    ...(m.commands ? ["Your Bash commands use your real HOME."] : []),
+    `Sparse checkout hides ${HIDDEN.join(", ")}. You cannot edit those paths.`,
+  ];
+}
+
+// The prompt lines of a manifest. Each sentence has at most 20 words, except the pattern list of an allowlist. readOnly: a repair run
+// has no Edit and no Write tool (fix-setup-checks.md section 5.2).
+export function capabilityLines(m: Capabilities, readOnly = false): string[] {
   const network = m.denied.filter((p) => NETWORK_TOOLS.includes(p));
   const other = m.denied.filter((p) => !NETWORK_TOOLS.includes(p));
   const hosts = m.hosts.length ? ` (${m.hosts.join(", ")})` : "";
@@ -107,7 +128,10 @@ export function capabilityLines(m: Capabilities): string[] {
     ...runs,
     `Every mode refuses git and each command that names the Bitbucket or Jira host${hosts}.`,
     "You have no CI token and no Jira or Bitbucket access.",
-    "The Read, Edit, and Write tools work only in the run folder.",
+    readOnly
+      ? "The Read tool works only in the run folder. You have no Edit or Write tool."
+      : "The Read, Edit, and Write tools work only in the run folder.",
+    ...partRepoLines(m),
     "The app commits after its checks. It pushes and opens the PRs only on a click of the user.",
     "With a submodule, the app opens the submodule PR first, and a person merges it.",
     'Then "Point <repo> at the merged commit" moves the submodule pointer.',
