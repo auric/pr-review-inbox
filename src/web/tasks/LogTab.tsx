@@ -352,7 +352,8 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   );
 }
 
-// fix-setup-checks.md section 7: the cause and the quote of a repair run, and Claude's summary. The notes of the row show the backstop.
+// fix-setup-checks.md section 7: the cause and the quote of a repair run, and the summary of the run. The notes of the row show the
+// backstop.
 const CAUSE_TEXT = { env: "outside the code", code: "the change of this part" } as const;
 function RepairLines({ d, runner }: { d: StepDetail; runner: string }) {
   const cause = d.repair?.cause;

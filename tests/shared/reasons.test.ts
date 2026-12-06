@@ -72,10 +72,13 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     const exits = entries.flatMap(([, x]) => [x.primary, ...x.other]);
     expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([]);
     const options = new Set(exits.flatMap((e) => ("option" in e && e.option ? [e.option] : [])));
-    expect([...options].sort()).toEqual(["disarm", "leave", "part", "without"]);
-    // part is the input field part, which names a task_part ID.
-    for (const option of options)
-      expect(taskResumeInput.safeParse({ version: 1, ...(option === "part" ? { part: 1 } : { option }) }).success).toBe(true);
+    // fix-setup-checks.md section 5.3: repair is "Let Claude find a fix", built with WP-FS4, so it is no planned exit.
+    expect([...options].sort()).toEqual(["disarm", "leave", "part", "repair", "without"]);
+    // part is the input field part, which names a task_part ID. repair takes the part of its reason.
+    for (const option of options) {
+      const input = option === "part" ? { part: 1 } : option === "repair" ? { option, part: 1 } : { option };
+      expect([option, taskResumeInput.safeParse({ version: 1, ...input }).success]).toEqual([option, true]);
+    }
   });
 
   // ps5-plan.md D2 (AC-B376): option setup takes part. part with any other option gives 400. part alone names a held part.
@@ -90,6 +93,8 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
       expect([option, ok({ option })]).toEqual([option, true]);
       expect([option, ok({ option, part: 2 })]).toEqual([option, false]);
     }
+    // fix-setup-checks.md section 5.3: option repair needs a part too.
+    expect([ok({ option: "repair", part: 2 }), ok({ option: "repair" })]).toEqual([true, false]);
   });
 
   test("Stop is an exit of every reason but the update reasons and held; a driver takes the primary exit only of slot and armed usage", () => {

@@ -114,7 +114,7 @@ export type ActionKind =
   // ps5-plan.md sections 3 and 4.5: the resume options without ("Go on without these fixes") and leave ("Leave it", ready only).
   | "without"
   | "leave"
-  // fix-setup-checks.md section 5.3: the resume option repair ("Let Claude find a fix") with the part of the reason.
+  // fix-setup-checks.md section 5.3: the resume option repair (the repair button "Let <runner> find a fix") with the part of the reason.
   | "repair"
   // ps6-ps7-plan.md section 4, PS6-C: the PR comments of a task PR. sort-comments starts the reply run of the PR, send-comments sends the
   // Fix groups to the part session, push-post pushes and then posts the accepted replies, and post-replies posts them.
@@ -1086,11 +1086,11 @@ export function taskView(
     // own form (a plan change, an allow request, an open question), and resume refuses the slot wait.
     const leave: Action[] = t.state === "ready" ? [{ kind: "leave", label: "Leave it" }] : [];
     const go: Action = { kind: "resume", label: "Continue" };
-    // fix-setup-checks.md section 5.3: "Let Claude find a fix" on a failed setup or check with its step. At REPAIR_MAX it hides, and the
+    // fix-setup-checks.md section 5.3: the repair button on a failed setup or check with its step. At REPAIR_MAX it hides, and the
     // detail line says what to do. The server refuses the same cases with 409.
     const repairable = REPAIR_KEYS.has(reasonKey(b)) && b.step !== null && !!owner;
     const capped = repairable && repairsOf(t, owner.id) >= REPAIR_MAX;
-    const fix: Action[] = repairable && !capped ? [{ kind: "repair", label: "Let Claude find a fix", part: owner.id }] : [];
+    const fix: Action[] = repairable && !capped ? [{ kind: "repair", label: `Let ${R} find a fix`, part: owner.id }] : [];
     const blocked = (primary: Action | null, more: Action[], screen: Screen = "build"): TaskView => ({
       ...base,
       status: b.text,
@@ -1120,7 +1120,7 @@ export function taskView(
         // check-fix.md: a question of the app, such as a fix step that changed no file, names its step. pushback.md: each push-back
         // question has its point.
         const open = openQuestions(t, "loop");
-        // fix-setup-checks.md section 5.3: on red_before, "Let Claude find a fix" is the main button, and Continue moves to More.
+        // fix-setup-checks.md section 5.3: on red_before, the repair button is the main button, and Continue moves to More.
         if (!open.length && fix[0]) return blocked(fix[0], [go, ...again, ...why, STOP, ...leave]);
         if (!open.length) return blocked(go, [...again, ...why, STOP, ...leave]);
         const judge = open.every((q) => q.point !== null);
