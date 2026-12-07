@@ -322,6 +322,11 @@ const FOLD: readonly (readonly [Extract<Variant, Part>, string, string])[] = [
   ],
   ["verify-scope", "Check scope", "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect."],
   ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
+  [
+    "show-unsure",
+    "Show unsure findings",
+    'At Balanced, an unsure finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
+  ],
 ];
 export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, string])[] = FOLD.map(
   ([v, label, description]) => [v, label, `${description} ${verdictText(v)}`] as const,
@@ -407,17 +412,19 @@ export function valueText(field: ShippedField, v: ProfileInput, names: { module:
 // The text of the "no flag" choice of an agent picker. An agent inherits the model and the effort of the main run.
 export const sameAsMain = (v: string | null | undefined) => (v ? `Same as the main run (${v})` : "Same as the main run");
 
-const SETUP_KEYS = ["skills", "alwaysSkills", "mcp", "server", "tools", "outcome"];
-// The skills, the Always use marks, the MCP picks, and the refuted findings choice of a profile. A mark needs its skill (profileInput).
+const SETUP_KEYS = ["skills", "alwaysSkills", "mcp", "server", "tools", "outcome", "unsure"];
+// The skills, the Always use marks, the MCP picks, and the refuted and unsure findings choices of a profile. A mark needs its skill
+// (profileInput).
 const setupOf = (d: Draft) => ({
   skills: [...d.skills],
   alwaysSkills: d.alwaysSkills.filter((id) => d.skills.includes(id)),
   mcp: d.mcp.map((m) => ({ server: m.server, tools: [...m.tools] })),
   outcome: d.verifier.outcome,
+  unsure: d.variants.includes("show-unsure"),
 });
 const setupText = (d: Draft) => JSON.stringify(setupOf(d), SETUP_KEYS);
 
-// The indexes of the other profiles whose skills, MCP picks, or refuted findings choice differ from those of profile i.
+// The indexes of the other profiles whose skills, MCP picks, or refuted or unsure findings choice differ from those of profile i.
 export function copyTargets(list: Draft[], i: number): number[] {
   const from = list[i];
   if (!from) return [];
@@ -453,8 +460,8 @@ export function change(list: Draft[], c: Change): Draft[] {
       if (!from || !targets.length) return list;
       return list.map((d, j) => {
         if (!targets.includes(j)) return d;
-        const { outcome, ...setup } = setupOf(from);
-        return { ...d, ...setup, verifier: { ...d.verifier, outcome } };
+        const { outcome, unsure, ...setup } = setupOf(from);
+        return { ...d, ...setup, verifier: { ...d.verifier, outcome }, variants: withVariant(d.variants, "show-unsure", unsure) };
       });
     }
     case "duplicate": {
@@ -504,6 +511,7 @@ export type Part =
   | "what-else"
   | "verify-scope"
   | "spec-focus"
+  | "show-unsure"
   | "model"
   | "model-id"
   | "effort"
@@ -607,7 +615,7 @@ export const profileLabel = (d: Draft, i: number) => d.name.trim() || `profile $
 
 const count = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : `no ${word}s`);
 export const setupSummary = (d: Draft, label: string) =>
-  `${label} has ${count(d.skills.length, "skill")} and ${count(d.mcp.length, "MCP server")}. Refuted findings: ${OUTCOME_NAME[d.verifier.outcome]}.`;
+  `${label} has ${count(d.skills.length, "skill")} and ${count(d.mcp.length, "MCP server")}. Refuted findings: ${OUTCOME_NAME[d.verifier.outcome]}.${d.variants.includes("show-unsure") ? " Show unsure findings: on." : ""}`;
 // ux-review S6: the fields in the Advanced fold of a profile. The fold summary names a problem in one of them.
 export const ADVANCED_FIELDS: readonly Field[] = ["maxTurns", "model", "advisor", "reviewerModel", "verifierModel"];
 const OPT_INS: readonly (readonly [Variant, string])[] = [
@@ -626,7 +634,7 @@ export const advancedSummary = (d: Draft, notFound: readonly string[] = []) =>
     count(d.mcp.length, "MCP server"),
   ].join(", ");
 export const copiedText = (label: string, n: number) =>
-  `Saved. ${count(n, "profile")} got the skills, MCP servers, and refuted findings choice of ${label}.`;
+  `Saved. ${count(n, "profile")} got the skills, MCP servers, and refuted and unsure findings choices of ${label}.`;
 // spec.md section 1.8: the names of the verifier outcomes in the editor.
 export const OUTCOME_NAME: Record<VerifierOutcome, string> = { hide: "Hide", demote: "Show last" };
 

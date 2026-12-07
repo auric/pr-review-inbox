@@ -482,7 +482,7 @@ test("an MCP server picked in the dialog gets only its ticked tools in the run",
   await expect(runRow(page)).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
 });
 
-test("Copy to all profiles asks first, then gives every profile the skills, MCP servers, and refuted findings choice in one save that a reload keeps", async ({
+test("Copy to all profiles asks first, then gives every profile the skills, MCP servers, and refuted and unsure findings choices in one save that a reload keeps", async ({
   page,
   request,
 }) => {
@@ -521,11 +521,13 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
 
   // The dialog names each profile that changes. Cancel changes nothing and gives the focus back.
   const copy = page.getByRole("button", { name: "Copy to all profiles from profile 1" });
-  await expect(copy).toHaveAccessibleDescription("Gives the other profiles these skills, MCP servers, and refuted findings choice.");
+  await expect(copy).toHaveAccessibleDescription(
+    "Gives the other profiles these skills, MCP servers, and refuted and unsure findings choices.",
+  );
   await copy.click();
-  const ask = page.getByRole("dialog", { name: "Copy the skills, MCP servers, and refuted findings choice of Review?" });
+  const ask = page.getByRole("dialog", { name: "Copy the skills, MCP servers, and refuted and unsure findings choices of Review?" });
   await expect(ask).toContainText(
-    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Each profile in the list gets the same skills, Always use marks, MCP servers, tools, and refuted findings choice. This replaces its current choices.",
+    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Each profile in the list gets the same skills, Always use marks, MCP servers, tools, and refuted and unsure findings choices. This replaces its current choices.",
   );
   await expect(ask.getByRole("list", { name: "Profiles that change" }).getByRole("listitem")).toHaveText([
     "Over-engineering",
@@ -542,7 +544,9 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   await copy.click();
   await ask.getByRole("button", { name: "Copy to 3 profiles" }).click();
   await expect(ask).toHaveCount(0);
-  await expect(status(page)).toHaveText("Saved. 3 profiles got the skills, MCP servers, and refuted findings choice of Review.");
+  await expect(status(page)).toHaveText(
+    "Saved. 3 profiles got the skills, MCP servers, and refuted and unsure findings choices of Review.",
+  );
   expect(puts.length - before).toBe(1);
   expect((await settingsApi(request)).profiles.map((p) => p.verifier.outcome)).toEqual(["demote", "demote", "demote", "demote"]);
   expect((await settingsApi(request)).profiles.map((p) => ({ skills: p.skills, alwaysSkills: p.alwaysSkills, mcp: p.mcp }))).toEqual([
@@ -566,8 +570,10 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   }
   // Nothing left to copy: the dialog says so and changes nothing.
   await page.getByRole("button", { name: "Copy to all profiles from profile 2" }).click();
-  const same = page.getByRole("dialog", { name: "Copy the skills, MCP servers, and refuted findings choice of Over-engineering?" });
-  await expect(same).toContainText("The other profiles have the same skills, MCP servers, and refuted findings choice.");
+  const same = page.getByRole("dialog", {
+    name: "Copy the skills, MCP servers, and refuted and unsure findings choices of Over-engineering?",
+  });
+  await expect(same).toContainText("The other profiles have the same skills, MCP servers, and refuted and unsure findings choices.");
   await same.getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(same).toHaveCount(0);
 });

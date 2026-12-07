@@ -170,6 +170,7 @@ async function setup() {
     { ...general, id: "tuned", name: "Tuned", maxTurns: 30, verifier: { mode: "on", model: "haiku", effort: "high" } },
     { ...general, id: "off", name: "Off", verifier: { mode: "off", model: null, effort: null } },
     { ...general, id: "obligations", name: "Obligations", variants: ["obligations"] },
+    { ...general, id: "unsure", name: "Unsure", variants: ["show-unsure"] },
     {
       ...general,
       id: "obligations-off",
@@ -518,6 +519,24 @@ describe("verify phase in a review run", () => {
         { text: "Must the cache stay warm?", why: "Reason 3." },
       ]);
       expect(d.run.summary?.verify).toMatchObject({ unsure: 2, questions: 1, confirmed: 1 });
+    },
+    SLOW,
+  );
+
+  test(
+    "the variant show-unsure: the profile switch marks the unsure finding, so it shows in main at balanced",
+    async () => {
+      const h = await setup();
+      h.runner.write({
+        fixture: h.stream(RESULT([F(0), F(1)])),
+        bySchema: { verify: { verify: VERIFY([V(1, "unsure"), V(2, "confirmed", { severity: "minor" })]) } },
+      });
+      const items = h.findings(await h.done(h.start("unsure")));
+      expect(items.map((i) => [h.payload(i).severity, checkOf(h.payload(i)), h.payload(i).showUnsure])).toEqual([
+        ["minor", "unsure", true],
+        ["minor", "checked", true],
+      ]);
+      expect(items.map((i) => displayGroup(h.payload(i), "balanced"))).toEqual(["main", "main"]);
     },
     SLOW,
   );

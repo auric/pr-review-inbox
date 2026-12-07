@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The hidden variant "show-unsure" (docs/eval/results.md, section "2026-11-29 next variants"): the display rule, the settle mark, and the
+// The opt-in variant "show-unsure" (docs/eval/results.md, section "2026-11-29 next variants"): the display rule, the settle mark, and the
 // eval rescore flag. No test starts the real CLI.
 import { describe, expect, test } from "bun:test";
 import { showUnsure } from "../../scripts/eval/rescore";

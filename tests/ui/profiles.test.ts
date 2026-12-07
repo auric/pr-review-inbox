@@ -324,8 +324,12 @@ describe("profile editor model", () => {
     expect(setupSummary(toDrafts([p("x", "X", { skills: ["a"] })])[0] as Draft, "X")).toBe(
       "X has 1 skill and no MCP servers. Refuted findings: Hide.",
     );
-    expect(copiedText("General", 1)).toBe("Saved. 1 profile got the skills, MCP servers, and refuted findings choice of General.");
-    expect(copiedText("General", 3)).toBe("Saved. 3 profiles got the skills, MCP servers, and refuted findings choice of General.");
+    expect(copiedText("General", 1)).toBe(
+      "Saved. 1 profile got the skills, MCP servers, and refuted and unsure findings choices of General.",
+    );
+    expect(copiedText("General", 3)).toBe(
+      "Saved. 3 profiles got the skills, MCP servers, and refuted and unsure findings choices of General.",
+    );
   });
 
   test("ux-review S6: the Advanced fold names the opt-in context and the tools, or a problem in its fields", () => {
@@ -362,6 +366,25 @@ describe("profile editor model", () => {
       model: null,
       effort: null,
     });
+  });
+
+  test("Show unsure findings: a stored profile without it parses with it off; copy carries it on and off and keeps other variants", () => {
+    const stored = { ...p("general", "General"), variants: undefined };
+    expect(profileList.parse([stored])[0]?.variants).toEqual([]);
+    const d = toDrafts([
+      p("general", "General", { variants: ["show-unsure"] }),
+      p("security", "Security", { variants: ["what-else"] }),
+      p("same", "Same", { variants: ["show-unsure", "stack"] }),
+    ]);
+    expect(copyTargets(d, 0)).toEqual([1]);
+    expect(setupSummary(d[0] as Draft, "General")).toBe(
+      "General has no skills and no MCP servers. Refuted findings: Hide. Show unsure findings: on.",
+    );
+    const on = change(d, { act: "copy", i: 0 });
+    expect(toProfiles(on).map((x) => x.variants)).toEqual([["show-unsure"], ["show-unsure", "what-else"], ["show-unsure", "stack"]]);
+    expect(profileList.safeParse(toProfiles(on)).success).toBe(true);
+    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["what-else"] } }), { act: "copy", i: 1 });
+    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
   });
 
   test("review-quality-2026.md item 6b: the check model saves and round-trips; empty means the main run model", () => {
@@ -488,7 +511,7 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the eight unproven variants with one short help line each; style55 has no switch yet", () => {
+  test("the Experimental fold has the nine unproven variants with one short help line each; style55 has no switch yet", () => {
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
       "lenses3",
       "handoff",
@@ -498,7 +521,14 @@ describe("stack, submodules, twice, and git history switches", () => {
       "what-else",
       "verify-scope",
       "spec-focus",
+      "show-unsure",
     ]);
+    // The user decision of 2026-12-05: "Show unsure findings" is an opt-in switch, and its help ends with its recorded verdict.
+    const [, unsureLabel, unsureHelp] = EXPERIMENTAL.find(([v]) => v === "show-unsure") ?? [];
+    expect(unsureLabel).toBe("Show unsure findings");
+    expect(unsureHelp?.startsWith("At Balanced, an unsure finding above nit shows in Drafts at minor")).toBe(true);
+    expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
+    expect(withVariant(["what-else"], "show-unsure", true)).toEqual(["show-unsure", "what-else"]);
     // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
     const [, label, help] = EXPERIMENTAL.find(([v]) => v === "what-else") ?? [];
     expect(label).toBe("What else?");
