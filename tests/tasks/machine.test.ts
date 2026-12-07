@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The task and part machines (docs/plans/review-v2/spec.md section 6.2), the phase machine (part-session.md section 9.3.3), and
+// The task and part machines (docs/plans/review-v2/spec.md section 6.2), the phase machine (part-session.md section 9.3.3), the
+// command change decision machine (fix-setup-checks.md section 6.3), and
 // advance(): every (state, event) pair, the guards, reachability, the senders, the purity rules, the Mermaid diagrams, and the writes
 // with the version check (AC-B250 to AC-B252).
 import type { Database } from "bun:sqlite";
@@ -23,19 +24,24 @@ import {
   PHASES,
   type Phase,
   type PhaseContext,
+  PROPOSAL_EVENTS,
   partMachine,
   phaseMachine,
+  proposalMachine,
   RESERVED,
   TASK_EVENTS,
   type TaskContext,
   taskMachine,
 } from "../../src/server/tasks/machine";
+import { decide } from "../../src/server/tasks/proposals";
 import { advance, advancePart, recoverTasks, SEND_STOPPED, stopForRun, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import {
   EXTERNAL_STATES,
   type ExternalState,
   PART_STATES,
   type PartState,
+  PROPOSAL_DECISIONS,
+  type ProposalDecision,
   TASK_STATE_TEXT,
   TASK_STATES,
   type TaskState,
@@ -336,6 +342,81 @@ describe("checklist item machine (task-builder-v2.md section 11.4)", () => {
         "  open --> waived: WAIVE",
         "  done --> open: REOPEN",
         "  waived --> open: REOPEN",
+      ].join("\n"),
+    );
+  });
+});
+
+// fix-setup-checks.md section 6.3: the decision of one command change. The repair run adds it in state open. APPROVE needs same: the
+// approved command still equals old. A pair that the table leaves out is refused.
+const PROPOSAL_TABLE: Record<ProposalDecision, Partial<Record<(typeof PROPOSAL_EVENTS)[number], ProposalDecision>>> = {
+  open: { APPROVE: "approved", DISCARD: "discarded", DROP: "discarded" },
+  approved: {},
+  discarded: {},
+};
+
+describe("command change decision machine (fix-setup-checks.md section 6.3)", () => {
+  const step = (state: ProposalDecision, type: (typeof PROPOSAL_EVENTS)[number], same: boolean) => {
+    const snapshot = proposalMachine.resolveState({ value: state, context: { same } });
+    const [next, actions] = transition(proposalMachine, snapshot, { type });
+    expect(actions).toEqual([]);
+    return { can: snapshot.can({ type }), to: next.value as ProposalDecision };
+  };
+
+  test("its states are the stored decisions, its events are the table, and the run adds a change in open", () => {
+    expect(Object.keys(proposalMachine.config.states ?? {}).sort()).toEqual([...PROPOSAL_DECISIONS].sort());
+    expect([...new Set(Object.values(PROPOSAL_TABLE).flatMap((row) => Object.keys(row)))].sort()).toEqual([...PROPOSAL_EVENTS].sort());
+    expect(initialTransition(proposalMachine)[0].value).toBe("open");
+  });
+
+  test("guard grid: each state and event with same true and false; APPROVE needs same, DISCARD and DROP do not", () => {
+    for (const same of [false, true])
+      for (const state of PROPOSAL_DECISIONS)
+        for (const type of PROPOSAL_EVENTS) {
+          const row = PROPOSAL_TABLE[state][type];
+          const to = row && (type !== "APPROVE" || same) ? row : null;
+          expect({ state, type, same, ...step(state, type, same) }).toEqual({ state, type, same, can: to !== null, to: to ?? state });
+        }
+  });
+
+  test("decide() follows the machine and gives null for a refused event", () => {
+    expect(decide("open", "APPROVE", true)).toBe("approved");
+    expect(decide("open", "APPROVE", false)).toBeNull();
+    expect(decide("open", "DISCARD")).toBe("discarded");
+    expect(decide("open", "DROP")).toBe("discarded");
+    for (const s of ["approved", "discarded"] as const)
+      for (const type of PROPOSAL_EVENTS) expect({ s, type, to: decide(s, type, true) }).toEqual({ s, type, to: null });
+  });
+
+  test("each state is reachable; approved and discarded are final, so a decided change never opens again", () => {
+    const { seen, leaves } = explore(proposalMachine, PROPOSAL_EVENTS, () => [{ same: false }, { same: true }]);
+    expect([...seen].sort()).toEqual([...PROPOSAL_DECISIONS].sort());
+    expect([...(leaves.get("open") ?? [])].sort()).toEqual(["approved", "discarded"]);
+    for (const s of ["approved", "discarded"] as const) expect(proposalMachine.config.states?.[s]?.type).toBe("final");
+  });
+
+  test("proposals.ts is the only writer of a decision, and each event has a sender", () => {
+    const root = join(import.meta.dir, "../../src");
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f));
+    // decide() and the initial state of the machine give every stored decision.
+    const writers = files.filter((f) => /decision: "(open|approved|discarded)"/.test(readFileSync(join(root, f), "utf8")));
+    expect(writers).toEqual([]);
+    const senders = files.filter((f) => /\bdecide\(/.test(readFileSync(join(root, f), "utf8"))).map((f) => f.replaceAll("\\", "/"));
+    expect(senders.sort()).toEqual(["server/tasks/loop.ts", "server/tasks/proposals.ts"]);
+    const text = senders.map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+    for (const e of PROPOSAL_EVENTS) expect({ e, sent: text.includes(`"${e}"`) }).toEqual({ e, sent: true });
+  });
+
+  test("the Mermaid diagram", () => {
+    expect(machineMermaid(proposalMachine)).toBe(
+      [
+        "stateDiagram-v2",
+        "  [*] --> open",
+        "  open --> approved: APPROVE if same",
+        "  open --> discarded: DISCARD",
+        "  open --> discarded: DROP",
+        "  approved --> [*]",
+        "  discarded --> [*]",
       ].join("\n"),
     );
   });
@@ -679,7 +760,7 @@ describe("purity", () => {
       : Object.entries(v).flatMap(([k, x]) => [...(EFFECTS.includes(k) ? [`${path}.${k}`] : []), ...effectKeys(x, `${path}.${k}`)]);
 
   test("the machine configs have no entry, exit, or transition actions and no invoke", () => {
-    for (const m of [taskMachine, partMachine, phaseMachine]) {
+    for (const m of [taskMachine, partMachine, phaseMachine, proposalMachine]) {
       expect(effectKeys(m.config, m.id)).toEqual([]);
       expect(Object.keys(m.implementations.actions)).toEqual([]);
       expect(Object.keys(m.implementations.actors)).toEqual([]);

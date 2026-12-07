@@ -8,9 +8,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createApp } from "../../src/server/app";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
-import { TASK_CHANGED } from "../../src/server/tasks/tasks";
+import { repoSettings, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
-import type { TaskBlocked } from "../../src/shared/task";
+import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
 import { cleanupAll, setup } from "./loop-fixture";
 
 for (const m of ["tasks/routes", "tasks/loop", "tasks/tasks"])
@@ -33,6 +33,8 @@ const STATES = [
   "held",
   "question",
   "allow",
+  // fix-setup-checks.md section 6.4: a repair run proposes a change of the test command.
+  "command",
   "usage",
   "usage_armed",
   "ready",
@@ -50,6 +52,7 @@ const ROUTES: Route[] = [
   { name: "answers", method: "POST", pattern: "answers", body: { answers: [] } },
   { name: "answer", method: "POST", pattern: "answers", body: { answers: [{ question: ":question", text: "Use fast." }] } },
   { name: "allow", method: "POST", pattern: "allow", body: { step: ":step", decisions: [{ pattern: "make build", choice: "once" }] } },
+  { name: "commands", method: "POST", pattern: "commands/:step", body: { decisions: [{ n: 0, choice: "approve" }] } },
   { name: "docs", method: "PUT", pattern: "docs", body: { doc: "plan", text: ":plan" } },
   { name: "plan", method: "POST", pattern: "plan", body: { size: "small", commands: [] } },
   { name: "plan-again", method: "POST", pattern: "plan-again", body: { text: "Ask again." } },
@@ -107,6 +110,8 @@ const NOT_409: Record<State, Record<string, number>> = {
   // The form of the reason answers. An empty answer list is a 400 of the loop. Continue gets 409 with the form sentence.
   question: { ...READS, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
   allow: { ...READS, allow: 202, stop: 200, limit: 200, restart: 200 },
+  // Approve writes the command and starts the part. Continue gets 409 with the form sentence.
+  command: { ...READS, commands: 202, stop: 200, limit: 200, restart: 200 },
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
   usage: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200 },
   usage_armed: { ...READS, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
@@ -193,6 +198,7 @@ function seed(s: S, st: State): Ids {
     held: "implementing",
     question: "implementing",
     allow: "implementing",
+    command: "implementing",
     usage: "implementing",
     usage_armed: "implementing",
     ready: "pr_open",
@@ -209,8 +215,8 @@ function seed(s: S, st: State): Ids {
       .get({ t, state: partState[st], pushed: built ? "abc" : null }) as { id: number }
   ).id;
   // The step row of the reason. The state running gets its driver from enter().
-  const row = (kind: "check" | "implement", state: "ok" | "failed") =>
-    insertStep(s.db, { task: t, part, kind, item: kind === "check" ? "checks" : "build", state });
+  const row = (kind: "check" | "implement" | "fix", state: "ok" | "failed") =>
+    insertStep(s.db, { task: t, part, kind, item: kind === "check" ? "checks" : kind === "fix" ? "repair" : "build", state });
   const red = st === "red" || st === "ready_red";
   const step = red
     ? row("check", "failed")
@@ -218,7 +224,9 @@ function seed(s: S, st: State): Ids {
       ? row("implement", "failed")
       : st === "question" || st === "allow"
         ? row("implement", "ok")
-        : 1;
+        : st === "command"
+          ? row("fix", "ok")
+          : 1;
   let question = 1;
   if (st === "question")
     question = (
@@ -231,6 +239,29 @@ function seed(s: S, st: State): Ids {
     patchStep(s.db, step, {
       allowAsk: { requests: [{ pattern: "make build", command: "make build", reason: "The step runs make build." }], decisions: [] },
     });
+  if (st === "command") {
+    // The repair row of a red gate, with one open change of the approved test command.
+    const check = row("check", "failed");
+    const before: TaskBlocked = {
+      kind: "red",
+      cause: "checks",
+      step: check,
+      text: "Needs you: the checks of part 1 stay red after 3 tries.",
+    };
+    const test = repoSettings(s.db, "PROJ", "repo").commands.find((c) => c.kind === "test") as TaskCommand;
+    patchStep(s.db, step, {
+      repair: { from: "red/checks", step: check, before },
+      proposals: [
+        {
+          ...test,
+          argv: [process.execPath, "-e", "0"],
+          why: "The test command needs no mode file.",
+          old: { argv: test.argv, timeoutSec: test.timeoutSec },
+          decision: "open",
+        },
+      ],
+    });
+  }
   const usage = (armed: boolean): TaskBlocked => ({
     kind: "usage",
     step,
@@ -244,9 +275,11 @@ function seed(s: S, st: State): Ids {
       ? { kind: "question", cause: "claude", step, text: "Needs you: Claude asks: Which flag name?" }
       : st === "allow"
         ? { kind: "allow", step, text: "Needs you: Claude asks to allow a command." }
-        : st === "usage" || st === "usage_armed"
-          ? usage(st === "usage_armed")
-          : null;
+        : st === "command"
+          ? { kind: "command", step, text: "Needs you: Claude proposes a command change." }
+          : st === "usage" || st === "usage_armed"
+            ? usage(st === "usage_armed")
+            : null;
   if (st === "held") {
     const held: TaskBlocked = { kind: "held", step: null, part, text: "Part 1 is on hold. Its work is kept." };
     s.db.query("UPDATE task_part SET blocked_json = $b WHERE id = $id").run({ id: part, b: JSON.stringify(held) });
@@ -260,6 +293,7 @@ function seed(s: S, st: State): Ids {
     held: "implementing",
     question: "implementing",
     allow: "implementing",
+    command: "implementing",
     usage: "implementing",
     usage_armed: "implementing",
     ready: "ready",

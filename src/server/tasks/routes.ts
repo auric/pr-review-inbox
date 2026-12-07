@@ -31,6 +31,7 @@ import {
   taskAllowInput,
   taskAnswersInput,
   taskBaseInput,
+  taskCommandsInput,
   taskCommentsInput,
   taskCreateInput,
   taskDocInput,
@@ -291,6 +292,19 @@ export function createTaskRoutes(opts: {
           const { id } = c.req.valid("param");
           await loop.settle(id);
           return answer(c, loop.allow(db, id, c.req.valid("json")));
+        },
+      )
+      // fix-setup-checks.md section 5.4: Approve or Discard for each command change of a repair run.
+      .post(
+        "/tasks/:id/commands/:step",
+        stepParam,
+        body(taskCommandsInput, "Give the task version and Approve or Discard for each change."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, step } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, loop.commands(db, id, step, c.req.valid("json")));
         },
       )
       .put("/tasks/:id/docs", idParam, body(taskDocInput, "Invalid plan file."), (c) => {

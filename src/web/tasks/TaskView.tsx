@@ -29,6 +29,7 @@ import { TaskFiles } from "./Attachments";
 import { shellText } from "./allow";
 import { BaseField } from "./BranchSection";
 import { Checklist } from "./Checklist";
+import { COMMAND_FORM, CommandProposalForm } from "./CommandProposal";
 import { CommentGroups } from "./CommentGroups";
 import { DiffTab } from "./DiffTab";
 import { acceptedReplies, checkTracker, sortComments, type TaskAction, useSortRun, useTask, useTaskAction, useTaskRun } from "./data";
@@ -411,6 +412,8 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
         return (document.getElementById(QUESTIONS_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "allow":
         return (document.getElementById(ALLOW_FORM) as HTMLFormElement | null)?.requestSubmit();
+      case "commands":
+        return (document.getElementById(COMMAND_FORM) as HTMLFormElement | null)?.requestSubmit();
       case "edit-plan": {
         const d = docList(t)[0] ?? null;
         setTab("spec");
@@ -592,6 +595,17 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
       </Button>
     ) : a.kind === "allow" ? (
       <Button ref={primaryRef} data-primary type="submit" form={ALLOW_FORM} disabled={busy}>
+        {a.label}
+      </Button>
+    ) : a.kind === "commands" ? (
+      <Button
+        ref={primaryRef}
+        data-primary
+        type="submit"
+        form={COMMAND_FORM}
+        disabled={busy || hold !== null}
+        aria-describedby={hold !== null ? "command-hold" : undefined}
+      >
         {a.label}
       </Button>
     ) : (
@@ -1116,6 +1130,18 @@ function Content(props: {
         onSend={(decisions, shellWarning) =>
           props.onSend({ kind: "allow", step: t.allowAsk?.step ?? 0, decisions, ...(shellWarning && { shellWarning: true }) })
         }
+      />
+    );
+
+  if (b?.kind === "command" && t.commandAsk)
+    return (
+      <CommandProposalForm
+        key={t.commandAsk.step}
+        ask={t.commandAsk}
+        runner={runner}
+        repo={`${t.project}/${t.repo}`}
+        onHold={props.onHold}
+        onSend={(decisions) => props.onSend({ kind: "commands", step: t.commandAsk?.step ?? 0, decisions })}
       />
     );
 

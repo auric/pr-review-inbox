@@ -443,3 +443,77 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   await expect(second).toHaveCount(1);
   await expect(second.locator("[data-step-shell] p")).toHaveText(["Commands: allowlist, 0 patterns, 1 approved check"]);
 });
+
+// fix-setup-checks.md part C2 (WP-FS5): "Let Claude find a fix" proposes a change of the approved test command. Continue stays off until
+// the change has a choice. Approve saves the command, the gate runs it, and the build goes on to a green end.
+test("a repair run proposes a command change; Approve saves it, and the gate runs the new command", async ({ page }) => {
+  test.setTimeout(600_000);
+  const todo = { path: "repo/README.md", text: "# Sample todo\n" };
+  const argv = ["bun", "test", "--bail"];
+  await control("claude", {
+    ...CLAUDE,
+    spec: { ...SPEC, testing: { ...SPEC.testing, allow: [] } },
+    seq: {
+      "implement:build": [{ writes: [{ path: "repo/tests/readme.test.ts", text: README_TEST }, todo], ticks: { path: "*", ids: ["*"] } }],
+      "implement:fix": [{ writes: [{ path: "repo/README.md", text: "# Sample works\n" }] }],
+      // The plan approval stores the test command of the plan as cmd1.
+      "implement:repair": [
+        {
+          implement: {
+            summary: "The test command should stop at the first failure.",
+            done: true,
+            tests: [],
+            question: null,
+            specChange: "",
+            notes: [],
+            commandChange: [{ id: "cmd1", kind: "test", name: "test", argv, timeoutSec: 900, why: "Stop at the first failed test." }],
+            coverage: NO_COVERAGE,
+          },
+        },
+      ],
+    },
+  } satisfies ClaudeScenario);
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  await control("state", { task: true });
+  expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
+  const prs = (await api(page, "GET", "/api/prs")).json as { id: number; prId: number }[];
+  const prA = prs.find((p) => p.prId === 1001)?.id as number;
+  expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
+  await page.reload();
+
+  await buildTask(page, REPO);
+  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
+  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await taskPrefix(page);
+  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await primary(page).click();
+
+  const redBefore = 'Needs you: the check "test" of part 1 also failed on the part base. See why.';
+  await expect(status(page)).toHaveText(redBefore, { timeout: 180_000 });
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Needs you: Claude proposes a command change.", { timeout: 180_000 });
+  const form = page.getByRole("form", { name: /proposes a command change\.$/ });
+  await expect(form.locator('[data-argv="added"]')).toHaveText(["added: --bail"]);
+  await expect(form).toContainText("This changes the command for every task of PROJ1/sample-repo-2.");
+  // No choice is set, so Continue stays off. Nothing changed the approved commands yet.
+  await expect(primary(page)).toHaveText("Continue");
+  await expect(primary(page)).toBeDisabled();
+  const before = (await api(page, "GET", SETTINGS)).json as { commands: { id: string; argv: string[] }[] };
+  expect(before.commands.map((c) => [c.id, c.argv])).toEqual([["cmd1", ["bun", "test"]]]);
+  await form.getByRole("radio", { name: "Approve" }).check();
+  await expect(primary(page)).toBeEnabled();
+  await primary(page).click();
+
+  // The gate runs the saved command, and the fix run makes it green.
+  await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
+  const after = (await api(page, "GET", SETTINGS)).json as { commands: { id: string; argv: string[]; timeoutSec: number }[] };
+  expect(after.commands.map((c) => [c.id, c.argv, c.timeoutSec])).toEqual([["cmd1", argv, 900]]);
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.locator("[data-task-item]", { hasText: "Find a fix" }).locator('[data-proposal-decision="approved"]')).toHaveCount(1);
+  await expect(page.locator("[data-task-item]", { hasText: "bun test --bail" }).first()).toBeVisible();
+});

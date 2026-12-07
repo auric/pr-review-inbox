@@ -91,6 +91,8 @@ export type ActionKind =
   | "time-limit"
   // spec.md section 6.21.4: "Continue" sends the choice for each command that the step asks to allow.
   | "allow"
+  // fix-setup-checks.md section 7: "Continue" sends Approve or Discard for each command change.
+  | "commands"
   // spec.md section 6.20: the actions of a task with sub-tasks. Each one acts on the focused part.
   | "ask-again"
   | "start-now"
@@ -342,6 +344,29 @@ export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
 const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
 // The detail line of a reason at REPAIR_MAX.
 export const REPAIR_CAP_LINE = "Change the commands in Settings, Commands.";
+
+// fix-setup-checks.md section 7: the old and the new argument list item by item, by their longest common list. change: an item that
+// the new list drops (on the old line) or adds (on the new line).
+export type ArgvItem = { text: string; change: boolean };
+export function argvDiff(old: readonly string[], next: readonly string[]): { old: ArgvItem[]; next: ArgvItem[] } {
+  const at = (i: number, j: number) => (lcs[i] as number[])[j] as number;
+  const lcs = Array.from({ length: old.length + 1 }, () => new Array<number>(next.length + 1).fill(0));
+  for (let i = old.length - 1; i >= 0; i--)
+    for (let j = next.length - 1; j >= 0; j--)
+      (lcs[i] as number[])[j] = old[i] === next[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
+  const a: ArgvItem[] = [];
+  const b: ArgvItem[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.length || j < next.length) {
+    if (i < old.length && j < next.length && old[i] === next[j]) {
+      a.push({ text: old[i++] as string, change: false });
+      b.push({ text: next[j++] as string, change: false });
+    } else if (j >= next.length || (i < old.length && at(i + 1, j) >= at(i, j + 1))) a.push({ text: old[i++] as string, change: true });
+    else b.push({ text: next[j++] as string, change: true });
+  }
+  return { old: a, next: b };
+}
 const holdOf = (part: number | null): Action[] => (part === null ? [] : [{ kind: "hold", label: "Hold", part }]);
 const againOf = (t: TaskDto, p: TaskPartDto): Action[] =>
   restartable(t, p) ? [{ kind: "restart", label: "Start this part again", part: p.id }] : [];
@@ -1144,6 +1169,10 @@ export function taskView(
       case "allow":
         // spec.md section 6.21.4: Continue of the reason gives 409 until each command has a choice, so "Continue" sends the choices.
         return blocked(t.allowAsk ? { kind: "allow", label: "Continue" } : null, [STOP]);
+      case "command":
+        // fix-setup-checks.md section 7: "Continue" sends the choices, and Continue of the reason gives 409. The form keeps the button
+        // off until each change has a choice.
+        return blocked(t.commandAsk ? { kind: "commands", label: "Continue" } : null, [...why, STOP]);
       case "update":
         // spec.md section 6.18.4: "The update from <base> stopped: <reason>. The branch is as it was." REASON_EXITS: no Stop.
         return blocked(

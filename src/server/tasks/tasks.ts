@@ -173,6 +173,7 @@ import {
   repairNeeded,
   sentProblems,
 } from "./plan-check";
+import { dropProposals, staleProposal } from "./proposals";
 import { relatedWorkFile } from "./related";
 import { prRows, type RepoDeps, repoDtos, resolveTaskRepos, saveMainRepo, taskRepos, updateRepos } from "./repos";
 import { nextPart, type Schedule } from "./schedule";
@@ -267,6 +268,7 @@ export function stopSends(db: Database, task: number, part: number | null, now =
   db.query(SQL.stopSends).run({ task, part });
   db.query(SQL.cancelSends).run({ task, part, now, note: SEND_STOPPED });
   cancelRepairs(db, task, part, now);
+  dropProposals(db, task, part);
 }
 // fix-setup-checks.md section 6.2: a Hold of the part ends its waiting repair row too.
 export function cancelRepairs(db: Database, task: number, part: number | null, now = Date.now()) {
@@ -302,6 +304,8 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, facts: Fac
     // ps4-plan.md section 2.6: Stop and ready keep a held part row. CLOSE and FAIL clear it.
     if (state !== "implementing") db.query(SQL.clearWaits).run({ id: ref.task, all: state === "stopped" || state === "ready" ? 0 : 1 });
     if (state === "stopped") stopSends(db, ref.task, null, now);
+    // fix-setup-checks.md section 6.3: Close, the last merge, and a failure drop the open command changes too.
+    if (state === "done" || state === "failed") dropProposals(db, ref.task, null);
     // part-session.md section 9.3.1: ALL_MERGED and CLOSE delete the transcripts of the task.
     if (state === "done") dropSessions(db, { task: ref.task });
     return { status: 200, state, version: ref.version + 1 };
@@ -650,6 +654,8 @@ const Q = {
       shell_mode = excluded.shell_mode, bash_timeout_sec = excluded.bash_timeout_sec, task_cache = excluded.task_cache,
       run_checks = excluded.run_checks, updated_at = excluded.updated_at`,
   stepDetail: "SELECT detail_json FROM task_step WHERE id = $id",
+  // fix-setup-checks.md section 8: Approve of a command change writes the command list only.
+  setCommands: "UPDATE repo_task_settings SET commands_json = $commands, updated_at = $now WHERE project = $project AND repo = $repo",
   // spec.md section 6.21: the allowlist of a row that exists. The first warning time stays.
   saveAllow: `UPDATE repo_task_settings SET allow_json = $allow, shell_warned_at = COALESCE(shell_warned_at, $warned)
     WHERE project = $project AND repo = $repo`,
@@ -719,6 +725,12 @@ export function repoSettings(db: Database, project: string, repo: string): RepoT
     taskCache: r?.task_cache === 1,
     runChecks: r?.run_checks === 1,
   };
+}
+
+// fix-setup-checks.md section 5.4, Approve: the command list of a repository. The row exists, because a check of a task ran. false: no
+// row changed.
+export function setCommands(db: Database, project: string, repo: string, commands: readonly TaskCommand[], now = Date.now()): boolean {
+  return db.query(Q.setCommands).run({ project, repo, commands: JSON.stringify(commands), now }).changes === 1;
 }
 
 // spec.md section 6.21: the allowlist of a repository. warned: the first-use warning was accepted now. The row exists (Q.approve).
@@ -1609,6 +1621,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   const b = blockedOf(t);
   const ask = b?.kind === "allow" && b.step ? db.query(Q.stepDetail).get({ id: b.step }) : null;
   const allowAsk = ask ? stepDetail.parse(JSON.parse((ask as { detail_json: string }).detail_json)).allowAsk : null;
+  // fix-setup-checks.md section 7: the command changes of the repair row of the reason command, each with its stale check now.
+  const proposals = b?.kind === "command" && b.step ? (steps.find((s) => s.id === b.step)?.detail.proposals ?? []) : [];
   return {
     ...rowDto(db, t),
     originPr: t.origin_pr,
@@ -1692,6 +1706,10 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
         : 0,
     },
     allowAsk: allowAsk && b?.step ? { step: b.step, requests: allowAsk.requests, warning: repo.shellWarnedAt === null } : null,
+    commandAsk:
+      proposals.length && b?.step && proposals.every((p) => p.decision === "open")
+        ? { step: b.step, proposals: proposals.map((p) => ({ ...p, stale: staleProposal(p, repo.commands) })) }
+        : null,
     external: externalDtos(db, t.id),
   };
 }

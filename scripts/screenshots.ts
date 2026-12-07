@@ -351,6 +351,13 @@ async function shots(browser: Browser) {
   await toTop(page.locator("[data-task]"));
   await rest();
   await save(page, "task-repair");
+  // fix-setup-checks.md section 7: the second search proposes a change of the test command (scripts/demo.ts "implement:repair"). The
+  // panel shows the old and the new argument list. The change stays open, so Settings > Commands below keeps the approved command.
+  await repair.click();
+  await page.locator("#task-commands").waitFor({ timeout: 3 * RUN_MS });
+  await toTop(page.locator("[data-task]"));
+  await rest();
+  await save(page, "task-command");
 
   // Settings > Commands: "Commands Claude may run" of the task repository, with the pattern of the plan (spec.md section 6.21.8).
   await page.goto(`${BASE}/settings/commands`);

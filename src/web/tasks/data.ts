@@ -16,6 +16,7 @@ import type {
   RunDto,
   TaskAllowInput,
   TaskAnswersInput,
+  TaskCommandsInput,
   TaskContextDto,
   TaskCreateInput,
   TaskDiffDto,
@@ -217,6 +218,8 @@ export type TaskAction =
   | { kind: "fix"; part: number }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
   | { kind: "allow"; step: number; decisions: TaskAllowInput["decisions"]; shellWarning?: true }
+  // fix-setup-checks.md section 7: Approve or Discard for each command change of the repair step (202 after an Approve).
+  | { kind: "commands"; step: number; decisions: TaskCommandsInput["decisions"] }
   // spec.md section 6.18.6: a send of the Tell box, "Update from <base>", and "Undo the update". part: the focused part of a task
   // with sub-tasks (spec.md section 6.20.12); absent takes the part of the current state.
   | { kind: "instruct"; text: string; part?: number }
@@ -299,6 +302,10 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
           param,
           json: { version, step: a.step, decisions: a.decisions, ...(a.shellWarning && { shellWarning: a.shellWarning }) },
         }),
+      );
+    case "commands":
+      return read(
+        await tasks.commands[":step"].$post({ param: { ...param, step: String(a.step) }, json: { version, decisions: a.decisions } }),
       );
     case "instruct":
       return read(

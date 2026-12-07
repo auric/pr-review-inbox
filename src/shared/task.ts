@@ -233,6 +233,10 @@ export type SessionPurpose = (typeof SESSION_PURPOSES)[number];
 export const REPAIR_MAX = 3;
 // fix-setup-checks.md section 5.3: the reasons that offer "Let Claude find a fix".
 export const REPAIR_REASONS = ["red/setup", "red/setup_time", "red/check_env", "red/checks", "question/red_before"] as const;
+// fix-setup-checks.md sections 5.2 and 6.3: the command changes of one repair run, and the states of the decision of one change.
+export const COMMAND_CHANGES_MAX = 3;
+export const PROPOSAL_DECISIONS = ["open", "approved", "discarded"] as const;
+export type ProposalDecision = (typeof PROPOSAL_DECISIONS)[number];
 // part-session.md section 2.2: context/continue-diff.md of a fresh session holds at most this many bytes of the diff.
 export const CONTINUE_DIFF_MAX = 2 * 1024 * 1024;
 // spec.md section 6.18: the text of "Tell Claude" (MAX_QUESTION of spec.md section 0), the conflict stops of one repository in one
@@ -434,6 +438,8 @@ export const BLOCKED_KINDS = [
   "held",
   "stuck",
   "unfinished",
+  // fix-setup-checks.md section 6.4: a repair run proposes a command change.
+  "command",
 ] as const;
 export type BlockedKind = (typeof BLOCKED_KINDS)[number];
 // part-session.md section 9.4: Continue decides by kind and cause, never by text. Old rows have no cause.
@@ -499,6 +505,7 @@ const PATH = { primary: CONTINUE, other: [SEE_WHY, STOP, LEAVE] };
 const PLAIN = { primary: CONTINUE, other: [STOP] };
 // fix-setup-checks.md section 5.3: the resume option repair with the part. It hides at REPAIR_MAX.
 const REPAIR = exit("Let Claude find a fix", "POST /tasks/:id/resume", { option: "repair" });
+const CONTINUE_COMMANDS = exit("Continue", "POST /tasks/:id/commands/:step");
 
 // Key: "<kind>/<cause>", or "<kind>" for a kind without a cause. "usage/armed" is the usage reason with armed true.
 export const REASON_EXITS = {
@@ -536,6 +543,8 @@ export const REASON_EXITS = {
     other: [exit("Reject the change", "POST /tasks/:id/spec-change/:step"), STOP],
   },
   allow: { primary: exit("Allow", "POST /tasks/:id/allow"), other: [STOP] },
+  // fix-setup-checks.md section 6.4: Continue sends Approve or Discard for each command change.
+  command: { primary: CONTINUE_COMMANDS, other: [SEE_WHY, STOP] },
   "denied_path/path": PATH,
   "denied_path/git_state": PATH,
   "denied_path/commit": { primary: CONTINUE, other: [SEE_WHY, STOP] },
@@ -588,6 +597,20 @@ export const taskCommand = z.object({
   timeoutSec: z.number().int().min(1).max(COMMAND_TIMEOUT_MAX_SEC),
 });
 export type TaskCommand = z.infer<typeof taskCommand>;
+// fix-setup-checks.md sections 5.4 and 6.3: a command change of a repair run that passed the app checks. id null adds a setup command.
+// name and kind of a change to an approved command come from the store. old: the approved argv and time limit at the check, null for a
+// new command. decision: the state of the proposal machine (machine.ts).
+export const commandProposal = z.object({
+  id: commandId.nullable(),
+  kind: z.enum(COMMAND_KINDS),
+  name: z.string(),
+  argv: z.array(z.string()),
+  timeoutSec: z.number().int(),
+  why: z.string(),
+  old: z.object({ argv: z.array(z.string()), timeoutSec: z.number().int() }).nullable(),
+  decision: z.enum(PROPOSAL_DECISIONS),
+});
+export type CommandProposal = z.infer<typeof commandProposal>;
 
 // task-builder-v2.md section 6.2 (D9): the run order of the commands is setup, build, test, lint, and the list order inside a kind.
 export const byKind = <T extends { kind: CommandKind }>(list: readonly T[]): T[] =>
@@ -603,6 +626,39 @@ export function nameClash(list: readonly { name: string }[]): string | null {
   return null;
 }
 export const nameClashText = (name: string) => `Two commands have the name ${name}. Give each command its own name.`;
+
+// fix-setup-checks.md section 5.4, env form: the NAME=value items that `env` sets before the program, by the option rules of GNU
+// coreutils env and BSD env(1). split: an -S or --split-string item, which makes more arguments from one text, so the panel could not
+// show each variable and switch (R2). null: argv[0] is not env.
+export function envForm(argv: readonly string[]): { sets: string[]; split: boolean } | null {
+  const program = (argv[0] ?? "").split(/[\\/]/).at(-1)?.toLowerCase();
+  if (program !== "env" && program !== "env.exe") return null;
+  let split = false;
+  let i = 1;
+  for (; i < argv.length; i++) {
+    const a = argv[i] as string;
+    if (a === "--") {
+      i++;
+      break;
+    }
+    if (a.startsWith("--")) {
+      if (/^--split-string(=|$)/.test(a)) split = true;
+      if (/^--(unset|chdir|argv0|split-string)$/.test(a)) i++;
+      continue;
+    }
+    if (a === "-") continue;
+    if (!a.startsWith("-")) break;
+    // A cluster of short options. The first option that takes a value takes the rest of the item, or the next item.
+    const m = /[uCaSP]/.exec(a.slice(1));
+    if (m) {
+      if (m[0] === "S") split = true;
+      if (m.index === a.length - 2) i++;
+    }
+  }
+  const sets: string[] = [];
+  for (; i < argv.length && /^[^=]+=/.test(argv[i] as string); i++) sets.push(argv[i] as string);
+  return { sets, split };
+}
 
 // docs/plans/review-v2/spec.md section 6.21: the commands that Claude may run with the Bash tool. allowlist: the rules Bash(<pattern>).
 // any: every command except the fixed deny list. unrestricted: every command except git and the Bitbucket and Jira hosts
@@ -910,6 +966,8 @@ export const stepDetail = z.object({
     })
     .nullable()
     .default(null),
+  // fix-setup-checks.md section 6.3: a repair row. The command changes that passed the app checks, with their decisions.
+  proposals: z.array(commandProposal).default([]),
 });
 export type StepDetail = z.infer<typeof stepDetail>;
 // The keys with a default can be left out of a patch.
@@ -1241,6 +1299,28 @@ export const implementResult = z.object({
     .nullable()
     .default(null)
     .describe("env: a broken command, a missing tool, or a fault of the computer or the network. null: no check failure to judge."),
+  // fix-setup-checks.md section 8: the command changes of a repair run. The app checks each one (section 5.4) and drops a bad one with a
+  // note, so the name, the kind rules, and the time limit range are no schema caps. The argument list is exact: a cut list is wrong.
+  commandChange: z
+    .array(
+      z.object({
+        id: exact(z.string().max(40)).nullable().describe("The ID of an approved command in ./context/step.md. null adds a setup command."),
+        kind: z.enum(COMMAND_KINDS),
+        name: z.string().describe("The name of a new setup command. A change of an approved command keeps its name."),
+        // describe() gives a new schema, so it comes inside exact().
+        argv: exact(
+          z
+            .array(exact(z.string().max(1000)))
+            .max(MAX_TASK_COMMAND_ARGS)
+            .describe("The full new argument list. The first item is the program. No shell runs."),
+        ),
+        timeoutSec: z.number().describe("The time limit in seconds."),
+        why: z.string().max(300),
+      }),
+    )
+    .max(COMMAND_CHANGES_MAX)
+    .default([])
+    .describe("Only in a repair run: the changes of approved commands that make them work."),
   // task-builder-v2.md section 5.4 (D10): the open plan tasks that need the app or the user. The app moves each one to the checklist.
   outside: z
     .array(

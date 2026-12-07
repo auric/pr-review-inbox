@@ -553,6 +553,29 @@ runner.write({
           coverage: READ_FLUSH,
         },
       },
+      // fix-setup-checks.md section 5.4: the second "Let Claude find a fix" proposes a change of the approved test command. The plan
+      // approval stored it as cmd1. scripts/screenshots.ts leaves the change open.
+      {
+        implement: {
+          summary: "The new test waits for a slow write and reaches the default test time limit of bun.",
+          done: true,
+          tests: [],
+          question: null,
+          specChange: "",
+          notes: [],
+          commandChange: [
+            {
+              id: "cmd1",
+              kind: "test",
+              name: "test",
+              argv: ["bun", "test", "--timeout", "20000", "tests/"],
+              timeoutSec: 1200,
+              why: "The lock test waits for a slow write. Give each test 20 s, and run only the tests folder, not the bench files.",
+            },
+          ],
+          coverage: READ_FLUSH,
+        },
+      },
     ],
   },
   // The repair run holds the problems of the check, so it matches first.

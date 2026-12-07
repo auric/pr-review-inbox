@@ -45,6 +45,8 @@ import {
   allowProposal,
   BASH_TIMEOUT_MAX_SEC,
   BUILDS_AT_ONCE_CAP,
+  COMMAND_CHANGES_MAX,
+  type CommandProposal,
   commandId,
   type ExternalKind,
   type ExternalOwner,
@@ -1780,6 +1782,25 @@ export const taskAllowInput = z.object({
   shellWarning: z.literal(true).optional(),
 });
 export type TaskAllowInput = z.infer<typeof taskAllowInput>;
+// POST /api/tasks/:id/commands/:step (fix-setup-checks.md section 8): Approve or Discard for each command change of the step. n: the
+// index of the change. The argv comes from the stored change, never from this input.
+export const taskCommandsInput = z.object({
+  version,
+  decisions: z
+    .array(
+      z.object({
+        n: z
+          .number()
+          .int()
+          .min(0)
+          .max(COMMAND_CHANGES_MAX - 1),
+        choice: z.enum(["approve", "discard"]),
+      }),
+    )
+    .min(1)
+    .max(COMMAND_CHANGES_MAX),
+});
+export type TaskCommandsInput = z.infer<typeof taskCommandsInput>;
 // POST /api/tasks/:id/limit: lineBudget, "Change the limit" for this task (ps5-plan.md D1).
 export const taskLimitInput = z.object({ version, lineBudget: z.number().int().min(1).max(100_000) });
 // PUT /api/repos/:project/:repo/task-settings. spec_dir: a relative folder; {key} stands for the Jira key.
@@ -2069,6 +2090,9 @@ export type TaskPlanDto = {
 export type TaskShellDto = { mode: ShellMode; allow: AllowEntry[]; bashTimeoutSec: number; warned: boolean; checks: number };
 // The request of the step that waits on blocked kind allow. warning: "Allow for this repository" needs the first-use warning.
 export type TaskAllowAskDto = { step: number; requests: AllowRequest[]; warning: boolean };
+// fix-setup-checks.md section 7: the command changes of the repair row that the reason command names. n of a decision is the index in
+// proposals. stale: the approved command changed since the run, so Approve gives 409.
+export type TaskCommandAskDto = { step: number; proposals: (CommandProposal & { stale: boolean })[] };
 
 // One Jira sub-task of a task (spec.md section 6.20.8). statusAt: ms of the last status read. found: the branches and PRs that name the
 // key. parts: the task_part IDs that build or follow it. added, removed: ms of the status read that found the key new or gone.
@@ -2140,6 +2164,8 @@ export type TaskDto = TaskRowDto & {
   // spec.md section 6.21. allowAsk: null unless the task waits on blocked kind allow.
   shell: TaskShellDto;
   allowAsk: TaskAllowAskDto | null;
+  // fix-setup-checks.md section 7. null unless the task waits on blocked kind command.
+  commandAsk: TaskCommandAskDto | null;
   // docs/plans/task-builder-v2.md section 5.2: the checklist of the steps outside Claude, in order. Empty before the approval.
   external: TaskExternalDto[];
 };

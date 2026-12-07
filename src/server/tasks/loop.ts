@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { initialTransition, transition } from "xstate";
 import { indentBlock, oneLine } from "../../shared/consult";
-import type { TaskAllowInput, TaskAnswersInput, TaskCommentsInput, TaskResumeInput } from "../../shared/dto";
+import type { TaskAllowInput, TaskAnswersInput, TaskCommandsInput, TaskCommentsInput, TaskResumeInput } from "../../shared/dto";
 import { shortHash } from "../../shared/outcome";
 import type { FindingPayload } from "../../shared/review";
 import type { RunCut } from "../../shared/run-log";
@@ -96,6 +96,7 @@ import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachi
 import { noteTaskWaits } from "./notify";
 import { closedTask, type Docs, docNames, type Plan, parsePlan, parseTasks, partStepFile } from "./plan";
 import { type PreflightDeps, preflight } from "./preflight";
+import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
 import { groupsOf, liveTaskPart, NO_TASK_PR, sortedRun } from "./task-pr";
@@ -132,6 +133,7 @@ import {
   sessionRunning,
   setBaseMoves,
   setBlocked,
+  setCommands,
   setLowerHow,
   setSettings,
   setUsageArmed,
@@ -243,6 +245,9 @@ const NO_CHECK_STEP = "The reason names no failed setup or check step.";
 export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Commands.`;
 export const NO_FIX = "Claude found no fix.";
 export const REPAIR_QUOTE_LOST = "Claude named a cause, but the output of the failed commands does not hold its quote.";
+// fix-setup-checks.md sections 5.2 and 6.3: the reason command, and the texts of its form and its route.
+export const COMMAND_TEXT = "Needs you: Claude proposes a command change.";
+const NO_PROPOSAL = "No command change waits for this step.";
 // The changed paths that context/step.md of a repair run lists.
 const REPAIR_PATHS = 200;
 // ps4-plan.md section 4: the texts of Hold, Skip, Start again, and the usage arm.
@@ -998,21 +1003,25 @@ export function createLoop(opts: LoopOptions) {
   const blocks = (t: TaskRow) => t.blocked_json !== null && !softReason(blockedOf(t));
 
   // Sets the reason while the task builds, or while an instruct step or an update runs on a built part (spec.md section 6.18). block()
-  // also ends the driver. A reason never replaces the reason of another part (tasks.ts holdBlocked).
-  function reason(db: Database, id: number, b: TaskBlocked | null) {
-    db.transaction(() => {
+  // also ends the driver. A reason never replaces the reason of another part (tasks.ts holdBlocked). kept: a write that holds only when
+  // the reason holds, in the same transaction. Returns true when the task or a part row keeps the reason.
+  function reason(db: Database, id: number, b: TaskBlocked | null, kept?: () => void): boolean {
+    const set = db.transaction((): boolean => {
       const cur = taskRow(db, id);
-      if (cur?.state !== "implementing" && cur?.state !== "ready") return;
+      if (cur?.state !== "implementing" && cur?.state !== "ready") return false;
       if (b === null) setBlocked(db, { task: id, version: cur.version }, null, now());
-      else holdBlocked(db, cur, b, now());
+      else if (!holdBlocked(db, cur, b, now())) return false;
+      kept?.();
+      return true;
     })();
     changed(id);
+    return set;
   }
-  function block(c: Ctx, b: TaskBlocked): never {
+  function block(c: Ctx, b: TaskBlocked, kept?: () => void): never {
     // part-session.md section 9.4, queued reasons: a held part gets no reason. Its step ends as after a Stop.
     if (onHold(c.db, c.part.id)) throw new Halt();
     c.waited = true;
-    reason(c.db, c.id, b);
+    reason(c.db, c.id, b, kept);
     throw new Halt();
   }
 
@@ -2855,8 +2864,22 @@ export function createLoop(opts: LoopOptions) {
     const cause = r.result.checkCause;
     const found = cause !== null && quoteFound(cause.quote, failed);
     const quote = found ? oneLine(cause.quote) : "";
-    const next: TaskBlocked =
-      found && cause.cause === "env"
+    // fix-setup-checks.md section 5.4: the app checks of each command change, before any reason.
+    const repo = repoSettings(c.db, c.t.project, c.t.repo);
+    const state = async (p: string): Promise<FileState> => {
+      if (!(await wtGit(c.wt, ["ls-files", "-z", "--", p]))) return "untracked";
+      return (await wtGit(c.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", c.base, "--", p])) ? "changed" : "clean";
+    };
+    const { proposals, notes } = await checkChanges({
+      changes: r.result.commandChange,
+      commands: repo.commands,
+      repo: c.wt.repo,
+      task: taskDir(dataDir, c.db, c.id),
+      state,
+    });
+    const next: TaskBlocked = proposals.length
+      ? { kind: "command", step: r.step, text: COMMAND_TEXT }
+      : found && cause.cause === "env"
         ? setup
           ? {
               kind: "red",
@@ -2877,11 +2900,28 @@ export function createLoop(opts: LoopOptions) {
             }
           : { ...rep.before, text: `${rep.before.text} ${NO_FIX}` };
     const d = stepDetailOf(c.db, r.step);
+    const usable = found || proposals.length > 0;
     patchStep(c.db, r.step, {
       repair: { ...(d.repair ?? rep), cause: found ? cause.cause : null, quote: found ? cause.quote : null, set: next },
-      notes: [...d.notes, ...(cause && !found ? [REPAIR_QUOTE_LOST] : []), ...(found ? [] : [NO_FIX])],
+      notes: [...d.notes, ...notes, ...(cause && !found ? [REPAIR_QUOTE_LOST] : []), ...(usable ? [] : [NO_FIX])],
     });
-    block(c, next);
+    if (!proposals.length) block(c, next);
+    // fix-setup-checks.md section 6.3: the changes are open only together with the reason command, on the task or on the part row. A
+    // Stop or a hold in the meantime drops them.
+    let kept = false;
+    try {
+      block(c, next, () => {
+        patchStep(c.db, r.step, { proposals });
+        kept = true;
+      });
+    } catch (e) {
+      if (!kept)
+        patchStep(c.db, r.step, {
+          proposals: proposals.map((p) => ({ ...p, decision: decide(p.decision, "DROP") ?? p.decision })),
+          notes: [...stepDetailOf(c.db, r.step).notes, PROPOSALS_DROPPED],
+        });
+      throw e;
+    }
   }
 
   // fix-setup-checks.md section 5.2, Inputs: context/step.md of a repair run. The reason, each failed command with its result and its
@@ -2907,7 +2947,7 @@ export function createLoop(opts: LoopOptions) {
       const b = kindOf.get(x.id ?? "") === "setup" ? null : onBase(x, base);
       if (!b) return "not run";
       if (!b.red) return "green";
-      return b.same ? "red with the same argument list" : `red with \`${oneLine(b.argv.join(" "))}\``;
+      return b.same ? "red with the same argument list" : `red with \`${JSON.stringify(b.argv)}\``;
     };
     const lines = [
       "# Find why a command fails",
@@ -2921,7 +2961,8 @@ export function createLoop(opts: LoopOptions) {
       ...failed.flatMap((x) => [
         `### ${oneLine(x.name)} (ID ${x.id ?? "none"}, kind ${kindOf.get(x.id ?? "") ?? "unknown"})`,
         "",
-        `- Command: \`${oneLine(x.argv.join(" "))}\``,
+        // The JSON list, so that an argument with a space stays one item (tasks.ts commandsFile).
+        `- Command: \`${JSON.stringify(x.argv)}\``,
         `- Result: ${result(x)}`,
         `- On the part base: ${onBaseText(x)}`,
         "",
@@ -2938,7 +2979,8 @@ export function createLoop(opts: LoopOptions) {
       "## Approved commands",
       "",
       ...repo.commands.map(
-        (x) => `- ${x.id} (${x.kind}) ${oneLine(x.name)}: \`${oneLine(x.argv.join(" "))}\`, time limit ${limitText(x.timeoutSec)}`,
+        (x) =>
+          `- ${x.id} (${x.kind}) ${oneLine(x.name)}: \`${JSON.stringify(x.argv)}\`, time limit ${x.timeoutSec} s (${limitText(x.timeoutSec)})`,
       ),
       "",
       "## The part repo",
@@ -3729,9 +3771,11 @@ export function createLoop(opts: LoopOptions) {
       ? "Accept or reject the change to the spec first."
       : b?.kind === "allow"
         ? "Pick a choice for each command first."
-        : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
-          ? "Answer the question first."
-          : null;
+        : b?.kind === "command"
+          ? "Approve or discard each command change first."
+          : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
+            ? "Answer the question first."
+            : null;
 
   // spec.md section 6.18.2: a reason that the newest send left gives back the reason of the task before the send, once. Else the reason
   // clears. The next driver applies the Continue rule to the changes of the step first (settle). first: a write in the same transaction.
@@ -4442,6 +4486,46 @@ export function createLoop(opts: LoopOptions) {
       if (go) goOn(db, id, asked?.part ?? null, true);
       changed(id);
       return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/commands/:step (fix-setup-checks.md sections 5.4 and 6.3): Approve or Discard for each command change of the
+    // repair row that the reason command names. All choices apply in one transaction, or none. Approve needs the approved command to
+    // equal old, and the list after it must be valid. Any Approve writes commands_json of the repository, clears the reason, and the part
+    // goes on. All Discard gives back the reason before the repair click.
+    commands(db: Database, id: number, stepId: number, input: TaskCommandsInput): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const b = blockedOf(t);
+      const live = (t.state === "implementing" || t.state === "ready") && b?.kind === "command" && b.step === stepId;
+      const d = live ? stepDetailOf(db, stepId) : null;
+      const props = d?.proposals ?? [];
+      if (!b || !d?.repair || !props.length || props.some((p) => p.decision !== "open")) return conflict(db, id, NO_PROPOSAL);
+      if (drivers.has(id) || closing) return conflict(db, id, BUSY);
+      const given = new Map(input.decisions.map((x) => [x.n, x.choice]));
+      if (given.size !== input.decisions.length) return { status: 400, error: "Each change takes one choice." };
+      for (const n of given.keys()) if (n >= props.length) return { status: 400, error: `Claude proposed no change ${n + 1}.` };
+      if (given.size !== props.length) return { status: 400, error: "Pick Approve or Discard for each change." };
+      const repo = repoSettings(db, t.project, t.repo);
+      const next = props.map((p, n) =>
+        decide(p.decision, given.get(n) === "approve" ? "APPROVE" : "DISCARD", !staleProposal(p, repo.commands)),
+      );
+      if (next.some((x) => x === null)) return conflict(db, id, STALE_PROPOSAL);
+      const approved = props.filter((_, n) => next[n] === "approved");
+      const list = approved.length ? changedList(repo.commands, approved) : null;
+      if (typeof list === "string") return conflict(db, id, list);
+      const decided = () => {
+        if (list && !setCommands(db, t.project, t.repo, list, now())) throw new Error("The repository has no command settings.");
+        patchStep(db, stepId, { proposals: props.map((p, n) => ({ ...p, decision: next[n] as NonNullable<(typeof next)[number]> })) });
+      };
+      // As after Allow: no reason before comes back on a Stop of the next driver, because the changes are decided now.
+      const go = db.transaction((): boolean => {
+        decided();
+        setBlocked(db, { task: id, version: t.version }, approved.length ? null : (d.repair?.before ?? null), now());
+        return approved.length > 0 && free(db, id);
+      })();
+      if (go) goOn(db, id, partOf(db, b), true);
+      changed(id);
+      return { status: approved.length ? 202 : 200, task: dto(db, id) };
     },
 
     // POST /api/tasks/:id/limit. ps5-plan.md D1: "Change the limit" sets the line limit of the task while no driver runs. It needs no

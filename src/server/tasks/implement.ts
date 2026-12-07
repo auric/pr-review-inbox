@@ -764,16 +764,20 @@ const POINTS_LINES = [
   "When ./context/answers.md says to fix a point anyway, fix it and do not push back again. When you cannot fix it, set question.",
 ];
 
-// fix-setup-checks.md section 9, purpose repair. WP-FS4 has no commandChange field, so a wrong command goes into summary.
+// fix-setup-checks.md section 5.4: the note of a command change that a run other than a repair run returned.
+export const COMMAND_DROPPED = "Claude proposed a command change outside a repair run. The app dropped it.";
+
+// fix-setup-checks.md section 9, purpose repair.
 const REPAIR_LINES = (bash: boolean) => [
   "./context/failure.md holds the output of the failed commands. ./context/step.md lists the commands and the facts of the part repo.",
   "Find why the command fails. Change no file. You have no Edit or Write tool.",
   ...(bash ? ["Run the failing command first to see the failure."] : []),
   "Decide one cause. code: the change of this part breaks the command. env: the computer lacks a tool, a host, or a file. command: the approved argument list or time limit is wrong.",
   "For code or env, set checkCause and copy the line of the output that shows the cause into quote.",
-  "For command, set no checkCause. In summary, name the command ID and the argument list or time limit that works.",
+  "For command, propose the full new argument list in commandChange, with the command ID, the time limit, and why.",
   "Do not change the project to suit the app. The project must build in the part repo as in a normal clone.",
   "Do not propose a variable or switch that turns on CI mode, signing, uploads, or deploy steps.",
+  "A proposed command may not name a file in ./scratch, ./context, or ./out, or a file that this task changed. The app refuses it.",
 ];
 
 // part-session.md section 2.3, purpose comments (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B): the PR comments of the part.
@@ -1893,6 +1897,8 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             ...(undo ? undoNotes(undo, problems) : []),
             ...(keep && bashFiles.length ? [bashNote(bashFiles)] : []),
             ...(result?.notes ?? []),
+            // fix-setup-checks.md section 5.4: only a repair run can propose a command change.
+            ...(result?.commandChange.length && !i.repair ? [COMMAND_DROPPED] : []),
           ],
           summary: result?.summary ?? null,
           needsBase: result?.needsBase ? { reason: result.needsBaseReason } : null,

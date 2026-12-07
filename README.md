@@ -249,6 +249,10 @@ When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. 
 
 ![Let Claude find a fix as the main button, and a Find a fix row with its cause in the Log tab](docs/screenshots/task-repair.webp)
 
+Claude can also find that an approved command is wrong, such as its argument list or its time limit. Then it proposes a new command, and the task says "Claude proposes a command change." The panel shows the old and the new argument list, with each removed item struck through and each added item marked. It also shows the time limits, each variable that an `env` command sets, and why Claude proposes the change. Pick Approve or Discard for each change, then click Continue. The app saves a command only after you approve it, and it runs nothing before that. The change applies to every task of the repository, as in Settings, Commands. After an Approve, the part goes on and runs the changed commands. When you discard each change, the task asks you again as before. A change goes when you stop the task or start the part again. Approve gives an error when the command changed in Settings after Claude proposed it. A proposed command cannot name a path in the folders scratch, context, or out of the task. Its program cannot be a file of the repository that the task added or changed, or that git does not track. An `env` command in a proposal cannot set the variable CI. Claude cannot remove a command or add a command other than a setup command. The app drops such a change with a note in the Log tab. The app never changes your repository to make a command work.
+
+![The panel of a command change with the old and the new argument list, the time limits, and Approve or Discard](docs/screenshots/task-command.webp)
+
 #### Run limits
 
 Settings, App, Run limits holds "Review run time" and "Runs at once". Settings, Tasks, Task run limits holds the other limits. Each value applies to runs that start after the change.

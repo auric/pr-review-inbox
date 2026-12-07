@@ -7,16 +7,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createApp } from "../../src/server/app";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
-import { cutJson, insertStep, REPAIR_KEEP_NOTE, repairStore, snapRepair } from "../../src/server/tasks/implement";
-import { NO_FIX, REPAIR_CAP, REPAIR_QUOTE_LOST } from "../../src/server/tasks/loop";
-import { cancelRepairs, REPAIR_STOPPED, recoverTasks, stopSends } from "../../src/server/tasks/tasks";
+import {
+  COMMAND_DROPPED,
+  cutJson,
+  insertStep,
+  patchStep,
+  REPAIR_KEEP_NOTE,
+  repairStore,
+  snapRepair,
+} from "../../src/server/tasks/implement";
+import { COMMAND_TEXT, NO_FIX, REPAIR_CAP, REPAIR_QUOTE_LOST } from "../../src/server/tasks/loop";
+import { PROPOSALS_DROPPED, STALE_PROPOSAL } from "../../src/server/tasks/proposals";
+import { advance, cancelRepairs, REPAIR_STOPPED, recoverTasks, repoSettings, stopSends, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, patchFile } from "../../src/server/tasks/worktree";
-import type { TaskBlocked } from "../../src/shared/task";
+import type { TaskDto } from "../../src/shared/dto";
+import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
 import { echoImplement } from "../support/fake-claude";
 import { type Call, cleanupAll, MAX_TURNS, SLOW, type Step, setup, TEST_FILE, TICK, TODO, WORKS } from "./loop-fixture";
 
-for (const m of ["loop", "implement", "tasks"])
+for (const m of ["loop", "implement", "tasks", "proposals"])
   console.log(`repair.test.ts imported from ${Bun.resolveSync(`../../src/server/tasks/${m}`, import.meta.dir)}`);
 
 afterEach(cleanupAll);
@@ -34,6 +45,10 @@ const repair = async (s: S) => {
   await s.loop.idle(s.task);
 };
 const result = (checkCause: unknown = null) => ({ ...echoImplement(), checkCause });
+// The session token and the headers of a request to the app routes (comments.test.ts).
+const SESSION = "s".repeat(64);
+const ORIGIN = "http://127.0.0.1:7317";
+const HEADERS = { host: "127.0.0.1:7317", origin: ORIGIN, "x-rl-session": SESSION, "content-type": "application/json" };
 const RED = 'Needs you: the check "test" of part 1 also failed on the part base. See why.';
 
 // A setup command that fails while setup-fail.txt exists, before the test command.
@@ -87,7 +102,11 @@ describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
       expect(call.argv).toContain("--no-session-persistence");
       expect(call.context["step.md"]).toContain("### install (ID s, kind setup)");
       expect(call.context["step.md"]).toContain("- On the part base: not run");
-      expect(call.context["step.md"]).toContain(`- t (test) test: \`${process.execPath} ${join(s.root, "check.ts")}\`, time limit 1 min`);
+      // The JSON list keeps an argument with a space as one item, so a command change can give the exact list.
+      expect(call.context["step.md"]).toContain(
+        `- t (test) test: \`${JSON.stringify([process.execPath, join(s.root, "check.ts")])}\`, time limit 60 s (1 min)`,
+      );
+      expect(call.context["step.md"]).toContain(`- Command: \`${JSON.stringify([process.execPath, join(s.root, "setup.ts")])}\``);
       expect(call.context["failure.md"]).toContain(quote);
       // Continue runs setup again, then the baseline, then the first build run with the full rules and no continue files.
       rmSync(join(s.root, "setup-fail.txt"));
@@ -479,6 +498,441 @@ describe("Let Claude find a fix (fix-setup-checks.md part C1)", () => {
       const b = add();
       cancelRepairs(s.db, s.task, s.part().id);
       expect(state(b).state).toBe("cancelled");
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/fix-setup-checks.md part C2 (WP-FS5): a repair run proposes a command change. The app checks it (section 5.4),
+// the task waits with the reason command, and only the user's Approve writes commands_json of the repository (section 6.3).
+describe("command changes of a repair run (fix-setup-checks.md part C2)", () => {
+  const GREEN = [process.execPath, "-e", "console.log('1 pass')"];
+  const WHY = "The approved test command reads a mode file that the part repo does not have.";
+  const proposal = (o: Record<string, unknown> = {}) => ({
+    id: "t",
+    kind: "test",
+    name: "test",
+    argv: GREEN,
+    timeoutSec: 120,
+    why: WHY,
+    ...o,
+  });
+  const proposing = (...changes: Record<string, unknown>[]) => ({ implement: { ...echoImplement(), commandChange: changes } });
+  const commands = (s: S) => repoSettings(s.db, "PROJ", "repo").commands;
+  const decide = (s: S, step: number, ...choices: ("approve" | "discard")[]) =>
+    s.loop.commands(s.db, s.task, step, { version: s.t().version, decisions: choices.map((choice, n) => ({ n, choice })) });
+  const dtoOf = (s: S): TaskDto => taskDto(s.db, s.t());
+  const decisions = (x: Step) => (detail(x).proposals as { decision: string }[]).map((p) => p.decision);
+
+  test(
+    "a proposal for the test argv gives the reason command; an app restart keeps it; Approve writes commands_json, and the gate runs green with the new argv",
+    async () => {
+      const s = await setup({ mode: "red", seq: { "implement:repair": [proposing(proposal())] } });
+      await s.build();
+      const old = commands(s)[0] as TaskCommand;
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      expect(s.blocked()).toEqual({ kind: "command", step: row.id, text: COMMAND_TEXT });
+      expect(detail(row).proposals).toEqual([{ ...proposal(), old: { argv: old.argv, timeoutSec: old.timeoutSec }, decision: "open" }]);
+      expect(detail(row).notes).not.toContain(NO_FIX);
+      expect(dtoOf(s).commandAsk).toEqual({ step: row.id, proposals: [{ ...detail(row).proposals[0], stale: false }] });
+      const call = repairCalls(s)[0] as Call;
+      expect(call.stdin).toContain(
+        "For command, propose the full new argument list in commandChange, with the command ID, the time limit, and why.",
+      );
+      expect(call.stdin).toContain(
+        "A proposed command may not name a file in ./scratch, ./context, or ./out, or a file that this task changed.",
+      );
+      expect(call.argv[call.argv.indexOf("--json-schema") + 1]).toContain('"commandChange"');
+      // Nothing changed the commands yet, and the form comes first.
+      expect(commands(s)).toEqual([old]);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version })).toMatchObject({
+        status: 409,
+        error: "Approve or discard each command change first.",
+      });
+      expect(ask(s)).toMatchObject({ status: 409, error: "No failed setup or check of this part waits for a fix." });
+      // An app restart in the state open keeps the reason and the open change.
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      expect(s.blocked()).toEqual({ kind: "command", step: row.id, text: COMMAND_TEXT });
+      expect(decide(s, row.id, "approve")).toMatchObject({ status: 202 });
+      await s.loop.idle(s.task);
+      expect(commands(s)).toEqual([{ ...old, argv: GREEN, timeoutSec: 120 }]);
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["approved"]);
+      const gate = gates(s).at(-1) as Step;
+      expect(gate.id).toBeGreaterThan(row.id);
+      expect([gate.state, detail(gate).commands.map((x: { argv: string[] }) => x.argv)]).toEqual(["ok", [GREEN]]);
+      expect(s.blocked()).toBeNull();
+      expect(s.part().state).toBe("self_reviewed");
+      // Approve kept the work of the part: the build ran once, and its file is in the part.
+      expect(s.runCalls().filter((c) => s.modeOf(c) === "build")).toHaveLength(1);
+      expect(readFileSync(join((await s.wt()).repo, "src", "feature.ts"), "utf8")).toBe(TODO.text);
+    },
+    SLOW,
+  );
+
+  test(
+    "the route: a stale version, another step, a bad choice list, a stale old, and Continue give 409 or 400 and change nothing; Discard of all gives back the reason before",
+    async () => {
+      const add = proposal({ id: null, kind: "setup", name: "generate", argv: [process.execPath, "-e", "0"] });
+      const s = await setup({ mode: "red", seq: { "implement:repair": [proposing(proposal(), add)] } });
+      await s.build();
+      const before = s.blocked() as TaskBlocked;
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      expect(s.blocked()).toEqual({ kind: "command", step: row.id, text: COMMAND_TEXT });
+      const v = s.t().version;
+      const send = (step: number, d: { n: number; choice: "approve" | "discard" }[], version = s.t().version) =>
+        s.loop.commands(s.db, s.task, step, { version, decisions: d });
+      expect(send(row.id, [{ n: 0, choice: "approve" }], v - 1)).toMatchObject({ status: 409 });
+      expect(send(row.id - 1, [{ n: 0, choice: "approve" }])).toMatchObject({
+        status: 409,
+        error: "No command change waits for this step.",
+      });
+      expect(send(row.id, [{ n: 0, choice: "approve" }])).toMatchObject({ status: 400, error: "Pick Approve or Discard for each change." });
+      // A repeated n gives 400 also when the other entries name each change.
+      expect(
+        send(row.id, [
+          { n: 0, choice: "approve" },
+          { n: 1, choice: "discard" },
+          { n: 0, choice: "discard" },
+        ]),
+      ).toMatchObject({ status: 400, error: "Each change takes one choice." });
+      expect(
+        send(row.id, [
+          { n: 0, choice: "approve" },
+          { n: 2, choice: "discard" },
+        ]),
+      ).toMatchObject({ status: 400, error: "Claude proposed no change 3." });
+      // The route checks the input with zod: n out of range, an unknown choice, and an empty list give 400. A stale version gives 409.
+      const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+      const post = async (body: unknown) => {
+        const r = await app.request(`${ORIGIN}/api/tasks/${s.task}/commands/${row.id}`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify(body),
+        });
+        return r.status;
+      };
+      expect(await post({ version: v, decisions: [{ n: 3, choice: "approve" }] })).toBe(400);
+      expect(await post({ version: v, decisions: [{ n: 0, choice: "run" }] })).toBe(400);
+      expect(await post({ version: v, decisions: [] })).toBe(400);
+      expect(
+        await post({
+          version: v - 1,
+          decisions: [
+            { n: 0, choice: "approve" },
+            { n: 1, choice: "approve" },
+          ],
+        }),
+      ).toBe(409);
+      // Settings, Commands changes the test command. The change is stale now: the form says so, and Approve gives 409.
+      const edited = commands(s).map((c) => (c.id === "t" ? { ...c, timeoutSec: 90 } : c));
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(edited) });
+      expect(dtoOf(s).commandAsk?.proposals.map((p) => p.stale)).toEqual([true, false]);
+      expect(
+        send(row.id, [
+          { n: 0, choice: "approve" },
+          { n: 1, choice: "approve" },
+        ]),
+      ).toMatchObject({ status: 409, error: STALE_PROPOSAL });
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["open", "open"]);
+      expect(commands(s)).toEqual(edited);
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version })).toMatchObject({ status: 409 });
+      // Discard of each change gives back the reason before the click. The commands stay as the user left them.
+      expect(
+        send(row.id, [
+          { n: 0, choice: "discard" },
+          { n: 1, choice: "discard" },
+        ]),
+      ).toMatchObject({ status: 200 });
+      expect(s.blocked()).toEqual(before);
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["discarded", "discarded"]);
+      expect(commands(s)).toEqual(edited);
+      expect(dtoOf(s).commandAsk).toBeNull();
+      // A decided change takes no second choice.
+      expect(
+        send(row.id, [
+          { n: 0, choice: "discard" },
+          { n: 1, choice: "discard" },
+        ]),
+      ).toMatchObject({ status: 409 });
+    },
+    SLOW,
+  );
+
+  test(
+    "Approve of a new setup command adds it with the first free ID; setup runs before the gate, and a mixed choice applies the Approve",
+    async () => {
+      const add = proposal({
+        id: null,
+        kind: "setup",
+        name: "generate",
+        argv: [process.execPath, "-e", "console.log('generated')"],
+        timeoutSec: 300,
+      });
+      const s = await setup({ mode: "red", seq: { "implement:repair": [proposing(add, proposal({ argv: [...GREEN, "--bail"] }))] } });
+      await s.build();
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      expect(decide(s, row.id, "approve", "discard")).toMatchObject({ status: 202 });
+      await s.loop.idle(s.task);
+      expect(commands(s).map((c) => [c.id, c.name, c.kind])).toEqual([
+        ["cmd1", "generate", "setup"],
+        ["t", "test", "test"],
+      ]);
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["approved", "discarded"]);
+      const after = s.flow().slice(s.flow().indexOf("fix:repair:ok") + 1);
+      expect(after[0]).toBe("check:setup:ok");
+      // The test command did not change, so the gate stays red on the base command, and the fix runs follow.
+      expect(after).toContain("check:checks:failed");
+    },
+    SLOW,
+  );
+
+  test(
+    "each refusal of section 5.4 drops the change with a note, and nothing usable gives back the reason before",
+    async () => {
+      const s = await setup({ mode: "red" });
+      // The approved argv names the temp folder of the test, so the scenario comes after the setup.
+      const same = { argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 };
+      // The build changes the tracked README.md and adds the untracked src/feature.ts.
+      s.scenario({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, TODO, { path: "repo/README.md", text: "changed\n" }], ticks: TICK }],
+          "implement:repair": [
+            proposing(
+              proposal({ id: "x" }),
+              proposal({ argv: [process.execPath, "../scratch/fix.ts"] }),
+              proposal({ argv: ["./README.md"] }),
+            ),
+            proposing(proposal({ argv: ["rl-no-such-program-fs5"] }), proposal(same), proposal({ id: null, kind: "setup", name: "test" })),
+            proposing(proposal({ argv: ["src/feature.ts"] })),
+          ],
+        },
+      });
+      await s.build();
+      const before = s.blocked() as TaskBlocked;
+      const notes = async (n: number) => {
+        await repair(s);
+        expect(s.blocked()).toEqual({ ...before, text: `${RED} ${NO_FIX}` });
+        const row = repairs(s)[n] as Step;
+        expect(detail(row).proposals).toEqual([]);
+        return detail(row).notes as string[];
+      };
+      const refused = (what: string, why: string) => `Claude proposed a change to ${what}. The app refused it: ${why}`;
+      expect(await notes(0)).toEqual(
+        expect.arrayContaining([
+          refused("command x", "no approved command has this ID."),
+          refused("command t", "../scratch/fix.ts names a path in the task folder outside repo/."),
+          refused("command t", "./README.md is a file that this task added or changed."),
+          NO_FIX,
+        ]),
+      );
+      expect(await notes(1)).toEqual(
+        expect.arrayContaining([
+          refused("command t", "The command rl-no-such-program-fs5 is not found."),
+          refused("command t", "the argument list and the time limit equal the approved ones."),
+          refused('a new setup command "test"', "Two commands have the name test. Give each command its own name."),
+        ]),
+      );
+      expect(await notes(2)).toEqual(
+        expect.arrayContaining([refused("command t", "src/feature.ts is not a file that git tracks in the repository.")]),
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    "a command change from a fix run is dropped with a note, and the build goes on",
+    async () => {
+      const s = await setup({
+        seq: { "implement:fix": [{ writes: [WORKS], implement: { ...echoImplement(), commandChange: [proposal()] } }] },
+      });
+      const old = commands(s);
+      await s.build();
+      const fix = s.steps().find((x) => x.kind === "fix") as Step;
+      expect(detail(fix).notes).toContain(COMMAND_DROPPED);
+      expect(detail(fix).proposals).toEqual([]);
+      expect(commands(s)).toEqual(old);
+      expect(s.part().state).toBe("self_reviewed");
+    },
+    SLOW,
+  );
+
+  test(
+    "Stop drops an open change with a note; a Stop between the run end and the reason drops the changes too",
+    async () => {
+      const s = await setup({
+        mode: "red",
+        runLimits: { testFixTries: 1 },
+        seq: { "implement:repair": [proposing(proposal()), proposing(proposal())] },
+      });
+      await s.build();
+      const old = commands(s);
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      expect(s.loop.stop(s.db, s.task, { version: s.t().version })).toMatchObject({ status: 200 });
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["discarded"]);
+      expect(detail(repairs(s)[0] as Step).notes).toContain(PROPOSALS_DROPPED);
+      expect(dtoOf(s).commandAsk).toBeNull();
+      expect(decide(s, row.id, "approve")).toMatchObject({ status: 409 });
+      expect(commands(s)).toEqual(old);
+      // Continue builds again with the approved commands. red_before came once, so the one fix try runs, and the checks stay red.
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version })).toMatchObject({ status: 200 });
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "checks" });
+      expect(gates(s).at(-1) && detail(gates(s).at(-1) as Step).commands[0].argv).toEqual(old[0]?.argv);
+      // The second repair run ends, and a Stop comes before the loop sets the reason.
+      const broadcast = s.live.broadcast;
+      let stopped = false;
+      s.live.broadcast = (event, data) => {
+        broadcast(event, data);
+        const second = repairs(s)[1];
+        if (!stopped && second?.state === "ok") {
+          stopped = true;
+          s.loop.stop(s.db, s.task, { version: s.t().version });
+        }
+      };
+      await repair(s);
+      s.live.broadcast = broadcast;
+      expect(stopped).toBe(true);
+      const second = repairs(s)[1] as Step;
+      expect([s.t().state, s.blocked()]).toEqual(["stopped", null]);
+      expect(decisions(second)).toEqual(["discarded"]);
+      expect(detail(second).notes).toContain(PROPOSALS_DROPPED);
+    },
+    SLOW,
+  );
+
+  test(
+    "a proposal of the third run at REPAIR_MAX still gives the reason command; Discard gives back the reason before, and the cap stays",
+    async () => {
+      const none = { implement: result() };
+      const s = await setup({ mode: "red", seq: { "implement:repair": [none, none, proposing(proposal())] } });
+      await s.build();
+      const before = s.blocked() as TaskBlocked;
+      await repair(s);
+      await repair(s);
+      await repair(s);
+      const third = repairs(s)[2] as Step;
+      expect(s.blocked()).toEqual({ kind: "command", step: third.id, text: COMMAND_TEXT });
+      expect(decide(s, third.id, "discard")).toMatchObject({ status: 200 });
+      // The reason before of the third run is the reason before the first click, because the texts do not pile up.
+      expect(s.blocked()).toEqual(before);
+      expect(ask(s)).toMatchObject({ status: 409, error: REPAIR_CAP });
+    },
+    SLOW,
+  );
+
+  test(
+    "Start again and Skip through their routes drop an open change of the part with a note",
+    async () => {
+      const s = await setup({ mode: "red" });
+      await s.build();
+      const old = commands(s)[0] as TaskCommand;
+      // A repair row with one open change, as a repair run leaves it.
+      const add = () =>
+        s.db.transaction(() => {
+          const id = insertStep(
+            s.db,
+            { task: s.task, part: s.part().id, kind: "fix", item: "repair", attempt: 1, state: "ok" },
+            Date.now(),
+          );
+          patchStep(s.db, id, {
+            proposals: [
+              { ...old, argv: GREEN, timeoutSec: 120, why: WHY, old: { argv: old.argv, timeoutSec: old.timeoutSec }, decision: "open" },
+            ],
+          });
+          return id;
+        })();
+      const rowOf = (id: number) => s.steps().find((x) => x.id === id) as Step;
+      const a = add();
+      expect(await s.loop.restart(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({ status: 200 });
+      expect([decisions(rowOf(a)), detail(rowOf(a)).notes]).toEqual([["discarded"], [PROPOSALS_DROPPED]]);
+      await s.loop.idle(s.task);
+      // Skip needs a task with several PRs.
+      s.db.run("UPDATE task SET subtasks = 1 WHERE id = ?", [s.task]);
+      const b = add();
+      expect(await s.loop.skip(s.db, s.task, s.part().id, { version: s.t().version })).toMatchObject({ status: 200 });
+      expect([decisions(rowOf(b)), detail(rowOf(b)).notes]).toEqual([["discarded"], [PROPOSALS_DROPPED]]);
+      await s.loop.idle(s.task);
+      expect(commands(s)).toEqual([old]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Close of a ready task drops an open change with a note",
+    async () => {
+      const s = await setup({ mode: "red", seq: { "implement:repair": [proposing(proposal())] } });
+      await s.build();
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      s.db.run("UPDATE task SET state = 'ready' WHERE id = ?", [s.task]);
+      expect(advance(s.db, { task: s.task, version: s.t().version }, { type: "CLOSE" })).toMatchObject({ status: 200, state: "done" });
+      expect(decisions(repairs(s)[0] as Step)).toEqual(["discarded"]);
+      expect(detail(repairs(s)[0] as Step).notes).toContain(PROPOSALS_DROPPED);
+      expect(decide(s, row.id, "approve")).toMatchObject({ status: 409 });
+    },
+    SLOW,
+  );
+
+  test(
+    "an app restart after the Approve commit and before the driver: the recovery sets error/restart, and Continue runs the gate with the new argv",
+    async () => {
+      const s = await setup({ mode: "red", seq: { "implement:repair": [proposing(proposal())] } });
+      await s.build();
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      // The writes of the Approve transaction, with no driver after them.
+      const d = detail(row);
+      s.db.transaction(() => {
+        s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({
+          c: JSON.stringify(commands(s).map((c) => (c.id === "t" ? { ...c, argv: GREEN, timeoutSec: 120 } : c))),
+        });
+        s.db.query("UPDATE task_step SET detail_json = $d WHERE id = $id").run({
+          id: row.id,
+          d: JSON.stringify({ ...d, proposals: d.proposals.map((p: object) => ({ ...p, decision: "approved" })) }),
+        });
+        s.db.run("UPDATE task SET blocked_json = NULL, version = version + 1 WHERE id = ?", [s.task]);
+      })();
+      recoverTasks(s.db, Date.now(), s.dataDir);
+      expect(s.blocked()).toMatchObject({ kind: "error", cause: "restart" });
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version })).toMatchObject({ status: 200 });
+      await s.loop.idle(s.task);
+      const gate = gates(s).at(-1) as Step;
+      expect([gate.state, detail(gate).commands.map((x: { argv: string[] }) => x.argv)]).toEqual(["ok", [GREEN]]);
+      expect(s.part().state).toBe("self_reviewed");
+    },
+    SLOW,
+  );
+
+  test(
+    "Approve on a built part in ready runs the gate in the follow-up driver; the task stays ready with no reason",
+    async () => {
+      const broken = (text: string) => ({ writes: [{ path: "repo/src/feature.ts", text: `export const feature = '${text}';\n` }] });
+      const s = await setup({
+        runLimits: { testFixTries: 1 },
+        seq: {
+          "implement:fix": [{ writes: [WORKS] }, broken("still broken")],
+          "implement:instruct": [broken("broken")],
+          "implement:repair": [proposing(proposal())],
+        },
+      });
+      await s.build();
+      s.db.run("UPDATE task SET state = 'ready' WHERE id = ?", [s.task]);
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Rename the flag." }).status).toBeLessThan(300);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "checks" });
+      await repair(s);
+      const row = repairs(s)[0] as Step;
+      expect(s.blocked()).toEqual({ kind: "command", step: row.id, text: COMMAND_TEXT });
+      expect(decide(s, row.id, "approve")).toMatchObject({ status: 202 });
+      await s.loop.idle(s.task);
+      const gate = gates(s).at(-1) as Step;
+      expect(gate.id).toBeGreaterThan(row.id);
+      expect([gate.state, detail(gate).commands.map((x: { argv: string[] }) => x.argv)]).toEqual(["ok", [GREEN]]);
+      expect([s.t().state, s.blocked()]).toEqual(["ready", null]);
     },
     SLOW,
   );

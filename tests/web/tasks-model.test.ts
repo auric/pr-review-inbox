@@ -22,6 +22,7 @@ import type {
   TaskStepDto,
 } from "../../src/shared/dto";
 import {
+  type CommandProposal,
   PATCH_LOST,
   REASON_EXITS,
   REPAIR_REASONS,
@@ -33,11 +34,13 @@ import {
   taskProfileId,
 } from "../../src/shared/task";
 import { phaseRow, type RowPhase, rowPhase } from "../../src/shared/task-status";
+import { COMMAND_HOLD, CommandProposalForm } from "../../src/web/tasks/CommandProposal";
 import { LogTab } from "../../src/web/tasks/LogTab";
 import {
   ACCESS_TEXT,
   type ActionKind,
   addPlanSentence,
+  argvDiff,
   basePicks,
   branchApproval,
   branchesError,
@@ -246,6 +249,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     issueStatus: null,
     shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
     allowAsk: null,
+    commandAsk: null,
     capabilities: [],
     external: [],
     ...o,
@@ -2994,6 +2998,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     "PUT /repos/:project/:repo/task-settings": ["time-limit"],
     "POST /tasks/:id/spec-change/:step": ["review-change"],
     "POST /tasks/:id/allow": ["allow"],
+    "POST /tasks/:id/commands/:step": ["commands"],
     "POST /tasks/:id/parts/:part/wait-merge": ["wait-merge"],
     "POST /tasks/:id/stop": ["stop"],
   };
@@ -3014,6 +3019,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     if (key === "red/setup_time")
       o.steps = [step({ id: 4, kind: "check", part: 7, item: "setup", state: "failed", detail: stepDetail.parse({ commands: [late] }) })];
     if (kind === "allow") o.allowAsk = { step: 4, requests: [{ pattern: "make", command: "make", reason: "It builds." }], warning: false };
+    if (kind === "command") o.commandAsk = { step: 4, proposals: [{ ...PROPOSAL, stale: false }] };
     if (kind === "slot") o.steps = [{ ...s4, state: "waiting", endedAt: null }];
     return view(building(o));
   };
@@ -3126,6 +3132,126 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     expect(html).toContain(`${R} says: The tool rl-gen is missing on this computer.`);
     expect(html).toContain(note);
     expect(html).not.toContain(">repair<");
+  });
+});
+
+// fix-setup-checks.md section 7 (WP-FS5): the reason command, the proposal panel, and the Log row of the changes.
+const PROPOSAL: CommandProposal = {
+  id: "t",
+  kind: "test",
+  name: "test",
+  argv: ["env", "TZ=UTC", "bun", "test", "--timeout", "20000"],
+  timeoutSec: 1200,
+  why: "The tests need more time on this computer.",
+  old: { argv: ["bun", "test"], timeoutSec: 600 },
+  decision: "open",
+};
+
+describe("command changes of a repair run (fix-setup-checks.md section 7)", () => {
+  const b = { kind: "command" as const, step: 9, text: "Needs you: Claude proposes a command change." };
+  const row = (o: Partial<CommandProposal> = {}) =>
+    step({
+      id: 9,
+      kind: "fix",
+      part: 7,
+      item: "repair",
+      state: "ok",
+      run: 3,
+      detail: stepDetail.parse({ proposals: [{ ...PROPOSAL, ...o }] }),
+    });
+
+  test("the reason command: Continue sends the choices, More holds See why and Stop; no form gives no primary", () => {
+    const v = view(building({ blocked: b, steps: [row()], commandAsk: { step: 9, proposals: [{ ...PROPOSAL, stale: false }] } }));
+    expect(v.primary).toEqual({ kind: "commands", label: "Continue" });
+    expect(v.more.map((a) => a.kind)).toEqual(["see-why", "stop"]);
+    expect(v.status).toBe(b.text);
+    expect(v.needsYou).toBe(true);
+    expect(view(building({ blocked: b, steps: [row()], commandAsk: null })).primary).toBeNull();
+    expect(sendOf("commands", 7)).toBeNull();
+  });
+
+  test("argvDiff: the old line strikes the dropped items and the new line marks the added items, by the longest common list", () => {
+    const d = argvDiff(["bun", "test"], ["env", "TZ=UTC", "bun", "test", "--timeout", "20000"]);
+    expect(d.old).toEqual([
+      { text: "bun", change: false },
+      { text: "test", change: false },
+    ]);
+    expect(d.next.map((x) => [x.text, x.change])).toEqual([
+      ["env", true],
+      ["TZ=UTC", true],
+      ["bun", false],
+      ["test", false],
+      ["--timeout", true],
+      ["20000", true],
+    ]);
+    const swap = argvDiff(["make", "-j4", "test"], ["make", "test", "-j8"]);
+    expect(swap.old.map((x) => [x.text, x.change])).toEqual([
+      ["make", false],
+      ["-j4", true],
+      ["test", false],
+    ]);
+    expect(swap.next.map((x) => [x.text, x.change])).toEqual([
+      ["make", false],
+      ["test", false],
+      ["-j8", true],
+    ]);
+    expect(argvDiff([], ["a"]).next).toEqual([{ text: "a", change: true }]);
+  });
+
+  test("the panel shows the old and the new list with the changed items, the time limits, the Sets lines, the reason, the scope, and no default choice", () => {
+    const html = renderToStaticMarkup(
+      createElement(CommandProposalForm, {
+        ask: { step: 9, proposals: [{ ...PROPOSAL, stale: false }] },
+        runner: R,
+        repo: "PROJ/repo",
+        onSend: () => {},
+        onHold: () => {},
+      }),
+    );
+    expect(html).toContain(`${R} proposes a command change.`);
+    expect(html).toContain('data-argv="added"');
+    expect(html.match(/data-argv="added"/g)).toHaveLength(4);
+    expect(html).not.toContain('data-argv="removed"');
+    expect(html).toContain("10 min, new 20 min");
+    expect(html).toMatch(/Sets <code[^>]*>TZ=UTC<\/code> for this command\./);
+    expect(html).toContain(`${R} says: The tests need more time on this computer.`);
+    expect(html).toContain("This changes the command for every task of PROJ/repo.");
+    expect(html).not.toContain("checked");
+    expect(html).toContain(COMMAND_HOLD);
+    // A dropped item, a new setup command, and a stale change.
+    const other = renderToStaticMarkup(
+      createElement(CommandProposalForm, {
+        ask: {
+          step: 9,
+          proposals: [
+            { ...PROPOSAL, argv: ["bun", "x"], timeoutSec: 600, stale: true },
+            { ...PROPOSAL, id: null, kind: "setup", name: "generate", argv: ["bun", "gen"], old: null, stale: false },
+          ],
+        },
+        runner: R,
+        repo: "PROJ/repo",
+        onSend: () => {},
+        onHold: () => {},
+      }),
+    );
+    expect(other).toContain(`${R} proposes 2 command changes.`);
+    expect(other.match(/data-argv="removed"/g)).toHaveLength(1);
+    expect(other).toContain(`The command changed since ${R} proposed it. Discard this change.`);
+    expect(other).toMatch(/id="task-command-0-approve"[^>]*disabled/);
+    expect(other).toContain("(new setup command)");
+    expect(other).toContain("This adds the command for every task of PROJ/repo.");
+    expect(other).not.toContain("Sets ");
+  });
+
+  test("the Log row of a repair run lists each change with its decision", () => {
+    const steps = [row({ decision: "approved" })];
+    const html = renderToStaticMarkup(createElement(LogTab, { t: building({ steps }), runner: R, onRunLog: () => {}, onDiff: () => {} }));
+    expect(html).toContain(`${R} proposed:`);
+    expect(html).toContain('data-proposal-decision="approved"');
+    expect(html).toContain("approved");
+    expect(html).toContain("TZ=UTC");
+    const open = renderToStaticMarkup(createElement(LogTab, { t: building({ steps: [row()] }), runner: R, onRunLog: () => {} }));
+    expect(open).toContain("waiting for your choice");
   });
 });
 

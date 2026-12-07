@@ -179,6 +179,27 @@ export const planCheckMachine = setup({ types: { events: {} as PlanCheckEvent } 
   },
 });
 
+export const PROPOSAL_EVENTS = ["APPROVE", "DISCARD", "DROP"] as const;
+export type ProposalEvent = { type: (typeof PROPOSAL_EVENTS)[number] };
+export type ProposalContext = { same: boolean };
+
+// fix-setup-checks.md section 6.3: the decision of one command change (StepDetail.proposals[n].decision). The repair run adds it in the
+// initial state (initialTransition). same: the approved command still equals old. DROP: Stop, Skip, Start this part again, or the end
+// of the task.
+export const proposalMachine = setup({
+  types: { context: {} as ProposalContext, events: {} as ProposalEvent },
+  guards: { same: ({ context }) => context.same },
+}).createMachine({
+  id: "proposal",
+  initial: "open",
+  context: { same: false },
+  states: {
+    open: { on: { APPROVE: { guard: "same", target: "approved" }, DISCARD: "discarded", DROP: "discarded" } },
+    approved: { type: "final" },
+    discarded: { type: "final" },
+  },
+});
+
 export const PHASES = [
   "idle",
   "setup",

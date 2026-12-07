@@ -12,10 +12,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
-import { limitText, OUTPUT_TAIL, type StepDetail } from "../../shared/task";
+import { limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
+import { ArgvLine } from "./CommandProposal";
 import {
   isComments,
   type LogRow,
@@ -372,9 +373,32 @@ function RepairLines({ d, runner }: { d: StepDetail; runner: string }) {
           {runner} says: {d.summary}
         </p>
       )}
+      {d.proposals.length > 0 && (
+        <div className="grid gap-1 text-xs text-ink-2">
+          <p className="m-0">{runner} proposed:</p>
+          <ul aria-label={`Command changes that ${runner} proposed`} className="m-0 grid list-none gap-1 p-0">
+            {d.proposals.map((p, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the changes keep their order.
+              <li key={i} data-proposal-decision={p.decision} className="grid gap-0.5">
+                <span>
+                  <span className="text-foreground">{p.name}</span> ({p.old ? p.kind : `new ${p.kind} command`}), time limit{" "}
+                  {limitText(p.timeoutSec)}:{" "}
+                  <span className={cn(p.decision === "approved" && "font-medium text-foreground")}>{DECISION_TEXT[p.decision]}</span>
+                </span>
+                <ArgvLine items={p.argv.map((text) => ({ text, change: false }))} side="new" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </>
   );
 }
+const DECISION_TEXT: Record<ProposalDecision, string> = {
+  open: "waiting for your choice",
+  approved: "approved",
+  discarded: "discarded",
+};
 
 // One command of a check step, its output folded. A row of a step that ended while the command ran, such as at an app restart, shows
 // "stopped".

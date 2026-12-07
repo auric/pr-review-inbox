@@ -107,7 +107,19 @@ describe("the CLI schema keeps only the exact caps", () => {
         "external[].host",
       ],
     ],
-    ["implement", implementJsonSchema(), ["allowRequest[].pattern", "allowRequest[].command", "outside[].task"]],
+    [
+      "implement",
+      implementJsonSchema(),
+      [
+        "allowRequest[].pattern",
+        "allowRequest[].command",
+        // fix-setup-checks.md section 8: a cut argument list or command ID is wrong.
+        "commandChange[].id",
+        "commandChange[].argv",
+        "commandChange[].argv[]",
+        "outside[].task",
+      ],
+    ],
   ];
   for (const [name, schema, want] of exact)
     test(name, () => {

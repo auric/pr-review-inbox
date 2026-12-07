@@ -1,6 +1,6 @@
 # Fix setup and checks in the part repo
 
-Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2 is built. WP-FS4 is built. Sections 5.5 and 5.6 list where it differs. WP-FS5 is not started. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
+Status: design of 2026-12-04. WP-FS1 is built, with the CI removal of WP-FS3 folded in. WP-FS2 is built. WP-FS4 is built. Sections 5.5 and 5.6 list where it differs. WP-FS5 is built. Section 5.7 lists where it differs. It follows the user decision of 2026-12-04. The fix lives in the app, never in the user's project. The project must build in the part repo as it builds in a normal clone. Work packages are in section 12. The user decided Q1 to Q4 on 2026-12-04; section 14 holds the decisions.
 
 ## 0. Summary
 
@@ -272,6 +272,18 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - When the store is missing or names another step, the app cannot put back the files. The step stays unchecked with a note, and Continue resets the part with a patch. This happens only when something deleted the store during the run.
 - A part with several repositories has no git snapshot. Its repair row gets the put-back and the note, and it stays unchecked, as before.
 
+### 5.7 As built (WP-FS5)
+
+- Result: implementResult.commandChange has exact caps only on the id and the argv list, so a cut never changes an argument. The name, the kind rules, and the time limit range are app checks, so a bad entry gives a note, not a failed run. implement.ts gives the note COMMAND_DROPPED to a commandChange of any run other than a repair run. That covers resolve steps, which do not pass claude().
+- Checks: proposals.ts checkChanges runs the checks of section 5.4 in order and gives one note per refused entry. A change of an approved command keeps its stored name and kind. A different kind is refused, because the kind decides when the command runs. Two entries for one command: the second is refused. A path counts by its text and by its real path, so a link, a junction, and a Windows 8.3 name resolve. The value of a `--name=value` item counts too. An argv[0] in repo/ must be tracked and unchanged since the part base (git ls-files and git diff against the base). The `.git` link names the git folder, so a hook as argv[0] is untracked and refused. A bare argv[0] counts by the file that PATH gives (program()), because an entry of PATH can name a folder in repo/ or in the task folder.
+- CI, signing, uploads, deploy: the app refuses only an env form that sets CI (Q1), and an env -S or --split-string item, which hides the variables in one text (R2). A list of switch names for signing, uploads, or deploy steps would be a guess per project, so the app does not keep one. The prompt forbids them, and the panel marks each added item.
+- step.md: each argv shows as its JSON list, as commandsFile does. The time limit shows in seconds too. Claude can then give the exact list back.
+- Reason: command keeps the repair row as its step, and repair.set holds it, so the no-pile-up rule of section 5.5 still holds after a Discard of all. The open decisions and the reason go in one transaction (reason() takes a write that holds only with the reason). A Stop or a hold that comes before it drops the entries with the note PROPOSALS_DROPPED. So does a reason that no row can keep. A reason of another part parks the reason command on the part row (holdBlocked), and the entries stay open.
+- Route: loop.ts commands. It answers 202 after an Approve, because the part goes on, and 200 after a Discard of all. As after Allow, the driver gets no reason before, because the changes are decided. A stale change shows in the panel (TaskCommandAskDto.stale), and its Approve radio is off.
+- Drop: stopSends drops the open entries, so Stop, Skip, and Start again do. advance drops them when the task ends (done, also by Close) or fails.
+- UI: CommandProposal.tsx reports "Pick Approve or Discard for each change first." through onHold, as PlanTab does, so the header Continue stays off. The Log row "Find a fix" lists each change with its decision.
+- Restart: in the state open no step is open, so recoverTasks leaves the reason. After the Approve commit and before the driver, the recovery sets error/restart, as after any Continue. Continue then runs the changed commands.
+
 ## 6. State machines
 
 The task and part machines do not change. Reasons live in blocked_json, and the task stays `implementing` or `ready`.
@@ -346,9 +358,19 @@ As built: Stop, Skip, and Start again cancel through stopSends. Hold cancels thr
 | open | Approve, stored command equals old | approved | commands_json is written |
 | open | Approve, stored command differs | open | 409, "The command changed since Claude proposed it." |
 | open | Discard | discarded | none |
-| open | Stop task, Start this part again, or Close | discarded | note "dropped" |
+| open | Stop task, Skip, Start this part again, or Close | discarded | note "dropped" |
 
 When no proposal of the step is open, the next reason follows: any approved gives no reason and the part goes on. All discarded gives `repair.before` back.
+
+As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISCARD, and DROP. approved and discarded are final. decide() in proposals.ts is the only writer of a decision. The route applies the choices of all proposals of the step in one transaction, so one 409 changes no decision. A Stop, a hold, or a reason that no row can keep between the run end and the reason drops the proposals at once (none to discarded, with the note). A reason that waits on the part row keeps them open. A task that fails or ends drops them too (DROP).
+
+| From | Event | Guard | To | Sender |
+|---|---|---|---|---|
+| open | APPROVE | same | approved | POST /tasks/:id/commands/:step |
+| open | APPROVE | not same | open (refused, 409) | the same route |
+| open | DISCARD | none | discarded | the same route |
+| open | DROP | none | discarded | stopSends (Stop, Skip, Start again), advance to done or failed, repairRun when the reason does not hold |
+| approved, discarded | any | none | refused | none |
 
 ### 6.4 Reasons (blocked_json, per part)
 
@@ -440,6 +462,7 @@ When no proposal of the step is open, the next reason follows: any approved give
   - Each refusal of 5.4 drops the proposal with a note: unknown id, rejected program, ./scratch path, changed repo file, name clash, same argv.
   - A field from a non-repair run is dropped.
   - zod and version 409 on the route. The panel renders the diff and the "Sets" lines.
+  - As built: tests/tasks/command-proposals.test.ts holds each check of section 5.4 with its note, envForm, the stale check, and the list of Approve. tests/tasks/repair.test.ts holds the loop cases: Approve with an app restart in the state open and a green gate with the new argv; the route refusals (version, step, the choice list, zod through the app, a stale old, Continue) and Discard of all; a new setup command with a mixed choice; the refusals through a real repair run; a fix run with a commandChange; Stop in the state open and a Stop between the run end and the reason; Start again, Skip, and Close with an open change; a proposal at REPAIR_MAX; an app restart after the Approve commit; and Approve in ready. tests/tasks/machine.test.ts holds the proposal machine table, the guard grid, reachability, the single writer, and the Mermaid diagram. tests/web/tasks-model.test.ts holds the reason row, argvDiff, the panel, and the Log row. tests/e2e/task-shell.e2e.ts clicks Approve and Continue. tests/tasks/routes-grid.test.ts seeds the state command and lists the route. tests/shared/caps.test.ts lists the exact caps of commandChange.
 
 ## 11. Docs, screenshots, changelog
 
@@ -466,7 +489,7 @@ When no proposal of the step is open, the next reason follows: any approved give
 | WP-FS2 (B), built | loop.ts (checks wrapper, set, setupFiles, clean, gateDone, snapshot, commit keepOut), worktree.ts (commitStep, setup mark, resetWorktree), implement.ts commitTask note, shared/task.ts StepDetail.made, tests, README:232, CHANGELOG. As built: setupFiles became appFiles. matchEol gained `skip`. madeSet, mainPath, and MARK moved to implement.ts, so pointer.ts can use them. The update runs setup before its checks. tests/tasks/fixture.ts and part-session.md invariant 8 allow the setup row beside the update row. spec.md 6.7 and BRIEF 3.5 state the rule. Section 4.2 lists the differences. | implementer-xhigh |
 | WP-FS3 (CI), folded into WP-FS1 | Q1 = remove: checks.ts checkEnv adds no `CI=1`. BRIEF 3.5, spec 6.7, checks.test.ts, README, and CHANGELOG. No setting, migration, dto, web, or capability line. | done in WP-FS1 |
 | WP-FS4 (C1, repair run), built | machine.ts guard, loop.ts (resume option, repairRun, factsOf, Q.started, red_before text), implement.ts prompt and tool list, capabilities.ts facts, shared/task.ts, web model.ts, TaskView, LogTab, tests, README, screenshot. As built: the tool list is in claude.ts implementArgs, through jobs.ts. shared/task-status.ts maps the repair row to following. shared/dto.ts takes the option. tasks.ts cancels a waiting row and reads the item of a cut row. worktree.ts has savePatchSync. TaskView needs no change. Sections 5.5 and 5.6 list the differences. | implementer-xhigh |
-| WP-FS5 (C2, proposals) | shared/task.ts schema, loop.ts proposal checks and reason, tasks.ts Q.setCommands, routes.ts route, web CommandProposal.tsx, data.ts, model.ts, demo data, screenshots, tests, README, CHANGELOG | implementer-xhigh |
+| WP-FS5 (C2, proposals), built | shared/task.ts schema, loop.ts proposal checks and reason, tasks.ts Q.setCommands, routes.ts route, web CommandProposal.tsx, data.ts, model.ts, demo data, screenshots, tests, README, CHANGELOG. As built: the checks and the decision helper are in proposals.ts, and the machine is machine.ts proposalMachine. shared/dto.ts has the route input and TaskCommandAskDto. TaskView, LogTab, and shared/task-status.ts take the new reason. step.md lists each argv as JSON. Section 5.7 lists the differences. | implementer-xhigh |
 | WP-FS6, not built (Q3 = a button only) | loop.ts auto start, a run limit in Settings | none |
 
 - The smallest useful first package is WP-FS1. It fixes fault 1 with no Claude run and closes the shared-hooks gap.
