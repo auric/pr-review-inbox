@@ -5,7 +5,7 @@
 // Aggregates only, no finding text. Exit codes: 0 done, 2 a usage error or an unreadable file.
 import { copyPairs, severities } from "../../src/shared/review";
 import { readResult, truth } from "./compare";
-import { loadGrounding } from "./label";
+import { loadGrounding, scoped } from "./label";
 import { type CaseRun, type EvalItem, type EvalResult, finished, type Grounding, noiseRule, score } from "./score";
 
 export const USAGE = [
@@ -304,7 +304,7 @@ if (import.meta.main) {
     const names = ["A", "B", "C", "D"];
     const arms = [...args.pair, ...(args.against ?? [])].map((spec, n) => {
       const a = armOf(names[n] as string, spec, readResult(spec.replace(/#\d+$/, "")));
-      return { ...a, g: loadGrounding(a.r) } as Arm;
+      return { ...a, r: scoped(a.r), g: loadGrounding(a.r) } as Arm;
     });
     const base = arms[0] as Arm;
     for (const a of arms) {

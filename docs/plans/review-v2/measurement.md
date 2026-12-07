@@ -84,6 +84,18 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - `EXPERIMENTAL` help is the description plus that sentence.
 - Tests fail on a missing entry, a hand-written status, a "pass" inside the fold, a sentence over 20 words, or a ledger block that differs.
 
+### B7. Must-find scope (user decision 2026-12-05, "Clean truth, measure later")
+
+- Some must-finds need a check module that the default profile does not run. Simplification truth needs "simplify", and a missing test needs "tests". The default review cannot raise them, so they lowered default recall.
+- Scope file: `labels/<set key>/scope.json` in the private label store (`REVIEW_LOOP_EVAL_LOCAL`). It maps the gold key of a bug to its module: `{ "format": 1, "cases": { "<case>": { "bug:<id>": "simplify" } } }`. It never goes into the repo.
+- The file stays out of `case.json`. A truth edit changes the set fingerprint, orphans all labels, and makes rescore refuse the result. The label folder has the same key as the labels, so a new set build cannot reuse an old scope by accident.
+- Scoring: `applyScope` (score.ts) marks a listed bug when `profile.modules` of the result lacks its module. catalog.ts adds a check section only for a module of `profile.modules`. `mustFind` drops a marked bug. The bug stays gold, so a finding on it is no noise.
+- Each eval tool that loads the labels calls `scoped` (label.ts): compare, verdict, measure, record, rescore, union, w1, and the label summary. The result header shows `must-find scope <hash> (N out of scope)`. The verdict report prints the hash for each arm. `rescore --out` writes the hash into the file.
+- Paired compare: `pairedDelta` and the add-on estimator count only the must-finds that both arms count. So a scoped must-find counts only when both arms ran its module. An arm with "simplify" on gains no must-find that its control never had.
+- The truth check (`truth`) and the fixture label key leave the mark out, so two arms with other modules still pair.
+- No scope file: no mark, and every result scores as before.
+- First scope (2026-12-07): 9 counted must-finds, 8 for "simplify" and 1 for "tests". Wave-1 control recall goes from 40.8% to 48.0%. No wave-1 verdict changes.
+
 ## C. Work packages and waves
 
 | WP | Tier | Files | Behavior and tests | Main risk |

@@ -6,6 +6,7 @@
 // local result needs the build of the set that it ran (localRefusal).
 // --fold-refuted applies the fold rule of demoted findings to an older result (review-quality-2026.md E5).
 // --show-unsure applies the display of the variant "show-unsure" to a result (docs/eval/results.md, "2026-11-29 next variants").
+// The scope file of the label folder marks the bugs whose check module did not run (docs/plans/review-v2/measurement.md).
 // Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--show-unsure] [--out <file>]. Exit codes: 0 done, 2 a usage error, an unreadable file, or a local result of another build of the set.
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { parseArgs } from "node:util";
 import { displayGroup, type VerifyVerdictName } from "../../src/shared/review";
 import { buildRepo, type EvalBug, type EvalExtra, type EvalTrap, findCase, rereviewDir, setDir, setFingerprint } from "./cases";
 import { readResult, suiteDelta, summaryText } from "./compare";
-import { type EvalResult, score } from "./score";
+import { type EvalResult, score, unscoped } from "./score";
 
 export type CaseTruth = { head: string; bugs: EvalBug[]; traps: EvalTrap[]; extras: EvalExtra[] };
 const USAGE = "Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--show-unsure] [--out <file>]";
@@ -41,7 +42,8 @@ export function rescore(
       notes.push(
         `Case ${c.id}: the fixture head is ${now.head.slice(0, 12)}, the runs reviewed ${c.head.slice(0, 12)}. Its numbers can be wrong.`,
       );
-    if (JSON.stringify([c.bugs, c.traps, c.extras ?? []]) !== JSON.stringify([now.bugs, now.traps, now.extras])) changed.push(c.id);
+    if (JSON.stringify([unscoped(c.bugs), c.traps, c.extras ?? []]) !== JSON.stringify([now.bugs, now.traps, now.extras]))
+      changed.push(c.id);
     return { ...c, bugs: now.bugs, traps: now.traps, extras: now.extras };
   });
   notes.push(changed.length ? `Cases with new bugs, traps, or extras: ${changed.join(", ")}.` : "No case has new bugs, traps, or extras.");
@@ -175,14 +177,14 @@ export async function main(argv: string[]): Promise<number> {
   const done = rescore(before, await currentTruth(before), new Date().toISOString(), tolerance);
   const folded = fold ? foldRefuted(done.result) : null;
   const shown = unsure ? showUnsure(folded?.result ?? done.result) : null;
-  const result = shown?.result ?? folded?.result ?? done.result;
+  // The labels of eval:label and the must-find scope, when they exist. label.ts imports this module, so it loads here.
+  const { loadGrounding, scoped } = await import("./label");
+  const result = scoped(shown?.result ?? folded?.result ?? done.result);
   const notes = [
     ...done.notes,
     ...(folded ? [`Refuted findings moved from main to fold: ${folded.n}.`] : []),
     ...(shown ? [`Unsure findings moved from fold to main: ${shown.n}.`] : []),
   ];
-  // The labels of eval:label, when they exist. label.ts imports this module, so it loads here.
-  const { loadGrounding } = await import("./label");
   const ga = loadGrounding(before);
   const gb = loadGrounding(result);
   console.log([`Re-scored ${file} with the current case fixtures.`, ...notes, ""].join("\n"));

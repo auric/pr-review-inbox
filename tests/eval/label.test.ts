@@ -8,10 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildRepo, type EvalBug, type EvalTrap, findCase, setFingerprint } from "../../scripts/eval/cases";
-import { summaryText } from "../../scripts/eval/compare";
+import { refusal, summaryText } from "../../scripts/eval/compare";
 import {
   caseWorkspace,
   chunkPairs,
+  disagreements,
   findingsText,
   groundingOf,
   itemHash,
@@ -19,14 +20,26 @@ import {
   JUDGE_HASH,
   judgeAnswer,
   labelKey,
+  loadScope,
   MATCHER,
   MATCHER_HASH,
   MATCHER_VERSION,
   matcherAnswer,
   matchText,
   openStore,
+  scoped,
 } from "../../scripts/eval/label";
-import { type CaseRun, type EvalItem, type EvalResult, noiseRule, pairedDelta, score } from "../../scripts/eval/score";
+import {
+  applyScope,
+  type CaseRun,
+  type EvalItem,
+  type EvalResult,
+  mustFind,
+  noiseRule,
+  outOfScope,
+  pairedDelta,
+  score,
+} from "../../scripts/eval/score";
 import { git, gitEnv } from "../../src/server/review/git";
 import { readRecords } from "../support/fake-claude";
 
@@ -312,6 +325,122 @@ describe("cross-file pairs (E3)", () => {
     expect(pairedDelta(r, r, g, g)?.grounded).toBe(false);
     expect(noiseRule(r, r, g, g)).toBeNull();
     expect(summaryText(r, s)).toMatch(/\ngrounded recall \(same file\): [^\n]+0\.0%/);
+  });
+
+  test("disagreements: a cross-file pair with a stored match answer is no disagreement, and a same-file pair still is", () => {
+    const dir = mkdtempSync(join(TMP, "dis-"));
+    // The line match cannot reach line 40 from line 5 at tolerance 0, so the matcher yes on the same file disagrees.
+    const below = item({ path: testFile, line: 40, title: "The test asserts far below" });
+    const st = store({ [key(near)]: { match: true, why: "Same check." }, [key(below)]: { match: true, why: "Same check." } }, [
+      testFile,
+      helper,
+    ]);
+    writeFileSync(join(dir, "matches.json"), JSON.stringify(st.matches));
+    const r = result([near, below]);
+    const out = disagreements({ key: "k", dir, results: [], cases: [{ c, result: r, runs: r.runs }] });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain("The test asserts far below");
+  });
+});
+
+// docs/plans/review-v2/measurement.md: the must-find scope. A bug that needs a check module counts only when the run had the module on.
+describe("must-find scope", () => {
+  const bug = (id: string, line: number) => ({
+    id,
+    path: "src/a.ts",
+    side: "new" as const,
+    lines: [line, line] as [number, number],
+    severityMin: "minor" as const,
+    note: "n",
+  });
+  const c = {
+    id: "x",
+    title: "x",
+    language: "typescript",
+    changedLines: 10,
+    base: "b",
+    head: "h",
+    bugs: [bug("B1", 5), bug("B2", 20)],
+    traps: [],
+    extras: [],
+  } as unknown as EvalResult["cases"][number];
+  const onB1 = item({ path: "src/a.ts", line: 5, title: "The helper can go" });
+  const onB2 = item({ path: "src/a.ts", line: 20, title: "Off by one" });
+  const result = (modules: string[], runs: EvalItem[][]): EvalResult =>
+    ({
+      format: 1,
+      createdAt: "2026-12-07T00:00:00.000Z",
+      commit: "abc",
+      dirty: false,
+      promptVersion: "2.9",
+      cliVersion: "2.1.302",
+      runner: "fake",
+      profile: { id: "general", name: "Review", revision: "0123456789", modules },
+      volume: "balanced",
+      set: "local",
+      fingerprint: "f".repeat(64),
+      tolerance: 0,
+      repeat: runs.length,
+      cases: [c],
+      runs: runs.map((items, n) => ({ ...caseRun(n + 1, items), case: "x" })),
+    }) as EvalResult;
+  const scope = { hash: "a".repeat(64), cases: { x: { "bug:B1": "simplify" } } };
+
+  test("a scoped bug counts only with its module on, stays gold, and a new call clears old marks", () => {
+    const off = applyScope(result(["security"], [[onB1, onB2]]), scope);
+    expect(off.scope).toBe(scope.hash);
+    expect(mustFind(off.cases[0] as EvalResult["cases"][number], off.volume).map((b) => b.id)).toEqual(["B2"]);
+    expect(outOfScope(off)).toBe(1);
+    const s = score(off);
+    expect(s.suite.recall).toEqual({ mean: 1, min: 1, max: 1 });
+    // The match on the out-of-scope bug is no noise.
+    expect(s.suite.noise).toEqual({ mean: 0, min: 0, max: 0 });
+    // The volume shows minor, so the scope drop is no volume drop.
+    expect(s.leftOut.count).toBe(0);
+    expect(summaryText(off, s)).toContain(`must-find scope ${"a".repeat(12)} (1 out of scope)`);
+    const on = applyScope(result(["security", "simplify"], [[onB2]]), scope);
+    expect(outOfScope(on)).toBe(0);
+    expect(score(on).suite.recall).toEqual({ mean: 0.5, min: 0.5, max: 0.5 });
+    const cleared = applyScope(off, null);
+    expect(cleared.scope).toBeUndefined();
+    expect(cleared.cases[0]?.bugs.some((b) => "outOfScope" in b)).toBe(false);
+    expect(score(cleared).suite.recall).toEqual({ mean: 1, min: 1, max: 1 });
+  });
+
+  test("the paired delta counts a scoped bug only when both arms ran its module, and the truth check ignores the mark", () => {
+    // The control lacks the module and misses B1. The arm has it and finds B1. Both find B2.
+    const control = result(["security"], [[onB2]]);
+    const arm = result(["security", "simplify"], [[onB1, onB2]]);
+    expect(pairedDelta(control, arm)).toMatchObject({ delta: 0.5, mustFinds: 2 });
+    const [a, b] = [applyScope(control, scope), applyScope(arm, scope)];
+    expect(pairedDelta(a, b)).toMatchObject({ delta: 0, mustFinds: 1 });
+    expect(refusal(a, b, true)).toBeNull();
+    expect(labelKey({ ...a, fingerprint: undefined })).toBe(labelKey({ ...control, fingerprint: undefined }));
+  });
+
+  test("loadScope reads scope.json of the label folder, hashes its bytes, and refuses a bad module or an unknown bug", () => {
+    const local = mkdtempSync(join(TMP, "scope-"));
+    const r = result([], [[onB2]]);
+    const dir = join(local, "labels", labelKey(r));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "scope.json");
+    const old = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = local;
+    try {
+      expect(loadScope(r)).toBeNull();
+      expect(scoped(r)).toEqual(r);
+      const text = JSON.stringify({ format: 1, cases: { x: { "bug:B1": "simplify" } } });
+      writeFileSync(file, text);
+      expect(loadScope(r)).toEqual({ hash: createHash("sha256").update(text).digest("hex"), cases: { x: { "bug:B1": "simplify" } } });
+      expect(outOfScope(scoped(r))).toBe(1);
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B1": "tidy" } } }));
+      expect(() => loadScope(r)).toThrow("is no scope file");
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B9": "tests" } } }));
+      expect(() => loadScope(r)).toThrow("names bug:B9");
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = old;
+    }
   });
 });
 
@@ -635,7 +764,9 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
         expect(r.context["task.md"]).toContain("Acceptance criteria");
       }
       expect(judges[1]?.context["findings.md"]).toContain("## Finding 3");
-      expect(first.stdout).toContain("must-finds labelled tp 1/1, traps labelled fp 1/1, agreement 100.0%. Not a ship gate.");
+      expect(first.stdout).toContain(
+        "must-finds labelled tp 1/1, traps labelled fp 1/1, judge vs truth agreement 100.0%. It affects precision only",
+      );
       expect(first.stdout).toContain("Line match and matcher disagree on 1 item and gold pairs.");
       expect(first.stdout).toContain(
         "Open work: 0 matcher chunk pairs (0 cross-file), 0 findings without a judge label, 0 cases without calibration.",

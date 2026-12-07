@@ -14,7 +14,7 @@ import { createClaudeRunner } from "../../src/server/review/claude";
 import { EFFORTS, type Effort, modelName, VARIANTS } from "../../src/shared/dto";
 import { type EvalCase, loadCases, localDir, setDir } from "./cases";
 import { onlyCases, readResult } from "./compare";
-import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles } from "./label";
+import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles, scoped } from "./label";
 import { localRefusal, rescore, showUnsure } from "./rescore";
 import { checkoutState, parseOptions, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, finished } from "./score";
@@ -644,7 +644,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
       const s = stateOf(a.part);
       if (s.at !== "labelled") continue;
       const ids = new Set(a.ids);
-      const arm = (r: EvalResult): Arm => ({ r: onlyCases(r, ids), g: loadGrounding(r) });
+      const arm = (r: EvalResult): Arm => ({ r: onlyCases(scoped(r), ids), g: loadGrounding(r) });
       let v: Verdict;
       try {
         v = deps.verdict(arm(control), arm(readResult(fileOf(w, a.dir) as string)), a.cls, {

@@ -15,7 +15,7 @@ import { createClaudeRunner } from "../../src/server/review/claude";
 import { main as abMain, failedRuns } from "./ab";
 import { loadCases, localDir, setDir } from "./cases";
 import { readResult, summaryText } from "./compare";
-import { main as labelMain, loadGrounding } from "./label";
+import { main as labelMain, loadGrounding, scoped } from "./label";
 import type { Manifest } from "./local";
 import { parseOptions, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, keptRun, LIMIT_EXIT, score } from "./score";
@@ -379,7 +379,7 @@ export async function main(argv: string[], deps: Deps = DEPS): Promise<number> {
       `Steps: ${steps.join("; ")}.`,
       `Baseline: ${r.cases.length} cases x ${r.repeat} repeats, ${r.runs.length} case runs, ${failedRuns(r)} failed runs, ${usd(costOf(r))}.`,
       ...(failedRuns(r) ? [`Marked: ${failedText(r)}. The baseline is kept with these runs. They score as runs with no finding.`] : []),
-      summaryText(r, score(r, loadGrounding(r)), (id) => `case ${ids.indexOf(id) + 1}`),
+      summaryText(scoped(r), score(scoped(r), loadGrounding(r)), (id) => `case ${ids.indexOf(id) + 1}`),
       END,
     ].join("\n"),
   );

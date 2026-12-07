@@ -18,11 +18,13 @@ import {
   type Metric,
   type NoiseRule,
   noiseRule,
+  outOfScope,
   pairedDelta,
   type Score,
   type Sec,
   type Stat,
   score,
+  unscoped,
 } from "./score";
 
 const LABEL: Record<Metric, string> = {
@@ -185,7 +187,7 @@ const header = (r: EvalResult) => {
   // A file made before "requested" existed does not record the flags. The models and efforts that ran still show.
   const q = r.requested ?? { model: "not recorded", effort: "not recorded" };
   const runs = `${r.cases.length} case${r.cases.length === 1 ? "" : "s"} x ${r.repeat}`;
-  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}${r.unsureShown ? ", unsure findings shown" : ""}`;
+  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}${r.unsureShown ? ", unsure findings shown" : ""}${r.scope ? `, must-find scope ${r.scope.slice(0, 12)} (${outOfScope(r)} out of scope)` : ""}`;
   const set = `set ${r.set ?? "v1"}${r.fingerprint ? ` (fingerprint ${r.fingerprint.slice(0, 12)})` : ""}, tolerance ${r.tolerance ?? 0} lines`;
   // review-quality-2026.md E2. A file made before these fields existed does not record them.
   const e2 = r.requested;
@@ -407,9 +409,10 @@ export function suiteDelta(a: Score, b: Score, names: [string, string]): string 
   ]);
 }
 
-// Case truth that differs between two files: the numbers of that case do not compare.
+// Case truth that differs between two files: the numbers of that case do not compare. The scope mark depends on the modules of the run,
+// so two arms with other modules keep one truth.
 export const truth = (r: EvalResult) =>
-  new Map(r.cases.map((c) => [c.id, JSON.stringify([c.head, c.bugs, c.traps, c.extras ?? [], c.human ?? [], c.earlier ?? []])]));
+  new Map(r.cases.map((c) => [c.id, JSON.stringify([c.head, unscoped(c.bugs), c.traps, c.extras ?? [], c.human ?? [], c.earlier ?? []])]));
 
 // docs/plans/review-v3.md WP-V1: two results compare only on the same case set and the same tolerance. Else the reason, for exit 2.
 // byCase: the results pair by case ID (--cases-from, verdict.ts). A result file holds no case hash, so the truth of each common case
@@ -553,8 +556,8 @@ if (import.meta.main) {
     const refused = refusal(a, b, ids !== null);
     if (refused) throw new Error(refused);
     // label.ts imports this module, so it loads here.
-    const { loadGrounding } = await import("./label");
-    console.log(compareText(a, b, undefined, undefined, [loadGrounding(a), loadGrounding(b)]));
+    const { loadGrounding, scoped } = await import("./label");
+    console.log(compareText(scoped(a), scoped(b), undefined, undefined, [loadGrounding(a), loadGrounding(b)]));
   } catch (e) {
     console.error((e as Error).message);
     process.exit(2);

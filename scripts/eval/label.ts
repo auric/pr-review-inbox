@@ -25,7 +25,7 @@ import { type ContextFile, type GitRemote, prepareWorkspace, UNTRUSTED, type Wor
 import { openDb } from "../../src/server/storage/db";
 import { aiJsonSchema, parseCut } from "../../src/shared/caps";
 import { indentBlock, oneLine } from "../../src/shared/consult";
-import type { IssueContext } from "../../src/shared/dto";
+import { type IssueContext, MODULE_IDS } from "../../src/shared/dto";
 import { coverage } from "../../src/shared/review";
 import type { PullRequest } from "../../src/shared/types";
 import {
@@ -43,6 +43,7 @@ import {
 import { evidenceText, readResult, summaryText } from "./compare";
 import { localRefusal } from "./rescore";
 import {
+  applyScope,
   type CaseRun,
   type EvalCaseInfo,
   type EvalItem,
@@ -57,8 +58,10 @@ import {
   itemFiles,
   type JudgeLabel,
   matches,
+  type Scope,
   score,
   shareFile,
+  unscoped,
 } from "./score";
 
 // ---------- Prompts and schemas (review-quality-2026.md E3, E4, verbatim) ----------
@@ -194,12 +197,12 @@ type Store = { dir: string; matches: MatchFile; labels: LabelFile; save: () => v
 export const labelsRoot = () => join(localDir(), "labels");
 
 // The folder of the labels of a result: the set fingerprint of a local result. A fixture set has no fingerprint, so its key is the set
-// name and a hash of the case truth.
+// name and a hash of the case truth. The scope mark (score.ts applyScope) is no truth.
 export function labelKey(r: EvalResult): string {
   if (r.fingerprint) return r.fingerprint;
   const truth = [...r.cases]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((c) => [c.id, c.head, c.bugs, c.traps, c.extras ?? [], c.human ?? []]);
+    .map((c) => [c.id, c.head, unscoped(c.bugs), c.traps, c.extras ?? [], c.human ?? []]);
   return `${r.set ?? "v1"}-${sha(truth).slice(0, 16)}`;
 }
 
@@ -276,6 +279,30 @@ export function loadGrounding(r: EvalResult): Grounding | undefined {
   const dir = join(labelsRoot(), labelKey(r));
   return existsSync(dir) ? groundingOf(openStore(dir)) : undefined;
 }
+
+// docs/plans/review-v2/measurement.md: scope.json in the label folder maps the gold key of a bug to the module whose check it needs.
+// A truth edit changes the set fingerprint and orphans the labels, so the scope stays out of case.json.
+const scopeFile = z.object({
+  format: z.literal(1),
+  cases: z.record(z.string(), z.record(z.string().regex(/^bug:/), z.enum(MODULE_IDS))),
+});
+export const SCOPE_FILE = "scope.json";
+
+// The must-find scope of a result, or null when its label folder has no scope file.
+export function loadScope(r: EvalResult): Scope | null {
+  const file = join(labelsRoot(), labelKey(r), SCOPE_FILE);
+  if (!existsSync(file)) return null;
+  const text = readFileSync(file, "utf8");
+  const parsed = scopeFile.safeParse(JSON.parse(text));
+  if (!parsed.success) throw new Error(`${file} is no scope file: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
+  for (const c of r.cases)
+    for (const key of Object.keys(parsed.data.cases[c.id] ?? {}))
+      if (!c.bugs.some((b) => `bug:${b.id}` === key)) throw new Error(`${file} names ${key}, which its case does not have.`);
+  return { hash: createHash("sha256").update(text).digest("hex"), cases: parsed.data.cases };
+}
+
+// The result with the marks of its scope. Each tool that reads the labels calls it, so all numbers use one scope.
+export const scoped = (r: EvalResult) => applyScope(r, loadScope(r));
 
 // ---------- The context files ----------
 
@@ -765,7 +792,8 @@ export function disagreements(gr: Group): string[] {
         seen.add(h);
         for (const g of goldOf(w.c)) {
           const e = box[pairKey(h, g.key)];
-          if (!e) continue;
+          // The line match reads the item path only, so it cannot apply to a cross-file pair.
+          if (!e || !goldFiles(g).includes(i.path)) continue;
           const line = matches(i, g, g.kind === "trap" ? 0 : t);
           if (line === e.match) continue;
           out.push(
@@ -786,7 +814,7 @@ function calibrationText(groups: Group[]): string[] {
     const fp = all.filter((x) => x.expected === "fp");
     const ok = all.filter((x) => x.label === x.expected).length;
     return [
-      `Calibration of the judge, label set ${gr.key.slice(0, 12)}: must-finds labelled tp ${tp.filter((x) => x.label === "tp").length}/${tp.length}, traps labelled fp ${fp.filter((x) => x.label === "fp").length}/${fp.length}, agreement ${((ok / all.length) * 100).toFixed(1)}%. Not a ship gate.`,
+      `Calibration of the judge, label set ${gr.key.slice(0, 12)}: must-finds labelled tp ${tp.filter((x) => x.label === "tp").length}/${tp.length}, traps labelled fp ${fp.filter((x) => x.label === "fp").length}/${fp.length}, judge vs truth agreement ${((ok / all.length) * 100).toFixed(1)}%. It affects precision only, not the matcher or recall. Not a ship gate.`,
     ];
   });
 }
@@ -1050,7 +1078,7 @@ export async function main(argv: string[]): Promise<number> {
         // The local set prints no case ID, as eval:ab does.
         const ids = r.cases.map((c) => c.id);
         const name = (id: string) => (r.set === "local" ? `case ${ids.indexOf(id) + 1}` : id);
-        console.log(`\nResult ${file}\n${summaryText(r, score(r, g), name)}`);
+        console.log(`\nResult ${file}\n${summaryText(scoped(r), score(scoped(r), g), name)}`);
       }
     }
     console.log("");

@@ -146,7 +146,7 @@ const upTo = (r: EvalResult, b: number): EvalResult => ({ ...r, runs: r.runs.fil
 
 // The items of a wave folder: each arm of one variant that is stopped or final, recomputed with the pairing of measure.ts.
 export async function waveItems(folder: string, designFile: string | undefined, date: string): Promise<Item[]> {
-  const { loadGrounding } = await import("./label");
+  const { loadGrounding, scoped } = await import("./label");
   const plan = JSON.parse(readFileSync(join(folder, "plan.json"), "utf8")) as Plan;
   const st = JSON.parse(readFileSync(join(folder, "state.json"), "utf8")) as Saved;
   let design: Set<string> | undefined;
@@ -170,8 +170,8 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     const ids = new Set(r.cases.map((c) => c.id));
     if (casesHash(ids) !== arm.cases) throw new Error(`Refused: the result file of arm ${arm.name} does not hold the cases of the plan.`);
     const e = estimate(
-      { r: upTo(onlyCases(control, ids), s.b), g: loadGrounding(control) },
-      { r: upTo(onlyCases(r, ids), s.b), g: loadGrounding(r) },
+      { r: upTo(onlyCases(scoped(control), ids), s.b), g: loadGrounding(control) },
+      { r: upTo(onlyCases(scoped(r), ids), s.b), g: loadGrounding(r) },
       arm.class,
     );
     const v = verdictOf(e, { final: s.b === plan.blocks, ...(design && { design }) });

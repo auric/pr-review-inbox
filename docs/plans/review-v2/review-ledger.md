@@ -27,6 +27,8 @@ Decision values: "user decided" means that the source records a user answer. "re
 - The effort high pilot failed on 2026-11-28: grounded recall 10 of 28 against 10 of 28, noise rule fail, cost 2.2x (docs/eval/results.md).
 - The wave of 2026-11-28 measured second-look, verify-scope, and spec-focus on the 10-case subset. None beats the baseline of 10 of 28. All three stay opt-in (docs/eval/results.md).
 - The focus pre-pass (R3, focus-prepass.md) failed its cheap check on 2026-11-28: 9 of 36 missed must-finds in its places, lift 1.77. Its code is not merged, and no pilot runs.
+- The Simplify+Tests arm (the default profile plus the modules "simplify" and "tests") ran on 2026-12-06 against the wave-1 control. Verdict no-gain, not recorded. Before the scope cleanup: d -3.3 points (90% -8.7 to +2.4), 0 hits on the 13 targets on both sides, judge fp +0.000, cost ratio 1.03. CLI caveat: the control ran 2.1.333, the arm 2.1.337 (docs/eval/results.md).
+- The must-find scope cleanup of 2026-12-07 (measurement.md B7) takes 9 counted must-finds out of the default scope: 8 need "simplify" and 1 needs "tests". Wave-1 control recall goes from 40.8% to 48.0%. The Simplify+Tests d goes to -3.9 points (90% -10.0 to +2.9). No wave-1 verdict changes.
 
 ## 2. Version-bump trap
 

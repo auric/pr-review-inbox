@@ -27,10 +27,40 @@ const RANK: Record<Severity, number> = { nit: 0, minor: 1, major: 2, blocker: 3 
 // The severities that the volume never shows in the main group, from displayGroup. Recall leaves out the bugs of these severities.
 export const unshowable = (volume: Volume | null): Severity[] =>
   (Object.keys(RANK) as Severity[]).filter((s) => displayGroup({ severity: s }, volume ?? undefined) !== "main");
-// The bugs that recall counts under the volume of the result.
-export const mustFind = (c: Pick<EvalCaseInfo, "bugs">, volume: Volume | null): EvalBug[] => {
+// The bugs that recall counts under the volume of the result. A bug out of scope (applyScope) does not count.
+export const mustFind = (c: Pick<EvalCaseInfo, "bugs">, volume: Volume | null): ScoredBug[] => {
   const out = unshowable(volume);
-  return c.bugs.filter((b) => !out.includes(b.severityMin));
+  return c.bugs.filter((b) => !out.includes(b.severityMin) && b.outOfScope === undefined);
+};
+
+// The must-find scope (docs/plans/review-v2/measurement.md): by case ID, the gold key of a bug and the module whose check it needs.
+// hash: the SHA-256 of the scope file.
+export type Scope = { hash: string; cases: Record<string, Record<string, string>> };
+// outOfScope: the module that the bug needs and that the result did not run. The bug stays gold, so a match on it is no noise.
+export type ScoredBug = EvalBug & { outOfScope?: string };
+// The bugs without the scope mark: the mark is no truth, so truth checks and label keys leave it out.
+export const unscoped = (bugs: ScoredBug[]): EvalBug[] => bugs.map(({ outOfScope: _, ...b }) => b);
+
+// catalog.ts adds the section of a check only for a module of profile.modules. Each call sets or clears every mark, so a result scored
+// again keeps no mark of an older scope. A pair of results counts a scoped bug only when both ran its module, because pairedDelta and
+// verdict.ts addOnDelta count only the must-finds of both sides. null: no scope file, so no bug is out of scope.
+export function applyScope(r: EvalResult, scope: Scope | null): EvalResult {
+  const on: unknown[] = Array.isArray(r.profile.modules) ? r.profile.modules : [];
+  const cases = r.cases.map((c) => ({
+    ...c,
+    bugs: unscoped(c.bugs).map((b) => {
+      const need = scope?.cases[c.id]?.[`bug:${b.id}`];
+      return need !== undefined && !on.includes(need) ? { ...b, outOfScope: need } : b;
+    }),
+  }));
+  const { scope: _, ...rest } = r;
+  return { ...rest, cases, ...(scope && { scope: scope.hash }) };
+}
+
+// The bugs that recall leaves out only because of the scope.
+export const outOfScope = (r: Pick<EvalResult, "cases" | "volume">) => {
+  const out = unshowable(r.volume);
+  return r.cases.reduce((n, c) => n + c.bugs.filter((b) => b.outOfScope !== undefined && !out.includes(b.severityMin)).length, 0);
 };
 
 // One finding item of a run. path, side, line, lineEnd: the anchor that the app stored.
@@ -147,7 +177,7 @@ export type EvalCaseInfo = {
   changedLines: number;
   base: string;
   head: string;
-  bugs: EvalBug[];
+  bugs: ScoredBug[];
   traps: EvalTrap[];
   // Absent in files made before this field existed: none.
   extras?: EvalExtra[];
@@ -204,6 +234,8 @@ export type EvalResult = {
   refutedFolded?: boolean;
   // eval:rescore --show-unsure applied the display of the variant "show-unsure" to the stored groups. Absent: false.
   unsureShown?: boolean;
+  // applyScope: the hash of the must-find scope that marked the bugs. Absent: no scope.
+  scope?: string;
   // run.ts --resume: the checkout and the CLI version of each resume, in order. commit, dirty, and cliVersion above are those of the
   // first run. Absent: no resume.
   resumes?: { commit: string; dirty: boolean; cliVersion: string; at: string }[];
@@ -1081,7 +1113,7 @@ export function score(r: EvalResult, g?: Grounding): Score {
   const fq = r.runs.flatMap((x) => (x.finderQuestions ? [x.finderQuestions] : []));
   const add = (k: "asked" | "answered" | "findings" | "kept") => fq.reduce((s, x) => s + x[k], 0);
   const severities = unshowable(r.volume);
-  const count = r.cases.reduce((n, c) => n + c.bugs.length - mustFind(c, r.volume).length, 0);
+  const count = r.cases.reduce((n, c) => n + c.bugs.filter((b) => severities.includes(b.severityMin)).length, 0);
   const sum = (key: "security" | "risk" | "obligation"): Sec | null => {
     if (!grounded) return null;
     const out: Sec = { runs: runs.length, shown: 0, gold: 0, tp: 0, fp: 0, unlabeled: 0 };

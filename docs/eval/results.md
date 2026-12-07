@@ -671,3 +671,22 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-04: probe result of obligations (eval:measure record)
 
 - obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set. Probe: Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x.
+
+### 2026-12-06: Simplify+Tests arm against the wave-1 control (not recorded)
+
+- The arm ran the default profile plus the modules "simplify" and "tests" on the 41 cases, 2 repeats. The control is the wave-1 control.
+- Verdict no-gain, class arms, not recorded. d -3.3 points (90% -8.7 to +2.4), 60 counted must-finds. Judge fp +0.000. Cost ratio 1.03.
+- The 13 targets of the miss analysis (9 out-of-scope must-finds and 4 test-code defects): 0 hits on both sides.
+- CLI caveat: the control ran CLI 2.1.333, the arm 2.1.337.
+- These numbers come from before the must-find scope.
+
+### 2026-12-07: must-find scope, offline rescore (measurement.md B7)
+
+- The scope takes 9 counted must-finds out of the default scope: 8 need "simplify" and 1 needs "tests". The counted must-finds go from 60 to 51.
+- Wave-1 control grounded recall: 40.8% (49 of 120 slots) before, 48.0% (49 of 102) after.
+- show-unsure: d +4.2 (+0.8 to +7.8) before, +4.9 (+1.0 to +9.1) after. Still inconclusive on j and the design set.
+- verify-scope: d +0.8 (-2.1 to +4.3) before, +1.0 (-2.3 to +4.9) after. Still inconclusive.
+- obligations: d +1.7 (-0.9 to +4.7) before, +2.0 (-1.0 to +5.5) after. Still inconclusive.
+- what-else (wave file, add-on): d +0.0 before and after, 32 then 27 counted must-finds. Still inconclusive.
+- Simplify+Tests: d -3.3 (-8.7 to +2.4) before, -3.9 (-10.0 to +2.9) after. Still no-gain. The arm ran both modules, so the paired delta counts the 9 scoped must-finds on neither side.
+- No verdict changes. Nothing was recorded, and src/shared/verdicts.json is unchanged.

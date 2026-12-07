@@ -20,6 +20,7 @@ import {
   mustFind,
   NOISE_RULE,
   noiseRule,
+  outOfScope,
   pairedDelta,
   tallies,
 } from "./score";
@@ -327,6 +328,8 @@ export type Estimates = {
   cost: Cost;
   j: JudgeFp | null;
   warnings: string[];
+  // The must-find scope line (score.ts applyScope). Absent: no arm has a scope.
+  scope?: string;
 };
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
@@ -347,6 +350,11 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
   if (qa && qb && (qa.model !== qb.model || qa.effort !== qb.effort)) warnings.push("The arms ran different --model or --effort values.");
+  const sc = (r: EvalResult) => (r.scope ? `${r.scope.slice(0, 12)} (${outOfScope(r)} out of scope)` : "none");
+  const scope =
+    a.r.scope || b.r.scope
+      ? `Must-find scope: control ${sc(a.r)}, variant ${sc(b.r)}. d counts a scoped must-find only when both arms ran its module.`
+      : undefined;
   return {
     cls,
     ids,
@@ -357,6 +365,7 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
     cost: costRatio(a.r, b.r, cls === "addon"),
     j: judgeFp(a, b),
     warnings,
+    ...(scope && { scope }),
   };
 }
 
@@ -411,6 +420,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
     `Verdict: ${v.state}. ${v.why}`,
     `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
     ...e.warnings.map((w) => `Warning: ${w}`),
+    ...(e.scope ? [e.scope] : []),
   ];
   const what = e.cls === "addon" ? "must-finds that a run shows and that no item outside pass 2 raised" : "variant - control hit rate";
   out.push(
@@ -462,13 +472,13 @@ export type StoredOptions = { control: string; variant: string; cls?: Class; cas
 // variants that the variant profile has and the control profile lacks. eval:measure record calls it too.
 export async function storedVerdict(o: StoredOptions) {
   // label.ts imports compare.ts, so it loads here.
-  const { loadGrounding } = await import("./label");
+  const { loadGrounding, scoped } = await import("./label");
   const idsOf = (p: string | undefined) => (p === undefined ? undefined : new Set(readResult(p).cases.map((c) => c.id)));
   const only = idsOf(o.casesFrom);
   const arm = (list: string) =>
     pool(
       list.split(",").map((p) => {
-        const r = readResult(p);
+        const r = scoped(readResult(p));
         return { r: only ? onlyCases(r, only) : r, g: loadGrounding(r) };
       }),
     );
