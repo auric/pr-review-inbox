@@ -292,6 +292,19 @@ The variant `codegraph` was removed on 2026-11-28. A profile can still pick a co
 - A `--large` run has another set fingerprint, so its labels go to another folder.
 - A local result needs the build of the set that it ran, as for eval:rescore. eval:ab builds the set again before each run, so label a result before a new decision in the app changes the set.
 - eval:compare and eval:rescore read the labels of a result when they exist.
+- The key is the set fingerprint of the cases that ran. A run on a case subset gets its own label folder. Give each folder its own `scope.json`, with the same marks for the same cases.
+
+### PR text from another head (eval:pr-text)
+
+`bun run eval:pr-text -- [--db <db-*.sqlite>]` writes `pr-text.json` into each label folder of `REVIEW_LOOP_EVAL_LOCAL`. The set build stores the newest PR description, so a case of an older head can hold a PR text of later commits.
+
+- The file lists each such case: `{ "format": 1, "cases": { "<case>": { "head": "<case head>", "prHead": "<head of the PR text>" } } }`. It stays out of the case folders, so the set fingerprint does not change.
+- The command reads a temp copy of the database and checks it with `quick_check`. It never writes to the data folder. The app can stay open.
+- A PR that Bitbucket last updated before `createdAt` of `MANIFEST.json` gives its source head of today.
+- A PR updated later can have moved after the set build. The command takes the newest PR commit with an author time before the build. When that commit is the case head, the case gets no mark.
+- Otherwise the head at the build is unknown. The mark gets `"sure": false` and the source head of today.
+- The result header and the verdict report print `PR text from another head: N cases`. No score reads it.
+- Run it again after each set build. Re-review cases get no mark.
 
 ### Grounded and augmented metrics
 

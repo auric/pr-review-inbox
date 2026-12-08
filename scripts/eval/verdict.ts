@@ -20,8 +20,9 @@ import {
   mustFind,
   NOISE_RULE,
   noiseRule,
-  outOfScope,
   pairedDelta,
+  prTextOther,
+  scopeText,
   tallies,
 } from "./score";
 
@@ -328,7 +329,7 @@ export type Estimates = {
   cost: Cost;
   j: JudgeFp | null;
   warnings: string[];
-  // The must-find scope line (score.ts applyScope). Absent: no arm has a scope.
+  // The must-find scope line and the PR text line (score.ts applyScope). Absent: no arm has a scope or a PR text mark.
   scope?: string;
 };
 
@@ -350,11 +351,17 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
   if (qa && qb && (qa.model !== qb.model || qa.effort !== qb.effort)) warnings.push("The arms ran different --model or --effort values.");
-  const sc = (r: EvalResult) => (r.scope ? `${r.scope.slice(0, 12)} (${outOfScope(r)} out of scope)` : "none");
-  const scope =
-    a.r.scope || b.r.scope
-      ? `Must-find scope: control ${sc(a.r)}, variant ${sc(b.r)}. d counts a scoped must-find only when both arms ran its module.`
-      : undefined;
+  const notes = [
+    ...(a.r.scope || b.r.scope
+      ? [
+          `Must-find scope: control ${scopeText(a.r)}, variant ${scopeText(b.r)}. d counts a scoped must-find only when both arms ran its module.`,
+        ]
+      : []),
+    ...(prTextOther(a.r) || prTextOther(b.r)
+      ? [`PR text from another head: control ${prTextOther(a.r)} cases, variant ${prTextOther(b.r)} cases. No score reads it.`]
+      : []),
+  ];
+  const scope = notes.length ? notes.join("\n") : undefined;
   return {
     cls,
     ids,

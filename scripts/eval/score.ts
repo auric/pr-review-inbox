@@ -36,32 +36,47 @@ export const mustFind = (c: Pick<EvalCaseInfo, "bugs">, volume: Volume | null): 
 // The must-find scope (docs/plans/review-v2/measurement.md): by case ID, the gold key of a bug and the module whose check it needs.
 // hash: the SHA-256 of the scope file.
 export type Scope = { hash: string; cases: Record<string, Record<string, string>> };
-// outOfScope: the module that the bug needs and that the result did not run. The bug stays gold, so a match on it is no noise.
+// The scope value of a wrong truth: the bug never counts. It is no module ID (label.test.ts checks MODULE_IDS).
+export const VOID_TRUTH = "void";
+// outOfScope: the module that the bug needs and that the result did not run, or VOID_TRUTH. The bug stays gold, so a match on it is no
+// noise.
 export type ScoredBug = EvalBug & { outOfScope?: string };
 // The bugs without the scope mark: the mark is no truth, so truth checks and label keys leave it out.
 export const unscoped = (bugs: ScoredBug[]): EvalBug[] => bugs.map(({ outOfScope: _, ...b }) => b);
 
 // catalog.ts adds the section of a check only for a module of profile.modules. Each call sets or clears every mark, so a result scored
 // again keeps no mark of an older scope. A pair of results counts a scoped bug only when both ran its module, because pairedDelta and
-// verdict.ts addOnDelta count only the must-finds of both sides. null: no scope file, so no bug is out of scope.
-export function applyScope(r: EvalResult, scope: Scope | null): EvalResult {
+// verdict.ts addOnDelta count only the must-finds of both sides. null: no scope file, so no bug is out of scope. prText: the PR head
+// of each case whose PR text belongs to another head (label.ts loadPrText).
+export function applyScope(r: EvalResult, scope: Scope | null, prText: Record<string, string> = {}): EvalResult {
   const on: unknown[] = Array.isArray(r.profile.modules) ? r.profile.modules : [];
-  const cases = r.cases.map((c) => ({
+  const cases = r.cases.map(({ prHead: _, ...c }) => ({
     ...c,
     bugs: unscoped(c.bugs).map((b) => {
       const need = scope?.cases[c.id]?.[`bug:${b.id}`];
-      return need !== undefined && !on.includes(need) ? { ...b, outOfScope: need } : b;
+      return need !== undefined && (need === VOID_TRUTH || !on.includes(need)) ? { ...b, outOfScope: need } : b;
     }),
+    ...(prText[c.id] !== undefined && { prHead: prText[c.id] }),
   }));
   const { scope: _, ...rest } = r;
   return { ...rest, cases, ...(scope && { scope: scope.hash }) };
 }
 
-// The bugs that recall leaves out only because of the scope.
-export const outOfScope = (r: Pick<EvalResult, "cases" | "volume">) => {
+// The bugs that recall leaves out only because of the scope: for a missing module (outOfScope), or as wrong truth (voidTruth).
+const scopeDrops = (r: Pick<EvalResult, "cases" | "volume">, hit: (need: string) => boolean) => {
   const out = unshowable(r.volume);
-  return r.cases.reduce((n, c) => n + c.bugs.filter((b) => b.outOfScope !== undefined && !out.includes(b.severityMin)).length, 0);
+  return r.cases.reduce(
+    (n, c) => n + c.bugs.filter((b) => b.outOfScope !== undefined && hit(b.outOfScope) && !out.includes(b.severityMin)).length,
+    0,
+  );
 };
+export const outOfScope = (r: Pick<EvalResult, "cases" | "volume">) => scopeDrops(r, (need) => need !== VOID_TRUTH);
+export const voidTruth = (r: Pick<EvalResult, "cases" | "volume">) => scopeDrops(r, (need) => need === VOID_TRUTH);
+// The scope part of the result header and the verdict report.
+export const scopeText = (r: Pick<EvalResult, "cases" | "volume" | "scope">) =>
+  r.scope ? `${r.scope.slice(0, 12)} (${outOfScope(r)} out of scope, ${voidTruth(r)} void)` : "none";
+// The cases with a PR text of another head. Information only: no score reads it.
+export const prTextOther = (r: Pick<EvalResult, "cases">) => r.cases.filter((c) => c.prHead !== undefined).length;
 
 // One finding item of a run. path, side, line, lineEnd: the anchor that the app stored.
 export type EvalItem = {
@@ -191,6 +206,8 @@ export type EvalCaseInfo = {
   hasTask?: boolean;
   large?: boolean;
   task?: string;
+  // applyScope: the head of the PR text when it is not head. Absent: no mark.
+  prHead?: string;
 };
 
 export type EvalResult = {

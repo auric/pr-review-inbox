@@ -18,11 +18,12 @@ import {
   type Metric,
   type NoiseRule,
   noiseRule,
-  outOfScope,
   pairedDelta,
+  prTextOther,
   type Score,
   type Sec,
   type Stat,
+  scopeText,
   score,
   unscoped,
 } from "./score";
@@ -187,7 +188,7 @@ const header = (r: EvalResult) => {
   // A file made before "requested" existed does not record the flags. The models and efforts that ran still show.
   const q = r.requested ?? { model: "not recorded", effort: "not recorded" };
   const runs = `${r.cases.length} case${r.cases.length === 1 ? "" : "s"} x ${r.repeat}`;
-  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}${r.unsureShown ? ", unsure findings shown" : ""}${r.scope ? `, must-find scope ${r.scope.slice(0, 12)} (${outOfScope(r)} out of scope)` : ""}`;
+  const rescored = `${r.rescoredAt ? `, re-scored ${r.rescoredAt}` : ""}${r.refutedFolded ? ", refuted findings folded" : ""}${r.unsureShown ? ", unsure findings shown" : ""}${r.scope ? `, must-find scope ${scopeText(r)}` : ""}${prTextOther(r) ? `, PR text from another head: ${prTextOther(r)} cases` : ""}`;
   const set = `set ${r.set ?? "v1"}${r.fingerprint ? ` (fingerprint ${r.fingerprint.slice(0, 12)})` : ""}, tolerance ${r.tolerance ?? 0} lines`;
   // review-quality-2026.md E2. A file made before these fields existed does not record them.
   const e2 = r.requested;

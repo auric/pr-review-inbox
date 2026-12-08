@@ -29,6 +29,7 @@ Decision values: "user decided" means that the source records a user answer. "re
 - The focus pre-pass (R3, focus-prepass.md) failed its cheap check on 2026-11-28: 9 of 36 missed must-finds in its places, lift 1.77. Its code is not merged, and no pilot runs.
 - The Simplify+Tests arm (the default profile plus the modules "simplify" and "tests") ran on 2026-12-06 against the wave-1 control. Verdict no-gain, not recorded. Before the scope cleanup: d -3.3 points (90% -8.7 to +2.4), 0 hits on the 13 targets on both sides, judge fp +0.000, cost ratio 1.03. CLI caveat: the control ran 2.1.333, the arm 2.1.337 (docs/eval/results.md).
 - The must-find scope cleanup of 2026-12-07 (measurement.md B7) takes 9 counted must-finds out of the default scope: 8 need "simplify" and 1 needs "tests". Wave-1 control recall goes from 40.8% to 48.0%. The Simplify+Tests d goes to -3.9 points (90% -10.0 to +2.9). No wave-1 verdict changes.
+- The scope cleanup of 2026-12-08 (measurement.md B7) marks 2 wrong truths "void" and 1 must-find "docs". The counted must-finds go from 51 to 48, and wave-1 control recall from 48.0% to 51.0%. For 37 of 41 cases, the new side file shows that the app read the PR text at another head. The text itself can be the same. No wave-1 verdict changes.
 
 ## 2. Version-bump trap
 

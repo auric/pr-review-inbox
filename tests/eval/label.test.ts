@@ -20,6 +20,7 @@ import {
   JUDGE_HASH,
   judgeAnswer,
   labelKey,
+  loadPrText,
   loadScope,
   MATCHER,
   MATCHER_HASH,
@@ -38,9 +39,13 @@ import {
   noiseRule,
   outOfScope,
   pairedDelta,
+  prTextOther,
   score,
+  VOID_TRUTH,
+  voidTruth,
 } from "../../scripts/eval/score";
 import { git, gitEnv } from "../../src/server/review/git";
+import { MODULE_IDS } from "../../src/shared/dto";
 import { readRecords } from "../support/fake-claude";
 
 const SLOW = 120_000;
@@ -397,7 +402,7 @@ describe("must-find scope", () => {
     expect(s.suite.noise).toEqual({ mean: 0, min: 0, max: 0 });
     // The volume shows minor, so the scope drop is no volume drop.
     expect(s.leftOut.count).toBe(0);
-    expect(summaryText(off, s)).toContain(`must-find scope ${"a".repeat(12)} (1 out of scope)`);
+    expect(summaryText(off, s)).toContain(`must-find scope ${"a".repeat(12)} (1 out of scope, 0 void)`);
     const on = applyScope(result(["security", "simplify"], [[onB2]]), scope);
     expect(outOfScope(on)).toBe(0);
     expect(score(on).suite.recall).toEqual({ mean: 0.5, min: 0.5, max: 0.5 });
@@ -437,6 +442,83 @@ describe("must-find scope", () => {
       expect(() => loadScope(r)).toThrow("is no scope file");
       writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B9": "tests" } } }));
       expect(() => loadScope(r)).toThrow("names bug:B9");
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = old;
+    }
+  });
+
+  test("a void bug never counts for any module list, stays gold, and shows apart from the out-of-scope count", () => {
+    expect(MODULE_IDS as readonly string[]).not.toContain(VOID_TRUTH);
+    const voided = { hash: "c".repeat(64), cases: { x: { "bug:B1": VOID_TRUTH } } };
+    // The last list holds the void value itself, so a module check alone would count the bug.
+    for (const modules of [[], ["security"], [...MODULE_IDS], [...MODULE_IDS, VOID_TRUTH]]) {
+      const r = applyScope(result(modules, [[onB1, onB2]]), voided);
+      expect(mustFind(r.cases[0] as EvalResult["cases"][number], r.volume).map((b) => b.id)).toEqual(["B2"]);
+      expect([outOfScope(r), voidTruth(r)]).toEqual([0, 1]);
+      const s = score(r);
+      expect(s.suite.recall).toEqual({ mean: 1, min: 1, max: 1 });
+      // The match on the void bug is no noise.
+      expect(s.suite.noise).toEqual({ mean: 0, min: 0, max: 0 });
+      expect(summaryText(r, s)).toContain(`must-find scope ${"c".repeat(12)} (0 out of scope, 1 void)`);
+    }
+    // The paired delta drops the void bug on both sides, whatever the modules of each arm.
+    const [a, b] = [applyScope(result(["security"], [[onB2]]), voided), applyScope(result([...MODULE_IDS], [[onB1, onB2]]), voided)];
+    expect(pairedDelta(a, b)).toMatchObject({ delta: 0, mustFinds: 1 });
+  });
+
+  test("loadScope takes the void value, and the hash changes with a void mark", () => {
+    const local = mkdtempSync(join(TMP, "scope-void-"));
+    const r = result([...MODULE_IDS], [[onB2]]);
+    const dir = join(local, "labels", labelKey(r));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "scope.json");
+    const old = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = local;
+    try {
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B1": "simplify" } } }));
+      const before = loadScope(r)?.hash;
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B1": "simplify", "bug:B2": VOID_TRUTH } } }));
+      expect(loadScope(r)?.hash).not.toBe(before);
+      const s = scoped(r);
+      // Every module is on, so only the void mark drops a bug.
+      expect([outOfScope(s), voidTruth(s)]).toEqual([0, 1]);
+      expect(mustFind(s.cases[0] as EvalResult["cases"][number], s.volume).map((b) => b.id)).toEqual(["B1"]);
+      // The truth key stays unscoped.
+      expect(labelKey({ ...s, fingerprint: undefined })).toBe(labelKey({ ...r, fingerprint: undefined }));
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = old;
+    }
+  });
+
+  test("loadPrText marks the cases of the result, the header counts them, and no score changes", () => {
+    const local = mkdtempSync(join(TMP, "prtext-"));
+    const head = "1".repeat(40);
+    const base = result([], [[onB2]]);
+    const r = { ...base, cases: base.cases.map((x) => ({ ...x, head })) };
+    const dir = join(local, "labels", labelKey(r));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "pr-text.json");
+    const old = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = local;
+    try {
+      expect(loadPrText(r)).toEqual({});
+      const prHead = "2".repeat(40);
+      // A case that the result does not hold does not count.
+      const other = { head: "3".repeat(40), prHead };
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { head, prHead, sure: false }, y: other } }));
+      expect(loadPrText(r)).toEqual({ x: prHead });
+      const s = scoped(r);
+      expect(prTextOther(s)).toBe(1);
+      expect(s.cases[0]?.prHead).toBe(prHead);
+      expect(summaryText(s, score(s))).toContain("PR text from another head: 1 cases");
+      expect(score(s).suite).toEqual(score(r).suite);
+      expect(prTextOther(applyScope(s, null))).toBe(0);
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { head: "4".repeat(40), prHead } } }));
+      expect(() => loadPrText(r)).toThrow("gives another head");
+      writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { head, prHead: "main" } } }));
+      expect(() => loadPrText(r)).toThrow("is no PR text file");
     } finally {
       if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
       else process.env.REVIEW_LOOP_EVAL_LOCAL = old;

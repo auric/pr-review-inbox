@@ -128,7 +128,7 @@ function configField(dir: string, key: "userSlug" | "baseUrl"): string | null {
 }
 
 // The database of the app in its data folder (config.ts dbPath), or null without a base URL.
-function liveDb(dir: string): string | null {
+export function liveDb(dir: string): string | null {
   const url = configField(dir, "baseUrl");
   try {
     return url ? dbPath(dir, url) : null;

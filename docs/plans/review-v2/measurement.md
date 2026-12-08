@@ -95,6 +95,10 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - The truth check (`truth`) and the fixture label key leave the mark out, so two arms with other modules still pair.
 - No scope file: no mark, and every result scores as before.
 - First scope (2026-12-07): 9 counted must-finds, 8 for "simplify" and 1 for "tests". Wave-1 control recall goes from 40.8% to 48.0%. No wave-1 verdict changes.
+- Void truth (2026-12-08): the scope value `"void"` (score.ts `VOID_TRUTH`) marks a wrong truth. The bug never counts as a must-find, whatever the modules of the run. It stays gold, so a finding on it is no noise. The value is no module ID, and a test checks this.
+- The scope hash covers the void marks. The header shows `must-find scope <hash> (N out of scope, M void)`. The verdict report shows the same counts for each arm.
+- PR text side file: `pr-text.json` in the label folder lists each case whose PR text belongs to another head (docs/eval/local.md, eval:pr-text). The header and the verdict report print `PR text from another head: N cases`. It changes no score.
+- Second scope (2026-12-08): 2 void marks and 1 "docs" mark. The counted must-finds go from 51 to 48. Wave-1 control recall goes from 48.0% to 51.0%. No wave-1 verdict changes.
 
 ## C. Work packages and waves
 

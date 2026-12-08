@@ -62,6 +62,7 @@ import {
   score,
   shareFile,
   unscoped,
+  VOID_TRUTH,
 } from "./score";
 
 // ---------- Prompts and schemas (review-quality-2026.md E3, E4, verbatim) ----------
@@ -284,9 +285,35 @@ export function loadGrounding(r: EvalResult): Grounding | undefined {
 // A truth edit changes the set fingerprint and orphans the labels, so the scope stays out of case.json.
 const scopeFile = z.object({
   format: z.literal(1),
-  cases: z.record(z.string(), z.record(z.string().regex(/^bug:/), z.enum(MODULE_IDS))),
+  cases: z.record(z.string(), z.record(z.string().regex(/^bug:/), z.enum([...MODULE_IDS, VOID_TRUTH]))),
 });
 export const SCOPE_FILE = "scope.json";
+
+// pr-text.ts writes it beside scope.json: each case whose PR text belongs to another head. sure false: the head at the set build is
+// unknown, and prHead is a later head. Information only: no score reads it.
+const commit = z.string().regex(/^[0-9a-f]{40}$/);
+const prTextFile = z.object({
+  format: z.literal(1),
+  cases: z.record(z.string(), z.object({ head: commit, prHead: commit, sure: z.literal(false).optional() })),
+});
+export type PrTextFile = z.infer<typeof prTextFile>;
+export const PR_TEXT_FILE = "pr-text.json";
+
+// The PR head of each case of the result that pr-text.json marks. Empty when the label folder has no such file.
+export function loadPrText(r: EvalResult): Record<string, string> {
+  const file = join(labelsRoot(), labelKey(r), PR_TEXT_FILE);
+  if (!existsSync(file)) return {};
+  const parsed = prTextFile.safeParse(JSON.parse(readFileSync(file, "utf8")));
+  if (!parsed.success) throw new Error(`${file} is no PR text file: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
+  const out: Record<string, string> = {};
+  for (const c of r.cases) {
+    const m = parsed.data.cases[c.id];
+    if (!m) continue;
+    if (m.head !== c.head) throw new Error(`${file} gives another head for a case of the result.`);
+    out[c.id] = m.prHead;
+  }
+  return out;
+}
 
 // The must-find scope of a result, or null when its label folder has no scope file.
 export function loadScope(r: EvalResult): Scope | null {
@@ -302,7 +329,7 @@ export function loadScope(r: EvalResult): Scope | null {
 }
 
 // The result with the marks of its scope. Each tool that reads the labels calls it, so all numbers use one scope.
-export const scoped = (r: EvalResult) => applyScope(r, loadScope(r));
+export const scoped = (r: EvalResult) => applyScope(r, loadScope(r), loadPrText(r));
 
 // ---------- The context files ----------
 

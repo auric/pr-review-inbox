@@ -690,3 +690,16 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - what-else (wave file, add-on): d +0.0 before and after, 32 then 27 counted must-finds. Still inconclusive.
 - Simplify+Tests: d -3.3 (-8.7 to +2.4) before, -3.9 (-10.0 to +2.9) after. Still no-gain. The arm ran both modules, so the paired delta counts the 9 scoped must-finds on neither side.
 - No verdict changes. Nothing was recorded, and src/shared/verdicts.json is unchanged.
+
+### 2026-12-08: void truth and PR-text marks, offline rescore
+
+- The blind-spot check (research/blind-spots-2026-12-08.md) found 2 wrong truths and 1 must-find that needs the Docs check. The scope marks the 2 wrong truths "void" and the third "docs".
+- The counted must-finds go from 51 to 48. The scope keeps the 9 marks of 2026-12-07.
+- Wave-1 control grounded recall: 48.0% (49 of 102 slots) before, 51.0% (49 of 96) after.
+- show-unsure: d +4.9 (+1.0 to +9.1) before, +5.2 (+1.0 to +9.8) after. Still inconclusive.
+- verify-scope: d +1.0 (-2.3 to +4.9) before, +1.0 (-2.6 to +5.1) after. Still inconclusive.
+- obligations: d +2.0 (-1.0 to +5.5) before, +2.1 (-1.1 to +5.7) after. Still inconclusive.
+- what-else (wave file, add-on): d +0.0 before and after, 27 then 24 counted must-finds. Still inconclusive.
+- Simplify+Tests: d -3.9 (-10.0 to +2.9) before, -4.2 (-10.6 to +2.9) after. Still no-gain. The arm did not run "docs", so the docs must-find is out of scope on both sides.
+- PR text side file: for 37 of the 41 cases, the app read the PR text at another head. The text itself can be the same. For 6 of them, the head at the set build is not sure. The marks change no score.
+- No verdict changes. Nothing was recorded, and src/shared/verdicts.json is unchanged.
