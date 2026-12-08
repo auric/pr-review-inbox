@@ -17,6 +17,7 @@ This gate records facts that review v2 and the task builder need (docs/plans/rev
 | B36 | AW2 of docs/plans/review-v2/agent-workflow.md: workflow agents that write files or run commands. Until B36 passes, workflows use read-only agents only. | `scripts/gate/claude-checks.ts` |
 | B37 | PS2 of docs/plans/review-v2/part-session.md (one Claude session per task part). Until B37 passes, each follow-up starts a fresh session. | `scripts/gate/claude-checks.ts` |
 | B38 | Your decision to add the deny rules `Agent(model:*)` and `Agent(effort:*)` to runs with agents. | `scripts/gate/claude-checks.ts` |
+| B39 | WP-CN1 of docs/plans/review-v2/claude-connectors.md (claude.ai connectors in the profile MCP list). WP-CN1 waits for U118, U119, and U122. | `scripts/gate/claude-checks.ts` |
 | G1 to G3 | WP-B1 | `scripts/gate/bitbucket-write.ts` |
 | G4 to G6 | WP-B8 | `scripts/gate/bitbucket-write.ts` |
 | G7 | No fixed point. INFO only. | `scripts/gate/bitbucket-write.ts` |
@@ -252,6 +253,32 @@ This check tests whether the deny rules `Agent(model:*)` and `Agent(effort:*)` p
 | effort | effort-level, nodeny.model, nodeny.effort | The implementArgs flags without the deny rules and without `--no-session-persistence`. Calls: without model, with model "sonnet", with model "haiku", and with effort "high". The gate reads the agent meta.json and transcript files, then deletes the per-cwd folders. |
 
 The lead prompt gives no retry rule. B38.model.retry and B38.effort.retry show what the lead does after a refusal. PASS rules: integration-check.md "Agent parameter deny rules".
+
+### B39: claude.ai connectors through mcp_status
+
+This check gives the facts U118 to U123 (integration-check.md "claude.ai connectors"). The design is docs/plans/review-v2/claude-connectors.md section 4. It needs the subscription login. U122 and U123 also need one connected claude.ai connector with a read-only tool. The check changes no user config. Every process uses the app child env, without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`.
+
+- Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B39`. It prints each command line and each stdin line, and starts no process.
+- Run: `bun scripts/gate/claude-checks.ts --only B39`. Output: `.gate0/v3-local/results.b39.json`.
+- Own call cap: B39 2. The five listing processes send no prompt, so they make no model call.
+- Raw files in `.gate0/v3-local/raw/b39-*` hold only redacted data. Connector labels become "claude.ai C1", and other servers become "server S1". Their tools become "t1". No URL, ID, header, description, or tool data stays.
+
+| Run | Facts | What it runs |
+|---|---|---|
+| list-init | U118, U119 | The listing command of design D2 runs in an empty temp folder: `-p --input-format stream-json --output-format stream-json --verbose --restricted --tools "" --settings <allowlist> --no-session-persistence`. stdin gets an `initialize` control request, then `mcp_status`. While a row is pending, the gate asks again every 500 ms, for at most 30 s. Then stdin closes. |
+| list-bare | U118 | The same, with `mcp_status` only. |
+| strict-stub | U120 | The listing command without the allowlist, with `--strict-mcp-config` and the stub in the mode "three-tools". The stub has read_fact (read-only), drop_fact (destructive), and plain_fact (no mark). |
+| allow-stub, noallow-stub | U121 | The listing command with the stub and without strict mode. One run has the allowlist, and one run does not. The run without the allowlist also starts the stdio servers of the user config. |
+| u122 | U122 | The first connected connector row with a read-only tool goes into mcp.json as `claude_ai_C1`, with type `claudeai-proxy`. The run uses haiku, `--max-turns 2`, and the runner flags with `--strict-mcp-config` and `--tools Read`. That tool is in `--allowedTools`. The other connector tools are in `--disallowedTools`. The prompt asks for one call of that tool with an empty input. |
+| u123 | U123 | The u122 run with `--input-format stream-json`. The prompt goes as a stdin user line. stdin closes at the first result. |
+
+PASS rules:
+- U118 PASS: at least one listing run gets a successful `mcp_status` reply with a server list. That run sends no user line and shows no `assistant` or `result` event. It exits within 10 s after stdin closes. The stub listings use the variant that answered.
+- U119 PASS: connector rows have scope `claudeai`, the name "claude.ai <Name>", and a status. Connected rows have tools. Each config has the type `claudeai-proxy`, an https `url`, and a string `id`. INFO: the account has no connectors.
+- U120 PASS: read_fact comes with `readOnly` true, drop_fact with `destructive` true, and plain_fact without a `readOnly` key.
+- U121 PASS: the stub connects only without the allowlist, and both runs have the same count of connected connectors.
+- U122 PASS: init lists only `claude_ai_C1`, as connected, and no MCP tool of another server. Claude calls the tool once, and a tool_result comes back. No permission denial names the tool. An error result counts. INFO "no candidate": no connected connector has a read-only tool.
+- U123 INFO: the status of `claude_ai_C1` in the init event.
 
 ## Part G: Bitbucket checks G1 to G7
 

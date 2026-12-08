@@ -1,6 +1,6 @@
 # claude.ai connectors in the profile MCP list (design, 2026-12-08)
 
-Status: designed. Gate B39 and work packages WP-CN0 to WP-CN2 are not started. The open questions in section 9 wait for the user.
+Status: designed and approved. WP-CN0 is built: `bun scripts/gate/claude-checks.ts --only B39` runs gate B39. Gate B39 has not run. WP-CN1 and WP-CN2 are not started. Section 9 holds the user answers of 2026-12-08.
 
 User request (2026-12-08): the claude.ai connectors do not show in the MCP list of a review profile. The app must support them.
 
@@ -140,8 +140,9 @@ The gate follows the pattern of `scripts/gate/session.ts` and `claude-checks.ts`
 - The `mcp_status` wire format was not read live. Gate B39 proves it.
 - Two strings in the CLI binary disagree on whether `--mcp-config` accepts `claudeai-proxy`. They are hints only.
 
-## 9. Open questions for the user
+## 9. User answers (2026-12-08)
 
-1. Unmarked connector tools: today, a tool without a read-only mark is allowed after one confirm. Should connectors allow only tools marked read-only? The designer recommends one rule for all servers. The stricter rule makes connectors without marks useless.
-2. Task steps: `profileServers` also feeds implement runs, so picked connectors also reach task steps. The designer recommends the same rule as for user servers.
-3. If U122 fails: accept path R1 (no `--strict-mcp-config` for runs with a connector, plus an `allowedMcpServers` settings file, which changes BRIEF.md:437, 438, and 441)? The other choice is to show connectors with the note "not available in runs".
+1. Unmarked connector tools follow the same rule as the tools of other servers. A tool marked as a write is blocked. An unmarked tool needs one confirm. A read-only tool is ticked by default.
+2. Picked connectors also reach task steps, as other servers do.
+3. If U122 fails, use path R1. Runs with a picked connector do not pass `--strict-mcp-config`. They pass an `allowedMcpServers` allowlist of exactly the servers of the run. R1 needs its own gate and a BRIEF rule change.
+4. An agent runs gate B39 after WP-CN0. It redacts the connector names and URLs. It posts and writes nothing outside the gate output.

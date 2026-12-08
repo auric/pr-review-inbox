@@ -605,3 +605,25 @@ Decision:
 - B38.model FAIL with B38.start PASS: the CLI ignores the rule. Only the agent prompt or a hook can pin the model.
 - B38.start FAIL: the CLI refuses the rule. The app must not add it.
 - B38.allow FAIL: the rule blocks the allowed agent. The app must not add it.
+
+## claude.ai connectors (Gate B39, not run)
+
+Status: OPEN. WP-CN0 built the gate on 2026-12-08. It has not run. Question 1: can the app list claude.ai connectors with tools and read-only marks through the CLI, with no model call? Question 2: does a strict run load one connector? Source: docs/plans/review-v2/claude-connectors.md sections 2 and 4. This Gate B39 is not the user canary "B39" of the defaults section above.
+
+Run: `bun scripts/gate/claude-checks.ts --only B39`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B39`. Output: `.gate0/v3-local/results.b39.json`. Own call cap: B39 2. The raw files in `.gate0/v3-local/raw/b39-*` are redacted. Connector labels become "claude.ai C1", and no URL or ID stays. Steps and PASS rules: docs/gate-v2.md part B39.
+
+| Fact | Result | Evidence |
+|---|---|---|
+| U118 (decision). `-p --input-format stream-json` answers the `mcp_status` control request before any user message, and exits on stdin EOF with no `assistant` or `result` event. Tried once after an `initialize` request and once without | OPEN | |
+| U119. Connector rows have scope `claudeai`, the name "claude.ai <Name>", and a status. Connected rows have tools. `config.type` is `claudeai-proxy` with the keys `url` and `id` | OPEN | |
+| U120. A missing tool mark comes as absent, not as false. Strict run with the stub in the mode "three-tools" | OPEN | |
+| U121. The allowlist `allowedMcpServers` with `serverUrl` `https://*` stops stdio servers and keeps connectors | OPEN | |
+| U122 (decision). A strict run with a `claudeai-proxy` entry in mcp.json loads exactly that connector, and its read-only tool answers | OPEN | |
+| U123. INFO: the U122 run with `--input-format stream-json` shows the connector as connected in init | OPEN | |
+
+Decision:
+- U118 FAIL: no source gives tools without a model call. Ask the user: names and status only, or drop the feature.
+- U119 FAIL with "no scope field": find connectors by `config.type`. With "no config": path R2 cannot work, so use the U122 fallback.
+- U120 FAIL: read `readOnly: false` as null unless `destructive` is true, and tell the user.
+- U121 FAIL: use `deniedMcpServers` with a `serverName` entry for each server of the config file.
+- U122 FAIL: path R1 (claude-connectors.md section 9, answer 3). It needs its own gate and a BRIEF rule change.

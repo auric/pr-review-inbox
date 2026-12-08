@@ -13,6 +13,7 @@
 // commands: U83 to U96, docs/plans/review-v2/agent-workflow.md section 6),
 // B37 (one Claude session per task part: U97 to U110, docs/plans/review-v2/part-session.md section 4),
 // B38 (deny rules on Agent input parameters pin a subagent model and effort: integration-check.md "Agent parameter deny rules"),
+// B39 (claude.ai connectors through the mcp_status control request: U118 to U123, docs/plans/review-v2/claude-connectors.md section 4),
 // GADV (Gate G-ADV: the advisor, docs/plans/review-v2/advisor.md).
 // Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ...] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
 // --dry-run builds every fixture and prints the planned argv. It starts no `claude -p` process and needs no `claude` on PATH.
@@ -69,6 +70,34 @@ import {
 } from "../../src/shared/review";
 import { implementResult, interviewResult, type ShellMode, specResult } from "../../src/shared/task";
 import { advisorInInit, advisorOff, advisorOn, advisorStream, advisorTools, counts, flagEffect, namesModel } from "./advisor";
+import {
+  B39_KEY,
+  type Candidate,
+  controlReply,
+  initializeLine,
+  isUserLine,
+  LIST_MAX_MS,
+  type Listing,
+  listingArgs,
+  PLACEHOLDER,
+  POLL_MS,
+  pending,
+  pickCandidate,
+  proxyMcp,
+  Redactor,
+  STUB_MODE,
+  STUB_NAME,
+  statusLine,
+  u118,
+  u119,
+  u120,
+  u121,
+  u122,
+  u122Agents,
+  u122Args,
+  u122Prompt,
+  u123,
+} from "./connectors";
 import { pathForms } from "./sanitize-core";
 import {
   agentOutcome,
@@ -194,6 +223,7 @@ const OWN_MAX_CALLS: Record<string, number> = {
   b36: 9,
   b37: 9,
   b38: 3,
+  b39: 2,
   gadv: 5,
 };
 const B9_MAX_TURNS = 8;
@@ -244,6 +274,7 @@ const CHECKS = [
   "B36",
   "B37",
   "B38",
+  "B39",
   "GADV",
 ] as const;
 type CheckId = (typeof CHECKS)[number];
@@ -545,6 +576,8 @@ async function runClaude(
     live?: boolean;
     watch?: (e: Ev, pid: number, input?: LiveInput) => void;
     spawned?: (pid: number) => void;
+    // B39: the raw files get this redaction. A string is one JSON value or JSONL text.
+    scrub?: { json: (v: unknown) => unknown; lines: (text: string) => string };
   } = {},
 ): Promise<Run> {
   if (args.includes("--bare")) throw new Error("--bare is forbidden");
@@ -567,10 +600,8 @@ async function runClaude(
         "--verbose",
         ...args,
       ];
-  save(
-    `${name}.argv.json`,
-    JSON.stringify({ argv: cmd.slice(1), cwd, envSet: Object.keys(env).filter((k) => env[k] !== childEnv[k]) }, null, 2),
-  );
+  const argvInfo = { argv: cmd.slice(1), cwd, envSet: Object.keys(env).filter((k) => env[k] !== childEnv[k]) };
+  save(`${name}.argv.json`, JSON.stringify(opts.scrub ? opts.scrub.json(argvInfo) : argvInfo, null, 2));
   const empty: Run = { name, events: [], exit: null, timedOut: false, stderr: "", results: [], text: "" };
   const count = () => {
     claudeCalls++;
@@ -627,8 +658,8 @@ async function runClaude(
   const exit = await proc.exited;
   input?.close();
   clearTimeout(timer);
-  save(`${name}.jsonl`, out);
-  if (err) save(`${name}.stderr.txt`, err);
+  save(`${name}.jsonl`, opts.scrub ? opts.scrub.lines(out) : out);
+  if (err) save(`${name}.stderr.txt`, opts.scrub ? `<stderr, ${err.length} chars>` : err);
   const events: Ev[] = [];
   for (const l of out.split("\n"))
     if (l.trim().startsWith("{"))
@@ -4840,6 +4871,192 @@ async function b38() {
   }
 }
 
+// ---------- B39: claude.ai connectors through mcp_status (docs/plans/review-v2/claude-connectors.md section 4, U118 to U123) ----------
+// The five listing processes send no prompt. They make no model call and count against no call cap. U122 and U123 make at most 2
+// haiku calls. Raw files hold only the Redactor output. The gate changes no user config.
+const B39_REPLY_MS = 20_000;
+const B39_EXIT_MS = 10_000;
+const B39_HARD_MS = 90_000;
+
+async function b39List(name: string, args: string[], init: boolean, red: Redactor): Promise<Listing> {
+  const sent: string[] = [];
+  const listing: Listing = {
+    variant: name.replace(/^b39-/, ""),
+    types: [],
+    reply: undefined,
+    exit: null,
+    killed: false,
+    userLines: 0,
+    polls: 0,
+  };
+  if (DRY) {
+    const lines = [...(init ? [initializeLine("init-1")] : []), statusLine("status-1")].map((l) => l.trim());
+    const shown = args.map((a) => (a.length > 120 ? `<${a.length} chars>` : redact(a)));
+    console.log(`dry-run ${name}: cwd=<new empty temp folder> argv=${JSON.stringify(shown)} stdin=${JSON.stringify(lines)}`);
+    return listing;
+  }
+  const env = appChildEnv();
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) throw new Error("API key in the child env");
+  const cwd = tmp(name);
+  const proc = Bun.spawn([CLAUDE as string, ...args], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const hard = setTimeout(() => {
+    listing.killed = true;
+    killTree(proc.pid);
+  }, B39_HARD_MS);
+  const sink = proc.stdin as FileSink;
+  // A write to a pipe that the CLI has closed can throw or reject. The reply wait shows the effect.
+  const quiet = (f: () => unknown) => {
+    try {
+      const v = f();
+      if (v instanceof Promise) v.catch(() => {});
+    } catch {}
+  };
+  const send = (line: string) => {
+    sent.push(line);
+    quiet(() => sink.write(line));
+    quiet(() => sink.flush());
+  };
+  const events: unknown[] = [];
+  let exited = false;
+  const done = proc.exited.then((c) => {
+    exited = true;
+    return c;
+  });
+  const reading = Promise.all([readLines(proc.stdout, (e) => events.push(e)), new Response(proc.stderr).text()]);
+  const wait = async (id: string, ms: number) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !exited && !controlReply(events, id)) await Bun.sleep(50);
+    return controlReply(events, id);
+  };
+  try {
+    if (init) {
+      send(initializeLine("init-1"));
+      await wait("init-1", B39_REPLY_MS);
+    }
+    const start = Date.now();
+    for (let i = 1; ; i++) {
+      listing.polls = i;
+      const id = `status-${i}`;
+      send(statusLine(id));
+      const r = await wait(id, B39_REPLY_MS);
+      if (r) listing.reply = r;
+      if (!r || !pending(r.rows) || Date.now() - start >= LIST_MAX_MS) break;
+      await Bun.sleep(POLL_MS);
+    }
+    quiet(() => sink.end());
+    const self = await Promise.race([done.then(() => true), Bun.sleep(B39_EXIT_MS).then(() => false)]);
+    if (!self) {
+      listing.killed = true;
+      killTree(proc.pid);
+    }
+    listing.exit = await done;
+    const [, err] = await reading;
+    red.learn(listing.reply?.rows);
+    listing.types = events.map((e) => String((e as { type?: unknown }).type ?? "none"));
+    listing.userLines = sent.filter(isUserLine).length;
+    save(`${name}.argv.json`, JSON.stringify(red.value({ argv: args.map(redact), stdin: sent.map((l) => l.trim()) }), null, 2));
+    save(
+      `${name}.events.json`,
+      JSON.stringify(
+        { exit: listing.exit, killed: listing.killed, stderrChars: err.length, events: events.map((e) => red.event(e)) },
+        null,
+        2,
+      ),
+    );
+    return listing;
+  } finally {
+    clearTimeout(hard);
+    if (!exited) killTree(proc.pid);
+    rmRetry(cwd);
+    cleanup();
+  }
+}
+
+async function b39() {
+  const red = new Redactor();
+  // The U122 cwd is work/. app/ holds mcp.json with the connector URL and ID, outside the cwd.
+  const { base, work, app } = runFolder("b39");
+  const errors: Record<string, string> = {};
+  const safe = async <T>(tag: string, f: () => Promise<T>) => {
+    try {
+      return await f();
+    } catch (e) {
+      errors[tag] = (e as Error).message;
+      return undefined;
+    }
+  };
+  try {
+    const stub = join(app, "stub-mcp.json");
+    writeJson(stub, {
+      mcpServers: { [STUB_NAME]: { command: slash(BUN), args: [slash(STUB), slash(join(app, "stub-calls.log")), FACT, STUB_MODE] } },
+    });
+    const withInit = await safe("list-init", () => b39List("b39-list-init", listingArgs(), true, red));
+    const bare = await safe("list-bare", () => b39List("b39-list-bare", listingArgs(), false, red));
+    // The stub listings use the U118 variant that answered. Without any answer, they keep initialize, as the Agent SDK sends it.
+    const init = !!withInit?.reply?.rows || !bare?.reply?.rows;
+    const strict = await safe("strict-stub", () =>
+      b39List("b39-strict-stub", listingArgs({ allowlist: false, strict: true, mcpConfig: stub }), init, red),
+    );
+    const allow = await safe("allow-stub", () => b39List("b39-allow-stub", listingArgs({ mcpConfig: stub }), init, red));
+    const open = await safe("noallow-stub", () =>
+      b39List("b39-noallow-stub", listingArgs({ allowlist: false, mcpConfig: stub }), init, red),
+    );
+
+    const rows = withInit?.reply?.rows ?? bare?.reply?.rows;
+    const found = pickCandidate(rows);
+    const fake = { row: { proxy: PLACEHOLDER.config }, tool: PLACEHOLDER.tool, others: PLACEHOLDER.others } as unknown as Candidate;
+    const cand = DRY ? fake : found;
+    let r122: Run | undefined;
+    let r123: Run | undefined;
+    if (cand?.row.proxy) {
+      const mcp = join(app, "mcp.json");
+      // The entry holds the connector URL and ID. The finally block deletes the run folder.
+      writeFileSync(mcp, JSON.stringify(proxyMcp(cand.row.proxy)), { mode: 0o600 });
+      const agents = agentsFile(app, u122Agents(cand.tool));
+      const scrub = { json: (v: unknown) => red.value(v), lines: (t: string) => red.lines(t) };
+      r122 = await safe("u122", () =>
+        runClaude("b39-u122", u122Args(mcp, agents, cand.tool, cand.others), u122Prompt(cand.tool), work, {
+          env: appChildEnv(),
+          maxTurns: 2,
+          scrub,
+        }),
+      );
+      r123 = await safe("u123", () =>
+        runClaude("b39-u123", u122Args(mcp, agents, cand.tool, cand.others, true), u122Prompt(cand.tool), work, {
+          env: appChildEnv(),
+          maxTurns: 2,
+          scrub,
+          live: true,
+          // The live CLI waits for more input after the result, so stdin closes at the first result.
+          watch: (e, _pid, input) => {
+            if (e.type === "result") input?.close();
+          },
+        }),
+      );
+    }
+    if (DRY) return dry("B39", `listing processes=5 (no model call); key=${B39_KEY}`);
+
+    const put = (f: { id: string; status: Status; evidence: string }) => push(`B39.${f.id}`, f.status, red.text(f.evidence));
+    const lost = (id: string, tag: string) =>
+      push(`B39.${id}`, "FAIL", `${tag} did not run: ${short(red.text(errors[tag] ?? "no output"), 200)}`);
+    const listings = [withInit, bare].filter((l): l is Listing => !!l);
+    if (listings.length) put(u118(listings));
+    else lost("U118", "list-init");
+    put(u119(rows));
+    if (strict) put(u120(strict.reply?.rows));
+    else lost("U120", "strict-stub");
+    if (allow && open) put(u121(allow.reply?.rows, open.reply?.rows));
+    else lost("U121", allow ? "noallow-stub" : "allow-stub");
+    const ran = (r: Run | undefined) => (r ? { events: r.events, exit: r.exit } : undefined);
+    put(u122(found, ran(r122)));
+    if (found?.row.proxy && !r122) lost("U122.run", "u122");
+    put(u123(found, ran(r123)));
+    push("B39.version", "INFO", `claude --version=${cliVersion}`);
+  } finally {
+    rmRetry(base);
+  }
+}
+
 // ---------- GADV: the advisor (docs/plans/review-v2/advisor.md, Gate G-ADV) ----------
 // All runs use the app child env and the runner flag set. Its --tools and --allowedTools lists omit the advisor.
 // Runs envoff, disallowed, and tools add the advisor to both lists, so --tools cannot hide the effect of a switch (GADV.5b).
@@ -4996,6 +5213,7 @@ const RUNNERS: Record<CheckId, () => Promise<unknown>> = {
   B36: b36,
   B37: b37,
   B38: b38,
+  B39: b39,
   GADV: gadv,
 };
 {
