@@ -213,6 +213,8 @@ describe("eval harness without --real (AC-M2)", () => {
     // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts. spec-focus changes the finder.
     expect(finderChange(base, { ...p.profile, variants: ["verify-scope"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["spec-focus"] })).toEqual(["variants"]);
+    // blind-spots-2026-12-08.md section 8: blind-spots changes the finder and the check, so it cannot replay.
+    expect(finderChange(base, { ...p.profile, variants: ["blind-spots"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["refute-issue"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["refute-issue", "handoff"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["verify2"] })).toEqual([]);
@@ -338,7 +340,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {

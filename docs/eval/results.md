@@ -703,3 +703,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - Simplify+Tests: d -3.9 (-10.0 to +2.9) before, -4.2 (-10.6 to +2.9) after. Still no-gain. The arm did not run "docs", so the docs must-find is out of scope on both sides.
 - PR text side file: for 37 of the 41 cases, the app read the PR text at another head. The text itself can be the same. For 6 of them, the head at the set build is not sure. The marks change no score.
 - No verdict changes. Nothing was recorded, and src/shared/verdicts.json is unchanged.
+
+### 2026-12-08: blind-spots not measured (eval:measure record)
+
+- blind-spots: not-measured (2026-12-08). Built for a small probe that has not run yet.

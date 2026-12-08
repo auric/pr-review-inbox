@@ -127,6 +127,7 @@ One must-find is 1.96 points with 51 counted must-finds. The cost limit is 1.4 t
 11. Only when 3 or more proposals work: one full-set run for noise, judge fp, and cost. It costs about $250 for 41 cases at 2 repeats.
 12. The stored control ran CLI 2.1.333, and the Simplify+Tests arm ran 2.1.337. A full-set compare needs a fresh control (about $240 more), or it keeps this caveat.
 13. P6 and P7 wait. P6 needs code, and P7 needs the scope mark of P1 first.
+14. Item 4 is built as the hidden variant "blind-spots" (2026-12-08). It has no profile switch, and the probe has not run.
 
 ## 9. Limits
 

@@ -686,6 +686,7 @@ export function finderRules(p: FinderProfile, main: boolean, files?: RunFiles): 
     checked(p)
       ? "Report every problem that you find. A second step checks each finding, so do not leave out a finding because you are not sure."
       : "Report every problem that you find, with its severity and its confidence.",
+    ...(blindSpots(p) ? [BLIND_SPOTS_RISK] : []),
     "Report only problems that the change adds or makes reachable. BASE..HEAD is the change.",
     ...(s55 ? preexisting : []),
     "Anchor each finding on the changed line that it is about. For a problem in unchanged code, anchor it there. Set cause to the changed line that makes it reachable or worse.",
@@ -718,12 +719,13 @@ export const DO_NOT_FLAG = [
   "a choice between two correct designs",
   "a missing test, unless the Tests check is on",
 ];
-const DO_NOT_FLAG_ITEMS = DO_NOT_FLAG.map((l) => `- ${l}`);
+const doNotFlagItems = (p: Partial<Pick<Profile, "variants">>) =>
+  DO_NOT_FLAG.map((l) => `- ${(blindSpots(p) && BLIND_SPOTS_DO_NOT_FLAG[l]) || l}`);
 const doNotFlag = (p: FinderProfile) => [
   checked(p)
     ? "Do not report the points below. The check step refutes them, so they only cost time:"
     : "Do not report the points below. They only cost the user time:",
-  ...DO_NOT_FLAG_ITEMS,
+  ...doNotFlagItems(p),
 ];
 // docs/plans/review-v3.md D2 and docs/plans/review-v2/research/review-practice-2026-11.md T6: the caller lines. Only the lens
 // "contract" of lenses3 holds them, so their text is frozen with LENS_LINES.
@@ -854,6 +856,30 @@ export const SPEC_FOCUS_LINES = [
   "In trigger, name the passages that disagree with path:line.",
 ];
 
+// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7 and 8: the hidden variant "blind-spots" (P3, P4, P5, P8, P9).
+// finderRules adds BLIND_SPOTS_RISK after its first line. rl-main and rl-reviewer get BLIND_SPOTS_LINES last among the finder variant
+// lines. Both do-not-flag lists, of the finder and of the check, get BLIND_SPOTS_DO_NOT_FLAG.
+export const blindSpots = (p: Partial<Pick<Profile, "variants">>) => has(p, "blind-spots");
+export const BLIND_SPOTS_RISK =
+  "A point that the code, or two texts of the change, prove is a finding, not a risk. A risk is a point that you could not check.";
+// The default item and its replacement.
+export const BLIND_SPOTS_DO_NOT_FLAG: Record<string, string> = {
+  "behavior that the pull request text or the task asks for":
+    "behavior that the pull request text or the task asks for, unless it breaks a goal of the same text",
+  "a missing test, unless the Tests check is on":
+    "a missing test, unless the Tests check is on. A defect in a changed test is a finding, not a missing test",
+};
+export const BLIND_SPOTS_LINES = [
+  "Review changed test code as code. Look for these two defects:",
+  "- An assert that can fail for a cause outside the tested code.",
+  "- A failure path that leaves a thread or process waiting, so the test hangs.",
+  "When the change has two or more spec, design, or plan documents, compare the documents with each other.",
+  "List each mode, case, and requirement of one document. Check that each other document covers it.",
+  "The change, its tests, or its comments can state a property of a code path. Examples: no allocation, no lock, no blocking call.",
+  "Then open each function that the path calls, also in unchanged files, and check the property there.",
+  "Do this only for a stated property. Do not walk to all callers.",
+];
+
 // The finder variant lines after the finder rules. A line keeps its first copy, so a stacked variant adds no line twice. With lens null,
 // the lines and their order are those of "architecture" and "git-history".
 const focus = (p: Profile, lens: Lens | null) => [
@@ -862,6 +888,7 @@ const focus = (p: Profile, lens: Lens | null) => [
     ...(gitHistory(p) ? HISTORY_LINES : []),
     ...(lens ? LENS_LINES[lens] : []),
     ...(specFocus(p) ? SPEC_FOCUS_LINES : []),
+    ...(blindSpots(p) ? BLIND_SPOTS_LINES : []),
   ]),
 ];
 
@@ -1778,7 +1805,7 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     "Raise it only when the code shows a worse result than the candidate says.",
     ...rubric(p).map((l) => (style55(p) && l.startsWith("nit: ") ? VERIFY_NIT_55 : l)),
     "The do-not-flag list:",
-    ...DO_NOT_FLAG_ITEMS,
+    ...doNotFlagItems(p),
     ...(verifyScope(p) ? VERIFY_SCOPE_DOCS : []),
     "Look for no new problems. A finder already ran.",
     ...(questions ? QUESTION_BLOCK_RULES.map((l) => (risks && l === QUESTION_FINDING_LINE ? QUESTION_RISK_FINDING_LINE : l)) : []),

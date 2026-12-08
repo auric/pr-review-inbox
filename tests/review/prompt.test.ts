@@ -869,6 +869,7 @@ describe("review v3 prompt switches", () => {
     expect(promptVersion(withVariants("handoff", "architecture"))).toBe("2.9+architecture+handoff");
     expect(VARIANTS).toEqual([
       "architecture",
+      "blind-spots",
       "git-history",
       "handoff",
       "lenses3",

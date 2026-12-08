@@ -13,6 +13,20 @@
     "source": null,
     "reason": "The current eval sets cannot measure it."
   },
+  "blind-spots": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-08",
+    "source": null,
+    "reason": "Built for a small probe that has not run yet."
+  },
   "git-history": {
     "state": "not-measured",
     "class": null,

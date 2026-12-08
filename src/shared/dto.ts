@@ -208,12 +208,14 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // "git-history": docs/plans/review-v2/git-history.md WP-GH1. "style55": docs/plans/review-v2/research/opus55-prompting.md section 8.1.
 // "second-look": docs/plans/review-v2/research/review-practice-2026-11-27.md R2. "spec-focus" and "verify-scope": the miss analysis of
 // 2026-11-28 (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
-// variants". "what-else": docs/plans/review-v2/what-else.md.
+// variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
+// section 8.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph") drops on read. The retired
 // trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as defaults.
 export const VARIANTS = [
   "architecture",
+  "blind-spots",
   "git-history",
   "handoff",
   "lenses3",
