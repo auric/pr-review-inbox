@@ -707,3 +707,16 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-08: blind-spots not measured (eval:measure record)
 
 - blind-spots: not-measured (2026-12-08). Built for a small probe that has not run yet.
+
+### 2026-12-09: blind-spots probe (5 cases, not recorded)
+
+- Arm: the first version of the variant (commit 6ae46b0), 4 repeats. Fresh control: 2 repeats. Both ran CLI 2.1.339, model claude-opus-5-5, effort medium. 30 runs had no errors.
+- Rule: a rule works when its target shows in 3 or 4 of 4 arm runs. 2 of 7 targets met this rule: the cross-document rule (3 of 4) and the test-hang line (4 of 4).
+- Partial: called functions 2 of 4, the fragile-assert line 2 of 4, and one variance target 2 of 4. Risk-to-finding showed 1 of 4, plus 1 that the check refuted but showed. The PR-goal rule showed 0 of 4. The control showed 0 of 7.
+- Paired d: +25.0 points (90% +17.9 to +38.9) on 11 counted must-finds in 5 PR groups. The cases are the sources of the rules, so this d overstates the gain.
+- Shown findings: 2.2 to 4.2 per run. Judge fp: 0.00 to 0.35 per run, over the limit of 0.07, so the probe is fail-fp. Cost ratio: 1.26 (90% 1.13 to 1.38).
+- Attribution is from a manual read, because the data has no rule tag. Of 7 judge fp, 5 came from test-file findings of the test-code rule (weak asserts, a timing flake). The other 2 came from none of the rules.
+- Of 28 extra judge-tp findings: cross-document 10, test code 9, risk-to-finding 2, called functions 1, PR goal 0, none 6.
+- Cost: about $100 with labels.
+- Decision (user, 2026-12-09): narrow the variant. Drop the PR-goal rule and the fragile-assert line. Then do one measured full-set run with a fresh control.
+- eval:measure record wrote the not-measured entry: "blind-spots: not-measured (2026-12-09). Probed, then narrowed; the full run is pending. Probe: On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."

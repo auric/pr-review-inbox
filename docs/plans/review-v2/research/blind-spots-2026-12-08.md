@@ -147,3 +147,12 @@ One must-find is 1.96 points with 51 counted must-finds. The cost limit is 1.4 t
 - That the PR text of the wrong-for-input target was different at the review time. The truth text says so, and the stored text contradicts it.
 - That a finder line about risks moves the risk-only points to findings, and that the check then keeps them.
 - That the check keeps a test-code finding. One check refuted the rare-trigger target.
+
+## 11. Probe result (2026-12-09)
+
+- The probe ran the first variant (commit 6ae46b0) on 5 cases: 4 arm repeats and 2 fresh control repeats, 30 runs.
+- 2 of 7 targets met the 3-of-4 rule: the cross-document rule (3 of 4) and the test-hang line (4 of 4). The PR-goal rule showed 0 of 4.
+- Paired d was +25.0 points (90% +17.9 to +38.9). The cases are the sources of the rules, so this d overstates the gain.
+- Judge fp was 0.00 to 0.35 per run, over the limit of 0.07. 5 of the 7 judge fp came from test-file findings of the test-code rule.
+- Decision (user, 2026-12-09): drop P4 and the fragile-assert line, keep P3, P5 (hang line only), P8, and P9. One measured full-set run with a fresh control follows.
+- docs/eval/results.md, entry "2026-12-09: blind-spots probe", holds all numbers.

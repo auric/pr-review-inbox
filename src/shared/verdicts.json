@@ -23,9 +23,10 @@
     "cases": null,
     "repeats": null,
     "design": false,
-    "recorded": "2026-12-08",
+    "recorded": "2026-12-09",
     "source": null,
-    "reason": "Built for a small probe that has not run yet."
+    "reason": "Probed, then narrowed; the full run is pending.",
+    "probe": "On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
   },
   "git-history": {
     "state": "not-measured",

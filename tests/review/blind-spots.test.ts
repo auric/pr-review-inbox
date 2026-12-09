@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md section 8: the hidden variant "blind-spots" (P3, P4, P5, P8, P9). Pure
-// parts only. The default prompts keep the bytes of 99149c8, so a fresh control of the probe is a real control.
+// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 8 and 11: the hidden variant "blind-spots" (P3, P5, P8, P9).
+// The probe dropped P4 and the fragile-assert line. Pure parts only. The default prompts keep the bytes of 99149c8, so a fresh
+// control of the probe is a real control.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
@@ -56,6 +57,7 @@ const flags = [
 const FIRST = /^Report every problem that you find/;
 const P4 = "behavior that the pull request text or the task asks for";
 const P5 = "a missing test, unless the Tests check is on";
+const ASSERT = "- An assert that can fail for a cause outside the tested code.";
 const NEW_ITEMS = Object.values(BLIND_SPOTS_DO_NOT_FLAG).map((l) => `- ${l}`);
 // The variant prompt with each replaced item put back.
 const back = (got: string[]) =>
@@ -105,7 +107,7 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
     });
   });
 
-  test("on: rl-main and rl-reviewer get P3 after the first rule, P4 and P5 in the list, and P5, P8, P9 before the list", () => {
+  test("on: rl-main and rl-reviewer get P3 after the first rule, P5 in the list, and P5, P8, P9 before the list", () => {
     for (const p of [general, unchecked])
       for (const c of CONTEXTS)
         for (const build of [(x: Shipped) => mainAgent(x, c), (x: Shipped) => reviewerAgent(x, c)]) {
@@ -117,13 +119,15 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
           expect(got.slice(k, k + BLIND_SPOTS_LINES.length)).toEqual(BLIND_SPOTS_LINES);
           expect(got[k + BLIND_SPOTS_LINES.length]).toMatch(/^Do not report the points below/);
           for (const l of NEW_ITEMS) expect(got).toContain(l);
-          expect(got).not.toContain(`- ${P4}`);
+          expect(got).toContain(`- ${P4}`);
           expect(got).not.toContain(`- ${P5}`);
+          expect(got).not.toContain(ASSERT);
+          expect(got.some((l) => l.includes(`${P4},`))).toBe(false);
           onlyAdded(base, got, [BLIND_SPOTS_RISK, ...BLIND_SPOTS_LINES]);
         }
   });
 
-  test("on: both verify prompts get the P4 and P5 items in their do-not-flag list, and nothing else", () => {
+  test("on: both verify prompts get the P5 item in their do-not-flag list, and nothing else", () => {
     for (const p of [general, unchecked])
       for (const c of CONTEXTS)
         for (const [q, r] of flags)
@@ -135,12 +139,13 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
               DO_NOT_FLAG.map((l) => `- ${BLIND_SPOTS_DO_NOT_FLAG[l] ?? l}`),
             );
             for (const l of NEW_ITEMS) expect(got).toContain(l);
+            expect(got).toContain(`- ${P4}`);
             expect(got).not.toContain(BLIND_SPOTS_RISK);
             onlyAdded(base, got, []);
           }
   });
 
-  test("on: the salvage prompt gets P3, and the Improve rules get P3, P4, and P5", () => {
+  test("on: the salvage prompt gets P3, and the Improve rules get P3 and P5", () => {
     for (const p of [general, unchecked]) {
       const got = lines(salvageAgent(withV(p, "blind-spots")).prompt);
       onlyAdded(lines(salvageAgent(p).prompt), got, [BLIND_SPOTS_RISK]);
@@ -150,16 +155,13 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
     }
   });
 
-  test("on: each of the five rules is in rl-main and rl-reviewer, and P4 and P5 are in both verify prompts", () => {
+  test("on: each of the four rules is in rl-main and rl-reviewer, and P5 is in both verify prompts", () => {
     const finder = [
       // P3
       "A point that the code, or two texts of the change, prove is a finding, not a risk. A risk is a point that you could not check.",
-      // P4
-      "- behavior that the pull request text or the task asks for, unless it breaks a goal of the same text",
       // P5
       "- a missing test, unless the Tests check is on. A defect in a changed test is a finding, not a missing test",
-      "Review changed test code as code. Look for these two defects:",
-      "- An assert that can fail for a cause outside the tested code.",
+      "Review changed test code as code. Look for this defect:",
       "- A failure path that leaves a thread or process waiting, so the test hangs.",
       // P8
       "When the change has two or more spec, design, or plan documents, compare the documents with each other.",
@@ -175,7 +177,7 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
         expect(lines(mainAgent(on, c).prompt)).toContain(l);
         expect(lines(reviewerAgent(on, c).prompt)).toContain(l);
       }
-      for (const l of finder.slice(1, 3)) {
+      for (const l of finder.slice(1, 2)) {
         expect(lines(verifyAgent(on, c).prompt)).toContain(l);
         expect(lines(verifierAgent(on, c).prompt)).toContain(l);
       }

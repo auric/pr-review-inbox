@@ -856,22 +856,20 @@ export const SPEC_FOCUS_LINES = [
   "In trigger, name the passages that disagree with path:line.",
 ];
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7 and 8: the hidden variant "blind-spots" (P3, P4, P5, P8, P9).
-// finderRules adds BLIND_SPOTS_RISK after its first line. rl-main and rl-reviewer get BLIND_SPOTS_LINES last among the finder variant
-// lines. Both do-not-flag lists, of the finder and of the check, get BLIND_SPOTS_DO_NOT_FLAG.
+// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7, 8, and 11: the hidden variant "blind-spots" (P3, P5, P8, P9).
+// The probe of 2026-12-09 dropped P4 and the fragile-assert line. finderRules adds BLIND_SPOTS_RISK after its first line. rl-main and
+// rl-reviewer get BLIND_SPOTS_LINES last among the finder variant lines. Both do-not-flag lists, of the finder and of the check, get
+// BLIND_SPOTS_DO_NOT_FLAG.
 export const blindSpots = (p: Partial<Pick<Profile, "variants">>) => has(p, "blind-spots");
 export const BLIND_SPOTS_RISK =
   "A point that the code, or two texts of the change, prove is a finding, not a risk. A risk is a point that you could not check.";
 // The default item and its replacement.
 export const BLIND_SPOTS_DO_NOT_FLAG: Record<string, string> = {
-  "behavior that the pull request text or the task asks for":
-    "behavior that the pull request text or the task asks for, unless it breaks a goal of the same text",
   "a missing test, unless the Tests check is on":
     "a missing test, unless the Tests check is on. A defect in a changed test is a finding, not a missing test",
 };
 export const BLIND_SPOTS_LINES = [
-  "Review changed test code as code. Look for these two defects:",
-  "- An assert that can fail for a cause outside the tested code.",
+  "Review changed test code as code. Look for this defect:",
   "- A failure path that leaves a thread or process waiting, so the test hangs.",
   "When the change has two or more spec, design, or plan documents, compare the documents with each other.",
   "List each mode, case, and requirement of one document. Check that each other document covers it.",
