@@ -7,10 +7,11 @@
 // The demo gets its own temp folder, so the script can delete every file that the demo makes. The run log shows paths in it.
 // So on Windows the folder is at the drive root, outside the user profile. SHOTS_TEMP sets another parent folder.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, chromium, type Locator, type Page } from "@playwright/test";
+import { removePathSync } from "../src/server/remove";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = resolve(process.env.SHOTS_OUT || join(ROOT, "docs", "screenshots"));
@@ -522,5 +523,5 @@ try {
 } finally {
   await browser?.close();
   if (demo) await stopDemo(demo);
-  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  removePathSync(temp, { retries: 5, delayMs: 500 });
 }

@@ -5,9 +5,10 @@
 // git through `bash -c` (Gate B34), so the app saves the state before the step and puts it back after the step. The files go back before
 // any other git call of the app reads them.
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { z } from "zod";
+import { removePathSync } from "../remove";
 import { CACHE_FILES, cacheState, exclusive, gitRaw, otherWatches, record, watchCache, worktreeNames } from "../review/git";
 import { gitSync, headOf, hooksDir, SEQUENCER, type Worktree, wtGit, wtGitSync } from "./worktree";
 
@@ -41,7 +42,7 @@ function read(path: string): Buffer | null {
 
 // A folder or a link in place of a file goes first. rmSync removes a link, not its target.
 function put(path: string, bytes: Buffer | null) {
-  rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(path);
   if (bytes === null) return;
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, bytes);
@@ -65,7 +66,7 @@ function readTree(path: string): Buffer | null {
 }
 
 function putTree(path: string, bytes: Buffer | null) {
-  rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(path);
   if (bytes === null) return;
   for (const [sub, kind, b64] of JSON.parse(bytes.toString()) as [string, string, string][]) {
     const p = sub ? join(path, ...sub.split("/")) : path;
@@ -88,7 +89,7 @@ function readLink(path: string): Buffer | null {
 function putLink(path: string, bytes: Buffer | null) {
   const text = bytes?.toString();
   if (!text?.startsWith(LINK)) return put(path, bytes);
-  rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(path);
   mkdirSync(dirname(path), { recursive: true });
   symlinkSync(text.slice(LINK.length), path, "junction");
 }
@@ -190,7 +191,7 @@ export async function checkGit(s: GitSnap): Promise<string[]> {
         for (const n of e.now) before.set(`worktree ${n}`, "1");
         for (const n of e.added) {
           moved.push(entryLabel(c.cache, n, true));
-          rmSync(join(c.cache, "worktrees", n), { recursive: true, force: true, maxRetries: 3 });
+          removePathSync(join(c.cache, "worktrees", n));
         }
         for (const n of e.gone) {
           moved.push(entryLabel(c.cache, n, false));
@@ -269,7 +270,7 @@ export function restoreHooks(s: Pick<GitSnap, "hooks">): string[] {
     // Deepest first: each changed entry goes, except a folder that stays a folder. rmSync removes a link, not its target.
     for (const k of [...diff].reverse()) {
       const is = now.get(k);
-      if (is && !(is.kind === "dir" && h.entries.get(k)?.kind === "dir")) rmSync(at(k), { recursive: true, force: true, maxRetries: 3 });
+      if (is && !(is.kind === "dir" && h.entries.get(k)?.kind === "dir")) removePathSync(at(k));
     }
     // Parents first: a missing or changed entry comes back with its mode. A changed folder keeps its entries.
     for (const k of diff) {

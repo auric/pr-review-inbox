@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // MCP servers of the user's Claude config (user scope) and of the enabled plugins for review profiles. Entries can hold secrets: no URL, header, command, args, or env value leaves this module except into the run's mcp.json.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type McpPick, type McpServerDto, type McpToolDto, mcpServerId, mcpToolSafety } from "../../shared/dto";
 import { secureUrl } from "../../shared/links";
+import { removePath } from "../remove";
 import { DOC_SERVERS, GIT_SERVER } from "./catalog";
 import { childEnv, killTree, NAME, type UserMcpEntry, type UserServerSpec } from "./claude";
 import { CONNECTOR_PREFIX, type Connector, McpListError } from "./connectors";
@@ -221,7 +222,7 @@ export const listUserTools: ListUserTools = async (entry, timeoutMs = LIST_TIMEO
     // Windows locks the cwd of a live process. The retries cover the exit after the kill. A folder left behind does not fail the listing.
     if (cwd)
       try {
-        rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        await removePath(cwd, { retries: 10 });
       } catch {}
   }
 };

@@ -3,13 +3,14 @@
 
 // Improve prompt (Settings > Review profiles): one CLI run proposes a new profile prompt. The app saves it only on Apply.
 // The run gets no tool, no MCP server, no repository, no pull request data, and no token. Its cwd is an empty temp folder.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { DEFAULT_VERIFIER, type ImproveDto, type ImproveInput, MAX_NOTE, MODULE_IDS, profilePrompt } from "../../shared/dto";
 import { improveResult } from "../../shared/review";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 import { MODULES, sharedRules } from "./catalog";
 import { type AgentSpec, createClaudeRunner, type RunOutcome } from "./claude";
 import { issuesText } from "./judge";
@@ -189,7 +190,7 @@ export function createImprover(opts: { command?: string[]; timeoutMs?: number; n
       next = { id, status: "failed", kind: "process", text: (e as Error).message };
     }
     try {
-      if (base) rmSync(base, { recursive: true, force: true, maxRetries: 3 });
+      if (base) removePathSync(base);
     } catch (e) {
       log(`Could not delete the folder of prompt proposal ${id}: ${(e as Error).message}`);
     }

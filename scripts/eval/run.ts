@@ -14,6 +14,7 @@ import { parseArgs } from "node:util";
 import type { RepoInfo } from "../../src/server/bitbucket/provider";
 import { PROFILES_VERSION, writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
+import { removePathSync } from "../../src/server/remove";
 import {
   type ListTools,
   type Profile,
@@ -966,7 +967,7 @@ async function runCase(
   } catch (e) {
     return { run: errorRun(c, repeat, (e as Error).message), head, base };
   } finally {
-    if (!ctx.keep) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    if (!ctx.keep) removePathSync(root);
   }
 }
 
@@ -1200,7 +1201,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   } finally {
     process.off("SIGINT", onSigint);
-    if (!o.keep) rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    if (!o.keep) removePathSync(tmp);
     else console.log(`Kept the temp folders in ${tmp}.`);
   }
 }

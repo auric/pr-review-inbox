@@ -56,6 +56,7 @@ import {
 import { foundOf } from "../context/task-file";
 import type { Live } from "../live";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 import { DEFAULT_PROFILE, type Profile, SHIPPED_PROFILES } from "../review/catalog";
 import { identity } from "../review/clone";
 import { commentsFile, continueDiffFile, continueFile, pushbackHistory } from "../review/context-files";
@@ -1265,7 +1266,7 @@ export function createLoop(opts: LoopOptions) {
           if (f) parts.push(t.full ? `(repository ${t.full})\n${readFileSync(f, "utf8")}` : readFileSync(f, "utf8"));
         }
       } finally {
-        rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+        removePathSync(tmp);
       }
     } else if (reset) {
       const file = join(dirname(patchFile(dataDir, c.db, c.id, reset.id)), basename(reset.patch).replace(/-\d+\.patch$/, ".patch"));

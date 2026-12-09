@@ -75,6 +75,7 @@ import { TASK_FILE, type TaskParents, taskContext, taskParents } from "../contex
 import type { Live } from "../live";
 import { log } from "../log";
 import { marked } from "../publish/plan";
+import { removePathSync } from "../remove";
 import type { Settings } from "../settings";
 import { OUTPUT_MS } from "../tasks/checks";
 import { noteTaskWaits } from "../tasks/notify";
@@ -2371,7 +2372,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         // The index is no file of the step, so it goes before the path check. The codegraph cache keeps a copy for the next step.
         for (const dir of had ? [run] : [graph, run])
           try {
-            rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+            removePathSync(dir);
           } catch (err) {
             log(`Task run ${j.id}: could not delete ${dir}: ${(err as Error).message}`);
           }

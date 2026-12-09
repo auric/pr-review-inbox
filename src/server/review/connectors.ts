@@ -4,11 +4,12 @@
 // claude.ai connectors through the mcp_status control request of Claude Code (docs/plans/review-v2/claude-connectors.md D1 and D2,
 // Gate B39). A connector URL and ID are account IDs. They leave this module only in Connector.config, which goes only into the run's
 // mcp.json. Raw reply lines and row error texts never leave this module and never reach the log.
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { MCP_CONNECTOR_STATUSES, type McpConnectorDto, type McpConnectorStatus, type McpToolDto, mcpName } from "../../shared/dto";
+import { removePath } from "../remove";
 import { childEnv, killTree, readText, removeCwdFolders } from "./claude";
 import { readJson } from "./skills";
 
@@ -252,7 +253,7 @@ export async function listConnectors(command: string[], o: ListOptions): Promise
     }
     // Windows locks the cwd of a live process. The retries cover the exit after the kill. A folder left behind does not fail the listing.
     try {
-      rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await removePath(cwd, { retries: 10 });
     } catch {}
     if (o.projectsDir) removeCwdFolders(cwd, o.projectsDir);
   }

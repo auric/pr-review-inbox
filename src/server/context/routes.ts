@@ -23,6 +23,7 @@ import {
 } from "../../shared/dto";
 import type { Live } from "../live";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 import type { ReviewJobs } from "../review/jobs";
 import type { Settings } from "../settings";
 import { openFolder, RASTER_TYPE, type Raster, rasterOfFile, resolveFile, safeName, sniffFile, store, taskDir } from "./attachments";
@@ -250,7 +251,7 @@ export function createContextRoutes(opts: {
       // text has no attachment folder, and the forced delete of a missing folder does nothing.
       if (writeFetch(db, id, key, { type: "CLEAR" }) === null) return c.body(null, 204);
       try {
-        rmSync(resolveFile(review.dataDir, taskDir(db, id, key)) as string, { recursive: true, force: true, maxRetries: 3 });
+        removePathSync(resolveFile(review.dataDir, taskDir(db, id, key)) as string);
       } catch (e) {
         log(`Could not delete the attachments of ${key}. The next start deletes them. ${(e as Error).message}`);
       }
@@ -414,7 +415,7 @@ export function createContextRoutes(opts: {
         .get({ id, key, att }) as { file: string } | null;
       if (!row) return c.body(null, 204);
       try {
-        rmSync(resolveFile(review.dataDir, row.file) as string, { force: true, maxRetries: 3 });
+        removePathSync(resolveFile(review.dataDir, row.file) as string, { recursive: false });
       } catch (e) {
         log(`Could not delete an attachment file. The next start deletes it. ${(e as Error).message}`);
       }

@@ -5,12 +5,13 @@
 // fixtures/eval/replies on a temp repository and a temp database, and scores judgement, action, and cites only. Nothing posts, and
 // no run reaches Bitbucket: the settings hold no token, so the PR context reads no build and no other PR.
 // Exit codes: 0 done, 1 a failed CLI check or a harness error, 2 a usage error or no --real.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
+import { removePathSync } from "../../src/server/remove";
 import { profileRevision } from "../../src/server/review/catalog";
 import { createClaudeRunner } from "../../src/server/review/claude";
 import { createReviewJobs, type ReviewJobs } from "../../src/server/review/jobs";
@@ -214,7 +215,7 @@ async function runCase(
   } catch (e) {
     return fail((e as Error).message);
   } finally {
-    if (!o.keep) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    if (!o.keep) removePathSync(root);
   }
 }
 
@@ -325,7 +326,7 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
     return 1;
   } finally {
     process.off("SIGINT", onSigint);
-    if (!o.keep) rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    if (!o.keep) removePathSync(tmp);
     else console.log(`Kept the temp folders in ${tmp}.`);
   }
 }

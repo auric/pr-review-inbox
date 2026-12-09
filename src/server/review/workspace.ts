@@ -10,6 +10,7 @@ import { indentBlock, oneLine } from "../../shared/consult";
 import { RUN_TEXT_BYTES } from "../../shared/dto";
 import { type Comment, commentLines, type ExcerptLine, type PrRef, type PullRequest } from "../../shared/types";
 import { log } from "../log";
+import { removePath } from "../remove";
 import { CACHE_CONFIG, GitError, git, gitEnv } from "./git";
 
 const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -22,8 +23,6 @@ const ATTRIBUTES = "* -text -ident -filter -working-tree-encoding !diff\n";
 // .codegraph: an index from the PR is untrusted. The run builds its own (codegraph.ts).
 const REMOVE = new Set([".claude", ".mcp.json", ".codegraph", ".codegraph-wsl"]);
 const RENAME = new Set(["claude.md", "claude.local.md", "agents.md"]);
-// fs.rm retries only on EBUSY, EMFILE, ENFILE, ENOTEMPTY, and EPERM. Windows gives these while another process holds a file.
-const RM_TREE = { recursive: true, force: true, maxRetries: 3 } as const;
 // Names of the extra context files. pr.md belongs to the workspace.
 const FILE_NAME = /^[a-z-]+\.md$/;
 // Plan r3: context/attachments/<attachment ID>.<ext>. Only .txt is text. docs/plans/review-v2/spec.md section 6.17 adds .pdf.
@@ -166,7 +165,7 @@ export async function sanitize(repo: string, links: string[]) {
       let p = join(dir, f);
       const st = await lstat(p);
       if (st.isSymbolicLink() || REMOVE.has(f.toLowerCase())) {
-        await rm(p, RM_TREE);
+        await removePath(p);
         removed.push(rel(p));
         continue;
       }
@@ -487,7 +486,7 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
   const app = join(run, "app");
   const remove = async () => {
     try {
-      await rm(run, RM_TREE);
+      await removePath(run);
       await locked(cache, () => g(["worktree", "prune"]));
     } catch (e) {
       log(`Could not remove the run folder ${run}: ${(e as Error).message}`);
@@ -525,7 +524,7 @@ export async function twinWorkspace(ws: Workspace, runId: string, dataDir: strin
   const { env } = gitSetup(longData(dataDir));
   const remove = async () => {
     try {
-      await rm(run, RM_TREE);
+      await removePath(run);
       await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "prune"], { env }));
     } catch (e) {
       log(`Could not remove the run folder ${run}: ${(e as Error).message}`);
@@ -734,7 +733,7 @@ async function taskSnapshot(
   const app = join(run, "app");
   const remove = async () => {
     try {
-      await rm(run, RM_TREE);
+      await removePath(run);
       for (const c of new Set([cache, ...nested.map((n) => n.cache)]))
         await locked(c, () => git([`--git-dir=${c}`, "worktree", "prune"], { env }));
     } catch (e) {
@@ -813,7 +812,7 @@ export async function prepareCommitWorkspace(input: CommitWorkspaceInput): Promi
 
 // Deletes every run folder and prunes the worktree entries of every cache. Call it only when no run is active.
 export async function pruneWorkspaces(dataDir: string) {
-  await rm(join(dataDir, "runs"), RM_TREE);
+  await removePath(join(dataDir, "runs"));
   const { dir, env } = gitSetup(dataDir);
   for (const project of readdirSync(dir, { withFileTypes: true }))
     if (project.isDirectory())

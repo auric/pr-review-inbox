@@ -4,12 +4,12 @@
 // The Jira attachments of a Build task (docs/plans/review-v2/spec.md section 6.17): the downloads into the files of the task, the rows
 // of task_file, and their DTOs. Jira gets a download request only on the create click and on a tick of a file.
 import type { Database } from "bun:sqlite";
-import { rmSync } from "node:fs";
 import { type AttachmentDto, type AttachmentMeta, listedOnly, MAX_PR_ATTACHMENT_BYTES } from "../../shared/dto";
 import { resolveFile, safeName, store, taskFileDir } from "../context/attachments";
 import { DOWNLOAD_FAILED } from "../context/routes";
 import { ContextError, type ContextErrorKind, type ContextSource } from "../context/source";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 
 // A downloaded file before its row. file: the path under <dataDir>/attachments. issue: the sub-task key of the file (spec.md section
 // 6.20.3), absent for the task key.
@@ -99,7 +99,7 @@ export function pickProblem(list: AttachmentMeta[], used: number): { status: 400
 export function dropFetched(dataDir: string, fetched: Fetched[]) {
   for (const f of fetched)
     try {
-      rmSync(resolveFile(dataDir, f.file) as string, { force: true, maxRetries: 3 });
+      removePathSync(resolveFile(dataDir, f.file) as string, { recursive: false });
     } catch (e) {
       log(`Could not delete a task file. The next start deletes it. ${(e as Error).message}`);
     }

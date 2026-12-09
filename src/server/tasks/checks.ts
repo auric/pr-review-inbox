@@ -6,11 +6,11 @@
 // runs: Bun.spawn gets the argument array. Each command has its timeout and a process-tree kill. Native Windows has no OS sandbox.
 import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, statSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { type CommandKind, limitText, OUTPUT_TAIL, type StepDetail, TASK_CACHE_ENV, type TaskCommand } from "../../shared/task";
 import { log } from "../log";
+import { removePath } from "../remove";
 import { childEnv, contain, killTree, RUN_MARKER } from "../review/claude";
 import { endStep, insertStep, patchStep } from "./implement";
 import { repoSettings } from "./tasks";
@@ -267,7 +267,7 @@ export async function runChecks(i: ChecksInput): Promise<ChecksResult> {
       if (c.kind === "build" && r.exit !== 0) failedBuild ??= name;
     }
   } finally {
-    if (home) await rm(home, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    if (home) await removePath(home).catch(() => {});
   }
   return {
     status: "ran",

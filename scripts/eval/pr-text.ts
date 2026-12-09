@@ -7,11 +7,12 @@
 // It reads a temp copy of the database and the case files of REVIEW_LOOP_EVAL_LOCAL. It writes pr-text.json into each label folder.
 // Exit codes: 0 done, 1 an error, 2 a usage error.
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { dataDir } from "../../src/server/config";
+import { removePathSync } from "../../src/server/remove";
 import { localDir } from "./cases";
 import { PR_TEXT_FILE, type PrTextFile } from "./label";
 import { liveDb } from "./local";
@@ -99,7 +100,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error((e as Error).message);
     return 1;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

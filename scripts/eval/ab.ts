@@ -5,11 +5,12 @@
 // run the shipped profile (baseline) and the candidate on it, for the review cases and the re-review cases, and print one table each.
 // Usage: see USAGE. Without --runner, the runs use the claude CLI on PATH. Exit codes: 0 done, 1 a build error or a failed run, 2 a
 // usage error or a refusal, 3 a run hit the usage limit (run the same command with --resume after the reset), 130 stopped.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { PROFILES_VERSION } from "../../src/server/config";
+import { removePathSync } from "../../src/server/remove";
 import { delegation, type Profile, profileRevision, promptVersion } from "../../src/server/review/catalog";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git } from "../../src/server/review/git";
@@ -430,7 +431,7 @@ export async function main(argv: string[]): Promise<number> {
       console.error(`--large: ${(e as Error).message}`);
       return 1;
     } finally {
-      rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+      removePathSync(tmp);
     }
     if (!large.ids.length) {
       console.error("--large: no review case of the set gives the baseline the rl-reviewer agent.");

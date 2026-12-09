@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { removePathSync } from "../../src/server/remove";
 import { createClaudeRunner } from "../../src/server/review/claude";
 import { git } from "../../src/server/review/git";
 import { localDir, SEED_KINDS, seedsDir } from "./cases";
@@ -359,7 +360,7 @@ async function propose(a: Args, seeds: string, local: string): Promise<number> {
     for (const e of ctx.errors) console.log(e);
     return ctx.errors.length ? 1 : 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 
@@ -412,7 +413,7 @@ async function recheck(seeds: string, local: string): Promise<number> {
     for (const e of errors) console.log(e);
     return errors.length ? 1 : 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 
@@ -458,7 +459,7 @@ async function report(seeds: string, local: string): Promise<number> {
     );
     return 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 
@@ -535,7 +536,7 @@ async function validate(a: Args, seeds: string, local: string): Promise<number> 
     for (const e of ctx.errors) console.log(e);
     return ctx.errors.length || tally.failed ? 1 : 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

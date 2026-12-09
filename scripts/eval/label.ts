@@ -10,11 +10,12 @@
 // Exit codes: 0 done, 1 a CLI run failed or gave an invalid answer, 2 a usage error, a refused result, or the plan, 3 a usage limit.
 // After a usage limit, the same command resumes from the store.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { taskFiles } from "../../src/server/context/task-file";
+import { removePathSync } from "../../src/server/remove";
 import { GIT_SERVER } from "../../src/server/review/catalog";
 import { type AgentSpec, createClaudeRunner, type RunOutcome, type RunSpec, type StdioServerSpec } from "../../src/server/review/claude";
 import { git } from "../../src/server/review/git";
@@ -549,7 +550,7 @@ export async function matchCase(
       });
       st.save();
     } finally {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      removePathSync(dir);
     }
   }
   return added;
@@ -984,7 +985,7 @@ async function evidenceMain(groups: Group[]): Promise<number> {
     }
     return 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 
@@ -1131,7 +1132,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const e of ctx.errors) console.log(e);
     return ctx.errors.length ? 1 : 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

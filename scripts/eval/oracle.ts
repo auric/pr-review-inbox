@@ -7,10 +7,11 @@
 // and makes no CLI call. The output holds counts only. The result JSON holds the per-call data and goes to the git-ignored --out folder.
 // Exit codes: 0 done, 1 a CLI check failed or a call failed, 2 a usage error, a refused input, or the plan.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { z } from "zod";
+import { removePathSync } from "../../src/server/remove";
 import { GIT_SERVER } from "../../src/server/review/catalog";
 import { type AgentSpec, createClaudeRunner } from "../../src/server/review/claude";
 import { parseDiff } from "../../src/server/review/diffmap";
@@ -814,7 +815,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const e of errors) console.log(hide(e));
     return errors.length ? 1 : 0;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

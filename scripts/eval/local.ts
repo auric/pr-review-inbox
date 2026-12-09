@@ -9,11 +9,12 @@
 // Exit codes: 0 done, 1 a build error, 2 a usage error or a refused path.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { dataDir, dbPath } from "../../src/server/config";
+import { removePathSync } from "../../src/server/remove";
 import { REVIEWER_MIN_FILES, REVIEWER_MIN_LINES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
@@ -1004,7 +1005,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     const empty = join(tmp, "empty.gitconfig");
     writeFileSync(empty, "");
     const env = gitEnv(empty);
-    for (const f of OUT_NAMES) rmSync(join(o.out, f), { recursive: true, force: true, maxRetries: 3 });
+    for (const f of OUT_NAMES) removePathSync(join(o.out, f));
     mkdirSync(join(o.out, "cases"), { recursive: true });
     mkdirSync(join(o.out, "bundles"), { recursive: true });
 
@@ -1238,7 +1239,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     writeFileSync(join(o.out, "MANIFEST.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     return manifest;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

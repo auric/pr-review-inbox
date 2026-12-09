@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Starts, watches, and stops one Claude Code review process. The flags, env, and cwd rules come from integration-check.md, "Gate v3, local".
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { FileSink } from "bun";
@@ -10,6 +10,7 @@ import { EFFORTS, type Effort, modelName } from "../../shared/dto";
 import type { RunCut, RunErrorKind, RunEvent, SDKResultMessage, SDKSystemMessage } from "../../shared/run-log";
 import { RUN_LIMITS, RUN_TIME_MAX_MS } from "../../shared/task";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 import { type ShellSpec, shellEnv, shellGitConfig, writeShellSettings } from "../tasks/shell";
 import { RUNTIME_ENV } from "./git";
 import {
@@ -414,7 +415,7 @@ export function removeCwdFolders(cwd: string, projectsDir: string) {
   const name = cwdName(cwd);
   for (const dir of [join(projectsDir, name), join(tmpdir(), "claude", name)])
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      removePathSync(dir);
     } catch (e) {
       log(`Could not delete a Claude Code session folder: ${(e as Error).message}`);
     }
@@ -434,7 +435,7 @@ export function sweepCwdFolders(projectsDir: string, root: string) {
     for (const n of names)
       if (n.startsWith(start))
         try {
-          rmSync(join(dir, n), { recursive: true, force: true, maxRetries: 3 });
+          removePathSync(join(dir, n));
         } catch (e) {
           log(`Could not delete a Claude Code session folder: ${(e as Error).message}`);
         }
@@ -506,7 +507,7 @@ export function sessionFolders(sessionIds: string[], root = join(tmpdir(), "clau
 export function removeSessionFolders(sessionIds: string[], root = join(tmpdir(), "claude")) {
   for (const dir of sessionFolders(sessionIds, root))
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      removePathSync(dir);
       try {
         rmdirSync(dirname(dir));
       } catch (e) {

@@ -48,6 +48,7 @@ import {
 } from "../../shared/task";
 import { attachmentsRoot } from "../context/attachments";
 import { log } from "../log";
+import { removePathSync } from "../remove";
 import { AGENT_PARAMS_RULE, EXPLORER_RULE, type Profile } from "../review/catalog";
 import type { RunOutcome } from "../review/claude";
 import { deniedPath, fold } from "../review/edits";
@@ -642,7 +643,7 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
         if (moved.length) why = `The git state differs from the run start: ${listOf(moved)}.`;
         else {
           // jobs.ts implementSteps deletes an index that the run made before its path check.
-          if (!cut.graph) rmSync(join(repo, ".codegraph"), { recursive: true, force: true, maxRetries: 3 });
+          if (!cut.graph) removePathSync(join(repo, ".codegraph"));
           written = [...new Set((db.query(WRITES_SQL).all({ run: s.run }) as { target: string }[]).map((r) => r.target))];
           const own = cut.shell ? repoTargets(wt, written) : undefined;
           // writeContext deletes context/ before each step, so the next step reads none of it.
@@ -681,7 +682,7 @@ function putBackCut(db: Database, dataDir: string, s: CutStep): string | null {
   const main = trees.find((t) => t.id === null)?.wt;
   if (!main) throw new Error("The worktree of the part is gone.");
   const note = putBack(store, snap, trees, madeSet(db, s.part, main), repairPatch(data, db, s.task, s.id));
-  rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(store);
   return note;
 }
 
@@ -722,7 +723,7 @@ export async function writeContext(
     files.set(`attachments/${a.name}`, await attachmentBytes(attachments.root, a));
   }
   // rmSync deletes a link in the tree, not its target.
-  rmSync(wt.context, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(wt.context);
   for (const [n, data] of files) {
     mkdirSync(join(wt.context, n, ".."), { recursive: true });
     writeFileSync(join(wt.context, n), data);
@@ -1537,7 +1538,7 @@ function changedFiles(wt: Worktree): { path: string; untracked: boolean; mode: n
 }
 
 export function snapRepair(store: string, step: number, trees: readonly BackTree[]): RepairSnap {
-  rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+  removePathSync(store);
   const files: RepairSnap["files"] = [];
   trees.forEach((t, n) => {
     if (!t.wt) return;
@@ -1576,7 +1577,7 @@ function readRepairSnap(store: string): RepairSnap | null {
 function removeUnderSync(root: string, path: string) {
   const link = linksOn(root, path)[0];
   const p = join(root, ...(link ?? path).split("/"));
-  if (inside(root, p) && p !== root) rmSync(p, { recursive: !link, force: true, maxRetries: 3 });
+  if (inside(root, p) && p !== root) removePathSync(p, { recursive: !link });
 }
 
 // Puts back each file that the repair run changed, apart from the command-made set (made), after a patch of the changes per repository
@@ -1697,7 +1698,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     });
     // rmSync deletes a link, not its target.
     for (const d of [SCRATCH, OUT]) {
-      rmSync(join(wt.dir, d), { recursive: true, force: true, maxRetries: 3 });
+      removePathSync(join(wt.dir, d));
       mkdirSync(join(wt.dir, d));
     }
   } catch (e) {
@@ -1821,7 +1822,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
       try {
         if (store && kept) {
           putNote = putBack(store, kept, backTrees, madeSet(db, i.part.id, wt), repairPatch(i.review.dataDir, db, i.task, step));
-          rmSync(store, { recursive: true, force: true, maxRetries: 3 });
+          removePathSync(store);
         }
       } catch (err) {
         broken ??= `The app could not put back the files that the repair run changed: ${noUrl((err as Error).message)}`;

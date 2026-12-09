@@ -4,9 +4,10 @@
 // The mechanical seed checks, the history rewrite, and the frozen seeded set (docs/plans/review-v2/seeded-truth.md sections 5.2, 5.3,
 // 6.1, and 9 WP-SG1; architecture-bugs.md section 3.4). The seed CLI (WP-SG2) calls these functions. Nothing here runs claude.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
+import { removePathSync } from "../../src/server/remove";
 import { REVIEWER_MIN_FILES, REVIEWER_MIN_LINES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import { gitEnv } from "../../src/server/review/git";
@@ -1006,7 +1007,7 @@ export async function buildSeededSet(o: { seeds: string; local: string }): Promi
     // A cleanup error must not fail a build whose swap is done. A left work folder holds only copies.
     for (const d of [work, tmp])
       try {
-        rmSync(d, { recursive: true, force: true, maxRetries: 10 });
+        removePathSync(d, { retries: 10 });
       } catch {}
   }
 }

@@ -9,10 +9,11 @@
 // The scope file of the label folder marks the bugs whose check module did not run (docs/plans/review-v2/measurement.md).
 // Usage: bun run eval:rescore <result.json> [--tolerance N] [--fold-refuted] [--show-unsure] [--out <file>]. Exit codes: 0 done, 2 a usage error, an unreadable file, or a local result of another build of the set.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { removePathSync } from "../../src/server/remove";
 import { displayGroup, type VerifyVerdictName } from "../../src/shared/review";
 import { buildRepo, type EvalBug, type EvalExtra, type EvalTrap, findCase, rereviewDir, setDir, setFingerprint } from "./cases";
 import { readResult, suiteDelta, summaryText } from "./compare";
@@ -128,7 +129,7 @@ async function currentTruth(r: EvalResult): Promise<Map<string, CaseTruth>> {
     }
     return out;
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    removePathSync(tmp);
   }
 }
 

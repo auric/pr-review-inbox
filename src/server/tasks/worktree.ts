@@ -26,6 +26,7 @@ import { z } from "zod";
 import { BRANCH_SUFFIX_MAX, type TaskCommand } from "../../shared/task";
 import { dbStem } from "../context/attachments";
 import { log } from "../log";
+import { removePath, removePathSync } from "../remove";
 import { GitError, git, gitEnv, worktreeConfig } from "../review/git";
 import { type BranchRemote, cachePath, gitSetup, locked, longPath, noUrl, WorkspaceError } from "../review/workspace";
 import { ADDED_ROOT, fullPath, sourceOf, type TaskRepoRow } from "./repos";
@@ -48,7 +49,6 @@ export const SPARSE = [
 ];
 // A name that exists gets -2, -3, and so on (spec.md section 6.16.4). The search stops here.
 const MAX_SUFFIX = BRANCH_SUFFIX_MAX;
-const RM_TREE = { recursive: true, force: true, maxRetries: 3 } as const;
 const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const LS_REMOTE_MS = 60_000;
 
@@ -273,7 +273,7 @@ export async function restoreGitLink(wt: Pick<Worktree, "repo" | "admin">) {
   const p = join(wt.repo, ".git");
   const st = lstatSync(p, { throwIfNoEntry: false });
   // A link goes without a walk, so its target stays.
-  if (st?.isDirectory() && !st.isSymbolicLink()) await rm(p, RM_TREE);
+  if (st?.isDirectory() && !st.isSymbolicLink()) await removePath(p);
   else if (st) await rm(p, { force: true });
   // A step can delete the folder of a submodule worktree.
   mkdirSync(wt.repo, { recursive: true });
@@ -324,7 +324,7 @@ export function clearHooks(dataDir: string, dir: string): string[] {
       out.push(label(""));
     } else
       for (const n of dirsIn(hooks).sort()) {
-        rmSync(join(hooks, n), RM_TREE);
+        removePathSync(join(hooks, n));
         out.push(label(n));
       }
     mkdirSync(hooks, { recursive: true });
@@ -361,7 +361,7 @@ function retireNoHooks(gitDir: string) {
   if (st?.isDirectory() && !st.isSymbolicLink()) {
     const names = readdirSync(p);
     if (names.length) log(`Removed the old shared hooks folder ${p}. It held: ${names.join(", ")}.`);
-    rmSync(p, RM_TREE);
+    removePathSync(p);
   } else if (st) rmSync(p, { force: true });
   writeFileSync(p, "");
 }
@@ -417,7 +417,7 @@ export async function openWorktree(i: WorktreeInput): Promise<Worktree> {
       const head = await wtGit(wt, ["symbolic-ref", "-q", "HEAD"]).catch(() => "");
       if (i.detach ? !head.trim() : head.trim() === `refs/heads/${branch}`) return wt;
     }
-    await rm(repo, RM_TREE);
+    await removePath(repo);
     await c(["worktree", "prune"]);
     const has = i.detach ? "" : await c(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]).catch(() => "");
     if (!has.trim()) {
@@ -562,7 +562,7 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
     writeFileSync(file, diff);
     return file;
   } finally {
-    await rm(tmp, RM_TREE);
+    await removePath(tmp);
   }
 }
 
@@ -589,7 +589,7 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
     writeFileSync(file, diff);
     return file;
   } finally {
-    rmSync(tmp, RM_TREE);
+    removePathSync(tmp);
   }
 }
 
@@ -619,7 +619,7 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
 export async function removeUnder(root: string, path: string) {
   const link = linksOn(root, path)[0];
   const p = join(root, ...(link ?? path.replace(/\/+$/, "")).split("/"));
-  if (inside(root, p) && p !== root) await rm(p, link ? { force: true } : RM_TREE);
+  if (inside(root, p) && p !== root) await (link ? rm(p, { force: true }) : removePath(p));
 }
 
 // docs/plans/review-v2/part-session.md section 2.5: these paths of repo/ go back to HEAD, and no other path changes. The git link is
@@ -640,7 +640,7 @@ export async function restorePaths(wt: Worktree, paths: readonly string[]) {
 
 // Deletes the part folder and its worktree entry. The branch stays in the cache.
 export async function removeWorktree(wt: Worktree) {
-  await rm(wt.dir, RM_TREE);
+  await removePath(wt.dir);
   await locked(wt.cache, () => git([`--git-dir=${wt.cache}`, "worktree", "prune"], { env: wt.env }));
 }
 
@@ -741,7 +741,9 @@ export async function clearNone(trees: readonly RepoTree[], t: RepoTree) {
   const p = folderOf(trees, t);
   const st = lstatSync(p, { throwIfNoEntry: false });
   if (st && (!st.isDirectory() || st.isSymbolicLink())) await rm(p, { force: true });
-  else if (st) for (const n of readdirSync(p)) await rm(join(p, n), lstatSync(join(p, n)).isSymbolicLink() ? { force: true } : RM_TREE);
+  else if (st)
+    for (const n of readdirSync(p))
+      await (lstatSync(join(p, n)).isSymbolicLink() ? rm(join(p, n), { force: true }) : removePath(join(p, n)));
   mkdirSync(p, { recursive: true });
 }
 
@@ -850,7 +852,7 @@ export async function matchEol(
       for (const e of eolRows(out)) if (e.attr.startsWith("text")) setEol(wt, e.path, e.w, "lf");
     }
   } finally {
-    await rm(tmp, RM_TREE);
+    await removePath(tmp);
   }
 }
 
