@@ -1880,3 +1880,57 @@ describe("part sessions", () => {
     expect(classify(p.state, { ...end, cancelled: true })).toMatchObject({ status: "cancelled", cut: null });
   });
 });
+
+describe("claude.ai connectors", () => {
+  const SCHEMA_I = implementJsonSchema();
+  const flagOf = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+  const KEY = "claude_ai_Example_Docs";
+  const proxy = { type: "claudeai-proxy" as const, url: "https://connector.example.invalid/mcp", id: "connector-id" };
+  const servers = { [KEY]: { user: proxy, tools: ["search", "lookup"], deny: ["create_page"] } };
+  const full = (t: string) => `mcp__${KEY}__${t}`;
+
+  test("a review run writes the claudeai-proxy entry, keeps strict mode, and names each connector tool with no wildcard", async () => {
+    const { runner, spec, app, calls } = setup({ fixture: flatSuccess() });
+    await runner.run({ ...spec, mcpServers: servers });
+    const argv = calls().at(-1)?.argv ?? [];
+    expect(argv).toContain("--strict-mcp-config");
+    expect(flagOf(argv, "--allowedTools")).toBe(`Read,Grep,Glob,${full("search")},${full("lookup")}`);
+    expect(flagOf(argv, "--disallowedTools")).toBe(`${full("create_page")},Agent(model:*),Agent(effort:*)`);
+    expect(JSON.parse(readFileSync(join(app, "mcp.json"), "utf8"))).toEqual({ mcpServers: { [KEY]: proxy } });
+    const agents = JSON.parse(readFileSync(join(app, "agents.json"), "utf8")) as Record<string, { tools: string[] }>;
+    for (const a of Object.values(agents)) {
+      expect(a.tools).toEqual(expect.arrayContaining([full("search"), full("lookup")]));
+      expect(a.tools).not.toContain(full("create_page"));
+      expect(a.tools).not.toContain(`mcp__${KEY}`);
+    }
+    expect(argv.join(" ")).not.toContain("connector.example.invalid");
+  });
+
+  test("an implement run gets the same flags, and the init check stops a connector tool outside the allowlist", () => {
+    const base = mkdtempSync(join(tmpdir(), "rl-cn1-"));
+    dirs.push(base);
+    const cwd = join(base, "work");
+    mkdirSync(cwd);
+    const step = implementArgs({
+      implement: true,
+      cwd,
+      appDir: join(base, "app"),
+      prompt: "p",
+      schema: SCHEMA_I,
+      maxTurns: 80,
+      mcpServers: servers,
+    });
+    expect(step.args).toContain("--strict-mcp-config");
+    expect(flagOf(step.args, "--allowedTools")).toBe(`${IMPLEMENT_TOOLS.join(",")},${full("search")},${full("lookup")}`);
+    expect(flagOf(step.args, "--disallowedTools")).toBe(full("create_page"));
+    expect(JSON.parse(readFileSync(join(base, "app", "mcp.json"), "utf8")).mcpServers[KEY]).toEqual(proxy);
+    const init = (tools: string[]) =>
+      JSON.stringify({ type: "system", subtype: "init", cwd: "/w", tools, mcp_servers: [], model: "m", permissionMode: "default" });
+    const ok = createStreamParser({ cwd, allowedTools: step.allowed, agents: step.agents });
+    ok.line(init([...IMPLEMENT_TOOLS, full("search"), full("lookup"), full("create_page"), "StructuredOutput"]));
+    expect(ok.state.badTools).toEqual([]);
+    const bad = createStreamParser({ cwd, allowedTools: step.allowed, agents: step.agents });
+    bad.line(init([...IMPLEMENT_TOOLS, full("search"), full("other"), "StructuredOutput"]));
+    expect(bad.state.badTools).toEqual([full("other")]);
+  });
+});

@@ -5,7 +5,21 @@
 // the mcp_status reply, redact connector data, and judge the facts. They start no process.
 // Wire format source: the Agent SDK control protocol (`Query.mcpServerStatus()`, `McpServerStatus`). It is not verified live; U118 and
 // U119 check it. So the parser reports unknown shapes by their key names and never throws.
+import {
+  ALLOWLIST,
+  listingArgs as appListingArgs,
+  bareTool as bareOf,
+  controlLine,
+  idOf,
+  LIST_MAX_MS,
+  POLL_MS,
+  poll,
+  statusLine,
+} from "../../src/server/review/connectors";
 import type { Fact } from "./session";
+
+// The app listing (src/server/review/connectors.ts) shares these.
+export { ALLOWLIST, controlLine, idOf, LIST_MAX_MS, POLL_MS, statusLine };
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -19,13 +33,8 @@ export const STUB_MODE = "three-tools";
 export const STUB_TOOLS = { readOnly: "read_fact", destructive: "drop_fact", unmarked: "plain_fact" } as const;
 // The mcp.json key of the U122 connector. It passes the app NAME rule (claude-connectors.md D1).
 export const B39_KEY = "claude_ai_C1";
-// Run 1 (2026-12-08): this allowlist also stops every connector (U121 FAIL). Only the allow-stub INFO run uses it.
-export const ALLOWLIST = { allowedMcpServers: [{ serverUrl: "https://*" }] };
-// The U121 fallback: one serverName entry per server of the stub config and of the user config.
+// The U121 form: one serverName entry per server of the stub config and of the user config.
 export const deniedFor = (names: readonly string[]) => ({ deniedMcpServers: [...new Set(names)].map((serverName) => ({ serverName })) });
-// D2: ask again every 500 ms while a row is pending, for at most 30 s.
-export const POLL_MS = 500;
-export const LIST_MAX_MS = 30_000;
 // The dry run has no reply. These made-up values let it print the U122 and U123 command lines.
 export const PLACEHOLDER = {
   label: "claude.ai Example Docs",
@@ -35,28 +44,14 @@ export const PLACEHOLDER = {
 };
 
 // ---------- argv and stdin ----------
-// D2 listing command. settings, strict, and mcpConfig serve U120 and U121.
-export function listingArgs(o: { settings?: Obj; strict?: boolean; mcpConfig?: string } = {}) {
-  return [
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--restricted",
-    "--tools",
-    "",
-    ...(o.settings ? ["--settings", JSON.stringify(o.settings)] : []),
-    ...(o.strict ? ["--strict-mcp-config"] : []),
-    ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
-    "--no-session-persistence",
-  ];
-}
+// D2 listing command. strict and mcpConfig serve U120 and U121.
+export const listingArgs = (o: { settings?: Obj; strict?: boolean; mcpConfig?: string } = {}) => [
+  ...appListingArgs(o.settings),
+  ...(o.strict ? ["--strict-mcp-config"] : []),
+  ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
+];
 
-export const controlLine = (id: string, request: Obj) => `${JSON.stringify({ type: "control_request", request_id: id, request })}\n`;
 export const initializeLine = (id: string) => controlLine(id, { subtype: "initialize" });
-export const statusLine = (id: string) => controlLine(id, { subtype: "mcp_status" });
 export const isUserLine = (line: string) => {
   try {
     return (JSON.parse(line) as Obj)?.type === "user";
@@ -79,9 +74,8 @@ export const u122Agents = (tool: string) => ({
   },
 });
 // The runner flag set of claude.ts prepare, without --json-schema. runClaude adds -p, --model, --max-turns, and the output flags.
-export function u122Args(mcpFile: string, agentsFile: string, tool: string, others: readonly string[], live = false) {
+export function u122Args(mcpFile: string, agentsFile: string, tool: string, others: readonly string[]) {
   return [
-    ...(live ? ["--input-format", "stream-json"] : []),
     "--restricted",
     "--strict-mcp-config",
     "--mcp-config",
@@ -100,6 +94,37 @@ export function u122Args(mcpFile: string, agentsFile: string, tool: string, othe
 }
 export const u122Prompt = (tool: string) =>
   `Call the tool ${fullTool(tool)} exactly once with an empty input {}. Make no other tool call. Then reply with the word DONE.`;
+// U123 calls no connector tool: U122 is the one tool call of the gate. Run 2 called the tool in both runs.
+export const u123Agents = {
+  "rl-main": {
+    description: "Gate B39 main thread.",
+    prompt: "You do the user task exactly. You change no files.",
+    tools: ["Read"],
+    model: "haiku",
+  },
+};
+// The U122 flags with --input-format stream-json. Each connector tool is denied, and only Read is allowed.
+export function u123Args(mcpFile: string, agentsFile: string, tools: readonly string[]) {
+  return [
+    "--input-format",
+    "stream-json",
+    "--restricted",
+    "--strict-mcp-config",
+    "--mcp-config",
+    mcpFile,
+    "--tools",
+    "Read",
+    "--allowedTools",
+    "Read",
+    ...(tools.length ? ["--disallowedTools", tools.map((t) => fullTool(t)).join(",")] : []),
+    "--agents",
+    agentsFile,
+    "--agent",
+    "rl-main",
+    "--no-session-persistence",
+  ];
+}
+export const U123_PROMPT = "Reply with the word DONE. Make no tool call.";
 
 // ---------- reply parse ----------
 export type Tool = { name: string; marks: Obj | null };
@@ -160,21 +185,8 @@ export const isConnector = (r: Row) => r.scope === "claudeai" || r.configType ==
 export const pending = (rows: Row[] | null | undefined) => !!rows?.some((r) => r.status === "pending");
 export const stillPending = (r: Reply) => r.connectorsPending === true || pending(r.rows);
 
-// D2 poll: ask again every pollMs while stillPending, for at most maxMs. It stops at the first request with no reply.
-export async function pollStatus(
-  ask: (id: string) => Promise<Reply | undefined>,
-  o: { pollMs?: number; maxMs?: number; sleep?: (ms: number) => Promise<unknown>; now?: () => number } = {},
-) {
-  const { pollMs = POLL_MS, maxMs = LIST_MAX_MS, sleep = Bun.sleep, now = Date.now } = o;
-  const start = now();
-  let reply: Reply | undefined;
-  for (let polls = 1; ; polls++) {
-    const r = await ask(`status-${polls}`);
-    if (r) reply = r;
-    if (!r || !stillPending(r) || now() - start >= maxMs) return { reply, polls };
-    await sleep(pollMs);
-  }
-}
+// D2 poll over every row, as the app poll (connectors.ts poll) is over the connector rows.
+export const pollStatus = (ask: (id: string) => Promise<Reply | undefined>, o?: Parameters<typeof poll>[2]) => poll(ask, stillPending, o);
 const toolOf = (r: Row | undefined, name: string) => r?.tools?.find((t) => t.name === name || t.name.endsWith(`__${name}`));
 const countBy = (rows: Row[]) => {
   const n: Record<string, number> = {};
@@ -333,11 +345,7 @@ export function pickCandidate(rows: Row[] | null | undefined): Candidate | undef
   }
   return undefined;
 }
-// D1: a full name is mcp__<idOf(label)>__<tool>. A lazy match breaks on a label ID with "__" in it.
-export function bareTool(row: Row, name: string) {
-  const prefix = `mcp__${idOf(row.name)}__`;
-  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
-}
+export const bareTool = (row: Row, name: string) => bareOf(idOf(row.name), name);
 
 type Run = { events: unknown[]; exit: number | null };
 const initOf = (events: unknown[]) => objs(events).find((e) => e.type === "system" && e.subtype === "init");
@@ -394,15 +402,19 @@ export function u122(c: Candidate | undefined, run: Run | undefined, rows?: Row[
   };
 }
 
-// U123 (INFO): the same run with the prompt as a stdin user line.
+// U123 (INFO): a strict run with the prompt as a stdin user line, every connector tool denied, and no tool call asked.
 export function u123(c: Candidate | undefined, run: Run | undefined): Fact {
   if (!c?.row.proxy) return { id: "U123", status: "INFO", evidence: "not run: no U122 candidate with a config" };
   if (!run) return { id: "U123", status: "INFO", evidence: "not run" };
   const own = initServers(initOf(run.events)).find((s) => s.name === B39_KEY);
+  const calls = objs(run.events)
+    .filter((e) => e.type === "assistant" && isObj(e.message) && Array.isArray(e.message.content))
+    .flatMap((e) => ((e.message as Obj).content as unknown[]).filter(isObj))
+    .filter((b) => b.type === "tool_use").length;
   return {
     id: "U123",
     status: "INFO",
-    evidence: `${B39_KEY} in init: ${own ? `status=${own.status}` : "absent"}; exit=${run.exit}; result events=${objs(run.events).filter((e) => e.type === "result").length}`,
+    evidence: `${B39_KEY} in init: ${own ? `status=${own.status}` : "absent"}; tool calls=${calls}; exit=${run.exit}; result events=${objs(run.events).filter((e) => e.type === "result").length}`,
   };
 }
 
@@ -411,8 +423,6 @@ export function u123(c: Candidate | undefined, run: Run | undefined): Fact {
 // become "claude.ai C1", other servers "server S1", and tool names of those servers "t1". Only STUB_NAME and its tools keep their names.
 const URL_RE = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-// The CLI name rule of D1: each character outside [A-Za-z0-9_-] becomes "_".
-export const idOf = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_");
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Free text and values that can hold account data. The saved form keeps only their length.
 // Objects that can hold account data. The saved form keeps only their type, without their key names.

@@ -123,7 +123,16 @@ export type FakeScenario = {
   // The last entry repeats. structured_output null removes that field. waitMs: the pause before that result. Absent: the last result
   // line again.
   later?: (Record<string, unknown> & { waitMs?: number })[];
+  // claude-connectors.md D2: the reply bodies { connectorsPending?, mcpServers } of a listing, one per mcp_status request. The last
+  // entry repeats, and null sends no reply. Absent: one settled reply with no rows.
+  mcpStatus?: (Record<string, unknown> | null)[];
+  // hold: the listing ignores stdin EOF and stays alive. orphan: the listing starts a detached child that keeps its stdout handle, records
+  // { orphanPid }, and exits at once with no reply.
+  mcpStatusMode?: "hold" | "orphan";
 };
+
+// A listing records { argv, env, cwd, entries, pid } here, then one { line } per stdin line. The main record file stays unchanged.
+export const statusRecordOf = (record: string) => `${record}.status.jsonl`;
 
 export type SchemaKind =
   | "verify"
@@ -438,6 +447,38 @@ function messageText(line: string) {
 
 const LIVE_WAIT_MS = 30_000;
 
+// claude-connectors.md D2 and Gate B39 U118: a listing sends control requests and no prompt. Each mcp_status request gets the next
+// reply of the scenario. stdin EOF ends the process.
+async function statusListing(s: FakeScenario, args: string[]) {
+  const file = statusRecordOf(s.record);
+  const note = (x: Record<string, unknown>) => appendFileSync(file, `${JSON.stringify(x)}\n`);
+  note({ argv: args, env: process.env, cwd: process.cwd(), entries: readdirSync(process.cwd()), pid: process.pid });
+  if (s.mcpStatusMode === "orphan") {
+    const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000);"], {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "ignore",
+      detached: true,
+    });
+    child.unref();
+    note({ orphanPid: child.pid });
+    process.exit(0);
+  }
+  const replies = s.mcpStatus ?? [{ mcpServers: [] }];
+  let asked = 0;
+  for await (const l of stdinLines()) {
+    if (!l.trim()) continue;
+    const line = JSON.parse(l) as { type?: string; request_id?: string; request?: { subtype?: string } };
+    note({ line });
+    if (line.type !== "control_request" || line.request?.subtype !== "mcp_status") continue;
+    const body = replies[Math.min(asked++, replies.length - 1)];
+    const reply = { type: "control_response", response: { subtype: "success", request_id: line.request_id, response: body } };
+    if (body) await Bun.write(Bun.stdout, `${JSON.stringify(reply)}\n`);
+  }
+  if (s.mcpStatusMode === "hold") setInterval(() => {}, 1000);
+  else process.exit(0);
+}
+
 async function main() {
   const [scenarioPath = "", ...args] = process.argv.slice(2);
   const base: FakeScenario = JSON.parse(readFileSync(scenarioPath, "utf8"));
@@ -448,6 +489,8 @@ async function main() {
   const run = args.includes("-p");
   // part-session.md section 2.9: with stream-json input, the first message is the prompt, and later messages come during the run.
   const live = run && flag("--input-format") === "stream-json";
+  // Every app run has --json-schema. The connector listing has none.
+  if (live && !args.includes("--json-schema")) return statusListing(base, args);
   const input = live ? stdinLines() : null;
   const first = input ? await input.next() : null;
   const stdin = first ? (first.done ? "" : messageText(first.value)) : run ? await Bun.stdin.text() : "";

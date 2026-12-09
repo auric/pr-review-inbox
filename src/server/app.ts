@@ -13,6 +13,7 @@ import type { Live } from "./live";
 import { createMeta } from "./meta";
 import { createOutbox, type Outbox } from "./publish/outbox";
 import { createPublishRoutes } from "./publish/routes";
+import { CONNECTOR_PREFIX, type Connector, connectorDto } from "./review/connectors";
 import { createConsultRoutes } from "./review/consult-routes";
 import { createDiffRoutes } from "./review/diff-routes";
 import { createFixRoutes } from "./review/fix-routes";
@@ -26,6 +27,9 @@ import { createSyncEngine, type SyncEngine } from "./sync/engine";
 import { createTaskRoutes } from "./tasks/routes";
 
 export const TOKEN_PLACEHOLDER = "__RL_SESSION__";
+
+// The fixed text of a listing failure, without its end mark. Other errors can hold a URL or a command, so they show only "error".
+const why = (e: unknown) => (e instanceof McpListError ? e.message.replace(/\.$/, "") : "error");
 
 export type AppOptions = GuardOptions & {
   live: Live;
@@ -91,15 +95,36 @@ export function createApp(opts: AppOptions) {
       async (c) => {
         const { name } = c.req.valid("param");
         const entry = readServers().get(name)?.entry;
-        if (!entry) return c.json<ApiError>({ error: `MCP server ${name} is not in the Claude config.` }, 404);
-        try {
-          return c.json(await listUserTools(entry), 200);
-        } catch (e) {
-          const why = e instanceof McpListError ? e.message : "error";
-          return c.json<ApiError>({ error: `Could not list the tools of ${name}: ${why}.` }, 502);
-        }
+        const failed = (e: unknown) => c.json<ApiError>({ error: `Could not list the tools of ${name}: ${why(e)}.` }, 502);
+        if (entry)
+          try {
+            return c.json(await listUserTools(entry), 200);
+          } catch (e) {
+            return failed(e);
+          }
+        // docs/plans/review-v2/claude-connectors.md D3: a connector ID outside the config file can name a claude.ai connector.
+        let found: Connector | undefined;
+        if (name.startsWith(CONNECTOR_PREFIX))
+          try {
+            found = (await review.connectors()).find((x) => x.id === name);
+          } catch (e) {
+            return failed(e);
+          }
+        if (!found) return c.json<ApiError>({ error: `MCP server ${name} is not in the Claude config.` }, 404);
+        if (found.status === "needs-auth") return c.json<ApiError>({ error: `Sign in to ${found.label} in Claude Code first.` }, 409);
+        if (found.status !== "connected" || !found.config)
+          return c.json<ApiError>({ error: `Claude Code could not connect ${found.label}.` }, 409);
+        return c.json(found.tools, 200);
       },
     )
+    // D3: POST, because the listing starts the CLI. Labels, statuses, and tools only: never a connector URL or ID.
+    .post("/api/mcp-connectors", async (c) => {
+      try {
+        return c.json((await review.connectors()).map(connectorDto), 200);
+      } catch (e) {
+        return c.json<ApiError>({ error: `Could not list your claude.ai connectors: ${why(e)}.` }, 502);
+      }
+    })
     .post("/api/sync", (c) => {
       void sync.syncNow();
       return c.json(sync.status(), 202);

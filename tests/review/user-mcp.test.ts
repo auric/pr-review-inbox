@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { mainAgent, profileRevision, REMOTE_RULE, reviewerAgent, SHIPPED_PROFILES, withMcp } from "../../src/server/review/catalog";
 import type { UserMcpEntry } from "../../src/server/review/claude";
+import type { Connector } from "../../src/server/review/connectors";
 import { buildPrompt, type PromptInput } from "../../src/server/review/prompt";
 import {
   claudeJsonPath,
@@ -16,6 +17,7 @@ import {
   McpListError,
   readServers,
   readUserServers,
+  takenIds,
   userServers,
 } from "../../src/server/review/user-mcp";
 import { type McpToolDto, mcpToolSafety, profileInput } from "../../src/shared/dto";
@@ -323,6 +325,155 @@ describe("MCP tool safety rule", () => {
     },
     LIST_SLOW,
   );
+});
+
+describe("claude.ai connector picks", () => {
+  const URL1 = "https://connector.example.invalid/CONNECTOR-URL-SECRET";
+  const config = { url: URL1, id: "CONNECTOR-ID-SECRET" };
+  const tool = (name: string, readOnlyHint: boolean | null, destructiveHint: boolean | null = null): McpToolDto => ({
+    name,
+    description: "",
+    readOnlyHint,
+    destructiveHint,
+  });
+  const docs: Connector = {
+    id: "claude_ai_Example_Docs",
+    label: "claude.ai Example Docs",
+    status: "connected",
+    config,
+    tools: [tool("search", true), tool("create_page", null, true), tool("lookup", null)],
+  };
+  const more: Connector[] = [
+    { id: "claude_ai_Example_Tracker", label: "claude.ai Example Tracker", status: "needs-auth", config, tools: [] },
+    { id: "claude_ai_Example_Broken", label: "claude.ai Example Broken", status: "failed", config, tools: [] },
+    { id: "claude_ai_Example_Pending", label: "claude.ai Example Pending", status: "pending", config, tools: [] },
+    { id: "claude_ai_Example_Bare", label: "claude.ai Example Bare", status: "connected", config: null, tools: [tool("search", true)] },
+  ];
+  const listLocal = async (): Promise<McpToolDto[]> => [tool("search", true)];
+  const counted = (list: Connector[] | Error) => {
+    const c = {
+      n: 0,
+      f: async () => {
+        c.n++;
+        if (list instanceof Error) throw list;
+        return list;
+      },
+    };
+    return c;
+  };
+
+  test("the listing runs once, and only when a pick is not in the config file", async () => {
+    const file = configFile({ local: { command: "node" } });
+    const c = counted([docs]);
+    await userServers([{ server: "local", tools: ["search"] }], file, temp(), listLocal, c.f);
+    expect(c.n).toBe(0);
+    const r = await userServers(
+      [
+        { server: "local", tools: ["search"] },
+        { server: docs.id, tools: ["search"] },
+        { server: "claude_ai_Example_Gone", tools: ["x"] },
+      ],
+      file,
+      temp(),
+      listLocal,
+      c.f,
+    );
+    expect(c.n).toBe(1);
+    expect(Object.keys(r.servers)).toEqual(["local", docs.id]);
+  });
+
+  test("a connected connector joins as a claudeai-proxy entry with its chosen tools; each other pick gives one fixed gap line", async () => {
+    const file = configFile({});
+    const r = await userServers(
+      [
+        { server: docs.id, tools: ["search", "lookup", "create_page", "gone"] },
+        ...more.map((m) => ({ server: m.id, tools: ["search"] })),
+        { server: "claude_ai_Example_Gone", tools: ["x"] },
+        { server: "nope", tools: ["x"] },
+      ],
+      file,
+      temp(),
+      listLocal,
+      counted([docs, ...more]).f,
+    );
+    expect(r.servers).toEqual({
+      claude_ai_Example_Docs: {
+        user: { type: "claudeai-proxy", url: URL1, id: "CONNECTOR-ID-SECRET" },
+        tools: ["search", "lookup"],
+        deny: ["create_page"],
+      },
+    });
+    expect(r.gaps).toEqual([
+      "MCP tool claude.ai Example Docs/create_page: blocked by the safety rule",
+      "MCP tool claude.ai Example Docs/gone: not found",
+      "MCP server claude.ai Example Tracker: needs sign-in in Claude Code",
+      "MCP server claude.ai Example Broken: Claude Code could not connect it",
+      "MCP server claude.ai Example Pending: Claude Code could not connect it",
+      "MCP server claude.ai Example Bare: Claude Code could not connect it",
+      "MCP server claude_ai_Example_Gone: not found in Claude Code",
+      "MCP server nope: not found in the Claude config",
+    ]);
+    expect(r.unmarked).toEqual(["lookup (claude.ai Example Docs)"]);
+    expect(JSON.stringify([r.gaps, r.unmarked])).not.toMatch(/SECRET|example\.invalid/);
+  });
+
+  test("a user server wins a name clash; a failed listing is a gap and keeps the servers of the config file", async () => {
+    const clash = configFile({ [docs.id]: { command: "node" }, local: { command: "node" } });
+    const c = counted([docs]);
+    const r = await userServers([{ server: docs.id, tools: ["search"] }], clash, temp(), listLocal, c.f);
+    expect(c.n).toBe(0);
+    expect(r.servers[docs.id]?.user).toEqual({ type: "stdio", command: "node", args: [], env: {} });
+
+    const down = counted(new McpListError("no answer in 30 s"));
+    const r2 = await userServers(
+      [
+        { server: "local", tools: ["search"] },
+        { server: "claude_ai_Example_Other", tools: ["search"] },
+      ],
+      clash,
+      temp(),
+      listLocal,
+      down.f,
+    );
+    expect(Object.keys(r2.servers)).toEqual(["local"]);
+    expect(r2.gaps).toEqual(["MCP server claude_ai_Example_Other: unavailable (no answer in 30 s)"]);
+  });
+
+  test("a missing pick without the connector prefix starts no listing and keeps its gap text, also when the listing fails", async () => {
+    const file = configFile({});
+    const down = counted(new McpListError("no answer in 30 s"));
+    const plain = [
+      { server: "nope", tools: ["x"] },
+      { server: "gone:srv", tools: ["x"] },
+    ];
+    const r = await userServers(plain, file, temp(), listLocal, down.f);
+    expect(down.n).toBe(0);
+    expect(r.gaps).toEqual(["MCP server nope: not found in the Claude config", "MCP server gone:srv: not found in the Claude config"]);
+    const r2 = await userServers([...plain, { server: "claude_ai_Example_Docs", tools: ["x"] }], file, temp(), listLocal, down.f);
+    expect(down.n).toBe(1);
+    expect(r2.gaps).toEqual([
+      "MCP server nope: not found in the Claude config",
+      "MCP server gone:srv: not found in the Claude config",
+      "MCP server claude_ai_Example_Docs: unavailable (no answer in 30 s)",
+    ]);
+  });
+
+  test("the taken IDs hold the user servers, the plugin IDs and keys, and the app server names", () => {
+    const { config: dir, file } = pluginConfig();
+    const taken = takenIds(file, dir);
+    for (const id of [
+      "local",
+      "plugin_beta_dup",
+      "alpha:idx",
+      "plugin_alpha_idx",
+      "beta:srv",
+      "plugin_beta_srv",
+      "rl-git",
+      "learn",
+      "deepwiki",
+    ])
+      expect(taken.has(id)).toBe(true);
+  });
 });
 
 describe("user MCP prompts and profiles", () => {

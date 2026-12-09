@@ -150,6 +150,7 @@ import {
   type UserMcpEntry,
 } from "./claude";
 import { codegraphEntry, codegraphIndex, indexCodegraph } from "./codegraph";
+import { type Connector, listConnectors } from "./connectors";
 import {
   askConversation,
   candidatesFile,
@@ -255,7 +256,7 @@ import {
   submoduleContext,
   submoduleRun,
 } from "./submodules";
-import { claudeJsonPath, userServers } from "./user-mcp";
+import { claudeJsonPath, McpListError, takenIds, userServers } from "./user-mcp";
 import type { AskedThread } from "./validate";
 import {
   type AttachmentFile,
@@ -590,6 +591,22 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       sweepCwdFolders(checked.projectsDir, tasksRoot(dataDir));
     }
     return checked;
+  }
+
+  // docs/plans/review-v2/claude-connectors.md D3: check() first, for the CLI version and the claude.ai login (BRIEF 3.5). Calls at the
+  // same time share one listing process.
+  let listing: Promise<Connector[]> | null = null;
+  function connectors(): Promise<Connector[]> {
+    listing ??= (async () => {
+      const c = await check();
+      if (!c.ok) throw new McpListError(c.message);
+      const configDir = opts.claudeConfigDir ?? claudeConfigDir();
+      const taken = takenIds(claudeJsonPath(opts.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR), configDir);
+      return listConnectors(c.command, { taken, configDir, projectsDir: c.projectsDir });
+    })().finally(() => {
+      listing = null;
+    });
+    return listing;
   }
 
   // ---------- SSE ----------
@@ -951,11 +968,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         profile.mcp,
         claudeJsonPath(opts.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR),
         opts.claudeConfigDir ?? claudeConfigDir(),
+        undefined,
+        connectors,
       ),
     ]);
     if (j.cancelled) return null;
     // One index serves every picked codegraph server. A failed index keeps the servers out of the run.
-    const graphs = Object.entries(user.servers).filter(([, s]) => codegraphIndex(s.user) >= 0);
+    const graphs = Object.entries(user.servers).filter(([, s]) => s.user.type !== "claudeai-proxy" && codegraphIndex(s.user) >= 0);
     const first = graphs[0]?.[1].user;
     if (first?.type === "stdio") {
       const failed = await indexRepo(j, first, repo, ref);
@@ -2990,6 +3009,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // Resolves when the runs that are active now end.
     wait: () => Promise.all([...active, ...extras].map((x) => x.done)).then(() => undefined),
     runnerCheck: (): RunnerCheckDto | null => (checked ? toCheckDto(checked) : null),
+    connectors,
     hasProfile: (id: string) => settings.profiles().some((p) => p.id === id),
 
     brief(db: Database, pr: number): BriefDto | null {

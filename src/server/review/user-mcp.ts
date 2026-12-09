@@ -14,7 +14,10 @@ import { type McpPick, type McpServerDto, type McpToolDto, mcpServerId, mcpToolS
 import { secureUrl } from "../../shared/links";
 import { DOC_SERVERS, GIT_SERVER } from "./catalog";
 import { childEnv, killTree, NAME, type UserMcpEntry, type UserServerSpec } from "./claude";
+import { CONNECTOR_PREFIX, type Connector, McpListError } from "./connectors";
 import { claudeConfigDir, enabledPlugins, readJson } from "./skills";
+
+export { McpListError };
 
 export const LIST_TIMEOUT_MS = 10_000;
 const MAX_PAGES = 10;
@@ -138,6 +141,10 @@ export function readServers(file = claudeJsonPath(), config = claudeConfigDir())
   return out;
 }
 
+// claude-connectors.md D1: the server IDs and mcp.json keys that win a clash with a connector ID.
+export const takenIds = (file = claudeJsonPath(), config = claudeConfigDir()): Set<string> =>
+  new Set([...RESERVED, ...[...readServers(file, config)].flatMap(([id, s]) => [id, s.key])]);
+
 export const discoverMcpServers = (file = claudeJsonPath(), config = claudeConfigDir()): McpServerDto[] =>
   [...readServers(file, config)].map(([name, s]) =>
     s.plugin ? { name, transport: s.entry.type, source: "plugin", plugin: s.plugin } : { name, transport: s.entry.type, source: "user" },
@@ -148,11 +155,6 @@ export const expand = (s: string, env: Record<string, string>) =>
   s.replace(/\$\{([^}:]+)(?::-([^}]*))?\}/g, (m, k: string, d?: string) => env[k] ?? d ?? m);
 export const expandAll = (o: Record<string, string>, env: Record<string, string>) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, expand(v, env)]));
-
-// A failure with a message that holds no URL, header, or command text.
-export class McpListError extends Error {
-  override name = "McpListError";
-}
 
 function safeError(e: unknown, timeoutMs: number): McpListError {
   const err = e as { code?: unknown; name?: unknown };
@@ -224,14 +226,20 @@ export const listUserTools: ListUserTools = async (entry, timeoutMs = LIST_TIMEO
   }
 };
 
+// A picked server of the run. name: the server ID, or the label of a connector, for the gap and unmarked lines.
+type Found = { key: string; name: string; user: UserServerSpec["user"]; plugin: boolean; tools: McpToolDto[] };
+
 // The servers of the run for the profile picks. It re-reads the config, so a run gets the current entries.
 // gaps: one line for each picked server or tool that the run does not get. A pick with no tools is skipped.
 // unmarked: each allowed tool with no readOnlyHint, as "<tool> (<server>)". A blocked tool is never allowed.
+// connectors: the claude.ai connectors (claude-connectors.md D4). It runs once, only for a pick outside the config file. Absent: such
+// a pick is not found.
 export async function userServers(
   picks: McpPick[],
   file = claudeJsonPath(),
   configDir = claudeConfigDir(),
   list: ListUserTools = listUserTools,
+  connectors?: () => Promise<Connector[]>,
 ): Promise<{ servers: Record<string, UserServerSpec>; gaps: string[]; unmarked: string[] }> {
   const servers: Record<string, UserServerSpec> = {};
   const gaps: string[] = [];
@@ -239,30 +247,41 @@ export async function userServers(
   const used = picks.filter((p) => p.tools.length);
   if (!used.length) return { servers, gaps, unmarked };
   const config = readServers(file, configDir);
+  // Only a connector ID can name a connector (U119, D1), so another missing pick starts no listing.
+  const remote = (p: McpPick) => !config.has(p.server) && p.server.startsWith(CONNECTOR_PREFIX);
+  const listed = connectors && used.some(remote) ? connectors() : null;
   const found = await Promise.allSettled(
-    used.map(async (p) => {
+    used.map(async (p): Promise<Found | string> => {
       const s = config.get(p.server);
-      return s ? { key: s.key, user: s.entry, plugin: !!s.plugin, tools: await list(s.entry) } : null;
+      if (s) return { key: s.key, name: p.server, user: s.entry, plugin: !!s.plugin, tools: await list(s.entry) };
+      if (!listed || !remote(p)) return `MCP server ${p.server}: not found in the Claude config`;
+      const c = (await listed).find((x) => x.id === p.server);
+      if (!c) return `MCP server ${p.server}: not found in Claude Code`;
+      if (c.status === "needs-auth") return `MCP server ${c.label}: needs sign-in in Claude Code`;
+      if (c.status !== "connected" || !c.config) return `MCP server ${c.label}: Claude Code could not connect it`;
+      // Gate B39 U122: a strict run loads a claudeai-proxy entry of mcp.json.
+      const user = { type: "claudeai-proxy" as const, url: c.config.url, id: c.config.id };
+      return { key: c.id, name: c.label, user, plugin: false, tools: c.tools };
     }),
   );
   used.forEach((p, i) => {
-    const r = found[i] as PromiseSettledResult<{ key: string; user: UserMcpEntry; plugin: boolean; tools: McpToolDto[] } | null>;
+    const r = found[i] as PromiseSettledResult<Found | string>;
     if (r.status === "rejected") {
       gaps.push(`MCP server ${p.server}: unavailable (${r.reason instanceof McpListError ? r.reason.message : "error"})`);
       return;
     }
-    if (!r.value) {
-      gaps.push(`MCP server ${p.server}: not found in the Claude config`);
+    if (typeof r.value === "string") {
+      gaps.push(r.value);
       return;
     }
-    const { key, user, plugin } = r.value;
+    const { key, name, user, plugin } = r.value;
     const safety = new Map(r.value.tools.map((t) => [t.name, mcpToolSafety(t)]));
     const tools = [...safety.keys()];
     for (const t of p.tools)
-      if (!safety.has(t)) gaps.push(`MCP tool ${p.server}/${t}: not found`);
-      else if (safety.get(t) === "blocked") gaps.push(`MCP tool ${p.server}/${t}: blocked by the safety rule`);
+      if (!safety.has(t)) gaps.push(`MCP tool ${name}/${t}: not found`);
+      else if (safety.get(t) === "blocked") gaps.push(`MCP tool ${name}/${t}: blocked by the safety rule`);
     const chosen = p.tools.filter((t) => safety.has(t) && safety.get(t) !== "blocked");
-    for (const t of chosen) if (safety.get(t) === "unmarked") unmarked.push(`${t} (${plugin ? "plugin " : ""}${p.server})`);
+    for (const t of chosen) if (safety.get(t) === "unmarked") unmarked.push(`${t} (${plugin ? "plugin " : ""}${name})`);
     if (chosen.length) servers[key] = { user, tools: chosen, deny: tools.filter((t) => !chosen.includes(t)) };
   });
   return { servers, gaps, unmarked };

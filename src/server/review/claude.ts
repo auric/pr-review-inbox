@@ -58,8 +58,11 @@ export type StdioServerSpec = { command: string; args: string[]; tools: string[]
 export type UserMcpEntry =
   | { type: "stdio"; command: string; args: string[]; env: Record<string, string> }
   | { type: "http" | "sse"; url: string; headers: Record<string, string> };
+// A claude.ai connector (docs/plans/review-v2/claude-connectors.md D4, Gate B39 U122). url and id are account IDs: never log them or
+// store them.
+export type ConnectorEntry = { type: "claudeai-proxy"; url: string; id: string };
 // tools: the chosen tools. deny: the other tools of the server.
-export type UserServerSpec = { user: UserMcpEntry; tools: string[]; deny: string[] };
+export type UserServerSpec = { user: UserMcpEntry | ConnectorEntry; tools: string[]; deny: string[] };
 export type McpServerSpec = StdioServerSpec | { type: "http"; url: string; tools: string[] } | UserServerSpec;
 export type RunSpec = {
   // The work folder. The runner uses its long path.
@@ -229,7 +232,7 @@ async function exec(argv: string[], env: Record<string, string>) {
 }
 
 // TS 5.9 types ReadableStream without an async iterator.
-async function readText(stream: ReadableStream<Uint8Array>, each: (text: string) => void) {
+export async function readText(stream: ReadableStream<Uint8Array>, each: (text: string) => void) {
   const r = stream.getReader();
   const dec = new TextDecoder();
   for (let c = await r.read(); !c.done; c = await r.read()) each(dec.decode(c.value, { stream: true }));
@@ -407,7 +410,7 @@ export async function killTree(pid: number, end = false): Promise<KillReport> {
 
 // Gate B4: --no-session-persistence still writes these per-cwd folders. Their name is the cwd with each non-alphanumeric character replaced by "-".
 const cwdName = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
-function removeCwdFolders(cwd: string, projectsDir: string) {
+export function removeCwdFolders(cwd: string, projectsDir: string) {
   const name = cwdName(cwd);
   for (const dir of [join(projectsDir, name), join(tmpdir(), "claude", name)])
     try {

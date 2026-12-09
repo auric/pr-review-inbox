@@ -261,7 +261,7 @@ This check gives the facts U118 to U123 (integration-check.md "claude.ai connect
 - Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B39`. It prints each command line and each stdin line, and starts no process.
 - Run: `bun scripts/gate/claude-checks.ts --only B39`. Output: `.gate0/v3-local/results.b39.json`.
 - Own call cap: B39 2. The six listing processes send no prompt, so they make no model call.
-- Run 1 (2026-12-08) read U119 and the U122 candidate from listings with the `https://*` allowlist. That allowlist stops every connector, so those listings had no rows. The listings now run without it.
+- Run 1 (2026-12-08) read U119 and the U122 candidate from listings with the `https://*` allowlist. Those listings stopped before the connectors loaded, so they had no rows. The listings now run without it. Run 2 (2026-12-09) showed that the allowlist keeps the connectors once the listing polls until `connectorsPending` clears.
 - Raw files in `.gate0/v3-local/raw/b39-*` hold only redacted data. Connector labels become "claude.ai C1", and other servers become "server S1". Their tools become "t1". No URL, ID, header, description, or tool data stays.
 
 | Run | Facts | What it runs |
@@ -272,7 +272,7 @@ This check gives the facts U118 to U123 (integration-check.md "claude.ai connect
 | deny-stub, noallow-stub | U121 | The listing command with the stub and without strict mode. deny-stub adds `--settings` with `deniedMcpServers`. It has one `serverName` entry for the stub and for each `mcpServers` key of the user config. noallow-stub has no settings, so it also starts the stdio servers of the user config. |
 | allow-stub | U121.allowlist (INFO) | The listing command with the stub, without strict mode, and with the run-1 allowlist `allowedMcpServers` `serverUrl` `https://*`. |
 | u122 | U122 | The gate picks the first connected connector row of list-init (or list-bare) with a tool marked `readOnly` true. That row goes into mcp.json as `claude_ai_C1`, with type `claudeai-proxy`. The argv uses the real tool names. Only the saved files have the aliases. The run uses haiku, `--max-turns 2`, and the runner flags with `--strict-mcp-config` and `--tools Read`. That tool is in `--allowedTools`. The other connector tools are in `--disallowedTools`. The prompt asks for one call of that tool with an empty input. |
-| u123 | U123 | The u122 run with `--input-format stream-json`. The prompt goes as a stdin user line. stdin closes at the first result. |
+| u123 | U123 | The u122 setup with `--input-format stream-json`. Every connector tool is in `--disallowedTools`, and `--allowedTools` and the agent tools hold only Read. The prompt asks for no tool call and goes as a stdin user line. stdin closes at the first result. Run 2 called the tool here too, before this change. |
 
 PASS rules:
 - U118 PASS: at least one listing run gets a successful `mcp_status` reply with a server list. That run sends no user line and shows no `assistant` or `result` event. It exits within 10 s after stdin closes. The stub listings use the variant that answered.
@@ -280,7 +280,7 @@ PASS rules:
 - U120 PASS: read_fact comes with `readOnly` true, drop_fact with `destructive` true, and plain_fact without a `readOnly` key.
 - U121 PASS: the stub row is absent in deny-stub and connected in noallow-stub. Both runs have the same count of connected connectors. U121.allowlist INFO: it says if the allowlist removes or keeps connectors, with the same counts.
 - U122 PASS: init lists only `claude_ai_C1`, as connected, and no MCP tool of another server. Claude calls the tool once, and a tool_result comes back. No permission denial names the tool. An error result counts. INFO "no candidate": no connected connector has a read-only tool. The evidence gives the count of connected connector rows and of their read-only tools.
-- U123 INFO: the status of `claude_ai_C1` in the init event.
+- U123 INFO: the status of `claude_ai_C1` in the init event, and the count of tool calls. The expected count is 0.
 
 ## Part G: Bitbucket checks G1 to G7
 

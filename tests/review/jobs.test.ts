@@ -23,6 +23,7 @@ import {
   type Profile,
   profileOf,
   profileRevision,
+  REMOTE_RULE,
   SHIPPED_PROFILES,
   STACK_FINDER,
   STACK_LINES,
@@ -46,6 +47,7 @@ import type {
   InstructionRepoDto,
   InstructionsInput,
   IssueContext,
+  McpConnectorDto,
   MetaDto,
   ProfileInput,
   RunConflict,
@@ -54,7 +56,7 @@ import type {
 } from "../../src/shared/dto";
 import { displayGroup, type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, type FakeBitbucket, key, type Route, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
-import { echoExplain, type FakeScenario, readRecords } from "../support/fake-claude";
+import { echoExplain, type FakeScenario, readRecords, statusRecordOf } from "../support/fake-claude";
 import { type FakeJira, JIRA_TOKEN, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 import { bareRepo, gitmodules } from "../tasks/repos-fixture";
 
@@ -1313,6 +1315,177 @@ describe("editable profiles (M4)", () => {
       const explain = await hungAgents(h, h.start);
       expect(explain.kind).toBe("explain");
       expect(explain.agents["rl-main"]?.prompt).toContain(ISSUE_LINES.join("\n"));
+    },
+    SLOW,
+  );
+
+  test(
+    "claude.ai connectors: the route lists labels and tools after the runner check; a run gets the proxy entry and gap lines; no URL or ID leaks",
+    async () => {
+      const config = mkdtempSync(join(tmpdir(), "rl-connector-config-"));
+      dirs.push(config);
+      const URL1 = "https://connector.example.invalid/CONNECTOR-URL-SECRET";
+      const ID1 = "CONNECTOR-ID-SECRET";
+      const proxy = (id: string) => ({ type: "claudeai-proxy", url: URL1, id });
+      const rows = [
+        {
+          name: "claude.ai Example Docs",
+          scope: "claudeai",
+          status: "connected",
+          config: proxy(ID1),
+          tools: [
+            { name: "search", description: "Searches.", annotations: { readOnly: true } },
+            { name: "create_page", annotations: { destructive: true } },
+            { name: "lookup" },
+          ],
+        },
+        {
+          name: "claude.ai Example Tracker",
+          scope: "claudeai",
+          status: "needs-auth",
+          config: proxy("tracker-id"),
+          tools: [{ name: "authenticate" }],
+        },
+        // Connected, but with no claudeai-proxy config: a run cannot load it, so it reads as failed.
+        { name: "claude.ai Example Broken", scope: "claudeai", status: "connected", config: { type: "http" }, tools: [{ name: "search" }] },
+        {
+          name: "remote-docs",
+          scope: "user",
+          status: "connected",
+          config: { ...proxy("USER-ID-SECRET"), headers: { Authorization: "Bearer HEADER-SECRET" } },
+          tools: [{ name: "peek" }],
+        },
+      ];
+      const SECRET = /CONNECTOR-URL-SECRET|CONNECTOR-ID-SECRET|USER-ID-SECRET|HEADER-SECRET|tracker-id|connector\.example/;
+      const h = await setup({ claudeConfigDir: config });
+      h.scenario({ fixture: subagentRun(), mcpStatus: [{ mcpServers: rows }] });
+      const listings = () => readRecords<{ argv?: string[] }>(statusRecordOf(join(h.root, "record.jsonl"))).filter((r) => r.argv).length;
+      const lines: string[] = [];
+      const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => {
+        lines.push(l.map(String).join(" "));
+      });
+      const before = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = config;
+      try {
+        const post = { method: "POST" };
+        // D3: calls at the same time share one listing process.
+        const [list, twin] = await Promise.all([
+          h.json<McpConnectorDto[]>("/api/mcp-connectors", post),
+          h.json<McpConnectorDto[]>("/api/mcp-connectors", post),
+        ]);
+        expect(twin.body).toEqual(list.body);
+        expect(list.status).toBe(200);
+        expect(list.body).toEqual([
+          {
+            name: "claude_ai_Example_Docs",
+            transport: "http",
+            source: "claudeai",
+            label: "claude.ai Example Docs",
+            status: "connected",
+            tools: [
+              { name: "search", description: "Searches.", readOnlyHint: true, destructiveHint: null },
+              { name: "create_page", description: "", readOnlyHint: null, destructiveHint: true },
+              { name: "lookup", description: "", readOnlyHint: null, destructiveHint: null },
+            ],
+          },
+          {
+            name: "claude_ai_Example_Tracker",
+            transport: "http",
+            source: "claudeai",
+            label: "claude.ai Example Tracker",
+            status: "needs-auth",
+            tools: [],
+          },
+          {
+            name: "claude_ai_Example_Broken",
+            transport: "http",
+            source: "claudeai",
+            label: "claude.ai Example Broken",
+            status: "failed",
+            tools: [],
+          },
+        ]);
+        expect(JSON.stringify(list.body)).not.toMatch(SECRET);
+        expect(listings()).toBe(1);
+        // The listing starts a process, so it needs the session token (BRIEF 3.6).
+        const bare = await h.app.request(`${ORIGIN}/api/mcp-connectors`, {
+          method: "POST",
+          headers: { host: HEADERS.host, origin: ORIGIN },
+        });
+        expect(bare.status).toBe(403);
+        const tools = await h.json<{ name: string }[]>("/api/mcp-servers/claude_ai_Example_Docs/tools", post);
+        expect(tools.status).toBe(200);
+        expect(tools.body.map((t) => t.name)).toEqual(["search", "create_page", "lookup"]);
+        const signIn = await h.json<{ error: string }>("/api/mcp-servers/claude_ai_Example_Tracker/tools", post);
+        expect(signIn).toEqual({ status: 409, body: { error: "Sign in to claude.ai Example Tracker in Claude Code first." } });
+        const broken = await h.json<{ error: string }>("/api/mcp-servers/claude_ai_Example_Broken/tools", post);
+        expect(broken).toEqual({ status: 409, body: { error: "Claude Code could not connect claude.ai Example Broken." } });
+        expect((await h.json("/api/mcp-servers/claude_ai_Example_Gone/tools", post)).status).toBe(404);
+        // A name without the connector prefix cannot be a connector, so it starts no listing.
+        const known = listings();
+        expect((await h.json("/api/mcp-servers/remote-docs/tools", post)).status).toBe(404);
+        expect((await h.json("/api/mcp-servers/gone:srv/tools", post)).status).toBe(404);
+        expect(listings()).toBe(known);
+        // D3: the runner check runs first. Without the claude.ai login no listing starts.
+        const n = listings();
+        h.scenario({ fixture: subagentRun(), mcpStatus: [{ mcpServers: rows }], auth: { loggedIn: true, authMethod: "api_key" } });
+        const refused = await h.json<{ error: string }>("/api/mcp-connectors", post);
+        expect(refused.status).toBe(502);
+        expect(refused.body.error).toBe(
+          "Could not list your claude.ai connectors: authMethod is api_key. Review needs the claude.ai login.",
+        );
+        expect((await h.json("/api/mcp-servers/claude_ai_Example_Docs/tools", post)).status).toBe(502);
+        expect(listings()).toBe(n);
+      } finally {
+        process.env.CLAUDE_CONFIG_DIR = before;
+      }
+
+      h.scenario({ fixture: subagentRun(), mcpStatus: [{ mcpServers: rows }] });
+      const mcp = [
+        { server: "claude_ai_Example_Docs", tools: ["search", "lookup", "create_page"] },
+        { server: "claude_ai_Example_Tracker", tools: ["search"] },
+        { server: "claude_ai_Example_Broken", tools: ["search"] },
+        { server: "claude_ai_Example_Gone", tools: ["x"] },
+      ];
+      expect((await putProfiles(h, [{ ...general, mcp }])).status).toBe(200);
+      await h.brief(NOTE, "general");
+      const n = listings();
+      let d: Awaited<ReturnType<typeof h.finish>>;
+      try {
+        const a = await h.start();
+        d = await h.finish(a.body.id);
+      } finally {
+        spy.mockRestore();
+      }
+      // D4: one listing at run start.
+      expect(listings()).toBe(n + 1);
+      const c = h.runCall() as Call & { mcp: Record<string, unknown>; agents: Record<string, { prompt: string; tools?: string[] }> };
+      expect(c.argv).toContain("--strict-mcp-config");
+      const allowed = (flag(c.argv, "--allowedTools") as string).split(",");
+      expect(allowed).toEqual(expect.arrayContaining(["mcp__claude_ai_Example_Docs__search", "mcp__claude_ai_Example_Docs__lookup"]));
+      expect(allowed).not.toContain("mcp__claude_ai_Example_Docs");
+      expect(allowed.filter((t) => t.includes("claude_ai_"))).toHaveLength(2);
+      expect(flag(c.argv, "--disallowedTools")).toContain("mcp__claude_ai_Example_Docs__create_page");
+      expect(c.mcp.claude_ai_Example_Docs).toEqual({ type: "claudeai-proxy", url: URL1, id: ID1 });
+      expect(Object.keys(c.mcp)).not.toContain("claude_ai_Example_Tracker");
+      expect(c.agents["rl-main"]?.prompt).toContain(`These MCP servers are remote: claude_ai_Example_Docs. ${REMOTE_RULE}`);
+      expect(d.run.summary?.coverage.unavailable).toEqual(
+        expect.arrayContaining([
+          "MCP tool claude.ai Example Docs/create_page: blocked by the safety rule",
+          "MCP server claude.ai Example Tracker: needs sign-in in Claude Code",
+          "MCP server claude.ai Example Broken: Claude Code could not connect it",
+          "MCP server claude_ai_Example_Gone: not found in Claude Code",
+        ]),
+      );
+      expect(d.run.summary?.coverage.notChecked).toContain("Unmarked MCP tools allowed: lookup (claude.ai Example Docs).");
+      // D7: the URL and ID go only into mcp.json.
+      const runs = h.calls().filter((x) => x.argv.includes("-p")) as (Call & { agents?: unknown })[];
+      expect(JSON.stringify(runs.map((x) => [x.argv, x.stdin, x.agents]))).not.toMatch(SECRET);
+      const stored =
+        JSON.stringify(h.db.query("SELECT * FROM run_event").all()) + JSON.stringify(h.db.query("SELECT * FROM review_run").all());
+      expect(stored).not.toMatch(SECRET);
+      expect(lines.join("\n")).not.toMatch(SECRET);
+      expect(lines.some((l) => l.includes("claude_ai_Example_Docs (2 tools)"))).toBe(true);
     },
     SLOW,
   );

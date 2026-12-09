@@ -152,11 +152,30 @@ export const mcpPick = z.object({
 });
 export type McpPick = z.infer<typeof mcpPick>;
 
-// GET /api/mcp-servers. It never holds the URL, headers, command, args, or env of a server.
-// name: the server ID. plugin: the plugin name of a plugin server.
-export type McpServerDto = { name: string; transport: "stdio" | "http" | "sse"; source: "user" | "plugin"; plugin?: string };
+// The status of a claude.ai connector in Claude Code (Agent SDK McpServerStatus). The app reads another value as failed.
+export const MCP_CONNECTOR_STATUSES = ["connected", "needs-auth", "failed", "pending", "disabled"] as const;
+export type McpConnectorStatus = (typeof MCP_CONNECTOR_STATUSES)[number];
+// GET /api/mcp-servers and POST /api/mcp-connectors. It never holds the URL, headers, command, args, or env of a server, or the
+// URL or ID of a connector. name: the server ID. plugin: the plugin name of a plugin server. label and status: a claude.ai connector.
+export type McpServerDto = {
+  name: string;
+  transport: "stdio" | "http" | "sse";
+  source: "user" | "plugin" | "claudeai";
+  plugin?: string;
+  label?: string;
+  status?: McpConnectorStatus;
+};
 // POST /api/mcp-servers/:name/tools. A hint is null when the server does not say.
 export type McpToolDto = { name: string; description: string; readOnlyHint: boolean | null; destructiveHint: boolean | null };
+// POST /api/mcp-connectors (docs/plans/review-v2/claude-connectors.md D3). label: the Claude Code name, "claude.ai <Name>". tools:
+// only a connected connector has tools.
+export type McpConnectorDto = McpServerDto & {
+  transport: "http";
+  source: "claudeai";
+  label: string;
+  status: McpConnectorStatus;
+  tools: McpToolDto[];
+};
 // blocked: the server marks the tool as able to change data. No run allows it. unmarked: no readOnlyHint. The user must confirm it.
 export type McpToolSafety = "blocked" | "unmarked" | "readOnly";
 export const mcpToolSafety = (t: Pick<McpToolDto, "readOnlyHint" | "destructiveHint">): McpToolSafety =>

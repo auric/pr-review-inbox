@@ -89,6 +89,7 @@ import {
   STUB_MODE,
   STUB_NAME,
   statusLine,
+  U123_PROMPT,
   u118,
   u119,
   u120,
@@ -99,6 +100,8 @@ import {
   u122Args,
   u122Prompt,
   u123,
+  u123Agents,
+  u123Args,
 } from "./connectors";
 import { pathForms } from "./sanitize-core";
 import {
@@ -4998,7 +5001,7 @@ async function b39() {
     writeJson(stub, {
       mcpServers: { [STUB_NAME]: { command: slash(BUN), args: [slash(STUB), slash(join(app, "stub-calls.log")), FACT, STUB_MODE] } },
     });
-    // Run 1: the serverUrl allowlist also stops every connector. So the U118, U119, and U122 listings pass no settings.
+    // The U118, U119, and U122 listings pass no settings. Run 2 showed that the serverUrl allowlist keeps the connectors (U121.allowlist).
     const withInit = await safe("list-init", () => b39List("b39-list-init", listingArgs(), true, red));
     const bare = await safe("list-bare", () => b39List("b39-list-bare", listingArgs(), false, red));
     // The stub listings use the U118 variant that answered. Without any answer, they keep initialize, as the Agent SDK sends it.
@@ -5034,8 +5037,10 @@ async function b39() {
           scrub,
         }),
       );
+      const agents123 = join(app, "agents-u123.json");
+      writeJson(agents123, u123Agents);
       r123 = await safe("u123", () =>
-        runClaude("b39-u123", u122Args(mcp, agents, cand.tool, cand.others, true), u122Prompt(cand.tool), work, {
+        runClaude("b39-u123", u123Args(mcp, agents123, [cand.tool, ...cand.others]), U123_PROMPT, work, {
           env: appChildEnv(),
           maxTurns: 2,
           scrub,

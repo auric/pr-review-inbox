@@ -24,6 +24,7 @@ import {
   type Row,
   STUB_TOOLS,
   statusLine,
+  U123_PROMPT,
   u118,
   u119,
   u120,
@@ -32,6 +33,8 @@ import {
   u122,
   u122Args,
   u123,
+  u123Agents,
+  u123Args,
 } from "../../scripts/gate/connectors";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -131,8 +134,19 @@ describe("B39 argv and stdin lines", () => {
     expect(a[a.indexOf("--allowedTools") + 1]).toBe(`Read,mcp__${B39_KEY}__search`);
     expect(a[a.indexOf("--disallowedTools") + 1]).toBe(`${fullTool("create_page")},${fullTool("lookup")}`);
     expect(a.join(" ")).not.toContain("*");
-    expect(u122Args("m", "a", "search", [], true).slice(0, 2)).toEqual(["--input-format", "stream-json"]);
+    expect(a).not.toContain("--input-format");
     expect(proxyMcp({ url: URL1, id: ID1 }).mcpServers[B39_KEY]).toEqual(proxy());
+  });
+
+  test("the U123 run is strict and live, denies each connector tool, allows only Read, and asks for no tool call", () => {
+    const a = u123Args("app/mcp.json", "app/agents-u123.json", ["search", "create_page"]);
+    expect(a.slice(0, 2)).toEqual(["--input-format", "stream-json"]);
+    expect(a).toContain("--strict-mcp-config");
+    expect(a[a.indexOf("--allowedTools") + 1]).toBe("Read");
+    expect(a[a.indexOf("--disallowedTools") + 1]).toBe(`${fullTool("search")},${fullTool("create_page")}`);
+    expect(u123Agents["rl-main"].tools).toEqual(["Read"]);
+    expect(U123_PROMPT).toContain("Make no tool call.");
+    expect(U123_PROMPT).not.toContain("mcp__");
   });
 });
 
@@ -413,6 +427,9 @@ describe("B39 facts", () => {
     const f = u123(c, { events: [init([{ name: B39_KEY, status: "connected" }], allTools), done()], exit: 0 });
     expect(f.status).toBe("INFO");
     expect(f.evidence).toContain("status=connected");
+    expect(f.evidence).toContain("tool calls=0");
+    const called = u123(c, { events: [init([{ name: B39_KEY, status: "connected" }], ["Read"]), call, result(), done()], exit: 0 });
+    expect(called.evidence).toContain("tool calls=1");
     expect(u123(undefined, undefined).evidence).toContain("not run");
   });
 });
@@ -573,6 +590,11 @@ describe("claude-checks.ts B39", () => {
       expect(line(tag)).toContain('"--strict-mcp-config"');
     }
     expect(line("u123")).toContain('"--input-format","stream-json"');
+    expect(line("u122")).not.toContain('"--input-format"');
+    // U122 is the one connector tool call. U123 denies the placeholder tools and allows only Read.
+    expect(line("u122")).toContain(`"--allowedTools","Read,${fullTool("search")}"`);
+    expect(line("u123")).toContain('"--allowedTools","Read"');
+    expect(line("u123")).toContain(`"--disallowedTools","${fullTool("search")},${fullTool("create_page")}"`);
     const file = join(ROOT, ".gate0/v3-local/results.b39.dry-run.json");
     expect(existsSync(file)).toBe(true);
     expect(JSON.parse(readFileSync(file, "utf8")).ownCalls).toEqual({ b39: 2 });
