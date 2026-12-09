@@ -78,7 +78,7 @@ export function TaskRules({ settings, prs, selected }: { settings: SettingsDto; 
   const [link, setLink] = useState(settings.taskLink ?? "");
   // The newest values. Event handlers set them before the render, so a save in the same handler sends the change.
   const latest = useRef({ drafts, link });
-  // A Jira save can move the stored link. A field without an unsaved edit follows it, so the next save does not restore the old link.
+  // A tracker settings save can move the stored link. A field without an unsaved edit follows it, so the next save does not restore the old link.
   const stored = settings.taskLink ?? "";
   const [seen, setSeen] = useState(stored);
   if (stored !== seen) {
