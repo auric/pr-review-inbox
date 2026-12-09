@@ -213,6 +213,8 @@ export type ClaudeScenario = {
   bySchema?: FakeScenario["bySchema"];
   // thorough-review.md WP-T1c: the fields of a run whose run folder name matches the regex key. "-2$" is arm 2 of a Thorough review.
   byCwd?: FakeScenario["byCwd"];
+  // The mcp_status replies of a connector listing. Absent: CONNECTOR_STATUS of tests/support/review-fixture.ts.
+  mcpStatus?: FakeScenario["mcpStatus"];
   login?: string;
   // part-session.md section 2.11: each seq entry with exitCode 1 and no fixture replays the synthetic usage limit with this resetsAt
   // (epoch seconds).
@@ -436,8 +438,14 @@ export async function runAgents(): Promise<Record<string, string> | null> {
   return ((await res.json()) as { prompts: Record<string, string> | null }).prompts;
 }
 
-// tools: the --tools value. "" turns off every built-in tool.
-export type RunMcp = { servers: string[] | null; allowed: string | null; denied: string | null; tools: string | null };
+// tools: the --tools value. "" turns off every built-in tool. types: the type of each mcp.json server.
+export type RunMcp = {
+  servers: string[] | null;
+  types: Record<string, string> | null;
+  allowed: string | null;
+  denied: string | null;
+  tools: string | null;
+};
 // The MCP setup of the newest fake CLI run, or null before the first run. As runAttachments, start a hang run first.
 export async function runMcp(): Promise<RunMcp | null> {
   const res = await fetch(`${FAKE_URL}/__control/run-mcp`, { method: "POST", headers: auth });

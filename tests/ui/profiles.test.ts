@@ -2,7 +2,15 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 import { describe, expect, test } from "bun:test";
-import { MAX_NOTE, MAX_PROFILES, type ProfileInput, profileInput, profileList } from "../../src/shared/dto";
+import {
+  MAX_NOTE,
+  MAX_PROFILES,
+  type McpConnectorDto,
+  type McpServerDto,
+  type ProfileInput,
+  profileInput,
+  profileList,
+} from "../../src/shared/dto";
 import { verdictText } from "../../src/shared/verdicts";
 import {
   ADD_ID,
@@ -22,6 +30,7 @@ import {
   LIMITS,
   modelChoice,
   NEW_PROMPT,
+  pickView,
   problems,
   profileId,
   resetHint,
@@ -342,6 +351,10 @@ describe("profile editor model", () => {
     expect(advancedSummary(rich)).toBe("Stacked PRs, Thorough review, 2 skills, 1 MCP server");
     // A picked skill or MCP server that the setup lacks comes first, because an Always use skill that is missing blocks a review.
     expect(advancedSummary(rich, ["b", "docs"])).toBe("Not found: b, docs. Stacked PRs, Thorough review, 2 skills, 1 MCP server");
+    // claude-connectors.md D6: a connector that runs go on without names its reason after the missing items.
+    expect(advancedSummary(rich, ["b"], ["claude.ai Example Tracker (needs sign-in)"])).toBe(
+      "Not found: b. claude.ai Example Tracker (needs sign-in). Stacked PRs, Thorough review, 2 skills, 1 MCP server",
+    );
     const found = problems({ ...plain, maxTurns: "0", model: "bad model" });
     expect(ADVANCED_FIELDS.filter((f) => found[f])).toEqual(["maxTurns", "model"]);
     // Name, note, and prompt stay outside the fold.
@@ -499,6 +512,47 @@ describe("pickers", () => {
     expect(unmarkedListQuestion(["a", "b"], "s")).toBe(
       "These 2 tools on s have no read-only mark: a, b. PR Review Inbox cannot check what they do. Allow them in runs of this profile?",
     );
+  });
+
+  test("claude-connectors.md D6: a pick shows the connector label and its gap; a connector pick waits for the connector list", () => {
+    const file = (name: string): McpServerDto => ({ name, transport: "stdio", source: "user" });
+    const conn = (name: string, label: string, status: McpConnectorDto["status"]): McpConnectorDto => ({
+      name,
+      transport: "http",
+      source: "claudeai",
+      label,
+      status,
+      tools: [],
+    });
+    // MetaDto.runner.connectors.prefix (src/server/review/catalog.ts).
+    const P = "claude_ai_";
+    const servers = new Map([["fake-docs", file("fake-docs")]]);
+    const connectors = new Map([
+      ["claude_ai_Example_Docs", conn("claude_ai_Example_Docs", "claude.ai Example Docs", "connected")],
+      ["claude_ai_Example_Tracker", conn("claude_ai_Example_Tracker", "claude.ai Example Tracker", "needs-auth")],
+      ["claude_ai_Example_Wiki", conn("claude_ai_Example_Wiki", "claude.ai Example Wiki", "failed")],
+      ["claude_ai_Example_Late", conn("claude_ai_Example_Late", "claude.ai Example Late", "pending")],
+    ]);
+    expect(pickView("fake-docs", servers, connectors, P)).toEqual({ label: "fake-docs", gap: null });
+    expect(pickView("gone-docs", servers, undefined, P)).toEqual({ label: "gone-docs", gap: "not found" });
+    expect(pickView("claude_ai_Example_Docs", servers, connectors, P)).toEqual({ label: "claude.ai Example Docs", gap: null });
+    expect(pickView("claude_ai_Example_Tracker", servers, connectors, P)).toEqual({
+      label: "claude.ai Example Tracker",
+      gap: "needs sign-in",
+    });
+    expect(pickView("claude_ai_Example_Wiki", servers, connectors, P).gap).toBe("not connected");
+    expect(pickView("claude_ai_Example_Late", servers, connectors, P).gap).toBe("not connected");
+    // A connector that the account no longer has.
+    expect(pickView("claude_ai_Example_Gone", servers, connectors, P)).toEqual({ label: "claude_ai_Example_Gone", gap: "not found" });
+    // The connector list loads, failed, or was not asked for: no claim yet.
+    expect(pickView("claude_ai_Example_Gone", servers, undefined, P)).toEqual({ label: "claude_ai_Example_Gone", gap: null });
+    // The file list loads or failed: no claim, as before.
+    expect(pickView("gone-docs", undefined, connectors, P).gap).toBeNull();
+    // A user server with the connector prefix is a server from files.
+    expect(pickView("claude_ai_local", new Map([["claude_ai_local", file("claude_ai_local")]]), undefined, P).gap).toBeNull();
+    // Meta loads, so the prefix is unknown: no claim on a pick outside the file list.
+    expect(pickView("claude_ai_Example_Gone", servers, connectors, undefined).gap).toBeNull();
+    expect(pickView("gone-docs", servers, connectors, undefined).gap).toBeNull();
   });
 });
 

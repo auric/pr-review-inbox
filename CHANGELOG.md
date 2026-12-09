@@ -16,6 +16,7 @@
 - Tasks: "Let Claude find a fix" on a failed setup or failed checks asks Claude for the cause. Claude changes no file. The app puts back each file that its commands changed, also after an app restart. A part gets three of these runs. When the checks also failed on the part base, it is the main button, and Continue moves to More.
 - Tasks: "Let Claude find a fix" can propose a change of an approved command, such as a new argument list or time limit, or a new setup command. The panel shows the old and the new command. The app saves the change only after you click Approve, and it changes nothing in your repository.
 
+- Review profiles: the MCP dialog lists your claude.ai connectors, with their tools and the same tool rules as other MCP servers. A connector that needs a sign-in shows how to sign in, and "Check again" lists the connectors again. Runs load the picked connectors and allow only the ticked tools.
 - Review profiles: the new Experimental switch "Show unsure findings" shows unsure findings above nit in Drafts at the "Balanced" volume. It is off by default. "Copy to all profiles" also copies it.
 - Review profiles: the help of each "Experimental" switch now shows its measured result: the change in known problems found with its 90% range, the case count, and the usage. A switch without a measurement says why.
 - Copy for your session: a comment that you just posted is in the copy at once. Before, it showed only after the next check.

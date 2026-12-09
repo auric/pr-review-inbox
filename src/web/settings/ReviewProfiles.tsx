@@ -5,20 +5,23 @@
 // Each change saves by itself (autosave.tsx). A field with a problem stays unsaved until the user fixes it.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, CircleAlert, Copy, CopyPlus, Plus, RotateCcw, Sparkles, X } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import {
   type Effort,
+  type McpConnectorDto,
   type McpPick,
   type McpServerDto,
   type McpToolDto,
   type McpToolSafety,
+  type MetaDto,
   MODULE_IDS,
   type ModuleId,
   mcpToolSafety,
@@ -62,6 +65,7 @@ import {
   modelChoice,
   OUTCOME_NAME,
   type Part,
+  pickView,
   problems,
   profileId,
   profileLabel,
@@ -124,7 +128,35 @@ const TICK_FIRST = "skills-tick-first";
 type SkillList = Map<string, SkillDto> | undefined;
 // The MCP servers of the runner setup, by name. undefined: the list is loading or failed.
 type ServerList = Map<string, McpServerDto> | undefined;
-type Lists = { skills: SkillList; skillsFailed: boolean; servers: ServerList; serversFailed: boolean };
+// The remote connectors of the runner account, by ID. undefined: the list is loading, failed, or was not asked for.
+type ConnectorList = Map<string, McpConnectorDto> | undefined;
+// prefix: the start of each connector ID, from meta. undefined: meta is loading.
+type Lists = {
+  skills: SkillList;
+  skillsFailed: boolean;
+  servers: ServerList;
+  serversFailed: boolean;
+  connectors: ConnectorList;
+  prefix: string | undefined;
+};
+
+const byName = <T extends { name: string }>(l: T[]) => new Map(l.map((s) => [s.name, s]));
+
+// Connector plan D6 (docs/plans/review-v2): each listing starts the runner for some seconds. Only an open MCP dialog, a connector pick
+// outside the file list, or Check again starts one. Each row brings its tools, so a picked connector starts no second listing.
+function useConnectors(enabled: boolean) {
+  return useQuery({
+    queryKey: ["mcp-connectors"],
+    enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    // A failed listing has no data, so it is stale also with this staleTime.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async () => read<McpConnectorDto[]>(await api.api["mcp-connectors"].$post()),
+    select: byName,
+  });
+}
 
 async function putSettings(input: Parameters<typeof api.api.settings.$put>[0]["json"]) {
   return read<SettingsDto>(await api.api.settings.$put({ json: input }));
@@ -137,11 +169,24 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
   const servers = useQuery({
     queryKey: ["mcp-servers"],
     queryFn: async () => read<McpServerDto[]>(await api.api["mcp-servers"].$get()),
-    select: (l) => new Map(l.map((s) => [s.name, s])),
+    select: byName,
   });
-  const lists: Lists = { skills: skills.data, skillsFailed: skills.isError, servers: servers.data, serversFailed: servers.isError };
-  const runner = useMeta().data?.runner.short ?? "";
+  const meta = useMeta().data;
+  const runner = meta?.runner.short ?? "";
   const [drafts, setDrafts] = useState(() => toDrafts(settings.profiles));
+  const files = servers.data;
+  const prefix = meta?.runner.connectors.prefix;
+  const connectors = useConnectors(
+    !!files && !!prefix && drafts.some((d) => d.mcp.some((m) => m.server.startsWith(prefix) && !files.has(m.server))),
+  );
+  const lists: Lists = {
+    skills: skills.data,
+    skillsFailed: skills.isError,
+    servers: files,
+    serversFailed: servers.isError,
+    connectors: connectors.data,
+    prefix,
+  };
   // The newest drafts. Event handlers set it before the render, so a save in the same handler sends the change.
   const list = useRef(drafts);
   const [focus, setFocus] = useState<{ id: string; select?: boolean } | null>(null);
@@ -873,20 +918,25 @@ function ProfileRow(rowProps: RowProps) {
 function Advanced(props: RowProps & { found: ReturnType<typeof problems>; children: ReactNode }) {
   const { d, i, found } = props;
   const broken = ADVANCED_FIELDS.some((f) => found[f]);
-  const { skills, servers } = props.lists;
+  const { skills, servers, connectors, prefix } = props.lists;
+  const views = d.mcp.map((m) => pickView(m.server, servers, connectors, prefix));
   const notFound = [
     ...(skills ? d.skills.filter((id) => !skills.has(id)) : []),
-    ...(servers ? d.mcp.filter((m) => !servers.has(m.server)).map((m) => m.server) : []),
+    ...views.filter((v) => v.gap === "not found").map((v) => v.label),
   ];
+  const gaps = views.filter((v) => v.gap && v.gap !== "not found").map((v) => `${v.label} (${v.gap})`);
   return (
     <details id={profileId(i, "advanced")} className="group col-span-full">
       <summary className="rl-hit inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
         <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0 self-center" />
         Advanced<span className="sr-only"> of profile {i + 1}</span>
         <span
-          className={cn("min-w-0 truncate text-xs font-normal", broken || notFound.length ? "text-destructive" : "text-muted-foreground")}
+          className={cn(
+            "min-w-0 truncate text-xs font-normal",
+            broken || notFound.length || gaps.length ? "text-destructive" : "text-muted-foreground",
+          )}
         >
-          : {broken ? "a marked field is not saved" : advancedSummary(d, notFound)}
+          : {broken ? "a marked field is not saved" : advancedSummary(d, notFound, gaps)}
         </span>
       </summary>
       <div className="mt-2 grid min-w-0 gap-3 pl-5">
@@ -1627,15 +1677,15 @@ function McpField(props: RowProps) {
   const [open, setOpen] = useState(false);
   const servers = lists.servers;
   const items = d.mcp.map((m) => {
-    const missing = !!servers && !servers.has(m.server);
+    const { label, gap } = pickView(m.server, servers, lists.connectors, lists.prefix);
     const n = m.tools.length;
     return {
       key: m.server,
-      missing,
+      missing: gap !== null,
       text: (
         <>
-          {m.server} ({n ? `${n} ${n === 1 ? "tool" : "tools"}` : "no tool, skipped"})
-          {missing && <span className="sr-only">, not found</span>}
+          {label} ({n ? `${n} ${n === 1 ? "tool" : "tools"}` : "no tool, skipped"}
+          {gap && gap !== "not found" && `, ${gap}`}){gap === "not found" && <span className="sr-only">, not found</span>}
         </>
       ),
     };
@@ -1677,14 +1727,24 @@ function McpDialog(props: {
   onChange: (mcp: McpPick[]) => void;
 }) {
   const { picked, servers } = props;
-  const runner = useMeta().data?.runner.name ?? "";
-  const missing = servers ? picked.filter((m) => !servers.has(m.server)) : [];
+  const meta = useMeta().data;
+  const runner = meta?.runner.name ?? "";
+  // The connector words and the ID prefix. undefined: meta is loading, so the dialog makes no claim on a pick outside the file list.
+  const service = meta?.runner.connectors;
+  const connectors = useConnectors(props.open && !!service);
+  const found = connectors.data;
+  const outside = servers && service ? picked.filter((m) => !servers.has(m.server)) : [];
+  const missing = outside.filter((m) => !service || !m.server.startsWith(service.prefix));
+  // A connector pick that the connector list lacks. It waits while the list loads or after it failed.
+  const gone = outside.filter((m) => !!service && m.server.startsWith(service.prefix) && !found?.has(m.server));
   const full = picked.length >= LIMITS.mcp;
-  const row = (name: string, server: McpServerDto | undefined) => (
+  const row = (name: string, server: McpServerDto | undefined, waiting = false) => (
     <McpServerRow
       key={name}
       name={name}
       server={server}
+      waiting={waiting}
+      service={service}
       pick={picked.find((m) => m.server === name)}
       full={full}
       runner={runner}
@@ -1692,6 +1752,9 @@ function McpDialog(props: {
       onChange={props.onChange}
     />
   );
+  const checking = connectors.isFetching;
+  const titleId = useId();
+  const listName = `${service?.name} connectors`;
   return (
     <Dialog open={props.open} onOpenChange={(on) => !on && props.onClose()}>
       <DialogContent className="flex max-h-[min(44rem,calc(100dvh-2rem))] flex-col sm:max-w-[600px]" onKeyDown={dialogKeys(props.onClose)}>
@@ -1706,11 +1769,55 @@ function McpDialog(props: {
         <div className="-mx-1 min-h-0 flex-1 overflow-auto px-1">
           {props.failed && <p className="m-0 text-sm text-destructive">Could not list the MCP servers.</p>}
           {!servers && !props.failed && <p className="m-0 text-sm text-muted-foreground">Loading MCP servers…</p>}
-          {servers && servers.size === 0 && <p className="m-0 text-sm text-muted-foreground">{runner} has no MCP servers.</p>}
+          {servers && servers.size === 0 && (
+            <p className="m-0 text-sm text-muted-foreground">Your {runner} config files have no MCP servers.</p>
+          )}
           <ul aria-label="MCP servers" className="m-0 grid list-none gap-3 p-0">
             {missing.map((m) => row(m.server, undefined))}
             {[...(servers?.values() ?? [])].map((s) => row(s.name, s))}
           </ul>
+          {service && (
+            <>
+              <Separator className="my-4" />
+              <section aria-labelledby={titleId} className="grid gap-3">
+                <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+                  <div className="mr-auto grid min-w-0 gap-px">
+                    <h3 id={titleId} className="m-0 text-sm font-medium">
+                      {listName}
+                    </h3>
+                    <p className="m-0 text-xs text-muted-foreground">
+                      From your {service.name} account. {runner} connects them with your login.
+                    </p>
+                    <div aria-live="polite" className="mt-1">
+                      {checking ? (
+                        <p className="m-0 text-sm text-muted-foreground">Loading {listName}…</p>
+                      ) : connectors.error ? (
+                        <p className="m-0 text-sm">{warn(connectors.error.message)}</p>
+                      ) : found && found.size === 0 && !gone.length ? (
+                        <p className="m-0 text-sm text-muted-foreground">
+                          {runner} lists no {listName}.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={checking}
+                    focusableWhenDisabled
+                    className="aria-disabled:cursor-default aria-disabled:opacity-50"
+                    onClick={() => void connectors.refetch()}
+                  >
+                    Check again<span className="sr-only"> {listName}</span>
+                  </Button>
+                </div>
+                <ul aria-label={listName} className="m-0 grid list-none gap-3 p-0 empty:hidden">
+                  {gone.map((m) => row(m.server, undefined, !found))}
+                  {[...(found?.values() ?? [])].map((c) => row(c.name, c))}
+                </ul>
+              </section>
+            </>
+          )}
         </div>
         <DialogFooter>
           <Button onClick={props.onClose}>Done</Button>
@@ -1720,10 +1827,13 @@ function McpDialog(props: {
   );
 }
 
-// server: undefined when the runner setup lacks the picked server.
+// server: undefined when the runner setup lacks the picked server. waiting: the connector list of a connector pick is loading or failed.
+// service: the connector words of meta.
 function McpServerRow(props: {
   name: string;
-  server: McpServerDto | undefined;
+  server: McpServerDto | McpConnectorDto | undefined;
+  waiting: boolean;
+  service: MetaDto["runner"]["connectors"] | undefined;
   pick: McpPick | undefined;
   full: boolean;
   runner: string;
@@ -1731,33 +1841,39 @@ function McpServerRow(props: {
   onChange: (mcp: McpPick[]) => void;
 }) {
   const { name, server, pick, list, onChange } = props;
+  const connector = server && "tools" in server ? server : undefined;
+  const title = server?.label ?? name;
+  // A connector that is not connected has no tools, and runs go on without it.
+  const ready = !!server && (!connector || connector.status === "connected");
   // A new pick gets the read-only tools when the tool list arrives.
   const fresh = useRef(false);
   // The unmarked tools that wait for one confirm, and the tools that the confirm sets.
   const [asking, setAsking] = useState<{ tools: string[]; set: string[] } | null>(null);
   const tools = useQuery({
     queryKey: ["mcp-tools", name],
-    enabled: !!pick && !!server,
+    // The connector list brings the tools of each connector.
+    enabled: !!pick && !!server && !connector,
     // Each call can start a process. The list stays until the page reloads.
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: async () => read<McpToolDto[]>(await api.api["mcp-servers"][":name"].tools.$post({ param: { name } })),
   });
+  const toolList = connector ? connector.tools : tools.data;
   useEffect(() => {
-    if (!fresh.current || !pick || !tools.data) return;
+    if (!fresh.current || !pick || !toolList) return;
     fresh.current = false;
-    const readOnly = tools.data.filter((t) => mcpToolSafety(t) === "readOnly").map((t) => t.name);
+    const readOnly = toolList.filter((t) => mcpToolSafety(t) === "readOnly").map((t) => t.name);
     onChange(setTools(list, name, readOnly.slice(0, LIMITS.mcpTools)));
-  }, [pick, tools.data, list, name, onChange]);
-  const known = new Set(tools.data?.map((t) => t.name));
-  const gone = tools.data && pick ? pick.tools.filter((t) => !known.has(t)) : [];
+  }, [pick, toolList, list, name, onChange]);
+  const known = new Set(toolList?.map((t) => t.name));
+  const gone = toolList && pick ? pick.tools.filter((t) => !known.has(t)) : [];
   const fullTools = !!pick && pick.tools.length >= LIMITS.mcpTools;
   const tick = (t: string, on: boolean) => pick && onChange(setTools(list, name, toggleSkill(pick.tools, t, on)));
   const all = () => {
-    if (!pick || !tools.data) return;
+    if (!pick || !toolList) return;
     const r = selectAll(
       pick.tools,
-      tools.data.map((t) => ({ name: t.name, safety: mcpToolSafety(t) })),
+      toolList.map((t) => ({ name: t.name, safety: mcpToolSafety(t) })),
     );
     onChange(setTools(list, name, r.tools));
     if (r.unmarked.length) setAsking({ tools: r.unmarked, set: r.withUnmarked });
@@ -1791,45 +1907,62 @@ function McpServerRow(props: {
           type="checkbox"
           className="mt-0.5 size-4 shrink-0 accent-primary"
           checked={!!pick}
-          disabled={props.full && !pick}
+          disabled={!pick && (props.full || !ready)}
           onChange={(e) => {
             fresh.current = e.target.checked;
             onChange(toggleServer(list, name, e.target.checked));
           }}
         />
         <span className="grid min-w-0 gap-px">
-          <span>{name}</span>
+          <span>{title}</span>
           <span className="text-xs break-words text-muted-foreground">
-            {!server
-              ? warn(`Not found in ${props.runner}. Runs go on without it.`)
-              : `${server.transport === "stdio" ? "Local command" : `Remote server (${server.transport})`}${server.plugin ? `, plugin ${server.plugin}` : ""}`}
+            {connector || props.waiting
+              ? `${props.service?.name} connector`
+              : !server
+                ? warn(`Not found in ${props.runner}. Runs go on without it.`)
+                : `${server.transport === "stdio" ? "Local command" : `Remote server (${server.transport})`}${server.plugin ? `, plugin ${server.plugin}` : ""}`}
           </span>
+          {connector && !ready && (
+            <span className="text-xs break-words">
+              {connector.status === "needs-auth"
+                ? warn(
+                    <span>
+                      Sign in first: run /mcp in {props.runner}, or{" "}
+                      <code translate="no" className="font-mono">
+                        {props.service?.login} "{connector.label}"
+                      </code>
+                      . Then select Check again.
+                    </span>,
+                  )
+                : warn(`${props.runner} could not connect to this connector.`)}
+            </span>
+          )}
         </span>
       </label>
-      {pick && server && (
+      {pick && ready && (
         <fieldset className="grid min-w-0 gap-2 pl-6">
-          <legend className="sr-only">Tools of {name}</legend>
-          {tools.isPending && <p className="m-0 text-xs text-muted-foreground">Loading tools…</p>}
-          {tools.error && <p className="m-0 text-xs text-destructive">{tools.error.message}</p>}
-          {tools.data && tools.data.length === 0 && <p className="m-0 text-xs text-muted-foreground">The server has no tools.</p>}
-          {tools.data && tools.data.length > 0 && (
+          <legend className="sr-only">Tools of {title}</legend>
+          {!connector && tools.isPending && <p className="m-0 text-xs text-muted-foreground">Loading tools…</p>}
+          {!connector && tools.error && <p className="m-0 text-xs text-destructive">{tools.error.message}</p>}
+          {toolList && toolList.length === 0 && <p className="m-0 text-xs text-muted-foreground">The server has no tools.</p>}
+          {toolList && toolList.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <p className="m-0 mr-auto text-xs text-muted-foreground">
                 {pick.tools.length
-                  ? `${pick.tools.length} of ${tools.data.length} tools ticked.`
+                  ? `${pick.tools.length} of ${toolList.length} tools ticked.`
                   : "No tool is ticked. Runs skip this server."}
               </p>
               <Button variant="outline" size="xs" onClick={all}>
-                Select all<span className="sr-only"> tools of {name}</span>
+                Select all<span className="sr-only"> tools of {title}</span>
               </Button>
               <Button variant="outline" size="xs" disabled={!pick.tools.length} onClick={() => onChange(setTools(list, name, []))}>
-                Clear<span className="sr-only"> tools of {name}</span>
+                Clear<span className="sr-only"> tools of {title}</span>
               </Button>
             </div>
           )}
           <ul className="m-0 grid list-none gap-2 p-0">
             {gone.map((t) => tool(t, warn("Not found in the server. Runs go on without it.")))}
-            {tools.data?.map((t) => {
+            {toolList?.map((t) => {
               const safety = mcpToolSafety(t);
               return tool(
                 t.name,
@@ -1853,7 +1986,9 @@ function McpServerRow(props: {
                   {asking.tools.length === 1 ? `Allow ${asking.tools[0]}?` : `Allow ${asking.tools.length} unmarked tools?`}
                 </DialogTitle>
                 <DialogDescription>
-                  {asking.tools.length === 1 ? unmarkedQuestion(asking.tools[0] as string, name) : unmarkedListQuestion(asking.tools, name)}
+                  {asking.tools.length === 1
+                    ? unmarkedQuestion(asking.tools[0] as string, title)
+                    : unmarkedListQuestion(asking.tools, title)}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

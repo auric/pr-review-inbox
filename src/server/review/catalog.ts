@@ -43,6 +43,9 @@ export const RUNNER = {
   models: ["opus", "sonnet", "haiku"],
   advisors: ["fable", "opus"],
   modelExample: "claude-opus-5-5",
+  // docs/plans/review-v2/claude-connectors.md D1 and D6. name: the service of the remote connectors. prefix: the start of each
+  // connector ID (CONNECTOR_PREFIX of connectors.ts). login: the command that signs in to one connector.
+  connectors: { name: "claude.ai", prefix: "claude_ai_", login: "claude mcp login" },
 };
 export const GIT_SERVER = "rl-git";
 export const REVIEWER = "rl-reviewer";

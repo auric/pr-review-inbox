@@ -33,7 +33,7 @@ import {
 } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
 import { JIRA_EMAIL, startFakeJira } from "../support/fake-jira";
-import { claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../support/review-fixture";
+import { CONNECTOR_STATUS, claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../support/review-fixture";
 import * as S from "../support/scenarios";
 import { taskRepoSet } from "../support/task-repos";
 import {
@@ -193,6 +193,7 @@ function setClaude(c: ClaudeScenario) {
     bySchema: c.bySchema ?? { verify: { fixture: CHECK_STREAM } },
     byCwd: c.byCwd,
     authMethod: c.login,
+    mcpStatus: c.mcpStatus ?? CONNECTOR_STATUS,
   });
 }
 
@@ -1194,14 +1195,18 @@ r[key("POST", "/__control/run-argv")] = () => {
   const run = lastRun();
   return ok({ run: run ? { argv: run.argv ?? [], cwd: run.cwd ?? "", stdin: run.stdin ?? "" } : null });
 };
-// The server names in mcp.json and the --allowedTools, --disallowedTools, and --tools values of the newest fake CLI run. null: no run.
+// The server names and types in mcp.json and the --allowedTools, --disallowedTools, and --tools values of the newest fake CLI run.
+// null: no run. A server without a type is stdio.
 r[key("POST", "/__control/run-mcp")] = () => {
   const argv = runArgv();
   if (!argv) return ok({ run: null });
   const flag = (name: string) => argvFlag(argv, name);
   const file = flag("--mcp-config");
-  const servers = file && existsSync(file) ? Object.keys(JSON.parse(readFileSync(file, "utf8")).mcpServers) : null;
-  return ok({ run: { servers, allowed: flag("--allowedTools"), denied: flag("--disallowedTools"), tools: flag("--tools") } });
+  const entries: Record<string, { type?: string }> | null =
+    file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).mcpServers : null;
+  const servers = entries ? Object.keys(entries) : null;
+  const types = entries ? Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, v.type ?? "stdio"])) : null;
+  return ok({ run: { servers, types, allowed: flag("--allowedTools"), denied: flag("--disallowedTools"), tools: flag("--tools") } });
 };
 // The prompt of each agent in the --agents file of the newest fake CLI run. null: no run, or the run ended and its folder is gone.
 r[key("POST", "/__control/run-agents")] = () => {

@@ -33,6 +33,7 @@ import {
   SUBMODULE_LINES,
   SUBMODULE_VERIFY,
 } from "../../src/server/review/catalog";
+import { CONNECTOR_PREFIX } from "../../src/server/review/connectors";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { LANGUAGE_INTRO, SKIP_COMMON } from "../../src/server/review/languages";
@@ -1031,6 +1032,7 @@ describe("brief and meta", () => {
       models: ["opus", "sonnet", "haiku"],
       advisors: ["fable", "opus"],
       modelExample: "claude-opus-5-5",
+      connectors: { name: "claude.ai", prefix: CONNECTOR_PREFIX, login: "claude mcp login" },
       check: null,
       // The run env decides the values. The defaults test pins them.
       defaults: expect.objectContaining({ effort: expect.any(Object) }),

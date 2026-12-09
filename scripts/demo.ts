@@ -34,7 +34,7 @@ import {
   startFakeBitbucket,
 } from "../tests/support/fake-bitbucket";
 import { JIRA_TOKEN, logOf, pngOf, startFakeJira } from "../tests/support/fake-jira";
-import { claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../tests/support/review-fixture";
+import { CONNECTOR_STATUS, claudeStream, fakeRunner, REVIEW_RESULT, reviewRemote, stubListTools } from "../tests/support/review-fixture";
 import * as S from "../tests/support/scenarios";
 import { taskRepoSet } from "../tests/support/task-repos";
 
@@ -476,6 +476,8 @@ const DESCRIBE = {
 const NO_AGENTS = claudeStream(claudeDir, "check", "claude-synthetic/review-flat.jsonl");
 runner.write({
   fixture: claudeStream(claudeDir, "tree", "claude-synthetic/review-agent-tree.jsonl", DEMO_RESULT),
+  // Two synthetic claude.ai connectors in the profile MCP dialog.
+  mcpStatus: CONNECTOR_STATUS,
   fix: FIX,
   answered: ANSWERED,
   verify: VERIFY,

@@ -177,6 +177,42 @@ export function claudeStream(dir: string, name: string, file: string, structured
   return out;
 }
 
+// docs/plans/review-v2/claude-connectors.md section 7: the mcp_status reply of the fake CLI for serve.ts and the demo, in the Gate B39
+// U119 row shape. Synthetic names only. The URLs, IDs, and the header of the user row must never reach the page.
+const proxy = (id: string) => ({ type: "claudeai-proxy", url: `https://connector.example.invalid/E2E-CONNECTOR-URL-${id}`, id });
+export const CONNECTOR_STATUS: FakeScenario["mcpStatus"] = [
+  {
+    mcpServers: [
+      {
+        name: "claude.ai Example Docs",
+        scope: "claudeai",
+        status: "connected",
+        config: proxy("E2E-CONNECTOR-ID-1"),
+        tools: [
+          { name: "search", description: "Searches the team docs.", annotations: { readOnly: true } },
+          { name: "create_page", description: "Creates a docs page.", annotations: { destructive: true } },
+          { name: "lookup", description: "Finds a page by its title." },
+        ],
+      },
+      // The sign-in tools of a connector that needs a sign-in never reach the app.
+      {
+        name: "claude.ai Example Tracker",
+        scope: "claudeai",
+        status: "needs-auth",
+        config: proxy("E2E-CONNECTOR-ID-2"),
+        tools: [{ name: "authenticate" }, { name: "complete_authentication" }],
+      },
+      {
+        name: "remote-docs",
+        scope: "user",
+        status: "connected",
+        config: { type: "http", url: "https://user.example.invalid/E2E-USER-URL", headers: { Authorization: "Bearer E2E-HEADER-SECRET" } },
+        tools: [{ name: "peek", annotations: { readOnly: true } }],
+      },
+    ],
+  },
+];
+
 // The argv of the fake CLI and its scenario file in dir. write() sets the next run. authMethod: the login route of `auth status`.
 export function fakeRunner(dir: string) {
   const scenario = join(dir, "scenario.json");

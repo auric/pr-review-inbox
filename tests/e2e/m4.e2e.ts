@@ -482,6 +482,95 @@ test("an MCP server picked in the dialog gets only its ticked tools in the run",
   await expect(runRow(page)).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
 });
 
+// docs/plans/review-v2/claude-connectors.md section 7. The fake CLI answers mcp_status with CONNECTOR_STATUS of
+// tests/support/review-fixture.ts: "claude.ai Example Docs" is connected, "claude.ai Example Tracker" needs a sign-in.
+test("a claude.ai connector picked in the dialog gets only its ticked tools in the run", async ({ page, request }) => {
+  await connect(page);
+  await openSettings(page);
+  await openAdvanced(page, 1);
+  // A failed listing shows the reason. Check again lists the connectors again.
+  await control("claude", { stream: "tree", mcpStatus: [{ servers: [] }] });
+  await page.getByRole("button", { name: "Choose… MCP servers of profile 1" }).click();
+  const dialog = page.getByRole("dialog", { name: "MCP servers of Review" });
+  await expect(dialog).toContainText("Could not list your claude.ai connectors: Claude Code sent an unknown status reply.", {
+    timeout: 20_000,
+  });
+  await control("claude", { stream: "tree" });
+  await dialog.getByRole("button", { name: "Check again claude.ai connectors" }).click();
+  const connectors = dialog.getByRole("list", { name: "claude.ai connectors" });
+  await expect(connectors.getByRole("checkbox")).toHaveCount(2, { timeout: 20_000 });
+  await expect(dialog).not.toContainText("Could not list your claude.ai connectors");
+  await expect(dialog).toContainText("From your claude.ai account. Claude Code connects them with your login.");
+
+  // A connector that needs a sign-in says how, and has no pick and no tools.
+  const tracker = connectors.getByRole("checkbox", { name: /^claude\.ai Example Tracker claude\.ai connector/ });
+  await expect(tracker).toBeDisabled();
+  await expect(connectors).toContainText(
+    'Sign in first: run /mcp in Claude Code, or claude mcp login "claude.ai Example Tracker". Then select Check again.',
+  );
+  await expect(dialog.getByRole("group", { name: "Tools of claude.ai Example Tracker" })).toHaveCount(0);
+
+  await connectors.getByRole("checkbox", { name: /^claude\.ai Example Docs claude\.ai connector$/ }).check();
+  const tools = dialog.getByRole("group", { name: "Tools of claude.ai Example Docs" });
+  // The tools come with the connector list. Only search has readOnlyHint true, so it starts ticked.
+  await expect(tools.getByRole("checkbox")).toHaveCount(3);
+  await expect(tools.getByRole("checkbox", { name: /^search / })).toBeChecked();
+  const create = tools.getByRole("checkbox", { name: /^create_page / });
+  await expect(create).not.toBeChecked();
+  await expect(create).toBeDisabled();
+  const lookup = tools.getByRole("checkbox", { name: /^lookup / });
+  await expect(lookup).not.toBeChecked();
+  const ask = page.getByRole("dialog", { name: "Allow lookup?" });
+  await lookup.click();
+  await expect(ask).toContainText(
+    "lookup on claude.ai Example Docs has no read-only mark. PR Review Inbox cannot check what it does. Allow it in runs of this profile?",
+  );
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(lookup).not.toBeChecked();
+  // No connector URL, connector ID, user server, or header reaches the page.
+  await expect(page.getByText(/E2E-CONNECTOR|E2E-USER-URL|E2E-HEADER-SECRET|remote-docs|complete_authentication/)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("list", { name: "MCP servers of profile 1" })).toHaveText("claude.ai Example Docs (1 tool)");
+  await saved(page);
+  await expect
+    .poll(async () => (await settingsApi(request)).profiles[0]?.mcp)
+    .toEqual([{ server: "claude_ai_Example_Docs", tools: ["search"] }]);
+  await closeSettings(page);
+
+  await control("claude", { stream: "tree", hang: true });
+  await page.keyboard.press("Shift+R");
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(runLine(page)).toContainText("Finding problems…", { timeout: RUN_MS });
+  await expect
+    .poll(async () => (await runMcp())?.allowed?.split(",").includes("mcp__claude_ai_Example_Docs__search") ?? false, {
+      timeout: RUN_MS,
+    })
+    .toBe(true);
+  const run = await runMcp();
+  expect(run?.types?.claude_ai_Example_Docs).toBe("claudeai-proxy");
+  const mcpDenied = run?.denied?.split(",").filter((r) => !r.startsWith("Agent("));
+  expect(mcpDenied?.sort()).toEqual(["mcp__claude_ai_Example_Docs__create_page", "mcp__claude_ai_Example_Docs__lookup"]);
+  await runLine(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page)).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+
+  // The saved pick of a connector that now needs a sign-in, or that the account no longer has, shows as a gap after a reload.
+  const proxy = { type: "claudeai-proxy", url: "https://connector.example.invalid/E2E-CONNECTOR-URL", id: "E2E-CONNECTOR-ID" };
+  const signedOut = { name: "claude.ai Example Docs", scope: "claudeai", status: "needs-auth", config: proxy };
+  await control("claude", { stream: "tree", mcpStatus: [{ mcpServers: [signedOut] }] });
+  await openSettings(page);
+  await reloadSettings(page);
+  const summary = page.locator("#profile-0-advanced > summary");
+  await expect(summary).toHaveText("Advanced of profile 1: claude.ai Example Docs (needs sign-in). no skills, 1 MCP server", {
+    timeout: 20_000,
+  });
+  await control("claude", { stream: "tree", mcpStatus: [{ mcpServers: [] }] });
+  await reloadSettings(page);
+  await expect(summary).toHaveText("Advanced of profile 1: Not found: claude_ai_Example_Docs. no skills, 1 MCP server", {
+    timeout: 20_000,
+  });
+});
+
 test("Copy to all profiles asks first, then gives every profile the skills, MCP servers, and refuted and unsure findings choices in one save that a reload keeps", async ({
   page,
   request,

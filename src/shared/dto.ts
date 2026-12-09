@@ -1474,6 +1474,9 @@ export type MetaDto = {
     models: string[];
     advisors: string[];
     modelExample: string;
+    // The remote connectors of the runner account (docs/plans/review-v2/claude-connectors.md D6). prefix: the start of each connector
+    // ID. login: the command that signs in to one connector.
+    connectors: { name: string; prefix: string; login: string };
     check: RunnerCheckDto | null;
     // defaults: from the run env and the runner docs. Runs ignore the user settings file of the runner (--restricted).
     defaults: RunnerDefaults;

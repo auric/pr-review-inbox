@@ -1,6 +1,6 @@
 # claude.ai connectors in the profile MCP list (design, 2026-12-08)
 
-Status: designed and approved. WP-CN0 is built: `bun scripts/gate/claude-checks.ts --only B39` runs gate B39. Gate B39 run 2 passed on 2026-12-09, so path R2 holds (integration-check.md "claude.ai connectors"). WP-CN1 is built: the listing, the routes, and the run flags. WP-CN2 (UI, e2e, README, CHANGELOG) is not started. Section 9 holds the user answers of 2026-12-08.
+Status: designed and approved. WP-CN0, WP-CN1, and WP-CN2 are built. WP-CN0: `bun scripts/gate/claude-checks.ts --only B39` runs gate B39. WP-CN1: the listing, the routes, and the run flags. WP-CN2: the UI, the e2e test, README, and CHANGELOG. Gate B39 run 2 passed on 2026-12-09, so path R2 holds (integration-check.md "claude.ai connectors"). The U123 form without a tool call has not run live. Section 9 holds the user answers of 2026-12-08.
 
 User request (2026-12-08): the claude.ai connectors do not show in the MCP list of a review profile. The app must support them.
 

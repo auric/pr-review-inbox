@@ -10,7 +10,9 @@ import {
   MAX_PROFILE_MCP,
   MAX_PROFILE_SKILLS,
   MAX_PROFILES,
+  type McpConnectorDto,
   type McpPick,
+  type McpServerDto,
   type McpToolSafety,
   type ProfileInput,
   type ReviewerMode,
@@ -587,6 +589,24 @@ export const toggleServer = (list: McpPick[], server: string, on: boolean, tools
 export const setTools = (list: McpPick[], server: string, tools: string[]) =>
   list.map((m) => (m.server === server ? { server, tools } : m));
 
+// Why runs go on without a picked server. null: no gap, or the lists cannot tell yet.
+export type PickGap = "not found" | "needs sign-in" | "not connected" | null;
+
+// The name and the gap of one MCP pick (connector plan D6 in docs/plans/review-v2). servers: the servers from files. connectors: the
+// remote connectors of the runner account. undefined: that list is loading, failed, or was not asked for. prefix: the start of each
+// connector ID, from meta. undefined: meta is loading. A connector pick outside the file list waits for the connector list.
+export function pickView(
+  id: string,
+  servers: ReadonlyMap<string, McpServerDto> | undefined,
+  connectors: ReadonlyMap<string, McpConnectorDto> | undefined,
+  prefix: string | undefined,
+): { label: string; gap: PickGap } {
+  const c = connectors?.get(id);
+  if (c) return { label: c.label, gap: c.status === "connected" ? null : c.status === "needs-auth" ? "needs sign-in" : "not connected" };
+  if (!servers || servers.has(id) || prefix === undefined) return { label: id, gap: null };
+  return { label: id, gap: !id.startsWith(prefix) || connectors ? "not found" : null };
+}
+
 // What a tick on a tool does. A blocked tool cannot be ticked. An unmarked tool needs a confirm first. Unticking is always allowed.
 export const tickAction = (safety: McpToolSafety, on: boolean): "set" | "confirm" | "none" =>
   !on || safety === "readOnly" ? "set" : safety === "unmarked" ? "confirm" : "none";
@@ -626,8 +646,10 @@ const OPT_INS: readonly (readonly [Variant, string])[] = [
 ];
 // The line of the closed Advanced fold: the opt-in context that is on, and the skills and MCP servers. notFound: the picked skills
 // and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not found blocks a review.
-export const advancedSummary = (d: Draft, notFound: readonly string[] = []) =>
+// gaps: the other picked servers that runs go on without, each with its reason.
+export const advancedSummary = (d: Draft, notFound: readonly string[] = [], gaps: readonly string[] = []) =>
   (notFound.length ? `Not found: ${notFound.join(", ")}. ` : "") +
+  gaps.map((g) => `${g}. `).join("") +
   [
     ...OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w),
     count(d.skills.length, "skill"),

@@ -225,6 +225,15 @@ describe("claude.ai connector listing", () => {
         try {
           process.kill(orphan.orphanPid);
         } catch {}
+      // Windows does not delete the cwd of a live process, so the listing left it while the orphan ran. Bun ignores the maxRetries
+      // option of rmSync.
+      const cwd = s.records()[0]?.cwd;
+      for (let i = 0; cwd && existsSync(cwd) && i < 50; i++)
+        try {
+          rmSync(cwd, { recursive: true, force: true });
+        } catch {
+          await Bun.sleep(100);
+        }
     }
   }, 30_000);
 
