@@ -13,7 +13,7 @@ import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import type { TaskDto } from "../../shared/dto";
 import { mustAsk, PolicyDialog } from "../review/PolicyDialog";
-import { useSettings } from "../shell/data";
+import { ApiError, useSettings } from "../shell/data";
 import { putTaskFile } from "./data";
 import { type FileChoice, type FileGroup, fileChoiceState, fileChoices, fileGroups, fileMeta } from "./model";
 
@@ -42,6 +42,8 @@ export function FilePicker(props: {
   const boxes = rows.filter((r) => r.why === null);
   const left = boxes.filter((r) => !checked.has(r.id));
   const busy = props.busy ?? new Set<string>();
+  // The errors of files that a new list no longer shows.
+  const lost = [...new Set([...(props.errors ?? [])].filter(([id]) => !rows.some((r) => r.id === id)).map(([, m]) => m))];
   return (
     <FieldSet className="min-w-0 gap-1.5">
       <FieldLegend className="mb-0 inline-flex items-center gap-1.5 text-sm font-semibold">
@@ -63,6 +65,12 @@ export function FilePicker(props: {
           </Button>
         )}
       </div>
+      {lost.length > 0 && (
+        <p className="m-0 flex items-start gap-1.5 text-xs text-destructive">
+          <CircleAlert aria-hidden className={icon} />
+          {lost.join(" ")}
+        </p>
+      )}
       {props.groups
         ? props.groups.map((g) => {
             const head = `${props.id}-group-${g.key}`;
@@ -213,17 +221,15 @@ export function TaskFiles(props: { t: TaskDto; runner: string; source: string })
 
   const put = async (r: FileChoice, on: boolean) => {
     setBusy((b) => new Set(b).add(r.id));
-    setErrors((m) => {
-      const n = new Map(m);
-      n.delete(r.id);
-      return n;
-    });
+    // An error of a file that the list no longer shows ends with the next action.
+    setErrors((m) => new Map([...m].filter(([id]) => id !== r.id && rows.some((x) => x.id === id))));
     try {
       await putTaskFile(qc, t.id, r.id, on);
       return true;
     } catch (e) {
       setErrors((m) => new Map(m).set(r.id, (e as Error).message));
-      return false;
+      // The status of the failed request, 0 without one.
+      return e instanceof ApiError ? e.status : 0;
     } finally {
       setBusy((b) => {
         const n = new Set(b);
@@ -234,7 +240,8 @@ export function TaskFiles(props: { t: TaskDto; runner: string; source: string })
   };
   const toggle = (r: FileChoice, on: boolean) => {
     const run = async () => {
-      if (await put(r, on)) setSaid(on ? `${runner} gets ${r.filename} from the next step.` : `${runner} no longer gets ${r.filename}.`);
+      if ((await put(r, on)) === true)
+        setSaid(on ? `${runner} gets ${r.filename} from the next step.` : `${runner} no longer gets ${r.filename}.`);
       else setSaid(`${r.filename}: ${on ? "not included" : "still included"}. The row shows the error.`);
     };
     if (on) policy.ask(askText(runner, [r], boxId(base, r)), () => void run());
@@ -245,7 +252,12 @@ export function TaskFiles(props: { t: TaskDto; runner: string; source: string })
     // "Include all" goes away when every box is ticked, so the focus returns to the first new box.
     policy.ask(askText(runner, todo, boxId(base, todo[0] ?? { id: "" })), async () => {
       let ok = 0;
-      for (const r of todo) if (await put(r, true)) ok++;
+      for (const r of todo) {
+        const done = await put(r, true);
+        if (done === true) ok++;
+        // 409: the list changed, so the next files of this list fail too.
+        if (done === 409) break;
+      }
       setSaid(
         ok === todo.length
           ? `${runner} gets ${todo.length} more files from the next step.`

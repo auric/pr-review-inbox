@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
+import { LIST_CHANGED } from "../../src/server/context/routes";
 import { createLive } from "../../src/server/live";
 import { EXPLORER_RULE, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { git, gitEnv } from "../../src/server/review/git";
@@ -39,6 +40,7 @@ import {
   type BranchSearchDto,
   type InstructionPreviewDto,
   type InstructionRepoDto,
+  type IssueContext,
   MAX_ATTACHMENT_BYTES,
   MAX_PR_ATTACHMENT_BYTES,
   type ProfileInput,
@@ -1835,6 +1837,106 @@ describe("the attachments of a task (spec.md section 6.17)", () => {
     },
     SLOW,
   );
+
+  describe("stale attachment IDs after a Jira migration", () => {
+    const fromPr = (h: Awaited<ReturnType<typeof setup>>, files: string[]) => h.create({ ...typed, originPr: h.pr, files });
+    const reads = (j: ReturnType<typeof startFakeJira>) => j.count("GET", `/rest/api/2/issue/${ISSUE_KEY}`);
+    const listed = (h: Awaited<ReturnType<typeof setup>>) =>
+      (
+        JSON.parse(
+          (h.db.query("SELECT json FROM task_context WHERE pr = $pr AND key = $key").get({ pr: h.pr, key: ISSUE_KEY }) as { json: string })
+            .json,
+        ) as IssueContext
+      ).attachments?.map((a) => a.id);
+    const fetchPr = async (h: Awaited<ReturnType<typeof setup>>) =>
+      expect((await h.json(`/api/prs/${h.pr}/task-context/${ISSUE_KEY}`, { method: "POST" })).status).toBe(200);
+
+    test(
+      "a create from a PR: a 404 on a picked file reads the issue once, gives 409, saves the new IDs, and creates no task",
+      async () => {
+        const h = await setup();
+        await h.connectJira();
+        await fetchPr(h);
+        h.jira.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+        const [read, from] = [reads(h.jira), h.jira.requests.length];
+        const c = await fromPr(h, ["10100"]);
+        expect([c.status, c.body.error]).toEqual([409, LIST_CHANGED]);
+        expect(downloads(h, from)).toEqual([`GET ${attachmentPath("10100", "screenshot.png")}`]);
+        expect(reads(h.jira)).toBe(read + 1);
+        expect(listed(h)).toEqual(["20100", "20101"]);
+        expect(h.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({ n: 0 });
+        const d = await fromPr(h, ["20100"]);
+        expect(d.status).toBe(201);
+        expect(d.body.files.map((f) => f.id)).toEqual(["20100"]);
+        await h.settle();
+      },
+      SLOW,
+    );
+
+    test(
+      "a create from a PR after a Jira origin change reads the new Jira first and never asks it for the old ID",
+      async () => {
+        const h = await setup();
+        await h.connectJira();
+        await fetchPr(h);
+        const next = startFakeJira();
+        cleanup.push(() => next.stop());
+        next.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+        next.routes[key("GET", attachmentPath("10100", "screenshot.png"))] = { status: 200, body: pngOf(2048) };
+        expect((await h.json("/api/settings/jira", { method: "PUT", body: { baseUrl: next.url, token: JIRA_TOKEN } })).status).toBe(200);
+        const c = await fromPr(h, ["10100"]);
+        expect([c.status, c.body.error]).toEqual([409, LIST_CHANGED]);
+        expect(next.requests.filter((r) => r.includes("/secure/attachment/"))).toEqual([]);
+        expect(reads(next)).toBe(1);
+        expect(listed(h)).toEqual(["20100", "20101"]);
+        expect(h.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({ n: 0 });
+      },
+      SLOW,
+    );
+
+    test(
+      "a tick on a task: a 404 reads the task issue once, gives 409, and the task lists the new IDs",
+      async () => {
+        const h = await setup();
+        await h.connectJira();
+        const c = await h.create();
+        expect(c.status).toBe(201);
+        await h.settle();
+        h.jira.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+        const read = reads(h.jira);
+        const put = (att: string) =>
+          h.json<TaskDto & ApiError>(`/api/tasks/${c.body.id}/files/${att}`, { method: "PUT", body: { include: true } });
+        const r = await put("10101");
+        expect([r.status, r.body.error]).toEqual([409, LIST_CHANGED]);
+        expect(reads(h.jira)).toBe(read + 1);
+        expect((await h.get(c.body.id)).attachments.map((a) => a.id)).toEqual(["20100", "20101"]);
+        expect((await put("20101")).status).toBe(200);
+      },
+      SLOW,
+    );
+
+    test(
+      "a tick on a task after a Jira origin change reads the new Jira first and never asks it for the old ID",
+      async () => {
+        const h = await setup();
+        await h.connectJira();
+        const c = await h.create();
+        expect(c.status).toBe(201);
+        await h.settle();
+        const next = startFakeJira();
+        cleanup.push(() => next.stop());
+        next.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+        next.routes[key("GET", attachmentPath("10101", "sync-worker.log"))] = { status: 200, body: Buffer.alloc(512, 0x61) };
+        expect((await h.json("/api/settings/jira", { method: "PUT", body: { baseUrl: next.url, token: JIRA_TOKEN } })).status).toBe(200);
+        const r = await h.json<ApiError>(`/api/tasks/${c.body.id}/files/10101`, { method: "PUT", body: { include: true } });
+        expect([r.status, r.body.error]).toEqual([409, LIST_CHANGED]);
+        expect(next.requests.filter((x) => x.includes("/secure/attachment/"))).toEqual([]);
+        expect(reads(next)).toBe(1);
+        expect(listed(h)).toEqual(["20100", "20101"]);
+      },
+      SLOW,
+    );
+  });
 
   test("the task cap counts the files that the task has", () => {
     const meta = (id: string, size: number) => ({ id, filename: `${id}.log`, mimeType: "text/plain", size, created: null });

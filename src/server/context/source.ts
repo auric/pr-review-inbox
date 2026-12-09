@@ -28,6 +28,8 @@ export type { IssueParent };
 export type ContextSource = {
   id: "jira";
   name: string;
+  // The origin of the base URL. Each fetched issue carries it.
+  origin: string;
   // Checks the URL and the token. Returns the user name. Throws a ContextError, or a JiraDeploymentError for the wrong auth form.
   check(): Promise<string>;
   // Throws a ContextError.

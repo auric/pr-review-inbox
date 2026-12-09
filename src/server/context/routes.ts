@@ -50,6 +50,8 @@ export const DOWNLOAD_FAILED: Record<ContextErrorKind, string> = {
   redirect: "Jira sent the file from another address. The app downloads only from the Jira URL.",
   shape: "Jira sent a file of another size. It can be a login page. Check that the token can open attachments.",
 };
+// A new read of the issue no longer lists the picked attachment ID. A Jira migration gives new IDs.
+export const LIST_CHANGED = "The attachment list changed in Jira. Pick the file again.";
 // Headers of every file answer. Only the image route sets another type.
 export const FILE_HEADERS = { "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" };
 
@@ -160,6 +162,33 @@ export function createContextRoutes(opts: {
   };
   const noFile = { error: "The file is not downloaded." } satisfies ApiError;
   const noTask = { error: "Fetch the task first." } satisfies ApiError;
+  // One manual read of the issue, saved as MANUAL_OK. gen: fetchGen() before the caller got jira.
+  const reread = async (
+    db: Database,
+    id: number,
+    key: string,
+    jira: ContextSource,
+    gen: number,
+  ): Promise<{ issue: IssueContext; at: number } | { status: 404 | 409 | 502; error: string }> => {
+    let issue: IssueContext;
+    try {
+      issue = await readShared(db, jira, key, gen);
+    } catch (e) {
+      if (!(e instanceof ContextError)) throw e;
+      log(`Jira fetch failed: ${e.message}`);
+      if (settings.db() === db && writeFetch(db, id, key, { type: "MANUAL_ERR", kind: e.kind, gen }))
+        live.broadcast("changed", { prs: [id] });
+      return { status: 502, error: FAILED[e.kind] };
+    }
+    // A settings swap during the read closes this database.
+    if (settings.db() !== db) return { status: 409, error: "The settings changed. Try again." };
+    const at = Date.now();
+    // The PR or its task can go away during the request.
+    if (!writeFetch(db, id, key, { type: "MANUAL_OK", issue }, at))
+      return { status: 404, error: "This pull request does not name that task." };
+    live.broadcast("changed", { prs: [id] });
+    return { issue, at };
+  };
   return new Hono()
     .put(
       "/settings/jira",
@@ -209,24 +238,9 @@ export function createContextRoutes(opts: {
         return c.json<ApiError>({ error: "Cannot read the Jira CA file." }, 502);
       }
       if (!source) return c.json<ApiError>({ error: "Set up Jira in Settings first." }, 409);
-      let issue: IssueContext;
-      try {
-        issue = await readShared(db, source, key, gen);
-      } catch (e) {
-        if (!(e instanceof ContextError)) throw e;
-        log(`Jira fetch failed: ${e.message}`);
-        if (settings.db() === db && writeFetch(db, id, key, { type: "MANUAL_ERR", kind: e.kind, gen }))
-          live.broadcast("changed", { prs: [id] });
-        return c.json<ApiError>({ error: FAILED[e.kind] }, 502);
-      }
-      // A settings swap during the read closes this database.
-      if (settings.db() !== db) return c.json<ApiError>({ error: "The settings changed. Try again." }, 409);
-      const row: Row = { key, source: "jira", json: JSON.stringify(issue), fetched_at: Date.now() };
-      // The PR or its task can go away during the request.
-      if (!writeFetch(db, id, key, { type: "MANUAL_OK", issue }, row.fetched_at))
-        return c.json<ApiError>({ error: "This pull request does not name that task." }, 404);
-      live.broadcast("changed", { prs: [id] });
-      return c.json(toDto(db, review.dataDir, id, row), 200);
+      const r = await reread(db, id, key, source, gen);
+      if ("error" in r) return c.json<ApiError>({ error: r.error }, r.status);
+      return c.json(toDto(db, review.dataDir, id, { key, source: "jira", json: JSON.stringify(r.issue), fetched_at: r.at }), 200);
     })
     .delete("/prs/:id/task-context/:key", params, (c) => {
       const db = settings.db();
@@ -251,10 +265,28 @@ export function createContextRoutes(opts: {
       const { id, key, att } = p;
       const task = db.query("SELECT json FROM task_context WHERE pr = $id AND key = $key").get({ id, key }) as { json: string } | null;
       if (!task) return c.json(noTask, 404);
-      const meta = (JSON.parse(task.json) as IssueContext).attachments?.find((a) => a.id === att);
+      const issue = JSON.parse(task.json) as IssueContext;
+      let meta = issue.attachments?.find((a) => a.id === att);
       if (!meta) return c.json<ApiError>({ error: "The task lists no such attachment. Fetch the task again." }, 404);
       const old = fileOf(p);
       if (old) return c.json(fileDto(old.row, pdfOf(review.dataDir, old.row.file)), 200);
+      const gen = fetchGen(db);
+      let source: ContextSource | null;
+      try {
+        source = await settings.jira();
+      } catch {
+        return c.json<ApiError>({ error: "Cannot read the Jira CA file." }, 502);
+      }
+      if (!source) return c.json<ApiError>({ error: "Set up Jira in Settings first." }, 409);
+      const jira = source;
+      // A text from another Jira origin, or from before the origin field, lists IDs that this Jira may give to other files.
+      const stale = issue.origin !== jira.origin;
+      if (stale) {
+        const r = await reread(db, id, key, jira, gen);
+        if ("error" in r) return c.json<ApiError>({ error: r.error }, r.status);
+        meta = r.issue.attachments?.find((a) => a.id === att);
+        if (!meta) return c.json<ApiError>({ error: LIST_CHANGED }, 409);
+      }
       if (meta.size > MAX_ATTACHMENT_BYTES)
         return c.json<ApiError>({ error: `The file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.` }, 413);
       const { used } = db
@@ -265,22 +297,21 @@ export function createContextRoutes(opts: {
           { error: `The files of this pull request would pass ${MAX_PR_ATTACHMENT_BYTES / 1024 / 1024} MB. Delete files first.` },
           413,
         );
-      let source: ContextSource | null;
-      try {
-        source = await settings.jira();
-      } catch {
-        return c.json<ApiError>({ error: "Cannot read the Jira CA file." }, 502);
-      }
-      if (!source) return c.json<ApiError>({ error: "Set up Jira in Settings first." }, 409);
-      const jira = source;
+      const listed = meta;
       const file = `${taskDir(db, id, key)}/${att}-${safeName(meta.filename)}`;
       running.set(id, (running.get(id) ?? 0) + meta.size);
       let made: Awaited<ReturnType<typeof store>>;
       try {
-        made = await store(review.dataDir, file, (write) => jira.download(meta, write));
+        made = await store(review.dataDir, file, (write) => jira.download(listed, write));
       } catch (e) {
         if (e instanceof ContextError) {
           log(`Jira download failed: ${e.message}`);
+          // A 404 on a text that was not read again: read the issue once. A new list without this ID needs a new pick.
+          if (e.kind === "not_found" && !stale) {
+            const r = await reread(db, id, key, jira, gen);
+            if ("error" in r) return c.json<ApiError>({ error: r.error }, r.status);
+            if (!r.issue.attachments?.some((a) => a.id === att)) return c.json<ApiError>({ error: LIST_CHANGED }, 409);
+          }
           return c.json<ApiError>({ error: DOWNLOAD_FAILED[e.kind] }, 502);
         }
         if ((e as { code?: unknown }).code === "EEXIST") return c.json<ApiError>({ error: "This file is downloading." }, 409);

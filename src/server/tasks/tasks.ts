@@ -97,7 +97,7 @@ import {
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
-import { FAILED as JIRA_FAILED } from "../context/routes";
+import { FAILED as JIRA_FAILED, LIST_CHANGED } from "../context/routes";
 import { ContextError, type ContextSource, type JiraTransition } from "../context/source";
 import { writeFetch } from "../context/task-fetch";
 import { type TaskFileOptions, taskFileContext, taskIssue } from "../context/task-file";
@@ -2317,10 +2317,28 @@ export function createTaskService(opts: TaskServiceOptions) {
     // spec.md section 6.17: the files that Claude gets. Without a pick, the setting askAttachments decides: off gives every file that
     // can go to runs, on gives none until the user ticks one.
     const askOff = settings.config()?.askAttachments === false;
+    // renewed: this click read the stored text again, so its attachment list is new.
+    let renewed = false;
+    // A text from another Jira origin, or from before the origin field, lists IDs that this Jira may give to other files. Only a
+    // download uses the IDs, so only a pick reads the issue again.
+    if (pr && stored && (input.files?.length || (askOff && (issue.attachments ?? []).some((a) => !listedOnly(a))))) {
+      const source = await settings.jira().catch(() => null);
+      if (source && issue.origin !== source.origin) {
+        const got = await fetchIssue(input.key);
+        if ("status" in got) return got;
+        issue = got.issue;
+        storeContext(db, pr.id, input.key, issue, now(), true);
+        live.broadcast("changed", { prs: [pr.id] });
+        renewed = true;
+      }
+    }
     const listing = issue.attachments ?? [];
     const ids = input.files ?? (askOff ? listing.filter((a) => !listedOnly(a)).map((a) => a.id) : []);
     const picked = [...new Set(ids)].map((x) => listing.find((a) => a.id === x));
-    if (picked.some((a) => !a)) return { status: 400, error: "The task lists no such attachment. Read the task again." };
+    if (picked.some((a) => !a))
+      return renewed
+        ? { status: 409, error: LIST_CHANGED }
+        : { status: 400, error: "The task lists no such attachment. Read the task again." };
     const files: (AttachmentMeta & { issue?: string })[] = picked as AttachmentMeta[];
     // spec.md section 6.20.1: sub-task mode when the parent has sub-tasks and the user picked it, else when one is not done.
     const listed = issue.subtasks ?? [];
@@ -2369,7 +2387,15 @@ export function createTaskService(opts: TaskServiceOptions) {
     // The downloads come before the task row, so the interview of the same transaction reads the files.
     let fetched: Fetched[] = [];
     if (files.length) {
-      const got = await download(db, files);
+      // A 404 on a file of a stored text that this click did not read again: read the task issue once.
+      const got = await download(db, files, async (e) => {
+        if (!pr || !stored || renewed || e.issue !== undefined) return null;
+        const r = await fetchIssue(input.key);
+        if ("status" in r) return r;
+        storeContext(db, pr.id, input.key, r.issue, now(), true);
+        live.broadcast("changed", { prs: [pr.id] });
+        return (r.issue.attachments ?? []).some((a) => a.id === e.att);
+      });
       if ("status" in got) return got;
       fetched = got.fetched;
     }
@@ -2465,15 +2491,36 @@ export function createTaskService(opts: TaskServiceOptions) {
     return source ?? { status: 409, error: "Set up Jira in Settings first." };
   }
 
-  async function download(db: Database, files: (AttachmentMeta & { issue?: string })[]): Promise<{ fetched: Fetched[] } | TaskResult> {
+  // relist: on a 404, reads the list of the failed file again and tells if it still lists the ID. null: no new read.
+  async function download(
+    db: Database,
+    files: (AttachmentMeta & { issue?: string })[],
+    relist?: (e: TaskFileError) => Promise<boolean | TaskResult | null>,
+  ): Promise<{ fetched: Fetched[] } | TaskResult> {
     const source = await jira();
     if ("status" in source) return source;
     try {
       return { fetched: await fetchFiles(db, review.dataDir, source, files) };
     } catch (e) {
-      if (e instanceof TaskFileError) return { status: 502, error: e.message };
-      throw e;
+      if (!(e instanceof TaskFileError)) throw e;
+      const listed = e.kind === "not_found" && relist ? await relist(e) : null;
+      if (listed !== null && typeof listed === "object") return listed;
+      if (listed === false) return { status: 409, error: LIST_CHANGED };
+      return { status: 502, error: e.message };
     }
+  }
+
+  // The listing of att in the stored texts of a task: the task issue, then its sub-tasks. origin: of the text that lists it.
+  function listedFile(db: Database, t: TaskRow, att: string): { meta: AttachmentMeta & { issue?: string }; origin?: string } | null {
+    const i = taskIssue(db, t)?.issue;
+    const a = i?.attachments?.find((x) => x.id === att);
+    if (a) return { meta: a, origin: i?.origin };
+    for (const r of t.subtasks === 1 ? subtaskRows(db, t.id) : []) {
+      const s = r.issue_json === null ? null : (JSON.parse(r.issue_json) as IssueContext);
+      const b = s?.attachments?.find((x) => x.id === att);
+      if (b) return { meta: { ...b, issue: r.key }, origin: s?.origin };
+    }
+    return null;
   }
 
   // POST /api/tasks/issue (spec.md section 6.17): the summary and the attachments of a key before its task exists.
@@ -2503,18 +2550,30 @@ export function createTaskService(opts: TaskServiceOptions) {
       return { status: 200, task: taskDto(db, t) };
     }
     // spec.md section 6.20.3: a file of a sub-task goes to the folder of its key. The task cap counts the files of every issue.
-    let meta: (AttachmentMeta & { issue?: string }) | undefined = taskIssue(db, t)?.issue.attachments?.find((a) => a.id === att);
-    for (const r of t.subtasks === 1 && !meta ? subtaskRows(db, id) : []) {
-      const a = r.issue_json === null ? undefined : (JSON.parse(r.issue_json) as IssueContext).attachments?.find((x) => x.id === att);
-      if (a) {
-        meta = { ...a, issue: r.key };
-        break;
-      }
+    let hit = listedFile(db, t, att);
+    if (!hit) return { status: 404, error: "The task lists no such attachment." };
+    const source = await jira();
+    if ("status" in source) return source;
+    // A text from another Jira origin, or from before the origin field, lists IDs that this Jira may give to other files.
+    const renewed = hit.origin !== source.origin;
+    if (renewed) {
+      const r = await rereadTask(db, t);
+      if (r) return r;
+      const cur = taskRow(db, id);
+      hit = cur && listedFile(db, cur, att);
+      if (!hit) return { status: 409, error: LIST_CHANGED };
     }
-    if (!meta) return { status: 404, error: "The task lists no such attachment." };
+    const meta = hit.meta;
     const problem = pickProblem([meta], usedBytes(db, id));
     if (problem) return problem;
-    const got = await download(db, [meta]);
+    // A 404 on a text that this tick did not read again: read the texts of the task once.
+    const got = await download(db, [meta], async () => {
+      if (renewed) return null;
+      const r = await rereadTask(db, t);
+      if (r) return r;
+      const cur = taskRow(db, id);
+      return cur !== null && listedFile(db, cur, att) !== null;
+    });
     if ("status" in got) return got;
     // The task can go away during the download.
     const saved = db.transaction(() => {
@@ -3282,6 +3341,14 @@ export function createTaskService(opts: TaskServiceOptions) {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
+    const r = await rereadTask(db, t);
+    if (r) return r;
+    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
+  // The reads and saves of "Read Jira again". Returns a failure, or null.
+  async function rereadTask(db: Database, t: TaskRow): Promise<TaskResult | null> {
+    const id = t.id;
     const got = await fetchIssue(t.key);
     if ("status" in got) return got;
     let subs: { sub: IssueSubtask; issue: IssueContext | null }[] = [];
@@ -3310,7 +3377,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     })();
     if (t.subtasks === 1) statusReads.get(db)?.set(id, at);
     changed(id);
-    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+    return null;
   }
 
   // The key of a Jira route must be the parent or a sub-task of the task.

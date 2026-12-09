@@ -8,7 +8,7 @@ import { rmSync } from "node:fs";
 import { type AttachmentDto, type AttachmentMeta, listedOnly, MAX_PR_ATTACHMENT_BYTES } from "../../shared/dto";
 import { resolveFile, safeName, store, taskFileDir } from "../context/attachments";
 import { DOWNLOAD_FAILED } from "../context/routes";
-import { ContextError, type ContextSource } from "../context/source";
+import { ContextError, type ContextErrorKind, type ContextSource } from "../context/source";
 import { log } from "../log";
 
 // A downloaded file before its row. file: the path under <dataDir>/attachments. issue: the sub-task key of the file (spec.md section
@@ -24,8 +24,17 @@ export type Fetched = {
   issue?: string;
 };
 
-// The words of a failed download for the user. The Jira answer never reaches them.
-export class TaskFileError extends Error {}
+// The words of a failed download for the user. The Jira answer never reaches them. att: the attachment ID. issue: as in Fetched.
+export class TaskFileError extends Error {
+  constructor(
+    message: string,
+    readonly kind: ContextErrorKind,
+    readonly att: string,
+    readonly issue?: string,
+  ) {
+    super(message);
+  }
+}
 
 type Row = {
   att_id: string;
@@ -115,7 +124,7 @@ export async function fetchFiles(
       dropFetched(dataDir, out);
       if (!(e instanceof ContextError)) throw e;
       log(`Jira download for a task failed: ${e.message}`);
-      throw new TaskFileError(`${meta.filename}: ${DOWNLOAD_FAILED[e.kind]}`);
+      throw new TaskFileError(`${meta.filename}: ${DOWNLOAD_FAILED[e.kind]}`, e.kind, meta.id, issue);
     }
   }
   return out;

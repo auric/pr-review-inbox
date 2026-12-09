@@ -517,11 +517,13 @@ export function createJiraSource(opts: JiraOptions): ContextSource {
       texts,
       epic: typeof epic === "string" && JIRA_KEY.test(epic) ? epic : null,
       related: relatedOf(fields.issuelinks),
+      origin: url.origin,
     };
   }
 
   return {
     ...JIRA,
+    origin: url.origin,
     // serverInfo is optional: a failed read or an absent deploymentType does not block the check.
     async check() {
       const info = await get("/rest/api/2/serverInfo", serverInfo).catch(() => null);

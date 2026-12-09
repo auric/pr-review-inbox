@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { type Config, dbPath, writeConfig } from "../../src/server/config";
-import { createContextRoutes } from "../../src/server/context/routes";
+import { createContextRoutes, LIST_CHANGED } from "../../src/server/context/routes";
 import type { TaskFetchDto } from "../../src/server/context/task-fetch";
 import { taskFiles } from "../../src/server/context/task-file";
 import { createLive } from "../../src/server/live";
@@ -537,6 +537,87 @@ describe("task attachments (plan r3 S-ATT)", () => {
     expect(await res.json()).toEqual({ error: "No file manager opened the folder. Copy the path.", path: folder(s.pr) });
     expect((await post("ABC-404")).status).toBe(404);
     expect(opened.length).toBe(2);
+  });
+});
+
+describe("stale attachment IDs after a Jira migration", () => {
+  const base = (pr: number) => `/prs/${pr}/task-context/${ISSUE_KEY}`;
+  const reads = (j: FakeJira) => j.count("GET", `/rest/api/2/issue/${ISSUE_KEY}`);
+  const downloads = (j: FakeJira, from: number) => j.requests.slice(from).filter((r) => r.includes("/secure/attachment/"));
+  async function fetched() {
+    const s = setup();
+    await s.connect();
+    expect((await s.call("POST", base(s.pr))).status).toBe(200);
+    s.events.length = 0;
+    const download = async (att: string) => {
+      const res = await s.call("POST", `${base(s.pr)}/files/${att}`);
+      return { status: res.status, body: (await res.json()) as Partial<AttachmentDto> & { error?: string } };
+    };
+    const task = async () => ((await (await s.call("GET", `/prs/${s.pr}/task-context`)).json()) as TaskContextDto[])[0];
+    const stored = () =>
+      JSON.parse(
+        (s.db.query("SELECT json FROM task_context WHERE pr = $pr AND key = $key").get({ pr: s.pr, key: ISSUE_KEY }) as { json: string })
+          .json,
+      ) as IssueContext;
+    return { ...s, download, task, stored };
+  }
+
+  test("a 404 reads the issue once: a list without the ID gives 409 and saves the new IDs; downloaded files stay", async () => {
+    const s = await fetched();
+    expect(s.stored().origin).toBe(new URL(jira.url).origin);
+    expect((await s.download("10101")).status).toBe(200);
+    jira.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+    const [read, from] = [reads(jira), jira.requests.length];
+    expect(await s.download("10100")).toEqual({ status: 409, body: { error: LIST_CHANGED } });
+    expect(downloads(jira, from)).toEqual([`GET ${attachmentPath("10100", "screenshot.png")}`]);
+    expect(reads(jira)).toBe(read + 1);
+    const t = await s.task();
+    expect(t?.attachments?.map((a) => a.id)).toEqual(["20100", "20101"]);
+    expect(t?.files.map((f) => f.id)).toEqual(["10101"]);
+    expect(s.events).toContainEqual({ event: "changed", data: { prs: [s.pr] } });
+    expect((await s.download("20100")).status).toBe(200);
+    expect(reads(jira)).toBe(read + 1);
+  });
+
+  test("a 404 on an ID that the new read still lists gives the 502 text and no second read", async () => {
+    const s = await fetched();
+    delete jira.routes[key("GET", attachmentPath("10100", "screenshot.png"))];
+    const read = reads(jira);
+    expect(await s.download("10100")).toEqual({ status: 502, body: { error: "Jira has no such file, or the token may not see it." } });
+    expect(reads(jira)).toBe(read + 1);
+  });
+
+  test("a new Jira origin makes the saved text stale: the download reads the new Jira first and never asks it for the old ID", async () => {
+    const s = await fetched();
+    const next = startFakeJira();
+    try {
+      next.renumber(ISSUE_KEY, { "10100": "20100", "10101": "20101" });
+      // The old ID names another file on the new Jira.
+      next.routes[key("GET", attachmentPath("10100", "screenshot.png"))] = { status: 200, body: logOf(2048) };
+      expect((await s.call("PUT", "/settings/jira", { baseUrl: next.url, token: JIRA_TOKEN })).status).toBe(200);
+      const from = next.requests.length;
+      expect(await s.download("10100")).toEqual({ status: 409, body: { error: LIST_CHANGED } });
+      expect(downloads(next, from)).toEqual([]);
+      expect(reads(next)).toBe(1);
+      expect(s.stored().origin).toBe(new URL(next.url).origin);
+      expect((await s.task())?.attachments?.map((a) => a.id)).toEqual(["20100", "20101"]);
+      const mid = next.requests.length;
+      expect((await s.download("20100")).status).toBe(200);
+      expect(next.requests.slice(mid)).toEqual([`GET ${attachmentPath("20100", "screenshot.png")}`]);
+    } finally {
+      next.stop();
+    }
+  });
+
+  test("a text saved before the origin field reads the issue once, then downloads", async () => {
+    const s = await fetched();
+    const { origin: _, ...old } = s.stored();
+    s.db.query("UPDATE task_context SET json = $json WHERE pr = $pr").run({ json: JSON.stringify(old), pr: s.pr });
+    const [read, from] = [reads(jira), jira.requests.length];
+    expect((await s.download("10100")).status).toBe(200);
+    expect(reads(jira)).toBe(read + 1);
+    expect(downloads(jira, from)).toEqual([`GET ${attachmentPath("10100", "screenshot.png")}`]);
+    expect(s.stored().origin).toBe(new URL(jira.url).origin);
   });
 });
 

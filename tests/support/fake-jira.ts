@@ -121,6 +121,20 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
     serve(a, a.body);
   }
 
+  // A Jira migration: the issue lists its attachments under new IDs, and the old IDs answer 404. ids: old ID to new ID.
+  function renumber(issueKey: string, ids: Record<string, string>) {
+    const issue = issues.get(issueKey);
+    if (!issue) throw new Error(`No issue ${issueKey}.`);
+    const path = (id: string, filename: string) => key("GET", media ? cloudAttachmentPath(id) : attachmentPath(id, filename));
+    for (const a of issue.fields.attachment) {
+      const id = ids[a.id];
+      if (!id) continue;
+      fake.routes[path(id, a.filename)] = fake.routes[path(a.id, a.filename)] as Reply;
+      delete fake.routes[path(a.id, a.filename)];
+      a.id = id;
+    }
+  }
+
   // Sub-tasks (spec.md section 6.20). Shapes follow the Jira 9.12.0 REST docs (issue-getIssue, issue-getTransitions). The parent gets
   // subtasks, issuelinks, and one comment with a file link. Each sub-task gets parent. Every issue gets transitions.
   // The transition POST needs JSON and X-Atlassian-Token: no-check, as the app sends it. Real Jira may not need the header.
@@ -426,6 +440,7 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
     count,
     transitions,
     attach,
+    renumber,
     media,
     stop() {
       stop();

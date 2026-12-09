@@ -1138,6 +1138,8 @@ export type IssueContext = {
   related?: IssueRelated[];
   // The parent text, else the epic text. null: the read failed. Absent: no parent and no epic, or a row stored before WP-JC1.
   parentIssue?: IssueParent | null;
+  // The origin of the Jira that gave the text. Attachment IDs are valid only there. Absent: a row stored before this field.
+  origin?: string;
 };
 export type IssueParent = Pick<IssueContext, "key" | "summary" | "status" | "description" | "truncated" | "format">;
 export type IssueRelated = {

@@ -61,7 +61,7 @@ import {
 import { api } from "../api";
 import { formatRoute } from "../lib/route";
 import { useSkills } from "../meta";
-import { read, useSettings } from "../shell/data";
+import { ApiError, read, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
 import { loadLastProfile, putBrief, useSaveProfile } from "./data";
@@ -268,11 +268,8 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
   const hasFile = (att: string, has: boolean) => (rs: AttachmentRow[]) => !!rs.find((r) => r.id === att)?.file === has;
   const act = async (r: AttachmentRow, what: FileAct, quiet = false) => {
     setBusy((b) => new Set(b).add(r.id));
-    setErrors((m) => {
-      const n = new Map(m);
-      n.delete(r.id);
-      return n;
-    });
+    // An error of a file that the list no longer shows ends with the next action.
+    setErrors((m) => new Map([...m].filter(([id]) => id !== r.id && rows.some((x) => x.id === id))));
     try {
       if (what === "download") await downloadFile(qc, pr, t.key, r.id);
       else if (what === "delete") await deleteFile(qc, pr, t.key, r.id);
@@ -283,7 +280,8 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
       const message = (e as Error).message;
       setErrors((m) => new Map(m).set(r.id, message));
       if (!quiet) announce(`${r.filename}: ${message}`);
-      return false;
+      // The status of the failed request, 0 without one.
+      return e instanceof ApiError ? e.status : 0;
     } finally {
       setBusy((b) => {
         const n = new Set(b);
@@ -294,10 +292,10 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
   };
   // Download and Delete take their own button away.
   const download = async (r: AttachmentRow) => {
-    if (await act(r, "download")) focus([`${base}-${r.id}-save`], hasFile(r.id, true));
+    if ((await act(r, "download")) === true) focus([`${base}-${r.id}-save`], hasFile(r.id, true));
   };
   const remove = async (r: AttachmentRow) => {
-    if (await act(r, "delete")) focus([`${base}-${r.id}-dl`, `${base}-h`], hasFile(r.id, false));
+    if ((await act(r, "delete")) === true) focus([`${base}-${r.id}-dl`, `${base}-h`], hasFile(r.id, false));
   };
   // One request after the other, so the tracker never gets parallel downloads from the app.
   const downloadAll = async () => {
@@ -306,10 +304,13 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
     let last: AttachmentRow | undefined;
     for (const [i, r] of todo.entries()) {
       setAll(`Downloading ${i + 1} of ${todo.length}…`);
-      if (await act(r, "download", true)) {
+      const done = await act(r, "download", true);
+      if (done === true) {
         ok++;
         last = r;
       }
+      // 409: the list or the settings changed, so the next files of this list fail too.
+      if (done === 409) break;
     }
     setAll(null);
     announce(
@@ -345,6 +346,8 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
 
   const todo = rows.filter(canDownload).length;
   const shown = asked.current;
+  // The errors of files that a new list no longer shows.
+  const lost = [...new Set([...errors].filter(([id]) => !rows.some((r) => r.id === id)).map(([, m]) => m))];
   return (
     <section aria-labelledby={`${base}-h`} className="grid gap-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -406,6 +409,12 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
             </div>
           )}
         </div>
+      )}
+      {lost.length > 0 && (
+        <p className="m-0 flex items-start gap-1.5 text-xs text-destructive">
+          <CircleAlert aria-hidden className={icon} />
+          {lost.join(" ")}
+        </p>
       )}
       <ul className="m-0 grid list-none rounded-md border p-0">
         {rows.map((r) => {

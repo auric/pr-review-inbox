@@ -177,7 +177,9 @@ describe("Jira client", () => {
       texts: [],
       epic: null,
       related: [],
+      origin: new URL(fake.url).origin,
     });
+    expect(source.origin).toBe(new URL(fake.url).origin);
     // Links to Jira resolve against the configured base. The attachment image becomes a token, never a remote image.
     expect(issue.description).toContain("| Flush \\| now | Alex Smith |");
     expect(issue.description).toContain(`[![image 10100](attachment:10100)](${fake.url}/secure/attachment/10100/screenshot.png)`);
