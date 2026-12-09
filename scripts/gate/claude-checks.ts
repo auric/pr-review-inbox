@@ -53,6 +53,7 @@ import {
 import { runnerDefaults } from "../../src/server/review/defaults";
 import { git } from "../../src/server/review/git";
 import { createStreamParser, type StreamState } from "../../src/server/review/stream";
+import { claudeJsonPath } from "../../src/server/review/user-mcp";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { hostsOf, rulePath, type ShellSpec, shellEnv, shellGitConfig } from "../../src/server/tasks/shell";
 import { openWorktree } from "../../src/server/tasks/worktree";
@@ -71,18 +72,18 @@ import {
 import { implementResult, interviewResult, type ShellMode, specResult } from "../../src/shared/task";
 import { advisorInInit, advisorOff, advisorOn, advisorStream, advisorTools, counts, flagEffect, namesModel } from "./advisor";
 import {
+  ALLOWLIST,
   B39_KEY,
   type Candidate,
   controlReply,
+  deniedFor,
   initializeLine,
   isUserLine,
-  LIST_MAX_MS,
   type Listing,
   listingArgs,
   PLACEHOLDER,
-  POLL_MS,
-  pending,
   pickCandidate,
+  pollStatus,
   proxyMcp,
   Redactor,
   STUB_MODE,
@@ -92,6 +93,7 @@ import {
   u119,
   u120,
   u121,
+  u121Allowlist,
   u122,
   u122Agents,
   u122Args,
@@ -4872,11 +4874,21 @@ async function b38() {
 }
 
 // ---------- B39: claude.ai connectors through mcp_status (docs/plans/review-v2/claude-connectors.md section 4, U118 to U123) ----------
-// The five listing processes send no prompt. They make no model call and count against no call cap. U122 and U123 make at most 2
+// The six listing processes send no prompt. They make no model call and count against no call cap. U122 and U123 make at most 2
 // haiku calls. Raw files hold only the Redactor output. The gate changes no user config.
 const B39_REPLY_MS = 20_000;
 const B39_EXIT_MS = 10_000;
 const B39_HARD_MS = 90_000;
+
+// Every key of mcpServers in the user config, valid or not. A missing file or bad JSON gives none.
+function userServerKeys(): string[] {
+  try {
+    const j = JSON.parse(readFileSync(claudeJsonPath(), "utf8")) as { mcpServers?: unknown };
+    return j.mcpServers && typeof j.mcpServers === "object" && !Array.isArray(j.mcpServers) ? Object.keys(j.mcpServers) : [];
+  } catch {
+    return [];
+  }
+}
 
 async function b39List(name: string, args: string[], init: boolean, red: Redactor): Promise<Listing> {
   const sent: string[] = [];
@@ -4891,7 +4903,7 @@ async function b39List(name: string, args: string[], init: boolean, red: Redacto
   };
   if (DRY) {
     const lines = [...(init ? [initializeLine("init-1")] : []), statusLine("status-1")].map((l) => l.trim());
-    const shown = args.map((a) => (a.length > 120 ? `<${a.length} chars>` : redact(a)));
+    const shown = args.map((a) => (a.length > 120 ? `<${a.length} chars>` : red.text(redact(a))));
     console.log(`dry-run ${name}: cwd=<new empty temp folder> argv=${JSON.stringify(shown)} stdin=${JSON.stringify(lines)}`);
     return listing;
   }
@@ -4933,16 +4945,12 @@ async function b39List(name: string, args: string[], init: boolean, red: Redacto
       send(initializeLine("init-1"));
       await wait("init-1", B39_REPLY_MS);
     }
-    const start = Date.now();
-    for (let i = 1; ; i++) {
-      listing.polls = i;
-      const id = `status-${i}`;
+    const polled = await pollStatus((id) => {
       send(statusLine(id));
-      const r = await wait(id, B39_REPLY_MS);
-      if (r) listing.reply = r;
-      if (!r || !pending(r.rows) || Date.now() - start >= LIST_MAX_MS) break;
-      await Bun.sleep(POLL_MS);
-    }
+      return wait(id, B39_REPLY_MS);
+    });
+    listing.reply = polled.reply;
+    listing.polls = polled.polls;
     quiet(() => sink.end());
     const self = await Promise.race([done.then(() => true), Bun.sleep(B39_EXIT_MS).then(() => false)]);
     if (!self) {
@@ -4990,16 +4998,21 @@ async function b39() {
     writeJson(stub, {
       mcpServers: { [STUB_NAME]: { command: slash(BUN), args: [slash(STUB), slash(join(app, "stub-calls.log")), FACT, STUB_MODE] } },
     });
+    // Run 1: the serverUrl allowlist also stops every connector. So the U118, U119, and U122 listings pass no settings.
     const withInit = await safe("list-init", () => b39List("b39-list-init", listingArgs(), true, red));
     const bare = await safe("list-bare", () => b39List("b39-list-bare", listingArgs(), false, red));
     // The stub listings use the U118 variant that answered. Without any answer, they keep initialize, as the Agent SDK sends it.
     const init = !!withInit?.reply?.rows || !bare?.reply?.rows;
-    const strict = await safe("strict-stub", () =>
-      b39List("b39-strict-stub", listingArgs({ allowlist: false, strict: true, mcpConfig: stub }), init, red),
+    const strict = await safe("strict-stub", () => b39List("b39-strict-stub", listingArgs({ strict: true, mcpConfig: stub }), init, red));
+    const allow = await safe("allow-stub", () =>
+      b39List("b39-allow-stub", listingArgs({ settings: ALLOWLIST, mcpConfig: stub }), init, red),
     );
-    const allow = await safe("allow-stub", () => b39List("b39-allow-stub", listingArgs({ mcpConfig: stub }), init, red));
-    const open = await safe("noallow-stub", () =>
-      b39List("b39-noallow-stub", listingArgs({ allowlist: false, mcpConfig: stub }), init, red),
+    const open = await safe("noallow-stub", () => b39List("b39-noallow-stub", listingArgs({ mcpConfig: stub }), init, red));
+    // The redactor learns the user server names first, so no saved file or printed line shows them.
+    const userKeys = userServerKeys();
+    for (const k of userKeys) red.server(k, false);
+    const deny = await safe("deny-stub", () =>
+      b39List("b39-deny-stub", listingArgs({ settings: deniedFor([STUB_NAME, ...userKeys]), mcpConfig: stub }), init, red),
     );
 
     const rows = withInit?.reply?.rows ?? bare?.reply?.rows;
@@ -5034,7 +5047,7 @@ async function b39() {
         }),
       );
     }
-    if (DRY) return dry("B39", `listing processes=5 (no model call); key=${B39_KEY}`);
+    if (DRY) return dry("B39", `listing processes=6 (no model call); key=${B39_KEY}`);
 
     const put = (f: { id: string; status: Status; evidence: string }) => push(`B39.${f.id}`, f.status, red.text(f.evidence));
     const lost = (id: string, tag: string) =>
@@ -5045,10 +5058,11 @@ async function b39() {
     put(u119(rows));
     if (strict) put(u120(strict.reply?.rows));
     else lost("U120", "strict-stub");
-    if (allow && open) put(u121(allow.reply?.rows, open.reply?.rows));
-    else lost("U121", allow ? "noallow-stub" : "allow-stub");
+    if (deny && open) put(u121(deny.reply?.rows, open.reply?.rows));
+    else lost("U121", deny ? "noallow-stub" : "deny-stub");
+    if (allow && open) put(u121Allowlist(allow.reply?.rows, open.reply?.rows));
     const ran = (r: Run | undefined) => (r ? { events: r.events, exit: r.exit } : undefined);
-    put(u122(found, ran(r122)));
+    put(u122(found, ran(r122), rows));
     if (found?.row.proxy && !r122) lost("U122.run", "u122");
     put(u123(found, ran(r123)));
     push("B39.version", "INFO", `claude --version=${cliVersion}`);

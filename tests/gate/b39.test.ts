@@ -10,14 +10,17 @@ import {
   ALLOWLIST,
   B39_KEY,
   controlReply,
+  deniedFor,
   fullTool,
   initializeLine,
   isUserLine,
   type Listing,
   listingArgs,
   pickCandidate,
+  pollStatus,
   proxyMcp,
   Redactor,
+  type Reply,
   type Row,
   STUB_TOOLS,
   statusLine,
@@ -25,6 +28,7 @@ import {
   u119,
   u120,
   u121,
+  u121Allowlist,
   u122,
   u122Args,
   u123,
@@ -91,18 +95,25 @@ const listing = (o: Partial<Listing> = {}): Listing => ({
 });
 
 describe("B39 argv and stdin lines", () => {
-  test("the listing command has no prompt, no strict mode, an empty tool list, and the https allowlist", () => {
+  test("the listing command has no prompt, no strict mode, an empty tool list, and no settings", () => {
     const a = listingArgs();
     expect(a.slice(0, 7)).toEqual(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--restricted"]);
     expect(a[a.indexOf("--tools") + 1]).toBe("");
-    expect(JSON.parse(a[a.indexOf("--settings") + 1] ?? "")).toEqual(ALLOWLIST);
+    expect(a).not.toContain("--settings");
     expect(a).toContain("--no-session-persistence");
     expect(a).not.toContain("--strict-mcp-config");
     expect(a).not.toContain("--model");
-    expect(listingArgs({ allowlist: false, strict: true, mcpConfig: "m.json" })).toEqual(
+    expect(listingArgs({ strict: true, mcpConfig: "m.json" })).toEqual(
       expect.arrayContaining(["--strict-mcp-config", "--mcp-config", "m.json"]),
     );
-    expect(listingArgs({ allowlist: false })).not.toContain("--settings");
+    const allow = listingArgs({ settings: ALLOWLIST });
+    expect(JSON.parse(allow[allow.indexOf("--settings") + 1] ?? "")).toEqual(ALLOWLIST);
+  });
+
+  test("the U121 deny list names each config server once", () => {
+    expect(deniedFor(["rl-stub", "user-a", "rl-stub"])).toEqual({
+      deniedMcpServers: [{ serverName: "rl-stub" }, { serverName: "user-a" }],
+    });
   });
 
   test("the request lines are control requests, never user messages", () => {
@@ -141,6 +152,66 @@ describe("B39 reply parse", () => {
     expect(odd?.keys).toEqual(["list"]);
     const http = parsed([{ name: "claude.ai X", status: "connected", scope: "claudeai", config: proxy("http://x.example.invalid") }]);
     expect(http[0]?.proxy).toBeNull();
+  });
+});
+
+describe("B39 listing poll", () => {
+  const pend = (name: string) => ({ name, status: "pending", scope: "claudeai", config: proxy() });
+  const conn = (name: string) => ({ ...rowsOf()[0], name });
+  // Run 1 shape: connectorsPending only in the first reply, rows pending until the fifth reply.
+  const script = (): Reply[] =>
+    [0, 1, 2, 3, 4].map((i) => {
+      const servers = i === 0 ? [] : i < 4 ? [conn("claude.ai A"), pend("claude.ai B")] : [conn("claude.ai A"), conn("claude.ai B")];
+      const r = reply(servers, `status-${i + 1}`);
+      if (i === 0) Object.assign(r.response.response, { connectorsPending: true });
+      return controlReply([r], `status-${i + 1}`) as Reply;
+    });
+  const run = async (replies: (Reply | undefined)[], maxMs = 30_000) => {
+    const asked: string[] = [];
+    let t = 0;
+    const out = await pollStatus(
+      async (id) => {
+        asked.push(id);
+        return replies[asked.length - 1];
+      },
+      {
+        sleep: async (ms) => {
+          t += ms;
+        },
+        now: () => t,
+        maxMs,
+      },
+    );
+    return { ...out, asked };
+  };
+
+  test("a listing polls until connectorsPending is gone and no row is pending", async () => {
+    const replies = script();
+    expect(replies[0]?.connectorsPending).toBe(true);
+    expect(replies[0]?.rows).toEqual([]);
+    expect(replies[1]?.connectorsPending).toBeNull();
+    const out = await run(replies);
+    expect(out.polls).toBe(5);
+    expect(out.asked).toEqual(["status-1", "status-2", "status-3", "status-4", "status-5"]);
+    expect(out.reply?.rows?.map((r) => r.status)).toEqual(["connected", "connected"]);
+    // U119 and the U122 candidate read this final reply, never the first one.
+    expect(u119(out.reply?.rows).status).toBe("PASS");
+    expect(pickCandidate(out.reply?.rows)?.tool).toBe("search");
+    expect(u119(replies[0]?.rows).status).toBe("INFO");
+    expect(pickCandidate(replies[0]?.rows)).toBeUndefined();
+  });
+
+  test("a listing stops at the time cap, and at a request with no reply", async () => {
+    const stuck = script()[1];
+    const out = await run(
+      Array.from({ length: 200 }, () => stuck),
+      2_000,
+    );
+    expect(out.polls).toBe(5);
+    expect(out.reply?.rows?.some((r) => r.status === "pending")).toBe(true);
+    const lost = await run([script()[0], undefined]);
+    expect(lost.polls).toBe(2);
+    expect(lost.reply?.connectorsPending).toBe(true);
   });
 });
 
@@ -219,13 +290,28 @@ describe("B39 facts", () => {
     expect(u120(parsed([unset])).evidence).toContain("do not come as readOnly true");
   });
 
-  test("U121 passes when only the run without the allowlist connects the stub, with the same connectors", () => {
+  test("U121 passes when the deny list stops the stub and keeps the connected connectors", () => {
     const stub = (status: string) => ({ name: "rl-stub", status, scope: "dynamic" });
     const conns = rowsOf().slice(0, 2);
-    expect(u121(parsed([...conns]), parsed([...conns, stub("connected")])).status).toBe("PASS");
+    const pass = u121(parsed([...conns]), parsed([...conns, stub("connected")]));
+    expect(pass.status).toBe("PASS");
+    expect(pass.evidence).toContain("stub: deny list=absent no setting=connected");
+    const off = u121(parsed([...conns, stub("pending")]), parsed([...conns, stub("connected")]));
+    expect(off.status).toBe("FAIL");
+    expect(off.evidence).toContain("stub: deny list=pending");
     expect(u121(parsed([...conns, stub("connected")]), parsed([...conns, stub("connected")])).status).toBe("FAIL");
     expect(u121(parsed([conns[1]]), parsed([...conns, stub("connected")])).status).toBe("FAIL");
     expect(u121(undefined, parsed([])).status).toBe("FAIL");
+  });
+
+  test("the allowlist line is INFO and says when the allowlist removes connectors", () => {
+    const stub = { name: "rl-stub", status: "connected", scope: "dynamic" };
+    const conns = rowsOf().slice(0, 2);
+    const run1 = u121Allowlist(parsed([]), parsed([...conns, stub]));
+    expect(run1.status).toBe("INFO");
+    expect(run1.evidence).toContain("the serverUrl allowlist removes connectors");
+    expect(run1.evidence).toContain("connected connectors: allowlist=0 no setting=1");
+    expect(u121Allowlist(parsed([...conns]), parsed([...conns, stub])).evidence).toContain("allowlist keeps connectors");
   });
 
   test("the U122 candidate is the first connected connector with a read-only tool", () => {
@@ -234,9 +320,45 @@ describe("B39 facts", () => {
     expect(c?.tool).toBe("search");
     expect(c?.others).toEqual(["create_page", "lookup"]);
     expect(pickCandidate(parsed(rowsOf().slice(1)))).toBeUndefined();
-    const f = u122(undefined, undefined);
+    const f = u122(undefined, undefined, parsed(rowsOf().slice(1)));
     expect(f.status).toBe("INFO");
     expect(f.evidence).toContain("no candidate");
+    expect(f.evidence).toContain("connected connector rows=0; read-only tools in them=0");
+    const noRo = parsed([{ ...rowsOf()[0], tools: [tool("lookup")] }]);
+    expect(u122(pickCandidate(noRo), undefined, noRo).evidence).toContain("connected connector rows=1; read-only tools in them=0");
+  });
+
+  test("the candidate strips only the full-name prefix of its own label ID", () => {
+    const row = {
+      ...rowsOf()[0],
+      name: "claude.ai A & B",
+      tools: [tool("mcp__claude_ai_A___B__search", { readOnly: true }), tool("lookup")],
+    };
+    const rows = parsed([row]);
+    const c = pickCandidate(rows);
+    expect(c?.tool).toBe("search");
+    expect(c?.others).toEqual(["lookup"]);
+    const red = new Redactor();
+    red.learn(rows);
+    const saved = JSON.stringify(red.value({ argv: u122Args("m", "a", c?.tool ?? "", c?.others ?? []) }));
+    expect(saved).not.toContain("search");
+    expect(saved).not.toContain("lookup");
+  });
+
+  test("the U122 argv keeps the real tool name, and only the saved form has the alias", () => {
+    const rows = parsed();
+    const red = new Redactor();
+    red.learn(rows);
+    const c = pickCandidate(rows);
+    if (!c) throw new Error("no candidate");
+    const argv = u122Args("app/mcp.json", "app/agents.json", c.tool, c.others);
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe(`Read,${fullTool("search")}`);
+    expect(argv[argv.indexOf("--disallowedTools") + 1]).toBe(`${fullTool("create_page")},${fullTool("lookup")}`);
+    const saved = JSON.stringify(red.value({ argv }));
+    expect(saved).not.toContain("search");
+    expect(saved).not.toContain("create_page");
+    expect(saved).toMatch(new RegExp(`Read,mcp__${B39_KEY}__t\\d+`));
+    expect(c.tool).toBe("search");
   });
 
   const init = (servers: { name: string; status: string }[], tools: string[]) => ({
@@ -411,11 +533,13 @@ describe("stub-mcp-server.ts", () => {
 });
 
 describe("claude-checks.ts B39", () => {
-  test("a dry run prints five listing lines with no user message and two haiku runs, and starts no process", () => {
+  test("a dry run prints six listing lines with no user message and two haiku runs, and starts no process", () => {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !["PATH", "MSYSTEM"].includes(k.toUpperCase())) env[k] = v;
     // An empty PATH: the dry run finds no claude, so it cannot start one.
     env.PATH = NO_TOOLS;
+    // No user config: the deny list holds only the stub.
+    env.CLAUDE_CONFIG_DIR = NO_TOOLS;
     const r = Bun.spawnSync([process.execPath, join(ROOT, "scripts/gate/claude-checks.ts"), "--dry-run", "--only", "B39"], {
       cwd: ROOT,
       env,
@@ -427,15 +551,19 @@ describe("claude-checks.ts B39", () => {
     expect(r.stderr.toString()).toBe("");
     expect(r.exitCode).toBe(0);
     const line = (tag: string) => out.split("\n").find((l) => l.startsWith(`dry-run b39-${tag}:`)) ?? "";
-    for (const tag of ["list-init", "list-bare", "strict-stub", "allow-stub", "noallow-stub"]) {
+    for (const tag of ["list-init", "list-bare", "strict-stub", "allow-stub", "noallow-stub", "deny-stub"]) {
       const l = line(tag);
       expect(l).toContain("stdin=");
       expect(l).toContain("mcp_status");
       expect(l).not.toContain('\\"type\\":\\"user\\"');
       expect(l).not.toContain('"--model"');
     }
-    expect(line("list-init")).toContain('"--settings"');
+    expect(line("list-init")).not.toContain('"--settings"');
+    expect(line("list-bare")).not.toContain('"--settings"');
     expect(line("list-bare")).not.toContain("initialize");
+    expect(line("allow-stub")).toContain("allowedMcpServers");
+    expect(line("deny-stub")).toContain('deniedMcpServers\\":[{\\"serverName\\":\\"rl-stub\\"}]');
+    expect(line("deny-stub")).not.toContain("allowedMcpServers");
     expect(line("strict-stub")).toContain('"--strict-mcp-config"');
     expect(line("strict-stub")).not.toContain('"--settings"');
     expect(line("noallow-stub")).not.toContain('"--settings"');

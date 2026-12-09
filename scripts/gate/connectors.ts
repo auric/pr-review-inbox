@@ -19,7 +19,10 @@ export const STUB_MODE = "three-tools";
 export const STUB_TOOLS = { readOnly: "read_fact", destructive: "drop_fact", unmarked: "plain_fact" } as const;
 // The mcp.json key of the U122 connector. It passes the app NAME rule (claude-connectors.md D1).
 export const B39_KEY = "claude_ai_C1";
+// Run 1 (2026-12-08): this allowlist also stops every connector (U121 FAIL). Only the allow-stub INFO run uses it.
 export const ALLOWLIST = { allowedMcpServers: [{ serverUrl: "https://*" }] };
+// The U121 fallback: one serverName entry per server of the stub config and of the user config.
+export const deniedFor = (names: readonly string[]) => ({ deniedMcpServers: [...new Set(names)].map((serverName) => ({ serverName })) });
 // D2: ask again every 500 ms while a row is pending, for at most 30 s.
 export const POLL_MS = 500;
 export const LIST_MAX_MS = 30_000;
@@ -32,8 +35,8 @@ export const PLACEHOLDER = {
 };
 
 // ---------- argv and stdin ----------
-// D2 listing command. allowlist false drops --settings (U120, U121). strict and mcpConfig serve U120 and U121.
-export function listingArgs(o: { allowlist?: boolean; strict?: boolean; mcpConfig?: string } = {}) {
+// D2 listing command. settings, strict, and mcpConfig serve U120 and U121.
+export function listingArgs(o: { settings?: Obj; strict?: boolean; mcpConfig?: string } = {}) {
   return [
     "-p",
     "--input-format",
@@ -44,7 +47,7 @@ export function listingArgs(o: { allowlist?: boolean; strict?: boolean; mcpConfi
     "--restricted",
     "--tools",
     "",
-    ...(o.allowlist === false ? [] : ["--settings", JSON.stringify(ALLOWLIST)]),
+    ...(o.settings ? ["--settings", JSON.stringify(o.settings)] : []),
     ...(o.strict ? ["--strict-mcp-config"] : []),
     ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
     "--no-session-persistence",
@@ -111,7 +114,8 @@ export type Row = {
   proxy: { url: string; id: string } | null;
   tools: Tool[] | null;
 };
-export type Reply = { subtype: string | null; keys: string[]; rows: Row[] | null; error: boolean };
+// connectorsPending: null when the key is absent. Run 1 sent it only in the first reply.
+export type Reply = { subtype: string | null; keys: string[]; rows: Row[] | null; error: boolean; connectorsPending: boolean | null };
 
 function rowOf(v: Obj): Row {
   const c = isObj(v.config) ? v.config : null;
@@ -148,11 +152,29 @@ export function controlReply(events: unknown[], id: string): Reply | undefined {
     keys: body ? Object.keys(body).sort() : [],
     rows: Array.isArray(servers) ? servers.filter(isObj).map(rowOf) : null,
     error: r.subtype === "error" || r.error !== undefined,
+    connectorsPending: typeof body?.connectorsPending === "boolean" ? body.connectorsPending : null,
   };
 }
 
 export const isConnector = (r: Row) => r.scope === "claudeai" || r.configType === "claudeai-proxy" || r.name.startsWith("claude.ai ");
 export const pending = (rows: Row[] | null | undefined) => !!rows?.some((r) => r.status === "pending");
+export const stillPending = (r: Reply) => r.connectorsPending === true || pending(r.rows);
+
+// D2 poll: ask again every pollMs while stillPending, for at most maxMs. It stops at the first request with no reply.
+export async function pollStatus(
+  ask: (id: string) => Promise<Reply | undefined>,
+  o: { pollMs?: number; maxMs?: number; sleep?: (ms: number) => Promise<unknown>; now?: () => number } = {},
+) {
+  const { pollMs = POLL_MS, maxMs = LIST_MAX_MS, sleep = Bun.sleep, now = Date.now } = o;
+  const start = now();
+  let reply: Reply | undefined;
+  for (let polls = 1; ; polls++) {
+    const r = await ask(`status-${polls}`);
+    if (r) reply = r;
+    if (!r || !stillPending(r) || now() - start >= maxMs) return { reply, polls };
+    await sleep(pollMs);
+  }
+}
 const toolOf = (r: Row | undefined, name: string) => r?.tools?.find((t) => t.name === name || t.name.endsWith(`__${name}`));
 const countBy = (rows: Row[]) => {
   const n: Record<string, number> = {};
@@ -265,22 +287,38 @@ export function u120(rows: Row[] | null | undefined): Fact {
   };
 }
 
-// U121: the allowlist stops the stdio stub and keeps the connectors.
-export function u121(withList: Row[] | null | undefined, without: Row[] | null | undefined): Fact {
-  if (!withList || !without)
+// Stub status and connected connector count of one stub listing.
+const stubOf = (rows: Row[]) => rows.find((r) => r.name === STUB_NAME)?.status ?? "absent";
+const liveOf = (rows: Row[]) => rows.filter((r) => isConnector(r) && r.status === "connected").length;
+const othersOf = (rows: Row[]) => rows.filter((r) => r.name !== STUB_NAME && !isConnector(r)).length;
+const compare = (tag: string, a: Row[], b: Row[]) =>
+  `stub: ${tag}=${stubOf(a)} no setting=${stubOf(b)}; connected connectors: ${tag}=${liveOf(a)} no setting=${liveOf(b)}; other rows: ${tag}=${othersOf(a)} no setting=${othersOf(b)}`;
+
+// U121: deniedMcpServers with each config server name stops the stdio stub and keeps the connectors.
+export function u121(denied: Row[] | null | undefined, without: Row[] | null | undefined): Fact {
+  if (!denied || !without)
     return {
       id: "U121",
       status: "FAIL",
-      evidence: `rows: allowlist=${withList?.length ?? "none"} no allowlist=${without?.length ?? "none"}`,
+      evidence: `rows: deny list=${denied?.length ?? "none"} no setting=${without?.length ?? "none"}`,
     };
-  const stub = (rows: Row[]) => rows.find((r) => r.name === STUB_NAME)?.status ?? "absent";
-  const live = (rows: Row[]) => rows.filter((r) => isConnector(r) && r.status === "connected").length;
-  const [sa, sb, ca, cb] = [stub(withList), stub(without), live(withList), live(without)];
-  const ok = sa !== "connected" && sb === "connected" && ca === cb;
+  const ok = stubOf(denied) === "absent" && stubOf(without) === "connected" && liveOf(denied) === liveOf(without);
+  return { id: "U121", status: ok ? "PASS" : "FAIL", evidence: compare("deny list", denied, without) };
+}
+
+// INFO: the run-1 form, allowedMcpServers with serverUrl https://*.
+export function u121Allowlist(allow: Row[] | null | undefined, without: Row[] | null | undefined): Fact {
+  if (!allow || !without)
+    return {
+      id: "U121.allowlist",
+      status: "INFO",
+      evidence: `rows: allowlist=${allow?.length ?? "none"} no setting=${without?.length ?? "none"}`,
+    };
+  const verb = liveOf(allow) < liveOf(without) ? "removes" : "keeps";
   return {
-    id: "U121",
-    status: ok ? "PASS" : "FAIL",
-    evidence: `stub: allowlist=${sa} no allowlist=${sb}; connected connectors: allowlist=${ca} no allowlist=${cb}; other rows: allowlist=${withList.filter((r) => r.name !== STUB_NAME && !isConnector(r)).length} no allowlist=${without.filter((r) => r.name !== STUB_NAME && !isConnector(r)).length}`,
+    id: "U121.allowlist",
+    status: "INFO",
+    evidence: `the serverUrl allowlist ${verb} connectors; ${compare("allowlist", allow, without)}`,
   };
 }
 
@@ -291,10 +329,14 @@ export function pickCandidate(rows: Row[] | null | undefined): Candidate | undef
     if (!isConnector(row) || row.status !== "connected") continue;
     const ro = row.tools?.find((t) => t.marks?.readOnly === true);
     if (!ro) continue;
-    const bare = (n: string) => n.replace(/^mcp__.*?__/, "");
-    return { row, tool: bare(ro.name), others: (row.tools ?? []).filter((t) => t !== ro).map((t) => bare(t.name)) };
+    return { row, tool: bareTool(row, ro.name), others: (row.tools ?? []).filter((t) => t !== ro).map((t) => bareTool(row, t.name)) };
   }
   return undefined;
+}
+// D1: a full name is mcp__<idOf(label)>__<tool>. A lazy match breaks on a label ID with "__" in it.
+export function bareTool(row: Row, name: string) {
+  const prefix = `mcp__${idOf(row.name)}__`;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
 }
 
 type Run = { events: unknown[]; exit: number | null };
@@ -303,8 +345,16 @@ const initServers = (init: Obj | undefined) =>
   Array.isArray(init?.mcp_servers) ? init.mcp_servers.filter(isObj).map((s) => ({ name: str(s.name) ?? "", status: str(s.status) })) : [];
 
 // U122 (decision): a strict run with a claudeai-proxy entry loads exactly that connector, and its tool answers.
-export function u122(c: Candidate | undefined, run: Run | undefined): Fact {
-  if (!c) return { id: "U122", status: "INFO", evidence: "no candidate: no connected connector with a read-only tool" };
+export function u122(c: Candidate | undefined, run: Run | undefined, rows?: Row[] | null): Fact {
+  if (!c) {
+    const live = (rows ?? []).filter((r) => isConnector(r) && r.status === "connected");
+    const ro = live.reduce((n, r) => n + (r.tools?.filter((t) => t.marks?.readOnly === true).length ?? 0), 0);
+    return {
+      id: "U122",
+      status: "INFO",
+      evidence: `no candidate: no connected connector with a read-only tool; connected connector rows=${live.length}; read-only tools in them=${ro}`,
+    };
+  }
   if (!c.row.proxy)
     return { id: "U122", status: "FAIL", evidence: "no claudeai-proxy config with an https url and a string id in the candidate row" };
   if (!run) return { id: "U122", status: "FAIL", evidence: "the run did not start" };
@@ -430,7 +480,7 @@ export class Redactor {
         this.secret(r.proxy.url);
         this.secret(r.proxy.id);
       }
-      if (!this.keep.includes(r.name)) for (const t of r.tools ?? []) this.tool(t.name.replace(/^mcp__.*?__/, ""));
+      if (!this.keep.includes(r.name)) for (const t of r.tools ?? []) this.tool(bareTool(r, t.name));
     }
   }
   text(s: string) {
@@ -463,13 +513,21 @@ export class Redactor {
       proxy: !!r.proxy,
       tools:
         r.tools?.map((t) => ({
-          name: kept ? t.name : this.tool(t.name.replace(/^mcp__.*?__/, "")),
+          name: kept ? t.name : this.tool(bareTool(r, t.name)),
           marks: t.marks ? Object.fromEntries(Object.entries(t.marks).map(([k, v]) => [k, typeof v === "boolean" ? v : typeof v])) : null,
         })) ?? null,
     };
   }
   reply(r: Reply | undefined) {
-    return r ? { subtype: r.subtype, keys: r.keys, error: r.error, rows: r.rows?.map((x) => this.row(x)) ?? null } : null;
+    return r
+      ? {
+          subtype: r.subtype,
+          keys: r.keys,
+          error: r.error,
+          connectorsPending: r.connectorsPending,
+          rows: r.rows?.map((x) => this.row(x)) ?? null,
+        }
+      : null;
   }
   // Any other stream event: a string under KEEP_KEYS passes text(), each other string keeps its length, DROP_KEYS keep only their
   // type, and a config keeps only its type and key names. Array items take the key of their array.

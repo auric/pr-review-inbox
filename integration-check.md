@@ -606,24 +606,25 @@ Decision:
 - B38.start FAIL: the CLI refuses the rule. The app must not add it.
 - B38.allow FAIL: the rule blocks the allowed agent. The app must not add it.
 
-## claude.ai connectors (Gate B39, not run)
+## claude.ai connectors (Gate B39, run 1 done, run 2 pending)
 
-Status: OPEN. WP-CN0 built the gate on 2026-12-08. It has not run. Question 1: can the app list claude.ai connectors with tools and read-only marks through the CLI, with no model call? Question 2: does a strict run load one connector? Source: docs/plans/review-v2/claude-connectors.md sections 2 and 4. This Gate B39 is not the user canary "B39" of the defaults section above.
+Status: OPEN. WP-CN0 built the gate on 2026-12-08. Run 1 ran on 2026-12-08 with CLI 2.1.339 and made 0 model calls. Run 1 had a gate flaw. U119 and the U122 candidate read the listings with the `https://*` allowlist. Those listings had no connector rows. The gate is fixed. Run 2 is pending, for U121 (deny list), U122, and U123. Question 1: can the app list claude.ai connectors with tools and read-only marks through the CLI, with no model call? Question 2: does a strict run load one connector? Source: docs/plans/review-v2/claude-connectors.md sections 2 and 4. This Gate B39 is not the user canary "B39" of the defaults section above.
 
 Run: `bun scripts/gate/claude-checks.ts --only B39`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B39`. Output: `.gate0/v3-local/results.b39.json`. Own call cap: B39 2. The raw files in `.gate0/v3-local/raw/b39-*` are redacted. Connector labels become "claude.ai C1", and no URL or ID stays. Steps and PASS rules: docs/gate-v2.md part B39.
 
 | Fact | Result | Evidence |
 |---|---|---|
-| U118 (decision). `-p --input-format stream-json` answers the `mcp_status` control request before any user message, and exits on stdin EOF with no `assistant` or `result` event. Tried once after an `initialize` request and once without | OPEN | |
-| U119. Connector rows have scope `claudeai`, the name "claude.ai <Name>", and a status. Connected rows have tools. `config.type` is `claudeai-proxy` with the keys `url` and `id` | OPEN | |
-| U120. A missing tool mark comes as absent, not as false. Strict run with the stub in the mode "three-tools" | OPEN | |
-| U121. The allowlist `allowedMcpServers` with `serverUrl` `https://*` stops stdio servers and keeps connectors | OPEN | |
-| U122 (decision). A strict run with a `claudeai-proxy` entry in mcp.json loads exactly that connector, and its read-only tool answers | OPEN | |
-| U123. INFO: the U122 run with `--input-format stream-json` shows the connector as connected in init | OPEN | |
+| U118 (decision). `-p --input-format stream-json` answers the `mcp_status` control request before any user message, and exits on stdin EOF with no `assistant` or `result` event. Tried once after an `initialize` request and once without | PASS (run 1) | Both variants answer before any user message. Reply keys: `connectorsPending`, `mcpServers`. Only `control_response` events. Exit 0 on stdin EOF. No `assistant` or `result` event. |
+| U119. Connector rows have scope `claudeai`, the name "claude.ai <Name>", and a status. Connected rows have tools. `config.type` is `claudeai-proxy` with the keys `url` and `id` | PASS (run 1, by the listing without the allowlist) | The gate recorded INFO, because it read only the allowlist listings (0 rows). The listing without the allowlist showed 21 connector rows at its fifth poll. Each row has scope `claudeai`, `config.type` `claudeai-proxy`, and config keys `id`, `type`, `url`. 4 rows are connected with tools. 17 rows need a sign-in and have no tools. Rows go from pending to connected over polls 2 to 5. `connectorsPending` shows only in the first reply. |
+| U120. A missing tool mark comes as absent, not as false. Strict run with the stub in the mode "three-tools" | PASS (run 1) | read_fact: `readOnly` true. drop_fact: `destructive` true. plain_fact: no marks. |
+| U121 (run-1 form). The allowlist `allowedMcpServers` with `serverUrl` `https://*` stops stdio servers and keeps connectors | FAIL (run 1) | The allowlist stops the stdio stub and every connector. Without it: the stub is connected, 4 connectors are connected, and no other stdio row shows. Run 2 keeps this result as the INFO line U121.allowlist. |
+| U121 (deny-list form). `deniedMcpServers` with one `serverName` entry per config server stops stdio servers and keeps connectors. Gate line U121 from run 2 on | OPEN | Run 2 tests it. |
+| U122 (decision). A strict run with a `claudeai-proxy` entry in mcp.json loads exactly that connector, and its read-only tool answers | OPEN | Not run in run 1: the candidate pick read the allowlist listing, which had no rows. The gate flaw is fixed. |
+| U123. INFO: the U122 run with `--input-format stream-json` shows the connector as connected in init | OPEN | Not run in run 1, as U122. |
 
 Decision:
 - U118 FAIL: no source gives tools without a model call. Ask the user: names and status only, or drop the feature.
 - U119 FAIL with "no scope field": find connectors by `config.type`. With "no config": path R2 cannot work, so use the U122 fallback.
 - U120 FAIL: read `readOnly: false` as null unless `destructive` is true, and tell the user.
-- U121 FAIL: use `deniedMcpServers` with a `serverName` entry for each server of the config file.
+- U121 FAIL (run 1, allowlist): the listing does not use the allowlist. Use `deniedMcpServers` with a `serverName` entry for each server of the config file if U121 passes in run 2. If run 2 also fails, the listing runs without settings. Then stdio servers of the user config can start in the empty folder.
 - U122 FAIL: path R1 (claude-connectors.md section 9, answer 3). It needs its own gate and a BRIEF rule change.
