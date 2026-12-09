@@ -244,7 +244,11 @@ export async function listConnectors(command: string[], o: ListOptions): Promise
       const p = proc;
       quiet(() => p.stdin.end());
       const done = await Promise.race([p.exited.then(() => true), Bun.sleep(EXIT_MS).then(() => false)]);
-      if (!done) await killTree(p.pid).catch(() => {});
+      if (!done) {
+        await killTree(p.pid).catch(() => {});
+        // POSIX: the group kill returns at once, and the process stays a zombie until Bun reaps it.
+        await Promise.race([p.exited, Bun.sleep(EXIT_MS)]);
+      }
     }
     // Windows locks the cwd of a live process. The retries cover the exit after the kill. A folder left behind does not fail the listing.
     try {
