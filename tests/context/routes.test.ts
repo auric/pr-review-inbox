@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
-import { dbPath, writeConfig } from "../../src/server/config";
+import { type Config, dbPath, writeConfig } from "../../src/server/config";
 import { createContextRoutes } from "../../src/server/context/routes";
 import type { TaskFetchDto } from "../../src/server/context/task-fetch";
 import { taskFiles } from "../../src/server/context/task-file";
@@ -50,8 +50,8 @@ afterEach(() => {
   for (const s of opened.splice(0)) s.close();
 });
 
-function setup() {
-  writeConfig(dir, { baseUrl: "https://bitbucket.example.test", userSlug: "jdoe", notifications: false });
+function setup(extra: Partial<Config> = {}) {
+  writeConfig(dir, { baseUrl: "https://bitbucket.example.test", userSlug: "jdoe", notifications: false, ...extra });
   const settings = createSettings({ dir, secrets: createSecrets(null), jiraSecrets: createSecrets(null, "jira-token") });
   opened.push(settings);
   const db = settings.db();
@@ -537,5 +537,45 @@ describe("task attachments (plan r3 S-ATT)", () => {
     expect(await res.json()).toEqual({ error: "No file manager opened the folder. Copy the path.", path: folder(s.pr) });
     expect((await post("ABC-404")).status).toBe(404);
     expect(opened.length).toBe(2);
+  });
+});
+
+describe("task link after a Jira URL change", () => {
+  // Polls the background recompute. Gives up after 10 s.
+  async function urlsOf(s: ReturnType<typeof setup>, want: (string | null)[]) {
+    const read = () =>
+      (s.db.query("SELECT url FROM pr_task WHERE pr = $pr ORDER BY ord").all({ pr: s.pr }) as { url: string | null }[]).map((r) => r.url);
+    for (const end = Date.now() + 10_000; Date.now() < end && JSON.stringify(read()) !== JSON.stringify(want); )
+      await new Promise((r) => setTimeout(r, 20));
+    return read();
+  }
+
+  test("a link under the old Jira base URL moves to the new one, and the stored PR task URLs follow", async () => {
+    const next = startFakeJira();
+    try {
+      const s = setup({ jira: { baseUrl: jira.url }, taskLink: `${jira.url}/browse/{key}` });
+      s.db.query("UPDATE pull_request SET title = $t WHERE id = $id").run({ t: `[${ISSUE_KEY}] Fix the cache`, id: s.pr });
+      const res = await s.call("PUT", "/settings/jira", { baseUrl: next.url, token: JIRA_TOKEN });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as SettingsDto).taskLink).toBe(`${next.url}/browse/{key}`);
+      expect(JSON.parse(readFileSync(join(dir, "config.json"), "utf8")).taskLink).toBe(`${next.url}/browse/{key}`);
+      expect(await urlsOf(s, [`${next.url}/browse/${ISSUE_KEY}`])).toEqual([`${next.url}/browse/${ISSUE_KEY}`]);
+    } finally {
+      next.stop();
+    }
+  }, 15_000);
+
+  test("a link on another host stays", async () => {
+    const next = startFakeJira();
+    try {
+      const link = "https://tracker.example.com/browse/{key}";
+      const s = setup({ jira: { baseUrl: jira.url }, taskLink: link });
+      const res = await s.call("PUT", "/settings/jira", { baseUrl: next.url, token: JIRA_TOKEN });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as SettingsDto).taskLink).toBe(link);
+      expect(JSON.parse(readFileSync(join(dir, "config.json"), "utf8")).taskLink).toBe(link);
+    } finally {
+      next.stop();
+    }
   });
 });

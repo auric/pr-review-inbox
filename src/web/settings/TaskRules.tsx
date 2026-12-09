@@ -78,6 +78,16 @@ export function TaskRules({ settings, prs, selected }: { settings: SettingsDto; 
   const [link, setLink] = useState(settings.taskLink ?? "");
   // The newest values. Event handlers set them before the render, so a save in the same handler sends the change.
   const latest = useRef({ drafts, link });
+  // A Jira save can move the stored link. A field without an unsaved edit follows it, so the next save does not restore the old link.
+  const stored = settings.taskLink ?? "";
+  const [seen, setSeen] = useState(stored);
+  if (stored !== seen) {
+    setSeen(stored);
+    if (latest.current.link === seen) {
+      setLink(stored);
+      latest.current = { ...latest.current, link: stored };
+    }
+  }
   // The rules, as JSON, that the preview found a syntax error in. They stay unsaved; the link still saves.
   const badRules = useRef<string | null>(null);
   const [pick, setPick] = useState<number | null>(selected);

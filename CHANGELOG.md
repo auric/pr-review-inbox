@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Settings: a new Jira URL also moves the "Task link" setting when the link starts with the old Jira URL. Task links in the Task view and the task chips of each PR then open the new Jira. A link to another host stays.
+- Settings: the Task IDs preview shows "The task worker did not start in time. Try again" when the task worker does not start. The server log no longer shows an error stack for it.
 - Tasks: the Spec tab has a Copy button on each plan file and a "Copy all" button. "Copy all" copies every plan file under its file name.
 - Tasks: the task key in the task header is a link that opens the Jira issue in a new tab. It uses the "Task link" setting.
 - Tasks: each command row in the Log tab has a Copy button for its output. The app keeps only the last 64 KB of a command output.

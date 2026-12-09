@@ -52,6 +52,7 @@ import {
   sameRule,
   type TaskInput,
   type TaskRunner,
+  TaskWorkerStartError,
   taskHash,
   taskInput,
   validTaskLink,
@@ -105,6 +106,12 @@ function normalize(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+// A task link under the old Jira base URL moves to the new base URL. A link on another host stays. Both base URLs come from normalize().
+function movedTaskLink(link: string | undefined, from: string | undefined, to: string): string | undefined {
+  if (!link || !from || from === to || !link.startsWith(`${from}/`)) return link;
+  return validTaskLink(`${to}${link.slice(from.length)}`) ?? link;
 }
 
 // Construction does no disk or secret-store access. The first request loads the state.
@@ -319,10 +326,15 @@ export function createSettings(
         return bad(e.kind === "auth" ? "Jira rejected the token." : `Jira check failed: ${e.message}`);
       }
       if (input.token) await jiraSecrets.set(token);
-      const next: Config = { ...prev, jira: { baseUrl, caFile, email } };
+      const taskLink = movedTaskLink(prev.taskLink, prev.jira?.baseUrl, baseUrl);
+      const next: Config = { ...prev, taskLink, jira: { baseUrl, caFile, email } };
       writeConfig(dir, next);
       config = next;
       log(`Jira settings saved for ${originOf(baseUrl)}.`);
+      if (taskLink !== prev.taskLink) {
+        log("The task link now uses the new Jira URL.");
+        void recompute();
+      }
       return dto();
     }).catch((e): JiraSaveError => {
       if (e instanceof ConfigWriteError) return { status: 409, error: e.message };
@@ -516,44 +528,50 @@ export function createSettings(
         const report: TaskPreviewDto["rules"] = errors.map((error) => ({ error, timedOut: false }));
         if (errors.some((e) => e !== null))
           return c.json<TaskPreviewError>({ error: "A task rule has a syntax error.", rules: report }, 400);
-        // A draft rule that times out is skipped for the rest of this preview.
-        const dead = new Set<number>();
-        const run = (input: TaskInput) => extractSkipping(tasks(), rules, input, dead);
-        const found: TaskPreviewDto = {
-          rules: report,
-          sample: sample ? await run(taskInput(sample.branch ?? null, sample.title ?? null, sample.description ?? null)) : null,
-          prs: [],
-        };
-        const db = currentDb();
-        const cfg = current();
-        if (db && cfg) {
-          const ids =
-            prs ??
-            listPrs(db, cfg.userSlug)
-              .slice(0, 20)
-              .map((p) => p.id);
-          type Row = {
-            id: number;
-            project: string;
-            repo: string;
-            pr_id: number;
-            title: string | null;
-            source_branch: string | null;
-            description: string | null;
+        try {
+          // A draft rule that times out is skipped for the rest of this preview.
+          const dead = new Set<number>();
+          const run = (input: TaskInput) => extractSkipping(tasks(), rules, input, dead);
+          const found: TaskPreviewDto = {
+            rules: report,
+            sample: sample ? await run(taskInput(sample.branch ?? null, sample.title ?? null, sample.description ?? null)) : null,
+            prs: [],
           };
-          const rows = db
-            .query(
-              `SELECT p.id, p.project, p.repo, p.pr_id, p.title, p.source_branch, p.description FROM json_each($ids) j
-                JOIN pull_request p ON p.id = j.value WHERE p.archived_at IS NULL AND (p.followed = 1 OR p.on_dashboard = 1) ORDER BY j.key`,
-            )
-            .all({ ids: JSON.stringify(ids) }) as Row[];
-          for (const r of rows) {
-            const t = await run(taskInput(r.source_branch, r.title, r.description));
-            found.prs.push({ id: r.id, project: r.project, repo: r.repo, prId: r.pr_id, title: r.title, tasks: t });
+          const db = currentDb();
+          const cfg = current();
+          if (db && cfg) {
+            const ids =
+              prs ??
+              listPrs(db, cfg.userSlug)
+                .slice(0, 20)
+                .map((p) => p.id);
+            type Row = {
+              id: number;
+              project: string;
+              repo: string;
+              pr_id: number;
+              title: string | null;
+              source_branch: string | null;
+              description: string | null;
+            };
+            const rows = db
+              .query(
+                `SELECT p.id, p.project, p.repo, p.pr_id, p.title, p.source_branch, p.description FROM json_each($ids) j
+                  JOIN pull_request p ON p.id = j.value WHERE p.archived_at IS NULL AND (p.followed = 1 OR p.on_dashboard = 1) ORDER BY j.key`,
+              )
+              .all({ ids: JSON.stringify(ids) }) as Row[];
+            for (const r of rows) {
+              const t = await run(taskInput(r.source_branch, r.title, r.description));
+              found.prs.push({ id: r.id, project: r.project, repo: r.repo, prId: r.pr_id, title: r.title, tasks: t });
+            }
           }
+          for (const i of dead) (report[i] as { timedOut: boolean }).timedOut = true;
+          return c.json(found, 200);
+        } catch (e) {
+          if (!(e instanceof TaskWorkerStartError)) throw e;
+          log(`Task preview failed: ${e.message}`);
+          return c.json<ApiError>({ error: "The task worker did not start in time. Try again" }, 503);
         }
-        for (const i of dead) (report[i] as { timedOut: boolean }).timedOut = true;
-        return c.json(found, 200);
       },
     );
 

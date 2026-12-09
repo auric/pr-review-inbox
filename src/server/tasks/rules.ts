@@ -24,6 +24,12 @@ const START_MS = 5_000;
 // In a compiled binary, import.meta.url names the bundle entry. scripts/compile.ts embeds worker.ts as tasks/worker.js beside it.
 const WORKER_URL = new URL(COMPILED ? "./tasks/worker.ts" : "./worker.ts", import.meta.url).href;
 
+export class TaskWorkerStartError extends Error {
+  constructor() {
+    super("The task worker did not start.");
+  }
+}
+
 export type TaskInput = Record<TaskSource, string>;
 
 export const taskInput = (branch: string | null, title: string | null, description: string | null): TaskInput => ({
@@ -35,7 +41,8 @@ export const taskInput = (branch: string | null, title: string | null, descripti
 // timedOut: the index of the rule that ran when the budget ended. tasks then holds the rules before it.
 export type Extraction = { tasks: FoundTask[]; errors: (string | null)[]; timedOut: number | null };
 
-export function createTaskRunner(opts: { budgetMs?: number; retryBudgetMs?: number } = {}) {
+// Each worker start reads startMs, so a test can change it between starts.
+export function createTaskRunner(opts: { budgetMs?: number; retryBudgetMs?: number; startMs?: number } = {}) {
   const budget = opts.budgetMs ?? BUDGET_MS;
   const retryBudget = opts.retryBudgetMs ?? RETRY_BUDGET_MS;
   let worker: Worker | null = null;
@@ -49,7 +56,7 @@ export function createTaskRunner(opts: { budgetMs?: number; retryBudgetMs?: numb
     // An idle worker must not keep the process alive. The DOM Worker type has no unref().
     (w as unknown as { unref(): void }).unref();
     ready = new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("The task worker did not start.")), START_MS);
+      const t = setTimeout(() => reject(new TaskWorkerStartError()), opts.startMs ?? START_MS);
       // Bun's types can resolve Worker.onmessage to a constructor type under the DOM lib.
       (w as EventTarget).addEventListener("message", (e) => {
         const data = (e as MessageEvent<WorkerReply | "ready">).data;

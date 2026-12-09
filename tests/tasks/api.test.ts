@@ -267,6 +267,20 @@ describe("POST /api/settings/task-rules/preview", () => {
     expect(body.sample).toEqual([{ key: "ABC-10145", source: "title" }]);
   });
 
+  test("a worker that does not start gives 503 with a plain message; the next preview starts a new worker", async () => {
+    // startMs 0: the start timer fires before the worker can report ready. The runner reads startMs at each start.
+    const budget = { ...SLOW, startMs: 0 };
+    const s = await setup(budget);
+    const body = { rules: [{ source: "title", pattern: ID }], sample: { title: "[ABC-10145] Fix of foobar" }, prs: [] };
+    const failed = await s.preview(body);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({ error: "The task worker did not start in time. Try again" });
+    budget.startMs = 5_000;
+    const ok = await s.preview(body);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as TaskPreviewDto).sample).toEqual([{ key: "ABC-10145", source: "title" }]);
+  });
+
   test("an invalid body gives 400", async () => {
     const s = await setup();
     expect((await s.preview({ rules: [{ source: "commit", pattern: ID }] })).status).toBe(400);
