@@ -22,11 +22,13 @@ export const MARK = "🤖 ";
 
 // Chromium on Windows can fail one loopback connect with net::ERR_NO_BUFFER_SPACE. The load event still fires,
 // but a lost module chunk leaves #root empty. openApp reloads once and fails on a second lost asset.
+// The reload cancels the requests of the first document with net::ERR_ABORTED. Those are not lost assets.
 export async function openApp(page: Page, path = "/"): Promise<void> {
   const assets = `http://127.0.0.1:${APP_PORT}/assets/`;
   const lost: string[] = [];
   const note = (r: Request) => {
-    if (r.url().startsWith(assets)) lost.push(`${r.url()} ${r.failure()?.errorText}`);
+    const error = r.failure()?.errorText;
+    if (r.url().startsWith(assets) && error !== "net::ERR_ABORTED") lost.push(`${r.url()} ${error}`);
   };
   page.on("requestfailed", note);
   try {

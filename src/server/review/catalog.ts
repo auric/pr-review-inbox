@@ -1057,7 +1057,7 @@ export const withDelegation = (a: AgentSpec, mode: "auto" | "always" | null, mor
     : a;
 
 // docs/plans/review-v2/spec.md section 3.4: the Explain agent lines after the lens. judge.ts judgeExplain checks the links, the risk
-// anchors, and the mermaid fences. Parse checks with mermaid 12.1.0: a quoted participant name keeps its quotes, a semicolon in a
+// anchors, and the mermaid fences. Parse checks with mermaid 12.3.0: a quoted participant name keeps its quotes, a semicolon in a
 // message, an unquoted label with brackets, and a node ID "end" fail.
 export const EXPLAIN_RULES = [
   "You are a read-only reviewer. You cannot change files, and you post nothing.",

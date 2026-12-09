@@ -321,12 +321,24 @@ test("the narrow layout ignores z, shows one pane, and has no Full width button"
 });
 
 test("openApp reloads once when the React chunk fails to load", async ({ page }) => {
+  // Chromium fetches a module again after its modulepreload fails, so every React request of the first document fails.
+  let navigations = 0;
+  page.on("request", (r) => {
+    if (r.isNavigationRequest()) navigations++;
+  });
   let aborted = 0;
+  let served = 0;
   await page.route(/\/assets\/react-[^/]+\.js$/, (route) => {
-    if (aborted++) return route.continue();
+    if (navigations > 1) {
+      served++;
+      return route.continue();
+    }
+    aborted++;
     return route.abort("connectionfailed");
   });
   await openApp(page);
   await expect(page.getByLabel("Bitbucket URL")).toBeVisible();
-  expect(aborted).toBe(2);
+  expect(navigations).toBe(2);
+  expect(aborted).toBeGreaterThan(0);
+  expect(served).toBeGreaterThan(0);
 });

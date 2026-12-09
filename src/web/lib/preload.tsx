@@ -13,6 +13,7 @@ export function preloadable<P extends object>(load: () => Promise<ComponentType<
       return c;
     });
   const Lazy = lazy(() => preload().then((c) => ({ default: c })));
+  // biome-ignore lint/correctness/noComponentHookFactories: callers call preloadable() once at module scope, so the type stays stable.
   function Preloaded(props: P) {
     const [C] = useState<ComponentType<P>>(() => ready ?? (Lazy as ComponentType<P>));
     return <C {...props} />;

@@ -44,7 +44,7 @@ Commands:
 - `bun run build`: build the UI into `dist/web`.
 - `bun run start`: serve the API and the built UI on 127.0.0.1:7317. `REVIEW_LOOP_PORT` overrides the port. `REVIEW_LOOP_DATA_DIR` sets the data folder. `REVIEW_LOOP_SECRETS=memory` keeps the token out of the OS store.
 - `bun run compile`: build the UI, then one self-contained executable for this host into `dist/bin/pr-review-inbox-<os>-<arch>`. `bun run compile:all` adds windows-x64, linux-x64, and linux-arm64. Release builds cover Windows and Linux only. `tests/build/compiled.test.ts` checks the host binary. It skips when the binary is absent and fails when a source is newer.
-- `bun run typecheck`: run strict `tsc --noEmit`. `bun run typecheck:5` runs it with TypeScript 5.
+- `bun run typecheck`: run `bun check --no-script`, the TypeScript 7 checker built into Bun. A plain `bun check` runs the package.json script `check` instead. `bun run typecheck:5` runs strict `tsc --noEmit` with TypeScript 5.
 - `bun run lint`: run Biome lint and format checks. `bun run format` applies the fixes.
 - `bun run demo`: serve the built UI on 127.0.0.1:7399 against a fake Bitbucket and a fake Jira with synthetic data. It uses a temp data folder, memory secrets, and a temp clone for Fix it.
 - `bun test`: run the tests under `tests/`. Each group ends green on typecheck, lint, and test.

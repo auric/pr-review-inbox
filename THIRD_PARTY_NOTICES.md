@@ -8,8 +8,8 @@ The web bundle and the compiled binary include these packages.
 
 | Package | Version | License |
 |---|---|---|
-| @base-ui/react | 1.8.0 | MIT |
-| @base-ui/utils | 0.4.0 | MIT |
+| @base-ui/react | 1.9.0 | MIT |
+| @base-ui/utils | 0.5.0 | MIT |
 | @braintree/sanitize-url | 7.1.2 | MIT |
 | @chevrotain/gast | 13.2.0 | Apache-2.0 |
 | @chevrotain/regexp-to-ast | 13.2.0 | Apache-2.0 |
@@ -21,9 +21,9 @@ The web bundle and the compiled binary include these packages.
 | @iconify/utils | 3.1.7 | MIT |
 | @mermaid-js/parser | 2.0.1 | MIT |
 | @mixmark-io/domino | 2.2.0 | BSD-2-Clause |
-| @modelcontextprotocol/sdk | 1.32.1 | MIT |
-| @tanstack/query-core | 5.104.1 | MIT |
-| @tanstack/react-query | 5.104.1 | MIT |
+| @modelcontextprotocol/sdk | 1.32.2 | MIT |
+| @tanstack/query-core | 5.108.4 | MIT |
+| @tanstack/react-query | 5.108.4 | MIT |
 | @ungap/structured-clone | 1.4.0 | ISC |
 | @upsetjs/venn.js | 2.0.0 | MIT |
 | ajv | 8.20.0 | MIT |
@@ -34,7 +34,7 @@ The web bundle and the compiled binary include these packages.
 | chevrotain | 13.2.0 | Apache-2.0 |
 | class-variance-authority | 0.7.1 | Apache-2.0 |
 | clsx | 2.1.1 | MIT |
-| cn | 0.4.0 | MIT |
+| cn | 0.5.2 | MIT |
 | comma-separated-tokens | 2.0.3 | MIT |
 | content-type | 1.0.5 | MIT |
 | cose-base | 1.0.3 | MIT |
@@ -82,20 +82,20 @@ The web bundle and the compiled binary include these packages.
 | fast-uri | 3.1.8 | BSD-3-Clause |
 | hast-util-to-jsx-runtime | 2.3.6 | MIT |
 | hast-util-whitespace | 3.0.0 | MIT |
-| hono | 4.13.16 | MIT |
+| hono | 4.13.23 | MIT |
 | html-url-attributes | 3.0.1 | MIT |
 | inline-style-parser | 0.2.7 | MIT |
 | internmap | 2.0.3 | ISC |
 | is-plain-obj | 4.1.0 | MIT |
 | isexe | 2.0.0 | ISC |
 | json-schema-traverse | 1.0.0 | MIT |
-| katex | 0.16.47 | MIT |
+| katex | 0.18.10 | MIT |
 | khroma | 2.1.0 | MIT |
 | layout-base | 1.0.2 | MIT |
 | layout-base | 2.0.1 | MIT |
 | lodash-es | 4.18.1 | MIT |
 | longest-streak | 3.1.0 | MIT |
-| lucide-react | 1.52.0 | ISC |
+| lucide-react | 1.80.0 | ISC |
 | markdown-table | 3.0.4 | MIT |
 | marked | 16.4.2 | MIT |
 | mdast-util-find-and-replace | 3.0.2 | MIT |
@@ -110,7 +110,7 @@ The web bundle and the compiled binary include these packages.
 | mdast-util-to-hast | 13.2.1 | MIT |
 | mdast-util-to-markdown | 2.2.0 | MIT |
 | mdast-util-to-string | 4.0.0 | MIT |
-| mermaid | 12.1.0 | MIT |
+| mermaid | 12.3.0 | MIT |
 | micromark | 4.0.3 | MIT |
 | micromark-core-commonmark | 2.0.4 | MIT |
 | micromark-extension-gfm | 3.0.0 | MIT |
@@ -141,26 +141,26 @@ The web bundle and the compiled binary include these packages.
 | path-key | 3.1.1 | MIT |
 | pkce-challenge | 5.0.1 | MIT |
 | property-information | 7.2.0 | MIT |
-| react | 19.3.0 | MIT |
-| react-dom | 19.3.0 | MIT |
+| react | 19.3.1 | MIT |
+| react-dom | 19.3.1 | MIT |
 | react-markdown | 10.1.0 | MIT |
 | remark-gfm | 4.0.1 | MIT |
 | remark-parse | 11.0.0 | MIT |
 | remark-rehype | 11.1.2 | MIT |
 | roughjs | 4.6.6 | MIT |
 | scheduler | 0.28.0 | MIT |
-| shadcn | 4.21.4 | MIT |
+| shadcn | 4.23.1 | MIT |
 | shebang-command | 2.0.0 | MIT |
 | shebang-regex | 3.0.0 | MIT |
 | space-separated-tokens | 2.0.2 | MIT |
 | style-to-js | 1.1.21 | MIT |
 | style-to-object | 1.0.14 | MIT |
 | stylis | 4.4.0 | MIT |
-| tailwindcss | 4.3.3 | MIT |
+| tailwindcss | 4.3.5 | MIT |
 | trim-lines | 3.0.1 | MIT |
 | trough | 2.2.0 | MIT |
 | ts-dedent | 2.3.0 | MIT |
-| turndown | 7.2.4 | MIT |
+| turndown | 7.2.5 | MIT |
 | tw-animate-css | 1.4.0 | MIT |
 | unified | 11.0.5 | MIT |
 | unist-util-is | 6.0.1 | MIT |
@@ -169,15 +169,14 @@ The web bundle and the compiled binary include these packages.
 | unist-util-visit | 5.1.0 | MIT |
 | unist-util-visit-parents | 6.0.2 | MIT |
 | use-sync-external-store | 1.7.0 | MIT |
-| uuid | 14.0.3 | MIT |
 | vfile | 6.0.3 | MIT |
 | vfile-message | 4.0.3 | MIT |
 | which | 2.0.2 | ISC |
-| xstate | 5.33.2 | MIT |
-| zod | 4.6.6 | MIT |
+| xstate | 5.33.4 | MIT |
+| zod | 4.6.7 | MIT |
 | zod-to-json-schema | 3.25.2 | ISC |
 
-### @base-ui/react 1.8.0
+### @base-ui/react 1.9.0
 
 License: MIT. Ships in the web bundle.
 
@@ -207,7 +206,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @base-ui/utils 0.4.0
+### @base-ui/utils 0.5.0
 
 License: MIT. Ships in the web bundle.
 
@@ -1110,7 +1109,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### @modelcontextprotocol/sdk 1.32.1
+### @modelcontextprotocol/sdk 1.32.2
 
 License: MIT. Ships in the compiled binary.
 
@@ -1140,7 +1139,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tanstack/query-core 5.104.1
+### @tanstack/query-core 5.108.4
 
 License: MIT. Ships in the web bundle.
 
@@ -1170,7 +1169,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tanstack/react-query 5.104.1
+### @tanstack/react-query 5.108.4
 
 License: MIT. Ships in the web bundle.
 
@@ -1836,7 +1835,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### cn 0.4.0
+### cn 0.5.2
 
 License: MIT. Ships in the web bundle.
 
@@ -3820,7 +3819,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### hono 4.13.16
+### hono 4.13.23
 
 License: MIT. Ships in the web bundle, compiled binary.
 
@@ -3992,7 +3991,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### katex 0.16.47
+### katex 0.18.10
 
 License: MIT. Ships in the web bundle.
 
@@ -4199,7 +4198,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### lucide-react 1.52.0
+### lucide-react 1.80.0
 
 License: ISC. Ships in the web bundle.
 
@@ -4708,7 +4707,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### mermaid 12.1.0
+### mermaid 12.3.0
 
 License: MIT. Ships in the web bundle.
 
@@ -5653,7 +5652,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### react 19.3.0
+### react 19.3.1
 
 License: MIT. Ships in the web bundle.
 
@@ -5683,7 +5682,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react-dom 19.3.0
+### react-dom 19.3.1
 
 License: MIT. Ships in the web bundle.
 
@@ -5895,7 +5894,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### shadcn 4.21.4
+### shadcn 4.23.1
 
 License: MIT. Ships in the web bundle.
 
@@ -6084,7 +6083,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### tailwindcss 4.3.3
+### tailwindcss 4.3.5
 
 License: MIT. Ships in the web bundle.
 
@@ -6205,7 +6204,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### turndown 7.2.4
+### turndown 7.2.5
 
 License: MIT. Ships in the compiled binary.
 
@@ -6480,24 +6479,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uuid 14.0.3
-
-License: MIT. Ships in the web bundle.
-
-LICENSE.md:
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2010-2020 Robert Kieffer and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
 ### vfile 6.0.3
 
 License: MIT. Ships in the web bundle, compiled binary.
@@ -6583,7 +6564,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### xstate 5.33.2
+### xstate 5.33.4
 
 License: MIT. Ships in the compiled binary.
 
@@ -6613,7 +6594,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### zod 4.6.6
+### zod 4.6.7
 
 License: MIT. Ships in the web bundle, compiled binary.
 
@@ -6667,7 +6648,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## Bun runtime 1.4.4
+## Bun runtime 1.4.5
 
 The compiled binary embeds the Bun runtime.
 

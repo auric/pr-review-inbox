@@ -46,6 +46,7 @@ export function Splitter(props: { width: number; max: number; onWidth: (w: numbe
     props.onReset();
     setSaid("List width reset.");
   };
+  // biome-ignore-start lint/correctness/noComponentHookFactories: the keys are key names, not components.
   const keys: Record<string, (big: boolean) => void> = {
     ArrowLeft: (big) => set(width - (big ? BIG_STEP : STEP)),
     ArrowRight: (big) => set(width + (big ? BIG_STEP : STEP)),
@@ -53,6 +54,7 @@ export function Splitter(props: { width: number; max: number; onWidth: (w: numbe
     End: () => set(props.max),
     Enter: reset,
   };
+  // biome-ignore-end lint/correctness/noComponentHookFactories: the keys are key names, not components.
   // The shell key handler never sees these keys.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const fn = keys[e.key];

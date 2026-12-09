@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: the server uses hono 4.13.23, and release builds use Bun 1.4.5. Both fix security advisories.
 - Settings: a new Jira URL also moves the "Task link" setting when the link starts with the old Jira URL. Task links in the Task view and the task chips of each PR then open the new Jira. A link to another host stays.
 - Attachments: after a move to another Jira, the app reads the issue again before it downloads a file. Thus an old attachment ID never gets the wrong file. When the file list changed, the app shows "The attachment list changed in Jira. Pick the file again." and the new list. Files that you downloaded before stay.
 - Settings: the Task IDs preview shows "The task worker did not start in time. Try again" when the task worker does not start. The server log no longer shows an error stack for it.

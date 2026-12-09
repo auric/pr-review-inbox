@@ -18,6 +18,11 @@
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 140 },
   "css": { "parser": { "tailwindDirectives": true } },
-  "overrides": [{ "includes": ["src/web/components/ui/**"], "linter": { "enabled": false } }],
+  "markdown": { "formatter": { "enabled": false } },
+  "overrides": [
+    { "includes": ["src/web/components/ui/**"], "linter": { "enabled": false } },
+    { "includes": ["scripts/**"], "linter": { "rules": { "correctness": { "usePlaywrightValidDescribeCallback": "off" } } } },
+    { "includes": ["**/*.ts"], "linter": { "rules": { "correctness": { "noComponentHookFactories": "off" } } } }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

@@ -6,7 +6,7 @@ Report bugs and ideas in the issues: https://github.com/auric/pr-review-inbox/is
 
 ## Set up
 
-1. Install Bun 1.x, Node 20 or later, and `git`.
+1. Install Bun 1.x, Node 22 or later, and `git`.
 2. Clone https://github.com/auric/pr-review-inbox and run `bun install`.
 3. Run `bun run dev`. Open the Vite URL, http://127.0.0.1:5173.
 

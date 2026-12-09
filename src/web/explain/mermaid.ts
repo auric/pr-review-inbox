@@ -5,7 +5,7 @@
 // Keep this module free of DOM access at import time: the unit tests import it without a DOM.
 
 export const MAX_DIAGRAM_CHARS = 20_000;
-// The first keyword of the three allowed types, and the IDs that mermaid.parse gives for them (mermaid 12.1.0 detectors).
+// The first keyword of the three allowed types, and the IDs that mermaid.parse gives for them (mermaid 12.3.0 detectors).
 const KINDS = /^\s*(flowchart|graph|sequenceDiagram|classDiagram)(\s|$)/;
 const TYPES = new Set(["flowchart-v2", "sequence", "classDiagram"]);
 
@@ -81,7 +81,7 @@ async function draw(code: string, themeVariables: Record<string, string | boolea
       flowchart: { htmlLabels: false, useMaxWidth: false },
       sequence: { useMaxWidth: false },
       class: { useMaxWidth: false },
-      // The class renderer of mermaid 12.1.0 (classRenderer-v3-unified.ts) reads useMaxWidth from the state config.
+      // The class renderer of mermaid 12.3.0 (classRenderer-v3-unified.ts) reads useMaxWidth from the state config.
       state: { useMaxWidth: false },
       layout: "dagre",
       look: "classic",
