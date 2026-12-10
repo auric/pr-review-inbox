@@ -417,3 +417,35 @@ describe("Restore of a hidden copy (thorough-review.md D2)", () => {
     expect(restored({ verify: dup, ownVerify: own })).toMatchObject({ verify: dup, ownVerify: own });
   });
 });
+
+describe("mergeRuns: a check that did not finish (recheck-unsure.md D-CB3)", () => {
+  const unfinished = (k: number, text: string) => ({
+    summary: {
+      verify: { ...verifyOf(2), failed: { kind: "max_turns" as const, text } },
+      coverage: {
+        read: ["a.ts"],
+        skipped: ["The check did not finish: 2 findings are not checked. Turn cap."],
+        unavailable: [],
+        notChecked: [],
+      },
+    },
+    status: "incomplete" as const,
+    items: [finding({ path: `${k}.ts`, line: 10 }), finding({ path: `${k}.ts`, line: 30 })],
+  });
+  test("half 2 failed: the failure text and the coverage line name run 2 of 2", () => {
+    const m = mergeRuns([arm({ items: [finding({ line: 10 })] }), arm(unfinished(2, "Turn cap."))], "thorough");
+    const s = res(m).summary;
+    expect(m.status).toBe("incomplete");
+    expect(s.verify?.failed).toEqual({ kind: "max_turns", text: "Run 2 of 2: Turn cap." });
+    expect(s.coverage.skipped).toEqual(["Run 2 of 2: the check did not finish: 2 findings are not checked. Turn cap."]);
+  });
+  test("both halves failed: both lines stay, and the failure text keeps both texts", () => {
+    const m = mergeRuns([arm(unfinished(1, "Turn cap.")), arm(unfinished(2, "Turn cap."))], "thorough");
+    const s = res(m).summary;
+    expect(s.verify?.failed?.text).toBe("Run 1 of 2: Turn cap. Run 2 of 2: Turn cap.");
+    expect(s.coverage.skipped).toEqual([
+      "Run 1 of 2: the check did not finish: 2 findings are not checked. Turn cap.",
+      "Run 2 of 2: the check did not finish: 2 findings are not checked. Turn cap.",
+    ]);
+  });
+});

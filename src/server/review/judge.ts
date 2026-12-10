@@ -1041,7 +1041,7 @@ export function settle(f: Found, s: SettleInput): Ending {
   if (failed && own) coverage.notChecked.push("Obligations: not checked: the check did not finish.");
   else if (failed) {
     verify.failed = failed;
-    const line = `The check did not finish: ${findings(verify.unchecked)} not checked.${failed.text ? ` ${failed.text}` : ""}`;
+    const line = `${CHECK_UNFINISHED}${findings(verify.unchecked)} not checked.${failed.text ? ` ${failed.text}` : ""}`;
     coverage.skipped.push(line);
     gaps.push(line);
   }
@@ -1315,6 +1315,8 @@ export function mergeFound(
 
 // docs/plans/review-v2/thorough-review.md D2 and D3: one Ending from the settled arms of a run of the variant "twice", in arm order.
 // An arm is usable when it has a result. A shown finding of the second usable arm that repeats one of the first hides as a duplicate.
+const CHECK_UNFINISHED = "The check did not finish: ";
+
 export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
   const n = arms.length;
   const usage = arms.reduce<RunUsage | null>(
@@ -1424,7 +1426,18 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
   }
   const summaries = usable.map((u) => (u.e.result as NonNullable<Ending["result"]>).summary);
   const uniq = (xs: string[]) => [...new Set(xs)];
-  const cov = summaries.map((s) => s.coverage);
+  // recheck-unsure.md D-CB3: the check failure line of each arm names its arm.
+  const halves = usable.flatMap(({ k }, i) => {
+    const failed = (summaries[i] as RunSummary).verify?.failed;
+    return failed ? [{ i, failed, at: `Run ${k} of ${n}: ` }] : [];
+  });
+  const cov = summaries.map((s, i) => {
+    const h = halves.find((x) => x.i === i);
+    if (!h) return s.coverage;
+    const own = s.coverage.skipped.filter((l) => l.startsWith(CHECK_UNFINISHED));
+    for (const l of own) gaps.push(`${h.at}the check did not finish: ${l.slice(CHECK_UNFINISHED.length)}`);
+    return { ...s.coverage, skipped: s.coverage.skipped.filter((l) => !l.startsWith(CHECK_UNFINISHED)) };
+  });
   // The first present value with each count key added across the arms. undefined: no arm has it.
   const add = <T extends object>(list: (T | undefined)[], keys: readonly (keyof T)[]): T | undefined => {
     const got = list.filter((x): x is T => x !== undefined);
@@ -1438,9 +1451,13 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
     ["candidates", "confirmed", "refuted", "unsure", "questions", "duplicates", "unchecked"],
   );
   if (verify) {
-    const failed = summaries.find((s) => s.verify?.failed)?.verify?.failed;
     delete verify.failed;
-    if (failed) verify.failed = failed;
+    const one = halves[0];
+    if (one)
+      verify.failed = {
+        kind: one.failed.kind,
+        text: halves.map((h) => `${h.at}${h.failed.text ?? `the check ended with ${h.failed.kind ?? "no result"}.`}`).join(" "),
+      };
   }
   const finderQuestions = add(
     summaries.map((s) => s.finderQuestions),

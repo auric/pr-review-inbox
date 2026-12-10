@@ -13,7 +13,7 @@ Status: decided, 2026-10-22. design.md gives the reasons, the alternatives, and 
 | REVIEW_PROMPT_VERSION | "2.3" (2.0 finder prompts, 2.1 verify phase, 2.2 PR context rules, 2.3 Build section out of coverage; version 1 rows read as "1") | src/shared/review.ts |
 | REVIEWER_MIN_LINES, REVIEWER_MIN_FILES | 1,200 changed lines, 30 files | src/server/review/catalog.ts |
 | VERIFY_SPLIT, VERIFY_BATCH | 12 candidates, 6 per rl-verifier call | catalog.ts |
-| VERIFY_MAX_TURNS | min(profile.maxTurns, 10 + 3 × candidates), at least 12 | jobs.ts |
+| VERIFY_MAX_TURNS | min(profile.maxTurns, 10 + 3 × (candidates + questions + 5 with obligations) + 6 × risks), at least 12 (recheck-unsure.md D-CB1) | jobs.ts |
 | MAX_DISCUSS_MESSAGES | 100 user messages per finding (limits.md decision 2) | src/shared/review.ts |
 | MAX_QUESTION (reused) | 4,000 characters per message | review.ts:324 |
 | MAX_DISCUSS_ANSWER | 8,000 characters | review.ts |
@@ -293,7 +293,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 
 - Running: phase "finding", "checking", or "indexing" (existing). Cancel stops the current process and the run ends cancelled.
 - Incomplete: only a gap that the app finds makes a run incomplete. App gaps: a value that the app cut to a cap, a dropped verdict, reply, note, edit, or link, a candidate or a thread without an answer, a failed check, and an MCP server of the spec that is down or absent. The skipped, unavailable, and notChecked notes of the model stay in the coverage and show, but they do not change the status (user decision of 2026-11-15).
-- Verify phase failed: status incomplete, items with check "unchecked", the run line "The check did not finish: 9 findings are not checked." with "Show log".
+- Verify phase failed: status incomplete, items with check "unchecked", the run line "The check did not finish: 9 findings are not checked." with "Show log". In a Thorough run, each failed half has its own line "Run k of 2: the check did not finish: …", and `verify.failed.text` starts each text with "Run k of 2: " (recheck-unsure.md D-CB3).
 - No candidates: the verify phase does not start. A complete finder run with no candidates and full coverage says "No problems found in the checked areas." An incomplete one says what it did not check, never "no issues" (G6).
 - Verify off: no phase. Items show "Not checked".
 - Keys: a, d, e as today. t opens "Ask Claude about this" on the current draft. The folds are buttons in the j and k order.
@@ -345,7 +345,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 40. AC-R73. rl-main, rl-reviewer, and the salvage run hold PREEXISTING_LINES after the anchor line, and rl-reviewer also holds PREEXISTING_REVIEWER. rl-verify and rl-verifier hold PREEXISTING_VERIFY. Every review and re-review --json-schema asks for `preexisting`. validate.ts keeps a marked blocker or major finding in unchanged code with cause null, and judge.ts settle keeps at most PREEXISTING_MAX (5). They show in the "Pre-existing" fold. The app does not post them: the single post on a click of review-v3.md D1 is not built. REVIEW_PROMPT_VERSION is "2.9" (review-v3.md WP-V6, Gate A of 2026-11-21).
 41. AC-R40. Each review run, re-review, and own review of a task puts a "## Risk N" block into candidates.md for each finder risk, after the questions. N is written + asked + k + 1. Risk blocks come only when every candidate and question fits. The byte cap and MAX_FINDINGS cover all kinds. A finder result with only risks starts the verify phase. The critic of a task and Explain check no risk (risk-check.md WP-RC3, prompt 2.9).
 42. AC-R41. Without finder risks, each prompt byte and candidates.md stay as without the risk check.
-43. AC-R42. rl-verify and rl-verifier hold RISK_BLOCK_RULES only when candidates.md holds risks. Above VERIFY_SPLIT blocks, the delegation names the risks. The split and the turn cap count risks. The `finding` key of the verify schema names the "## Risk N" block.
+43. AC-R42. rl-verify and rl-verifier hold RISK_BLOCK_RULES only when candidates.md holds risks. Above VERIFY_SPLIT blocks, the delegation names the risks. The split and the turn cap count risks. A risk weighs 6 turns in the cap, a candidate or question 3 (recheck-unsure.md D-CB1). The check log line names the cap. The `finding` key of the verify schema names the "## Risk N" block.
 44. AC-R43. settle gives each risk exactly one outcome by rows R0 to R10 of risk-check.md section 4.4. The counts add up to listed. R5 and R6 give open with no item (section 7, cascade step 2). The risk check makes only found items.
 45. AC-R44. A risk verdict never changes summary.verify, never adds a coverage line, and never makes the run incomplete.
 46. AC-R45. A found risk is a finding item with category risk, module core, evidenceStatus code, confidence high, an empty trigger, the verify mark confirmed, and the verdict severity.

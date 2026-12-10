@@ -754,7 +754,7 @@ describe("finder risks in the verify phase", () => {
       expect(c.context["candidates.md"]?.match(/^## \w+ \d+$/gm)).toEqual(["## Risk 1", "## Risk 2", "## Risk 3"]);
       for (const l of RISK_BLOCK_RULES) expect(c.agents["rl-main"]?.prompt).toContain(`\n${l}\n`);
       expect(c.agents[VERIFIER]).toBeUndefined();
-      expect(flag(c.argv, "--max-turns")).toBe(String(verifyMaxTurns(general, 3)));
+      expect(flag(c.argv, "--max-turns")).toBe(String(verifyMaxTurns(general, 0, 3)));
       // AC-R45, through placeAnswers and the finder validator.
       const made = h.findings(d);
       expect(made).toHaveLength(1);
@@ -831,7 +831,7 @@ describe("finder risks in the verify phase", () => {
       expect(c.agents[VERIFIER]?.prompt).toContain(
         "\nReport each verdict with candidate, verdict, severity, reason, evidence, duplicateOf, question, and finding.",
       );
-      expect(flag(c.argv, "--max-turns")).toBe(String(verifyMaxTurns(general, 13)));
+      expect(flag(c.argv, "--max-turns")).toBe(String(verifyMaxTurns(general, 10, 3)));
       // The fake check confirms each candidate and gives no risk a verdict.
       expect(d.run.summary?.verify).toMatchObject({ candidates: 10, confirmed: 10, unchecked: 0 });
       expect(d.run.summary?.finderRisks).toMatchObject({ listed: 3, open: 3 });

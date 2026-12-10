@@ -355,6 +355,16 @@ describe("rl-verify lines (AC-R50)", () => {
     );
   });
 
+  test("recheck-unsure.md D-CB1: a risk weighs 6 turns, a candidate, a question, and an obligation block 3", () => {
+    const p = { maxTurns: 2000 };
+    expect(verifyMaxTurns(p, 0)).toBe(12);
+    expect(verifyMaxTurns(p, 0, 1)).toBe(16);
+    expect(verifyMaxTurns(p, 4, 7)).toBe(64);
+    expect(verifyMaxTurns(p, 2 + MAX_OBLIGATIONS, 3)).toBe(49);
+    expect(verifyMaxTurns({ maxTurns: 30 }, 4, 7)).toBe(30);
+    expect(verifyMaxTurns({ maxTurns: 5 }, 4, 7)).toBe(12);
+  });
+
   test("the turn cap counts MAX_OBLIGATIONS as blocks: 25 turns with zero blocks", () => {
     expect(verifyMaxTurns(general, 0 + MAX_OBLIGATIONS)).toBe(25);
     expect(verifyMaxTurns(general, 3 + MAX_OBLIGATIONS)).toBe(Math.min(general.maxTurns, 10 + 3 * 8));

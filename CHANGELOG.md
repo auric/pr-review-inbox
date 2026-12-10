@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reviews: the check gets more turns for risks, so reviews with many risks show fewer "Not checked" findings. In a Thorough review, the run line names the half whose check did not finish.
 - Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.

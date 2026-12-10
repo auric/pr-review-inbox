@@ -279,7 +279,7 @@ Draft text of FINDER_RISK_RULES (rl-main and salvage only):
 
 - AC-R40. With the risk check on, candidates.md holds a "## Risk N" block for each finder risk after the questions. N is written + asked + k + 1. Risk blocks come only when every candidate and question fits. The byte cap and MAX_FINDINGS cover all kinds. A finder result with only risks starts the verify phase.
 - AC-R41. Without the variant (before WP-RC3), each prompt byte and candidates.md stay the same. The snapshot test proves it.
-- AC-R42. rl-verify and rl-verifier hold RISK_BLOCK_RULES only when candidates.md holds risks. Above VERIFY_SPLIT blocks, the delegation names the risks. The split and the turn cap count risks.
+- AC-R42. rl-verify and rl-verifier hold RISK_BLOCK_RULES only when candidates.md holds risks. Above VERIFY_SPLIT blocks, the delegation names the risks. The split and the turn cap count risks. A risk weighs 6 turns in the cap, a candidate or question 3 (recheck-unsure.md D-CB1).
 - AC-R43. settle gives each risk exactly one outcome by rows R0 to R10. The counts add up to listed. The risk check makes only found and asked items. Since prompt 2.9, R5 and R6 give open with no item (section 7, cascade step 2), so the check makes only found items.
 - AC-R44. A risk verdict never changes summary.verify, never adds a coverage line, and never makes the run incomplete.
 - AC-R45. A found risk is a finding item with category risk, module core, evidenceStatus code, confidence high, an empty trigger, the verify mark confirmed, and the verdict severity.
