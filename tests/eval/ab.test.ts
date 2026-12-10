@@ -59,7 +59,7 @@ async function bun(args: string[], extra: Record<string, string> = {}) {
       REVIEW_LOOP_DATA_DIR: LIVE,
       LOCALAPPDATA: APPDATA,
       XDG_DATA_HOME: APPDATA,
-      REVIEW_LOOP_EVAL_LOCAL: "",
+      REVIEW_LOOP_EVAL_LOCAL: join(TMP, "no-local"),
       REVIEW_LOOP_EVAL_SEEDS: join(TMP, "no-seeds"),
       ...extra,
     },

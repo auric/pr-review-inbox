@@ -91,7 +91,8 @@ function poolRefusal(a: EvalResult, b: EvalResult): string | null {
 }
 
 // measurement.md B2: the repeats of several result files of one arm as one result. The repeats number on across the files in file order.
-// Each item keeps the labels of its own file, because eval:label keys the labels by the set fingerprint of the file.
+// Each item keeps the labels of its own file, because eval:label keys the labels by the set fingerprint of the file. resumes: the resumes
+// of the first file, then the first run and the resumes of each later file, so cliVersions sees every file.
 export function pool(arms: Arm[]): Arm {
   const [first, ...rest] = arms;
   if (!first) throw new Error("Refused: an arm needs at least one result file.");
@@ -125,8 +126,15 @@ export function pool(arms: Arm[]): Arm {
         },
       }
     : undefined;
-  return { r: { ...first.r, repeat: offset, cases: [...cases.values()], runs, resumes: undefined }, g };
+  const resumes = [
+    ...(first.r.resumes ?? []),
+    ...rest.flatMap(({ r }) => [{ commit: r.commit, dirty: r.dirty, cliVersion: r.cliVersion, at: r.createdAt }, ...(r.resumes ?? [])]),
+  ];
+  return { r: { ...first.r, repeat: offset, cases: [...cases.values()], runs, resumes }, g };
 }
+
+// The CLI versions that ran the result, in first-seen order.
+export const cliVersions = (r: EvalResult) => [...new Set([r.cliVersion, ...(r.resumes ?? []).map((x) => x.cliVersion)])];
 
 // d with its counts. grounded: by the matcher on both arms, else by the line match on both.
 export type Delta = Interval & { mustFinds: number; groups: number; grounded: boolean };
@@ -331,6 +339,8 @@ export type Estimates = {
   warnings: string[];
   // The must-find scope line and the PR text line (score.ts applyScope). Absent: no arm has a scope or a PR text mark.
   scope?: string;
+  // The CLI versions of each arm (cliVersions). Absent in hand-built estimates.
+  cli?: { control: string[]; variant: string[] };
 };
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
@@ -351,6 +361,8 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
   if (qa && qb && (qa.model !== qb.model || qa.effort !== qb.effort)) warnings.push("The arms ran different --model or --effort values.");
+  const cli = { control: cliVersions(a.r), variant: cliVersions(b.r) };
+  if (new Set([...cli.control, ...cli.variant]).size > 1) warnings.push("The compared runs ran more than one CLI version.");
   const notes = [
     ...(a.r.scope || b.r.scope
       ? [
@@ -373,6 +385,7 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
     j: judgeFp(a, b),
     warnings,
     ...(scope && { scope }),
+    cli,
   };
 }
 
@@ -417,6 +430,8 @@ const num = (x: number, n = 2) => x.toFixed(n);
 const signed = (x: number, n = 3) => `${x >= 0 ? "+" : ""}${x.toFixed(n)}`;
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const boot = (groups: number) => `bootstrap over ${many(groups, "PR group")}, seed ${BOOTSTRAP.seed}`;
+// The z value of a two-sided 90% normal interval (docs/eval/grow-set.md 3.1: SE = half-width / 1.645).
+const Z90 = 1.645;
 
 // The verdict text. Aggregates only: no case ID, no path, and no finding text.
 export function reportText(e: Estimates, v: { state: State; why: string }): string {
@@ -427,6 +442,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
     `Verdict: ${v.state}. ${v.why}`,
     `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
     ...e.warnings.map((w) => `Warning: ${w}`),
+    ...(e.cli ? [`CLI versions: control ${e.cli.control.join(", ")}; variant ${e.cli.variant.join(", ")}.`] : []),
     ...(e.scope ? [e.scope] : []),
   ];
   const what = e.cls === "addon" ? "must-finds that a run shows and that no item outside pass 2 raised" : "variant - control hit rate";
@@ -435,6 +451,12 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
       ? `d (${what}): ${pts(d.value)} pts, 90% interval ${pts(d.low)} to ${pts(d.high)} pts (${d.grounded ? "matcher" : "line match, not grounded"}, ${many(d.mustFinds, "counted must-find")}, ${boot(d.groups)}).`
       : "d: not computable. No counted must-find has runs on both arms.",
   );
+  if (d) {
+    const se = (d.high - d.low) / 2 / Z90;
+    out.push(
+      `Information: V = M × SE² = ${num(d.mustFinds * se * se, 3)} (M ${d.mustFinds}, SE ${num(se * 100)} pts from the 90% interval; docs/eval/grow-set.md 3.1).`,
+    );
+  }
   const ci = (x: Interval) => `${num(x.value)}, 90% interval ${num(x.low)} to ${num(x.high)}`;
   const skipped = cost.skipped ? `, ${many(cost.skipped, "case")} without a cost left out` : "";
   if (cost.addOn) {

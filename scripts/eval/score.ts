@@ -34,7 +34,7 @@ export const mustFind = (c: Pick<EvalCaseInfo, "bugs">, volume: Volume | null): 
 };
 
 // The must-find scope (docs/plans/review-v2/measurement.md): by case ID, the gold key of a bug and the module whose check it needs.
-// hash: the SHA-256 of the scope file.
+// hash: the SHA-256 of the merged marks of the cases of the result (label.ts loadScope).
 export type Scope = { hash: string; cases: Record<string, Record<string, string>> };
 // The scope value of a wrong truth: the bug never counts. It is no module ID (label.test.ts checks MODULE_IDS).
 export const VOID_TRUTH = "void";

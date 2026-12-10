@@ -99,6 +99,23 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - The scope hash covers the void marks. The header shows `must-find scope <hash> (N out of scope, M void)`. The verdict report shows the same counts for each arm.
 - PR text side file: `pr-text.json` in the label folder lists each case whose PR text belongs to another head (docs/eval/local.md, eval:pr-text). The header and the verdict report print `PR text from another head: N cases`. It changes no score.
 - Second scope (2026-12-08): 2 void marks and 1 "docs" mark. The counted must-finds go from 51 to 48. Wave-1 control recall goes from 48.0% to 51.0%. No wave-1 verdict changes.
+- Store-level marks (docs/eval/grow-set.md 6.3, WP-GS1): `labels/scope.json` and `labels/pr-text.json` at the root of the label store add marks for every set key. The entries are keyed by case ID. A folder entry replaces the root entry of its case. The scope hash is the SHA-256 of the merged marks of the cases of the result, so a hash from before WP-GS1 changes. Write new triage marks only in the root file.
+
+### B8. Holdout and rolling control (user decision 2026-12-10, docs/eval/grow-set.md Q2 A)
+
+- Dev set: set r6 and its 25 PR groups. Each later case of an r6 group is also dev.
+- Holdout: every case of a new PR group.
+- Miss analyses, probes, and per-case reads use dev cases only.
+- A per-case read of a holdout case moves its group to dev for good.
+- Aggregate-only reads of holdout results are allowed.
+- A variant whose rules change after a holdout verdict needs new holdout groups for a pass.
+- A variant built from the dev cases passes only on holdout cases. Give a dev result as `--design` (B3).
+- Stored control: reuse it across arms only with the same model, effort, profile revision, and prompt version. `pool` refuses a mismatch. The truth of the common cases must be the same.
+- The CLI version must be the same too. The verdict report prints the CLI versions of each arm and warns when the compared runs ran more than one version.
+- Rolling control (grow-set.md 6.1 and stage 4): with each arm, run 1 fresh control repeat and 2 arm repeats. Pool the fresh repeat with the stored control repeats.
+- A/A check before each pool: `bun run eval:measure -- verdict <stored> <fresh> --class arms`. If the 90% interval of d leaves 0, or d is beyond ±4 points, drop the stored repeats.
+- First paid check (grow-set.md 6.1, Q4 A): at least 150 counted holdout must-finds in at least 45 PR groups. After it, use a stored control of 3 to 4 repeats.
+- The verdict report prints V = M × SE² as information. SE is the half-width of the 90% interval of d divided by 1.645. Use V to calibrate the power figures of grow-set.md section 3 again.
 
 ## C. Work packages and waves
 
@@ -173,7 +190,7 @@ Do not build:
 - A resume accepts a higher `--repeat`: run.ts:359-385, 1106-1112, 1161-1167.
 - Labels are keyed by case and item hash inside a fingerprint folder: label.ts:197, 242-270.
 - Cross-file pairs exist only for shown items: label.ts:237.
-- `pairedDelta` pairs by case and bootstraps PR groups: score.ts:911-948. The noise rule reads judge fp only: score.ts:952-1011.
+- `pairedDelta` pairs by case and bootstraps PR groups: score.ts:966-997, 1002-1009. The noise rule reads judge fp only: score.ts:1032-1056, 1090-1099.
 - `profileRevision` hashes model, effort, and variants: catalog.ts:229-243. So the revision warning for a variant is false (`baseRevision`, compare.ts:441).
 - The what-else checklist mirrors the four miss patterns of the subset: miss-analysis-2026-11-28.md:46-51, catalog.ts:808-815.
 - Design SD is k x sqrt(1/R_A + 1/R_B), with k 8.2 for the subset and 4.4 for the full set: remeasure.md:60-71.

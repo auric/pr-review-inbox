@@ -300,33 +300,44 @@ const prTextFile = z.object({
 export type PrTextFile = z.infer<typeof prTextFile>;
 export const PR_TEXT_FILE = "pr-text.json";
 
-// The PR head of each case of the result that pr-text.json marks. Empty when the label folder has no such file.
+// docs/eval/grow-set.md 6.3: the marks of a result come from the file at the root of the label store and the file in its label folder,
+// keyed by case ID. A folder entry replaces the root entry of its case. Only the cases of the result, in case ID order. null: no file.
+function readMarks<T>(r: EvalResult, name: string, schema: z.ZodType<{ format: 1; cases: Record<string, T> }>, what: string) {
+  const files = [join(labelsRoot(), name), join(labelsRoot(), labelKey(r), name)].filter((f) => existsSync(f));
+  if (!files.length) return null;
+  const out = new Map<string, { file: string; entry: T; c: EvalResult["cases"][number] }>();
+  for (const file of files) {
+    const parsed = schema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    if (!parsed.success) throw new Error(`${file} is no ${what}: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
+    for (const c of r.cases) {
+      const entry = parsed.data.cases[c.id];
+      if (entry) out.set(c.id, { file, entry, c });
+    }
+  }
+  return [...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, m]) => m);
+}
+
+// The PR head of each case of the result that pr-text.json marks. Empty when no PR text file exists.
 export function loadPrText(r: EvalResult): Record<string, string> {
-  const file = join(labelsRoot(), labelKey(r), PR_TEXT_FILE);
-  if (!existsSync(file)) return {};
-  const parsed = prTextFile.safeParse(JSON.parse(readFileSync(file, "utf8")));
-  if (!parsed.success) throw new Error(`${file} is no PR text file: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
   const out: Record<string, string> = {};
-  for (const c of r.cases) {
-    const m = parsed.data.cases[c.id];
-    if (!m) continue;
-    if (m.head !== c.head) throw new Error(`${file} gives another head for a case of the result.`);
-    out[c.id] = m.prHead;
+  for (const { file, entry, c } of readMarks(r, PR_TEXT_FILE, prTextFile, "PR text file") ?? []) {
+    if (entry.head !== c.head) throw new Error(`${file} gives another head for a case of the result.`);
+    out[c.id] = entry.prHead;
   }
   return out;
 }
 
-// The must-find scope of a result, or null when its label folder has no scope file.
+// The must-find scope of a result, or null when no scope file exists. hash: the SHA-256 of the merged marks of the cases of the result.
 export function loadScope(r: EvalResult): Scope | null {
-  const file = join(labelsRoot(), labelKey(r), SCOPE_FILE);
-  if (!existsSync(file)) return null;
-  const text = readFileSync(file, "utf8");
-  const parsed = scopeFile.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new Error(`${file} is no scope file: ${parsed.error.issues.map((i) => i.message).join("; ")}`);
-  for (const c of r.cases)
-    for (const key of Object.keys(parsed.data.cases[c.id] ?? {}))
+  const marks = readMarks(r, SCOPE_FILE, scopeFile, "scope file");
+  if (!marks) return null;
+  const cases: Scope["cases"] = {};
+  for (const { file, entry, c } of marks) {
+    for (const key of Object.keys(entry))
       if (!c.bugs.some((b) => `bug:${b.id}` === key)) throw new Error(`${file} names ${key}, which its case does not have.`);
-  return { hash: createHash("sha256").update(text).digest("hex"), cases: parsed.data.cases };
+    cases[c.id] = Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  }
+  return { hash: createHash("sha256").update(JSON.stringify(cases)).digest("hex"), cases };
 }
 
 // The result with the marks of its scope. Each tool that reads the labels calls it, so all numbers use one scope.

@@ -423,7 +423,7 @@ describe("must-find scope", () => {
     expect(labelKey({ ...a, fingerprint: undefined })).toBe(labelKey({ ...control, fingerprint: undefined }));
   });
 
-  test("loadScope reads scope.json of the label folder, hashes its bytes, and refuses a bad module or an unknown bug", () => {
+  test("loadScope reads scope.json of the label folder, hashes its marks, and refuses a bad module or an unknown bug", () => {
     const local = mkdtempSync(join(TMP, "scope-"));
     const r = result([], [[onB2]]);
     const dir = join(local, "labels", labelKey(r));
@@ -436,7 +436,8 @@ describe("must-find scope", () => {
       expect(scoped(r)).toEqual(r);
       const text = JSON.stringify({ format: 1, cases: { x: { "bug:B1": "simplify" } } });
       writeFileSync(file, text);
-      expect(loadScope(r)).toEqual({ hash: createHash("sha256").update(text).digest("hex"), cases: { x: { "bug:B1": "simplify" } } });
+      const marks = { x: { "bug:B1": "simplify" } };
+      expect(loadScope(r)).toEqual({ hash: createHash("sha256").update(JSON.stringify(marks)).digest("hex"), cases: marks });
       expect(outOfScope(scoped(r))).toBe(1);
       writeFileSync(file, JSON.stringify({ format: 1, cases: { x: { "bug:B1": "tidy" } } }));
       expect(() => loadScope(r)).toThrow("is no scope file");
@@ -486,6 +487,70 @@ describe("must-find scope", () => {
       expect(mustFind(s.cases[0] as EvalResult["cases"][number], s.volume).map((b) => b.id)).toEqual(["B1"]);
       // The truth key stays unscoped.
       expect(labelKey({ ...s, fingerprint: undefined })).toBe(labelKey({ ...r, fingerprint: undefined }));
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = old;
+    }
+  });
+
+  test("a subset result gets the root marks of the label store, and a folder entry replaces the root entry of its case", () => {
+    const local = mkdtempSync(join(TMP, "scope-root-"));
+    const full = result([...MODULE_IDS], [[onB1, onB2]]);
+    const subset = { ...full, fingerprint: "e".repeat(64) };
+    const old = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = local;
+    try {
+      mkdirSync(join(local, "labels", labelKey(full)), { recursive: true });
+      // The root file also marks a case that no result holds.
+      const root = { x: { "bug:B2": VOID_TRUTH, "bug:B1": "simplify" }, other: { "bug:B7": "tests" } };
+      writeFileSync(join(local, "labels", "scope.json"), JSON.stringify({ format: 1, cases: root }));
+      const sorted = { x: { "bug:B1": "simplify", "bug:B2": VOID_TRUTH } };
+      const want = { hash: createHash("sha256").update(JSON.stringify(sorted)).digest("hex"), cases: sorted };
+      expect(loadScope(subset)).toEqual(want);
+      expect(loadScope(full)).toEqual(want);
+      expect(voidTruth(scoped(subset))).toBe(1);
+      expect(scoped(subset).scope).toBe(want.hash);
+      // The folder entry replaces the whole root entry of case x, so bug B2 is no longer void.
+      writeFileSync(
+        join(local, "labels", labelKey(full), "scope.json"),
+        JSON.stringify({ format: 1, cases: { x: { "bug:B1": "tests" } } }),
+      );
+      const folder = loadScope(full);
+      expect(folder?.cases).toEqual({ x: { "bug:B1": "tests" } });
+      expect(folder?.hash).not.toBe(want.hash);
+      expect(voidTruth(scoped(full))).toBe(0);
+      expect(loadScope(subset)).toEqual(want);
+      // A bad root file names itself.
+      writeFileSync(join(local, "labels", "scope.json"), JSON.stringify({ format: 1, cases: { x: { "bug:B9": "tests" } } }));
+      expect(() => loadScope(subset)).toThrow(`${join(local, "labels", "scope.json")} names bug:B9`);
+      expect(loadScope(full)?.cases).toEqual({ x: { "bug:B1": "tests" } });
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = old;
+    }
+  });
+
+  test("loadPrText takes the root PR text file of the label store, and a folder entry wins", () => {
+    const local = mkdtempSync(join(TMP, "prtext-root-"));
+    const head = "1".repeat(40);
+    const base = result([], [[onB2]]);
+    const r = { ...base, cases: base.cases.map((x) => ({ ...x, head })) };
+    const old = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = local;
+    try {
+      mkdirSync(join(local, "labels", labelKey(r)), { recursive: true });
+      writeFileSync(join(local, "labels", "pr-text.json"), JSON.stringify({ format: 1, cases: { x: { head, prHead: "2".repeat(40) } } }));
+      expect(loadPrText(r)).toEqual({ x: "2".repeat(40) });
+      const folder = { format: 1, cases: { x: { head, prHead: "3".repeat(40), sure: false } } };
+      writeFileSync(join(local, "labels", labelKey(r), "pr-text.json"), JSON.stringify(folder));
+      expect(loadPrText(r)).toEqual({ x: "3".repeat(40) });
+      writeFileSync(
+        join(local, "labels", "pr-text.json"),
+        JSON.stringify({ format: 1, cases: { x: { head: "4".repeat(40), prHead: head } } }),
+      );
+      expect(loadPrText(r)).toEqual({ x: "3".repeat(40) });
+      rmSync(join(local, "labels", labelKey(r), "pr-text.json"));
+      expect(() => loadPrText(r)).toThrow("gives another head");
     } finally {
       if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
       else process.env.REVIEW_LOOP_EVAL_LOCAL = old;

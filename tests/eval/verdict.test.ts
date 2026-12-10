@@ -22,6 +22,7 @@ import {
 import {
   type Arm,
   addOnDelta,
+  cliVersions,
   costRatio,
   type Estimates,
   estimate,
@@ -161,6 +162,15 @@ describe("pool (measurement.md B2)", () => {
     ]);
     const c = p.r.cases[0] as EvalCaseInfo;
     expect(p.r.runs.map((x) => p.g?.cross?.(c, x.items[0] as EvalItem))).toEqual([undefined, []]);
+  });
+
+  test("keeps the CLI versions of every file and resume", () => {
+    const resume = { commit: "abc", dirty: false, cliVersion: "2.1.301", at: "2026-12-02T00:00:00.000Z" };
+    const one = result([kase(ID(1))], [run(ID(1), 1, [item("x")])], { resumes: [resume] });
+    const two = result([kase(ID(1))], [run(ID(1), 1, [item("x")])], { cliVersion: "2.1.302", fingerprint: "fp-subset" });
+    expect(cliVersions(pool([{ r: one }, { r: two }]).r)).toEqual(["2.1.300", "2.1.301", "2.1.302"]);
+    expect(cliVersions(pool([{ r: two }, { r: two }]).r)).toEqual(["2.1.302"]);
+    expect(cliVersions(pool([{ r: two }]).r)).toEqual(["2.1.302"]);
   });
 
   test("a file without labels leaves the pool without labels", () => {
@@ -455,6 +465,26 @@ describe("estimate and reportText", () => {
     expect(() => estimate(control, moved, "arms")).toThrow("different fixtures of 1 common case");
     const effort = { ...variant, r: { ...variant.r, requested: { model: "default", effort: "high" } } };
     expect(estimate(control, effort, "arms").warnings).toEqual(["The arms ran different --model or --effort values."]);
+  });
+
+  test("pooled files with two CLI versions give a warning, and the report names the versions of each arm", () => {
+    const later = { ...control.r, cliVersion: "2.1.305", fingerprint: "fp-later" };
+    const e = estimate(pool([control, { r: later, g: G }]), variant, "arms");
+    expect(e.cli).toEqual({ control: ["2.1.300", "2.1.305"], variant: ["2.1.300"] });
+    expect(e.warnings).toEqual(["The compared runs ran more than one CLI version."]);
+    const text = reportText(e, verdictOf(e, FINAL));
+    expect(text).toContain("Warning: The compared runs ran more than one CLI version.");
+    expect(text).toContain("CLI versions: control 2.1.300, 2.1.305; variant 2.1.300.");
+    expect(estimate(control, variant, "arms").cli).toEqual({ control: ["2.1.300"], variant: ["2.1.300"] });
+  });
+
+  test("the report gives V = M x SE squared from the 90% interval of d (grow-set.md 3.1)", () => {
+    // grow-set.md 3.1: M 60 with a half-width of 5.55 points gives V 0.068.
+    const d = { value: 0.06, low: 0.06 - 0.0555, high: 0.06 + 0.0555, mustFinds: 60, groups: 18, grounded: true };
+    const text = reportText(est({ d }), { state: "inconclusive", why: "x" });
+    expect(text).toContain("Information: V = M × SE² = 0.068 (M 60, SE 3.37 pts from the 90% interval; docs/eval/grow-set.md 3.1).");
+    expect(reportText(est({ d: null }), { state: "not-measured", why: "x" })).not.toContain("V = M");
+    expect(text).not.toContain("CLI versions");
   });
 });
 
