@@ -14,6 +14,7 @@ import type { MetaDto, RunDetail, RunDto } from "../../shared/dto";
 import { REFUSED_NOTES, type RunEvent, type RunEventStatus, sandboxRefusal } from "../../shared/run-log";
 import { agoLong } from "../pr/threads";
 import { useRaw } from "./data";
+import { LimitText, type OpenSettings } from "./LimitText";
 import {
   AGENT,
   agentDetails,
@@ -117,6 +118,8 @@ export function RunLog(props: {
   target: LogTarget;
   onRaw: (show: boolean) => void;
   onClose: () => void;
+  // A limit hint in the run end opens its Settings section.
+  onSettings: OpenSettings;
 }) {
   const { detail, meta, target } = props;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -248,7 +251,7 @@ export function RunLog(props: {
         aria-live="polite"
         className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1.5 border-t px-4 pt-2.5 pb-3.5 text-sm text-ink-2"
       >
-        {detail && <Foot detail={detail} meta={meta} raw={target.raw} onRaw={props.onRaw} />}
+        {detail && <Foot detail={detail} meta={meta} raw={target.raw} onRaw={props.onRaw} onSettings={props.onSettings} />}
         {detail && (
           <span data-run-setup className="text-muted-foreground">
             <span className="sr-only">Model and effort: </span>
@@ -388,7 +391,19 @@ function Err({ children }: { children: ReactNode }) {
   );
 }
 
-function Foot({ detail, meta, raw, onRaw }: { detail: RunDetail; meta: MetaDto; raw: boolean; onRaw: (show: boolean) => void }) {
+function Foot({
+  detail,
+  meta,
+  raw,
+  onRaw,
+  onSettings,
+}: {
+  detail: RunDetail;
+  meta: MetaDto;
+  raw: boolean;
+  onRaw: (show: boolean) => void;
+  onSettings: OpenSettings;
+}) {
   const r = detail.run;
   switch (r.status) {
     case "running":
@@ -404,7 +419,9 @@ function Foot({ detail, meta, raw, onRaw }: { detail: RunDetail; meta: MetaDto; 
       if (r.errorKind === "usage_limit") return <Err>Stopped. {limitText(meta.runner.name, r.errorText)}</Err>;
       return (
         <>
-          <Err>Failed. {r.errorText ?? "No reason was recorded."}</Err>
+          <Err>
+            Failed. <LimitText text={r.errorText ?? "No reason was recorded."} profile={r.profile} onOpen={onSettings} />
+          </Err>
           {r.hasRaw && (
             <button
               type="button"

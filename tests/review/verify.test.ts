@@ -159,7 +159,8 @@ const V = (candidate: number, verdict: string, o: Record<string, unknown> = {}) 
 });
 const VERIFY = (verdicts: unknown[]) => ({ verdicts, coverage: { read: [], skipped: [], unavailable: [], notChecked: [] } });
 
-async function setup() {
+// reviewTimeMs: the Review run time of each run without its own time.
+async function setup(o: { reviewTimeMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-verify-"));
   dirs.push(root);
   const repo = await remote(join(root, "remote"));
@@ -209,6 +210,7 @@ async function setup() {
     runnerCommand: runner.command,
     gitRemote: repo.gitRemote,
     listTools: stubListTools,
+    ...o,
   });
   cleanup.unshift(async () => {
     await review.stop();
@@ -1252,7 +1254,7 @@ describe("salvage after the finder turn cap", () => {
   type H = Awaited<ReturnType<typeof setup>>;
   const records = (h: H) => readRecords<Rec>(join(h.root, "claude", "calls.jsonl")).filter((c) => c.argv?.includes("-p"));
   const capped = (h: H, file = "max-turns-notes") => claudeStream(join(h.root, "claude"), file, `claude-synthetic/${file}.jsonl`);
-  const LINE = `The review reached its turn cap (${general.maxTurns}). These findings come from its notes so far.`;
+  const LINE = `The review reached its turn cap (${general.maxTurns}). These findings come from its notes so far. Raise the turn cap of the profile in Settings, Review profiles.`;
 
   test(
     "a capped finder starts one read-only salvage run on its notes; its findings go through the verify phase and the run completes",
@@ -1300,7 +1302,9 @@ describe("salvage after the finder turn cap", () => {
       const d = await h.done(h.start());
       expect(records(h)).toHaveLength(1);
       expect(d.run).toMatchObject({ status: "failed", errorKind: "max_turns" });
-      expect(d.run.errorText).toBe("Reached maximum number of turns (100) The run left no notes to salvage.");
+      expect(d.run.errorText).toBe(
+        "Reached maximum number of turns (100) The run left no notes to salvage. Raise the turn cap of the profile in Settings, Review profiles.",
+      );
       expect(d.items).toEqual([]);
     },
     SLOW,
@@ -1315,7 +1319,7 @@ describe("salvage after the finder turn cap", () => {
       expect(records(h)).toHaveLength(2);
       expect(d.run).toMatchObject({ status: "failed", errorKind: "max_turns" });
       expect(d.run.errorText).toBe(
-        "Reached maximum number of turns (100) The salvage run from its notes failed: Usage limit reached. Your limit resets at 6pm.",
+        "Reached maximum number of turns (100) The salvage run from its notes failed: Usage limit reached. Your limit resets at 6pm. Raise the turn cap of the profile in Settings, Review profiles.",
       );
       expect(d.run.usage?.turns).toBe(101 + 1);
       expect(d.items).toEqual([]);
@@ -1348,6 +1352,74 @@ describe("salvage after the finder turn cap", () => {
       const d = await h.done(id);
       expect(d.run.status).toBe("cancelled");
       expect(records(h)).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  // spec.md section 1.6 (AC-R74): the time limit. The fake streams its notes, then hangs before its result until the runner kills it.
+  // The time is long enough for the fake to stream its notes under load.
+  const TIME_MS = 8000;
+  const TIME_LINE =
+    "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise Review run time in Settings, Run limits.";
+
+  test(
+    "AC-R74: a finder at its time limit with notes starts one salvage run; its findings go through the check, and the run line names the limit",
+    async () => {
+      const h = await setup({ reviewTimeMs: TIME_MS });
+      h.runner.write({
+        fixture: h.stream(RESULT([])),
+        seq: { review: [{ fixture: capped(h), hang: true }, { fixture: h.stream(RESULT([F(1)])) }] },
+      });
+      const d = await h.done(h.start("bare"));
+      const calls = records(h) as (Rec & { agents: Record<string, { prompt: string }> })[];
+      expect(calls.map((c) => h.schemaOf(c).includes("verdicts"))).toEqual([false, false, true]);
+      const salvage = calls[1] as (typeof calls)[number];
+      expect(flag(salvage.argv, "--max-turns")).toBe("6");
+      expect(salvage.stdin).toContain("in ./repo passed its time limit. Give the findings, the risks, and the questions");
+      expect(salvage.agents["rl-main"]?.prompt).toStartWith("You finish a code review that passed its time limit.");
+      expect(salvage.context["salvage-notes.md"]).toContain("MAIN-LAST");
+      expect(d.run).toMatchObject({ status: "completed", errorKind: null, findings: 1 });
+      expect(d.run.summary?.coverage.notChecked).toContain(TIME_LINE);
+      expect(d.run.summary?.verify).toMatchObject({ candidates: 1, confirmed: 1, unchecked: 0 });
+      expect(d.events.find((e) => e.id === "salvage:start")).toMatchObject({ tool: "Salvage", note: TIME_LINE });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-R74: a finder at its time limit without notes fails as before, and the text names Review run time",
+    async () => {
+      const h = await setup({ reviewTimeMs: TIME_MS });
+      h.runner.write({ fixture: capped(h, "max-turns-empty"), hang: true });
+      const d = await h.done(h.start());
+      expect(records(h)).toHaveLength(1);
+      expect(d.run).toMatchObject({ status: "failed", errorKind: "process" });
+      expect(d.run.errorText).toBe("The run passed its time limit. Raise Review run time in Settings, Run limits.");
+      expect(d.items).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-R74: a cancel during the salvage run after the time limit stops it and cancels the run",
+    async () => {
+      const h = await setup({ reviewTimeMs: TIME_MS });
+      h.runner.write({
+        fixture: capped(h),
+        seq: {
+          review: [
+            { fixture: capped(h), hang: true },
+            { fixture: capped(h), hang: true },
+          ],
+        },
+      });
+      const id = h.start();
+      expect(await waitFor(() => records(h).length === 2, 60_000)).toBe(true);
+      expect(h.review.cancel(h.db, id)).toBe("cancelled");
+      const d = await h.done(id);
+      expect(d.run.status).toBe("cancelled");
+      expect(records(h)).toHaveLength(2);
+      expect(d.items).toEqual([]);
     },
     SLOW,
   );

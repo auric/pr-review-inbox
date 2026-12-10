@@ -257,7 +257,7 @@ Claude can also find that an approved command is wrong, such as its argument lis
 
 Settings, App, Run limits holds "Review run time" and "Runs at once". Settings, Tasks, Task run limits holds the other limits. Each value applies to runs that start after the change.
 
-- "Review run time": Claude stops a review, Explain, Ask, Fix, interview, or plan run after this time. Default 60 minutes, from 10 to 240.
+- "Review run time": Claude stops a review, Explain, Ask, Fix, interview, or plan run after this time. Default 60 minutes, from 10 to 240. A review that passes this time keeps the findings in its notes so far: a short run of at most 5 minutes reads the notes, and the check then checks those findings. The message of a run that passes this time links to this setting.
 - "Interview rounds": Claude can ask questions in this number of rounds before it writes the plan. Default 2, from 1 to 5. Round 1 asks at most 8 questions, each later round at most 4.
 - "Test-fix tries": Claude tries to fix red tests this number of times. Then the task waits for you. Default 3, from 1 to 10.
 - "Plan turns": the plan run stops after this number of turns. Default 80, from 20 to 500.

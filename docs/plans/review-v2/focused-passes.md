@@ -90,11 +90,11 @@ Pass states: waiting, running, salvaging, done, salvaged, failed, skipped. The r
 | 3 | waiting, running, salvaging | cancel | run cancelled | Return the cancel ending with the usage sum of all passes so far. |
 | 4 | running | completed, judge gives Found | done | Keep the Found. |
 | 5 | running | completed, judge gives an Ending (schema) | failed | Gap line "Pass k of n (label) failed: schema. Its findings are missing." |
-| 6 | running | failed, max_turns | salvaging | `salvagePhase` with the pass event prefix. |
+| 6 | running | failed, max_turns, or cut time with notes (spec.md section 1.6) | salvaging | `salvagePhase` with the pass event prefix. |
 | 7 | running | failed, usage_limit or auth | failed, stop set | Gap line as row 5, with the kind. |
 | 8 | running | failed, any other kind | failed | Gap line as row 5, with the kind. |
-| 9 | salvaging | salvage completed, judge gives Found | salvaged | `salvaged()` with the line "Pass k of n (label) reached its turn cap (N). Its findings come from its notes so far." Delete salvage-notes.md. |
-| 10 | salvaging | salvage or its judge fails | failed | Gap line as row 5, with max_turns. Delete salvage-notes.md. |
+| 9 | salvaging | salvage completed, judge gives Found | salvaged | `salvaged()` with the line "Pass k of n (label) reached its turn cap (N). Its findings come from its notes so far." and the turn cap hint, or the time limit line of spec.md section 1.6. Delete salvage-notes.md. |
+| 10 | salvaging | salvage or its judge fails | failed | Gap line as row 5, with the finder kind (max_turns or process). Delete salvage-notes.md. |
 | 11 | after the last pass | no pass done or salvaged | run failed | End the run as a one-pass run ends with pass 1: its salvageFailed or judge Ending. |
 | 12 | after the last pass | one or more passes done or salvaged | merge | Merge (4.4), then verifyPhase, then settle. Gap lines make the run incomplete. |
 

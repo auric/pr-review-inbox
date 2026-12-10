@@ -20,6 +20,7 @@ import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
 import { BuildLine, webLink } from "../pr/Header";
 import { confirmPosts, fetchPlan } from "../publish/data";
+import { LimitText, type OpenSettings } from "../review/LimitText";
 import { RunLog } from "../review/RunLog";
 import { trackerOf } from "../review/tasks";
 import { ApiError, useSettings } from "../shell/data";
@@ -119,7 +120,10 @@ function useTick(on: boolean) {
   return now;
 }
 
-export const TaskView = forwardRef<TaskApi, { id: number; meta: MetaDto; onPr: (ref: PrRef) => void }>(function TaskView(props, ref) {
+// onSection: a limit hint in a message opens its Settings section.
+type ViewProps = { id: number; meta: MetaDto; onPr: (ref: PrRef) => void; onSection: OpenSettings };
+
+export const TaskView = forwardRef<TaskApi, ViewProps>(function TaskView(props, ref) {
   const q = useTask(props.id);
   if (q.isPending)
     return (
@@ -137,10 +141,10 @@ export const TaskView = forwardRef<TaskApi, { id: number; meta: MetaDto; onPr: (
         </p>
       </div>
     );
-  return <Loaded key={q.data.id} ref={ref} t={q.data} meta={props.meta} onPr={props.onPr} />;
+  return <Loaded key={q.data.id} ref={ref} t={q.data} meta={props.meta} onPr={props.onPr} onSection={props.onSection} />;
 });
 
-const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRef) => void }>(function Loaded({ t, meta, onPr }, ref) {
+const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(function Loaded({ t, meta, onPr, onSection }, ref) {
   const runner = meta.runner.short;
   // spec.md section 6.2: the profile that the next step uses, by the same rule as the server.
   const profileId = taskProfileId(meta.profiles, t.profile);
@@ -684,7 +688,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
           <div className="flex items-center gap-1.5">
             {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
             <p id="task-status" tabIndex={-1} aria-live="polite" className="m-0 text-[15px] font-medium outline-none">
-              {view.status}
+              <LimitText text={view.status} onOpen={onSection} />
             </p>
           </div>
           {view.detail && <p className="m-0 text-sm text-ink-2">{view.detail}</p>}
@@ -950,6 +954,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
           target={{ agent: null, raw: false, n: runLog.n }}
           onRaw={() => {}}
           onClose={() => setRunLog(null)}
+          onSettings={onSection}
         />
       )}
     </div>

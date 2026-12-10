@@ -23,6 +23,7 @@ import { Talk, type TalkCtx, ThreadTalk } from "./Discuss";
 import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
+import type { OpenSettings } from "./LimitText";
 import { kindRuns, latestExplain, latestReview, replyMap, withQuestions } from "./model";
 import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
@@ -126,6 +127,8 @@ export function useReview(
     onTaskIds: () => void;
     // Opens the settings at one profile: "Edit <profile>" in the brief.
     onProfile: (id: string) => void;
+    // Opens a Settings section: a limit hint in a run message.
+    onSection: OpenSettings;
     // Focuses the line of a draft or a thread in the diff.
     showInDiff: (card: Card) => void;
     // Opens the Explain page: "Open the walkthrough" on the Explain row of the run record.
@@ -492,6 +495,7 @@ export function useReview(
         onAnswer={(id) => consult.session("session-answer-btn", id)}
         onExplain={o.openExplain}
         onFile={o.openFile}
+        onSettings={o.onSection}
       />
     ),
     reviewed: latest !== null,
@@ -524,6 +528,7 @@ export function useReview(
         target={log}
         onRaw={(show) => runLog.setLog((l) => l && { ...l, agent: null, raw: show, n: show ? l.n + 1 : l.n })}
         onClose={closeLog}
+        onSettings={o.onSection}
       />
     ),
     api,

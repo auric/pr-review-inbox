@@ -35,6 +35,7 @@ import { useMeta } from "../meta";
 import { setThreadResolved } from "../publish/data";
 import { PostsGroup, useOutbox } from "../publish/Outbox";
 import { usePostBar } from "../publish/PostBar";
+import type { OpenSettings } from "../review/LimitText";
 import { type Focus, useReview } from "../review/useReview";
 import { ApiError, sendSeen, usePr } from "../shell/data";
 import { createHints, SharedHint } from "../shell/Hint";
@@ -145,6 +146,7 @@ export function PrDetail({
   onSettings,
   onTaskIds,
   onProfile,
+  onSection,
   onRestore,
   onTask,
   ref,
@@ -163,6 +165,8 @@ export function PrDetail({
   onSettings: () => void;
   onTaskIds: () => void;
   onProfile: (id: string) => void;
+  // A limit hint in a run message opens its Settings section.
+  onSection: OpenSettings;
   onRestore: (pr: PrRow) => void;
   // AC-B397: opens the Task view of a task.
   onTask: (task: number) => void;
@@ -351,6 +355,7 @@ export function PrDetail({
     onSettings,
     onTaskIds,
     onProfile,
+    onSection,
     showInDiff: (card) => showDiff.current(card),
     openExplain: () => onExplain(true),
     openFile: (path) => onDiff({ path, line: null, side: "new" }),

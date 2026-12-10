@@ -16,6 +16,7 @@ import { agoLong, mdSnippet } from "../pr/threads";
 import { Hint } from "../shell/Hint";
 import { useNow } from "../shell/Sidebar";
 import { AiAvatar, Dotted, Dropped, Inline, Severity } from "./Drafts";
+import { LimitText, type OpenSettings } from "./LimitText";
 import {
   answeredQuestions,
   checkFailedText,
@@ -217,6 +218,8 @@ type RowProps = {
   onExplain: () => void;
   // Opens a changed file in the Files diff.
   onFile: (path: string) => void;
+  // A limit hint in a message opens its Settings section.
+  onSettings: OpenSettings;
 };
 
 export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
@@ -320,6 +323,7 @@ function RunRow({
   onAnswer,
   onExplain,
   onFile,
+  onSettings,
 }: RowProps & { row: KindRun; first: boolean; repeat: boolean }) {
   const { run, state: s } = row;
   const review = run.kind === "review";
@@ -407,7 +411,9 @@ function RunRow({
     case "failed":
       lead = (
         <RunStatus state={state} quiet={!first} full>
-          <Err>Failed. {s.text}</Err>
+          <Err>
+            Failed. <LimitText text={s.text} profile={run.profile} onOpen={onSettings} />
+          </Err>
         </RunStatus>
       );
       rest = s.raw && (
@@ -643,7 +649,7 @@ function RunRow({
           )}
           <p className="m-0 text-xs text-muted-foreground">
             {repeat ? "A run above has the same gaps. " : ""}
-            {nc.design ? `${nc.design} ` : ""}The Log shows each step.
+            {nc.design && <LimitText text={`${nc.design} `} profile={run.profile} onOpen={onSettings} />}The Log shows each step.
           </p>
         </Reveal>
       )}

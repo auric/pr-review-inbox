@@ -62,7 +62,15 @@ import {
   reviewJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
-import { CHECK_EVENT, passEvent, type RunErrorKind, type RunEvent, SALVAGE_EVENT, SECOND_LOOK_EVENT } from "../../shared/run-log";
+import {
+  CHECK_EVENT,
+  LIMIT_HINTS,
+  passEvent,
+  type RunErrorKind,
+  type RunEvent,
+  SALVAGE_EVENT,
+  SECOND_LOOK_EVENT,
+} from "../../shared/run-log";
 import { implementJsonSchema, runLimitsOf, type TaskRunKind } from "../../shared/task";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { PrRef } from "../../shared/types";
@@ -119,7 +127,9 @@ import {
   replyAgent,
   reposLines,
   reviewerAgent,
+  SALVAGE_CAUSE,
   SALVAGE_MAX_TURNS,
+  SALVAGE_TIME_MS,
   salvageAgent,
   secondLook,
   secondLookTurns,
@@ -252,6 +262,7 @@ import {
   toRunDto,
 } from "./run-rows";
 import { alwaysProblems, type CopiedSkill, claudeConfigDir, copySkills, copyTaskSkills, type SkillRepo } from "./skills";
+import { TIME_LIMIT_TEXT } from "./stream";
 import {
   SUBMODULE_LABEL,
   SUBMODULES_FILE,
@@ -317,6 +328,22 @@ export const DISCUSS_MAX_TURNS = 40;
 export const JIRA_WAIT_MS = 15_000;
 // docs/plans/review-v2/thorough-review.md D4: the first event seq of arm 2. run_event has no unique seq.
 const ARM_SEQ = 1_000_000;
+// spec.md section 1.6, limit hints: the time limit text of a run that "Review run time" ends. Task steps have their own time.
+export const REVIEW_TIME_TEXT = `${TIME_LIMIT_TEXT} ${LIMIT_HINTS.time}`;
+// spec.md section 1.6, salvage trigger: why a finder ended before its result, when a salvage run can follow. A time cut counts only
+// with notes. Without notes, the run fails with the finder text. Else null.
+export function salvageCut(o: RunOutcome): "turns" | "time" | null {
+  if (o.status !== "failed") return null;
+  if (o.kind === "max_turns") return "turns";
+  return o.cut === "time" && o.notes?.length ? "time" : null;
+}
+// The first coverage line of a salvaged finder. who: "The review", a pass label, or "The second look". turns: its turn cap. these:
+// "These" for the findings of the whole run, else "Its".
+export function salvageLine(cut: "turns" | "time", who: string, turns: number, these: "These" | "Its") {
+  return cut === "turns"
+    ? `${who} reached its turn cap (${turns}). ${these} findings come from its notes so far. ${LIMIT_HINTS.turns}`
+    : `${who} passed its time limit. A short salvage run read its notes after the limit. ${these} findings come from these notes. ${LIMIT_HINTS.time}`;
+}
 
 // The source item ID of a carried copy (rereview.ts carryOver).
 const carriedFrom = (it: NewItem) => (JSON.parse(it.payload_json) as { carried?: Carried }).carried?.from;
@@ -343,6 +370,8 @@ export type ReviewJobsOptions = {
   runnerWrap?: (r: Runner) => Runner;
   // Absent: JIRA_WAIT_MS. The tests pass a shorter wait.
   jiraWaitMs?: number;
+  // Absent: Settings > App > Run limits "Review run time". The tests pass a shorter time, because the setting is at least 10 minutes.
+  reviewTimeMs?: number;
   // The Bitbucket reads of the variant "submodules" (docs/plans/review-v2/submodule-prs.md section 6). Absent: the forge provider. The
   // eval passes a stub.
   submoduleReader?: SubmoduleReader;
@@ -545,9 +574,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   const now = opts.now ?? Date.now;
   const dataDir = opts.dataDir ?? defaultDataDir();
   // Settings > App > Run limits "Review run time", read at the start of each run. A task step gives its own time.
-  const runTimeMs = () => runLimitsOf(settings.config()?.runLimits).reviewMinutes * 60_000;
+  const runTimeMs = () => opts.reviewTimeMs ?? runLimitsOf(settings.config()?.runLimits).reviewMinutes * 60_000;
   const newRunner = (): Runner => {
-    const r = createClaudeRunner({ command: opts.runnerCommand, timeoutMs: runTimeMs });
+    const r = createClaudeRunner({ command: opts.runnerCommand, timeoutMs: runTimeMs, timeText: REVIEW_TIME_TEXT });
     return opts.runnerWrap?.(r) ?? r;
   };
   const gates = opts.sessionGates ?? SESSION_GATES;
@@ -1568,12 +1597,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           usage = addUsage(usage, usageOf(o));
           return cancel(o);
         }
-        const line = `${label} reached its turn cap (${profile.maxTurns}). Its findings come from its notes so far.`;
+        const cut = salvageCut(o);
+        const line = cut ? salvageLine(cut, label, profile.maxTurns, "Its") : "";
         const salvage: RunEvent[] = [];
-        const s =
-          o.status === "failed" && o.kind === "max_turns"
-            ? await salvagePhase(j, ws, o, { profile, input, schema: spec.schema, rereview: null, used, mcpServers, line }, pre, salvage)
-            : null;
+        const s = cut
+          ? await salvagePhase(j, ws, o, { profile, input, schema: spec.schema, rereview: null, used, mcpServers, cut, line }, pre, salvage)
+          : null;
         events.push(...salvage);
         if (s) {
           // focused-passes.md section 4.2: no later pass reads the notes of this pass.
@@ -1584,7 +1613,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           usage = addUsage(usage, s.usage !== undefined ? s.usage : usageOf(o));
           if (s.status === "cancelled") return cancel(o);
           if (k === 1) first = s;
-          lines.push(`${label} failed: max_turns. Its findings are missing.`);
+          lines.push(`${label} failed: ${s.kind ?? "max_turns"}. Its findings are missing.`);
           continue;
         }
         usage = addUsage(usage, s ? addUsage(usageOf(o), usageOf(s.o)) : usageOf(o));
@@ -1601,7 +1630,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           subs?.gitlinks,
         );
         if (!("candidates" in judged)) {
-          const kind = s ? "max_turns" : (judged.kind ?? "process");
+          const kind = s ? (o.kind ?? "max_turns") : (judged.kind ?? "process");
           if (k === 1) first = s ? salvageFailed(o, `The salvage run from its notes failed: ${judged.text}`, s.o) : judged;
           lines.push(`${label} failed: ${kind}. Its findings are missing.`);
           if (kind === "usage_limit" || kind === "auth") stop = { k, kind };
@@ -1619,7 +1648,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     }
     if (b || lost !== null) {
       if (profile.variants.includes("second-look")) log(`Review run ${j.id}: the variant second-look is off, because twice runs two runs.`);
-      const line = `The review reached its turn cap (${profile.maxTurns}). These findings come from its notes so far.`;
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
       const arm = async (k: number, a: Arm): Promise<Ending> => {
@@ -1655,10 +1683,17 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
           if (j.cancelled) return cancelled(o);
           const { used, mcpServers, runner } = a;
-          const s =
-            o.status === "failed" && o.kind === "max_turns"
-              ? await salvagePhase(j, a.ws, o, { profile, input, schema: spec.schema, rereview: null, used, mcpServers, line, runner }, pre)
-              : null;
+          const cut = salvageCut(o);
+          const line = cut ? salvageLine(cut, "The review", profile.maxTurns, "These") : "";
+          const s = cut
+            ? await salvagePhase(
+                j,
+                a.ws,
+                o,
+                { profile, input, schema: spec.schema, rereview: null, used, mcpServers, cut, line, runner },
+                pre,
+              )
+            : null;
           if (s && "status" in s) return s;
           const names = Object.keys(mcpServers);
           const judged = await judge(s?.o ?? o, a.ws, profile, names, a.gaps, null, j.asked, instructions.sources, false, subs?.gitlinks);
@@ -1712,20 +1747,21 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (explain) return noted(await judgeExplain(o, ws, servers, gaps));
     if (describe) return noted(judgeDescribe(o, servers, gaps));
     const rereview = carry && { carry, items: [...current(j.db, earlier), ...carry.posted].map(earlierItem) };
-    // docs/plans/review-v2/spec.md section 1.6, salvage. A cancel returned above. A time limit gives kind process.
-    const line = `The review reached its turn cap (${profile.maxTurns}). These findings come from its notes so far.`;
-    const s =
-      finder && o.status === "failed" && o.kind === "max_turns"
-        ? await salvagePhase(j, ws, o, {
-            profile,
-            input,
-            schema: spec.schema,
-            rereview: carry && { rangeBase: ws.rangeBase, earlier: [...earlier, ...carry.posted].map((r) => r.id) },
-            used,
-            mcpServers,
-            line,
-          })
-        : null;
+    // docs/plans/review-v2/spec.md section 1.6, salvage. A cancel returned above.
+    const cut = finder ? salvageCut(o) : null;
+    const line = cut ? salvageLine(cut, "The review", profile.maxTurns, "These") : "";
+    const s = cut
+      ? await salvagePhase(j, ws, o, {
+          profile,
+          input,
+          schema: spec.schema,
+          rereview: carry && { rangeBase: ws.rangeBase, earlier: [...earlier, ...carry.posted].map((r) => r.id) },
+          used,
+          mcpServers,
+          cut,
+          line,
+        })
+      : null;
     if (s && "status" in s) return noted(s);
     const judged = await judge(s?.o ?? o, ws, profile, servers, gaps, rereview, j.asked, instructions.sources, false, subs?.gitlinks);
     if (s && !("candidates" in judged)) return noted(salvageFailed(o, `The salvage run from its notes failed: ${judged.text}`, s.o));
@@ -1814,19 +1850,19 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const o2: RunOutcome = { ...ran, events: [mark, ...ran.events.map(tag)] };
       const all = (extra: RunEvent[] = []): RunOutcome => ({ ...first, events: [...first.events, ...o2.events, ...extra] });
       if (j.cancelled) return { ...cancelledEnding(all()), usage: addUsage(find.usage, usageOf(o2)) };
-      const line2 = `The second look reached its turn cap (${turns}). Its findings come from its notes so far.`;
+      const cut2 = salvageCut(o2);
+      const line2 = cut2 ? salvageLine(cut2, "The second look", turns, "Its") : "";
       const salvage: RunEvent[] = [];
-      const s2 =
-        o2.status === "failed" && o2.kind === "max_turns"
-          ? await salvagePhase(
-              j,
-              ws,
-              o2,
-              { profile, input: quiet, schema: spec.schema, rereview: null, used, mcpServers, line: line2 },
-              SECOND_LOOK_EVENT,
-              salvage,
-            )
-          : null;
+      const s2 = cut2
+        ? await salvagePhase(
+            j,
+            ws,
+            o2,
+            { profile, input: quiet, schema: spec.schema, rereview: null, used, mcpServers, cut: cut2, line: line2 },
+            SECOND_LOOK_EVENT,
+            salvage,
+          )
+        : null;
       const usage2 = s2 && "status" in s2 ? (s2.usage ?? usageOf(o2)) : addUsage(usageOf(o2), s2 ? usageOf(s2.o) : null);
       find = { ...find, endedAt: now(), usage: addUsage(find.usage, usage2) };
       if (s2 && "status" in s2 && s2.status === "cancelled") return { ...cancelledEnding(all(salvage)), usage: find.usage };
@@ -1835,7 +1871,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           ? s2
           : await judge(s2?.o ?? o2, ws, profile, servers, gaps, null, [], instructions.sources, false, subs?.gitlinks);
       const second = "candidates" in judged2 ? (s2 ? salvaged(judged2, o2, line2) : judged2) : null;
-      const failed = "candidates" in judged2 ? null : s2 ? "max_turns" : (judged2.kind ?? judged2.status);
+      const failed = "candidates" in judged2 ? null : s2 ? (o2.kind ?? "max_turns") : (judged2.kind ?? judged2.status);
       if (failed) log(`Review run ${j.id}: the second look failed: ${failed}. The first findings stay.`);
       const merged = mergeFound([{ k: 1, lens: null, found }, ...(second ? [{ k: 2, lens: null, found: second }] : [])], 2, {
         gaps: failed ? [`The second look failed: ${failed}. Its findings are missing.`] : [],
@@ -1928,10 +1964,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     });
   }
 
-  // docs/plans/review-v2/spec.md section 1.6, salvage: one new run after a finder that reached its turn cap, in the same workspace, run
-  // row, and run slot. It reads only the notes of that finder. It is no resume (BRIEF 3.5). o: the finder outcome. line: the coverage
-  // line. An Ending: no notes, a failed salvage run, or Cancel. prefix: the event tag of a finder pass (focused-passes.md section 4.9).
-  // sink: gets the stored events of the salvage run, also when it fails.
+  // docs/plans/review-v2/spec.md section 1.6, salvage: one new run after a finder that reached its turn cap or its time limit, in the
+  // same workspace, run row, and run slot. It reads only the notes of that finder. It is no resume (BRIEF 3.5). o: the finder outcome.
+  // cut: salvageCut(o). line: the coverage line. An Ending: no notes, a failed salvage run, or Cancel. prefix: the event tag of a finder
+  // pass (focused-passes.md section 4.9). sink: gets the stored events of the salvage run, also when it fails.
   async function salvagePhase(
     j: Job,
     ws: Workspace,
@@ -1943,6 +1979,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       rereview: { rangeBase: string; earlier: number[] } | null;
       used: McpUse[];
       mcpServers: Record<string, McpServerSpec>;
+      cut: "turns" | "time";
       line: string;
       // thorough-review.md D1: the runner of an arm. Absent: j.runner.
       runner?: Runner;
@@ -1954,7 +1991,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!notes.length) return salvageFailed(o, "The run left no notes to salvage.");
     const file = salvageNotesFile(notes);
     writeFileSync(join(ws.context, file.name), file.text);
-    log(`Review run ${j.id}: the finder reached its turn cap. A salvage run reads ${notes.length} notes.`);
+    log(`Review run ${j.id}: the finder ${SALVAGE_CAUSE[r.cut]}. A salvage run reads ${notes.length} notes.`);
     const offset = o.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
     const at = now();
     const mark: RunEvent = {
@@ -1987,9 +2024,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: buildSalvagePrompt(r.input, r.rereview),
+        prompt: buildSalvagePrompt(r.input, r.rereview, r.cut),
         schema: r.schema,
-        main: withMcp(salvageAgent(r.profile), r.used, true),
+        main: withMcp(salvageAgent(r.profile, r.cut), r.used, true),
         maxTurns: SALVAGE_MAX_TURNS,
         model: r.profile.model,
         effort: r.profile.effort,
@@ -1997,6 +2034,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         // With agents {}, the CLI gets no Agent tool.
         agents: {},
         mcpServers: r.mcpServers,
+        ...(r.cut === "time" && { timeoutMs: SALVAGE_TIME_MS }),
       },
       (events) => {
         j.db.transaction(() => upsertEvents(j.db, j.id, events.map(tag)))();

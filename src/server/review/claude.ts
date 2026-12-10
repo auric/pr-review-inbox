@@ -89,6 +89,8 @@ export type RunSpec = {
   // docs/plans/review-v2/what-else.md: one more user message in the same process, through stream-json input, after the first result
   // with structured_output. Absent: no --input-format flag, and the prompt goes to stdin as today.
   followUp?: string;
+  // The time of this run (spec.md section 1.6: a salvage run after the time limit). Absent: RunnerOptions timeoutMs.
+  timeoutMs?: number;
 };
 
 // docs/plans/session-consult.md part C: a fork of the user's own session. resume: the absolute path of its transcript.
@@ -180,6 +182,8 @@ export type RunnerOptions = {
   command?: string[];
   // The time of a run without its own timeoutMs. A function is read at the start of each run. Default: RUN_TIMEOUT_MS.
   timeoutMs?: number | (() => number);
+  // The text of a run that passes timeoutMs above. A run with its own timeoutMs gets TIME_LIMIT_TEXT. Default: TIME_LIMIT_TEXT.
+  timeText?: string;
   // The stall guard of implement runs (stream.ts STALL_MS, BASH_STALL_EXTRA_MS, and OPEN_STALL_MS). Tests pass short times.
   stall?: { idleMs: number; bashExtraMs: number; openMs: number };
 };
@@ -813,7 +817,7 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
       projectsDir = c.projectsDir;
       const { args, allowed, agents, models } =
         "implement" in spec ? implementArgs(spec) : "resume" in spec ? resumeArgs(spec) : prepare(spec);
-      const own = "implement" in spec || "resume" in spec ? spec.timeoutMs : undefined;
+      const own = spec.timeoutMs;
       const base = typeof opts.timeoutMs === "function" ? opts.timeoutMs() : opts.timeoutMs;
       const limit = Math.min(own ?? base ?? RUN_TIMEOUT_MS, RUN_TIME_MAX_MS);
       const shell = "implement" in spec ? spec.shell : undefined;
@@ -964,7 +968,7 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
       if (error) throw error;
       const tail = ps.stop();
       if (tail.length) onEvents(tail);
-      const ending = { exitCode, cancelled: self.cancelled, timedOut, guard: cut };
+      const ending = { exitCode, cancelled: self.cancelled, timedOut, guard: cut, ...(own === undefined && { timeText: opts.timeText }) };
       // classify picks the last result with structured_output, so each turn gets its own results.
       const turn = (results: SDKResultMessage[]) => classify({ ...ps.state, results }, ending);
       const verdict = split > 0 ? turn(ps.state.results.slice(0, split)) : classify(ps.state, ending);

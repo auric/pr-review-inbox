@@ -618,7 +618,7 @@ describe("pass state machine (focused-passes.md section 4.3)", () => {
         ["PASS3.", 3],
       ]);
       expect(d.run.summary?.coverage.notChecked).toContain(
-        `Pass 2 of 3 (contracts and callers) reached its turn cap (${general.maxTurns}). Its findings come from its notes so far.`,
+        `Pass 2 of 3 (contracts and callers) reached its turn cap (${general.maxTurns}). Its findings come from its notes so far. Raise the turn cap of the profile in Settings, Review profiles.`,
       );
       expect(gapLines(d)).toEqual([]);
       expect(d.events.find((e) => e.id === "pass2:salvage:start")).toMatchObject({ tool: "Salvage", status: "ok" });
@@ -721,7 +721,9 @@ describe("pass state machine (focused-passes.md section 4.3)", () => {
       const d = await h.done(h.start("lenses3"));
       expect(kinds(h)).toEqual(["find", "find", "find"]);
       expect(d.run).toMatchObject({ status: "failed", errorKind: "max_turns" });
-      expect(d.run.errorText).toBe("Reached maximum number of turns (100) The run left no notes to salvage.");
+      expect(d.run.errorText).toBe(
+        "Reached maximum number of turns (100) The run left no notes to salvage. Raise the turn cap of the profile in Settings, Review profiles.",
+      );
       expect(d.run.usage?.turns).toBe(101 + 10 + 1);
       expect(d.items).toEqual([]);
     },

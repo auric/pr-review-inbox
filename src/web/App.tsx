@@ -892,7 +892,13 @@ function Shell({ stale }: { stale: boolean }) {
               {shownTask !== null ? (
                 <div key={`task-${shownTask}`} data-scroll className="relative flex-1 overflow-auto overscroll-contain">
                   <Suspense fallback={<DetailSkeleton />}>
-                    <TaskView ref={taskApi} id={shownTask} meta={meta.data} onPr={openPr} />
+                    <TaskView
+                      ref={taskApi}
+                      id={shownTask}
+                      meta={meta.data}
+                      onPr={openPr}
+                      onSection={(section, profile) => openSettings(section, profile)}
+                    />
                   </Suspense>
                 </div>
               ) : (
@@ -935,6 +941,7 @@ function Shell({ stale }: { stale: boolean }) {
                   onSettings={() => openSettings(null, null, "tracker-url")}
                   onTaskIds={() => openSettings("task-ids")}
                   onProfile={(id) => openSettings("profiles", id)}
+                  onSection={(section, profile) => openSettings(section, profile)}
                   onLeave={() => {
                     const i = ids.indexOf(current.id);
                     setKs((k) => ({ ...k, selected: ids[i + 1] ?? ids[i - 1] ?? null }));

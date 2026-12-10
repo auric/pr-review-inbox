@@ -1552,6 +1552,33 @@ describe("part sessions", () => {
     SLOW,
   );
 
+  // spec.md section 1.6, limit hints. loop.ts firstCut compares the text of a task step with TIME_LIMIT_TEXT, so a run with its own time
+  // must keep it.
+  test(
+    "a run on the runner time gets timeText; a review run or a task step with its own timeoutMs gets TIME_LIMIT_TEXT at its own time",
+    async () => {
+      const hinted = "The run passed its time limit. Raise it.";
+      const { runner, spec } = setup({ fixture: flatSuccess(), silent: true }, { timeoutMs: 60_000, timeText: hinted });
+      const started = Date.now();
+      const own = await runner.run({ ...spec, timeoutMs: 2000 });
+      expect(own).toMatchObject({ status: "failed", kind: "process", text: TIME_LIMIT_TEXT, cut: "time" });
+      expect(Date.now() - started).toBeLessThan(30_000);
+      const short = setup({ fixture: flatSuccess(), silent: true }, { timeoutMs: 2000, timeText: hinted });
+      expect(await short.runner.run(short.spec)).toMatchObject({ status: "failed", kind: "process", text: hinted, cut: "time" });
+      const task = setup({ fixture: flatSuccess(), silent: true }, { timeoutMs: 60_000, timeText: hinted });
+      const step: ImplementSpec = {
+        implement: true,
+        cwd: task.work,
+        prompt: "- Mode: implement\nDo the step.",
+        schema: implementJsonSchema(),
+        maxTurns: 80,
+        timeoutMs: 2000,
+      };
+      expect(await task.runner.run(step)).toMatchObject({ status: "failed", kind: "process", text: TIME_LIMIT_TEXT, cut: "time" });
+    },
+    SLOW,
+  );
+
   test(
     "AC-B276: the loop guard: RunOutcome.loop records 4 equal calls, and the 5th ends the run",
     async () => {

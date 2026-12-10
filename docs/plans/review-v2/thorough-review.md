@@ -127,10 +127,10 @@ Each arm runs today's one-run machine (jobs.ts:1488-1521, 1598-1672, 1675-1783).
 | A2 | copying (B) | twinWorkspace or profileServers fails | failed, workspace | Add the line "Run 2 of 2 did not start: <reason>." Arm A runs alone (section 8, Q4, decided). |
 | A3 | finding | completed, judge gives Found | checking | Run verifyPhase in the arm cwd. With zero blocks: settled. |
 | A4 | finding | completed, judge gives an Ending | failed | Keep the Ending (schema). |
-| A5 | finding | failed, max_turns | salvaging | Run salvagePhase in the arm cwd. |
+| A5 | finding | failed, max_turns, or cut time with notes (spec.md section 1.6) | salvaging | Run salvagePhase in the arm cwd. |
 | A6 | finding | failed, another kind (usage_limit, auth, process, time limit) | failed | Keep the Ending. |
 | A7 | salvaging | salvage and judge give Found | checking | Add the `salvaged()` line, as today. |
-| A8 | salvaging | no notes, salvage fails, or judge fails | failed, max_turns | Use salvageFailed, as today. |
+| A8 | salvaging | no notes, salvage fails, or judge fails | failed, with the finder kind (max_turns or process) | Use salvageFailed, as today. |
 | A9 | checking | verify ends with any status | settled | Run settle(). A failed check adds its own line (judge.ts:1010-1016). |
 | A10 | copying, finding, salvaging, checking | cancel | cancelled | The arm runner ends its process. The arm keeps its usage. |
 | A11 | any | exception | failed, process | The arm catches it. The other arm goes on. |

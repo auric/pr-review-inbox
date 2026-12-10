@@ -16,7 +16,7 @@ import { indentBlock, oneLine } from "../../shared/consult";
 import type { TaskAllowInput, TaskAnswersInput, TaskCommandsInput, TaskCommentsInput, TaskResumeInput } from "../../shared/dto";
 import { shortHash } from "../../shared/outcome";
 import type { FindingPayload } from "../../shared/review";
-import type { RunCut } from "../../shared/run-log";
+import { LIMIT_HINTS, type RunCut } from "../../shared/run-log";
 import {
   ALLOW_BLOCKS_MAX,
   ASK_TEXT,
@@ -1596,11 +1596,13 @@ export function createLoop(opts: LoopOptions) {
             if (row !== undefined) row = requeue(c.db, c.id, r.step);
             continue;
           }
+          // spec.md section 1.6, limit hints: only the turns of an implement run come from a setting. The other caps are fixed.
+          const hint = r.cut === "turns" && mode === "implement" ? ` ${LIMIT_HINTS.session}` : "";
           block(c, {
             kind: "stuck",
             cause: r.cut,
             step: r.step,
-            text: `Needs you: the runs of part ${c.part.ord} reached their ${r.cut === "turns" ? "turn cap" : "time limit"} twice. Continue gives one more run.`,
+            text: `Needs you: the runs of part ${c.part.ord} reached their ${r.cut === "turns" ? "turn cap" : "time limit"} twice. Continue gives one more run.${hint}`,
           });
         }
         block(c, runReason(c, r));

@@ -77,7 +77,8 @@ const RESULT = (findings: unknown[], summary = "One line.") => ({ summary, risks
 const ARM1 = "^\\d+$";
 const ARM2 = "-2$";
 
-async function setup() {
+// reviewTimeMs: the Review run time of each run without its own time.
+async function setup(o: { reviewTimeMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-twice-"));
   dirs.push(root);
   const remote = await reviewRemote(root, { 2: "source" });
@@ -104,6 +105,7 @@ async function setup() {
     runnerCommand: runner.command,
     gitRemote: remote.gitRemote,
     listTools: stubListTools,
+    ...o,
   });
   cleanup.unshift(async () => {
     await review.stop();
@@ -368,6 +370,36 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
     SLOW,
   );
 
+  // spec.md section 1.6 (AC-R74): each half handles its own time limit. The fake streams its notes, then hangs before its result.
+  test(
+    "AC-R74: arm 2 at its time limit gets its own salvage run; arm 1 goes on, and the run line names the time limit",
+    async () => {
+      const h = await setup({ reviewTimeMs: 8000 });
+      h.runner.write({
+        fixture: h.stream(RESULT([F(1, "A one.")])),
+        byCwd: {
+          [ARM2]: {
+            seq: { review: [{ fixture: h.raw("max-turns-notes"), hang: true }, { fixture: h.stream(RESULT([F(5, "SALVAGED.")])) }] },
+          },
+        },
+      });
+      const d = await h.done(h.start("twice"));
+      expect(d.run.status).toBe("completed");
+      expect(h.kinds().sort()).toEqual(["find1", "find2", "find2", "verify1", "verify2"]);
+      const salvage = h.finders().filter((c) => h.armOf(c) === 2)[1] as Call;
+      expect(salvage.stdin).toContain("in ./repo passed its time limit.");
+      expect(h.findings(d).map((i) => [i.body, h.payload(i).pass])).toEqual([
+        ["A one.", 1],
+        ["SALVAGED.", 2],
+      ]);
+      expect(d.run.summary?.coverage.notChecked).toContain(
+        "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise Review run time in Settings, Run limits.",
+      );
+      expect(d.events.some((e) => e.id.startsWith("pass1:salvage:"))).toBe(false);
+    },
+    SLOW,
+  );
+
   test(
     "rows A5, A7, and A9: a capped arm 2 gets its salvage run in its own folder; arm 1 never sees its notes",
     async () => {
@@ -391,7 +423,7 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
         ["SALVAGED.", 2],
       ]);
       expect(d.run.summary?.coverage.notChecked).toContain(
-        `The review reached its turn cap (${general.maxTurns}). These findings come from its notes so far.`,
+        `The review reached its turn cap (${general.maxTurns}). These findings come from its notes so far. Raise the turn cap of the profile in Settings, Review profiles.`,
       );
       expect(h.gaps(d)).toEqual([]);
       expect(d.events.find((e) => e.id === "pass2:salvage:start")).toMatchObject({ tool: "Salvage", status: "ok" });
@@ -415,7 +447,9 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
       const d = await h.done(h.start("twice"));
       expect(h.kinds().sort()).toEqual(["find1", "find2"]);
       expect(d.run).toMatchObject({ status: "failed", errorKind: "max_turns" });
-      expect(d.run.errorText).toBe("Reached maximum number of turns (100) The run left no notes to salvage.");
+      expect(d.run.errorText).toBe(
+        "Reached maximum number of turns (100) The run left no notes to salvage. Raise the turn cap of the profile in Settings, Review profiles.",
+      );
       expect(d.run.usage?.turns).toBe(101 + 10);
       expect(d.items).toEqual([]);
       for (const k of [1, 2]) expect(d.events.some((e) => e.id.startsWith(`pass${k}:`))).toBe(true);

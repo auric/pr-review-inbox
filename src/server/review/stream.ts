@@ -442,10 +442,17 @@ function errorKind(s: StreamState, last: SDKResultMessage | undefined): RunError
   return "process";
 }
 
-// guard: the stall or loop guard of the runner ended the run, with the text of the run end.
+// guard: the stall or loop guard of the runner ended the run, with the text of the run end. timeText: the text of a time limit. Absent:
+// TIME_LIMIT_TEXT.
 export function classify(
   s: StreamState,
-  end: { exitCode: number | null; cancelled: boolean; timedOut: boolean; guard?: { cut: "stall" | "loop"; text: string } | null },
+  end: {
+    exitCode: number | null;
+    cancelled: boolean;
+    timedOut: boolean;
+    guard?: { cut: "stall" | "loop"; text: string } | null;
+    timeText?: string;
+  },
 ): Verdict {
   const last = s.results.at(-1);
   // Gate B3: a background task adds a second result event. The final one with structured_output wins.
@@ -462,7 +469,7 @@ export function classify(
   if (s.badTools.length) return failed("tool_check", `init lists tools outside the allowlist: ${s.badTools.join(", ")}.`);
   if (s.refused.length > REFUSED_MAX) return failed("tool_check", `Claude Code refused more than ${REFUSED_MAX} commands in this run.`);
   if (done) return { status: "completed", kind: null, text: null, result: done, cut: null };
-  if (end.timedOut) return failed("process", TIME_LIMIT_TEXT, "time");
+  if (end.timedOut) return failed("process", end.timeText ?? TIME_LIMIT_TEXT, "time");
   if (end.guard) return failed("process", end.guard.text, end.guard.cut);
   const kind = errorKind(s, last);
   const fallback =

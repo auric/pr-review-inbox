@@ -68,7 +68,7 @@ import {
   type VerifyVerdictName,
   verifyResult,
 } from "../../shared/review";
-import { eventPhase, type RunErrorKind, type RunEvent, type RunStatus } from "../../shared/run-log";
+import { eventPhase, LIMIT_HINTS, type RunErrorKind, type RunEvent, type RunStatus } from "../../shared/run-log";
 import { GIT_SERVER, type Lens, type Profile, passLabel } from "./catalog";
 import type { RunOutcome } from "./claude";
 import { blobBytes } from "./clone";
@@ -1258,13 +1258,14 @@ export function cancelledCheck(o: RunOutcome, check: RunOutcome, phase = "Check 
   };
 }
 
-// spec.md section 1.6, salvage: the finder reached its turn cap, and no salvage result came. The run fails with the finder text and
-// why. s: the salvage run, when it started.
+// spec.md section 1.6, salvage: the finder reached its turn cap or its time limit, and no salvage result came. The run fails with the
+// finder kind and text and why. A turn cap adds the setting that raises it; a time limit text holds it already. s: the salvage run,
+// when it started.
 export function salvageFailed(o: RunOutcome, why: string, s?: RunOutcome): Ending {
   return {
     status: "failed",
-    kind: "max_turns",
-    text: [o.text, why].filter((x) => x).join(" "),
+    kind: o.kind ?? "max_turns",
+    text: [o.text, why, o.kind === "max_turns" ? LIMIT_HINTS.turns : ""].filter((x) => x).join(" "),
     raw: cap(s ? `${rawOutput(o)}\n# Salvage phase\n\n${rawOutput(s)}` : rawOutput(o)),
     outcome: o,
     usage: addUsage(usageOf(o), s ? usageOf(s) : null),

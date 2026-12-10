@@ -9,6 +9,14 @@ export type RunErrorKind = "usage_limit" | "auth" | "max_turns" | "schema" | "to
 // docs/plans/review-v2/part-session.md sections 2.2 and 2.10: why a run ended before its result. stall and loop: the guards of the
 // runner. turns: the turn cap. time: the run time limit or RUN_TIME_MAX_MS.
 export type RunCut = "stall" | "loop" | "turns" | "time";
+// docs/plans/review-v2/spec.md section 1.6, limit hints: the setting that raises a limit. A message names it with this exact text, and
+// the web links each text to its Settings section (src/web/lib/route.ts LIMIT_SECTIONS). Old run rows have no hint.
+export const LIMIT_HINTS = {
+  time: "Raise Review run time in Settings, Run limits.",
+  turns: "Raise the turn cap of the profile in Settings, Review profiles.",
+  session: "Raise Session run turns in Settings, Tasks.",
+} as const;
+export type LimitHint = keyof typeof LIMIT_HINTS;
 
 // One tool call in the run log. id is the tool_use id. parent is the id of the Agent call that made it.
 export type RunEventStatus = "running" | "ok" | "error" | "stopped";

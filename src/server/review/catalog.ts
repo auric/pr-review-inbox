@@ -1866,16 +1866,20 @@ export function verifyAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questions
   };
 }
 
-// spec.md section 1.6, salvage: one short run after a finder that reached its turn cap. Six turns leave room for a few Reads and
-// the schema answer.
+// spec.md section 1.6, salvage: one short run after a finder that reached its turn cap or its time limit. Six turns leave room for a
+// few Reads and the schema answer.
 export const SALVAGE_MAX_TURNS = 6;
+// spec.md section 1.6: the time of a salvage run after the time limit. The finder already used the whole Review run time.
+export const SALVAGE_TIME_MS = 5 * 60_000;
+// The words of each salvage cause in the salvage prompts.
+export const SALVAGE_CAUSE = { turns: "reached its turn cap", time: "passed its time limit" } as const;
 
-// The main agent of the salvage run. No Agent tool and no skills. The caller adds the MCP tools.
-export function salvageAgent(p: Profile): AgentSpec {
+// The main agent of the salvage run. No Agent tool and no skills. The caller adds the MCP tools. cut: why the finder stopped.
+export function salvageAgent(p: Profile, cut: keyof typeof SALVAGE_CAUSE = "turns"): AgentSpec {
   return {
-    description: "Read-only finish of a review that reached its turn cap.",
+    description: `Read-only finish of a review that ${SALVAGE_CAUSE[cut]}.`,
     prompt: [
-      "You finish a code review that reached its turn cap. You cannot change files, and you post nothing.",
+      `You finish a code review that ${SALVAGE_CAUSE[cut]}. You cannot change files, and you post nothing.`,
       "./context/salvage-notes.md holds the notes of that review: the text of the reviewer and the reports of its subagents.",
       "Report only the problems that the notes support with a concrete file and line.",
       "When you are not sure of a line, check it with Read.",

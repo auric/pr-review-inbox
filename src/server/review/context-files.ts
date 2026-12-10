@@ -181,8 +181,8 @@ const questionBlock = (n: number, q: Question) => [
   "",
 ];
 
-// docs/plans/review-v2/spec.md section 1.6, salvage: context/salvage-notes.md, the notes of a finder that reached its turn cap.
-// Indented blocks keep each note text from starting a heading.
+// docs/plans/review-v2/spec.md section 1.6, salvage: context/salvage-notes.md, the notes of a finder that reached its turn cap or its
+// time limit. Indented blocks keep each note text from starting a heading.
 export const SALVAGE_NOTES = "salvage-notes.md";
 export function salvageNotesFile(notes: readonly RunNote[]): ContextFile {
   const out = [

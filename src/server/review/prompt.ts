@@ -3,7 +3,7 @@
 
 // The stdin prompt of a run (plan v3 WP10, replies.md WP17, r2 S-ASK, r3 S-FIX). Only the project instructions and the note or the ask question are instructions. It never quotes PR, comment, or tracker text.
 import type { PrTask } from "../../shared/dto";
-import { gitToolLines, LARGE_FILE_RULE, type Profile, reposLines } from "./catalog";
+import { gitToolLines, LARGE_FILE_RULE, type Profile, reposLines, SALVAGE_CAUSE } from "./catalog";
 
 export type PromptInput = {
   mergeBase: string;
@@ -219,13 +219,18 @@ export function buildVerifyPrompt(
   ].join("\n");
 }
 
-// docs/plans/review-v2/spec.md section 1.6, salvage: a new run after a finder that reached its turn cap. The note text stays in
-// ./context/salvage-notes.md. rereview: the re-review of the finder, with the IDs of its earlier findings.
-export function buildSalvagePrompt(i: PromptInput, rereview: { rangeBase: string; earlier: number[] } | null): string {
+// docs/plans/review-v2/spec.md section 1.6, salvage: a new run after a finder that reached its turn cap or its time limit. The note
+// text stays in ./context/salvage-notes.md. rereview: the re-review of the finder, with the IDs of its earlier findings. cut: why the
+// finder stopped.
+export function buildSalvagePrompt(
+  i: PromptInput,
+  rereview: { rangeBase: string; earlier: number[] } | null,
+  cut: keyof typeof SALVAGE_CAUSE = "turns",
+): string {
   return [
     "# Task",
     "",
-    `A review of the change ${rereview?.rangeBase ?? i.mergeBase}..${i.head} in ./repo reached its turn cap. Give the findings, the risks, and the questions that its notes in ./context/salvage-notes.md support.`,
+    `A review of the change ${rereview?.rangeBase ?? i.mergeBase}..${i.head} in ./repo ${SALVAGE_CAUSE[cut]}. Give the findings, the risks, and the questions that its notes in ./context/salvage-notes.md support.`,
     "",
     ...(rereview
       ? [

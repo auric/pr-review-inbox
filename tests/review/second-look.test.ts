@@ -243,7 +243,7 @@ describe("variant second-look (review-practice-2026-11-27.md R2)", () => {
         ["SALVAGED", 2],
       ]);
       expect(d.run.summary?.coverage.notChecked).toContain(
-        `The second look reached its turn cap (${HALF}). Its findings come from its notes so far.`,
+        `The second look reached its turn cap (${HALF}). Its findings come from its notes so far. Raise the turn cap of the profile in Settings, Review profiles.`,
       );
       expect(d.events.find((e) => e.id === "second:salvage:start")).toMatchObject({ tool: "Salvage" });
     },

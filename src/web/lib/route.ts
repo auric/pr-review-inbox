@@ -3,6 +3,7 @@
 
 // URL state of the shell (plan pr-view-v4 section 5). parseRoute, formatRoute, and navMode are pure.
 // The history helpers keep the entry depth and the scrollTop of the detail in history.state.
+import { LIMIT_HINTS, type LimitHint } from "../../shared/run-log";
 
 // "runs" and "post": the Review runs and Ready to post views of the AI review group (prototype/v3 AIVIEWS).
 // "archive": the PRs that no other view shows (views.ts archived). "tasks": the Tasks view (docs/plans/review-v2/spec.md section 6.12).
@@ -27,6 +28,23 @@ export const SETTINGS_SECTIONS = [
   "limits",
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+// docs/plans/review-v2/spec.md section 1.6, limit hints: the Settings section of each LIMIT_HINTS text.
+export const LIMIT_SECTIONS: Record<LimitHint, SettingsSection> = { time: "limits", turns: "profiles", session: "tasks" };
+
+// The first limit hint in text: the text before it, the hint, the text after it, and its Settings route. profile: the profile of the
+// run, for the turn cap hint. null: no hint.
+export function limitLink(text: string, profile: string | null) {
+  const found = (Object.keys(LIMIT_HINTS) as LimitHint[])
+    .map((k) => ({ k, at: text.indexOf(LIMIT_HINTS[k]) }))
+    .filter((f) => f.at >= 0)
+    .sort((a, b) => a.at - b.at)[0];
+  if (!found) return null;
+  const { k, at } = found;
+  const hint = LIMIT_HINTS[k];
+  const route: SettingsRoute = { kind: "settings", section: LIMIT_SECTIONS[k], profile: k === "turns" ? profile : null };
+  return { before: text.slice(0, at), hint, after: text.slice(at + hint.length), route };
+}
 
 // id: the PR number on the forge, not the local row id.
 export type PrRef = { project: string; repo: string; id: number };
