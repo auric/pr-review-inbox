@@ -5,9 +5,9 @@
 // The tests make a synthetic database copy and a temp repository. Every data folder that a child can see is a temp folder.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   type EvalBug,
   evalBug,
@@ -19,6 +19,7 @@ import {
   setFingerprint,
 } from "../../scripts/eval/cases";
 import { readResult, refusal } from "../../scripts/eval/compare";
+import { PR_TEXT_FILE, SCOPE_FILE } from "../../scripts/eval/label";
 import {
   BUG_CLASS_NAMES,
   carry,
@@ -411,6 +412,8 @@ describe("eval:local selection", () => {
     expect(m.counts).toEqual({ cases: 2, runs: 3, repositories: 1, bugs: 10, traps: 6, extras: 7, human: 1 });
     expect(m.sources).toEqual({ posted: 9, fixed: 1, session: 1, withdrawn: 1, other: 2 });
     expect(m.carried).toEqual({ carried: 7, changed: 3, gone: 0, overlap: 1 });
+    // A build without --freeze keeps the MANIFEST keys of older builds.
+    expect("frozen" in m).toBe(false);
     expect(readdirSync(join(OUT, "bundles"))).toHaveLength(1);
     // run.ts gives the same fingerprint for a run of the whole set.
     const loaded = loadCases("all", join(OUT, "cases"));
@@ -882,7 +885,9 @@ describe("eval:local refusals", () => {
 // ---------- Clean cases ----------
 
 // The PRs of the clean rule (docs/plans/review-v2/review-quality-2026.md E1). Each comment names the expected result.
-function makeCleanDb(dir: string, h: Heads) {
+// grown: the same database after one or two rounds of later work in the app (docs/eval/grow-set.md WP-GS2). The first rows keep their
+// IDs.
+function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 = 0) {
   writeFileSync(
     join(dir, "config.json"),
     JSON.stringify({ baseUrl: "https://bitbucket.example.invalid", userSlug: "me", notifications: false }),
@@ -941,7 +946,8 @@ function makeCleanDb(dir: string, h: Heads) {
   // 4: a posted finding at head A carries to head B as an extra. Head A is a plain case. Head B holds a known issue, so it is no clean
   // case, and the build leaves it out.
   pr(4, "MERGED", h.b);
-  item(run(4, h.a), "posted", 2);
+  const first4 = run(4, h.a);
+  item(first4, "posted", 2);
   run(4, h.b);
   // 5: opposite decisions on one line drop both, but the head had a decision.
   pr(5, "MERGED", h.a);
@@ -963,6 +969,17 @@ function makeCleanDb(dir: string, h: Heads) {
   // 9: merged at head B, but the only review is at head A, which had a later push.
   pr(9, "MERGED", h.b);
   run(9, h.a);
+  if (grown >= 1) {
+    // 4: a second posted finding of the run at head A. 10: a new PR with a posted finding at head A.
+    item(first4, "posted", 5);
+    pr(10, "OPEN", h.a);
+    item(run(10, h.a), "posted", 10);
+  }
+  // 11: a new PR with a posted finding at head B.
+  if (grown >= 2) {
+    pr(11, "OPEN", h.b);
+    item(run(11, h.b), "posted", 3);
+  }
   db.close();
   return file;
 }
@@ -1555,6 +1572,330 @@ describe("eval --set local with the fake CLI", () => {
     expect(none.code).toBe(2);
     expect(none.stderr).toContain("No local set.");
   });
+});
+
+// ---------- Freeze ----------
+
+// Each file under root with the hash of its bytes.
+const tree = (root: string): Record<string, string> =>
+  Object.fromEntries(
+    (readdirSync(root, { recursive: true }) as string[])
+      .filter((f) => statSync(join(root, f)).isFile())
+      .map((f) => [f.replaceAll("\\", "/"), sha256(join(root, f))]),
+  );
+
+describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
+  const at = (p: number, head: string, base: string) => `pr${p}-${head.slice(0, 12)}-${base.slice(0, 8)}`;
+  const manifestOf = (set: string) => JSON.parse(readFileSync(join(set, "MANIFEST.json"), "utf8")) as Manifest;
+  const text = (set: string, id: string, kind = "cases") => readFileSync(join(set, kind, id, "case.json"), "utf8");
+  const hashes = (set: string, list: string[]) =>
+    list.map((id) => ({ id, hash: createHash("sha256").update(text(set, id)).digest("hex") }));
+  // MANIFEST.json holds the build time. A bundle is a pack file, and git does not promise its bytes.
+  const stable = (set: string) =>
+    Object.fromEntries(Object.entries(tree(set)).filter(([f]) => f !== "MANIFEST.json" && !f.startsWith("bundles/")));
+  const RR = "pr4-rr99";
+  let OLD: string;
+  let NEW: string;
+  let grown: string;
+  let flags: string[];
+  let oldIds: string[];
+  let oldKey: string;
+  let oldTree: Record<string, string>;
+  let built: { code: number; stdout: string; stderr: string };
+
+  beforeAll(async () => {
+    // The old set: head B of PR 1 and head C of PR 7 are clean cases, and head A of PR 4 has one bug.
+    OLD = join(temp("freeze-old"), "eval-local");
+    const first = await bun([LOCAL, "--db", makeCleanDb(temp("freeze-db"), heads), "--cache", cache, "--out", OLD, "--clean", "2"]);
+    expect([first.stderr, first.code]).toEqual(["", 0]);
+    oldIds = readdirSync(join(OLD, "cases")).sort();
+    oldKey = manifestOf(OLD).fingerprint;
+    // Its label store: the folder of the whole set, the folder of a subset run, and the root mark files.
+    const labels = join(OLD, "labels");
+    mkdirSync(join(labels, oldKey), { recursive: true });
+    mkdirSync(join(labels, "subset"));
+    writeFileSync(join(labels, oldKey, "labels.json"), '{"format":1,"cases":{},"calibration":{}}\n');
+    writeFileSync(join(labels, oldKey, "matches.json"), '{"format":1,"cases":{}}\n');
+    writeFileSync(join(labels, oldKey, SCOPE_FILE), '{"format":1,"cases":{"folder":{}}}\n');
+    writeFileSync(join(labels, "subset", "labels.json"), '{"format":1}\n');
+    writeFileSync(join(labels, SCOPE_FILE), '{"format":1,"cases":{}}\n');
+    writeFileSync(join(labels, PR_TEXT_FILE), '{"format":1,"cases":{}}\n');
+    // A hand-made re-review case of the old set. The database has no re-review run.
+    const place = { path: PATH, side: "new" };
+    const earlier = {
+      ...place,
+      id: ofItem(1),
+      lines: [2, 2],
+      status: "posted",
+      resolved: null,
+      body: "b",
+      payload: {
+        ...place,
+        line: 2,
+        lineEnd: null,
+        anchorText: "",
+        severity: "minor",
+        category: "logic",
+        body: "b",
+        evidence: "",
+        evidenceStatus: "code",
+        confidence: "high",
+        agent: null,
+      },
+    };
+    const rr = localCaseFile.parse({
+      ...JSON.parse(text(OLD, at(4, heads.a, heads.base))),
+      id: RR,
+      rereview: { since: heads.base, sinceBase: heads.base, earlier: [earlier] },
+    });
+    mkdirSync(join(OLD, "rereview", RR), { recursive: true });
+    writeFileSync(join(OLD, "rereview", RR, "case.json"), `${JSON.stringify(rr, null, 2)}\n`);
+    oldTree = tree(OLD);
+    // The database after the old build: a new decision at the old head A of PR 4, and PR 10 in the repository of the old cases.
+    grown = makeCleanDb(temp("freeze-db"), heads, 1);
+    NEW = join(temp("freeze-new"), "eval-local");
+    flags = [LOCAL, "--db", grown, "--cache", cache, "--out", NEW, "--freeze", OLD, "--clean", "3"];
+    built = await bun(flags);
+  }, SLOW);
+
+  test("the old cases and bundles keep their bytes, only new case IDs are written, and the old folder stays unchanged", async () => {
+    expect([built.stderr, built.code]).toEqual(["", 0]);
+    expect(oldIds).toEqual([at(1, heads.b, heads.base), at(4, heads.a, heads.base), at(7, heads.c, heads.base)].sort());
+    for (const id of oldIds) expect([id, text(NEW, id)]).toEqual([id, text(OLD, id)]);
+    expect(text(NEW, RR, "rereview")).toBe(text(OLD, RR, "rereview"));
+    const [oldBundle = ""] = readdirSync(join(OLD, "bundles"));
+    expect(sha256(join(NEW, "bundles", oldBundle))).toBe(sha256(join(OLD, "bundles", oldBundle)));
+    // loadCases fails on a case without its bundle file.
+    const cases = loadCases("all", join(NEW, "cases"));
+    const bundleOf = (c: (typeof cases)[number]) => basename(c.local?.bundle ?? "");
+    const added = cases.filter((c) => !oldIds.includes(c.id));
+    expect(added.map((c) => [c.id, c.clean ?? false]).sort()).toEqual(
+      [
+        [at(10, heads.a, heads.base), false],
+        [at(8, heads.b, heads.a), true],
+      ].sort(),
+    );
+    // The new cases are in the repository of the old cases, so their bundle needs another name.
+    const [newBundle = "", ...more] = [...new Set(added.map(bundleOf))];
+    expect(more).toEqual([]);
+    expect(newBundle).toMatch(/^[0-9a-f]{16}\.bundle$/);
+    expect(newBundle).not.toBe(oldBundle);
+    expect(readdirSync(join(NEW, "bundles")).sort()).toEqual([oldBundle, newBundle].sort());
+    expect([...new Set(cases.filter((c) => oldIds.includes(c.id)).map(bundleOf))]).toEqual([oldBundle]);
+    // The new bundle holds only the commits of the new cases. Head C is the head of an old case.
+    const refs = await git(["bundle", "list-heads", join(NEW, "bundles", newBundle)], { env: gitEnv(join(temp("git"), "none")) });
+    for (const c of [heads.base, heads.a, heads.b]) expect(refs).toContain(`refs/eval/${c}`);
+    expect(refs).not.toContain(heads.c);
+    expect(tree(OLD)).toEqual(oldTree);
+  });
+
+  test("MANIFEST frozen counts the copies and the old IDs with newer decisions, and the set counts use the copies", () => {
+    const m = manifestOf(NEW);
+    const was = manifestOf(OLD);
+    expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1 });
+    // The copy of head A of PR 4 keeps its one bug. The database now has two.
+    expect((JSON.parse(text(NEW, at(4, heads.a, heads.base))) as LocalCaseFile).bugs.map((b) => b.lines)).toEqual([[2, 2]]);
+    expect(m.counts).toEqual({ ...was.counts, cases: 5, runs: 5, bugs: 2 });
+    // --clean 3: the two old clean cases stay, and one new clean case comes.
+    expect(m.clean).toEqual({ asked: 3, candidates: 3, cases: 3 });
+    expect(m.rereview.counts).toEqual({ cases: 1, bugs: 1, traps: 0, extras: 0, earlier: 1 });
+    expect(built.stdout).toContain("Local eval set: 5 cases from 5 review runs in 1 repositories.");
+    expect(built.stdout).toContain(
+      "Frozen (--freeze): 3 cases, 1 re-review cases, and 1 bundles are byte copies of the old set. Old cases with other decisions in the database now: 1.",
+    );
+    for (const name of [TMP, "PROJ", "PR 10"]) expect(built.stdout).not.toContain(name);
+    // docs/eval/grow-set.md section 6.3: the set fingerprint changes, and a result of the old cases keeps its fingerprint.
+    expect(m.fingerprint).toBe(setFingerprint(hashes(NEW, readdirSync(join(NEW, "cases")))));
+    expect(m.fingerprint).not.toBe(oldKey);
+    expect(setFingerprint(hashes(NEW, oldIds))).toBe(oldKey);
+    const ran: EvalResult = { ...NEAR, fingerprint: oldKey, runs: oldIds.map((id) => ({ ...run([]), case: id })) };
+    expect(localRefusal(ran, join(NEW, "cases"))).toBeNull();
+  });
+
+  test("the label folder of the old set appears under the new fingerprint, and each old label folder keeps its key", () => {
+    const key = manifestOf(NEW).fingerprint;
+    expect(readdirSync(join(NEW, "labels")).sort()).toEqual([key, oldKey, "subset", PR_TEXT_FILE, SCOPE_FILE].sort());
+    expect(tree(join(NEW, "labels", key))).toEqual(tree(join(OLD, "labels", oldKey)));
+    // A stored result of the old set, or of a subset of it, keeps its fingerprint. So it finds its labels under its own key.
+    for (const f of [oldKey, "subset"]) expect(tree(join(NEW, "labels", f))).toEqual(tree(join(OLD, "labels", f)));
+    for (const f of [SCOPE_FILE, PR_TEXT_FILE]) expect(sha256(join(NEW, "labels", f))).toBe(sha256(join(OLD, "labels", f)));
+    expect(tree(OLD)).toEqual(oldTree);
+  });
+
+  test(
+    "an old case whose commits left the cache still runs from its copied bundle",
+    async () => {
+      const gone = join(temp("freeze-cache"), "git");
+      await git(["init", "-q", "--bare", "--template=", join(gone, "PROJ", "repo.git")], { env: gitEnv(join(temp("git"), "none")) });
+      const set = join(temp("freeze-gone"), "eval-local");
+      const r = await bun([LOCAL, "--db", grown, "--cache", gone, "--out", set, "--freeze", OLD]);
+      expect([r.stderr, r.code]).toEqual(["", 0]);
+      const m = manifestOf(set);
+      expect(readdirSync(join(set, "cases")).sort()).toEqual(oldIds);
+      // The decisions need no commit, so the count of newer decisions holds. Only the case of PR 10 counts as lost.
+      expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1 });
+      expect(m.skipped.missingCommits).toBe(1);
+      // Without --clean the two old clean cases stay.
+      expect(m.clean).toEqual({ asked: 0, candidates: 2, cases: 2 });
+      expect(m.fingerprint).toBe(oldKey);
+      expect(tree(join(set, "labels", oldKey))).toEqual(tree(join(OLD, "labels", oldKey)));
+
+      const dir = temp("freeze-run");
+      const scenario = join(dir, "scenario.json");
+      writeFileSync(
+        scenario,
+        JSON.stringify({
+          record: join(dir, "calls.jsonl"),
+          auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+          fixture: claudeStream(dir, "eval", "claude-synthetic/review-agent-tree.jsonl", {
+            summary: "Fake review.",
+            risks: [],
+            questions: [],
+            coverage: { read: [PATH], skipped: [], unavailable: [], notChecked: [] },
+            findings: [],
+          }),
+          delayMs: 1,
+        }),
+      );
+      const id = at(4, heads.a, heads.base);
+      const out = join(dir, "out");
+      const ranCase = await bun([RUN, "--set", "local", "--cases", id, "--out", out, "--runner", process.execPath, FAKE, scenario], {
+        REVIEW_LOOP_EVAL_LOCAL: set,
+      });
+      expect(ranCase.stderr).toBe("");
+      expect(ranCase.code).toBe(0);
+      expect(ranCase.stdout).toContain(`[1/1] ${id} #1: completed`);
+      const [file = ""] = readdirSync(out).filter((f) => f.endsWith(".json"));
+      const result = JSON.parse(readFileSync(join(out, file), "utf8")) as EvalResult;
+      expect(result.cases.map((c) => [c.id, c.base, c.head, c.bugs.length])).toEqual([[id, heads.base, heads.a, 1]]);
+      // The key of a subset result is the same as on the old set.
+      expect(result.fingerprint).toBe(setFingerprint(hashes(OLD, [id])));
+      expect(tree(OLD)).toEqual(oldTree);
+    },
+    SLOW,
+  );
+
+  test(
+    "a set without new work freezes to the same fingerprint and counts, with its notes and no newer decision",
+    async () => {
+      const before = tree(OUT);
+      const set = join(temp("freeze-same"), "eval-local");
+      const r = await bun([LOCAL, "--db", dbFile, "--cache", cache, "--out", set, "--freeze", OUT]);
+      expect([r.stderr, r.code]).toEqual(["", 0]);
+      const m = manifestOf(set);
+      const was = manifestOf(OUT);
+      // The main set has each kind of item, so each kind compares equal with its stored form.
+      expect(m.frozen).toEqual({ cases: 2, rereview: 0, bundles: 1, newer: 0 });
+      expect([m.fingerprint, m.counts, m.skipped, m.clean]).toEqual([was.fingerprint, was.counts, was.skipped, was.clean]);
+      expect(readFileSync(join(set, "cases", at(1, heads.a, heads.base), "note.md"), "utf8")).toBe(RUN_NOTE);
+      const { "MANIFEST.json": _, ...copy } = tree(set);
+      const { "MANIFEST.json": __, ...source } = before;
+      expect(copy).toEqual(source);
+      expect(tree(OUT)).toEqual(before);
+      expect(sha256(dbFile)).toBe(dbHash);
+    },
+    SLOW,
+  );
+
+  test(
+    "a second build into the same folder keeps the new cases and each file of the label store",
+    async () => {
+      const key = manifestOf(NEW).fingerprint;
+      // Your work after the first build: triage marks in the root scope file, and new labels under both keys.
+      writeFileSync(join(NEW, "labels", SCOPE_FILE), '{"format":1,"cases":{"triage":{}}}\n');
+      writeFileSync(join(NEW, "labels", oldKey, "labels.json"), '{"format":1,"cases":{"old":{}},"calibration":{}}\n');
+      writeFileSync(join(NEW, "labels", key, "labels.json"), '{"format":1,"cases":{"new":{}},"calibration":{}}\n');
+      const before = stable(NEW);
+      const names = readdirSync(join(NEW, "bundles")).sort();
+      const again = await bun(flags);
+      expect([again.stderr, again.code]).toEqual(["", 0]);
+      expect(stable(NEW)).toEqual(before);
+      expect(readdirSync(join(NEW, "bundles")).sort()).toEqual(names);
+      expect(manifestOf(NEW).fingerprint).toBe(key);
+      expect(tree(OLD)).toEqual(oldTree);
+    },
+    SLOW,
+  );
+
+  test(
+    "a frozen set freezes again: the next build copies both bundles and gives its new bundle a third name",
+    async () => {
+      const was = manifestOf(NEW);
+      const ids = readdirSync(join(NEW, "cases")).sort();
+      const next = join(temp("freeze-next"), "eval-local");
+      const db = makeCleanDb(temp("freeze-db"), heads, 2);
+      const r = await bun([LOCAL, "--db", db, "--cache", cache, "--out", next, "--freeze", NEW, "--clean", "3"]);
+      expect([r.stderr, r.code]).toEqual(["", 0]);
+      const m = manifestOf(next);
+      // Head A of PR 4 still has one bug in its copy and two in the database.
+      expect(m.frozen).toEqual({ cases: 5, rereview: 1, bundles: 2, newer: 1 });
+      for (const id of ids) expect([id, text(next, id)]).toEqual([id, text(NEW, id)]);
+      expect(readdirSync(join(next, "cases")).sort()).toEqual([...ids, at(11, heads.b, heads.base)].sort());
+      const oldBundles = readdirSync(join(NEW, "bundles"));
+      for (const f of oldBundles) expect(sha256(join(next, "bundles", f))).toBe(sha256(join(NEW, "bundles", f)));
+      expect(readdirSync(join(next, "bundles"))).toHaveLength(3);
+      expect(loadCases("all", join(next, "cases"))).toHaveLength(6);
+      // The three old clean cases fill --clean 3. The repository of the new bundle is in the counts of the old set.
+      expect(m.clean).toEqual({ asked: 3, candidates: 3, cases: 3 });
+      expect(m.counts).toEqual({ ...was.counts, cases: 6, runs: 6, bugs: 3 });
+      expect(tree(join(next, "labels", m.fingerprint))).toEqual(tree(join(NEW, "labels", was.fingerprint)));
+      // A result of the first set still finds its labels two builds later.
+      expect(readdirSync(join(next, "labels")).sort()).toEqual(
+        [m.fingerprint, was.fingerprint, oldKey, "subset", PR_TEXT_FILE, SCOPE_FILE].sort(),
+      );
+      expect(tree(join(next, "labels", oldKey))).toEqual(tree(join(NEW, "labels", oldKey)));
+    },
+    SLOW,
+  );
+
+  test(
+    "refuses an --out at, inside, or around the old folder, a --freeze folder that is no whole set, and a plain build into a frozen set",
+    async () => {
+      const refused = async (freeze: string, out: string, why: string) => {
+        const r = await bun([LOCAL, "--db", grown, "--cache", cache, "--out", out, "--freeze", freeze]);
+        expect([why, r.code]).toEqual([why, 2]);
+        expect(r.stderr).toContain(why);
+        expect(r.stdout).toBe("");
+      };
+      const apart = "Refused: --out is the --freeze folder, or one of the two lies inside the other.";
+      await refused(OLD, OLD, apart);
+      await refused(OLD, join(OLD, "next", "eval-local"), apart);
+      // The build removes cases/, rereview/, and bundles/ of --out, and it keeps labels/. An old set in labels/ passes the other checks.
+      const around = temp("freeze-around");
+      const inner = join(around, "labels", "old");
+      cpSync(OLD, inner, { recursive: true });
+      const innerTree = tree(around);
+      await refused(inner, around, apart);
+      expect(tree(around)).toEqual(innerTree);
+
+      const noSet = "Refused: --freeze must name the folder of an earlier eval:local build.";
+      const out = join(temp("freeze-refused"), "eval-local");
+      await refused(temp("freeze-empty"), out, noSet);
+      const seededSet = temp("freeze-seeded");
+      writeFileSync(join(seededSet, "MANIFEST.json"), '{"format":1,"seeded":{"seeds":1}}\n');
+      await refused(seededSet, out, "The folder holds a seeded set.");
+      // A case that changed after its build: its labels belong to another fingerprint.
+      const edited = join(temp("freeze-edited"), "eval-local");
+      cpSync(OLD, edited, { recursive: true });
+      writeFileSync(join(edited, "cases", oldIds[0] as string, "case.json"), `${text(OLD, oldIds[0] as string)}\n`);
+      await refused(edited, out, "Its cases do not give the fingerprint of its MANIFEST.json.");
+      const noBundle = join(temp("freeze-no-bundle"), "eval-local");
+      cpSync(OLD, noBundle, { recursive: true });
+      for (const f of readdirSync(join(noBundle, "bundles"))) rmSync(join(noBundle, "bundles", f));
+      await refused(noBundle, out, "A bundle of its cases is missing.");
+      expect(existsSync(out)).toBe(false);
+      expect(tree(OLD)).toEqual(oldTree);
+
+      // A build without --freeze, as eval:ab runs it, writes each case again. It must not replace the copies of a frozen set.
+      const frozenTree = tree(NEW);
+      const plain = await bun([LOCAL, "--db", grown, "--cache", cache, "--out", NEW, "--clean", "3"]);
+      expect(plain.code).toBe(2);
+      expect(plain.stderr).toContain("Refused: the --out folder holds a frozen set (eval:local --freeze).");
+      expect(plain.stdout).toBe("");
+      expect(tree(NEW)).toEqual(frozenTree);
+    },
+    SLOW,
+  );
 });
 
 describe("seeded set fields (docs/plans/review-v2/seeded-truth.md WP-SG0)", () => {

@@ -71,7 +71,7 @@ In the app, each review run gets your PR note from the brief. A note can name th
 
 ## Clean cases
 
-A clean case measures noise on a PR with no known defect (SWR-Bench clean PRs). `bun run eval:local -- --clean N` adds up to N clean cases. The default is 0.
+A clean case measures noise on a PR with no known defect (SWR-Bench clean PRs). `bun run eval:local -- --clean N` adds clean cases until the set has N. The default is 0.
 
 - A reviewed head is a candidate when its PR merged with that head as its last source head. The sync stores the state and the last head of each PR.
 - The head has no must-find and no trap, also after carry. No decision touched it, so a must-find and a trap that cancel each other do not make a candidate. Your own neutral extras can stay. They count for no metric but extras. A carried extra holds a known issue, so the head is no candidate.
@@ -81,6 +81,38 @@ A clean case measures noise on a PR with no known defect (SWR-Bench clean PRs). 
 - A clean case has `clean: true` and no bugs. It keeps its threads, its task rows, and its extras.
 - MANIFEST.json `clean` holds `asked` (N), `candidates`, and `cases`. `counts.cases` includes the clean cases. The build prints them on the "Clean cases" line.
 - `bun run eval:ab` builds the set again before each run and passes its `--clean N` to the build. Without `--clean`, its set has no clean cases.
+- With `--freeze`, the old clean cases stay and count in N (see "Grow the set").
+
+## Grow the set (--freeze)
+
+`bun run eval:local -- --freeze <old set folder> --out <new folder>` builds a new set. The new set holds the old set unchanged (docs/eval/grow-set.md section 6.3). Use it when new decisions must add cases, and the results and labels of the old cases must stay valid. A build without `--freeze` writes each case again, so a changed case changes the set fingerprint and orphans its labels.
+
+- The build copies `cases/`, `rereview/`, and `bundles/` of the old set byte for byte. Each old case keeps its ID, its bytes, its `note.md`, and its bundle.
+- The build writes a case only for a new case ID. An old ID keeps its copy. That holds when the database now has other decisions for its head. It also holds when its PR text changed or its commits left the cache.
+- A new case of an old PR gets its carried items from the database of this build. The copies give none.
+- A new bundle gets a file name that no bundle of the old set has. The same old set gives the same name again. So one repository can have one bundle for each build.
+- `--clean N` keeps the old clean cases. It adds new clean cases only until the set has N. An N below the old count adds none. A PR with an old clean case gives no second one.
+- MANIFEST.json `frozen` holds `cases`, `rereview`, and `bundles`: the copied cases, re-review cases, and bundle files. `newer` counts the old cases whose head has other decisions in the database now. The copy keeps the old decisions. Carried items do not count, because they repeat a decision of an earlier head. The build prints these counts on the "Frozen" line. A build without `--freeze` has no `frozen`.
+- `counts`, `clean`, and `rereview.counts` count the whole new set, with the copies. `counts.runs` and `counts.repositories` add the new cases to the counts of the old MANIFEST.json.
+- `sources`, `categories`, `skipped`, and `carried` count the database of this build, old heads too. An old ID is never a left-out case. `threads` counts only the new cases.
+- Labels: the build copies `labels/<old fingerprint>/` of the old set to `labels/<new fingerprint>/` of the new set. It also copies each label folder of the old set under its own key. A result of old cases keeps its fingerprint, so a stored result of the old set or of a subset finds its labels in the new set. The build also copies the root mark files `labels/scope.json` and `labels/pr-text.json` (docs/eval/grow-set.md WP-GS1). A folder or file that the new set already has stays, so a second build keeps your marks and labels.
+- Fingerprints: the new set has a new fingerprint. A result of old cases only keeps its fingerprint, so `eval:rescore` accepts it on the new set. `eval:compare` still refuses two results with different fingerprints (docs/eval/grow-set.md sections 6.3 and 7).
+- The build only reads the old folder. It refuses an `--out` that is the old folder, lies inside it, or holds it. It refuses a `--freeze` folder that holds a seeded set or has no MANIFEST.json. It also refuses one whose cases give another fingerprint than its MANIFEST.json, or that lacks a bundle. A refusal exits with code 2 and writes nothing.
+- A build without `--freeze` writes each case again. So it refuses an `--out` that holds a frozen set, with exit code 2. `bun run eval:ab` builds its set without `--freeze`, so it stops with this refusal on the folder of a frozen set. Run `bun run eval` and `bun run eval:measure` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
+
+### Monthly flow
+
+The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
+
+1. Close the app.
+2. Build the next set: `bun run eval:local -- --freeze <last set folder> --out <new folder> --clean N`. Use a new folder for each build, and keep the last set folder. Never build into the folder of a set that has results. This step takes about 10 minutes.
+3. Read the "Frozen" line. A `newer` count above 0 means that old copies hold decisions that you changed later. The copies keep the old decisions. The build gives only the count.
+4. Triage the new must-finds. Write their marks into `labels/scope.json` at the root of the label store of the new set. Allow about 1 minute for each new must-find.
+5. Run `bun run eval:pr-text` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`. Limit: the command reads `createdAt` of the new MANIFEST.json for each case. A copied case holds the PR text of an older build, so its mark can be wrong.
+6. Run the eval commands with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
+
+- Dev and holdout: each case of a PR group of the first frozen set is a dev case. Each later case of such a group is dev too. Each case of a new group is a holdout case (docs/eval/grow-set.md section 6.2). `group` in case.json names the PR group.
+- The first paid check needs 150 counted holdout must-finds in 45 or more PR groups (docs/eval/grow-set.md section 6.1).
 
 ## Probe set
 
@@ -287,7 +319,7 @@ The variant `codegraph` was removed on 2026-11-28. A profile can still pick a co
 - Judge: a Sonnet run at effort medium labels each finding that matches no gold item, also a folded or hidden one. A label is tp or fp, with severity, category, and scope. The judge runs in a sanitized workspace of the case head with `pr.md` and `task.md`, the read tools, and rl-git. It gets no Bash and no agent. The PR threads stay out of `pr.md`.
 - Reuse: first the matcher compares each new unmatched finding with the labelled findings of the same case. A match takes the stored label. So only new findings cost judge runs.
 - Calibration: once per label set, the judge labels the must-finds and your own comments (expected tp) and the traps (expected fp) of each case. The output prints the judge vs truth agreement. It affects precision only, not the matcher or recall. It is no ship gate.
-- Storage: `<eval-local>/labels/<key>/matches.json` and `labels.json`. The set build (eval:local and each eval:ab run) accepts the `labels` folder in `--out` and never changes it. The key is the set fingerprint of a local result, so a new build of the same set keeps its labels. A fixture set uses its name and a hash of its case truth. A matcher answer has the item hash, the gold key, the matcher version, and the prompt hash. A judge label has the model, the effort, the prompt hash, and the CLI version. The labels never go into case.json. A second run on the same results costs nothing.
+- Storage: `<eval-local>/labels/<key>/matches.json` and `labels.json`. The set build (eval:local and each eval:ab run) accepts the `labels` folder in `--out` and never changes a file there. With `--freeze`, it adds the label folders and the root mark files of the old set. It adds each one only when the new set has none (see "Grow the set"). The key is the set fingerprint of a local result, so a new build of the same set keeps its labels. A fixture set uses its name and a hash of its case truth. A matcher answer has the item hash, the gold key, the matcher version, and the prompt hash. A judge label has the model, the effort, the prompt hash, and the CLI version. The labels never go into case.json. A second run on the same results costs nothing.
 - Disagreements: `labels/<key>/disagreements.md` lists each finding and gold item pair where the line match (T = 3 on the local set, traps at 0) and the matcher disagree. A cross-file pair is not listed, because the line match cannot apply to it. Audit the list once. The matcher becomes the primary column only when you agree with it more often than with the line match. The file holds finding text, so the output gives only the count.
 - A `--large` run has another set fingerprint, so its labels go to another folder.
 - A local result needs the build of the set that it ran, as for eval:rescore. eval:ab builds the set again before each run, so label a result before a new decision in the app changes the set.

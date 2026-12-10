@@ -3,13 +3,16 @@
 
 // Builds the local eval set from your own decisions (docs/plans/review-v3.md WP-V1). docs/eval/local.md gives the steps.
 // Usage: bun run eval:local -- [--db <db-*.sqlite>] [--cache <git folder>] [--out <folder>] [--user <slug>] [--clean N]
+//   [--freeze <old set folder>]
 // Default --db and --cache: the database and the git folder of the data folder of the app. Close the app first.
 // The builder only reads --db and --cache: it reads a temp copy of the database, and its git commands only read the cache.
 // It refuses an --out folder in the live data folder. stdout gets counts only: no path, host, or name.
+// --freeze (docs/eval/grow-set.md section 6.3): the new set gets a byte copy of the cases and bundles of the old set, and the build writes
+// only new case IDs. The build only reads the old folder.
 // Exit codes: 0 done, 1 a build error, 2 a usage error or a refused path.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
@@ -45,7 +48,7 @@ import { overlaps } from "./score";
 
 const REPO = resolve(import.meta.dir, "../..");
 export const USAGE =
-  "Usage: bun run eval:local -- [--db <db-*.sqlite>] [--cache <git folder>] [--out <folder>] [--user <slug>] [--clean N]";
+  "Usage: bun run eval:local -- [--db <db-*.sqlite>] [--cache <git folder>] [--out <folder>] [--user <slug>] [--clean N] [--freeze <old set folder>]";
 // cachePath of src/server/review/workspace.ts: a project key or a repository slug that is a safe folder name.
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]*$/;
 // docs/plans/review-v3.md WP-V1: Not a bug and Intended must not come back. The other codes and no code are neutral.
@@ -54,8 +57,11 @@ const TRAP_CODES = new Set(["bug", "intended"]);
 const MINIMUM = { cases: 30, bugs: 40, traps: 20 };
 // The builder writes only these names into --out. It removes them before a new build.
 const OUT_NAMES = new Set(["cases", "rereview", "bundles", "MANIFEST.json"]);
-// eval:label keeps its cache in <out>/labels/ (label.ts labelsRoot). The builder never touches it.
+// eval:label keeps its cache in <out>/labels/ (label.ts labelsRoot). The builder never changes a file there. With --freeze it adds the
+// label folders and the mark files of the old set, each only when the new store has none.
 const KEPT_NAMES = new Set(["labels"]);
+// label.ts SCOPE_FILE and PR_TEXT_FILE at the root of the label store (docs/eval/grow-set.md WP-GS1).
+const MARK_FILES = ["scope.json", "pr-text.json"];
 
 // ---------- Paths ----------
 
@@ -98,21 +104,27 @@ export async function ignored(path: string): Promise<boolean> {
   );
 }
 
-// A MANIFEST.json in dir with a seeded key. A missing or unreadable file is no seeded set.
-export function seededSet(dir: string): boolean {
+// A MANIFEST.json in dir with the key. A missing or unreadable file has no key.
+function manifestHas(dir: string, key: string): boolean {
   try {
     const m = JSON.parse(readFileSync(join(dir, "MANIFEST.json"), "utf8")) as unknown;
-    return m !== null && typeof m === "object" && "seeded" in m;
+    return m !== null && typeof m === "object" && key in m;
   } catch {
     return false;
   }
 }
 
+// A MANIFEST.json in dir with a seeded key. A missing or unreadable file is no seeded set.
+export const seededSet = (dir: string) => manifestHas(dir, "seeded");
+
 // null: --out is missing or empty, or it holds only the files of an earlier build and the label cache. A seeded set has the same names,
-// and its MANIFEST.json has a seeded key (docs/plans/review-v2/seeded-truth.md WP-SG0).
-function outRefusal(out: string): string | null {
+// and its MANIFEST.json has a seeded key (docs/plans/review-v2/seeded-truth.md WP-SG0). freeze: the build has --freeze. A build without
+// it writes each case again, so it must not replace the copies of a frozen set (eval:ab builds without it).
+function outRefusal(out: string, freeze: boolean): string | null {
   if (!existsSync(out)) return null;
   if (seededSet(out)) return "Refused: the --out folder holds a seeded set (eval:seed build). Pick another folder.";
+  if (!freeze && manifestHas(out, "frozen"))
+    return "Refused: the --out folder holds a frozen set (eval:local --freeze). A build without --freeze writes each case again. Pass --freeze with the old set folder, or pick another folder.";
   return readdirSync(out).some((f) => !OUT_NAMES.has(f) && !KEPT_NAMES.has(f))
     ? "Refused: the --out folder holds other files. Pick an empty folder or the folder of an earlier build."
     : null;
@@ -942,7 +954,63 @@ export type Manifest = {
   // The plain and re-review cases that failed the case schema, left out. first: the zod path and code of the first one. Absent in an
   // older manifest.
   invalid: { cases: number; first: string | null };
+  // --freeze (docs/eval/grow-set.md WP-GS2): the cases, re-review cases, and bundles that are byte copies of the old set. counts and
+  // clean include the copies. newer: old cases whose head has other decisions in the database of this build. Their copies keep the old
+  // decisions. Absent: a build without --freeze.
+  frozen?: { cases: number; rereview: number; bundles: number; newer: number };
 };
+
+// ---------- Freeze ----------
+
+// One case.json of the set. hash: the SHA-256 of its text, as cases.ts loadCase gives it.
+type Written = { id: string; hash: string; c: LocalCaseFile };
+// The old set of --freeze. fingerprint: the key of its label folder. runs, repositories: its MANIFEST counts.
+type Frozen = {
+  dir: string;
+  fingerprint: string;
+  cases: Written[];
+  rereview: Written[];
+  bundles: string[];
+  runs: number;
+  repositories: number;
+};
+
+// Throws when dir is no whole set of an earlier build. The case files must give the fingerprint of MANIFEST.json, because the label
+// folder of that key goes to the new set.
+function readFrozen(dir: string): Frozen {
+  if (seededSet(dir)) throw new Error("The folder holds a seeded set.");
+  const m = JSON.parse(readFileSync(join(dir, "MANIFEST.json"), "utf8")) as Manifest;
+  const read = (name: string): Written[] => {
+    const root = join(dir, name);
+    if (!existsSync(root)) return [];
+    return readdirSync(root)
+      .filter((id) => existsSync(join(root, id, "case.json")))
+      .map((id) => {
+        const text = readFileSync(join(root, id, "case.json"), "utf8");
+        return { id, hash: createHash("sha256").update(text).digest("hex"), c: localCaseFile.parse(JSON.parse(text)) };
+      });
+  };
+  const cases = read("cases");
+  const rereview = read("rereview");
+  if (setFingerprint(cases) !== m.fingerprint) throw new Error("Its cases do not give the fingerprint of its MANIFEST.json.");
+  const bundles = readdirSync(join(dir, "bundles"));
+  if ([...cases, ...rereview].some((w) => !bundles.includes(w.c.bundle.file))) throw new Error("A bundle of its cases is missing.");
+  const { runs, repositories } = m.counts;
+  if (!Number.isSafeInteger(runs) || !Number.isSafeInteger(repositories)) throw new Error("Its MANIFEST.json has no counts.");
+  return { dir, fingerprint: m.fingerprint, cases, rereview, bundles, runs, repositories };
+}
+
+// The decisions at the head of a case, as the write path stores them. A carried item repeats a decision of an earlier head, so it stays
+// out. null: the lists fail the case schema.
+const truthLists = localCaseFile.pick({ bugs: true, traps: true, extras: true, human: true });
+function ownTruth(c: Pick<LocalCaseFile, "bugs" | "traps" | "extras" | "human">) {
+  const r = truthLists.safeParse(c);
+  const own = <T extends { carriedFrom?: string }>(l: T[]) => l.filter((x) => !x.carriedFrom);
+  return r.success ? [own(r.data.bugs), own(r.data.traps), own(r.data.extras), r.data.human] : null;
+}
+
+// The opaque key of the PR of a case (case.json group).
+const groupOf = (d: { pr: number }) => `pr${d.pr}`;
 
 // The cases of one repository between carry and the write.
 type RepoWork = {
@@ -954,7 +1022,7 @@ type RepoWork = {
   candidates: Draft[];
 };
 
-async function build(o: { db: string; cache: string; out: string; me: string; clean: number }): Promise<Manifest> {
+async function build(o: { db: string; cache: string; out: string; me: string; clean: number; frozen?: Frozen }): Promise<Manifest> {
   const tmp = mkdtempSync(join(tmpdir(), "rl-eval-local-"));
   try {
     // A read-only open of a WAL database still makes -shm and -wal files beside it. The temp copy keeps them out of the data folder.
@@ -993,11 +1061,27 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     // A case can get its first item from an earlier head, so the empty check runs after carry.
     const drafts = sel.drafts;
     const truth = (d: Draft) => d.bugs.length > 0 || d.traps.length > 0 || d.human.length > 0;
+    // --freeze: an old ID keeps its copy. Its draft still gives its items to the later heads of its PR (carry), and it gets no case.
+    const old = new Set(o.frozen?.cases.map((w) => w.id));
+    const fresh = (l: Draft[]) => l.filter((d) => !old.has(caseId(d)));
+    const newer = (o.frozen?.cases ?? []).filter((w) => {
+      const d = drafts.find((x) => caseId(x) === w.id);
+      return d !== undefined && !Bun.deepEquals(ownTruth(d), ownTruth(w.c));
+    }).length;
+    const oldClean = (o.frozen?.cases ?? []).filter((w) => w.c.clean);
+    const cleanGroups = new Set(oldClean.map((w) => w.c.group));
     // review-quality-2026.md E1, SWR-Bench clean PRs: the PR merged with this head as its last source head, and nothing to find or
-    // avoid ever touched the head. The sync stores the last head and the state of each PR.
+    // avoid ever touched the head. The sync stores the last head and the state of each PR. A PR with an old clean case gives no second one.
     const cleanHead = (d: Draft) => {
       const p = prs.get(d.pr) as PrRow;
-      return !truth(d) && !d.touched && !d.extras.some((x) => x.carriedFrom) && p.state === "MERGED" && p.sourceHead === d.head;
+      return (
+        !truth(d) &&
+        !d.touched &&
+        !d.extras.some((x) => x.carriedFrom) &&
+        p.state === "MERGED" &&
+        p.sourceHead === d.head &&
+        !cleanGroups.has(groupOf(d))
+      );
     };
     const carried: Carry = { carried: 0, changed: 0, gone: 0, overlap: 0 };
     const threadTally = noThreads();
@@ -1008,11 +1092,16 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     for (const f of OUT_NAMES) removePathSync(join(o.out, f));
     mkdirSync(join(o.out, "cases"), { recursive: true });
     mkdirSync(join(o.out, "bundles"), { recursive: true });
+    if (o.frozen)
+      for (const f of ["cases", "rereview", "bundles"])
+        if (existsSync(join(o.frozen.dir, f))) cpSync(join(o.frozen.dir, f), join(o.out, f), { recursive: true });
 
-    // A re-review case needs something to find, to avoid, or to not raise again.
+    // A re-review case needs something to find, to avoid, or to not raise again. An old re-review ID keeps its copy.
     const rrSkipped = sel.rereviewSkipped;
-    const seeded = sel.rereviews.filter((r) => r.earlier.length > 0);
-    rrSkipped.noFindings += sel.rereviews.length - seeded.length;
+    const rrOld = new Set(o.frozen?.rereview.map((w) => w.id));
+    const rrFresh = sel.rereviews.filter((r) => !rrOld.has(rereviewId(r)));
+    const seeded = rrFresh.filter((r) => r.earlier.length > 0);
+    rrSkipped.noFindings += rrFresh.length - seeded.length;
     const rereviews = seeded.filter(
       (r) => r.bugs.length || r.traps.length || r.earlier.some((e) => e.status === "posted" || e.status === "discarded"),
     );
@@ -1029,10 +1118,12 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       invalid.first ??= `${i?.path.join(".")} ${i?.code}`;
       return null;
     };
-    const written: { id: string; hash: string }[] = [];
-    const rrWritten: { id: string; hash: string }[] = [];
-    let runs = 0;
-    let repositories = 0;
+    const written: Written[] = [...(o.frozen?.cases ?? [])];
+    const rrWritten: Written[] = [...(o.frozen?.rereview ?? [])];
+    let runs = o.frozen?.runs ?? 0;
+    let repositories = o.frozen?.repositories ?? 0;
+    // Bundle file names in use. A bundle of the old set keeps its bytes, so a new bundle never takes its name.
+    const taken = new Set(o.frozen?.bundles);
     const repoOf = (pr: number) => {
       const p = prs.get(pr) as PrRow;
       return `${p.project}/${p.repo}`;
@@ -1046,8 +1137,9 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       const rrs = rrByRepo.get(key) ?? [];
       const [project = "", repo = ""] = key.split("/");
       const cache = join(o.cache, project, `${repo}.git`);
-      // A case with nothing to find or avoid stays empty without its commits.
-      const lost = (l: Draft[]) => {
+      // A case with nothing to find or avoid stays empty without its commits. An old ID is in the set through its copy.
+      const lost = (gone: Draft[]) => {
+        const l = fresh(gone);
         const empty = l.filter((d) => !truth(d)).length;
         skipped.emptyCases += empty;
         skipped.missingCommits += l.length - empty;
@@ -1075,26 +1167,37 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       };
       const got = await carry(all, diff);
       for (const k of Object.keys(carried) as (keyof Carry)[]) carried[k] += got[k];
-      const ok = all.filter(truth);
-      skipped.emptyCases += all.length - ok.length;
+      const rest = fresh(all);
+      const ok = rest.filter(truth);
+      skipped.emptyCases += rest.length - ok.length;
       // One clean case per PR: the head can have runs with more than one merge base. The newest run wins.
-      const candidates = [...Map.groupBy(all.filter(cleanHead), (d) => d.pr).values()].map((l) =>
+      const candidates = [...Map.groupBy(rest.filter(cleanHead), (d) => d.pr).values()].map((l) =>
         l.reduce((a, b) => (b.last > a.last ? b : a)),
       );
       work.push({ key, cache, diff, ok, rrOk, candidates });
     }
     // --clean N: the N candidates with the oldest first run. A newer merged PR adds a candidate, but it does not change this choice.
+    // --freeze: the old clean cases stay and count in N, also when they are more than N.
     const candidates = work.flatMap((w) => w.candidates);
-    const chosen = new Set(candidates.toSorted((a, b) => a.first - b.first).slice(0, o.clean));
+    const chosen = new Set(candidates.toSorted((a, b) => a.first - b.first).slice(0, Math.max(0, o.clean - oldClean.length)));
     skipped.emptyCases -= chosen.size;
 
     for (const { key, cache, diff, ok, rrOk, candidates } of work) {
       const clean = candidates.filter((d) => chosen.has(d));
       const cases = [...ok, ...clean];
       if (!cases.length && !rrOk.length) continue;
-      // The bundle name hides the project key and the repository slug.
-      const bundle = `${createHash("sha256").update(key).digest("hex").slice(0, 16)}.bundle`;
-      const temp = join(tmp, `bundle-${repositories}.git`);
+      // The bundle name hides the project key and the repository slug. The first salt that gives a free name wins, so the same old set
+      // gives the same name again. cases.ts localCaseFile fixes the name form.
+      const name = (salt: number) =>
+        `${createHash("sha256")
+          .update(salt ? `${key}\n${salt}` : key)
+          .digest("hex")
+          .slice(0, 16)}.bundle`;
+      let salt = 0;
+      while (taken.has(name(salt))) salt++;
+      const bundle = name(salt);
+      taken.add(bundle);
+      const temp = join(tmp, `${bundle}.git`);
       await git(["init", "-q", "--bare", "--template=", temp], { env });
       mkdirSync(join(temp, "objects", "info"), { recursive: true });
       // The temp repository borrows the objects of the cache, so the cache gets no write. Against the cache itself, the builder runs
@@ -1103,7 +1206,8 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       const commits = [...new Set([...cases, ...rrOk].flatMap(need))];
       await git(["--git-dir", temp, "update-ref", "--stdin"], { env, stdin: commits.map((c) => `create refs/eval/${c} ${c}\n`).join("") });
       await git(["--git-dir", temp, "bundle", "create", "-q", join(o.out, "bundles", bundle), "--all"], { env });
-      repositories++;
+      // The first bundle of a repository has the name without a salt. The MANIFEST of the old set counts a repository that has one there.
+      if (!o.frozen?.bundles.includes(name(0))) repositories++;
       // New-side lines move to the reviewed head, old-side lines to the case merge base. A commit that is not in the cache makes the git
       // diff fail, so the thread stays without lines.
       const threadsOf = async (d: Draft | RereviewDraft) => {
@@ -1152,7 +1256,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
           bundle: { file: bundle, base: d.base, head: d.head },
           changedLines,
           // run.ts seeds a task_context row only for a task with its text, and jobs.ts writes task.md from those rows.
-          group: `pr${d.pr}`,
+          group: groupOf(d),
           hasTask: rows.some((t) => t.json !== null),
           large: changedLines >= REVIEWER_MIN_LINES || files.length >= REVIEWER_MIN_FILES,
         };
@@ -1175,7 +1279,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
         mkdirSync(join(o.out, "cases", c.id));
         writeFileSync(join(o.out, "cases", c.id, "case.json"), text);
         writeNote(d, join(o.out, "cases", c.id));
-        written.push({ id: c.id, hash: createHash("sha256").update(text).digest("hex") });
+        written.push({ id: c.id, hash: createHash("sha256").update(text).digest("hex"), c });
         runs += d.runs;
       }
       for (const d of rrOk) {
@@ -1194,16 +1298,13 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
         mkdirSync(join(o.out, "rereview", c.id));
         writeFileSync(join(o.out, "rereview", c.id, "case.json"), text);
         writeNote(d, join(o.out, "rereview", c.id));
-        rrWritten.push({ id: c.id, hash: createHash("sha256").update(text).digest("hex") });
+        rrWritten.push({ id: c.id, hash: createHash("sha256").update(text).digest("hex"), c });
       }
     }
 
-    const ids = new Set(written.map((w) => w.id));
-    const kept = drafts.filter((d) => ids.has(caseId(d)));
-    const total = (k: "bugs" | "traps" | "extras" | "human") => kept.reduce((n, d) => n + d[k].length, 0);
-    const rrIds = new Set(rrWritten.map((w) => w.id));
-    const rrKept = rereviews.filter((d) => rrIds.has(rereviewId(d)));
-    const rrTotal = (k: "bugs" | "traps" | "extras" | "earlier") => rrKept.reduce((n, d) => n + d[k].length, 0);
+    // The counts come from the case files, so a copy of the old set counts with its own lists.
+    const total = (k: "bugs" | "traps" | "extras" | "human") => written.reduce((n, w) => n + w.c[k].length, 0);
+    const rrTotal = (k: "bugs" | "traps" | "extras") => rrWritten.reduce((n, w) => n + w.c[k].length, 0);
     const manifest: Manifest = {
       format: 1,
       createdAt: new Date().toISOString(),
@@ -1222,7 +1323,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       categories: sel.categories,
       carried,
       threads: threadTally,
-      clean: { asked: o.clean, candidates: candidates.length, cases: chosen.size },
+      clean: { asked: o.clean, candidates: candidates.length + oldClean.length, cases: chosen.size + oldClean.length },
       rereview: {
         fingerprint: setFingerprint(rrWritten),
         counts: {
@@ -1230,12 +1331,29 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
           bugs: rrTotal("bugs"),
           traps: rrTotal("traps"),
           extras: rrTotal("extras"),
-          earlier: rrTotal("earlier"),
+          earlier: rrWritten.reduce((n, w) => n + (w.c.rereview?.earlier.length ?? 0), 0),
         },
         skipped: rrSkipped,
       },
       invalid,
+      ...(o.frozen && {
+        frozen: { cases: o.frozen.cases.length, rereview: o.frozen.rereview.length, bundles: o.frozen.bundles.length, newer },
+      }),
     };
+    // Each old case keeps its bytes, so the labels and the marks of the old set stay valid. Each label folder keeps its key, because a
+    // result of old cases keeps its fingerprint. The folder of the old set also goes under the new fingerprint. A folder or file that
+    // the new store already holds stays.
+    if (o.frozen) {
+      const store = join(o.frozen.dir, "labels");
+      const folders = existsSync(store) ? readdirSync(store, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
+      const same = [...folders.map((d) => d.name), ...MARK_FILES].map((f) => [f, f]);
+      for (const [from, to] of [[o.frozen.fingerprint, manifest.fingerprint], ...same] as [string, string][]) {
+        const target = join(o.out, "labels", to);
+        if (!existsSync(join(store, from)) || existsSync(target)) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        cpSync(join(store, from), target, { recursive: true });
+      }
+    }
     writeFileSync(join(o.out, "MANIFEST.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     return manifest;
   } finally {
@@ -1259,6 +1377,10 @@ export function report(m: Manifest): string {
     `Re-reviews left out: ${r.skipped.noEarlier} without their earlier run, ${r.skipped.noFindings} without an earlier finding, ${r.skipped.missingCommits} with missing commits, ${r.skipped.emptyCases} with nothing to measure. Earlier findings left out: ${r.skipped.badPayload} with a payload that is no finding.`,
   ];
   if (m.invalid.cases) lines.push(`Cases left out: ${m.invalid.cases} that failed the case schema (first: ${m.invalid.first}).`);
+  if (m.frozen)
+    lines.push(
+      `Frozen (--freeze): ${m.frozen.cases} cases, ${m.frozen.rereview} re-review cases, and ${m.frozen.bundles} bundles are byte copies of the old set. Old cases with other decisions in the database now: ${m.frozen.newer}. Their copies keep the old decisions.`,
+    );
   if (n.cases < MINIMUM.cases || n.bugs < MINIMUM.bugs || n.traps < MINIMUM.traps)
     lines.push(
       `The set is below the recommended minimum of ${MINIMUM.cases} cases, ${MINIMUM.bugs} must-find findings, and ${MINIMUM.traps} must-not-raise findings.`,
@@ -1267,7 +1389,7 @@ export function report(m: Manifest): string {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  let v: { db?: string; cache?: string; out?: string; user?: string; clean?: string };
+  let v: { db?: string; cache?: string; out?: string; user?: string; clean?: string; freeze?: string };
   try {
     v = parseArgs({
       args: argv,
@@ -1279,6 +1401,7 @@ export async function main(argv: string[]): Promise<number> {
         out: { type: "string" },
         user: { type: "string" },
         clean: { type: "string" },
+        freeze: { type: "string" },
       },
     }).values;
   } catch (e) {
@@ -1309,10 +1432,25 @@ export async function main(argv: string[]): Promise<number> {
     console.error("Refused: --out is inside this repository, and git does not ignore it. Use eval-local/ or a folder outside it.");
     return 2;
   }
-  const refused = outRefusal(out);
+  const refused = outRefusal(out, v.freeze !== undefined);
   if (refused) {
     console.error(refused);
     return 2;
+  }
+  let frozen: Frozen | undefined;
+  if (v.freeze !== undefined) {
+    const old = resolve(v.freeze);
+    // The build removes its own names in --out before it copies the old set, so the two folders must be apart.
+    if (isInside(out, old) || isInside(old, out)) {
+      console.error("Refused: --out is the --freeze folder, or one of the two lies inside the other. Pick a new folder for --out.");
+      return 2;
+    }
+    try {
+      frozen = readFrozen(old);
+    } catch (e) {
+      console.error(`Refused: --freeze must name the folder of an earlier eval:local build. ${(e as Error).message}`);
+      return 2;
+    }
   }
   if (!existsSync(db) || !existsSync(cache)) {
     console.error("The --db file or the --cache folder does not exist.");
@@ -1324,7 +1462,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   try {
-    console.log(report(await build({ db, cache, out, me, clean })));
+    console.log(report(await build({ db, cache, out, me, clean, frozen })));
     return 0;
   } catch (e) {
     console.error(`The build failed: ${(e as Error).message}`);
