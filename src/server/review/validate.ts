@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Anchor validator (plan v3 WP9) with the changed-line, cause, and rule checks and the overlap groups (docs/plans/review-v2/spec.md
-// section 1.7), earlier-finding validator (r2 S-RR), reply validator (replies.md WP17), and answer validator (thread-outcome.md section 9).
+// section 1.7), earlier-finding validator (r2 S-RR), re-check validator (recheck-findings.md section 6.7), reply validator (replies.md WP17), and answer validator (thread-outcome.md section 9).
 // Pure: the caller passes the file contents, the diff, and the run's agent names.
 import { MAX_NOTE } from "../../shared/dto";
 import type {
@@ -14,6 +14,8 @@ import type {
   EarlierVerdict,
   ExcerptLine,
   Finding,
+  RecheckEntry,
+  RecheckVerdict,
   ReplyPayload,
   ReplyResult,
   ReviewResult,
@@ -398,6 +400,67 @@ export function validateEarlier(
     return c.verdict === "open" && at === null ? { ...c, verdict: "outdated", reason: CODE_GONE, anchor: null } : { ...c, anchor: at };
   });
   return { checked, skipped };
+}
+
+// ---------- Re-check of posted findings (docs/plans/review-v2/recheck-findings.md section 6.7) ----------
+
+// runHead: the head of the run that found the finding. The post anchors at that head.
+export type RecheckItem = { id: number; finding: StoredFinding; runHead: string };
+// reply: the trimmed reply of an invalid verdict, else empty. anchor: null when the code of the finding is not at the head.
+export type CheckedRecheck = {
+  id: number;
+  verdict: RecheckVerdict;
+  reason: string;
+  reply: string;
+  finding: StoredFinding;
+  anchor: Anchor | null;
+};
+
+export const NO_RECHECK = "The re-check gave no verdict.";
+export const NO_NEWER_COMMIT = "No commit came after the post.";
+
+// One case per item. Each change of an entry writes one line to notChecked. These lines never make the run incomplete.
+// head: the PR head of the run.
+export function validateRechecked(
+  input: Pick<ValidateInput, "diff" | "newFiles" | "oldFiles"> & {
+    rechecked: readonly RecheckEntry[];
+    items: readonly RecheckItem[];
+    head: string;
+  },
+): { checked: CheckedRecheck[]; notChecked: string[] } {
+  const { anchor } = anchorer(input);
+  const ids = new Set(input.items.map((i) => i.id));
+  const got = new Map<number, RecheckEntry>();
+  const notChecked: string[] = [];
+  for (const e of input.rechecked) {
+    if (!ids.has(e.id)) notChecked.push(`Re-check entry for finding ${e.id} dropped: the ID is not a posted finding.`);
+    else if (got.has(e.id)) notChecked.push(`Re-check entry for finding ${e.id} dropped: a second entry for the finding.`);
+    else got.set(e.id, e);
+  }
+  const checked = input.items.map(({ id, finding, runHead }): CheckedRecheck => {
+    const e = got.get(id);
+    const a = anchor(finding);
+    const at = typeof a === "string" ? null : a;
+    const reply = e?.verdict === "invalid" ? e.reply.trim() : "";
+    const open = (why: string, reason: string) => {
+      notChecked.push(why);
+      return { verdict: "open" as RecheckVerdict, reason, reply: "" };
+    };
+    const v = !e
+      ? open(`Posted finding ${id} has no re-check entry. It stays open.`, NO_RECHECK)
+      : e.verdict === "fixed" && runHead === input.head
+        ? open(`Posted finding ${id}: fixed changed to open. ${NO_NEWER_COMMIT}`, NO_NEWER_COMMIT)
+        : e.verdict === "invalid" && (!reply || reply.length > MAX_NOTE)
+          ? open(
+              `Posted finding ${id}: invalid changed to open. ${reply ? `The reply is longer than ${MAX_NOTE} characters.` : "The reply is empty."}`,
+              e.reason,
+            )
+          : { verdict: e.verdict, reason: e.reason, reply };
+    if (v.verdict !== "open" || at !== null) return { id, ...v, finding, anchor: at };
+    notChecked.push(`Posted finding ${id}: open changed to outdated. ${CODE_GONE}`);
+    return { id, verdict: "outdated", reason: CODE_GONE, reply: "", finding, anchor: null };
+  });
+  return { checked, notChecked };
 }
 
 // ---------- Reply drafts (plan replies.md WP17) ----------

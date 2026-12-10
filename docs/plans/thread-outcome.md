@@ -61,7 +61,7 @@ Markers on the outcome line:
 2. "Fixed in" from a fix commit.
 3. The no-fix draft of a fix run (origin nofix).
 4. A reply run (origin reply), or the answer draft of a review run (origin review, section 9).
-5. A resolve-only proposal (origin resolve).
+5. A resolve-only proposal (origin resolve). The re-check phase of a review run also writes origin resolve, with or without reply text, and sets recheck {verdict} (docs/plans/review-v2/recheck-findings.md section 6.9).
 
 - A writer never replaces a draft of a higher writer. It records "kept your draft" in the coverage. A reply run or a fix commit stores a revision of a draft that the user edited or accepted instead (section 8).
 - A reply run for threads that the user named (Draft again, Draft reply) is the user's choice. It replaces an untouched AI draft of any writer.
@@ -143,6 +143,7 @@ User decision, 2026-10-20. A review run and a "Review changes since" run judge t
 - One unaccepted draft per thread, origin review, evidenceStatus unverified, replyTo the newest message at the run start. The replies of the thread join in question order. settled for every question of the thread: judgement settled and resolve, ticked only on a thread that the user started. Else judgement followup when an entry asks a follow-up, or unsettled, and no resolve. A draft with no text and no resolve is dropped to skipped.
 - issue: the finding is a normal finding of the run. The draft text points to it. The app stores no link between them.
 - Unanswered questions get no entry and no draft.
+- Partition: an inline finding of the user in a thread where the user wrote the newest live message goes to the re-check phase (docs/plans/review-v2/recheck-findings.md section 4.1). A thread where another person wrote it stays here. The two sets do not overlap. General comments stay here only.
 - Writers: the run end applies the writer priority (section 4) and the revisions (section 8). An out-of-date draft that the user edited or accepted gets a revision (ReplyThread.revise). Other touched, declined, or higher drafts stay, with "kept your draft" in the coverage.
 - Run line: "N answered threads" counts the answer drafts of a review or re-review run.
 - Outcome line: settled reads Settled, followup and issue read Follow-up asked.

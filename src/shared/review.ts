@@ -536,6 +536,7 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // touchedAt: the time (ms) of the last accept, edit, plain, reply-to-newest, or use-revision. Absent: no such action since it existed.
 // revisionOf: on a used revision, the ID of the user's draft that it revised (items.ts takeRevision).
 // cites: the other threads whose decision the reply relies on (spec.md section 2.9). Absent in older drafts: read it as [].
+// recheck: the verdict of the re-check phase that wrote the proposal (docs/plans/review-v2/recheck-findings.md). Absent: another writer.
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
   judgement?: Judgement | null;
@@ -553,6 +554,7 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   discardedBy?: "ai" | "user";
   touchedAt?: number;
   revisionOf?: number;
+  recheck?: { verdict: RecheckVerdict };
 };
 
 export const replyJsonSchema = (): Record<string, unknown> => aiJsonSchema(replyResult);
@@ -687,6 +689,30 @@ export type EarlierVerdict = z.infer<typeof earlierVerdict>;
 export type RereviewResult = z.infer<typeof rereviewResult>;
 
 export const rereviewJsonSchema = (): Record<string, unknown> => aiJsonSchema(rereviewResult.extend({ findings: findingList() }));
+
+// ---------- Re-check of posted findings (docs/plans/review-v2/recheck-findings.md section 6.6) ----------
+
+// invalid: the finding was wrong when the user posted it. The finder verdicts above stay as they are.
+export const recheckVerdicts = ["open", "fixed", "invalid", "outdated"] as const;
+export type RecheckVerdict = (typeof recheckVerdicts)[number];
+
+export const recheckEntry = z.object({
+  id: lineNo.describe("An ID from the Posted findings line."),
+  verdict: z
+    .enum(recheckVerdicts)
+    .describe(
+      "open: the problem is still in the code at the head commit. fixed: the code changed after the post, and the problem is gone. invalid: the finding was wrong when the user posted it. outdated: the code that it names is gone.",
+    ),
+  reason: z.string().describe("One line of proof, such as path:line at the head commit."),
+  reply: z.string().describe("For invalid only: short Markdown in the user's voice. Else empty."),
+});
+
+export const recheckResult = z.object({ rechecked: z.array(recheckEntry).max(MAX_EARLIER) });
+
+export type RecheckEntry = z.infer<typeof recheckEntry>;
+export type RecheckResult = z.infer<typeof recheckResult>;
+
+export const recheckJsonSchema = (): Record<string, unknown> => aiJsonSchema(recheckResult);
 
 // A finding or question that a re-review copied from its base run. from: the source item ID. since: the head that the base run reviewed.
 export type Carried = { from: number; verdict: Verdict; reason: string; since: string };

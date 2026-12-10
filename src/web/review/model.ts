@@ -880,7 +880,7 @@ export function runningText(r: RunDto): string {
   return r.since ? `Finding problems in the changes since ${shortHash(r.since.head)}…` : "Finding problems…";
 }
 
-const PHASE_NAME = { find: "Finding", check: "Checking" } as const;
+const PHASE_NAME = { recheck: "Re-checking", find: "Finding", check: "Checking" } as const;
 const phaseDur = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 
 // spec.md section 1.1: "Finding 8 min", "Checking 3 min". usage: add the tokens that the CLI reported for the phase.

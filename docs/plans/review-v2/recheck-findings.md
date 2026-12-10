@@ -1,6 +1,6 @@
 # Re-check posted findings
 
-Status: designed and approved 2026-12-10 (answers in section 12), not started. Packages: WP-RK-D, WP-RK1 to WP-RK4, and the optional WP-RK5.
+Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D and WP-RK1 are built. WP-RK2 to WP-RK4 and the optional WP-RK5 are not started.
 
 ## 1. Request
 
@@ -58,7 +58,7 @@ General comments stay out of scope. One general comment holds many items, and qu
 |---|---|---|---|---|---|
 | open | The problem is still in the code at the head. | None. | None. | None. | Nothing new. The thread stays as it is. |
 | unsure | The agent cannot decide. It gives open. | None. | None. | None. | Nothing new. |
-| fixed | The code changed after the post, and the problem is gone. | Resolve proposal. | None (Q2). | On, own thread. | "Resolve proposal · from the re-check" with the proof line. |
+| fixed | The code changed after the post, and the problem is gone. | Reply draft with resolve. | The app text "Fixed at <short hash>. Thanks." (Q2 (b)). Proposed: the hash is the head commit of the run. WP-RK2 confirms it. | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | invalid | The finding was wrong when the user posted it. | Reply draft with resolve. | AI text in the user's voice, at most three sentences, for example: "I checked this again. `path:line` already handles X. My earlier point was wrong. Thanks." | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | outdated | The code that the finding names is gone. | Resolve proposal (Q3). | None. | Off. | "Resolve proposal · from the re-check" with the box unticked. |
 
@@ -154,7 +154,7 @@ The read-only lead line, contextBlock, then these rules:
 - "In reason, give one line of proof, such as path:line at the head commit."
 - "For invalid only, write reply: short Markdown in the user's voice, at most three sentences. Say why the point does not apply. Thank the author."
 - "Name files by their path in the repository. Never write ./repo."
-- The two reply rules of catalog.ts:1116-1117.
+- The two reply rules at the end of ANSWERED_RULES (catalog.ts): the user's voice without a resolve claim, and no secrets.
 - "The notes in ./context/notes.md are the user's decisions."
 
 ### 6.6 Schema (src/shared/review.ts)
@@ -163,7 +163,7 @@ The read-only lead line, contextBlock, then these rules:
 - Entry: {id, verdict, reason, reply}.
 - recheckResult: {rechecked: max MAX_EARLIER}.
 - recheckJsonSchema() through aiJsonSchema.
-- ReplyPayload gains `recheck?: {verdict}`.
+- ReplyPayload (src/shared/review.ts) gains `recheck?: {verdict}`. Every proposal of the phase sets it.
 - The finder verdicts (review.ts:670) do not change. So Carried, carryOver, userDiscard, findingState, and the closed count of rereviewCount stay as they are.
 
 ### 6.7 Validation (validate.ts validateRechecked)
@@ -177,6 +177,8 @@ It uses the anchorer of validateEarlier. Each rule writes one line to coverage.n
 
 The judge sets the run status before end() (judge.ts:263-267). So a re-check line never makes a run incomplete.
 
+As built (WP-RK1): validateRechecked takes the items with their run head and the PR head, and returns {checked, notChecked}. The caller adds notChecked to coverage.notChecked. The anchor rule runs last, so an entry that another rule changed to open can still become outdated. Every verdict except invalid gets an empty reply.
+
 ### 6.8 Failure
 
 - A cancel during the phase ends the run as cancelled, and nothing is stored.
@@ -188,7 +190,7 @@ They are written in the run-end transaction, after the answer drafts, by table 4
 
 | Verdict | action | body | judgement | resolveTick |
 |---|---|---|---|---|
-| fixed | none | empty | null (as today) | on the user's own thread |
+| fixed | reply | "Fixed at <short hash>. Thanks.", written by the app (Q2 (b)) | settled (proposed, as invalid; WP-RK2 confirms) | on the user's own thread |
 | invalid | reply | the reply | settled (as discuss.ts:134-137) | on the user's own thread |
 | outdated | none | empty | null | off |
 

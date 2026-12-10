@@ -5,28 +5,41 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RECHECK_RULES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import {
   type AskedThread,
   anchorer,
+  CODE_GONE,
   MAX_FILE_CHARS,
+  NO_NEWER_COMMIT,
+  NO_RECHECK,
   overlapGroups,
+  type RecheckItem,
   repoPath,
   type ValidateInput,
   validate,
   validateAnswered,
+  validateRechecked,
 } from "../../src/server/review/validate";
+import { MAX_NOTE } from "../../src/shared/dto";
 import {
   type AnsweredQuestion,
   type Finding,
   MAX_ANSWERED,
+  MAX_EARLIER,
   MAX_FINDINGS,
   moveChoices,
+  type RecheckEntry,
   type ReviewResult,
+  recheckJsonSchema,
+  recheckResult,
+  recheckVerdicts,
   rereviewJsonSchema,
   rereviewResult,
   reviewJsonSchema,
   reviewResult,
+  verdicts,
 } from "../../src/shared/review";
 
 console.log(`validate.test.ts imported from ${Bun.resolveSync("../../src/server/review/validate", import.meta.dir)}`);
@@ -790,5 +803,129 @@ describe("answered questions (thread outcome section 9)", () => {
     expect(validateAnswered([A({ question: 1 })], [T(1, 2)], []).skipped).toEqual([
       "Reply for thread 1 dropped: the body is empty, and a question stays open.",
     ]);
+  });
+});
+
+describe("re-check of posted findings (recheck-findings.md section 6.7)", () => {
+  const HEAD_SHA = "h".repeat(40);
+  const OLD_SHA = "o".repeat(40);
+  const LIVE = F({ line: 10, anchorText: "const a10 = 100;" });
+  const GONE = F({ path: "src/gone.ts", line: 1, anchorText: "bye();" });
+  const item = (id: number, finding = LIVE, runHead = OLD_SHA): RecheckItem => ({ id, finding, runHead });
+  const E = (id: number, verdict: RecheckEntry["verdict"], reply = ""): RecheckEntry => ({ id, verdict, reason: `reason ${id}`, reply });
+  const check = (rechecked: RecheckEntry[], items: RecheckItem[]) =>
+    validateRechecked({
+      diff,
+      newFiles: new Map(Object.entries(HEAD)),
+      oldFiles: new Map(Object.entries(BASE)),
+      rechecked,
+      items,
+      head: HEAD_SHA,
+    });
+  const rows = (v: ReturnType<typeof check>) => v.checked.map((c) => [c.id, c.verdict, c.reason, c.reply, c.anchor?.line ?? null]);
+
+  test("an unknown ID and a second entry drop; a missing entry reads as open", () => {
+    const v = check([E(1, "fixed"), E(1, "open"), E(9, "fixed")], [item(1), item(2)]);
+    expect(v.notChecked).toEqual([
+      "Re-check entry for finding 1 dropped: a second entry for the finding.",
+      "Re-check entry for finding 9 dropped: the ID is not a posted finding.",
+      "Posted finding 2 has no re-check entry. It stays open.",
+    ]);
+    expect(rows(v)).toEqual([
+      [1, "fixed", "reason 1", "", 10],
+      [2, "open", NO_RECHECK, "", 10],
+    ]);
+  });
+
+  test("open without an anchor at the head becomes outdated; fixed and outdated keep their verdict", () => {
+    const v = check([E(1, "open"), E(2, "fixed"), E(3, "outdated"), E(4, "open")], [item(1, GONE), item(2, GONE), item(3, GONE), item(4)]);
+    expect(v.notChecked).toEqual([`Posted finding 1: open changed to outdated. ${CODE_GONE}`]);
+    expect(rows(v)).toEqual([
+      [1, "outdated", CODE_GONE, "", null],
+      [2, "fixed", "reason 2", "", null],
+      [3, "outdated", "reason 3", "", null],
+      [4, "open", "reason 4", "", 10],
+    ]);
+  });
+
+  test("a missing entry on gone code becomes open, then outdated, with one line per rule", () => {
+    const v = check([], [item(1, GONE)]);
+    expect(v.notChecked).toEqual([
+      "Posted finding 1 has no re-check entry. It stays open.",
+      `Posted finding 1: open changed to outdated. ${CODE_GONE}`,
+    ]);
+    expect(rows(v)).toEqual([[1, "outdated", CODE_GONE, "", null]]);
+  });
+
+  test("fixed when the PR head equals the run head of the finding becomes open", () => {
+    const v = check([E(1, "fixed"), E(2, "fixed")], [item(1, LIVE, HEAD_SHA), item(2, LIVE, OLD_SHA)]);
+    expect(v.notChecked).toEqual([`Posted finding 1: fixed changed to open. ${NO_NEWER_COMMIT}`]);
+    expect(rows(v)).toEqual([
+      [1, "open", NO_NEWER_COMMIT, "", 10],
+      [2, "fixed", "reason 2", "", 10],
+    ]);
+  });
+
+  test("invalid with an empty reply or a reply longer than MAX_NOTE becomes open; a valid reply stays trimmed", () => {
+    const long = "x".repeat(MAX_NOTE + 1);
+    const v = check(
+      [
+        E(1, "invalid", "  \n "),
+        E(2, "invalid", long),
+        E(3, "invalid", "  My point was wrong. Thanks.\n"),
+        E(4, "invalid", "x".repeat(MAX_NOTE)),
+      ],
+      [item(1), item(2), item(3), item(4)],
+    );
+    expect(v.notChecked).toEqual([
+      "Posted finding 1: invalid changed to open. The reply is empty.",
+      `Posted finding 2: invalid changed to open. The reply is longer than ${MAX_NOTE} characters.`,
+    ]);
+    expect(rows(v).slice(0, 3)).toEqual([
+      [1, "open", "reason 1", "", 10],
+      [2, "open", "reason 2", "", 10],
+      [3, "invalid", "reason 3", "My point was wrong. Thanks.", 10],
+    ]);
+    expect(v.checked[3]?.verdict).toBe("invalid");
+  });
+
+  test("only invalid keeps a reply", () => {
+    const v = check([E(1, "open", "a"), E(2, "fixed", "b"), E(3, "outdated", "c")], [item(1), item(2), item(3)]);
+    expect(v.checked.map((c) => c.reply)).toEqual(["", "", ""]);
+    expect(v.notChecked).toEqual([]);
+  });
+
+  test("the schema parses a result, rejects a bad verdict, and caps the entries; the finder verdicts stay as they are", () => {
+    const ok = { rechecked: [E(1, "invalid", "Wrong. Thanks.")] };
+    expect(recheckResult.parse(ok)).toEqual(ok);
+    expect(recheckResult.safeParse({ rechecked: [{ ...E(1, "open"), verdict: "unsure" }] }).success).toBe(false);
+    expect(recheckResult.safeParse({ rechecked: [E(0, "open")] }).success).toBe(false);
+    expect(recheckResult.safeParse({ rechecked: range(MAX_EARLIER + 1, (i) => E(i, "open")) }).success).toBe(false);
+    expect(recheckVerdicts).toEqual(["open", "fixed", "invalid", "outdated"]);
+    expect(verdicts).toEqual(["open", "fixed", "outdated"]);
+    const s = recheckJsonSchema() as {
+      $schema: string;
+      required: string[];
+      properties: { rechecked: { items: { required: string[]; additionalProperties: boolean } } };
+    };
+    expect(s.$schema).toBe("http://json-schema.org/draft-07/schema#");
+    expect(s.required).toEqual(["rechecked"]);
+    expect(s.properties.rechecked.items.required.sort()).toEqual(["id", "reason", "reply", "verdict"]);
+    expect(s.properties.rechecked.items.additionalProperties).toBe(false);
+  });
+
+  test("old stored results still parse: a review and a re-review result without re-check keys", () => {
+    const old = result([F({ line: 3, anchorText: "x" })]);
+    expect(reviewResult.parse(old)).toEqual(old);
+    const earlier = [{ id: 1, status: "fixed" as const, reason: "Gone.", path: null, line: null }];
+    expect(rereviewResult.parse({ ...old, earlier }).earlier).toEqual(earlier);
+    expect(rereviewResult.safeParse({ ...old, earlier: [{ ...earlier[0], status: "invalid" }] }).success).toBe(false);
+  });
+
+  test("the agent rules keep the reply rules of the answered path", () => {
+    expect(RECHECK_RULES).toContain("Never put secrets, tokens, passwords, or credentials into a reply.");
+    expect(RECHECK_RULES).toContain(
+      "Write each reply as short Markdown in the user's voice. Never write in the reply that the user resolves the thread.",
+    );
   });
 });

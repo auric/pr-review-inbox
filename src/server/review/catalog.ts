@@ -1127,6 +1127,22 @@ export const ANSWERED_RULES = [
   "Never put secrets, tokens, passwords, or credentials into a reply.",
 ];
 
+// docs/plans/review-v2/recheck-findings.md section 6.5: the re-check of the user's posted findings without an answer. The caller puts the
+// read-only lead line and contextBlock first. The app writes the reply of a fixed finding, so only invalid asks for a reply.
+export const RECHECK_RULES = [
+  "open: the problem is still in the code at the head commit.",
+  "fixed: the code at the finding changed after the post, and the problem is gone.",
+  "invalid: the finding was wrong when the user posted it. The code is right as it is.",
+  "outdated: the code that the finding names is gone, and you cannot find it at another place.",
+  "When you are not sure, give open.",
+  "In reason, give one line of proof, such as path:line at the head commit.",
+  "For invalid only, write reply: short Markdown in the user's voice, at most three sentences. Say why the point does not apply. Thank the author.",
+  "Name files by their path in the repository. Never write ./repo.",
+  ANSWERED_RULES.at(-2) as string,
+  ANSWERED_RULES.at(-1) as string,
+  "The notes in ./context/notes.md are the user's decisions.",
+];
+
 // spec.md section 1.5: the agent prompt order of rl-main. The caller adds languages, skills, MCP tools, and the delegation lines.
 // An Explain profile gets the Explain agent: it gives no findings and judges no answer.
 // lens: the lens of a finder pass (focused-passes.md section 4.6).

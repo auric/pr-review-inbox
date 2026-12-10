@@ -654,7 +654,7 @@ export type RunUsage = { costUsd: number; turns: number; durationMs: number; tok
 export type VerifySummary = Record<"candidates" | "confirmed" | "refuted" | "unsure" | "questions" | "duplicates" | "unchecked", number> & {
   failed?: { kind: RunErrorKind | null; text: string | null };
 };
-export type RunPhase = { name: "find" | "check"; startedAt: number; endedAt: number | null; usage: RunUsage | null };
+export type RunPhase = { name: "find" | "check" | "recheck"; startedAt: number; endedAt: number | null; usage: RunUsage | null };
 // dropped: findings that the validator could not anchor. They show as coverage only.
 // volume, verify, phases: absent in summaries stored before review v2. The display uses the volume of the run, not of the profile.
 export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" | "dropped"> & {
@@ -767,8 +767,9 @@ export type RunDto = {
   // The finding items of the run that a re-review did not find fixed or outdated and the verify phase did not discard. 0 for other kinds.
   findings: number;
   // A running run: indexing builds the codegraph index of the snapshot before the CLI starts. A review run: finding is the first CLI
-  // process, checking the verify phase (docs/plans/review-v2/spec.md section 1.9).
-  phase?: "indexing" | "finding" | "checking";
+  // process, checking the verify phase (docs/plans/review-v2/spec.md section 1.9). rechecking: the re-check of posted findings before the
+  // finder (docs/plans/review-v2/recheck-findings.md section 6.2).
+  phase?: "indexing" | "rechecking" | "finding" | "checking";
   // Phase checking only: the number of candidates that the verify phase checks.
   candidates?: number;
   // Phase checking only: the number of finder questions that it checks (docs/plans/review-v2/review-questions.md).
@@ -1588,7 +1589,8 @@ export type ReviewStatsDto = {
   // obligation. runs: the runs with that key. Absent until stats.ts fills it (WP-OB4).
   obligations?: Omit<Obligations, "list"> & { runs: number; posted: number; discarded: number };
 };
-export type PostOutcomes = { addressed: number; open: number; pending: number };
+// withdrawn: a posted finding that the user withdrew (docs/plans/review-v2/recheck-findings.md section 6.12). Absent: counted as 0.
+export type PostOutcomes = { addressed: number; open: number; pending: number; withdrawn?: number };
 
 // ---------- Build a Jira task (docs/plans/review-v2/spec.md sections 6.3 and 6.11) ----------
 
