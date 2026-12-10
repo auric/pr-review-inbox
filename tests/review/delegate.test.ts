@@ -35,7 +35,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import type { GitRemote } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ProfileInput, RunDto } from "../../src/shared/dto";
+import { MAX_UNREAD_PATHS, type ProfileInput, type RunDto } from "../../src/shared/dto";
 import { REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
@@ -444,6 +444,12 @@ describe("unread files in a run", () => {
       const run = h.review.run(h.db, id)?.run;
       expect(run?.status).toBe("completed");
       expect(run?.summary?.unreadFiles).toBe(28);
+      // The summary keeps the first MAX_UNREAD_PATHS paths in diff order. The other 8 count only.
+      const paths = run?.summary?.unreadPaths ?? [];
+      expect(paths).toHaveLength(MAX_UNREAD_PATHS);
+      expect(paths).not.toContain("src/server/f0.ts");
+      expect(paths).not.toContain("src/server/f1.ts");
+      expect(new Set(paths).size).toBe(MAX_UNREAD_PATHS);
     },
     SLOW,
   );

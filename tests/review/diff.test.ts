@@ -244,7 +244,7 @@ describe("diff API", () => {
   );
 
   test(
-    "a moved head asks for a sync, and a diff over 32 MB is refused",
+    "a moved head asks for a sync, and a diff over 32 MB lists its files and serves each file that fits",
     async () => {
       const h = await setup();
       h.setHeads(h.repo.target);
@@ -254,10 +254,42 @@ describe("diff API", () => {
 
       await h.repo.g(["update-ref", "refs/pull-requests/2/from", h.repo.huge]);
       h.setHeads(h.repo.huge);
-      const big = await h.json<ApiError>("/diff/fetch", "POST");
-      expect(big.status).toBe(409);
-      expect(big.body.error).toContain("too large");
-      expect((await h.json<ApiError>("/diff")).body.error).toContain("too large");
+      const big = await h.json<DiffIndexDto>("/diff/fetch", "POST");
+      expect(big.status).toBe(200);
+      const byPath = new Map(big.body.files.map((f) => [f.path ?? f.oldPath, f]));
+      expect(byPath.get("huge.txt")).toEqual({ path: "huge.txt", oldPath: null, binary: false, added: 340_000, removed: 0, rows: null });
+      expect(byPath.get("src/app.ts")).toEqual({
+        path: "src/app.ts",
+        oldPath: "src/app.ts",
+        binary: false,
+        added: 1,
+        removed: 1,
+        rows: null,
+      });
+      expect(byPath.get("new/name.ts")).toMatchObject({ path: "new/name.ts", oldPath: "old/name.ts", added: 1, removed: 1 });
+      expect(byPath.get("img.bin")).toMatchObject({ path: "img.bin", oldPath: "img.bin", binary: true, added: 0, removed: 0 });
+      expect(byPath.get("gone.txt")).toMatchObject({ path: null, oldPath: "gone.txt", added: 0, removed: 1 });
+      expect(big.body.files).toHaveLength(6);
+      expect((await h.json<DiffIndexDto>("/diff")).body).toEqual(big.body);
+
+      const app = await h.json<DiffPageDto>("/diff/file?path=src/app.ts");
+      expect(app.status).toBe(200);
+      expect(app.body).toMatchObject({ path: "src/app.ts", next: null, total: 7 });
+      expect(app.body.rows.filter((r) => r.kind !== "ctx")).toEqual([
+        { kind: "del", old: 3, new: 3, text: "line 3" },
+        { kind: "add", old: 4, new: 3, text: "line 3 changed" },
+      ]);
+      // The one-file diff of a rename keeps the old name.
+      expect((await h.json<DiffPageDto>("/diff/file?path=new/name.ts")).body).toMatchObject({
+        path: "new/name.ts",
+        oldPath: "old/name.ts",
+      });
+      const page = await h.json<DiffPageDto>("/diff/file?path=big.txt&start=1000");
+      expect(page.body).toMatchObject({ start: 1000, next: 2000, total: 2500 });
+      expect((await h.json<ApiError>("/diff/file?path=nope.ts")).status).toBe(404);
+      const one = await h.json<ApiError>("/diff/file?path=huge.txt");
+      expect(one.status).toBe(409);
+      expect(one.body.error).toContain("too large");
     },
     SLOW,
   );

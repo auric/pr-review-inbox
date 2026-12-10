@@ -172,8 +172,11 @@ export const useStartReview = (pr: number) =>
 export const useStartRereview = (pr: number) => useStart(pr, async () => started(await api.api.prs[":id"].rereview.$post(param(pr))));
 
 // POST /api/prs/:id/reply-run runs the stored brief as reply drafts. Absent threads: every thread where it is my turn.
+// bulk: threads holds the threads of Draft replies that need a reply draft, not a pick (dto.ts replyRunInput).
 export const useStartReplies = (pr: number) =>
-  useStart(pr, async (o: RunStart) => started(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: runBody(o) })));
+  useStart(pr, async ({ bulk, ...o }: RunStart & { bulk?: boolean }) =>
+    started(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), ...(bulk && { bulk }) } })),
+  );
 
 export type ItemResult = { item: ReviewItemDto } | { conflict: ItemConflict };
 

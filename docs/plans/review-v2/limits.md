@@ -31,7 +31,7 @@ Status: decisions 2, 3, and 4 are built (2026-11-11). Decision 1 is designed in 
 | Run timeout 60 min | review/claude.ts:24,580 | Run killed | RESOURCE | fixed | editable |
 | Findings 100 per run | shared/review.ts:11 | Extra findings dropped or fail validation (unverified) | RESOURCE | fixed | keep |
 | Refused tool calls > 5 stops the run | review/stream.ts:28, claude.ts:615 | Run stops | SAFETY | fixed | keep |
-| Diff 32 MB, line 2000 chars | review/diff.ts:21-22,36 | "The diff is too large to show." | RESOURCE | fixed | keep |
+| Diff 32 MB, line 2000 chars | review/diff.ts:21-22,38 | Over the cap, Files lists the paths and each file loads alone. A one-file diff over the cap: "The diff of this file is too large to show." | RESOURCE | fixed | keep |
 | Instructions 64 KB per file, 120,000 total, 4 hops | review/instructions.ts:17-22 | Instructions cut (silent?) | RESOURCE (prompt) | fixed | keep |
 | Skills 1 MB / 200 files, index after 5 | review/skills.ts:26-30 | Skill not loaded (unverified) | RESOURCE | fixed | keep |
 | PR context 48 KB, description 4 KB, peer PRs 10 | review/context-files.ts:542-548 | Context cut silently | RESOURCE | fixed | keep |

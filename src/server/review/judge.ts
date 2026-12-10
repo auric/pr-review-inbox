@@ -244,10 +244,10 @@ export function openedFiles(events: RunEvent[]): Set<string> {
   }
   return opened;
 }
-// The number of changed files that no agent opened (openedFiles), by path or old path. A git_diff without a path and without
-// stat_only pages the whole diff, so then no file counts as unread. A binary file has no text to read.
-// Limit: git_diff with stat_only and a path counts as a read.
-export function unreadFiles(events: RunEvent[], files: DiffFile[]): number {
+// The changed files that no agent opened (openedFiles), by path or old path, in diff order. Each file gives its path, or the old path
+// of a deleted file. A git_diff without a path and without stat_only pages the whole diff, so then no file counts as unread. A binary
+// file has no text to read. Limit: git_diff with stat_only and a path counts as a read.
+export function unreadFiles(events: RunEvent[], files: DiffFile[]): string[] {
   const fullDiff = events.some(
     (e) =>
       e.status === "ok" &&
@@ -255,9 +255,11 @@ export function unreadFiles(events: RunEvent[], files: DiffFile[]): number {
       e.tool === GIT_PATH_TOOLS[0] &&
       (e.target === "" || (e.target.startsWith("{") && !e.target.includes('"stat_only":true'))),
   );
-  if (fullDiff) return 0;
+  if (fullDiff) return [];
   const opened = openedFiles(events);
-  return files.filter((f) => !f.binary && ![f.path, f.oldPath].some((p) => p !== null && opened.has(p))).length;
+  return files
+    .filter((f) => !f.binary && ![f.path, f.oldPath].some((p) => p !== null && opened.has(p)))
+    .map((f) => (f.path ?? f.oldPath) as string);
 }
 
 // gaps: the lines that the app added to coverage skipped and unavailable. Only they make the run incomplete. The lines of the model

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The run setup line "N changed files that no agent read": judge.ts unreadFiles over the events of stream.ts, and model.ts unreadText.
+// The run setup line "N changed files that no agent read": judge.ts unreadFiles over the events of stream.ts, and model.ts unreadText
+// and unreadList.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { DiffFile } from "../../src/server/review/diffmap";
@@ -9,7 +10,7 @@ import { unreadFiles } from "../../src/server/review/judge";
 import { createStreamParser } from "../../src/server/review/stream";
 import type { RunSummary } from "../../src/shared/dto";
 import { CHECK_EVENT, type RunEvent } from "../../src/shared/run-log";
-import { unreadText } from "../../src/web/review/model";
+import { unreadList, unreadText } from "../../src/web/review/model";
 
 const cwd = join(import.meta.dir, "run");
 const file = (path: string | null, oldPath: string | null = path, binary = false): DiffFile => ({
@@ -73,22 +74,23 @@ describe("unreadFiles", () => {
       ["m6"],
     );
     // Unread: c.ts (git_log and Grep do not read it) and f.ts (the Read failed). The binary file never counts.
-    expect(unreadFiles(e, changed)).toBe(2);
+    expect(unreadFiles(e, changed)).toEqual(["src/c.ts", "src/f.ts"]);
   });
 
   test("a git_diff without a path and without stat_only shows every file, so no file counts as unread", () => {
     for (const input of [{}, { page: 2 }, { from: "BASE", to: "HEAD" }])
-      expect(unreadFiles(events([[null, "m1", git("git_diff"), input]]), changed)).toBe(0);
+      expect(unreadFiles(events([[null, "m1", git("git_diff"), input]]), changed)).toEqual([]);
     // The same call that failed reads nothing.
-    expect(unreadFiles(events([[null, "m1", git("git_diff"), {}]], ["m1"]), changed)).toBe(6);
+    expect(unreadFiles(events([[null, "m1", git("git_diff"), {}]], ["m1"]), changed)).toHaveLength(6);
   });
 
   test("a call of the verify phase does not count, and no event leaves every text file unread", () => {
     const [read] = events([[null, "r1", "Read", { file_path: join(cwd, "repo", "src", "a.ts") }]]);
     const check = { ...(read as RunEvent), id: `${CHECK_EVENT}r1` };
-    expect(unreadFiles([check], changed)).toBe(6);
-    expect(unreadFiles([], changed)).toBe(6);
-    expect(unreadFiles([], [])).toBe(0);
+    expect(unreadFiles([check], changed)).toHaveLength(6);
+    // A deleted file gives its old path.
+    expect(unreadFiles([], changed)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts", "src/gone.ts", "src/f.ts"]);
+    expect(unreadFiles([], [])).toEqual([]);
   });
 });
 
@@ -108,5 +110,13 @@ describe("unreadText", () => {
     expect(unreadText(summary({}))).toBeNull();
     expect(unreadText(null)).toBeNull();
     expect(unreadText(undefined)).toBeNull();
+  });
+
+  test("the list gives the stored paths and the count that the cap left out; an old run without paths lists none", () => {
+    expect(unreadList(summary({ unreadFiles: 53, unreadPaths: ["a.ts", "b.ts"] }))).toEqual({ paths: ["a.ts", "b.ts"], more: 51 });
+    expect(unreadList(summary({ unreadFiles: 2, unreadPaths: ["a.ts", "b.ts"] }))).toEqual({ paths: ["a.ts", "b.ts"], more: 0 });
+    expect(unreadList(summary({ unreadFiles: 3 }))).toEqual({ paths: [], more: 0 });
+    expect(unreadText(summary({ unreadFiles: 3 }))).toBe("3 changed files that no agent read.");
+    expect(unreadList(null)).toEqual({ paths: [], more: 0 });
   });
 });

@@ -4,6 +4,9 @@
 
 - Reviews: the check gets more turns for risks, so reviews with many risks show fewer "Not checked" findings. In a Thorough review, the run line names the half whose check did not finish.
 - Linked repositories: Settings, Project instructions has the new list "Repositories Claude may read" for each repository. Each run of a pull request in that repository gets a read-only copy of each listed repository, so Claude can check the change against the product that it tests. Each entry picks its branch by a rule: the default branch, the same branch name as the pull request, or the only branch that names a task ID of the pull request. The pull request view shows each linked repository and can pick another branch for one pull request. The run log names each copy with its branch and commit.
+- Review: "N changed files that no agent read" in Run setup now lists up to 20 of the paths, and each path opens its file in Files. A longer list says how many paths it leaves out.
+- Draft replies: the run now drafts only the threads that still need a reply. The cap of 25 threads counts only them, so threads that already have a draft no longer block the run.
+- Files: a diff over 32 MB no longer stops at "The diff is too large to show". Files lists the changed paths, and each file opens on its own. Only one file over 32 MB stays too large.
 - Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.

@@ -353,6 +353,7 @@ export function PrDetail({
     onProfile,
     showInDiff: (card) => showDiff.current(card),
     openExplain: () => onExplain(true),
+    openFile: (path) => onDiff({ path, line: null, side: "new" }),
     onTask: data?.task ? () => onTask((data.task as NonNullable<typeof data.task>).id) : null,
   });
   draftReply.current = review.api.draftReply;

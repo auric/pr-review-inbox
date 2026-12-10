@@ -316,3 +316,25 @@ test("a failed fetch shows in its file row with Try again, and the focus stays o
   await expect(flush).toBeFocused();
   expect(await writes()).toEqual([]);
 });
+
+test("Run setup lists the changed file that no agent read, and its path opens that file in Files", async ({ page }) => {
+  await connect(page);
+  await review(page);
+  await page.keyboard.press("g");
+  await page.keyboard.press("f");
+  // The review run filled the cache, so the file list shows at once.
+  await expect(page.locator("#df-0")).toContainText("src/cache/flush.ts");
+  await expect(page.locator("#df-0")).toHaveAttribute("aria-expanded", "false");
+
+  // The fake CLI opens no repository file, so the one changed file stays unread.
+  const row = page.locator("#runline [data-run-kind='review']");
+  await row.getByRole("button", { name: "Run setup of the review run" }).click();
+  const unread = row.locator("[data-run-unread]");
+  await expect(unread).toContainText("Coverage: 1 changed file that no agent read.");
+  const list = unread.getByRole("list", { name: "Changed files that no agent read" });
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await list.getByRole("button", { name: "src/cache/flush.ts. Open it in the Files diff." }).click();
+  await expect(page.locator("#df-0")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#df-0")).toBeFocused();
+  expect(await writes()).toEqual([]);
+});

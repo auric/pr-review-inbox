@@ -90,7 +90,7 @@
 
 ## Decisions (defaults taken)
 - D11. Doc MCPs in reply runs follow the profile (D10).
-- D12. More than 25 your-turn threads: 409, point to per-thread drafts.
+- D12. More than 25 your-turn threads: 409, point to per-thread drafts. Since 2026-12-10 the button sends only the threads that need a reply draft, so the cap counts only them.
 - D13. Per-thread drafts on any live thread, not only your-turn threads.
 - D14. A reply post checks the parent and `seen` only, not heads.
 - D15. An accepted reply draft posts with the "🤖 " mark when the markAi setting is on (default). A manual reply from the composer never gets it.

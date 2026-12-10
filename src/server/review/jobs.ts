@@ -21,6 +21,7 @@ import {
   type ExplainDto,
   type FixDto,
   type InstructionFileDto,
+  MAX_UNREAD_PATHS,
   MOVED_ON,
   type MovedConflict,
   type PrTask,
@@ -1456,10 +1457,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const notedBy = (o: RunOutcome) => {
       const unread = unreadAlways(o, skills.alwaysCopied);
       // A re-review reads only rangeBase..HEAD, but changed holds the whole change, so it gets no count.
-      const unseen = finder && !carry ? unreadFiles(o.events, changed) : 0;
+      const unseen = finder && !carry ? unreadFiles(o.events, changed) : [];
       return (e: Ending): Ending => {
         e.result?.summary.coverage.notChecked.push(...texts.lines, ...unread, ...left, ...modules);
-        if (unseen && e.result) e.result.summary.unreadFiles = unseen;
+        if (unseen.length && e.result) {
+          e.result.summary.unreadFiles = unseen.length;
+          e.result.summary.unreadPaths = unseen.slice(0, MAX_UNREAD_PATHS);
+        }
         if (!unmarked) return e;
         e.result?.summary.coverage.notChecked.push(unmarked);
         return { ...e, raw: `${unmarked}\n\n${e.raw}` };
@@ -2847,16 +2851,19 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // The threads of a reply run, by thread ID. Absent list: every thread where it is my turn (D12, D13). cap: MAX_FIX_ITEMS for a fix run.
+  // yours: keep only the threads of list where it is my turn now.
   function replyThreads(
     db: Database,
     pr: PrRow,
     list?: number[],
     cap = MAX_REPLY_THREADS,
+    yours = false,
   ): ReplyThread[] | { status: 400 | 409; error: string } {
     const threads = turnThreads(db, pr);
     const me = settings.config()?.userSlug ?? null;
     const prAuthor = pr.my_role === "AUTHOR";
-    const ids = list ? [...new Set(list)] : [...threads].filter(([, t]) => threadTurn(t, me, prAuthor) === "your").map(([id]) => id);
+    const your = (id: number) => threadTurn(threads.get(id) ?? [], me, prAuthor) === "your";
+    const ids = list ? [...new Set(list)].filter((id) => !yours || your(id)) : [...threads.keys()].filter(your);
     const out: ReplyThread[] = [];
     for (const thread of ids) {
       const msgs = threads.get(thread) ?? [];
@@ -3278,13 +3285,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     },
 
     // Starts a reply-draft run of the stored brief (plan replies.md WP17). It shares the run slot with reviews.
-    // profile: a profile for this run only. Absent: the brief profile.
-    draftReplies(db: Database, id: number, list?: number[], profileId?: string): StartResult {
+    // profile: a profile for this run only. Absent: the brief profile. bulk: list holds the threads of Draft replies that need a reply
+    // draft (outcome.ts needsReply), not a pick of the user.
+    draftReplies(db: Database, id: number, list?: number[], profileId?: string, bulk = false): StartResult {
       const pr = prRow(db, id);
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
-      const found = replyThreads(db, pr, list);
+      const picked = list !== undefined && !bulk;
+      const found = replyThreads(db, pr, list, MAX_REPLY_THREADS, bulk);
       if (!Array.isArray(found)) return found;
       // docs/plans/thread-outcome.md: the run revises a draft that the user edited or accepted. A thread that the user named always,
       // the other threads only when new messages came after the draft. Draft replies keeps a current one as it is.
@@ -3293,13 +3302,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         const cur = drafts.get(t.thread);
         if (!cur || !touched(cur)) return t;
         const stale = (JSON.parse(cur.payload_json) as ReplyPayload).replyTo !== t.replyTo;
-        return list !== undefined || stale ? { ...t, revise: cur.id } : t;
+        return picked || stale ? { ...t, revise: cur.id } : t;
       });
       const brief = briefOf(db, id);
       const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
       const at = threads.map((t) => `${t.thread}@${t.replyTo}`);
       const key = [id, "reply", source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note), ...at].join(":");
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "reply", { threads, picked: list !== undefined });
+      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "reply", { threads, picked });
     },
 
     // Plan r3 S-FIX: proposes edits for the review points on the user's own PR. It shares the run slot.

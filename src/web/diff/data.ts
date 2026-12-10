@@ -59,6 +59,8 @@ export type Pages = {
   rows: DiffRowDto[];
   // rows hold every row of the file.
   complete: boolean;
+  // The row count of the file from the first page, or null before it loads.
+  total: number | null;
   loading: boolean;
   error: Error | null;
   retry: (() => void) | null;
@@ -67,12 +69,14 @@ export type Pages = {
 function joinPages(rs: UseQueryResult<DiffPageDto>[]): Pages {
   const rows: DiffRowDto[] = [];
   let complete = false;
+  const total = rs[0]?.data?.total ?? null;
   for (const r of rs) {
-    if (!r.data) return { rows, complete, loading: r.isPending && r.fetchStatus !== "idle", error: r.error, retry: () => r.refetch() };
+    if (!r.data)
+      return { rows, complete, total, loading: r.isPending && r.fetchStatus !== "idle", error: r.error, retry: () => r.refetch() };
     for (const x of r.data.rows) rows.push(x);
     complete = r.data.next === null;
   }
-  return { rows, complete, loading: false, error: null, retry: null };
+  return { rows, complete, total, loading: false, error: null, retry: null };
 }
 
 // The first `pages` pages of one file.
@@ -82,13 +86,14 @@ export const useDiffPages = (pr: number, path: string, pages: number) =>
 // Cached data unless a live event invalidated it.
 export const cachedIndex = (qc: QueryClient, pr: number) => qc.fetchQuery({ ...indexQuery(pr), staleTime: Number.POSITIVE_INFINITY });
 
-// Loads pages from the start until `found` holds or the file ends. total: the row count of the file in the index.
+// Loads pages from the start until `found` holds or the file ends. The first page gives the row count, which bounds the loop.
 // pages: the count of pages that it needed.
-export async function loadUntil(qc: QueryClient, pr: number, path: string, total: number, found: (rows: DiffRowDto[]) => boolean) {
+export async function loadUntil(qc: QueryClient, pr: number, path: string, found: (rows: DiffRowDto[]) => boolean) {
   const rows: DiffRowDto[] = [];
-  const last = Math.max(1, Math.ceil(total / DIFF_PAGE_ROWS));
+  let last = 1;
   for (let k = 0; k < last; k++) {
     const p = await qc.fetchQuery({ ...pageQuery(pr, path, k * DIFF_PAGE_ROWS), staleTime: Number.POSITIVE_INFINITY });
+    last = Math.max(1, Math.ceil(p.total / DIFF_PAGE_ROWS));
     for (const x of p.rows) rows.push(x);
     if (found(rows) || p.next === null) return { pages: k + 1, rows, complete: p.next === null };
   }

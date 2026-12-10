@@ -101,7 +101,7 @@ Markers on the outcome line:
 - Conflict "no": an open reply judges the comment not valid, and edits of the thread are ticked. Keep the reply unticks them. Keep the fix discards the reply.
 - Conflict "yes": an untouched open reply asks for a fix, and the newest fix note says already, invalid, or scope. Keep the reply accepts the reply, or runs Fix anyway when it has no text. Keep the fix discards the reply and restores the nofix draft of that fix run.
 - A finding that your session rejected, with ticked edits, gets the note with Keep the reject (untick) and Keep the fix (restore the finding).
-- The Draft replies count: your-turn threads with no current draft, or with an out-of-date draft that a reply run for all threads replaces. The run still takes every your-turn thread.
+- The Draft replies count: your-turn threads with no current draft, or with an out-of-date draft that a reply run for all threads replaces. Since 2026-12-10 the run takes only these threads, and the cap of 25 (replies.md D12) counts only them.
 - Per-thread history (P14) and out-of-date draft alerts (P16) are done (sections 10 and 11).
 - Later: BLOCKER task done (P15), the commit-gone check for an unaccepted "Fixed in" draft (P11), and an untick that survives a reload (P3).
 

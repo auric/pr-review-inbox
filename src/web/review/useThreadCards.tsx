@@ -61,7 +61,8 @@ export function useThreadCards(
       ),
     [threads, byThread, fixes, commits, ticks, author, prHead],
   );
-  const need = threads.filter((t) => outcomes.get(t.id)?.outcome.needsReply).length;
+  // The threads that Draft replies sends.
+  const need = useMemo(() => threads.filter((t) => outcomes.get(t.id)?.outcome.needsReply).map((t) => t.id), [threads, outcomes]);
   // WP-S3: the post plan names the accepted "Fixed in" drafts whose commit the clone branch no longer holds.
   const cannotPost = usePostPlan(pr.id).data?.blocked;
   const gone = useMemo(() => new Set(cannotPost?.flatMap((b) => (b.reason === "commit-gone" ? [b.item] : []))), [cannotPost]);

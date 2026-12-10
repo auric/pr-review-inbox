@@ -680,15 +680,15 @@ describe("reply drafts", () => {
     expect(triageText(only, unticked, "resolve")).toBe("The thread stays open after the post.");
   });
 
-  test("the Draft replies button: a run for your-turn threads, else the popover reason (plan pr-view-v4 2.2)", () => {
+  test("the Draft replies button: a run for the threads that need a reply draft, else the popover reason (plan pr-view-v4 2.2)", () => {
     const turns = (your: number, ...rest: Turn[]): Turn[] => [...Array<Turn>(your).fill("your"), ...rest];
     expect(repliesButton(turns(1, "wait", "resolved"))).toEqual({
       your: 1,
       need: 1,
       why: null,
-      hint: "Draft a reply for the thread where it is your turn.",
+      hint: "Draft a reply for the thread that needs one.",
     });
-    expect(repliesButton(turns(3)).hint).toBe("Draft a reply for each of the 3 threads where it is your turn.");
+    expect(repliesButton(turns(3)).hint).toBe("Draft a reply for each of the 3 threads that need one.");
     expect(repliesButton(turns(25)).why).toBeNull();
     expect(repliesButton(turns(26))).toEqual({
       your: 26,
@@ -696,14 +696,22 @@ describe("reply drafts", () => {
       why: { title: "26 threads wait for your reply.", text: "Draft at most 25 at a time: use Draft reply in each thread." },
       hint: "26 threads wait for your reply.",
     });
-    // docs/plans/thread-outcome.md: the count names the threads whose outcome needs a reply. The run still takes each your-turn thread.
-    expect(repliesButton(turns(3), 1)).toEqual({
-      your: 3,
-      need: 1,
+    // The cap counts only the threads that need a reply draft. Threads with a current draft do not count.
+    expect(repliesButton(turns(40), 25)).toMatchObject({
+      your: 40,
+      need: 25,
       why: null,
-      hint: "Draft a reply for each of the 3 threads where it is your turn. 1 thread still needs a reply.",
+      hint: "Draft a reply for each of the 25 threads that need one.",
     });
-    expect(repliesButton(turns(2), 0)).toMatchObject({ need: 0, why: null, hint: expect.stringMatching(/ None needs a new reply\.$/) });
+    expect(repliesButton(turns(40), 26).why?.title).toBe("26 threads wait for your reply.");
+    expect(repliesButton(turns(3), 1)).toEqual({ your: 3, need: 1, why: null, hint: "Draft a reply for the thread that needs one." });
+    expect(repliesButton(turns(2), 0)).toMatchObject({
+      need: 0,
+      why: {
+        title: "No thread needs a new reply draft.",
+        text: expect.stringMatching(/^Each thread where it is your turn has a current draft/),
+      },
+    });
     expect(repliesButton(turns(1), 5).need).toBe(1);
     const no = "No thread waits for your reply.";
     expect(repliesButton(["wait", "wait", "resolved"]).why).toEqual({

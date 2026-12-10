@@ -192,7 +192,7 @@ export function useDiffView(
     const { line, side } = item.spot;
     let got: Awaited<ReturnType<typeof loadUntil>>;
     try {
-      got = await loadUntil(qc, pr, name, f.rows, (rows) => !!item.stale || line === null || lineIndex(rows)[side].has(line));
+      got = await loadUntil(qc, pr, name, (rows) => !!item.stale || line === null || lineIndex(rows)[side].has(line));
     } catch (e) {
       toast.add({ title: "Cannot show the diff", description: failText(e) });
       return;
@@ -228,7 +228,7 @@ export function useDiffView(
     if (!focus) return;
     if (line !== null) {
       try {
-        const got = await loadUntil(qc, pr, name, f.rows, (rows) => lineIndex(rows)[side].has(line));
+        const got = await loadUntil(qc, pr, name, (rows) => lineIndex(rows)[side].has(line));
         setPages((m) => ((m.get(name) ?? 1) >= got.pages ? m : new Map(m).set(name, got.pages)));
         const r = got.rows[lineIndex(got.rows)[side].get(line) ?? -1];
         if (r) return o.focusAfter({ id: rowId(i, r), block: "center", flash: true });
@@ -538,7 +538,8 @@ function FileBody(props: { i: number; f: DiffFileDto; pages: number; items: Item
   const name = fileName(f);
   const p = useDiffPages(ctx.pr, name, props.pages);
   const placement = useMemo(() => place(p.rows, p.complete, items), [p.rows, p.complete, items]);
-  const left = f.rows - p.rows.length;
+  const total = f.rows ?? p.total ?? 0;
+  const left = total - p.rows.length;
   return (
     <div className="rl-df">
       {placement.off.length > 0 && <OffList i={i} p={placement} ctx={ctx} />}
@@ -586,7 +587,7 @@ function FileBody(props: { i: number; f: DiffFileDto; pages: number; items: Item
             Show {Math.min(DIFF_PAGE_ROWS, left).toLocaleString()} more lines
           </button>
           <span className="text-xs text-muted-foreground">
-            {p.rows.length.toLocaleString()} of {f.rows.toLocaleString()} lines shown
+            {p.rows.length.toLocaleString()} of {total.toLocaleString()} lines shown
           </span>
         </p>
       )}

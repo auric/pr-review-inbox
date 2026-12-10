@@ -763,6 +763,12 @@ export const whatElseText = (s: RunSummary | null | undefined) =>
 export const unreadText = (s: RunSummary | null | undefined) =>
   s?.unreadFiles ? `${plural(s.unreadFiles, "changed file")} that no agent read.` : null;
 
+// The listed paths of unreadText, and the count of paths that the list leaves out. A run from before 2026-12-10 lists no path.
+export const unreadList = (s: RunSummary | null | undefined) => {
+  const paths = s?.unreadPaths ?? [];
+  return { paths, more: paths.length ? (s?.unreadFiles ?? 0) - paths.length : 0 };
+};
+
 // The title of a draft row. A finding from before review v2 has no title, so the row shows its body.
 export const draftTitle = (it: ReviewItemDto) => (it.kind === "finding" && (it.payload as FindingPayload).title?.trim()) || it.body;
 
@@ -1038,28 +1044,32 @@ export function aiReplyDraft(it: ReviewItemDto | undefined, newest: number): Rev
 }
 
 // The Draft replies button (plan pr-view-v4 2.2). turns: the turn of each thread of the PR. your: the threads where it is your turn.
-// need: the count on the button, the threads whose outcome needs a reply (outcome.ts needsReply). The run still takes every
-// your-turn thread. why: the popover text when a click starts no run, null when it starts one. D12: the server refuses more than
-// MAX_REPLY_THREADS threads in one run. "wait" means that your message is the newest (shared/turn.ts).
+// need: the count on the button, the threads whose outcome needs a reply (outcome.ts needsReply). The run takes only these threads.
+// why: the popover text when a click starts no run, null when it starts one. D12: the server refuses more than MAX_REPLY_THREADS
+// threads in one run. "wait" means that your message is the newest (shared/turn.ts).
 export function repliesButton(
   turns: readonly Turn[],
   need?: number,
 ): { your: number; need: number; why: { title: string; text: string } | null; hint: string } {
   const your = turns.filter((t) => t === "your").length;
   const n = Math.min(need ?? your, your);
-  const why = repliesWhy(turns, your);
-  const which = your === 1 ? "the thread" : `each of the ${your} threads`;
-  const left = n === your ? "" : n ? ` ${plural(n, "thread")} still ${n === 1 ? "needs" : "need"} a reply.` : " None needs a new reply.";
-  return { your, need: n, why, hint: why ? why.title : `Draft a reply for ${which} where it is your turn.${left}` };
+  const why = repliesWhy(turns, your, n);
+  const which = n === 1 ? "the thread that needs one" : `each of the ${n} threads that need one`;
+  return { your, need: n, why, hint: why ? why.title : `Draft a reply for ${which}.` };
 }
 
-function repliesWhy(turns: readonly Turn[], your: number): { title: string; text: string } | null {
-  if (your > MAX_REPLY_THREADS)
+function repliesWhy(turns: readonly Turn[], your: number, need: number): { title: string; text: string } | null {
+  if (need > MAX_REPLY_THREADS)
     return {
-      title: `${your} threads wait for your reply.`,
+      title: `${need} threads wait for your reply.`,
       text: `Draft at most ${MAX_REPLY_THREADS} at a time: use Draft reply in each thread.`,
     };
-  if (your) return null;
+  if (need) return null;
+  if (your)
+    return {
+      title: "No thread needs a new reply draft.",
+      text: "Each thread where it is your turn has a current draft, or its outcome needs no reply. Use Draft again or Draft reply in a thread.",
+    };
   const open = turns.filter((t) => t !== "resolved").length;
   if (!open) return { title: "No open thread.", text: "Every thread is resolved, so no reply is due." };
   const title = "No thread waits for your reply.";

@@ -43,6 +43,7 @@ import {
   setupText,
   shortHash,
   skillsText,
+  unreadList,
   unreadText,
   whatElseText,
 } from "./model";
@@ -214,6 +215,8 @@ type RowProps = {
   onAnswer: (run: number) => void;
   // An explain run (docs/plans/review-v2/spec.md section 3.1): opens the Explain page.
   onExplain: () => void;
+  // Opens a changed file in the Files diff.
+  onFile: (path: string) => void;
 };
 
 export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
@@ -316,6 +319,7 @@ function RunRow({
   onCancel,
   onAnswer,
   onExplain,
+  onFile,
 }: RowProps & { row: KindRun; first: boolean; repeat: boolean }) {
   const { run, state: s } = row;
   const review = run.kind === "review";
@@ -343,6 +347,7 @@ function RunRow({
   const look = secondLookText(run.summary);
   const more = whatElseText(run.summary);
   const unread = review ? unreadText(run.summary) : null;
+  const unreadAt = unreadList(run.summary);
   const at = run.finishedAt ?? run.startedAt;
   // The log footer also shows the tokens. Here they stay in the hint.
   const tokens =
@@ -686,6 +691,23 @@ function RunRow({
           {unread && (
             <li data-run-unread>
               <span className="text-muted-foreground">Coverage:</span> {unread}
+              {unreadAt.paths.length > 0 && (
+                <ul aria-label="Changed files that no agent read" className="m-0 mt-1 grid list-none gap-0.5 p-0 [overflow-wrap:anywhere]">
+                  {unreadAt.paths.map((p) => (
+                    <li key={p}>
+                      <button
+                        type="button"
+                        className={cn(linkish, "text-left font-mono text-xs")}
+                        aria-label={`${p}. Open it in the Files diff.`}
+                        onClick={() => onFile(p)}
+                      >
+                        {p}
+                      </button>
+                    </li>
+                  ))}
+                  {unreadAt.more > 0 && <li className="text-muted-foreground">{plural(unreadAt.more, "more file")} not listed.</li>}
+                </ul>
+              )}
             </li>
           )}
           {run.consult && (

@@ -680,7 +680,11 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // A full review run: the changed files that no agent read (judge.ts unreadFiles). Absent: none, a re-review, or a run from before
   // 2026-11-28.
   unreadFiles?: number;
+  // The first MAX_UNREAD_PATHS paths of unreadFiles, in diff order. Absent in runs from before 2026-12-10.
+  unreadPaths?: string[];
 };
+// The cap of RunSummary.unreadPaths. unreadFiles minus the list length gives the paths that the list leaves out.
+export const MAX_UNREAD_PATHS = 20;
 // docs/plans/review-v2/review-questions.md: the finder questions of a review run. asked = answered + findings + kept. answered: the
 // check found the answer, which answers holds. findings: the answer showed a defect. Absent in runs before prompt version 2.7.
 export type FinderQuestions = {
@@ -1011,7 +1015,13 @@ export type ThreadResolveError = ApiError & { reason: "messages" | "changed" | "
 export type ConfirmDto = { posts: PostDto[]; warning: string | null };
 
 // POST /api/prs/:id/reply-run. Absent threads: every thread where it is my turn. A thread is the ID of its root comment.
-export const replyRunInput = z.object({ threads: z.array(positiveInt).min(1).max(MAX_REPLY_THREADS).optional(), profile: runProfile });
+// bulk: threads holds the threads of Draft replies that need a reply draft. The run then keeps the rules of a run without a list:
+// it takes only your-turn threads, and it keeps your drafts as for no pick.
+export const replyRunInput = z.object({
+  threads: z.array(positiveInt).min(1).max(MAX_REPLY_THREADS).optional(),
+  bulk: z.boolean().optional(),
+  profile: runProfile,
+});
 
 // ---------- Ask (plan r2 S-ASK) ----------
 
@@ -1256,8 +1266,16 @@ export const DIFF_PAGE_ROWS = 1000;
 
 // Same shape as DiffRow in src/server/review/diffmap.ts.
 export type DiffRowDto = { kind: DiffKind; old: number; new: number; text: string };
-// path: null for a deleted file. oldPath: null for an added file. rows: the row count of the file.
-export type DiffFileDto = { path: string | null; oldPath: string | null; binary: boolean; added: number; removed: number; rows: number };
+// path: null for a deleted file. oldPath: null for an added file. rows: the row count of the file, or null when the full diff is over the
+// size cap. Then the file pages give the count in total.
+export type DiffFileDto = {
+  path: string | null;
+  oldPath: string | null;
+  binary: boolean;
+  added: number;
+  removed: number;
+  rows: number | null;
+};
 // GET /api/prs/:id/diff and POST /api/prs/:id/diff/fetch.
 export type DiffIndexDto = { sourceHead: string; targetHead: string; mergeBase: string; files: DiffFileDto[] };
 // GET /api/prs/:id/diff/file?path=&start=. next: the start of the next page, or null on the last page.
@@ -1267,6 +1285,8 @@ export type DiffPageDto = {
   binary: boolean;
   start: number;
   next: number | null;
+  // The row count of the file.
+  total: number;
   rows: DiffRowDto[];
 };
 // GET /api/prs/:id/diff gives 409 with this body when the cache does not hold the PR heads.

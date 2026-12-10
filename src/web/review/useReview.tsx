@@ -130,6 +130,8 @@ export function useReview(
     showInDiff: (card: Card) => void;
     // Opens the Explain page: "Open the walkthrough" on the Explain row of the run record.
     openExplain: () => void;
+    // Opens a changed file in the Files diff: the unread files of Run setup.
+    openFile: (path: string) => void;
     // AC-B397: opens the Task view of the live task part of the PR. null: the PR has none.
     onTask: (() => void) | null;
   },
@@ -431,7 +433,7 @@ export function useReview(
   const { rr } = st;
   const turns = o.threads.map((t) => t.turn);
   return {
-    replies: turns.length ? { turns, need, onRun: () => st.draftReplies() } : null,
+    replies: turns.length ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
     action: (
       <ReviewButton
         state={st.state}
@@ -439,7 +441,7 @@ export function useReview(
         extra={
           <>
             {"since" in rr && <RereviewButton since={rr.since} busy={st.rereviewPending} onClick={st.rereview} />}
-            <DraftRepliesButton turns={turns} need={need} onRun={() => st.draftReplies()} />
+            <DraftRepliesButton turns={turns} need={need.length} onRun={() => st.draftReplies(need, true)} />
             {fix.button}
           </>
         }
@@ -489,6 +491,7 @@ export function useReview(
         onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
         onAnswer={(id) => consult.session("session-answer-btn", id)}
         onExplain={o.openExplain}
+        onFile={o.openFile}
       />
     ),
     reviewed: latest !== null,

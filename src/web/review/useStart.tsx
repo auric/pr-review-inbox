@@ -88,15 +88,16 @@ export function useStart(
   };
 
   // threads absent: every thread where it is my turn, as the server selects them (WP17). The run uses the brief profile.
-  const draftReplies = (threads?: number[]) => {
+  // bulk: threads holds the threads of Draft replies that need a reply draft, not a pick.
+  const draftReplies = (threads?: number[], bulk = false) => {
     const ids = threads ?? o.threads.filter((t) => t.turn === "your").map((t) => t.id);
     startReplies.mutate(
-      { threads },
+      { threads, bulk },
       {
         onSuccess: (r) => {
           if ("conflict" in r) return slotTaken(r.conflict);
           setAsked({ run: r.run.id, threads: ids });
-          o.announce(threads ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
+          o.announce(threads && !bulk ? "Drafting a reply." : `Drafting replies for ${plural(ids.length, "thread")}.`);
         },
         onError: (e) => toast.add({ title: "The reply drafts did not start", description: failText(e) }),
       },

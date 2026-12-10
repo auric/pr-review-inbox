@@ -266,6 +266,36 @@ describe("thread selection", () => {
     },
     SLOW,
   );
+
+  test(
+    "Draft replies sends only the threads that need a draft: the run keeps the your-turn ones, and the cap counts only the sent ones",
+    async () => {
+      const h = await setup();
+      const bulk = (threads: number[]) => h.json<RunDto & ApiError>(`/api/prs/${h.pr}/reply-run`, { body: { threads, bulk: true } });
+      // 301 is resolved and 601 waits for the other person, so the run leaves them out.
+      const r = await bulk([101, 301, 601]);
+      expect(r.status).toBe(202);
+      await h.finish(r.body.id);
+      expect(h.runCalls()[0]?.stdin).toContain("\nThreads: 101 (answer message 103, another person started it, the user replied in it)\n");
+      const none = await bulk([301, 601]);
+      expect(none.status).toBe(409);
+      expect(none.body.error).toBe("No thread waits for your reply.");
+
+      // 26 your-turn threads. A list of the 25 that need a draft starts a run. Without a list, the run refuses all 26.
+      for (let i = 0; i < 24; i++) {
+        h.comment(2000 + i * 2, FAKE_USER, 100 + i);
+        h.comment(2001 + i * 2, ALEX, 200 + i, { parent: 2000 + i * 2, root: 2000 + i * 2 });
+      }
+      expect((await h.start()).body.error).toBe("26 threads wait for your reply. Draft at most 25 at a time, per thread.");
+      const sent = [501, ...Array.from({ length: 24 }, (_, i) => 2000 + i * 2)];
+      const ok = await bulk(sent);
+      expect(ok.status).toBe(202);
+      await h.finish(ok.body.id);
+      expect(h.runCalls()).toHaveLength(2);
+      expect(h.runCalls()[1]?.stdin).not.toContain("101 (answer message 103");
+    },
+    SLOW,
+  );
 });
 
 describe("profile for one run", () => {
