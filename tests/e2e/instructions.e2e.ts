@@ -79,7 +79,8 @@ test("Settings: tick a clone file, see the preview and the warning for a gone fi
   await expect(preview).toContainText("Read at");
 
   await local.check();
-  await expect(row.getByRole("status")).toHaveText("Saved. The next run uses it.");
+  // The first status is the one of the instructions. The linked repositories have their own status at the end of the row.
+  await expect(row.getByRole("status").first()).toHaveText("Saved. The next run uses it.");
   await row.getByLabel("Extra text (optional)").fill("EXTRA-E2E-CANARY");
   await row.getByLabel("Extra text (optional)").blur();
   await expect(preview).toContainText(/A run gets .+ from 2 sources/);

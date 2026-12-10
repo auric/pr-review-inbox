@@ -7,11 +7,10 @@
 // The demo gets its own temp folder, so the script can delete every file that the demo makes. The run log shows paths in it.
 // So on Windows the folder is at the drive root, outside the user profile. SHOTS_TEMP sets another parent folder.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, chromium, type Locator, type Page } from "@playwright/test";
-import { removePathSync } from "../src/server/remove";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = resolve(process.env.SHOTS_OUT || join(ROOT, "docs", "screenshots"));
@@ -386,6 +385,20 @@ async function shots(browser: Browser) {
   await page.locator("[data-stats-row]").first().waitFor();
   await toTop(page.locator("#h-quality"));
   await save(page, "settings-quality");
+  // Linked repositories (docs/plans/review-v2/linked-repos.md sections 7.1 and 8): the list of PROJ2/web-app in Settings, then the
+  // lines of PR 210 in its header. The clip leaves out the clone paths and the read time of the row.
+  await page.goto(`${BASE}/settings/instructions`);
+  const webApp = page.locator("[data-instructions='PROJ2/web-app']");
+  await webApp.locator("summary").click();
+  await webApp.locator("[data-read-repo]").first().waitFor();
+  await rest();
+  await save(page, "settings-read-repos", webApp.locator("[data-read-repos]"));
+  await page.goto(`${BASE}/`);
+  await openPr(page, "Show build status on the release page");
+  const header = page.locator("section[aria-label='Details'] header");
+  await header.locator("[data-read-repo]").first().waitFor();
+  await rest();
+  await save(page, "pr-read-repos", header);
   await ctx.close();
 
   const narrow = await browser.newContext({ viewport: NARROW, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
@@ -523,5 +536,6 @@ try {
 } finally {
   await browser?.close();
   if (demo) await stopDemo(demo);
-  removePathSync(temp, { retries: 5, delayMs: 500 });
+  // Node runs this script, and Node honors maxRetries. Node cannot import ../src/server/remove without the file extension.
+  rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }

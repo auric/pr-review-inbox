@@ -547,6 +547,8 @@ export function Header(props: {
   action: ReactNode;
   replies: RepliesMenu | null;
   slot: ReactNode;
+  // The linked repositories under the byline (docs/plans/review-v2/linked-repos.md section 8).
+  links?: ReactNode;
 }) {
   const { pr, announce } = props;
   const narrow = useNarrow();
@@ -656,6 +658,7 @@ export function Header(props: {
           )}
           <BuildLine b={pr.build} />
         </div>
+        {props.links}
       </header>
       <ActionBar top={top} label={key} title={title}>
         <ReviewButtons pr={pr} forge={forge} />

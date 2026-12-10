@@ -42,6 +42,7 @@ import { useMinute } from "../shell/ListPane";
 import { ArchiveNotice, Calm } from "../states";
 import { Header, Strip, webLink } from "./Header";
 import { Notes } from "./Notes";
+import { ReadRepos } from "./ReadRepos";
 import type { ReplyTarget } from "./ReplyComposer";
 import { CommitsFold, Description } from "./Sections";
 import { type ThreadCtx, useSettled } from "./Thread";
@@ -724,6 +725,7 @@ export function PrDetail({
           consult={review.consult}
           action={review.action}
           replies={review.replies}
+          links={data ? <ReadRepos pr={pr} read={data.read ?? []} /> : null}
           slot={
             askOpen && meta ? (
               <Suspense fallback={<Skeleton className="h-24 w-full" />}>

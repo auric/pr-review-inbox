@@ -16,6 +16,9 @@ export function RepoField(props: {
   // The state of the forge list: loading, an error, or a cut list. null: nothing to say.
   note: string | null;
   onPick: (key: string) => void;
+  disabled?: boolean;
+  // The ID of a hint or error under the field.
+  describedBy?: string;
 }) {
   const { id, value, onPick } = props;
   const optId = (i: number) => `${id}-option-${i}`;
@@ -73,6 +76,8 @@ export function RepoField(props: {
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
         aria-activedescendant={open && items[at] ? optId(at) : undefined}
+        aria-describedby={props.describedBy}
+        disabled={props.disabled}
         autoComplete="off"
         spellCheck={false}
         placeholder="Search repositories…"
@@ -92,8 +97,9 @@ export function RepoField(props: {
       <button
         type="button"
         tabIndex={-1}
+        disabled={props.disabled}
         aria-label={open ? "Hide the repositories" : "Show the repositories"}
-        className="absolute inset-y-0 right-0 grid w-8 cursor-pointer place-items-center rounded-r-lg text-ink-2 hover:text-foreground"
+        className="absolute inset-y-0 right-0 grid w-8 cursor-pointer place-items-center rounded-r-lg text-ink-2 hover:text-foreground disabled:cursor-default disabled:opacity-50"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (open) close();

@@ -6,6 +6,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -17,11 +18,20 @@ import {
   type InstructionPreviewDto,
   type InstructionRepoDto,
   type InstructionsInput,
+  READ_REPOS_MAX,
+  READ_RULES,
+  type ReadRepo,
+  type ReadRule,
 } from "../../shared/dto";
+import { REPO_LIST_MAX } from "../../shared/task";
 import { api } from "../api";
+import { useMeta } from "../meta";
+import { addRead, dropRead, type ReadEdit, RULE_NAME, readChoices, repoKey, ruleRead } from "../pr/read-repos";
 import { fullTime } from "../pr/Thread";
 import { sizeText } from "../review/tasks";
 import { read } from "../shell/data";
+import { useTaskRepos } from "../tasks/data";
+import { RepoField } from "../tasks/RepoField";
 import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
 
 const reposKey = ["instructions"] as const;
@@ -155,6 +165,7 @@ function RepoRow({ r }: { r: InstructionRepoDto }) {
     s.target && "target branch",
     s.local.length > 0 && `${s.local.length} clone ${s.local.length > 1 ? "files" : "file"}`,
     s.extra.trim() && "your text",
+    r.read.length > 0 && `reads ${r.read.length} other ${r.read.length > 1 ? "repositories" : "repository"}`,
   ]
     .filter(Boolean)
     .join(", ");
@@ -241,9 +252,140 @@ function RepoRow({ r }: { r: InstructionRepoDto }) {
             />
           </Field>
           <Preview p={p} error={preview.error} />
+          <ReadRepos r={r} id={id} open={open} />
         </div>
       </details>
     </li>
+  );
+}
+
+const ruleSelect =
+  "h-[30px] max-w-full min-w-0 rounded-md border border-input bg-pane px-2 text-sm text-foreground focus-visible:outline-offset-0";
+
+// docs/plans/review-v2/linked-repos.md section 7.1, with the rule of each entry (section 8). Each change sends the whole list in one
+// PUT, one request at a time, applied to the newest stored list. The list shows the stored entries plus the changes that wait. A refused
+// change drops out, and its sentence shows under the field.
+function ReadRepos({ r, id, open }: { r: InstructionRepoDto; id: string; open: boolean }) {
+  const qc = useQueryClient();
+  const runner = useMeta().data?.runner.short ?? "";
+  const listed = useTaskRepos(open, "read");
+  const [waiting, setWaiting] = useState<ReadEdit[]>([]);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const chain = useRef(Promise.resolve());
+  const self = name(r);
+  const list = waiting.reduce((l, e) => e(l), r.read);
+  const full = list.length >= READ_REPOS_MAX;
+  const choices = readChoices(listed.data?.repos ?? [], self, list);
+  const note = listed.isPending
+    ? "Reading the repositories…"
+    : listed.error
+      ? `Cannot list the repositories. ${listed.error.message}`
+      : listed.data?.complete === false
+        ? `The list stops at ${REPO_LIST_MAX} repositories.`
+        : null;
+  const edit = (e: ReadEdit) => {
+    setError(null);
+    setSaved(false);
+    setWaiting((w) => [...w, e]);
+    chain.current = chain.current.then(async () => {
+      const stored = qc.getQueryData<InstructionRepoDto[]>(reposKey)?.find((x) => name(x) === self)?.read ?? r.read;
+      try {
+        const next = await read<ReadRepo[]>(
+          await api.api.repos[":project"][":repo"]["read-repos"].$put({
+            param: { project: r.project, repo: r.repo },
+            json: { repos: e(stored) },
+          }),
+        );
+        qc.setQueryData<InstructionRepoDto[]>(reposKey, (rows) => rows?.map((x) => (name(x) === self ? { ...x, read: next } : x)));
+        // PrDetail.read (key ["pr", id]) shows the list. The diff and history keys under ["pr"] do not.
+        void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "pr" && q.queryKey.length === 2 });
+        setSaved(true);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setWaiting((w) => w.filter((x) => x !== e));
+      }
+    });
+  };
+  const help = `${id}-read-help`;
+  const hint = full ? `${id}-read-full` : error ? `${id}-read-error` : undefined;
+
+  return (
+    <fieldset data-read-repos aria-describedby={help} className="m-0 grid gap-1.5 border-0 p-0">
+      <legend className="mb-1 text-sm font-medium">Repositories {runner} may read</legend>
+      <p id={help} className="m-0 max-w-[72ch] text-xs text-muted-foreground">
+        Runs of pull requests in <span translate="no">{self}</span> get a read copy of each repository here. A copy is the head of the
+        branch that its rule picks, else of the default branch. The pull request view can pick another branch for one pull request. {runner}{" "}
+        never changes a copy and never reads your local clones.
+      </p>
+      {list.length ? (
+        <ul className="m-0 grid list-none gap-1 p-0">
+          {list.map((x) => {
+            const key = repoKey(x);
+            return (
+              <li key={key} data-read-repo={key} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span translate="no" className="min-w-[12ch] flex-1 font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                  {key}
+                </span>
+                <select
+                  aria-label={`Branch rule of ${key}`}
+                  className={ruleSelect}
+                  value={x.rule}
+                  onChange={(e) => edit(ruleRead(key, e.target.value as ReadRule))}
+                >
+                  {READ_RULES.map((rule) => (
+                    <option key={rule} value={rule}>
+                      {RULE_NAME[rule]}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="ghost" size="sm" aria-label={`Remove ${key}`} onClick={() => edit(dropRead(key))}>
+                  Remove
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground">
+          No repository. Runs read only <span translate="no">{self}</span>.
+        </p>
+      )}
+      <Field className="gap-1.5" data-invalid={error ? true : undefined}>
+        <FieldLabel htmlFor={`${id}-read-add`}>Add a repository</FieldLabel>
+        <div className="w-full max-w-[44ch]">
+          <RepoField
+            id={`${id}-read-add`}
+            value=""
+            choices={choices}
+            note={note}
+            disabled={full}
+            describedBy={hint}
+            onPick={(key) => {
+              const c = choices.find((x) => x.key === key);
+              if (c) edit(addRead(c));
+            }}
+          />
+        </div>
+        {full && (
+          <FieldDescription id={`${id}-read-full`}>The list holds {READ_REPOS_MAX} repositories. Remove one first.</FieldDescription>
+        )}
+        {error && (
+          <p id={`${id}-read-error`} role="alert" className="m-0 flex items-start gap-1.5 text-xs text-destructive">
+            <CircleAlert aria-hidden className="mt-px size-[13px] shrink-0" />
+            {error}
+          </p>
+        )}
+      </Field>
+      <SaveStatus
+        id={`${id}-read-status`}
+        state={waiting.length ? { kind: "saving" } : saved ? { kind: "saved" } : { kind: "idle" }}
+        problem={null}
+        saved="Saved. The next run uses it."
+        onRetry={() => {}}
+      />
+    </fieldset>
   );
 }
 

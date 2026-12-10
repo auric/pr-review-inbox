@@ -128,13 +128,14 @@ export const useTaskProfile = (r: { project: string; repo: string } | null) =>
       read<TaskProfileDto>(await api.api.tasks.profile.$get({ query: { project: r?.project ?? "", repo: r?.repo ?? "" } })),
   });
 
-// GET /api/tasks/repos: one forge read of up to REPO_LIST_MAX repositories, only while the Build form is open.
-export const useTaskRepos = (enabled: boolean) =>
+// GET /api/tasks/repos: one forge read of up to REPO_LIST_MAX repositories, only while the Build form or a Settings row is open.
+// access "read": the repositories that the token can read, for the linked repositories (linked-repos.md section 7.1).
+export const useTaskRepos = (enabled: boolean, access: "write" | "read" = "write") =>
   useQuery({
-    queryKey: ["task-repos"],
+    queryKey: ["task-repos", access],
     enabled,
     staleTime: 5 * 60_000,
-    queryFn: async () => read<TaskRepoListDto>(await api.api.tasks.repos.$get()),
+    queryFn: async () => read<TaskRepoListDto>(await api.api.tasks.repos.$get({ query: access === "read" ? { access } : {} })),
   });
 
 // POST /api/tasks: 201 with a new task, or 200 with the open task of the same key.

@@ -575,6 +575,13 @@ const multi = await taskRepoSet(claudeDir, fake, "PROJ1", {
   app: { "README.md": "# App\n", "src/app.ts": "export const app = 1;\n" },
   lib: { "lib.c": "int lib = 1;\n" },
 });
+// Linked repositories (docs/plans/review-v2/linked-repos.md section 7.2): PROJ1/retired is in the list of readable repositories, but its
+// repository GET gives 404, as for a repository removed after the list read. So Add gives the 409 sentence. It cannot take a push, so
+// the Build form does not list it.
+const retired = repoWrites(fake, "PROJ1", "retired", { writable: false });
+delete fake.routes[key("GET", retired.path)];
+// Eight more readable repositories fill a list to the cap of 10 together with PROJ1/app and PROJ1/lib.
+for (let i = 1; i <= 8; i++) repoWrites(fake, "PROJ9", `docs-${i}`, { writable: false });
 // Each repoWrites call above replaces the list route, so the scenario wraps the last one.
 const repoList = fake.routes[key("GET", "/rest/api/1.0/repos")];
 fake.routes[key("GET", "/rest/api/1.0/repos")] = (req) =>

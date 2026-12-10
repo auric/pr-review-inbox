@@ -18,6 +18,7 @@ import { startServer } from "../src/server/main";
 import { SHIPPED_PROFILES } from "../src/server/review/catalog";
 import { editRows, type Located, locate } from "../src/server/review/edits";
 import { git, gitEnv } from "../src/server/review/git";
+import { saveReadRef, saveReadRepos } from "../src/server/review/instructions";
 import { createReviewJobs } from "../src/server/review/jobs";
 import { createSecrets } from "../src/server/secrets";
 import { createSettings } from "../src/server/settings";
@@ -1259,6 +1260,18 @@ db?.query("INSERT INTO repo_clone (project, repo, path, updated_at) VALUES ('PRO
   path: appClone,
   now: Date.now(),
 });
+// Linked repositories (docs/plans/review-v2/linked-repos.md sections 7.1 and 8): the runs of PROJ2/web-app read PROJ1/app on the same
+// branch name and PROJ1/lib on its default branch. PR 210 reads release/2.4 of PROJ1/app, which the user picked for that PR.
+await multi.app.g(["update-ref", "refs/heads/release/2.4", "refs/heads/main"]);
+multi.forges.app.branches.names.push("release/2.4");
+if (db) {
+  saveReadRepos(db, { project: "PROJ2", repo: "web-app" }, [
+    { project: "PROJ1", repo: "app", rule: "sameBranch" },
+    { project: "PROJ1", repo: "lib", rule: "default" },
+  ]);
+  const release = db.query("SELECT id FROM pull_request WHERE project = 'PROJ2' AND pr_id = 210").get() as { id: number } | null;
+  if (release) saveReadRef(db, release.id, { project: "PROJ1", repo: "app" }, "release/2.4");
+}
 phase = 2;
 await sync.syncNow();
 

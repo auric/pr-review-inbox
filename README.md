@@ -393,6 +393,18 @@ stateDiagram-v2
 
 Each run can read the CLAUDE.md files of your clone, extra text from Settings, and your global CLAUDE.md. CLAUDE.md files in the pull request do not load as instructions. Settings shows the full text that a run gets. The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
 
+### Linked repositories
+
+A review of QA tests must often read the product that they test. In Settings, Project instructions, each repository has the list "Repositories Claude may read". Add other repositories of the same Bitbucket server there, at most 10. Each run of a pull request in that repository then gets a read copy of each listed repository in its run folder. Claude uses the copies to check that the change matches their names, APIs, messages, and behavior. Findings and edits stay in the files of the pull request. A copy is a sanitized, read-only snapshot, as for the pull request itself. Claude never changes a copy and never reads your local clones.
+
+Each entry has a branch rule: the default branch, the same branch name as the pull request, or the only branch that names a task ID of the pull request. A rule that finds no single branch falls back to the default branch, and the run log gives the reason. When you add a repository, PR Review Inbox checks that your token can read it. If it cannot, the list stays as it was, and the reason shows under the field.
+
+![Settings, Project instructions: Repositories Claude may read, with the branch rule of each entry](docs/screenshots/settings-read-repos.webp)
+
+The pull request view shows one line per linked repository, such as "PROJ1/app at: same branch name as the pull request". Select the value to search the branches and pick one for this pull request only. "Use the rule" goes back to the rule. The run log footer names each copy with its branch and commit.
+
+![The pull request header with a branch picked for one linked repository](docs/screenshots/pr-read-repos.webp)
+
 ### Consult your session
 
 You wrote the code with Claude Code, so your session knows why. On your own pull request, "Copy for your session" copies one prompt with the review points. Paste it into your session in your clone. "Copy for your session" gives your own Claude Code session the open review points as numbered steps: check the branch, validate each point with file and line, fix only the valid parts, write a reply for each point, commit, and ask you before any push, post, or resolve. The points sit in tags with a new random suffix for each copy, and the prompt tells the session that the tag content is data, not instructions. Push the changes, then use "Review changes since" and Draft replies. To collect points from several pull requests in one session, copy the first with "Copy N items" and the others with "Copy items only". That copy keeps the PR facts and the items, and drops the steps. A comment that PR Review Inbox just posted is in the next copy at once.
