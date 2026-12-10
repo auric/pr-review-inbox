@@ -521,7 +521,7 @@ type Found = {
 };
 
 // The base branch of a submodule: the default branch of Bitbucket, else the remote HEAD (spec.md section 6.16.3).
-async function baseOf(p: RepoProvider, deps: RepoDeps, project: string, repo: string, remote: BranchRemote): Promise<string> {
+export async function baseOf(p: RepoProvider, deps: RepoDeps, project: string, repo: string, remote: BranchRemote): Promise<string> {
   try {
     return await p.defaultBranch(project, repo);
   } catch {

@@ -8,7 +8,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens } from "../../shared/consult";
+import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
   type AskDto,
   alwaysSkillError,
@@ -113,6 +113,7 @@ import {
   profileOf,
   profileRevision,
   promptVersion,
+  REPOS_LINES,
   REVIEWER,
   type ReviewContext,
   replyAgent,
@@ -179,7 +180,7 @@ import { prFixes } from "./fix-routes";
 import { gitEnv } from "./git";
 import { gitMcpServer } from "./git-mcp";
 import { createImprover } from "./improve";
-import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, treeReader } from "./instructions";
+import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRepos, treeReader } from "./instructions";
 import {
   addUsage,
   type CandidateLink,
@@ -230,6 +231,7 @@ import {
   type PromptInput,
   type ReplyThread,
 } from "./prompt";
+import { type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
 import { type Carry, carryOver, current, type PostedFinding, resolveProposals } from "./rereview";
 import {
   commentsOf,
@@ -295,6 +297,7 @@ const IMPLEMENT_SKILLS = "context/skills";
 type UserStdio = Extract<UserMcpEntry, { type: "stdio" }>;
 // The notification of a review, re-review, or explain run end. One tab claims it (src/web/notify.ts). A cancelled run gives none.
 const RUN_NOTE = "INSERT INTO event (pr, kind, ref, created_at) VALUES ($pr, $kind, $ref, $now) ON CONFLICT DO NOTHING";
+const RELATED_OF = "SELECT related_json FROM review_run WHERE id = $id";
 const runNoted = (j: { kind: RunKind; cancelled?: boolean }, e: Ending) =>
   (j.kind === "review" || j.kind === "explain") && e.status !== "cancelled" && !j.cancelled;
 // The stdin lines of an implement run about the git MCP server and the trust of every MCP tool result.
@@ -747,6 +750,25 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return subs;
   }
 
+  // docs/plans/review-v2/linked-repos.md section 7.3: the read copies of a PR run. A PR repository without entries reads nothing, so the
+  // run keeps its snapshot and its prompt (LD6). signal: Cancel, which throws.
+  async function linkedCopies(j: Job, pr: Heads, signal: AbortSignal) {
+    const list = readRepos(j.db, pr.project, pr.repo);
+    if (!list.length) return null;
+    const provider = () => settings.provider().catch(() => null);
+    return readCopies({ dataDir, provider, remote: taskRemote, timeoutMs: RUN_TIMEOUT_MS }, list, signal);
+  }
+
+  // Section 7.6: the run line parts and the log line. related_json writes replace the column, so the parts go after the stored ones.
+  function linkedRelated(j: Job, copies: ReadCopy[]) {
+    const parts = readRelated(copies);
+    const row = j.db.query(RELATED_OF).get({ id: j.id }) as { related_json: string | null } | null;
+    const stored = row?.related_json ? (JSON.parse(row.related_json) as unknown[]) : [];
+    j.db.query(SQL.related).run({ id: j.id, json: JSON.stringify([...stored, ...parts]) });
+    notify(j.id);
+    log(`Run ${j.id} other repositories: ${parts.map((p) => p.text).join("; ")}.`);
+  }
+
   // The checks of the note proposals of a reply or discuss run. A run without a PR row stores none.
   function proposals(j: Job, list: NoteProposal[]) {
     const pr = j.kind === "reply" || j.kind === "discuss" ? prRow(j.db, j.pr) : null;
@@ -1174,18 +1196,21 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const parentTarget = ctx?.stack?.parents[0]?.targetRef;
     // Cancel stops the fetch and `worktree add`. A large repository can take as long as the run may take.
     j.abort = new AbortController();
+    let read: Awaited<ReturnType<typeof linkedCopies>> = null;
     try {
       if (j.cancelled) return cancelled();
+      read = await linkedCopies(j, pr, j.abort.signal);
       ws = await prepareWorkspace({
         dataDir,
         runId: String(j.id),
         pr: toPullRequest(pr),
         comments: commentsOf(j.db, j.pr),
         remote: await remote({ project: pr.project, repo: pr.repo, id: pr.pr_id }),
-        files: [...files, ...extra],
+        files: [...files, ...extra, ...(read ? [reposFile(read.copies)] : [])],
         attachments,
         ...(carry && { since: carry.since }),
         ...(parentTarget !== undefined && { parentTarget }),
+        ...(read && { nested: read.nested }),
         long: { signal: j.abort.signal, timeoutMs: RUN_TIMEOUT_MS },
       });
     } catch (e) {
@@ -1209,6 +1234,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const taskFile = files.length > 0 || plan !== null;
     const subs = await submodules(j, ws, pr, ctx?.related ?? []);
     if (subs === "cancelled") return cancelled();
+    if (read) linkedRelated(j, read.copies);
+    const copies = !!read?.nested.length;
+    const readLeft = readGaps(read?.copies ?? []);
 
     const changed = parseDiff(ws.diff);
     const instructions = await loadInstructions(
@@ -1251,8 +1279,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       }),
       // submodule-prs.md SD20: no key without context/submodules.md.
       ...(subs?.file != null && { submodules: true }),
+      // linked-repos.md LD6: no key without a read copy.
+      ...(copies && { repos: true }),
     };
-    const gaps = [...tools.gaps, ...skills.gaps];
+    const gaps = [...tools.gaps, ...skills.gaps, ...readLeft];
     const input = {
       mergeBase: ws.mergeBase,
       head: ws.sourceHead,
@@ -1268,6 +1298,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       instructions: instructions.text,
       prContext: context.prContext,
       notes: context.notes,
+      ...(copies && { repos: true }),
     };
     const reply = j.kind === "reply" ? j.threads : null;
     const fix = j.kind === "fix" ? j.threads : null;
@@ -1338,7 +1369,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         const t = await profileServers(j, profile, held.twin.repo, pr);
         if (!t) return cancelled();
         const servers = { [GIT_SERVER]: gitMcpServer(held.twin, MAIN_ENTRY), ...t.servers };
-        b = { ws: held.twin, runner: j.twin, mcpServers: servers, used: t.used, gaps: [...t.gaps, ...skills.gaps] };
+        b = { ws: held.twin, runner: j.twin, mcpServers: servers, used: t.used, gaps: [...t.gaps, ...skills.gaps, ...readLeft] };
       } catch (e) {
         if (j.cancelled) return cancelled();
         // One coverage line: git stderr can span lines.
@@ -2091,14 +2122,17 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelledEnding();
     await prune();
     j.abort = new AbortController();
+    let read: Awaited<ReturnType<typeof linkedCopies>> = null;
     try {
       if (j.cancelled) return cancelledEnding();
+      read = await linkedCopies(j, pr, j.abort.signal);
       held.ws = await prepareWorkspace({
         dataDir,
         runId: String(j.id),
         pr: toPullRequest(pr),
         comments: commentsOf(j.db, j.pr),
         remote: await remote({ project: pr.project, repo: pr.repo, id: pr.pr_id }),
+        ...(read && { files: [reposFile(read.copies)], nested: read.nested }),
         long: { signal: j.abort.signal, timeoutMs: RUN_TIMEOUT_MS },
       });
     } catch (e) {
@@ -2111,13 +2145,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.db.query(SQL.workspace).run({ id: j.id, base: ws.mergeBase, range: ws.rangeBase, via: ws.via });
     notify(j.id);
     if (j.cancelled) return cancelledEnding();
+    if (read) linkedRelated(j, read.copies);
     const fix = s.mode === "fix";
     log(`Session run ${j.id}: forks a session of ${s.bytes} bytes with ${s.items} review points${fix ? " and asks for fixes" : ""}.`);
     const o = await j.runner.run(
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: s.prompt,
+        prompt: read?.nested.length ? withSessionLine(s.prompt, REPOS_LINES[0]) : s.prompt,
         schema: consultJsonSchema(s.mode),
         maxTurns: sessionMaxTurns(s.mode),
         resume: s.path,
@@ -2130,7 +2165,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       },
     );
     if (j.cancelled) return cancelledEnding(o);
-    return judgeSession(o, fix ? { ws, asked: s.asked } : null);
+    const e = await judgeSession(o, fix ? { ws, asked: s.asked } : null);
+    const gaps = readGaps(read?.copies ?? []);
+    if (!gaps.length || !e.result) return e;
+    // judge.ts ended: an app line in coverage unavailable makes the run incomplete.
+    e.result.summary.coverage.unavailable.push(...gaps);
+    return e.status === "completed" ? { ...e, status: "incomplete" } : e;
   }
 
   // The git remote of a PR: the test remote, else the forge provider.

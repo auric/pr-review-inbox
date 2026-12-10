@@ -17,7 +17,7 @@ const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 // Project keys (also ~USER), repository slugs, and run IDs become folder names.
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]*$/;
 // git-check-ref-format(1) forbids these characters. ":" or "*" would change the refspec.
-const REF = /^refs\/[^\p{Cc}\s:*?[\\^~]+$/u;
+export const REF = /^refs\/[^\p{Cc}\s:*?[\\^~]+$/u;
 // Highest attribute precedence (gitattributes(5)). Checkout writes each blob unchanged, and no tree attribute hides a diff.
 const ATTRIBUTES = "* -text -ident -filter -working-tree-encoding !diff\n";
 // .codegraph: an index from the PR is untrusted. The run builds its own (codegraph.ts).
@@ -91,6 +91,8 @@ export type WorkspaceInput = {
   long?: LongGit;
   // stacked-prs.md section 5.4: the target ref of the parent PR, for example refs/heads/main. Server text.
   parentTarget?: string;
+  // linked-repos.md section 7.3: the read copies at ../repos/<project>/<slug>. Absent: none.
+  nested?: SnapshotRepo[];
 };
 
 // stacked-prs.md section 5.4 and question 11: the time cap of the parent fetch. A timeout only drops PARENT_BASE.
@@ -114,6 +116,8 @@ export type Workspace = {
   via: "pull-request-ref" | "branch";
   // `git diff -M -U3 <mergeBase> <sourceHead>` for the validator.
   diff: string;
+  // The submodule folders and the read copies of the run folder. twinWorkspace adds its own worktree of each.
+  nested?: SnapshotRepo[];
   // Points refs/rl/<PR ID>/<ref> at the source head. gc then keeps the head after a force push.
   keep: (ref?: string) => Promise<void>;
   // Deletes the run folder and its worktree entry.
@@ -469,6 +473,7 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
       throw new WorkspaceError(`Invalid attachment name: ${a.name}`);
     names.add(a.name);
   }
+  const nested = input.nested ?? [];
   const { dataDir, cache, env, via, mergeBase } = await syncCache({ dataDir: input.dataDir, pr, remote: input.remote, long: input.long });
   const parentBase =
     input.parentTarget === undefined ? null : await parentBaseOf(dataDir, cache, pr, input.remote, input.parentTarget, input.long ?? {});
@@ -487,7 +492,7 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
   const remove = async () => {
     try {
       await removePath(run);
-      await locked(cache, () => g(["worktree", "prune"]));
+      await pruneCaches([cache, ...nested.map((n) => n.cache)], env);
     } catch (e) {
       log(`Could not remove the run folder ${run}: ${(e as Error).message}`);
     }
@@ -498,7 +503,7 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
     mkdirSync(context, { recursive: true });
     mkdirSync(app, { recursive: true });
     await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "add", "--detach", repo, pr.sourceHead], { env, ...input.long }));
-    await sanitize(repo, await linksAt(cache, env, pr.sourceHead));
+    await addNested(work, repo, await linksAt(cache, env, pr.sourceHead), nested, env, input.long);
 
     const rangeBase = input.since === undefined ? mergeBase : ((await rangeBaseOf(g, input.since, mergeBase)) ?? mergeBase);
     const diff = await g(["diff", ...diffArgs, mergeBase, pr.sourceHead]);
@@ -506,26 +511,28 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
     for (const f of files) writeFileSync(join(context, f.name), UNTRUSTED + f.text);
     if (attachments.length) await copyAttachments(join(dataDir, "attachments"), join(context, "attachments"), attachments);
     const heads = { sourceHead: pr.sourceHead, targetHead: pr.targetHead };
-    return { run, work, repo, context, app, cache, ...heads, mergeBase, rangeBase, parentBase, via, diff, keep, remove };
+    return { run, work, repo, context, app, cache, ...heads, mergeBase, rangeBase, parentBase, via, diff, nested, keep, remove };
   } catch (e) {
     await remove();
     throw e;
   }
 }
 
-// thorough-review.md D1: a second run folder runs/<runId>-2 with a sanitized worktree of ws.sourceHead and a copy of every other entry
-// of ws.work. Nothing is fetched, so both folders show one head.
+// thorough-review.md D1: a second run folder runs/<runId>-2 with a sanitized worktree of ws.sourceHead, its own worktree of each nested
+// repository at the same commit (linked-repos.md LD10), and a copy of every other entry of ws.work. Nothing is fetched, so both
+// folders show one head.
 export async function twinWorkspace(ws: Workspace, runId: string, dataDir: string, long: LongGit = {}): Promise<Workspace> {
   const run = join(longData(dataDir), "runs", `${name(runId, "run ID")}-2`);
   const work = join(run, "work");
   const repo = join(work, "repo");
   const app = join(run, "app");
   const { cache, sourceHead } = ws;
+  const nested = ws.nested ?? [];
   const { env } = gitSetup(longData(dataDir));
   const remove = async () => {
     try {
       await removePath(run);
-      await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "prune"], { env }));
+      await pruneCaches([cache, ...nested.map((n) => n.cache)], env);
     } catch (e) {
       log(`Could not remove the run folder ${run}: ${(e as Error).message}`);
     }
@@ -535,10 +542,11 @@ export async function twinWorkspace(ws: Workspace, runId: string, dataDir: strin
     mkdirSync(work, { recursive: true });
     mkdirSync(app, { recursive: true });
     await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "add", "--detach", repo, sourceHead], { env, ...long }));
-    await sanitize(repo, await linksAt(cache, env, sourceHead));
+    await addNested(work, repo, await linksAt(cache, env, sourceHead), nested, env, long);
+    // A copied worktree keeps the .git file of the first folder, so repos/ gets its own worktrees above.
     for (const f of await readdir(ws.work))
-      if (f !== "repo") await cp(join(ws.work, f), join(work, f), { recursive: true, verbatimSymlinks: true });
-    return { ...ws, run, work, repo, context: join(work, "context"), app, remove };
+      if (f !== "repo" && f !== NESTED_ROOT) await cp(join(ws.work, f), join(work, f), { recursive: true, verbatimSymlinks: true });
+    return { ...ws, run, work, repo, context: join(work, "context"), app, nested, remove };
   } catch (e) {
     await remove();
     throw e;
@@ -701,6 +709,41 @@ const linksAt = async (cache: string, env: Record<string, string>, commit: strin
     .filter((r) => r.startsWith("120000 "))
     .map((r) => r.slice(r.indexOf("\t") + 1));
 
+// The folder of the nested repositories beside ./repo: work/repos/<project>/<slug> (tasks/repos.ts ADDED_ROOT).
+const NESTED_ROOT = "repos";
+
+// spec.md section 6.16.5, Snapshots: each submodule at its gitlink path in repo, detached at its pinned commit. An added repository or
+// a read copy goes to work/repos/<project>/<slug> and gets its own sanitize. links: the mode-120000 paths of repo.
+async function addNested(
+  work: string,
+  repo: string,
+  links: string[],
+  nested: readonly SnapshotRepo[],
+  env: Record<string, string>,
+  long: LongGit = {},
+) {
+  const beside: { at: string; links: string[] }[] = [];
+  for (const n of nested) {
+    const at = resolve(repo, n.path);
+    const r = relative(repo, at);
+    const added = relative(join(work, NESTED_ROOT), at);
+    const outside = !r || r.startsWith("..") || isAbsolute(r);
+    if ((outside && (!added || added.startsWith("..") || isAbsolute(added))) || !HEAD.test(n.commit))
+      throw new WorkspaceError(`A submodule path is outside the worktree: ${n.path}`);
+    await locked(n.cache, () => git([`--git-dir=${n.cache}`, "worktree", "add", "--detach", at, n.commit], { env, ...long }));
+    const own = await linksAt(n.cache, env, n.commit);
+    if (outside) beside.push({ at, links: own });
+    else links.push(...own.map((l) => `${n.path}/${l}`));
+  }
+  await sanitize(repo, links);
+  for (const b of beside) await sanitize(b.at, b.links);
+}
+
+// Prunes the worktree entries of each cache once.
+async function pruneCaches(caches: string[], env: Record<string, string>) {
+  for (const c of new Set(caches)) await locked(c, () => git([`--git-dir=${c}`, "worktree", "prune"], { env }));
+}
+
 // The run folder of a task run at the commit at.sourceHead of the cache: a sanitized detached worktree and the context files, in the
 // layout of prepareWorkspace.
 async function taskSnapshot(
@@ -734,8 +777,7 @@ async function taskSnapshot(
   const remove = async () => {
     try {
       await removePath(run);
-      for (const c of new Set([cache, ...nested.map((n) => n.cache)]))
-        await locked(c, () => git([`--git-dir=${c}`, "worktree", "prune"], { env }));
+      await pruneCaches([cache, ...nested.map((n) => n.cache)], env);
     } catch (e) {
       log(`Could not remove the run folder ${run}: ${(e as Error).message}`);
     }
@@ -745,27 +787,10 @@ async function taskSnapshot(
     mkdirSync(context, { recursive: true });
     mkdirSync(app, { recursive: true });
     await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "add", "--detach", repo, head], { env, ...i.long }));
-    const links = await linksAt(cache, env, head);
-    // spec.md section 6.16.5, Snapshots: each submodule with access edit or read at its gitlink path, detached at its pinned commit. An
-    // added repository goes to work/repos/<project>/<slug>, the same path as in the part folder, and gets its own sanitize.
-    const beside: { at: string; links: string[] }[] = [];
-    for (const n of nested) {
-      const at = resolve(repo, n.path);
-      const r = relative(repo, at);
-      const added = relative(join(work, "repos"), at);
-      const outside = !r || r.startsWith("..") || isAbsolute(r);
-      if ((outside && (!added || added.startsWith("..") || isAbsolute(added))) || !HEAD.test(n.commit))
-        throw new WorkspaceError(`A submodule path is outside the worktree: ${n.path}`);
-      await locked(n.cache, () => git([`--git-dir=${n.cache}`, "worktree", "add", "--detach", at, n.commit], { env, ...i.long }));
-      const own = await linksAt(n.cache, env, n.commit);
-      if (outside) beside.push({ at, links: own });
-      else links.push(...own.map((l) => `${n.path}/${l}`));
-    }
-    await sanitize(repo, links);
-    for (const b of beside) await sanitize(b.at, b.links);
+    await addNested(work, repo, await linksAt(cache, env, head), nested, env, i.long);
     for (const f of i.files) writeFileSync(join(context, f.name), UNTRUSTED + f.text);
     if (i.attachments.length) await copyAttachments(join(i.dataDir, "attachments"), join(context, "attachments"), i.attachments);
-    return { run, work, repo, context, app, cache, ...at, parentBase: null, via: "branch" as const, keep, remove };
+    return { run, work, repo, context, app, cache, ...at, parentBase: null, via: "branch" as const, nested, keep, remove };
   } catch (e) {
     await remove();
     throw e;
