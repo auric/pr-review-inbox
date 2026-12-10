@@ -23,6 +23,7 @@ import { mdSnippet } from "../../shared/outcome";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { Reviewer, Role, User } from "../../shared/types";
 import { byArchive, byInbox } from "../../shared/views";
+import { prReadRepos } from "../review/instructions";
 import { OPEN_FINDINGS } from "../review/run-rows";
 import { liveTaskPart } from "../tasks/task-pr";
 import { BUILD_COLUMNS, type RawBuild, toBuild } from "./builds";
@@ -350,7 +351,8 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
   const files = db.query(SQL.files).all({ pr: id }) as ChangedFile[];
   const live = liveTaskPart(db, id);
   const task = live && { id: live.task, key: live.key, part: live.part };
-  return { pr, description, sourceHead: source_head, comments, files, commits, task };
+  const read = prReadRepos(db, { id, project: pr.project, repo: pr.repo });
+  return { pr, description, sourceHead: source_head, comments, files, commits, task, read };
 }
 
 // null for an unknown PR.

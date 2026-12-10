@@ -13,6 +13,7 @@ import {
   type InstructionFileDto,
   type InstructionsInput,
   instructionsInput,
+  type PrReadRepoDto,
   type ReadRepo,
   readReposInput,
 } from "../../shared/dto";
@@ -343,6 +344,10 @@ const SQL = {
   read: "SELECT read_json FROM repo_instructions WHERE project = $project AND repo = $repo",
   saveRead: `INSERT INTO repo_instructions (project, repo, read_json, updated_at) VALUES ($project, $repo, $read, $now)
     ON CONFLICT (project, repo) DO UPDATE SET read_json = excluded.read_json, updated_at = excluded.updated_at`,
+  refs: "SELECT project, repo, branch FROM pr_read_ref WHERE pr = $pr",
+  saveRef: `INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES ($pr, $project, $repo, $branch)
+    ON CONFLICT (pr, project, repo) DO UPDATE SET branch = excluded.branch`,
+  dropRef: "DELETE FROM pr_read_ref WHERE pr = $pr AND project = $project AND repo = $repo",
 };
 const DEFAULT: InstructionsInput = { target: true, local: [], extra: "" };
 
@@ -373,8 +378,30 @@ export function readRepos(db: Database, project: string, repo: string): ReadRepo
 
 // Only the read-repos route writes read_json. The instructions upsert keeps it.
 export function saveReadRepos(db: Database, k: RepoKey, list: readonly ReadRepo[], now = Date.now()) {
-  const read = JSON.stringify(list.map((r) => ({ project: r.project, repo: r.repo })));
+  const read = JSON.stringify(list.map((r) => ({ project: r.project, repo: r.repo, rule: r.rule })));
   db.query(SQL.saveRead).run({ project: k.project, repo: k.repo, read, now });
+}
+
+// linked-repos.md section 8: the branch overrides of one PR, keyed by project/slug. A row of a removed entry stays and applies again
+// when the entry comes back.
+export const readRefs = (db: Database, pr: number) =>
+  new Map(
+    (db.query(SQL.refs).all({ pr }) as { project: string; repo: string; branch: string }[]).map((r) => [
+      `${r.project}/${r.repo}`,
+      r.branch,
+    ]),
+  );
+
+// branch null clears the override.
+export function saveReadRef(db: Database, pr: number, k: RepoKey, branch: string | null) {
+  if (branch === null) db.query(SQL.dropRef).run({ pr, project: k.project, repo: k.repo });
+  else db.query(SQL.saveRef).run({ pr, project: k.project, repo: k.repo, branch });
+}
+
+// PrDetail.read: the list of the PR repository with the overrides of this PR.
+export function prReadRepos(db: Database, pr: { id: number; project: string; repo: string }): PrReadRepoDto[] {
+  const refs = readRefs(db, pr.id);
+  return readRepos(db, pr.project, pr.repo).map((r) => ({ ...r, override: refs.get(`${r.project}/${r.repo}`) ?? null }));
 }
 
 export const clonePathOf = (db: Database, k: RepoKey) =>

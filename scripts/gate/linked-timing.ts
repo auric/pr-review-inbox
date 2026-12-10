@@ -14,6 +14,7 @@ import { gitAuth } from "../../src/server/bitbucket/provider";
 import { removePath } from "../../src/server/remove";
 import { RUN_TIMEOUT_MS } from "../../src/server/review/claude";
 import { git } from "../../src/server/review/git";
+import { readRef } from "../../src/server/review/read-repos";
 import { fetchInto, gitSetup, longData, noUrl, sanitize } from "../../src/server/review/workspace";
 
 const SERVICE = "review-loop";
@@ -99,13 +100,13 @@ async function timed<T>(label: string, f: () => Promise<T>): Promise<T> {
 let failed = false;
 try {
   const remote = { url: remoteArg, config };
-  const refspec = `+refs/heads/${branch}:refs/rl/read/heads/${branch}`;
+  const refspec = `+refs/heads/${branch}:${readRef(branch)}`;
   const cache = await timed("first fetch", () => fetchInto(data, PROJECT, REPO, remote, [refspec], long));
   rows.push(`INFO cache size after the first fetch: ${mb(size(cache).bytes)}`);
   await timed("second fetch", () => fetchInto(data, PROJECT, REPO, remote, [refspec], long));
   const { env } = gitSetup(data);
   const g = (args: string[]) => git([`--git-dir=${cache}`, ...args], { env, ...long });
-  const commit = (await g(["rev-parse", "--verify", "--quiet", `refs/rl/read/heads/${branch}^{commit}`])).trim();
+  const commit = (await g(["rev-parse", "--verify", "--quiet", `${readRef(branch)}^{commit}`])).trim();
   // workspace.ts linksAt: the mode-120000 paths of the commit go to sanitize.
   const links = (await g(["ls-tree", "-r", "-z", "--full-tree", commit]))
     .split("\0")

@@ -19,7 +19,7 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 - jira-context.md: WP-JC-D, WP-JC0, and Gate JC-G are done (4311cdb, 8e53029). WP-JC1 to WP-JC4 are built (cd0ab6c, 71dbfbc, a77e30a, 5e78593). WP-JC5 and WP-JC-E are in progress on a branch, not on main. Gates JC-A and JC-B and WP-JC6 are open.
 - review-v3.md: the variants "preexisting" (WP-V6) and "callers" (the D2 caller rule) are built opt-in (81d86d4). Prompt 2.9 ships "preexisting" as the default after Gate A (2026-11-21). "callers" stays opt-in.
 
-Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md.
+Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md. Later on 2026-12-10, the user moved stage 2 into the first release, so WP-LR4 runs before WP-LR3.
 
 ## 0. Rules for every work package
 
@@ -65,9 +65,9 @@ Update (2026-12-10): the user approved linked repositories (linked-repos.md, spe
 | UP | User smoke docs/smoke-task.md part PQ (plan quality) | WPQ |
 | WSA | WP-SA-D, then WP-SA-1, WP-SA-2, WP-SA-3 (one branch, one after another; shared files) | the user answers of 2026-11-19 (self-approved-plans.md section 2) |
 | UL-S | User smoke docs/smoke-task.md part LS (a self-approved large task) | WSA |
-| WLR | WP-LR-D, then WP-LR0, then WP-LR1, WP-LR2, WP-LR3 (one branch, one after another; shared files) | the user answers of 2026-12-10 (linked-repos.md section 16); Gate LR-G2 recorded before WP-LR2 starts |
+| WLR | WP-LR-D, then WP-LR0, then WP-LR1, WP-LR2, WP-LR4, WP-LR3 (one branch, one after another; shared files). Stage 2 (WP-LR4) joins the first release (user, 2026-12-10). | the user answers of 2026-12-10 (linked-repos.md section 16); Gate LR-G2 recorded before WP-LR2 starts |
 | UL-R | User gate LR-P (linked-repos.md section 11): three real QA PRs with a linked product repository | WP-LR3 |
-| WLR2 | WP-LR4 (stage 2); WP-LR5 (stage 3) is on hold | UL-R |
+| WLR2 | WP-LR5 (stage 3) is on hold | UL-R |
 | W10 | WP-B6 ∥ WP-B7 | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
 | UM | User smoke part M (medium task) | W10 |
 | W11 | WP-B8, then WP-B9 ∥ WP-B10 | UM |
@@ -568,9 +568,9 @@ A PR run reads other repositories of the same server through sanitized, detached
 - Gate LR-G2 (user, no model call): `bun scripts/gate/linked-timing.ts` on the real repo B before WP-LR2 starts. Its result picks option A or option C for WP-LR2. Open.
 - WP-LR1. Storage and routes (implementer): migration 061, `readRepos`, the PUT read-repos route, GET `read`, `access=read`. AC-B417. Control mutation: let the instructions upsert write `read_json`; AC-B417 fails. Open.
 - WP-LR2. Run folder and runs (implementer-xhigh): `nested` in prepareWorkspace, read-repos.ts, repos.md, prompt lines, related_json, gaps, twin. AC-B418 to AC-B423. Control mutations: skip the copy sanitize (AC-B418 fails); add a line without a copy (AC-B420 fails). Open.
-- WP-LR3. UI and docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines): the Settings fieldset, RepoField access, settings-read-repos.e2e.ts, demo, screenshots, README, CHANGELOG. AC-B425. Open.
+- WP-LR4. Stage 2 server side (implementer-xhigh): the rule per entry, the override per PR (migration 062, `PUT /api/prs/:id/read-ref`, `PrDetail.read`), the flat fetch ref `refs/rl/read/<hash>`, and the copy line of the prompt. AC-B424 and AC-B426 to AC-B430. It runs before WP-LR3, because stage 2 joins the first release (user, 2026-12-10). Control mutations: let the rule win over the override (AC-B428 fails); drop the copy list from the prompt (AC-B429 fails); put back the ref named after the branch (the stale-ref test fails). Built.
+- WP-LR3. UI and docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines): the Settings fieldset with the rule of each entry, RepoField access, the PR view picker "PROJ/app at: <branch>" over `PrDetail.read`, settings-read-repos.e2e.ts, demo, screenshots, README, CHANGELOG. AC-B425. Open.
 - Gate UL-R (user): LR-P. Open.
-- WP-LR4. Stage 2 (implementer-xhigh): commit rules per entry, the override per PR, migration 062, the PR view picker. AC-B424 and the K10 case. After Gate UL-R. Open.
 - WP-LR5. Stage 3, local clone (implementer-xhigh). On hold until a user needs it (answer 2 of 2026-12-10). Gate LR-G3 runs first.
 
 ### WP-B6. Spec PR flow (implementer-xhigh, W10)

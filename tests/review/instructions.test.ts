@@ -17,8 +17,11 @@ import {
   INSTRUCTIONS_TRUST,
   instructionSettings,
   projectInstructions,
+  prReadRepos,
+  readRefs,
   readRepos,
   saveInstructionSettings,
+  saveReadRef,
   saveReadRepos,
   scan,
   TOTAL_CAP,
@@ -442,17 +445,62 @@ describe("linked repositories (docs/plans/review-v2/linked-repos.md section 7.2)
     // A first instructions save inserts the row with the empty list.
     saveInstructionSettings(db, k, { target: false, local: [], extra: "FIRST" });
     expect(readRepos(db, "PROJ", "tests")).toEqual([]);
-    saveReadRepos(db, k, [{ project: "PROJ", repo: "app" }]);
+    saveReadRepos(db, k, [{ project: "PROJ", repo: "app", rule: "sameBranch" }]);
     expect(instructionSettings(db, k)).toEqual({ target: false, local: [], extra: "FIRST" });
     saveInstructionSettings(db, k, { target: true, local: ["CLAUDE.md"], extra: "SECOND" });
-    expect(readRepos(db, "PROJ", "tests")).toEqual([{ project: "PROJ", repo: "app" }]);
+    expect(readRepos(db, "PROJ", "tests")).toEqual([{ project: "PROJ", repo: "app", rule: "sameBranch" }]);
     expect(instructionSettings(db, k)).toEqual({ target: true, local: ["CLAUDE.md"], extra: "SECOND" });
     // A read-repos save of a repository without a row keeps the instruction defaults.
-    saveReadRepos(db, { project: "PROJ", repo: "other" }, [{ project: "PROJ", repo: "app" }]);
+    saveReadRepos(db, { project: "PROJ", repo: "other" }, [{ project: "PROJ", repo: "app", rule: "default" }]);
     expect(instructionSettings(db, { project: "PROJ", repo: "other" })).toEqual({ target: true, local: [], extra: "" });
     // A stored value that is not a valid list gives no entry.
     db.query("UPDATE repo_instructions SET read_json = 'not json' WHERE repo = 'other'").run();
     expect(readRepos(db, "PROJ", "other")).toEqual([]);
+    db.close();
+  });
+
+  test("linked-repos.md section 8: a stored entry without a rule reads as default; an override belongs to one PR and one entry", () => {
+    const db = openDb(":memory:");
+    const k = { project: "PROJ", repo: "tests" };
+    db.query(
+      `INSERT INTO repo_instructions (project, repo, read_json, updated_at)
+      VALUES ('PROJ', 'tests', '[{"project":"PROJ","repo":"app"},{"project":"PROJ","repo":"lib","rule":"jiraKey"}]', 1)`,
+    ).run();
+    expect(readRepos(db, "PROJ", "tests")).toEqual([
+      { project: "PROJ", repo: "app", rule: "default" },
+      { project: "PROJ", repo: "lib", rule: "jiraKey" },
+    ]);
+    // An unknown rule makes the stored list invalid, as a bad name does.
+    db.query(`UPDATE repo_instructions SET read_json = '[{"project":"PROJ","repo":"app","rule":"newest"}]'`).run();
+    expect(readRepos(db, "PROJ", "tests")).toEqual([]);
+    saveReadRepos(db, k, [
+      { project: "PROJ", repo: "app", rule: "default" },
+      { project: "PROJ", repo: "lib", rule: "jiraKey" },
+    ]);
+    const ids = ["1", "2"].map(
+      (n) =>
+        (
+          db.query("INSERT INTO pull_request (project, repo, pr_id) VALUES ('PROJ', 'tests', $n) RETURNING id").get({ n: Number(n) }) as {
+            id: number;
+          }
+        ).id,
+    );
+    const [one = 0, two = 0] = ids;
+    saveReadRef(db, one, { project: "PROJ", repo: "app" }, "feature/x");
+    saveReadRef(db, one, { project: "PROJ", repo: "app" }, "dev");
+    saveReadRef(db, two, { project: "PROJ", repo: "lib" }, "release/2");
+    expect(readRefs(db, one)).toEqual(new Map([["PROJ/app", "dev"]]));
+    expect(prReadRepos(db, { id: one, ...k })).toEqual([
+      { project: "PROJ", repo: "app", rule: "default", override: "dev" },
+      { project: "PROJ", repo: "lib", rule: "jiraKey", override: null },
+    ]);
+    expect(prReadRepos(db, { id: two, ...k }).map((r) => r.override)).toEqual([null, "release/2"]);
+    saveReadRef(db, one, { project: "PROJ", repo: "app" }, null);
+    expect(readRefs(db, one)).toEqual(new Map());
+    // A removed entry keeps its row, and it applies again when the entry comes back.
+    saveReadRepos(db, k, [{ project: "PROJ", repo: "app", rule: "default" }]);
+    expect(prReadRepos(db, { id: two, ...k })).toEqual([{ project: "PROJ", repo: "app", rule: "default", override: null }]);
+    expect(readRefs(db, two)).toEqual(new Map([["PROJ/lib", "release/2"]]));
     db.close();
   });
 });

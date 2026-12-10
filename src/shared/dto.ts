@@ -547,7 +547,7 @@ export type CommentDto = {
 };
 
 // sourceHead: the source head of the last sync. null before the first sync. task: the live task part of the PR (AC-B397), with the
-// task_part ID as part. null: no live task part.
+// task_part ID as part. null: no live task part. read: the linked repositories (linked-repos.md section 8).
 export type PrDetail = {
   pr: PrRow;
   description: string | null;
@@ -556,6 +556,7 @@ export type PrDetail = {
   files?: ChangedFile[];
   commits?: CommitDto[];
   task: { id: number; key: string; part: number } | null;
+  read: PrReadRepoDto[];
 };
 
 export type FollowState = { id: number; followed: boolean; archivedAt: number | null };
@@ -1436,11 +1437,27 @@ export type InstructionRepoDto = {
 // The project key and slug rule of the repository routes.
 export const REPO_NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
 export const READ_REPOS_MAX = 10;
+// linked-repos.md section 4: the branch rule of an entry. Each rule falls back to the default branch. A stored entry without a rule
+// reads as default.
+export const READ_RULES = ["default", "sameBranch", "jiraKey"] as const;
+export type ReadRule = (typeof READ_RULES)[number];
 // PUT /api/repos/:project/:repo/read-repos replaces the list. The route checks the cap, so the schema has none.
 export const readReposInput = z.object({
-  repos: z.array(z.object({ project: z.string().regex(REPO_NAME), repo: z.string().regex(REPO_NAME) })),
+  repos: z.array(
+    z.object({ project: z.string().regex(REPO_NAME), repo: z.string().regex(REPO_NAME), rule: z.enum(READ_RULES).default("default") }),
+  ),
 });
 export type ReadRepo = z.infer<typeof readReposInput>["repos"][number];
+// PUT /api/prs/:id/read-ref (linked-repos.md section 8): the branch of a linked repository for one PR. null clears it. The route
+// checks the branch name after the list check, so the schema takes any short string.
+export const readRefInput = z.object({
+  project: z.string().regex(REPO_NAME),
+  repo: z.string().regex(REPO_NAME),
+  branch: z.string().max(255).nullable(),
+});
+// PrDetail.read and the PUT read-ref answer: each linked repository of the PR repository, in list order. override: the branch that
+// the user picked for this PR. null: the rule applies.
+export type PrReadRepoDto = ReadRepo & { override: string | null };
 // path: from the repository or clone root. Empty for the settings text.
 // path: from the config folder for the global source.
 // scope: the folder of a CLAUDE.md of a changed folder on the target branch. The file applies to <scope>/** only. Absent: all files.

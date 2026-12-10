@@ -14,7 +14,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 58;
+const LATEST = 59;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2083,6 +2083,38 @@ test("migration from a version-57 database keeps the instruction settings; read_
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(before.map((r) => ({ ...r, read_json: "[]" })));
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- Linked repositories stage 2 (062_read_ref.sql) ----------
+
+test("migration from a version-58 database keeps the PR and instruction rows; pr_read_ref is new and empty, and a PR delete clears its rows", () => {
+  const path = join(dir, "v58.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "062");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 58");
+  old.exec(`INSERT INTO pull_request (id, project, repo, pr_id) VALUES (1, 'PROJ', 'tests', 2), (2, 'PROJ', 'tests', 3);
+    INSERT INTO repo_instructions (project, repo, target, local_json, extra, read_json, updated_at)
+    VALUES ('PROJ', 'tests', 1, '[]', '', '[{"project":"PROJ","repo":"app"}]', 5)`);
+  const prs = old.query("SELECT * FROM pull_request ORDER BY id").all() as object[];
+  const instructions = old.query("SELECT * FROM repo_instructions").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM pull_request ORDER BY id").all()).toEqual(prs);
+    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(instructions);
+    expect(db.query("SELECT * FROM pr_read_ref").all()).toEqual([]);
+    expect(columns(db, "pr_read_ref")).toEqual(["pr", "project", "repo", "branch"]);
+    db.exec(`INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES (1, 'PROJ', 'app', 'feature/x'), (2, 'PROJ', 'app', 'dev')`);
+    expect(() => db.exec("INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES (1, 'PROJ', 'app', 'other')")).toThrow();
+    expect(() => db.exec("INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES (9, 'PROJ', 'app', 'x')")).toThrow();
+    db.exec("DELETE FROM pull_request WHERE id = 1");
+    expect(db.query("SELECT pr, branch FROM pr_read_ref").all()).toEqual([{ pr: 2, branch: "dev" }]);
   } finally {
     db.close();
   }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/linked-repos.md section 7.2 (WP-LR1, AC-B417): PUT /api/repos/:project/:repo/read-repos, the read list in
+// docs/plans/review-v2/linked-repos.md sections 7.2 and 8 (WP-LR1, WP-LR4): PUT /api/repos/:project/:repo/read-repos, the read list in
 // GET /api/instructions, and GET /api/tasks/repos?access=read. The fake Bitbucket and the fake CLI only. No test reaches a forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -14,7 +14,7 @@ import { createLive } from "../../src/server/live";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { InstructionRepoDto, TaskRepoListDto } from "../../src/shared/dto";
+import type { InstructionRepoDto, PrDetail, PrReadRepoDto, ReadRule, TaskRepoListDto } from "../../src/shared/dto";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { fakeRunner, stubListTools } from "../support/review-fixture";
 
@@ -36,7 +36,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 3 });
 });
 
-const entry = (repo: string, project = "PROJ") => ({ project, repo });
+const entry = (repo: string, project = "PROJ", rule: ReadRule = "default") => ({ project, repo, rule });
 
 // PROJ/tests has a stored PR. PROJ/app, PROJ/lib, and the read-only PROJ/locked exist on the fake.
 async function setup() {
@@ -174,6 +174,97 @@ describe("GET /api/tasks/repos?access=read (linked-repos.md section 7.2)", () =>
       body: { size: 1, limit: 100, start: 0, isLastPage: false, values: [one] },
     };
     const read = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read");
-    expect(read).toEqual({ status: 200, body: { repos: [entry("app")], complete: false } });
+    expect(read).toEqual({ status: 200, body: { repos: [{ project: "PROJ", repo: "app" }], complete: false } });
+  });
+});
+
+describe("the branch rule of an entry (linked-repos.md section 8)", () => {
+  test("a missing rule saves as default; a rule change of a stored entry gets no forge read; a bad rule gives 400", async () => {
+    const s = await setup();
+    s.reads();
+    expect(await s.put([{ project: "PROJ", repo: "app" }])).toEqual({ status: 200, body: [entry("app")] });
+    expect(s.reads()).toEqual([`GET ${APP_PATH}`]);
+    expect(await s.put([entry("app", "PROJ", "sameBranch")])).toEqual({ status: 200, body: [entry("app", "PROJ", "sameBranch")] });
+    expect(await s.put([entry("app", "PROJ", "jiraKey"), entry("lib")])).toEqual({
+      status: 200,
+      body: [entry("app", "PROJ", "jiraKey"), entry("lib")],
+    });
+    expect(s.reads()).toEqual(["GET /rest/api/1.0/projects/PROJ/repos/lib"]);
+    expect(await s.listed()).toEqual([entry("app", "PROJ", "jiraKey"), entry("lib")]);
+    expect(await s.put([{ ...entry("app"), rule: "newest" }])).toEqual({ status: 400, body: { error: "Invalid branch rule." } });
+    expect(await s.listed()).toEqual([entry("app", "PROJ", "jiraKey"), entry("lib")]);
+  });
+});
+
+describe("PUT /api/prs/:id/read-ref (linked-repos.md section 8)", () => {
+  const BRANCHES = `${APP_PATH}/branches`;
+  async function linked() {
+    const s = await setup();
+    repoWrites(s.fake, "PROJ", "app", { branches: ["feature/x", "feature/x-2", "dev"] });
+    expect((await s.put([entry("app", "PROJ", "sameBranch"), entry("lib")])).status).toBe(200);
+    const pr = (s.db.query("SELECT id FROM pull_request WHERE repo = 'tests'").get() as { id: number }).id;
+    const ref = (body: unknown, id: number | string = pr) => s.json<unknown>(`/api/prs/${id}/read-ref`, body);
+    const read = async () => (await s.json<PrDetail>(`/api/prs/${pr}`)).body.read;
+    s.reads();
+    return { ...s, pr, ref, read };
+  }
+  const listed = (app: string | null, lib: string | null = null): PrReadRepoDto[] => [
+    { ...entry("app", "PROJ", "sameBranch"), override: app },
+    { ...entry("lib"), override: lib },
+  ];
+
+  test("PrDetail.read lists the linked repositories; a set branch gets one branch search; null clears it with no forge read", async () => {
+    const s = await linked();
+    expect(await s.read()).toEqual(listed(null));
+    expect(await s.ref({ project: "PROJ", repo: "app", branch: "feature/x" })).toEqual({ status: 200, body: listed("feature/x") });
+    expect(s.reads()).toEqual([`GET ${BRANCHES}?filterText=feature%2Fx&boostMatches=true&orderBy=MODIFICATION&limit=25`]);
+    expect(await s.read()).toEqual(listed("feature/x"));
+    expect(await s.ref({ project: "PROJ", repo: "lib", branch: "main" })).toEqual({ status: 200, body: listed("feature/x", "main") });
+    expect(await s.ref({ project: "PROJ", repo: "app", branch: "dev" })).toEqual({ status: 200, body: listed("dev", "main") });
+    s.reads();
+    expect(await s.ref({ project: "PROJ", repo: "app", branch: null })).toEqual({ status: 200, body: listed(null, "main") });
+    expect(s.reads()).toEqual([]);
+    expect(await s.read()).toEqual(listed(null, "main"));
+    // A clear of a branch that is not set is no error.
+    expect(await s.ref({ project: "PROJ", repo: "app", branch: null })).toEqual({ status: 200, body: listed(null, "main") });
+    // A removed entry leaves PrDetail.read. Its row stays and applies again when the entry comes back.
+    expect((await s.put([entry("app", "PROJ", "sameBranch")])).status).toBe(200);
+    expect(await s.read()).toEqual(listed(null).slice(0, 1));
+    expect((await s.put([entry("app", "PROJ", "sameBranch"), entry("lib")])).status).toBe(200);
+    expect(await s.read()).toEqual(listed(null, "main"));
+  });
+
+  test("each refusal gives its status and sentence, in the order of spec.md section 6.34, and saves nothing", async () => {
+    const s = await linked();
+    const refused = (status: number, error: string) => ({ status, body: { error } });
+    const app = (branch: string | null) => ({ project: "PROJ", repo: "app", branch });
+    // An unknown PR comes first, even with a bad body.
+    expect(await s.ref({ project: "../x" }, 999)).toEqual(refused(404, "Pull request not found."));
+    expect(await s.ref(app("dev"), "abc")).toEqual(refused(400, "Invalid pull request ID."));
+    expect(await s.ref({ project: "PROJ", repo: "app" })).toEqual(refused(400, "Give a repository and a branch name, or null."));
+    expect(await s.ref({ project: "PROJ", repo: "../app", branch: "dev" })).toEqual(
+      refused(400, "Give a repository and a branch name, or null."),
+    );
+    expect(await s.ref({ project: "PROJ", repo: "locked", branch: "bad..name" })).toEqual(
+      refused(400, "PROJ/locked is not a linked repository of this pull request."),
+    );
+    expect(await s.ref({ project: "PROJ", repo: "tests", branch: null })).toEqual(
+      refused(400, "PROJ/tests is not a linked repository of this pull request."),
+    );
+    for (const bad of ["bad..name", "-x", "a b", "x.lock", ""])
+      expect(await s.ref(app(bad)), bad).toEqual(refused(400, "Invalid branch name."));
+    expect(s.reads()).toEqual([]);
+    // "feature" is a part of two names, but no branch has exactly that name.
+    expect(await s.ref(app("feature"))).toEqual(refused(409, "PROJ/app has no branch feature."));
+    s.fake.routes[key("GET", BRANCHES)] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+    expect(await s.ref(app("dev"))).toEqual(refused(409, "Your token cannot read PROJ/app, or it does not exist."));
+    s.fake.routes[key("GET", BRANCHES)] = { status: 500, body: { errors: [{ message: "Boom" }] } };
+    expect(await s.ref(app("dev"))).toEqual(refused(502, "Could not read the branches of PROJ/app on Bitbucket."));
+    expect(await s.read()).toEqual(listed(null));
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pr_read_ref").get()).toEqual({ n: 0 });
+    // Each forge call of the route is a GET of the branch search.
+    const calls = s.reads();
+    expect(calls.length).toBe(3);
+    expect(calls.every((r) => r.startsWith(`GET ${BRANCHES}?`))).toBe(true);
   });
 });

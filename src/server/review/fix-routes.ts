@@ -10,6 +10,7 @@ import { createMiddleware } from "hono/factory";
 import { validator } from "hono/validator";
 import {
   type ApiError,
+  branchName,
   CLONE_INSTRUCTION_FILES,
   type CloneDto,
   type CloneProblem,
@@ -30,9 +31,11 @@ import {
   type InstructionRepoDto,
   type InstructionsInput,
   instructionsInput,
+  type PrReadRepoDto,
   READ_REPOS_MAX,
   REPO_NAME,
   type ReadRepo,
+  readRefInput,
   readReposInput,
 } from "../../shared/dto";
 import { type FixNote, parseFixNotes, type ReplyPayload } from "../../shared/review";
@@ -66,7 +69,16 @@ import {
 } from "./clone";
 import { currentDrafts, writeThreadDraft } from "./drafts";
 import { GitError, git } from "./git";
-import { GLOBAL_FILE, instructionSettings, projectInstructions, readRepos, saveInstructionSettings, saveReadRepos } from "./instructions";
+import {
+  GLOBAL_FILE,
+  instructionSettings,
+  projectInstructions,
+  prReadRepos,
+  readRepos,
+  saveInstructionSettings,
+  saveReadRef,
+  saveReadRepos,
+} from "./instructions";
 import type { ReviewJobs } from "./jobs";
 import { effortsNow, type FixEditRow, SQL as RUN_SQL, type RunRow as RunDtoRow, toFixEditDto, toRunDto } from "./run-rows";
 import { cachePath, gitSetup, locked, longPath } from "./workspace";
@@ -182,7 +194,13 @@ const instructionsBody = validator("json", (v, c) => {
 });
 const readReposBody = validator("json", (v, c) => {
   const r = readReposInput.safeParse(v);
-  return r.success ? r.data : c.json<ApiError>({ error: "Invalid repository name." }, 400);
+  if (r.success) return r.data;
+  const rule = r.error.issues.some((i) => i.path.at(-1) === "rule");
+  return c.json<ApiError>({ error: rule ? "Invalid branch rule." : "Invalid repository name." }, 400);
+});
+const readRefBody = validator("json", (v, c) => {
+  const r = readRefInput.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: "Give a repository and a branch name, or null." }, 400);
 });
 // The forge answers these kinds when the token cannot read a repository or the repository does not exist.
 const UNREADABLE = new Set(["auth", "forbidden", "not_found"]);
@@ -600,6 +618,14 @@ export function createFixRoutes(opts: {
       return c.json(notFound("Repository"), 404);
     await next();
   });
+  // PUT read-ref (linked-repos.md section 8): the refusals keep the order of spec.md section 6.34. An unknown PR gives 404 before the
+  // body check. prParam runs first, so the ID is valid. Only a set branch gets a forge read, a GET of one branch search page.
+  const knownPr = createMiddleware(async (c, next) => {
+    const db = review.open();
+    if (!db) return c.json(unconfigured, 409);
+    if (!prRow(db, Number(c.req.param("id")))) return c.json(notFound("Pull request"), 404);
+    await next();
+  });
 
   return new Hono()
     .get("/prs/:id/clone", prParam, async (c) => {
@@ -712,7 +738,7 @@ export function createFixRoutes(opts: {
       if (!db) return c.json(unconfigured, 409);
       const k = c.req.valid("param");
       const list = c.req.valid("json").repos;
-      const name = (r: ReadRepo) => `${r.project}/${r.repo}`;
+      const name = (r: { project: string; repo: string }) => `${r.project}/${r.repo}`;
       if (list.length > READ_REPOS_MAX) return c.json<ApiError>({ error: `The list holds at most ${READ_REPOS_MAX} repositories.` }, 400);
       if (list.some((r) => r.project === k.project && r.repo === k.repo))
         return c.json<ApiError>({ error: `${name(k)} is the repository of the pull request.` }, 400);
@@ -738,6 +764,32 @@ export function createFixRoutes(opts: {
       }
       saveReadRepos(db, k, list);
       return c.json<ReadRepo[]>(readRepos(db, k.project, k.repo), 200);
+    })
+    .put("/prs/:id/read-ref", prParam, knownPr, readRefBody, async (c) => {
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const pr = prRow(db, c.req.valid("param").id) as PrRow;
+      const { project, repo, branch } = c.req.valid("json");
+      const name = `${project}/${repo}`;
+      if (!readRepos(db, pr.project, pr.repo).some((r) => r.project === project && r.repo === repo))
+        return c.json<ApiError>({ error: `${name} is not a linked repository of this pull request.` }, 400);
+      if (branch !== null) {
+        if (!branchName.safeParse(branch).success) return c.json<ApiError>({ error: "Invalid branch name." }, 400);
+        const forge = await settings.provider().catch(() => null);
+        if (!forge) return c.json(unconfigured, 409);
+        let found: boolean;
+        try {
+          found = (await forge.listBranches(project, repo, branch)).branches.some((b) => b.name === branch);
+        } catch (e) {
+          if (e instanceof ForgeError && UNREADABLE.has(e.kind))
+            return c.json<ApiError>({ error: `Your token cannot read ${name}, or it does not exist.` }, 409);
+          return c.json<ApiError>({ error: `Could not read the branches of ${name} on Bitbucket.` }, 502);
+        }
+        if (!found) return c.json<ApiError>({ error: `${name} has no branch ${branch}.` }, 409);
+      }
+      saveReadRef(db, pr.id, { project, repo }, branch);
+      live.broadcast("changed", { prs: [pr.id] });
+      return c.json<PrReadRepoDto[]>(prReadRepos(db, pr), 200);
     })
     .get("/repos/:project/:repo/instructions/preview", repoParam, async (c) => {
       const db = review.open();

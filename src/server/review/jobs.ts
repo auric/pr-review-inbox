@@ -113,10 +113,10 @@ import {
   profileOf,
   profileRevision,
   promptVersion,
-  REPOS_LINES,
   REVIEWER,
   type ReviewContext,
   replyAgent,
+  reposLines,
   reviewerAgent,
   SALVAGE_MAX_TURNS,
   salvageAgent,
@@ -180,7 +180,7 @@ import { prFixes } from "./fix-routes";
 import { gitEnv } from "./git";
 import { gitMcpServer } from "./git-mcp";
 import { createImprover } from "./improve";
-import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRepos, treeReader } from "./instructions";
+import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRefs, readRepos, treeReader } from "./instructions";
 import {
   addUsage,
   type CandidateLink,
@@ -231,7 +231,7 @@ import {
   type PromptInput,
   type ReplyThread,
 } from "./prompt";
-import { type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
+import { copyList, type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
 import { type Carry, carryOver, current, type PostedFinding, resolveProposals } from "./rereview";
 import {
   commentsOf,
@@ -751,12 +751,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // docs/plans/review-v2/linked-repos.md section 7.3: the read copies of a PR run. A PR repository without entries reads nothing, so the
-  // run keeps its snapshot and its prompt (LD6). signal: Cancel, which throws.
+  // run keeps its snapshot and its prompt (LD6). signal: Cancel, which throws. Section 8: the rules read the source branch, the task
+  // keys, and the overrides of the PR.
   async function linkedCopies(j: Job, pr: Heads, signal: AbortSignal) {
     const list = readRepos(j.db, pr.project, pr.repo);
     if (!list.length) return null;
     const provider = () => settings.provider().catch(() => null);
-    return readCopies({ dataDir, provider, remote: taskRemote, timeoutMs: RUN_TIMEOUT_MS }, list, signal);
+    const keys = (j.db.query(SQL.tasks).all({ pr: j.pr }) as PrTask[]).map((t) => t.key);
+    const facts = { source: pr.source_branch, keys, refs: readRefs(j.db, j.pr) };
+    return readCopies({ dataDir, provider, remote: taskRemote, timeoutMs: RUN_TIMEOUT_MS }, list, signal, facts);
   }
 
   // Section 7.6: the run line parts and the log line. related_json writes replace the column, so the parts go after the stored ones.
@@ -1235,7 +1238,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const subs = await submodules(j, ws, pr, ctx?.related ?? []);
     if (subs === "cancelled") return cancelled();
     if (read) linkedRelated(j, read.copies);
-    const copies = !!read?.nested.length;
+    const copies = read ? copyList(read.copies) : undefined;
     const readLeft = readGaps(read?.copies ?? []);
 
     const changed = parseDiff(ws.diff);
@@ -1280,7 +1283,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       // submodule-prs.md SD20: no key without context/submodules.md.
       ...(subs?.file != null && { submodules: true }),
       // linked-repos.md LD6: no key without a read copy.
-      ...(copies && { repos: true }),
+      ...(copies && { repos: copies }),
     };
     const gaps = [...tools.gaps, ...skills.gaps, ...readLeft];
     const input = {
@@ -1298,7 +1301,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       instructions: instructions.text,
       prContext: context.prContext,
       notes: context.notes,
-      ...(copies && { repos: true }),
+      ...(copies && { repos: copies }),
     };
     const reply = j.kind === "reply" ? j.threads : null;
     const fix = j.kind === "fix" ? j.threads : null;
@@ -2146,13 +2149,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     notify(j.id);
     if (j.cancelled) return cancelledEnding();
     if (read) linkedRelated(j, read.copies);
+    const copies = read ? copyList(read.copies) : undefined;
     const fix = s.mode === "fix";
     log(`Session run ${j.id}: forks a session of ${s.bytes} bytes with ${s.items} review points${fix ? " and asks for fixes" : ""}.`);
     const o = await j.runner.run(
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: read?.nested.length ? withSessionLine(s.prompt, REPOS_LINES[0]) : s.prompt,
+        prompt: copies ? withSessionLine(s.prompt, reposLines(copies)[0]) : s.prompt,
         schema: consultJsonSchema(s.mode),
         maxTurns: sessionMaxTurns(s.mode),
         resume: s.path,
