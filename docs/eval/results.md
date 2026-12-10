@@ -736,3 +736,19 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - 2 of the 7 probe targets showed at full scale. Most of the gain came from other must-finds.
 - No pass: the lower bound of d is not above 0. The rules came from misses on these 41 cases, so d can overstate the gain. No design-set file exists for this variant, so the entry has no design mark.
 - Decision (user, 2026-12-10): record the verdict, and add "Blind-spot checks" to the Experimental fold as an opt-in switch, off by default.
+
+### 2026-12-10: verdict of show-unsure, stored files (eval:measure record)
+
+- show-unsure: inconclusive (2026-12-10, stored files), class rescore, d +5.2 (+1.0 to +9.8) points, c 1.00 (1.00 to 1.00) whole run, j +0.073 (+0.000 to +0.183), 41 cases, 2 variant repeats, design set. Control repeats: 2.
+
+### 2026-12-10: verdict of blind-spots, stored files (eval:measure record)
+
+- blind-spots: inconclusive (2026-12-10, stored files), class arms, d +9.4 (+0.0 to +18.2) points, c 1.25 (1.10 to 1.45) whole run, j +0.037 (-0.087 to +0.138), 41 cases, 2 variant repeats, design set. Control repeats: 2.
+
+### 2026-12-02: probe result of twice (eval:measure record)
+
+- twice: not-measured (2026-12-02). Only a two-case pilot without labels ran. Probe: Free check on 41 cases: two merged runs found 30 of 48 known problems against 22 and 25; upper bound.
+
+### 2026-12-10: verdict of git-history, stored files (eval:measure record)
+
+- git-history: inconclusive (2026-12-10, stored files), class arms, d -14.6 (-35.9 to +8.3) points, c 1.24 (1.00 to 1.64) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.

@@ -34,25 +34,37 @@
     "costKind": "whole run",
     "cases": 41,
     "repeats": 2,
-    "design": false,
+    "design": true,
     "recorded": "2026-12-10",
     "source": "stored",
     "reason": null,
     "probe": "On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
   },
   "git-history": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
-    "design": false,
-    "recorded": "2026-12-02",
-    "source": null,
-    "reason": "Its pilot has no labels under the current score."
+    "state": "inconclusive",
+    "class": "arms",
+    "d": {
+      "value": -0.145833,
+      "low": -0.359375,
+      "high": 0.083333
+    },
+    "c": {
+      "value": 1.244775,
+      "low": 1.003727,
+      "high": 1.641789
+    },
+    "j": {
+      "value": -0.05,
+      "low": -0.4,
+      "high": 0.333333
+    },
+    "costKind": "whole run",
+    "cases": 10,
+    "repeats": 1,
+    "design": true,
+    "recorded": "2026-12-10",
+    "source": "stored",
+    "reason": null
   },
   "handoff": {
     "state": "not-measured",
@@ -151,9 +163,9 @@
     "state": "inconclusive",
     "class": "rescore",
     "d": {
-      "value": 0.041667,
-      "low": 0.008333,
-      "high": 0.077586
+      "value": 0.052083,
+      "low": 0.010204,
+      "high": 0.097561
     },
     "c": {
       "value": 1,
@@ -169,8 +181,8 @@
     "cases": 41,
     "repeats": 2,
     "design": true,
-    "recorded": "2026-12-04",
-    "source": "wave",
+    "recorded": "2026-12-10",
+    "source": "stored",
     "reason": null
   },
   "spec-focus": {
@@ -267,7 +279,8 @@
     "design": false,
     "recorded": "2026-12-02",
     "source": null,
-    "reason": "Only a two-case pilot without labels ran."
+    "reason": "Only a two-case pilot without labels ran.",
+    "probe": "Free check on 41 cases: two merged runs found 30 of 48 known problems against 22 and 25; upper bound."
   },
   "twice-small": {
     "state": "inconclusive",
