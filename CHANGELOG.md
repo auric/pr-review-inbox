@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.
 - Security: the server uses hono 4.13.23, and release builds use Bun 1.4.5. Both fix security advisories.
 - Settings: a new Jira URL also moves the "Task link" setting when the link starts with the old Jira URL. Task links in the Task view and the task chips of each PR then open the new Jira. A link to another host stays.

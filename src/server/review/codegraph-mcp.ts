@@ -9,7 +9,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { killTree, NAME } from "./claude";
-import { LIST_TIMEOUT_MS } from "./user-mcp";
+import { keepPid, LIST_TIMEOUT_MS } from "./user-mcp";
 
 const PROJECT_PATH = "projectPath";
 // The CLI owns the tool deadline. This is the largest setTimeout delay.
@@ -74,13 +74,14 @@ export async function runCodegraphMcp(argv: string[]) {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   const child = new StdioClientTransport({ command, args, env, stderr: "inherit" });
+  const childPid = keepPid(child);
   const client = new Client({ name: "review-loop-codegraph-proxy", version: "1" });
   let ending = false;
   const end = async (code: number) => {
     if (ending) return;
     ending = true;
     // A command such as npx starts child processes. On Windows only taskkill /T ends the tree. It runs first, so the PID is not reused yet.
-    const pid = child.pid;
+    const pid = childPid();
     if (pid && process.platform === "win32") await killTree(pid).catch(() => {});
     await client.close().catch(() => {});
     process.exit(code);

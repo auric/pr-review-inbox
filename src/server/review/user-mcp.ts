@@ -166,6 +166,21 @@ function safeError(e: unknown, timeoutMs: number): McpListError {
   return new McpListError("the server did not start or did not answer");
 }
 
+// The SDK clears the transport PID in close(), and Client.connect calls close() on a failed start. The kept PID stays until the process
+// closes, so a kill never hits a reused PID. Call it before connect: Protocol.connect chains an earlier onclose.
+export function keepPid(stdio: StdioClientTransport): () => number | null {
+  let pid: number | null = null;
+  const start = stdio.start.bind(stdio);
+  stdio.start = async () => {
+    await start();
+    pid = stdio.pid;
+  };
+  stdio.onclose = () => {
+    pid = null;
+  };
+  return () => pid;
+}
+
 // timeoutMs covers the server start and every tools/list page.
 export type ListUserTools = (entry: UserMcpEntry, timeoutMs?: number) => Promise<McpToolDto[]>;
 
@@ -173,18 +188,19 @@ export type ListUserTools = (entry: UserMcpEntry, timeoutMs?: number) => Promise
 export const listUserTools: ListUserTools = async (entry, timeoutMs = LIST_TIMEOUT_MS) => {
   const env = childEnv();
   let transport: Transport;
-  let stdio: StdioClientTransport | null = null;
+  let pid = (): number | null => null;
   let cwd: string | null = null;
   if (entry.type === "stdio") {
     // The CLI starts the server in the run folder. Discovery has no run folder. An empty folder keeps scans such as codegraph short.
     cwd = mkdtempSync(join(tmpdir(), "rl-mcp-"));
-    stdio = new StdioClientTransport({
+    const stdio = new StdioClientTransport({
       command: expand(entry.command, env),
       args: entry.args.map((a) => expand(a, env)),
       env: { ...env, ...expandAll(entry.env, env) },
       cwd,
       stderr: "ignore",
     });
+    pid = keepPid(stdio);
     transport = stdio;
   } else {
     const url = new URL(expand(entry.url, env));
@@ -216,8 +232,8 @@ export const listUserTools: ListUserTools = async (entry, timeoutMs = LIST_TIMEO
     throw safeError(e, timeoutMs);
   } finally {
     // A command such as npx starts child processes. On Windows only taskkill /T ends the tree. It runs first, so the PID is not reused yet.
-    const pid = stdio?.pid;
-    if (pid && process.platform === "win32") await killTree(pid).catch(() => {});
+    const p = pid();
+    if (p && process.platform === "win32") await killTree(p).catch(() => {});
     await client.close().catch(() => {});
     // Windows locks the cwd of a live process. The retries cover the exit after the kill. A folder left behind does not fail the listing.
     if (cwd)

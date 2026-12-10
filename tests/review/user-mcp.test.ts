@@ -3,7 +3,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { mainAgent, profileRevision, REMOTE_RULE, reviewerAgent, SHIPPED_PROFILES, withMcp } from "../../src/server/review/catalog";
@@ -252,6 +252,32 @@ describe("user MCP tools", () => {
       expect((e as Error).message).toBe("no answer in 0.5 s");
       // The app limit is 10 s. An earlier end proves that the injected limit fired.
       expect(performance.now() - start).toBeLessThan(10_000);
+    },
+    SLOW,
+  );
+
+  test(
+    "a server that never answers leaves no temp folder and, on Windows, no live process tree",
+    async () => {
+      const out = join(temp(), "pids.json");
+      // The server starts a child that inherits its cwd, writes both PIDs and its cwd, and never answers.
+      const code = `const c = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"]); require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ pids: [process.pid, c.pid], cwd: process.cwd() })); setInterval(() => {}, 1000);`;
+      const silent: UserMcpEntry = { type: "stdio", command: process.execPath, args: ["-e", code], env: {} };
+      const e = await listUserTools(silent, 3000).catch((x: Error) => x);
+      const { pids, cwd } = JSON.parse(readFileSync(out, "utf8")) as { pids: number[]; cwd: string };
+      try {
+        expect((e as Error).message).toBe("no answer in 3 s");
+        expect(basename(cwd)).toStartWith("rl-mcp-");
+        expect(existsSync(cwd)).toBe(false);
+        if (process.platform === "win32") for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+      } finally {
+        // POSIX has no tree kill here. The SDK ends only the direct child, so the test ends the grandchild.
+        if (process.platform !== "win32")
+          for (const pid of pids)
+            try {
+              process.kill(pid, "SIGKILL");
+            } catch {}
+      }
     },
     SLOW,
   );
