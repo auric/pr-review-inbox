@@ -699,6 +699,8 @@ A left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" (gap
 
 ### WP-AR5. Review read copies (AR5a implementer-xhigh, then AR5b implementer)
 
+Status (2026-12-10): replaced by docs/plans/review-v2/linked-repos.md (wave WLR, spec.md section 6.34). Do not build WP-AR5.
+
 - AR5a, server. Files: src/server/storage/migrations/045_read_repos.sql (new), src/server/storage/db.ts, src/shared/{dto,consult}.ts, src/server/review/{workspace,jobs,prompt,catalog,instructions,fix-routes,run-rows}.ts, src/server/tasks/repos.ts, tests/review/read-repos.test.ts (new), the workspace, prompt, and instructions tests, tests/tasks/repos-fixture.ts.
   - repos.ts: fetchPinned takes a ref namespace and an optional pin ref. New: reviewRepos(deps, pr, list, cache, head) gives the folders and the rows. readReposFile(rows) writes repos.md.
   - AC-B136 to AC-B144. Control mutations: skip the read-copy sanitize (AC-B137 fails). Let the instructions upsert write read_json (AC-B136 fails).

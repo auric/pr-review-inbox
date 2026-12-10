@@ -563,7 +563,7 @@ function checkAgentFields(list: { model?: string | null; effort?: Effort | null;
 const explorerDef = (a: AgentSpec) => ({ ...a, tools: READ_TOOLS, disallowedTools: SUBAGENT_DENY, omitClaudeMd: true });
 
 // Writes the MCP and agents files and returns the CLI arguments, the init tool allowlist, and the agent names of the run.
-function prepare(spec: RunSpec) {
+export function prepare(spec: RunSpec) {
   const reviewers = Object.keys(spec.agents);
   const subs = [...reviewers, ...(spec.explorer ? [EXPLORER_AGENT] : [])];
   const servers = Object.keys(spec.mcpServers);

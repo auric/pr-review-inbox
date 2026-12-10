@@ -1,12 +1,12 @@
 # Linked repositories: read another repository in PR runs
 
-Status: design of 2026-12-10 against main 14c2cb2. Not started. This design updates and replaces WP-AR5 of add-repo.md. WP-AR5 was designed on 2026-11-04, and the user answered its Q1 to Q10 "Yes". It was never built: on main and on every branch, no read_json column, read-repos route, or tests/review/read-repos.test.ts exists. The examples use the PR repository PROJ/tests (repo A, QA tests) and the linked repository PROJ/app (repo B, the product).
+Status: design of 2026-12-10 against main 14c2cb2. The user approved it on 2026-12-10 and answered questions 1 to 4 (section 16). Building: wave WLR (spec.md section 6.34, tasks.md), one package at a time in the order of section 13. This design updates and replaces WP-AR5 of add-repo.md. WP-AR5 was designed on 2026-11-04, and the user answered its Q1 to Q10 "Yes". It was never built: on main and on every branch, no read_json column, read-repos route, or tests/review/read-repos.test.ts exists. The examples use the PR repository PROJ/tests (repo A, QA tests) and the linked repository PROJ/app (repo B, the product).
 
 ## 0. Answer first
 
 - Today a PR run cannot read repo B. The CLI flag `--restricted` keeps Read, Grep, and Glob inside the run folder `work/`, and that folder holds only repo A.
 - Recommended: option A. The app fetches repo B into its own cache. Each PR run gets a sanitized, detached copy at `work/repos/PROJ/app`. Claude reads it with the tools it already has. No CLI flag changes.
-- Stage 1: a list per PR repository in Settings, the head of the default branch, and all PR runs. Stage 2: a commit rule per entry and a branch override per PR. Stage 3: a repository that exists only as a local clone.
+- Stage 1: a list per PR repository in Settings, the head of the default branch, and all PR runs. Stage 2 (WP-LR4): a commit rule per entry and a branch override per PR. Stage 3 (WP-LR5): a repository that exists only as a local clone. It is on hold until a user needs it (answer 2).
 - It ships as a setting, like Project instructions. A run without an entry keeps the same snapshot and the same prompt bytes as today. So it needs no quality measurement to ship.
 
 ## 1. Request
@@ -122,7 +122,7 @@ A rule passes only when it is exact, the user picks it per entry, it has a state
 
 ### 5.2 Repo B exists only as a local clone
 
-- This is stage 3, and only if the user asks for it (question 2).
+- This is stage 3. It is on hold until a user needs it (answer 2).
 - Link: a label, an absolute folder, and a branch name. The folder check reuses `clonePath` (clone.ts:57-69): absolute, real, top folder, not a bare repository, not in the data folder. The entry key is the label, because repo_clone is keyed by a server repository.
 - Fetch: `git fetch --no-tags --no-write-fetch-head <folder> +refs/heads/<branch>:refs/rl/read/heads/<branch>` into an app cache at `<data>/git/_local/<label>.git`. A Bitbucket project key cannot start with "_". `pruneWorkspaces` already walks `<data>/git/*/*.git`.
 - The run gets only committed objects of that branch. Uncommitted files never leave the clone. The app never makes a worktree in the clone, because that writes `.git/worktrees` there. Claude never runs in the clone.
@@ -225,8 +225,8 @@ Each left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" t
 
 ## 8. Stage 2 and stage 3
 
-- Stage 2 (question 1): each entry gets `rule`: `default`, `sameBranch`, or `jiraKey` (section 4). It is stored in `read_json`, so it needs no migration. A new table `pr_read_ref (pr, project, repo, branch)` holds the override, with ON DELETE CASCADE from `pull_request`. The PR view shows "PROJ/app at: <branch>" with the branch search. repos.md and the run line give the rule that applied and the fallback reason.
-- Stage 3 (question 2): `read_json` takes `{label, path, branch}` entries, as in section 5.2. Settings adds "Add a local clone" with the `clonePath` checks. It starts only after Gate LR-G3 passes.
+- Stage 2 (WP-LR4, answer 1): each entry gets `rule`: `default`, `sameBranch`, or `jiraKey` (section 4). It is stored in `read_json`, so it needs no migration. A new table `pr_read_ref (pr, project, repo, branch)` holds the override, with ON DELETE CASCADE from `pull_request`. The PR view shows "PROJ/app at: <branch>" with the branch search. repos.md and the run line give the rule that applied and the fallback reason.
+- Stage 3 (WP-LR5, on hold, answer 2): `read_json` takes `{label, path, branch}` entries, as in section 5.2. Settings adds "Add a local clone" with the `clonePath` checks. It starts only after Gate LR-G3 passes.
 
 ## 9. Safety
 
@@ -254,7 +254,9 @@ Each left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" t
 - No new Bitbucket endpoint, so no new forge gate. G13, G14, and G16 already passed.
 - LR-P (the user): link repo B to repo A. Review three real QA PRs. Each run line names the copy. At least one finding or answer cites a file of repo B.
 
-## 12. Acceptance criteria (WP-LR-D numbers them from AC-B417)
+## 12. Acceptance criteria
+
+spec.md section 6.34.3 numbers them: LR-AC1 to LR-AC9 are AC-B417 to AC-B425, in this order.
 
 1. LR-AC1. `PUT read-repos` saves the list, and `GET /api/instructions` returns it. Each refusal gives its status and sentence. An instructions PUT keeps `read_json`.
 2. LR-AC2. A run with PROJ/app listed gets `work/repos/PROJ/app` at the fake default-branch head, detached and sanitized (no `.claude/`, no link, and CLAUDE.md renamed). The fake CLI argv has no `--add-dir`. After the run, no folder and no worktree entry stay in either cache.
@@ -268,15 +270,15 @@ Each left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" t
 
 ## 13. Work packages (one implementer at a time; file-disjoint; in run order)
 
-- WP-LR-D. Docs (implementer). Files: this file, spec.md (the next free section, 6.34 today), tasks.md (wave WLR), BRIEF.md:429-431 (the read copies), the CLAUDE.md status line, and an add-repo.md status line saying that WP-AR5 is replaced by linked-repos.md.
-- WP-LR0. Gate LR-G1 (implementer). Files: scripts/gate/claude-checks.ts (one new check), integration-check.md (rows LR-G1 to LR-G3), and a timing script for LR-G2 that the user runs. Risk: a paid run, so the user approves it first.
+- WP-LR-D. Docs (implementer). Files: this file, spec.md (section 6.34), tasks.md (wave WLR), BRIEF.md:429-431 (the read copies), the CLAUDE.md status line, and an add-repo.md status line saying that WP-AR5 is replaced by linked-repos.md.
+- WP-LR0. Gate LR-G1 (implementer). Files: scripts/gate/claude-checks.ts (check LRG1), scripts/gate/linked.ts (its verdicts), tests/gate/linked.test.ts, scripts/gate/linked-timing.ts (the LR-G2 timing script that the user runs), integration-check.md (rows LR-G1 to LR-G3), and the export of `prepare` in src/server/review/claude.ts. LR-G1 makes three model calls: the review run, a one-turn session that the fork needs (review runs keep no transcript), and the fork. Risk: a paid run, so the user approves it first. Code built 2026-12-10; the gate is not run.
 - Gate LR-G2 (no model call): run the timing script on the real repo B before WP-LR2 starts. Its result picks option A or option C for WP-LR2.
 - WP-LR1. Storage and routes (implementer). Files: src/server/storage/migrations/061_read_repos.sql (new), src/server/storage/db.ts, src/server/review/instructions.ts (`readRepos(db, project, repo)`, and the upsert keeps `read_json`), src/shared/dto.ts, src/server/review/fix-routes.ts (the PUT route and GET `read`), src/server/tasks/routes.ts and tasks.ts (`access=read`), tests/review/instructions.test.ts, and tests/review/read-repos-route.test.ts (new), using the fake repositories of tests/support/task-repos.ts. AC: LR-AC1. Control mutation: let the upsert write `read_json`, and LR-AC1 fails. Risk: `readableRepos` pages the whole server, so the route needs the "complete" cut-list note of RepoField.
 - WP-LR2. Run folder and runs (implementer-xhigh). Files: src/server/review/workspace.ts (`nested` in prepareWorkspace, the shared nested helper, remove, twin), src/server/review/read-repos.ts (new), src/server/review/jobs.ts (steps, sessionSteps, related_json, gaps), src/server/review/prompt.ts, catalog.ts, consult.ts, tests/review/read-repos.test.ts (new, using tests/tasks/repos-fixture.ts), and tests/review/workspace.test.ts and prompt.test.ts. Use the fake claude for argv and stdin. AC: LR-AC2 to LR-AC7. Control mutations: skip the copy sanitize (LR-AC2 fails), and add a line without a copy (LR-AC4 fails). Risk: task snapshots share the helper, so tests/tasks/added.test.ts and the task snapshot tests must stay green.
 - WP-LR3. UI and docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines). Files: src/web/settings/ProjectInstructions.tsx, src/web/tasks/RepoField.tsx (an access prop), web model tests, tests/e2e/settings-read-repos.e2e.ts (new), tests/e2e/serve.ts (a PROJ/app remote), scripts/demo.ts, scripts/screenshots.ts, README.md, CHANGELOG.md, and docs/screenshots/*. AC: LR-AC9. Check that RelatedLines.tsx shows the entries with no change. Run `bun run screenshots` and check the images for real names.
-- Gate UL (the user): LR-P.
-- WP-LR4. Stage 2, commit rules and the override (implementer-xhigh), after question 1. Files: read-repos.ts, migration 062, the PR view picker, and tests for LR-AC8 and the K10 case.
-- WP-LR5. Stage 3, local clone (implementer-xhigh), after question 2 and Gate LR-G3.
+- Gate UL-R (the user): LR-P. tasks.md already uses UL for the large task smoke, so this gate is UL-R there.
+- WP-LR4. Stage 2, commit rules and the override (implementer-xhigh), after Gate UL (answer 1 picked it). Files: read-repos.ts, migration 062, the PR view picker, and tests for LR-AC8 and the K10 case.
+- WP-LR5. Stage 3, local clone (implementer-xhigh). On hold until a user needs it (answer 2). Then Gate LR-G3 runs first.
 - Each package runs `bun run check`. WP-LR3 also runs `bun run test:e2e` and `bun run screenshots`.
 
 ## 14. Invariants
@@ -300,9 +302,15 @@ Each left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" t
 ## 16. Questions for the user
 
 1. Which commit of repo B? (a) The head of the default branch only. (b) A rule per entry: default branch, same branch name, or the branch with the PR's Jira key, each falling back to the default branch. (c) Option b, plus a branch override per PR. Recommended: (c) in stage 2, after stage 1 ships (a). A QA PR often tests a product change that is not merged yet.
+   - Answer (2026-12-10): (c), staged. Stage 1 reads the head of the default branch. Stage 2 (WP-LR4) adds the rules per entry (default branch, same branch name, Jira key; each falls back to the default branch) and a branch override per PR.
 2. Is repo B on the same Bitbucket server? A read-only check on 2026-12-10 answered it: yes. So stage 3 waits until a user needs it. The same check found a small working tree and a large history for repo B, so the first fetch is the main cost, and the checkout per run is small. Repo A does not pin repo B as a submodule, so the commit rules of question 1 apply.
+   - Answer (2026-12-10): the check answered it. Repo B is on the same server. Stage 3 waits until a user needs it.
 3. Submodules. Repo B has submodules (check of 2026-12-10). On 2026-11-04 the user answered "Yes" to AR5 decision 3 and Q10, but BRIEF.md:429-430 now keeps `./repo` without submodules. (a) Leave both out of this wave, and list the empty gitlink folders in repos.md. (b) Copies get their own submodules, and `./repo` stays without them. (c) Both, as in AR5. Recommended: (a).
+   - Answer (2026-12-10): (a). No submodules in copies and none in `./repo`. repos.md lists the empty gitlink folders as "not loaded".
 4. Task runs. (a) PR runs only in this wave. (b) Add the task interview and spec runs, which use the same snapshot helper. (c) Also add implement steps, as a detached read worktree in the part folder. Recommended: (a). Wave WAR of add-repo.md covers read entries for tasks.
+   - Answer (2026-12-10): (a). PR runs only in this wave.
+
+Start (2026-12-10): build now, one package at a time, in the order of section 13.
 
 ## 17. Left out
 

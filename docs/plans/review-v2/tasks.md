@@ -19,6 +19,8 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 - jira-context.md: WP-JC-D, WP-JC0, and Gate JC-G are done (4311cdb, 8e53029). WP-JC1 to WP-JC4 are built (cd0ab6c, 71dbfbc, a77e30a, 5e78593). WP-JC5 and WP-JC-E are in progress on a branch, not on main. Gates JC-A and JC-B and WP-JC6 are open.
 - review-v3.md: the variants "preexisting" (WP-V6) and "callers" (the D2 caller rule) are built opt-in (81d86d4). Prompt 2.9 ships "preexisting" as the default after Gate A (2026-11-21). "callers" stays opt-in.
 
+Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md.
+
 ## 0. Rules for every work package
 
 - Read CLAUDE.md of the repository first. In a worktree, also read the CLAUDE.md of the main checkout (first path of `git worktree list`). Read the three plan files.
@@ -63,6 +65,9 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 | UP | User smoke docs/smoke-task.md part PQ (plan quality) | WPQ |
 | WSA | WP-SA-D, then WP-SA-1, WP-SA-2, WP-SA-3 (one branch, one after another; shared files) | the user answers of 2026-11-19 (self-approved-plans.md section 2) |
 | UL-S | User smoke docs/smoke-task.md part LS (a self-approved large task) | WSA |
+| WLR | WP-LR-D, then WP-LR0, then WP-LR1, WP-LR2, WP-LR3 (one branch, one after another; shared files) | the user answers of 2026-12-10 (linked-repos.md section 16); Gate LR-G2 recorded before WP-LR2 starts |
+| UL-R | User gate LR-P (linked-repos.md section 11): three real QA PRs with a linked product repository | WP-LR3 |
+| WLR2 | WP-LR4 (stage 2); WP-LR5 (stage 3) is on hold | UL-R |
 | W10 | WP-B6 ∥ WP-B7 | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
 | UM | User smoke part M (medium task) | W10 |
 | W11 | WP-B8, then WP-B9 ∥ WP-B10 | UM |
@@ -554,6 +559,20 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-D1. Final docs (implementer): BRIEF section 13 wording, spec.md 6.1 to 6.28, smoke files, CHANGELOG. Takes over PS8. Open.
 - WP-PQ3 to WP-PQ5 and Gate UP wait for Gate U2 (D12). WP-PQ3 and WP-PQ4 were built on 2026-11-22, before Gate U2.
 
+### Linked repositories (wave WLR, spec.md section 6.34, linked-repos.md)
+
+A PR run reads other repositories of the same server through sanitized, detached read copies at `work/repos/<project>/<slug>`. One implementer at a time: the packages share workspace.ts, jobs.ts, and the prompt files. Section 13 of the design holds the files, tests, and control mutations of each package. Each package ends green on `bun run check`.
+
+- WP-LR-D. Docs (implementer): linked-repos.md status and answers, spec.md 6.34 (AC-B417 to AC-B425), these rows, BRIEF.md 3.5 (the read copies), add-repo.md WP-AR5 status, CLAUDE.md status. Built.
+- WP-LR0. Gate LR-G1 code (implementer): check LRG1 in scripts/gate/claude-checks.ts, scripts/gate/linked.ts, tests/gate/linked.test.ts, the timing script scripts/gate/linked-timing.ts, and integration-check.md rows LR-G1 to LR-G3. The code is built. The paid LR-G1 run waits for the user's approval. Open.
+- Gate LR-G2 (user, no model call): `bun scripts/gate/linked-timing.ts` on the real repo B before WP-LR2 starts. Its result picks option A or option C for WP-LR2. Open.
+- WP-LR1. Storage and routes (implementer): migration 061, `readRepos`, the PUT read-repos route, GET `read`, `access=read`. AC-B417. Control mutation: let the instructions upsert write `read_json`; AC-B417 fails. Open.
+- WP-LR2. Run folder and runs (implementer-xhigh): `nested` in prepareWorkspace, read-repos.ts, repos.md, prompt lines, related_json, gaps, twin. AC-B418 to AC-B423. Control mutations: skip the copy sanitize (AC-B418 fails); add a line without a copy (AC-B420 fails). Open.
+- WP-LR3. UI and docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines): the Settings fieldset, RepoField access, settings-read-repos.e2e.ts, demo, screenshots, README, CHANGELOG. AC-B425. Open.
+- Gate UL-R (user): LR-P. Open.
+- WP-LR4. Stage 2 (implementer-xhigh): commit rules per entry, the override per PR, migration 062, the PR view picker. AC-B424 and the K10 case. After Gate UL-R. Open.
+- WP-LR5. Stage 3, local clone (implementer-xhigh). On hold until a user needs it (answer 2 of 2026-12-10). Gate LR-G3 runs first.
+
 ### WP-B6. Spec PR flow (implementer-xhigh, W10)
 
 - Files: src/server/tasks/{specpr.ts (branch, commit of the plan files, push, create PR, link task_part to the PR row, follow), gates.ts (spec gate from the synced reviewers_json, tasks, and builds)} (new); src/server/sync/* (read build stats for task PR heads during the normal PR sync); src/server/review/fix-routes.ts and clone.ts (Apply mode "task": commit into the part worktree; push stays a click); tests/tasks/specpr.test.ts (new); tests/review/fix-task.test.ts (new).
@@ -622,6 +641,9 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 | Smoke task T (UT) | docs/smoke-task.md part T | after W9d | Every step as written. Nothing goes to Bitbucket or Jira without a click. |
 | Smoke task V (U1) | docs/smoke-task.md part V | after TB-4 | The real task reaches an open PR. No impossible ask. No fix run for an environment fault. |
 | Smoke task PQ (UP) | docs/smoke-task.md part PQ | after WPQ | Every step of Gate UP. "Approve the plan" waits during the check. With the setting off, no check run starts. |
+| LR-G1 | `bun scripts/gate/claude-checks.ts --only LR-G1` (3 haiku calls; `--dry-run` first) | after WP-LR0, before WP-LR2 merges; the user approves the paid run | Each LRG1 fact is PASS: rl-main Read, rl-reviewer Grep, and rl-explorer Glob find the canary in `work/repos/PROJ/app`; a Read outside `work/` gets the `--restricted` text; the session fork reads the canary. |
+| LR-G2 | `bun scripts/gate/linked-timing.ts --remote <clone URL of repo B> --branch <default branch>` (no model call) | before WP-LR2 starts | The times, file count, and disk size are recorded. They pick option A or option C. |
+| LR-P (UL-R) | linked-repos.md section 11 LR-P | after WP-LR3 | Each run line names the copy. At least one finding or answer cites a file of repo B. |
 | Reply eval (PR context) | `bun run eval -- --replies --real --repeat 2` | after WP-PN | The recommended pass of WP-PN. |
 | G8, G10, G11 (on hold) | `bun scripts/gate/bitbucket-write.ts --only G8,G10,G11` on the test repository | before WP-A2 (G10) and WP-A5 (G8) | spec of WP-GA. |
 | UA1 (on hold) | docs/smoke-autopilot.md part 1 | after WA3 | A draft for each scripted comment, one notification per burst, "Post this reply" posts once, nothing posts by itself. |

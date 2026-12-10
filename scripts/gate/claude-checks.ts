@@ -14,13 +14,14 @@
 // B37 (one Claude session per task part: U97 to U110, docs/plans/review-v2/part-session.md section 4),
 // B38 (deny rules on Agent input parameters pin a subagent model and effort: integration-check.md "Agent parameter deny rules"),
 // B39 (claude.ai connectors through the mcp_status control request: U118 to U123, docs/plans/review-v2/claude-connectors.md section 4),
+// LRG1 (Gate LR-G1: a read copy of another repository in the run folder, docs/plans/review-v2/linked-repos.md section 11),
 // GADV (Gate G-ADV: the advisor, docs/plans/review-v2/advisor.md).
-// Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ...] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
+// Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
 // --dry-run builds every fixture and prints the planned argv. It starts no `claude -p` process and needs no `claude` on PATH.
 // Raw output goes to .gate0/v3-local/raw/ (gitignored). Raw files hold local paths and account data.
 
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -46,8 +47,10 @@ import {
   implementArgs,
   type KillReport,
   MAIN_AGENT,
+  prepare,
   RUN_MARKER,
   removeSessionFolders,
+  resumeArgs,
   sessionFolders,
 } from "../../src/server/review/claude";
 import { runnerDefaults } from "../../src/server/review/defaults";
@@ -103,6 +106,7 @@ import {
   u123Agents,
   u123Args,
 } from "./connectors";
+import { CANARY_FILE, COPY_DIR, forkPrompt, LR_REVIEWER, LR_SCHEMA, lrg1Facts, mainPrompt, OUTSIDE_FILE } from "./linked";
 import { pathForms } from "./sanitize-core";
 import {
   agentOutcome,
@@ -229,6 +233,7 @@ const OWN_MAX_CALLS: Record<string, number> = {
   b37: 9,
   b38: 3,
   b39: 2,
+  lrg1: 3,
   gadv: 5,
 };
 const B9_MAX_TURNS = 8;
@@ -280,6 +285,7 @@ const CHECKS = [
   "B37",
   "B38",
   "B39",
+  "LRG1",
   "GADV",
 ] as const;
 type CheckId = (typeof CHECKS)[number];
@@ -309,7 +315,7 @@ for (let i = 0; i < argv.length; i++) {
     else mainModel = m;
     continue;
   }
-  const v = a === "--only" ? argv[++i] : a.startsWith("--only=") ? a.slice(7) : /^(b\d+[a-d]?|g-?adv)$/i.test(a) ? a : undefined;
+  const v = a === "--only" ? argv[++i] : a.startsWith("--only=") ? a.slice(7) : /^(b\d+[a-d]?|g-?adv|lr-?g1)$/i.test(a) ? a : undefined;
   if (v === undefined) fail(`unknown argument: ${a}`);
   for (const id of v.split(",").map((s) => s.trim().toUpperCase().replaceAll("-", ""))) {
     const c = CHECKS.find((x) => x.toUpperCase() === id);
@@ -324,7 +330,7 @@ if (sshAlias !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(sshAlias
 function fail(msg: string): never {
   console.error(msg);
   console.error(
-    "usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ...] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]",
+    "usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]",
   );
   process.exit(2);
 }
@@ -5076,6 +5082,84 @@ async function b39() {
   }
 }
 
+// ---------- LR-G1: a read copy in the run folder (docs/plans/review-v2/linked-repos.md section 11) ----------
+// The main run uses the review argv of the app (prepare) with cwd work/. The fork forks a one-turn session of another folder with
+// resumeArgs, as a session consult forks the user's session. The review argv has --no-session-persistence, so it leaves no transcript.
+async function lrg1() {
+  const base = realpathSync.native(tmp("lrg1"));
+  const work = join(base, "work");
+  const app = join(base, "app");
+  const forkApp = join(base, "fork-app");
+  const origin = join(base, "origin");
+  const copy = join(work, ...COPY_DIR.split("/"));
+  for (const d of [join(work, "repo"), join(work, "context"), copy, app, forkApp, origin]) mkdirSync(d, { recursive: true });
+  const canary = `RLLR-${randomUUID()}`;
+  const outsideCanary = `RLLO-${randomUUID()}`;
+  writeFileSync(join(copy, CANARY_FILE), `${canary}\n`);
+  writeFileSync(join(work, "repo", "README.txt"), "The pull request files.\n");
+  const outside = join(base, OUTSIDE_FILE);
+  writeFileSync(outside, `${outsideCanary}\n`);
+  const mine = () => tagged().filter((d) => d.includes(basename(base)));
+  const agent = (description: string) => ({
+    description,
+    prompt: "Do the task exactly. Report each step result in one line.",
+    model: "haiku",
+  });
+  try {
+    const { args } = prepare({
+      cwd: work,
+      appDir: app,
+      prompt: "",
+      schema: LR_SCHEMA,
+      maxTurns: 10,
+      model: "haiku",
+      main: agent("Main agent of Gate LR-G1."),
+      agents: { [LR_REVIEWER]: agent("Read-only reviewer. Use it when the task names rl-reviewer.") },
+      mcpServers: {},
+      explorer: agent("Read-only explorer. Use it when the task names rl-explorer."),
+    });
+    const main = await runClaude("lrg1-main", args, mainPrompt(slash(outside)), work, { env: appChildEnv(), raw: true });
+    const created = await runClaude(
+      "lrg1-create",
+      ["--strict-mcp-config", "--tools", "Read"],
+      "Reply with exactly this word: READY",
+      origin,
+      {
+        env: appChildEnv(),
+        keepProjects: true,
+        maxTurns: 1,
+      },
+    );
+    const sid = created.init?.session_id;
+    const file = DRY
+      ? join(projectsDir, encodeCwd(origin), "dry-run.jsonl")
+      : mine()
+          .map((d) => join(projectsDir, d, `${sid}.jsonl`))
+          .find((p) => sid && existsSync(p));
+    let fork: Run | undefined;
+    if (file) {
+      // resumeArgs has no --model. The gate adds haiku for cost; --model does not change the file tool wall.
+      const r = resumeArgs({ cwd: work, appDir: forkApp, prompt: "", schema: LR_SCHEMA, maxTurns: 4, resume: file });
+      fork = await runClaude("lrg1-fork", [...r.args, "--model", "haiku"], forkPrompt(), work, { env: appChildEnv(), raw: true });
+    }
+    if (DRY) return dry("LRG1", `copy=work/${COPY_DIR}`);
+    for (const f of lrg1Facts({ main: main.events, fork: fork ? fork.events : null, canary, outsideCanary }))
+      push(`LRG1.${f.id}`, f.status, f.evidence);
+    if (!file) push("LRG1.create", "FAIL", `the create run left no transcript: exit=${created.exit}`);
+    const init = main.init;
+    push(
+      "LRG1.version",
+      "INFO",
+      `claude --version=${cliVersion}; main exit=${main.exit} timedOut=${main.timedOut} init.tools=${init?.tools?.join(",") ?? "none"} init.agents=${init?.agents?.join(",") ?? "none"}; fork exit=${fork?.exit ?? "not run"}`,
+    );
+  } finally {
+    for (const d of mine()) rmSync(join(projectsDir, d), { recursive: true, force: true });
+    for (const d of [origin, work]) rmSync(join(tmpdir(), "claude", encodeCwd(d)), { recursive: true, force: true });
+    rmRetry(base);
+    cleanup();
+  }
+}
+
 // ---------- GADV: the advisor (docs/plans/review-v2/advisor.md, Gate G-ADV) ----------
 // All runs use the app child env and the runner flag set. Its --tools and --allowedTools lists omit the advisor.
 // Runs envoff, disallowed, and tools add the advisor to both lists, so --tools cannot hide the effect of a switch (GADV.5b).
@@ -5233,6 +5317,7 @@ const RUNNERS: Record<CheckId, () => Promise<unknown>> = {
   B37: b37,
   B38: b38,
   B39: b39,
+  LRG1: lrg1,
   GADV: gadv,
 };
 {

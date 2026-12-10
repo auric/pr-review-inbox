@@ -3478,6 +3478,45 @@ The design file holds the evidence, the flow, the schemas, the state machines, t
 25. AC-TB25. A host shows in the manifest only when the mode lets ssh run.
 26. AC-TB26. A remote check copies the tree with no shell and runs the quoted command with the real HOME.
 
+### 6.34 Linked repositories: read copies in PR runs (docs/plans/review-v2/linked-repos.md, approved on 2026-12-10)
+
+The design file holds the evidence, the options, the failure table, the gates, and the work packages. This section holds the decisions and the acceptance criteria. It replaces WP-AR5 of add-repo.md.
+
+#### 6.34.1 Decisions (user answers of 2026-12-10)
+
+- Q1 (c), staged. Stage 1 reads the head of the default branch of each linked repository at each run start. Stage 2 (WP-LR4) adds a rule per entry (default branch, same branch name, or the branch with the Jira key of the PR) and a branch override per PR. Each rule falls back to the default branch, and repos.md names the fallback.
+- Q2: repo B is on the same server. Stage 3 (a repository that exists only as a local clone, WP-LR5) waits until a user needs it.
+- Q3 (a): no submodules in the copies, and none in `./repo`. repos.md lists each empty gitlink folder of a copy as "not loaded".
+- Q4 (a): PR runs only. Task runs get no copies in this wave.
+- The copy is a detached, sanitized worktree of the app cache of that repository at `work/repos/<project>/<slug>`, inside the CLI cwd. The CLI flags do not change. No `--add-dir`.
+- The runs: every run that calls prepareWorkspace (review, re-review, ask, reply, fix, explain, discuss, describe, and both session modes). The Thorough review twin gets its own worktree of each copy.
+- A run without an entry keeps the same snapshot and the same prompt bytes. promptVersion does not change.
+- No CodeGraph index and no rl-git for copies. No quality measurement to ship.
+
+#### 6.34.2 Behavior (stage 1)
+
+- Settings > Project instructions: each repository row gets the fieldset "Repositories Claude may read", with at most 10 entries (linked-repos.md section 7.1).
+- Storage: migration 061 adds `repo_instructions.read_json TEXT NOT NULL DEFAULT '[]'`. The instructions upsert never writes it.
+- Routes: `PUT /api/repos/:project/:repo/read-repos` replaces the list, with the refusals of linked-repos.md section 7.2. `GET /api/instructions` adds `read`. `GET /api/tasks/repos?access=read` lists the readable repositories.
+- Fetch: `+refs/heads/<branch>:refs/rl/read/heads/<branch>` into the shared cache of the repository, with the run time limit and Cancel. The token goes only to git through env.
+- `context/repos.md` (with the UNTRUSTED banner) lists each copy with its branch and commit, and each left-out entry with its reason. It exists only when the run has an entry.
+- With at least one copy, the prompt and the rl-reviewer prompt add the two lines of linked-repos.md section 7.4. The session prompt adds the first line.
+- Each failure leaves its entry out, adds a coverage gap, and the run goes on. Cancel ends the run.
+- The run line reuses `review_run.related_json`: one entry "Other repositories" per copy.
+- Findings and edits stay in PR files. A path under `../repos` or `repos/` drops.
+
+#### 6.34.3 Acceptance criteria
+
+1. AC-B417 (LR-AC1). `PUT read-repos` saves the list, and `GET /api/instructions` returns it. Each refusal gives its status and sentence. An instructions PUT keeps `read_json`.
+2. AC-B418 (LR-AC2). A run with PROJ/app listed gets `work/repos/PROJ/app` at the fake default-branch head, detached and sanitized (no `.claude/`, no link, and CLAUDE.md renamed). The fake CLI argv has no `--add-dir`. After the run, no folder and no worktree entry stay in either cache.
+3. AC-B419 (LR-AC3). Three entries fail: 404, no default branch, and a failed fetch. Each one shows its sentence in repos.md, the coverage gaps, and `related_json`. The run completes. Cancel during a fetch ends the run cancelled.
+4. AC-B420 (LR-AC4). The stdin of review, re-review, ask, reply, fix, explain, discuss, describe, and both session modes holds the lines of linked-repos.md section 7.4. Without entries, the snapshot and the stdin equal those of today, byte for byte.
+5. AC-B421 (LR-AC5). A finding under `../repos` drops with reason "path", and one under `repos/` drops with reason "file". A fix edit there is skipped.
+6. AC-B422 (LR-AC6). A Thorough review twin holds its own worktree of each copy at the same commit. Its folder holds no copied `.git` file of the first folder.
+7. AC-B423 (LR-AC7). A copy with a gitlink lists the empty folder under "Not available".
+8. AC-B424 (LR-AC8, stage 2). Two runs on different branches of one repository each get their own branch head.
+9. AC-B425 (LR-AC9, UI e2e settings-read-repos.e2e.ts). Add from the search, Remove, the cap hint, and a 409 sentence. PROJ/tests is not a choice. The run line names the copy.
+
 ## 7. UX rules check
 
 ### 7.1 Acceptance criteria per rule
@@ -3583,6 +3622,7 @@ Large task (a feature with an API change, 4 parts):
 | 046_task_run_checks.sql | `ALTER TABLE repo_task_settings ADD COLUMN run_checks INTEGER NOT NULL DEFAULT 0 CHECK (run_checks IN (0, 1));` (section 6.21.1). No rebuild. |
 | 048_task_part_blocked.sql | `ALTER TABLE task_part ADD COLUMN blocked_json TEXT;` (section 6.25.2). No rebuild and no backfill. |
 | 052_part_session.sql | Create task_part_session, a side table of task_part with ON DELETE CASCADE (section 6.28). No rebuild and no backfill. 050 and 051 stay free for other packages. |
+| 061_read_repos.sql (WP-LR1) | `ALTER TABLE repo_instructions ADD COLUMN read_json TEXT NOT NULL DEFAULT '[]';` (section 6.34.2). No rebuild and no backfill. |
 | next free number, autopilot (on hold) | Rebuild review_run with kind adding 'autopilot' and the column autopilot_json. Rebuild event with kind adding 'autopilot_draft', 'autopilot_posted', 'dependency_merged'. post gains auto, not_before, deleted_at. Create pr_autopilot, autopilot_queue, autopilot_turn, pr_dependency (section 11.11). pr_note comes from 031. It takes the next free number when part 7 resumes. |
 
 db.test.ts per migration: the version number, a database of the version before with runs, events, items, posts, fix rows, and consult rows keeps every child row; foreign_key_check is empty; the CHECK takes the new kinds and refuses a bogus one; a second open changes nothing.
@@ -3605,6 +3645,7 @@ db.test.ts per migration: the version number, a database of the version before w
 | PUT /api/settings/jenkins; POST /api/settings/jenkins/test (section 6.31) | 6 |
 | GET, POST /api/prs/:id/notes; PUT, DELETE /api/notes/:id (section 2.9) | 2 |
 | POST /api/prs/:id/ask gains parent; GET /api/prs/:id/asks gives parent (section 2.15) | 2 |
+| PUT /api/repos/:project/:repo/read-repos; GET /api/instructions gains read; GET /api/tasks/repos gains access=read (section 6.34.2) | 2 |
 | /api/prs/:id/autopilot, /api/autopilot/…, /api/prs/:id/dependencies, /api/dependencies/:id, POST /api/items/:id/post-now (section 11.12) | 7 (on hold) |
 
 The review start route keeps its input. Modules and volume come from the profile.
@@ -3630,6 +3671,7 @@ The review start route keeps its input. Modules and volume come from the profile
 | 2, 3.6, 7 Plan, Hard rules (part 6, sub-tasks, 2026-10-29) | 2: a task with sub-tasks builds one branch and one PR per sub-task; non-goal "No Jira change without a click". 3.6: Jira reads during the sync, one Jira POST of a transition after a confirm, the found-work GET reads. 7: task.subtasks, task_subtask, the new task_part and task_file columns, schedule.ts and gates.ts, the part gate after a squash merge. Hard rules: "Nothing goes to Bitbucket or Jira without an explicit user action"; "Continue on <branch>" for a found branch with the part key. |
 | 3.6, 7 Plan (part 6, plan quality, 2026-11-03) | 3.6: every spec run reads the branch search for the task key and its parent key, one page of open PRs, and one page of merged PRs (GET only). 7: the plan check is a read-only task run of kind spec. The plan format adds "Contracts and risks" and "Rollout". Settings > Tasks gets "Check each plan". |
 | 2, 3.3, 3.6, 4 Architecture, 7 Plan (Jira task text at run start, 2026-11-18) | 2 and 3.3: the app fetches the task text at the start of each PR run, and on a click, with the 3-key cap, the 5 min refresh, the 15 s deadline, and Clear as a skip. 3.6: the run-start Jira reads. 4: the context/ line. 7: the run task times and the task_fetch table. WP-JC-D wrote them. |
+| 3.5, 3.6 (linked repositories, 2026-12-10) | 3.5: PR runs get read copies at `work/repos/<project>/<slug>` of the listed repositories, sanitized and detached, from the app cache. No submodules. 3.6: the fetch of a listed repository goes only to the configured origin. WP-LR-D wrote the 3.5 text. |
 | 5 Constitution, 3.6, Hard rules (part 7, on hold: do not change BRIEF.md until part 7 resumes) | Principle 1 and the hard rule "Nothing goes to Bitbucket without an explicit user action" add ", unless the user turned on Autopilot for that PR" (Q25, decided 2026-10-22), with the safeguards list of design.md section 10.1. Principle 4 allows reply runs from a sync on PRs in draft or post mode. 3.6 outbound adds comment delete of own Autopilot replies, the open-PR list, and the blocking-PR read. 7 Plan adds run kind autopilot, the guard phase, the part 7 tables, and the Autopilot mark. CLAUDE.md "Hard rules" gets the same rule text. |
 
 ## 11. Part 7: Autopilot replies
