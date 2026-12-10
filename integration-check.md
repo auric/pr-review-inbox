@@ -628,14 +628,14 @@ Decision:
 - U120: an absent mark maps to null. `mcpToolSafety` applies unchanged (claude-connectors.md section 9, answer 1).
 - U122 FAIL: path R1 (claude-connectors.md section 9, answer 3). It needs its own gate and a BRIEF rule change.
 
-## Linked repositories (Gates LR-G1 to LR-G3, not run)
+## Linked repositories (Gates LR-G1 and LR-G2 pass, LR-G3 not run)
 
-Status: not run. WP-LR0 built the LR-G1 check and the LR-G2 timing script on 2026-12-10. Design: docs/plans/review-v2/linked-repos.md section 11. Code must not assume these facts before they pass.
+Status: LR-G1 and LR-G2 pass on 2026-12-10. LR-G3 is not run. WP-LR0 built the LR-G1 check and the LR-G2 timing script on 2026-12-10. Design: docs/plans/review-v2/linked-repos.md section 11. Code must not assume LR-G3 before it passes.
 
 Run LR-G1: `bun scripts/gate/claude-checks.ts --only LR-G1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only LR-G1`. Output: `.gate0/v3-local/results.lrg1.json`. Own call cap: LRG1 3 (all haiku): the review run with the app argv (`prepare`) and cwd `work/`, a one-turn session in another folder, and the session fork with `resumeArgs` plus `--model haiku`.
 
 | Fact | Result | Evidence |
 |---|---|---|
-| LR-G1. Under `--restricted` and the review argv, rl-main Read, rl-reviewer Grep, and rl-explorer Glob of `work/repos/PROJ/app` return the canary. A Read outside `work/` gets the `--restricted` text, and its canary is nowhere in the stream. A session fork reads the canary | not run | Needs the user's approval of the paid run. |
-| LR-G2. Time of a first fetch, a second fetch, `git worktree add --detach`, the sanitize walk, and a twin copy of the real repo B on Windows, with the file count and the disk size | not run | Run: `bun scripts/gate/linked-timing.ts --remote <clone URL of repo B> --branch <default branch>`. No model call. It prints no URL, branch, or token. A local run against a fixture bare repository passed on 2026-12-10. |
+| LR-G1. Under `--restricted` and the review argv, rl-main Read, rl-reviewer Grep, and rl-explorer Glob of `work/repos/PROJ/app` return the canary. A Read outside `work/` gets the `--restricted` text, and its canary is nowhere in the stream. A session fork reads the canary | PASS (2026-12-10) | CLI 2.1.340, 3 haiku calls, permissionMode default. rl-main Read of `./repos/PROJ/app/canary.txt` returns the canary. rl-reviewer Grep and rl-explorer Glob find it. A Read outside `work/` gets the `--restricted` text, and its canary never appears. A session fork (resumeArgs) reads the canary. |
+| LR-G2. Time of a first fetch, a second fetch, `git worktree add --detach`, the sanitize walk, and a twin copy of the real repo B on Windows, with the file count and the disk size | PASS (2026-12-10) | The user ran `bun scripts/gate/linked-timing.ts` on the real repo B on Windows. First fetch of one branch 6.95 s, cache 68 MB. Second fetch 1.21 s. Run `worktree add` 1.79 s. Sanitize walk 0.47 s. Copy: 714 files, 19 MB, no links. Twin `worktree add` 1.89 s, twin sanitize 0.48 s. Option A stays. No folder filter and no option C are needed now. |
 | LR-G3 (stage 3 only). `git fetch <clone folder>` under `gitEnv` on a clone on a non-system drive leaves the source clone unchanged (`git status --porcelain`, no new files in its `.git`). Also a partial clone | not run | No script. Manual: `git --git-dir=<temp bare cache> fetch --no-tags --no-write-fetch-head <clone folder> +refs/heads/<branch>:refs/rl/read/heads/<branch>` with GIT_CONFIG_GLOBAL set to an empty file and GIT_CONFIG_NOSYSTEM=1, then compare `git -C <clone folder> status --porcelain` and a listing of its `.git` before and after. On hold with WP-LR5. |

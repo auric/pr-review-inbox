@@ -1945,12 +1945,13 @@ export function createTaskService(opts: TaskServiceOptions) {
     };
   }
 
-  // spec.md section 6.16.5, Proposals: the repositories with REPO_WRITE (Gate G16), at most REPO_LIST_MAX.
-  async function writableList(): Promise<{ repos: ListedRepo[]; complete: boolean } | { error: string }> {
+  // spec.md section 6.16.5, Proposals: the repositories with REPO_WRITE (Gate G16), at most REPO_LIST_MAX. access "read": the
+  // repositories with REPO_READ for the linked repositories (docs/plans/review-v2/linked-repos.md section 7.1).
+  async function writableList(access: "write" | "read" = "write"): Promise<{ repos: ListedRepo[]; complete: boolean } | { error: string }> {
     try {
       const p = await settings.provider();
       if (!p) return { error: "Configure the Bitbucket URL and token first." };
-      const r = await p.writableRepos();
+      const r = access === "read" ? await p.readableRepos() : await p.writableRepos();
       return { repos: r.repos.map((x) => ({ project: x.project, slug: x.slug, name: x.name })), complete: r.complete };
     } catch (e) {
       return { error: noUrl((e as Error).message) };

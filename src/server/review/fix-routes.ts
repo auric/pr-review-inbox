@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { validator } from "hono/validator";
 import {
   type ApiError,
@@ -29,10 +30,15 @@ import {
   type InstructionRepoDto,
   type InstructionsInput,
   instructionsInput,
+  READ_REPOS_MAX,
+  REPO_NAME,
+  type ReadRepo,
+  readReposInput,
 } from "../../shared/dto";
 import { type FixNote, parseFixNotes, type ReplyPayload } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
 import type { PullRequest } from "../../shared/types";
+import { ForgeError } from "../bitbucket/client";
 import { openFolder } from "../context/attachments";
 import type { Live } from "../live";
 import type { Settings } from "../settings";
@@ -60,7 +66,7 @@ import {
 } from "./clone";
 import { currentDrafts, writeThreadDraft } from "./drafts";
 import { GitError, git } from "./git";
-import { GLOBAL_FILE, instructionSettings, projectInstructions, saveInstructionSettings } from "./instructions";
+import { GLOBAL_FILE, instructionSettings, projectInstructions, readRepos, saveInstructionSettings, saveReadRepos } from "./instructions";
 import type { ReviewJobs } from "./jobs";
 import { effortsNow, type FixEditRow, SQL as RUN_SQL, type RunRow as RunDtoRow, toFixEditDto, toRunDto } from "./run-rows";
 import { cachePath, gitSetup, locked, longPath } from "./workspace";
@@ -165,8 +171,6 @@ const positiveId = (what: string) =>
 const prParam = positiveId("pull request");
 const runParam = positiveId("run");
 const commitParam = positiveId("fix commit");
-// The name rule of the task routes (src/server/tasks/routes.ts repoParam).
-const REPO_NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
 const repoParam = validator("param", (v: Record<string, string>, c) =>
   REPO_NAME.test(v.project ?? "") && REPO_NAME.test(v.repo ?? "")
     ? { project: v.project as string, repo: v.repo as string }
@@ -176,6 +180,12 @@ const instructionsBody = validator("json", (v, c) => {
   const r = instructionsInput.safeParse(v);
   return r.success ? r.data : c.json<ApiError>({ error: "Invalid project instructions." }, 400);
 });
+const readReposBody = validator("json", (v, c) => {
+  const r = readReposInput.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: "Invalid repository name." }, 400);
+});
+// The forge answers these kinds when the token cannot read a repository or the repository does not exist.
+const UNREADABLE = new Set(["auth", "forbidden", "not_found"]);
 
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
 const notFound = (what: string) => ({ error: `${what} not found.` }) satisfies ApiError;
@@ -581,6 +591,16 @@ export function createFixRoutes(opts: {
     return c.body(null, 204);
   };
 
+  // PUT read-repos (docs/plans/review-v2/linked-repos.md section 7.2): the refusals keep the order of that section. Only new entries
+  // get a forge read, so Remove always works. repoParam runs before knownRepo, so the raw names are valid.
+  const knownRepo = createMiddleware(async (c, next) => {
+    const db = review.open();
+    if (!db) return c.json(unconfigured, 409);
+    if (!db.query(SQL.known).get({ project: c.req.param("project") ?? "", repo: c.req.param("repo") ?? "" }))
+      return c.json(notFound("Repository"), 404);
+    await next();
+  });
+
   return new Hono()
     .get("/prs/:id/clone", prParam, async (c) => {
       const db = review.open();
@@ -644,7 +664,7 @@ export function createFixRoutes(opts: {
       const rows = db.query(SQL.repos).all() as Omit<InstructionRepoDto, "settings">[];
       c.header("Cache-Control", "no-store");
       return c.json(
-        rows.map((r): InstructionRepoDto => ({ ...r, settings: instructionSettings(db, r) })),
+        rows.map((r): InstructionRepoDto => ({ ...r, settings: instructionSettings(db, r), read: readRepos(db, r.project, r.repo) })),
         200,
       );
     })
@@ -686,6 +706,38 @@ export function createFixRoutes(opts: {
       if (!db.query(SQL.known).get(k)) return c.json(notFound("Repository"), 404);
       saveInstructionSettings(db, k, c.req.valid("json"));
       return c.json<InstructionsInput>(instructionSettings(db, k), 200);
+    })
+    .put("/repos/:project/:repo/read-repos", repoParam, knownRepo, readReposBody, async (c) => {
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const k = c.req.valid("param");
+      const list = c.req.valid("json").repos;
+      const name = (r: ReadRepo) => `${r.project}/${r.repo}`;
+      if (list.length > READ_REPOS_MAX) return c.json<ApiError>({ error: `The list holds at most ${READ_REPOS_MAX} repositories.` }, 400);
+      if (list.some((r) => r.project === k.project && r.repo === k.repo))
+        return c.json<ApiError>({ error: `${name(k)} is the repository of the pull request.` }, 400);
+      const seen = new Set<string>();
+      for (const r of list) {
+        if (seen.has(name(r))) return c.json<ApiError>({ error: `${name(r)} is in the list twice.` }, 400);
+        seen.add(name(r));
+      }
+      const stored = new Set(readRepos(db, k.project, k.repo).map(name));
+      const added = list.filter((r) => !stored.has(name(r)));
+      if (added.length) {
+        const forge = await settings.provider().catch(() => null);
+        if (!forge) return c.json(unconfigured, 409);
+        for (const r of added) {
+          try {
+            await forge.repository(r.project, r.repo);
+          } catch (e) {
+            if (e instanceof ForgeError && UNREADABLE.has(e.kind))
+              return c.json<ApiError>({ error: `Your token cannot read ${name(r)}, or it does not exist.` }, 409);
+            return c.json<ApiError>({ error: `Could not read ${name(r)} on Bitbucket.` }, 502);
+          }
+        }
+      }
+      saveReadRepos(db, k, list);
+      return c.json<ReadRepo[]>(readRepos(db, k.project, k.repo), 200);
     })
     .get("/repos/:project/:repo/instructions/preview", repoParam, async (c) => {
       const db = review.open();

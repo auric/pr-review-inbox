@@ -8,7 +8,14 @@ import type { Database } from "bun:sqlite";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
-import { CLONE_INSTRUCTION_FILES, type InstructionFileDto, type InstructionsInput, instructionsInput } from "../../shared/dto";
+import {
+  CLONE_INSTRUCTION_FILES,
+  type InstructionFileDto,
+  type InstructionsInput,
+  instructionsInput,
+  type ReadRepo,
+  readReposInput,
+} from "../../shared/dto";
 import { blobBytes } from "./clone";
 import { GitError, git } from "./git";
 import { inside } from "./paths";
@@ -333,6 +340,9 @@ const SQL = {
     ON CONFLICT (project, repo) DO UPDATE SET target = excluded.target, local_json = excluded.local_json, extra = excluded.extra,
     updated_at = excluded.updated_at`,
   clone: "SELECT path FROM repo_clone WHERE project = $project AND repo = $repo",
+  read: "SELECT read_json FROM repo_instructions WHERE project = $project AND repo = $repo",
+  saveRead: `INSERT INTO repo_instructions (project, repo, read_json, updated_at) VALUES ($project, $repo, $read, $now)
+    ON CONFLICT (project, repo) DO UPDATE SET read_json = excluded.read_json, updated_at = excluded.updated_at`,
 };
 const DEFAULT: InstructionsInput = { target: true, local: [], extra: "" };
 
@@ -347,6 +357,24 @@ export function saveInstructionSettings(db: Database, k: RepoKey, s: Instruction
   // The clone files keep the fixed order, so the run reads them in that order.
   const local = CLONE_INSTRUCTION_FILES.filter((f) => s.local.includes(f));
   db.query(SQL.save).run({ project: k.project, repo: k.repo, target: s.target ? 1 : 0, local: JSON.stringify(local), extra: s.extra, now });
+}
+
+// The linked repositories of a PR repository (docs/plans/review-v2/linked-repos.md section 7.2). A bad stored value gives none.
+export function readRepos(db: Database, project: string, repo: string): ReadRepo[] {
+  const r = db.query(SQL.read).get({ project, repo }) as { read_json: string } | null;
+  if (!r) return [];
+  try {
+    const parsed = readReposInput.safeParse({ repos: JSON.parse(r.read_json) });
+    return parsed.success ? parsed.data.repos : [];
+  } catch {
+    return [];
+  }
+}
+
+// Only the read-repos route writes read_json. The instructions upsert keeps it.
+export function saveReadRepos(db: Database, k: RepoKey, list: readonly ReadRepo[], now = Date.now()) {
+  const read = JSON.stringify(list.map((r) => ({ project: r.project, repo: r.repo })));
+  db.query(SQL.saveRead).run({ project: k.project, repo: k.repo, read, now });
 }
 
 export const clonePathOf = (db: Database, k: RepoKey) =>

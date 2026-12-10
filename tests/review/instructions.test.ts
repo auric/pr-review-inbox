@@ -15,8 +15,11 @@ import {
   configReader,
   FILE_CAP,
   INSTRUCTIONS_TRUST,
+  instructionSettings,
   projectInstructions,
+  readRepos,
   saveInstructionSettings,
+  saveReadRepos,
   scan,
   TOTAL_CAP,
   treeReader,
@@ -428,5 +431,28 @@ describe("global file", () => {
     const b = await buildInstructions({ global: configReader(dir), target: null, clone: null, local: [], extra: "" });
     expect(b.text).not.toContain("GLOBAL-SECRET-CANARY");
     expect(b.notLoaded.join("\n")).toContain("a link points outside the config folder");
+  });
+});
+
+describe("linked repositories (docs/plans/review-v2/linked-repos.md section 7.2)", () => {
+  test("AC-B417: an instructions save keeps read_json, and a read-repos save keeps the instructions", () => {
+    const db = openDb(":memory:");
+    const k = { project: "PROJ", repo: "tests" };
+    expect(readRepos(db, "PROJ", "tests")).toEqual([]);
+    // A first instructions save inserts the row with the empty list.
+    saveInstructionSettings(db, k, { target: false, local: [], extra: "FIRST" });
+    expect(readRepos(db, "PROJ", "tests")).toEqual([]);
+    saveReadRepos(db, k, [{ project: "PROJ", repo: "app" }]);
+    expect(instructionSettings(db, k)).toEqual({ target: false, local: [], extra: "FIRST" });
+    saveInstructionSettings(db, k, { target: true, local: ["CLAUDE.md"], extra: "SECOND" });
+    expect(readRepos(db, "PROJ", "tests")).toEqual([{ project: "PROJ", repo: "app" }]);
+    expect(instructionSettings(db, k)).toEqual({ target: true, local: ["CLAUDE.md"], extra: "SECOND" });
+    // A read-repos save of a repository without a row keeps the instruction defaults.
+    saveReadRepos(db, { project: "PROJ", repo: "other" }, [{ project: "PROJ", repo: "app" }]);
+    expect(instructionSettings(db, { project: "PROJ", repo: "other" })).toEqual({ target: true, local: [], extra: "" });
+    // A stored value that is not a valid list gives no entry.
+    db.query("UPDATE repo_instructions SET read_json = 'not json' WHERE repo = 'other'").run();
+    expect(readRepos(db, "PROJ", "other")).toEqual([]);
+    db.close();
   });
 });

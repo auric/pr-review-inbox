@@ -1424,7 +1424,23 @@ export const instructionsInput = z.object({
 export type InstructionsInput = z.infer<typeof instructionsInput>;
 // GET /api/instructions: one row per repository of a stored PR or a task. pr: the newest PR of the repository, null when only tasks
 // name it. clone: null when not set. PUT /api/repos/:project/:repo/instructions saves by repository.
-export type InstructionRepoDto = { project: string; repo: string; pr: number | null; clone: string | null; settings: InstructionsInput };
+// read: the repositories that the runs of PRs in this repository may read (docs/plans/review-v2/linked-repos.md section 7.2).
+export type InstructionRepoDto = {
+  project: string;
+  repo: string;
+  pr: number | null;
+  clone: string | null;
+  settings: InstructionsInput;
+  read: ReadRepo[];
+};
+// The project key and slug rule of the repository routes.
+export const REPO_NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
+export const READ_REPOS_MAX = 10;
+// PUT /api/repos/:project/:repo/read-repos replaces the list. The route checks the cap, so the schema has none.
+export const readReposInput = z.object({
+  repos: z.array(z.object({ project: z.string().regex(REPO_NAME), repo: z.string().regex(REPO_NAME) })),
+});
+export type ReadRepo = z.infer<typeof readReposInput>["repos"][number];
 // path: from the repository or clone root. Empty for the settings text.
 // path: from the config folder for the global source.
 // scope: the folder of a CLAUDE.md of a changed folder on the target branch. The file applies to <scope>/** only. Absent: all files.
@@ -1632,6 +1648,8 @@ export const taskProfileInput = z.object({ project: repoName, repo: repoName });
 export type TaskProfileDto = { profile: ProfileId };
 // GET /api/tasks/repos: the repositories that the token can push to, for the Build form. complete: false when REPO_LIST_MAX cut it.
 export type TaskRepoListDto = { repos: { project: string; repo: string }[]; complete: boolean };
+// access: "read" lists the repositories that the token can read (docs/plans/review-v2/linked-repos.md section 7.2). Absent: write.
+export const taskRepoListInput = z.object({ access: z.enum(["write", "read"]).optional() });
 // POST /api/tasks/issue: the issue of a key before the task exists (spec.md section 6.17). One Jira read on the user's click.
 export const taskIssueInput = z.object({ key: z.string().regex(TASK_KEY) });
 // subtasks: the sub-tasks of the key in Jira order, from the same read (spec.md section 6.20.1).

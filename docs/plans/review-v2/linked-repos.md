@@ -247,8 +247,8 @@ Each left-out entry also adds the coverage gap "Repository PROJ/old: <reason>" t
 
 ## 11. Live gates (facts that code must not assume)
 
-- LR-G1 (an agent runs it after the user approves the paid run): a canary file at `work/repos/PROJ/app/canary.txt`, with CLI 2.1.302 or later and the review flags. rl-main Read, rl-reviewer Grep, and rl-explorer Glob of `../repos/...` each return the canary. A Read outside `work/` is still refused. A session fork (resumeArgs) reads the canary too. Record it in integration-check.md.
-- LR-G2 (the user, on the real repo B, Windows): time of the first fetch, a later fetch, `worktree add`, and the sanitize walk. Count the files and the disk size. Check the twin time.
+- LR-G1 (an agent runs it after the user approves the paid run): a canary file at `work/repos/PROJ/app/canary.txt`, with CLI 2.1.302 or later and the review flags. rl-main Read, rl-reviewer Grep, and rl-explorer Glob of `../repos/...` each return the canary. A Read outside `work/` is still refused. A session fork (resumeArgs) reads the canary too. Record it in integration-check.md. PASS on 2026-12-10: CLI 2.1.340, 3 haiku calls, permissionMode default. rl-main Read of `./repos/PROJ/app/canary.txt` returns the canary, rl-reviewer Grep and rl-explorer Glob find it, a Read outside `work/` gets the `--restricted` text and its canary never appears, and a session fork reads the canary.
+- LR-G2 (the user, on the real repo B, Windows): time of the first fetch, a later fetch, `worktree add`, and the sanitize walk. Count the files and the disk size. Check the twin time. PASS on 2026-12-10: first fetch of one branch 6.95 s (cache 68 MB), second fetch 1.21 s, `worktree add` 1.79 s, sanitize walk 0.47 s, copy 714 files and 19 MB with no links, twin `worktree add` 1.89 s and twin sanitize 0.48 s. Option A stays. No folder filter and no option C are needed now.
 - LR-G3 (stage 3 only): `git fetch <clone folder>` with `gitEnv` (empty global config, so safe.directory is hidden) on a clone on a non-system drive. Check that nothing in the source clone changes (`git status --porcelain`, no new files in its `.git`). Check a partial clone.
 - LR-G4 (only if option B ever returns): `--add-dir` with `--restricted`, and on resume.
 - No new Bitbucket endpoint, so no new forge gate. G13, G14, and G16 already passed.
@@ -293,8 +293,8 @@ spec.md section 6.34.3 numbers them: LR-AC1 to LR-AC9 are AC-B417 to AC-B425, in
 
 ## 15. Unverified
 
-- Unverified: subagents and session forks read `work/repos` under `--restricted` (LR-G1). Under B8 this is expected, but no gate covers it.
-- Unverified: the checkout and sanitize time for a large repo B on Windows (LR-G2).
+- Verified on 2026-12-10 (LR-G1 PASS): subagents and session forks read `work/repos` under `--restricted`.
+- Verified on 2026-12-10 (LR-G2 PASS): the checkout and sanitize time of the real repo B on Windows is below 2 s each (section 11).
 - Unverified: a local-path fetch under `gitEnv`, including the ownership check (LR-G3).
 - Unverified: the exact line in consult.ts where the session prompt names `./repo`. WP-LR2 finds it.
 - Unverified: whether a stored PR without `pr_task` rows can use the `jiraKey` rule. It then falls back to the default branch.

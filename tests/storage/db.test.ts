@@ -14,7 +14,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 57;
+const LATEST = 58;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2063,6 +2063,26 @@ test("migration from a version-55 database keeps the run rows and child rows, ad
     expect(db.query("SELECT name FROM sqlite_master WHERE tbl_name = 'review_run' AND type = 'index' ORDER BY name").all()).toEqual(
       ["review_run_item", "review_run_parent", "review_run_pr", "review_run_running", "review_run_task"].map((name) => ({ name })),
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("migration from a version-57 database keeps the instruction settings; read_json takes the empty list", () => {
+  const path = join(dir, "v57.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "061");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 57");
+  old.exec(`INSERT INTO repo_instructions (project, repo, target, local_json, extra, updated_at)
+    VALUES ('PROJ', 'tests', 0, '["CLAUDE.md"]', 'KEEP', 5)`);
+  const before = old.query("SELECT * FROM repo_instructions").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(before.map((r) => ({ ...r, read_json: "[]" })));
   } finally {
     db.close();
   }

@@ -47,6 +47,7 @@ import {
   taskProfileInput,
   taskPrsInput,
   taskRepoChoiceInput,
+  taskRepoListInput,
   taskResumeInput,
   taskReviewersInput,
   taskSizeInput,
@@ -257,9 +258,13 @@ export function createTaskRoutes(opts: {
           return c.json<TaskProfileDto>({ profile: preselectProfile(db, opts.settings.profiles(), project, repo) }, 200);
         },
       )
-      // spec.md section 6.12: the Build form lists the repositories that the token can push to. It comes before /tasks/:id.
+      // spec.md section 6.12: the Build form lists the repositories that the token can push to. It comes before /tasks/:id. access=read
+      // lists the repositories that the token can read (docs/plans/review-v2/linked-repos.md section 7.2).
+      // A query validator would make the typed client of the Build form pass a query, so the handler parses it.
       .get("/tasks/repos", async (c) => {
-        const r = await tasks.writableList();
+        const q = taskRepoListInput.safeParse(c.req.query());
+        if (!q.success) return c.json<ApiError>({ error: "Invalid repository access." }, 400);
+        const r = await tasks.writableList(q.data.access);
         if ("error" in r) return c.json<ApiError>({ error: r.error }, 502);
         c.header("Cache-Control", "no-store");
         return c.json<TaskRepoListDto>({ repos: r.repos.map((x) => ({ project: x.project, repo: x.slug })), complete: r.complete }, 200);

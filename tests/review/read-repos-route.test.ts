@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/review-v2/linked-repos.md section 7.2 (WP-LR1, AC-B417): PUT /api/repos/:project/:repo/read-repos, the read list in
+// GET /api/instructions, and GET /api/tasks/repos?access=read. The fake Bitbucket and the fake CLI only. No test reaches a forge.
+import type { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../../src/server/app";
+import { writeConfig } from "../../src/server/config";
+import { createLive } from "../../src/server/live";
+import { createReviewJobs } from "../../src/server/review/jobs";
+import { createSecrets } from "../../src/server/secrets";
+import { createSettings } from "../../src/server/settings";
+import type { InstructionRepoDto, TaskRepoListDto } from "../../src/shared/dto";
+import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
+import { fakeRunner, stubListTools } from "../support/review-fixture";
+
+for (const m of ["review/fix-routes", "review/instructions", "tasks/routes", "tasks/tasks"])
+  console.log(`read-repos-route.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
+
+process.env.REVIEW_LOOP_SECRETS = "memory";
+const PORT = 7317;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SESSION = "s".repeat(64);
+const HEADERS = { host: `127.0.0.1:${PORT}`, origin: ORIGIN, "x-rl-session": SESSION, "content-type": "application/json" };
+const PUT = "/api/repos/PROJ/tests/read-repos";
+const APP_PATH = "/rest/api/1.0/projects/PROJ/repos/app";
+
+const dirs: string[] = [];
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0)) await f();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+});
+
+const entry = (repo: string, project = "PROJ") => ({ project, repo });
+
+// PROJ/tests has a stored PR. PROJ/app, PROJ/lib, and the read-only PROJ/locked exist on the fake.
+async function setup() {
+  const root = mkdtempSync(join(tmpdir(), "rl-readrepos-"));
+  dirs.push(root);
+  const fake = startFakeBitbucket();
+  repoWrites(fake, "PROJ", "tests");
+  repoWrites(fake, "PROJ", "app");
+  repoWrites(fake, "PROJ", "lib");
+  repoWrites(fake, "PROJ", "locked", { writable: false });
+  const dir = join(root, "data");
+  writeConfig(dir, { baseUrl: fake.url, userSlug: FAKE_USER, notifications: false });
+  const secrets = createSecrets(null);
+  await secrets.set(FAKE_TOKEN);
+  const settings = createSettings({ dir, secrets });
+  const live = createLive();
+  const review = createReviewJobs({ settings, live, dataDir: dir, runnerCommand: fakeRunner(root).command, listTools: stubListTools });
+  const db = review.open() as Database;
+  const app = createApp({ port: PORT, token: SESSION, live, settings, review });
+  cleanup.unshift(async () => {
+    await review.stop();
+    fake.stop();
+    db.close();
+  });
+  db.query(
+    `INSERT INTO pull_request (project, repo, pr_id, title, description, author_slug, author_name, my_role, state, source_head, target_head,
+      source_branch, target_branch, updated_date, on_dashboard, followed)
+    VALUES ('PROJ', 'tests', 2, 'T', '', 'asmith', 'Alex Smith', 'REVIEWER', 'OPEN', $h, $h, 'feature', 'main', 1000, 1, 1)`,
+  ).run({ h: "a".repeat(40) });
+  const json = async <T>(path: string, body?: unknown, method = body === undefined ? "GET" : "PUT") => {
+    const res = await app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: HEADERS,
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as T };
+  };
+  const put = (repos: unknown, path = PUT) => json<unknown>(path, { repos });
+  const listed = async () => (await json<InstructionRepoDto[]>("/api/instructions")).body.find((r) => r.repo === "tests")?.read;
+  // The forge reads since the last call.
+  let seen = 0;
+  const reads = () => {
+    const out = fake.requests.slice(seen);
+    seen = fake.requests.length;
+    return out;
+  };
+  return { fake, db, json, put, listed, reads };
+}
+
+describe("PUT /api/repos/:project/:repo/read-repos (AC-B417)", () => {
+  test("saves the list, GET /api/instructions returns it, and only new entries get one repository GET", async () => {
+    const s = await setup();
+    expect(await s.listed()).toEqual([]);
+    s.reads();
+    expect(await s.put([entry("app"), entry("locked")])).toEqual({ status: 200, body: [entry("app"), entry("locked")] });
+    expect(s.reads()).toEqual([`GET ${APP_PATH}`, "GET /rest/api/1.0/projects/PROJ/repos/locked"]);
+    expect(await s.listed()).toEqual([entry("app"), entry("locked")]);
+    // The stored entries get no new read. The list order is the saved order.
+    expect(await s.put([entry("lib"), entry("locked"), entry("app")])).toEqual({
+      status: 200,
+      body: [entry("lib"), entry("locked"), entry("app")],
+    });
+    expect(s.reads()).toEqual(["GET /rest/api/1.0/projects/PROJ/repos/lib"]);
+    // An instructions PUT keeps the list.
+    const instr = { target: false, local: [], extra: "KEEP" };
+    expect(await s.json("/api/repos/PROJ/tests/instructions", instr)).toEqual({ status: 200, body: instr });
+    expect(await s.listed()).toEqual([entry("lib"), entry("locked"), entry("app")]);
+    expect(s.reads()).toEqual([]);
+  });
+
+  test("Remove of an entry that the token can no longer read still works; adding it again gets 409", async () => {
+    const s = await setup();
+    expect((await s.put([entry("app"), entry("lib")])).status).toBe(200);
+    delete s.fake.routes[key("GET", APP_PATH)];
+    s.reads();
+    expect(await s.put([entry("lib")])).toEqual({ status: 200, body: [entry("lib")] });
+    expect(await s.put([])).toEqual({ status: 200, body: [] });
+    expect(s.reads()).toEqual([]);
+    expect(await s.put([entry("app")])).toEqual({ status: 409, body: { error: "Your token cannot read PROJ/app, or it does not exist." } });
+    expect(await s.listed()).toEqual([]);
+  });
+
+  test("each refusal gives its status and sentence, in the order of section 7.2, and saves nothing", async () => {
+    const s = await setup();
+    const eleven = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"].map((r) => entry(r));
+    const refused = (status: number, error: string) => ({ status, body: { error } });
+    // An unknown PR repository comes first, even with a bad body.
+    expect(await s.put([entry("../x")], "/api/repos/PROJ/nope/read-repos")).toEqual(refused(404, "Repository not found."));
+    expect(await s.put([entry("../x")])).toEqual(refused(400, "Invalid repository name."));
+    expect(await s.put([entry("app", "")])).toEqual(refused(400, "Invalid repository name."));
+    expect(await s.json(PUT, { list: [] })).toEqual(refused(400, "Invalid repository name."));
+    expect(await s.put([...eleven.slice(0, 10), entry("bad name")])).toEqual(refused(400, "Invalid repository name."));
+    expect(await s.put(eleven)).toEqual(refused(400, "The list holds at most 10 repositories."));
+    expect(await s.put([entry("app"), entry("tests"), entry("app")])).toEqual(
+      refused(400, "PROJ/tests is the repository of the pull request."),
+    );
+    expect(await s.put([entry("app"), entry("lib"), entry("app")])).toEqual(refused(400, "PROJ/app is in the list twice."));
+    expect(await s.put([entry("lib"), entry("gone")])).toEqual(refused(409, "Your token cannot read PROJ/gone, or it does not exist."));
+    s.fake.routes[key("GET", APP_PATH)] = { status: 403, body: { errors: [{ message: "Forbidden" }] } };
+    expect(await s.put([entry("app")])).toEqual(refused(409, "Your token cannot read PROJ/app, or it does not exist."));
+    s.fake.routes[key("GET", APP_PATH)] = { status: 500, body: { errors: [{ message: "Boom" }] } };
+    expect(await s.put([entry("app")])).toEqual(refused(502, "Could not read PROJ/app on Bitbucket."));
+    expect(await s.listed()).toEqual([]);
+    // Ten entries fit.
+    for (const r of eleven) repoWrites(s.fake, "PROJ", r.repo);
+    expect((await s.put(eleven.slice(0, 10))).status).toBe(200);
+    expect(await s.listed()).toEqual(eleven.slice(0, 10));
+    // Each forge call of the route is a GET.
+    expect(s.reads().filter((r) => !r.startsWith("GET "))).toEqual([]);
+  });
+});
+
+describe("GET /api/tasks/repos?access=read (linked-repos.md section 7.2)", () => {
+  test("lists the readable repositories; without access it keeps the writable list", async () => {
+    const s = await setup();
+    const read = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read");
+    expect(read.status).toBe(200);
+    expect(read.body.complete).toBe(true);
+    expect(read.body.repos.map((x) => `${x.project}/${x.repo}`).sort()).toEqual(["PROJ/app", "PROJ/lib", "PROJ/locked", "PROJ/tests"]);
+    const write = await s.json<TaskRepoListDto>("/api/tasks/repos");
+    expect(write.body.repos.map((x) => `${x.project}/${x.repo}`).sort()).toEqual(["PROJ/app", "PROJ/lib", "PROJ/tests"]);
+    expect(s.reads()).toEqual([
+      "GET /rest/api/1.0/repos?permission=REPO_READ&start=0&limit=100",
+      "GET /rest/api/1.0/repos?permission=REPO_WRITE&start=0&limit=100",
+    ]);
+    expect(await s.json("/api/tasks/repos?access=admin")).toEqual({ status: 400, body: { error: "Invalid repository access." } });
+  });
+
+  test("a cut readable list says complete false, as the writable list does", async () => {
+    const s = await setup();
+    // A page without isLastPage and without nextPageStart stops the list (provider.ts pages).
+    const one = { slug: "app", name: "app", project: { key: "PROJ" }, links: { clone: [], self: [] } };
+    s.fake.routes[key("GET", "/rest/api/1.0/repos")] = {
+      status: 200,
+      body: { size: 1, limit: 100, start: 0, isLastPage: false, values: [one] },
+    };
+    const read = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read");
+    expect(read).toEqual({ status: 200, body: { repos: [entry("app")], complete: false } });
+  });
+});
