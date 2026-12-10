@@ -720,3 +720,19 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 - Cost: about $100 with labels.
 - Decision (user, 2026-12-09): narrow the variant. Drop the PR-goal rule and the fragile-assert line. Then do one measured full-set run with a fresh control.
 - eval:measure record wrote the not-measured entry: "blind-spots: not-measured (2026-12-09). Probed, then narrowed; the full run is pending. Probe: On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
+
+### 2026-12-10: verdict of blind-spots, stored files (eval:measure record)
+
+- blind-spots: inconclusive (2026-12-10, stored files), class arms, d +9.4 (+0.0 to +18.2) points, c 1.25 (1.10 to 1.45) whole run, j +0.037 (-0.087 to +0.138), 41 cases, 2 variant repeats. Control repeats: 2.
+
+### 2026-12-10: blind-spots full run (41 cases, recorded)
+
+- Arm: the narrowed variant (commit bbb4149), 2 repeats. Fresh control: the shipped profile (commit 9749c11), 2 repeats. Model claude-opus-5-5, effort medium, CLI 2.1.339 pinned.
+- CLI caveat: 2 of 82 arm runs did not run fully on 2.1.339. 1 of 82 control runs is incomplete and scored as it stands.
+- Verdict inconclusive, class arms. d +9.4 points (90% +0.0 to +18.2) on 48 counted must-finds in 18 PR groups. The scope has 10 out-of-scope and 2 void must-finds.
+- Judge fp per run: 0.220 in the control, 0.256 in the arm. Delta +0.037 (90% -0.087 to +0.138), within the limit of 0.07.
+- Shown findings per run: 2.16 in the control, 2.59 in the arm.
+- Cost per case: 1.25 times (90% 1.10 to 1.45, limit 1.4). Spend ratio 1.19. Minutes ratio 1.10.
+- 2 of the 7 probe targets showed at full scale. Most of the gain came from other must-finds.
+- No pass: the lower bound of d is not above 0. The rules came from misses on these 41 cases, so d can overstate the gain. No design-set file exists for this variant, so the entry has no design mark.
+- Decision (user, 2026-12-10): record the verdict, and add "Blind-spot checks" to the Experimental fold as an opt-in switch, off by default.

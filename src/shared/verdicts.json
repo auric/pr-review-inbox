@@ -14,18 +14,30 @@
     "reason": "The current eval sets cannot measure it."
   },
   "blind-spots": {
-    "state": "not-measured",
-    "class": null,
-    "d": null,
-    "c": null,
-    "j": null,
-    "costKind": null,
-    "cases": null,
-    "repeats": null,
+    "state": "inconclusive",
+    "class": "arms",
+    "d": {
+      "value": 0.09375,
+      "low": 0,
+      "high": 0.181818
+    },
+    "c": {
+      "value": 1.253659,
+      "low": 1.100111,
+      "high": 1.451985
+    },
+    "j": {
+      "value": 0.036585,
+      "low": -0.0875,
+      "high": 0.138298
+    },
+    "costKind": "whole run",
+    "cases": 41,
+    "repeats": 2,
     "design": false,
-    "recorded": "2026-12-09",
-    "source": null,
-    "reason": "Probed, then narrowed; the full run is pending.",
+    "recorded": "2026-12-10",
+    "source": "stored",
+    "reason": null,
     "probe": "On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
   },
   "git-history": {

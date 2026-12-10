@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 8 and 11: the hidden variant "blind-spots" (P3, P5, P8, P9).
+// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 8 and 11: the opt-in variant "blind-spots" (P3, P5, P8, P9).
 // The probe dropped P4 and the fragile-assert line. Pure parts only. The default prompts keep the bytes of 99149c8, so a fresh
 // control of the probe is a real control.
 import { describe, expect, test } from "bun:test";
@@ -82,10 +82,10 @@ const forms = (p: Shipped) => ({
 const hashes = (p: Shipped) => Object.fromEntries(Object.entries(forms(p)).map(([k, v]) => [k, sha(v.join("\n---\n"))]));
 
 describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
-  test("it is hidden: no shipped profile has it, and the Experimental fold has no switch for it", () => {
+  test("it is opt-in: no shipped profile has it, and the Experimental fold has a switch for it", () => {
     expect(VARIANTS).toContain("blind-spots");
     for (const p of SHIPPED_PROFILES) expect(blindSpots(p)).toBe(false);
-    expect(EXPERIMENTAL.some(([v]) => (v as string) === "blind-spots")).toBe(false);
+    expect(EXPERIMENTAL.some(([v]) => v === "blind-spots")).toBe(true);
   });
 
   test("off: each default prompt keeps the bytes of 99149c8", () => {

@@ -156,3 +156,14 @@ One must-find is 1.96 points with 51 counted must-finds. The cost limit is 1.4 t
 - Judge fp was 0.00 to 0.35 per run, over the limit of 0.07. 5 of the 7 judge fp came from test-file findings of the test-code rule.
 - Decision (user, 2026-12-09): drop P4 and the fragile-assert line, keep P3, P5 (hang line only), P8, and P9. One measured full-set run with a fresh control follows.
 - docs/eval/results.md, entry "2026-12-09: blind-spots probe", holds all numbers.
+
+## 12. Full-run result (2026-12-10)
+
+- The full run compared the narrowed variant (commit bbb4149) with a fresh control (commit 9749c11) on 41 cases, 2 repeats each. Model claude-opus-5-5, effort medium, CLI 2.1.339.
+- Verdict inconclusive. d was +9.4 points (90% +0.0 to +18.2) on 48 counted must-finds in 18 PR groups. The lower bound is not above 0.
+- Judge fp per run went from 0.220 to 0.256, a delta of +0.037 (90% -0.087 to +0.138). This is within the limit of 0.07.
+- Shown findings per run went from 2.16 to 2.59. Cost per case was 1.25 times (90% 1.10 to 1.45, limit 1.4).
+- At full scale 2 of the 7 probe targets showed. Most of the gain came from other must-finds.
+- The rules came from misses on the same 41 cases, so d can overstate the gain.
+- Decision (user, 2026-12-10): record the verdict, and ship "Blind-spot checks" as an Experimental opt-in switch, off by default.
+- docs/eval/results.md, entry "2026-12-10: blind-spots full run", holds all numbers.

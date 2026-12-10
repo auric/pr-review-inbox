@@ -859,7 +859,7 @@ export const SPEC_FOCUS_LINES = [
   "In trigger, name the passages that disagree with path:line.",
 ];
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7, 8, and 11: the hidden variant "blind-spots" (P3, P5, P8, P9).
+// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7, 8, and 11: the opt-in variant "blind-spots" (P3, P5, P8, P9).
 // The probe of 2026-12-09 dropped P4 and the fragile-assert line. finderRules adds BLIND_SPOTS_RISK after its first line. rl-main and
 // rl-reviewer get BLIND_SPOTS_LINES last among the finder variant lines. Both do-not-flag lists, of the finder and of the check, get
 // BLIND_SPOTS_DO_NOT_FLAG.

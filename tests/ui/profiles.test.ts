@@ -334,10 +334,10 @@ describe("profile editor model", () => {
       "X has 1 skill and no MCP servers. Refuted findings: Hide.",
     );
     expect(copiedText("General", 1)).toBe(
-      "Saved. 1 profile got the skills, MCP servers, and refuted and unsure findings choices of General.",
+      "Saved. 1 profile got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of General.",
     );
     expect(copiedText("General", 3)).toBe(
-      "Saved. 3 profiles got the skills, MCP servers, and refuted and unsure findings choices of General.",
+      "Saved. 3 profiles got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of General.",
     );
   });
 
@@ -395,6 +395,27 @@ describe("profile editor model", () => {
     );
     const on = change(d, { act: "copy", i: 0 });
     expect(toProfiles(on).map((x) => x.variants)).toEqual([["show-unsure"], ["show-unsure", "what-else"], ["show-unsure", "stack"]]);
+    expect(profileList.safeParse(toProfiles(on)).success).toBe(true);
+    const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["what-else"] } }), { act: "copy", i: 1 });
+    expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
+  });
+
+  test("Blind-spot checks: copy carries it on and off with Show unsure findings and keeps other variants", () => {
+    const d = toDrafts([
+      p("general", "General", { variants: ["blind-spots", "show-unsure"] }),
+      p("security", "Security", { variants: ["show-unsure", "what-else"] }),
+      p("same", "Same", { variants: ["blind-spots", "show-unsure", "stack"] }),
+    ]);
+    expect(copyTargets(d, 0)).toEqual([1]);
+    expect(setupSummary(d[0] as Draft, "General")).toBe(
+      "General has no skills and no MCP servers. Refuted findings: Hide. Show unsure findings: on. Blind-spot checks: on.",
+    );
+    const on = change(d, { act: "copy", i: 0 });
+    expect(toProfiles(on).map((x) => x.variants)).toEqual([
+      ["blind-spots", "show-unsure"],
+      ["blind-spots", "show-unsure", "what-else"],
+      ["blind-spots", "show-unsure", "stack"],
+    ]);
     expect(profileList.safeParse(toProfiles(on)).success).toBe(true);
     const off = change(change(on, { act: "edit", i: 1, patch: { variants: ["what-else"] } }), { act: "copy", i: 1 });
     expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
@@ -565,7 +586,7 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the nine unproven variants with one short help line each; style55 has no switch yet", () => {
+  test("the Experimental fold has the ten unproven variants with one short help line each; style55 has no switch yet", () => {
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
       "lenses3",
       "handoff",
@@ -576,7 +597,15 @@ describe("stack, submodules, twice, and git history switches", () => {
       "verify-scope",
       "spec-focus",
       "show-unsure",
+      "blind-spots",
     ]);
+    // The user decision of 2026-12-10: "Blind-spot checks" is an opt-in switch, and its help ends with its recorded verdict.
+    const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
+    expect(blindLabel).toBe("Blind-spot checks");
+    expect(blindHelp?.startsWith("A risk that the code proves becomes a finding.")).toBe(true);
+    expect(blindHelp).toContain("It costs more.");
+    expect(blindHelp?.endsWith(verdictText("blind-spots"))).toBe(true);
+    expect(verdictText("blind-spots")).toStartWith("Measured on 41 cases: gain not proven yet.");
     // The user decision of 2026-12-05: "Show unsure findings" is an opt-in switch, and its help ends with its recorded verdict.
     const [, unsureLabel, unsureHelp] = EXPERIMENTAL.find(([v]) => v === "show-unsure") ?? [];
     expect(unsureLabel).toBe("Show unsure findings");

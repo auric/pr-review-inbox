@@ -440,12 +440,13 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
             <>
               <DialogHeader>
                 <DialogTitle>
-                  Copy the skills, MCP servers, and refuted and unsure findings choices of {profileLabel(source, copying)}?
+                  Copy the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of{" "}
+                  {profileLabel(source, copying)}?
                 </DialogTitle>
                 <DialogDescription>
                   {targets.length
-                    ? `${setupSummary(source, profileLabel(source, copying))} Each profile in the list gets the same skills, Always use marks, MCP servers, tools, and refuted and unsure findings choices. This replaces its current choices.`
-                    : "The other profiles have the same skills, MCP servers, and refuted and unsure findings choices."}
+                    ? `${setupSummary(source, profileLabel(source, copying))} Each profile in the list gets the same skills, Always use marks, MCP servers, tools, refuted and unsure findings choices, and Blind-spot checks. This replaces its current choices.`
+                    : "The other profiles have the same skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks."}
                 </DialogDescription>
               </DialogHeader>
               {targets.length > 0 && (
@@ -1335,7 +1336,7 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
             Copy to all profiles<span className="sr-only"> from profile {i + 1}</span>
           </Button>
           <span id={`${profileId(i, "copy")}-help`} className="text-xs text-muted-foreground">
-            Gives the other profiles these skills, MCP servers, and refuted and unsure findings choices.
+            Gives the other profiles these skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks.
           </span>
         </div>
       </div>
