@@ -2,27 +2,28 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Pure review UI rules (plan v3 WP11, prototype/v3, replies.md step 6). No DOM access, so bun test runs them directly.
-import type {
-  BriefDto,
-  CommitDto,
-  DiscardReason,
-  ExcerptLine,
-  InstructionFileDto,
-  ItemActionInput,
-  ModuleId,
-  ProfileDto,
-  PrRow,
-  ReviewerMode,
-  ReviewItemDto,
-  RiskOutcome,
-  RunDetail,
-  RunDto,
-  RunKind,
-  RunnerDefaults,
-  RunSlotsDto,
-  RunSummary,
-  RunUsage,
-  Volume,
+import {
+  type BriefDto,
+  type CommitDto,
+  type DiscardReason,
+  type ExcerptLine,
+  type InstructionFileDto,
+  type ItemActionInput,
+  type ModuleId,
+  type ProfileDto,
+  type PrRow,
+  type ReviewerMode,
+  type ReviewItemDto,
+  type RiskOutcome,
+  type RunDetail,
+  type RunDto,
+  type RunKind,
+  type RunnerDefaults,
+  type RunSlotsDto,
+  type RunSummary,
+  type RunUsage,
+  sharesPr,
+  type Volume,
 } from "../../shared/dto";
 import { plural, shortHash, touchedDraft } from "../../shared/outcome";
 import {
@@ -377,12 +378,13 @@ export const RUN_TEXT: Record<RunKind, { running: string; failed: string; cancel
     doing: "explaining",
     now: "explaining the change",
   },
+  // docs/plans/review-v2/spec.md section 2.20: a talk can be about a finding or a question, so the texts say "draft".
   discuss: {
     running: "Answering…",
-    failed: "The answer about the finding failed.",
-    cancelled: "the answer about the finding",
-    doing: "answering about a finding on",
-    now: "answering about a finding",
+    failed: "The answer about the draft failed.",
+    cancelled: "the answer about the draft",
+    doing: "answering about a draft on",
+    now: "answering about a draft",
   },
   // The runs of a task. A PR view never lists them, but a busy line can name one.
   interview: {
@@ -416,14 +418,15 @@ export const latestReview = (runs: RunDto[] | undefined) =>
   null;
 
 // docs/plans/review-v2/parallel-runs.md section 3.6: what keeps a start on PR pr out of the run pool. The server still decides.
-// pr: a run works on this PR (one run per PR). full: every slot is in use. The PR runs refetch apart from the slots, and SQL.end
-// leaves the running status only once, so a run that the PR runs show as ended holds no slot.
+// pr: a run holds this PR (spec.md section 6.26.1: asks and talks share it, every other run holds it alone). full: every slot is in use.
+// The PR runs refetch apart from the slots, and SQL.end leaves the running status only once, so a run that the PR runs show as ended
+// holds no slot. kind: the kind of the start. Absent: a start that holds the PR alone.
 export type SlotRun = RunSlotsDto["running"][number];
 export type SlotBusy = { kind: "pr"; run: SlotRun } | { kind: "full"; limit: number; running: SlotRun[] };
-export function slotBusy(slots: RunSlotsDto | undefined, prRuns: RunDto[] | undefined, pr: number): SlotBusy | null {
+export function slotBusy(slots: RunSlotsDto | undefined, prRuns: RunDto[] | undefined, pr: number, kind?: RunKind): SlotBusy | null {
   if (!slots) return null;
   const running = slots.running.filter((s) => !prRuns?.some((r) => r.id === s.run && r.status !== "running"));
-  const mine = running.find((s) => s.pr === pr);
+  const mine = running.find((s) => s.pr === pr && !(kind && sharesPr(kind, s.kind)));
   if (mine) return { kind: "pr", run: mine };
   return running.length >= slots.limit ? { kind: "full", limit: slots.limit, running } : null;
 }
@@ -450,18 +453,19 @@ export const KIND_LABEL: Record<RunKind, string> = {
   session: "Session",
   explain: "Explain",
   describe: "Description",
-  discuss: "Ask about a finding",
+  discuss: "Ask about a draft",
   interview: "Questions",
   spec: "Plan",
   implement: "Build step",
 };
 
-// The newest run of each kind, newest first. runs: newest first.
+// The newest run of each kind, newest first. Asks and talks run side by side (spec.md section 6.26.1), so each running one shows too.
+// runs: newest first.
 export function kindRuns(runs: RunDto[] | undefined): RunDto[] {
   const seen = new Set<RunKind>();
   const out: RunDto[] = [];
   for (const r of runs ?? []) {
-    if (seen.has(r.kind)) continue;
+    if (seen.has(r.kind) && !(r.status === "running" && sharesPr(r.kind, r.kind))) continue;
     seen.add(r.kind);
     out.push(r);
   }
@@ -976,7 +980,7 @@ export function triageText(before: ReviewItemDto, after: ReviewItemDto, action: 
     case "plain":
       return "The draft posts as a plain reply. Accepted.";
     case "use-revision":
-      if (after.kind === "finding") return "The new text is the finding now. Accept it to post.";
+      if (after.kind !== "reply") return `The new text is the ${after.kind} now. Accept it to post.`;
       return after.status === "discarded"
         ? "The revision says no reply is needed. Your draft is discarded."
         : "The revision is your draft now. Accept it to post.";

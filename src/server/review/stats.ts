@@ -14,6 +14,7 @@ import {
   type Volume,
 } from "../../shared/dto";
 import { type Carried, displayGroup, type FindingPayload, type SessionMark, severities } from "../../shared/review";
+import { NOT_REVISION } from "./run-rows";
 
 const DAY_MS = 86_400_000;
 
@@ -46,9 +47,10 @@ const SQL = {
     FROM review_item i JOIN review_run r ON r.id = i.run
     WHERE i.kind = 'finding' AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') AND r.started_at >= $since
     ORDER BY i.id`,
-  // postable-risks.md Q3: the question items that a risk made, with their carried copies. A copy keeps fromRisk.
+  // postable-risks.md Q3: the question items that a risk made, with their carried copies. A copy keeps fromRisk. A revision of a question
+  // keeps it too, and it is no question of its own (docs/plans/review-v2/spec.md section 2.20).
   riskQuestions: `SELECT i.id, i.run, i.status, i.payload_json FROM review_item i JOIN review_run r ON r.id = i.run
-    WHERE i.kind = 'question' AND json_extract(i.payload_json, '$.fromRisk') IS NOT NULL
+    WHERE i.kind = 'question' AND json_extract(i.payload_json, '$.fromRisk') IS NOT NULL AND ${NOT_REVISION}
       AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') AND r.started_at >= $since
     ORDER BY i.id`,
 };

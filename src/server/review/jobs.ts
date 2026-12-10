@@ -10,6 +10,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
+  ASK_WAITS,
   type AskDto,
   alwaysSkillError,
   type BriefDto,
@@ -17,6 +18,7 @@ import {
   type DescribeDto,
   type DescribeUpdateInput,
   DISCUSS_FULL,
+  DISCUSS_TURN_RUNS,
   type DiscussTurnDto,
   type ExplainDto,
   type FixDto,
@@ -34,6 +36,7 @@ import {
   type RunPhase,
   type RunSlotsDto,
   type RunUsage,
+  sharesPr,
 } from "../../shared/dto";
 import { isMe } from "../../shared/me";
 import { plural } from "../../shared/outcome";
@@ -44,6 +47,7 @@ import {
   describeJsonSchema,
   describeResult,
   discussJsonSchema,
+  discussQuestionJsonSchema,
   explainJsonSchema,
   explainResult,
   type FindingPayload,
@@ -178,6 +182,7 @@ import {
   notesFile,
   planSection,
   prContextFile,
+  questionFile,
   questionsFile,
   SALVAGE_NOTES,
   type Stack,
@@ -1197,10 +1202,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.asked = questions?.threads ?? [];
     // The findings of a fix run as they are now. A user edit or move after the start counts.
     const fixRows = j.findings.flatMap((id) => (j.db.query(SQL.fixFinding).get({ id }) as FindingRow | null) ?? []);
-    // The context of a discuss turn, built again each turn from the stored finding and the earlier turns. No session resumes.
+    // The context of a discuss turn, built again each turn from the stored item and the earlier turns. No session resumes.
     const d = j.discuss;
     const talked = d ? (j.db.query(SQL.fixFinding).get({ id: d.item }) as FindingRow | null) : null;
-    if (d && !talked) return failure("process", `Finding ${d.item} no longer exists.`);
+    if (d && !talked) return failure("process", `${d.kind === "question" ? "Question" : "Finding"} ${d.item} no longer exists.`);
     const extra = [
       ...(carry && (earlier.length || carry.posted.length)
         ? [
@@ -1224,7 +1229,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(history ? [history] : []),
       ...(fixState ? [fixState] : []),
       ...(questions?.file ? [questions.file] : []),
-      ...(d && talked ? [findingFile(talked, d.thread?.thread ?? null), discussionFile(earlierTurns(j.db, d.item, j.id), d.item)] : []),
+      ...(d && talked
+        ? [
+            d.kind === "question" ? questionFile(talked) : findingFile(talked, d.thread?.thread ?? null),
+            discussionFile(earlierTurns(j.db, d.item, j.id), d.item, d.kind),
+          ]
+        : []),
     ];
     const ctx = await prContext(j, pr);
     if (ctx) extra.push(ctx.file);
@@ -1375,9 +1385,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 ? { prompt: buildDescribePrompt(input), schema: describeJsonSchema(), main: describeAgent(profile, context) }
                 : d
                   ? {
-                      prompt: buildDiscussPrompt({ ...input, message: d.message }),
-                      schema: discussJsonSchema(),
-                      main: discussAgent(profile, context),
+                      prompt: buildDiscussPrompt({ ...input, message: d.message, question: d.kind === "question" }),
+                      schema: d.kind === "question" ? discussQuestionJsonSchema() : discussJsonSchema(),
+                      main: discussAgent(profile, context, d.kind === "question"),
                     }
                   : {
                       prompt: buildPrompt(input),
@@ -1740,7 +1750,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // The runner ignores a cancel that comes after the process ended.
     if (j.cancelled) return cancelled(o);
     const noted = notedBy(o);
-    if (d) return noted(judgeDiscuss(o, servers, gaps));
+    if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
     if (reply) return noted(judgeReplies(o, reply, servers, gaps, new Set(liveThreads(j.db, j.pr, null).keys())));
     if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps));
     if (question !== null) return noted(judgeAsk(o, servers, gaps));
@@ -2782,15 +2792,19 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   // stop() awaits these too: the task loop stops its checks and its steps.
   const stoppers = new Set<() => Promise<void>>();
 
-  // docs/plans/review-v2/spec.md section 6.26. The order matters: the same key returns the running run (A14), then a run of the same PR
-  // refuses, then a full pool refuses. null: the start takes a slot.
-  function taken(db: Database, key: string, pr: number): StartResult | null {
+  // docs/plans/review-v2/spec.md section 6.26. The order matters: the same key returns the running run (A14), then a run that holds the
+  // PR refuses (sharesPr), then a running turn of the same talk refuses, then a full pool refuses. null: the start takes a slot.
+  // kind: the kind of the start. item: the item of a discuss start.
+  function taken(db: Database, key: string, pr: number, kind: RunKind, item?: number): StartResult | null {
     for (const j of active)
       if (j.db === db && j.key === key) {
         const running = runRow(db, j.id);
         if (running) return { status: 200, run: toRunDto(running) };
       }
-    for (const j of active) if (j.db === db && j.pr === pr) return { status: 409, conflict: busyConflict(j) };
+    const same = [...active].filter((j): j is Job => j.db === db && j.pr === pr);
+    const holds = same.find((j) => !sharesPr(kind, j.kind));
+    if (holds) return { status: 409, conflict: busyConflict(holds) };
+    if (item !== undefined && same.some((j) => j.discuss?.item === item)) return { status: 409, error: DISCUSS_TURN_RUNS };
     const busy = poolFull();
     return busy ? { status: 409, conflict: busy } : null;
   }
@@ -2826,7 +2840,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       discuss?: DiscussStart;
     } = {},
   ): StartResult {
-    const busy = taken(db, key, pr.id);
+    const busy = taken(db, key, pr.id, kind, o.discuss?.item);
     if (busy) return busy;
     // A missing always-use skill refuses the start, so no failed run is stored.
     const missing = alwaysProblems(profile.alwaysSkills, opts.claudeConfigDir ?? claudeConfigDir());
@@ -2974,10 +2988,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   function runDetail(db: Database, r: RunRow | null): RunDetail | null {
     // The DTO kind has no "consult". Only the SQL row can hold it.
     if (!r || (r.kind as string) === "consult") return null;
-    // docs/plans/review-v2/spec.md section 2.2: a revision of a finding is no item of its own. Its open finding carries the newest
-    // waiting one as revised.
+    // docs/plans/review-v2/spec.md sections 2.2 and 2.20: a revision of a finding or a question is no item of its own. Its open item
+    // carries the newest waiting one as revised.
     const rows = db.query(SQL.items).all({ run: r.id }) as ItemRow[];
-    const finding = (x: ItemRow) => x.kind === "finding";
+    const finding = (x: ItemRow) => x.kind === "finding" || x.kind === "question";
     const revs = rows.some(finding) && r.pr !== null ? revisions(db, r.pr) : new Map<number, ItemRow>();
     return {
       run: withPhase(db, toRunDto(r)),
@@ -3172,7 +3186,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const prev =
         parent === undefined
           ? null
-          : (db.query(SQL.askParent).get({ id: parent }) as Pick<RunRow, "id" | "pr" | "kind" | "profile"> | null);
+          : (db.query(SQL.askParent).get({ id: parent }) as Pick<RunRow, "id" | "pr" | "kind" | "profile" | "status"> | null);
       if (parent !== undefined && (!prev || prev.pr !== id || prev.kind !== "ask"))
         return { status: 400, error: "This answer belongs to another conversation." };
       const { source_head, target_head } = pr;
@@ -3182,10 +3196,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const profile = profileOf(settings.profiles(), profileId ?? kept ?? brief.profile);
       const key = [id, "ask", source_head, target_head, profile.id, profileRevision(profile), parent ?? "new", sha256(question)].join(":");
       if (prev) {
-        const same = taken(db, key, id);
+        const same = taken(db, key, id, "ask");
         if (same?.status === 200) return same;
         const next = db.query(SQL.followUp).get({ id: prev.id }) as { id: number } | null;
         if (next) return { status: 409, error: MOVED_ON, moved: { run: next.id } };
+        // The follow-up needs the answer of its parent (spec.md section 2.16).
+        if (prev.status === "running") return { status: 409, error: ASK_WAITS };
       }
       const r = launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "ask", {
         question,
@@ -3287,20 +3303,26 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return { explain: { run, result: null, ...(done && earlier && { previous: { run: toRunDto(done, resolve), result: earlier } }) } };
     },
 
-    // docs/plans/review-v2/spec.md section 2.3: one turn of a talk about a finding, with the brief profile (design.md R11). The same
-    // finding and message return the running run. revision: the finding revision on screen. Nothing of a discuss run posts.
+    // docs/plans/review-v2/spec.md sections 2.3 and 2.20: one turn of a talk about a finding or a question, with the brief profile
+    // (design.md R11). The same item and message return the running run. revision: the item revision on screen. Nothing of a discuss run
+    // posts.
     discuss(db: Database, id: number, message: string, revision: number): StartResult {
       const it = findingItem(db, id);
       if (!it) return { status: 404, error: "Item not found." };
-      if (it.kind !== "finding") return { status: 409, error: "Only a finding takes a talk with Claude." };
-      const p = JSON.parse(it.payload_json) as FindingPayload;
-      if (p.revises !== undefined) return { status: 409, error: "This is a new text for a finding. Use it or keep yours first." };
+      const kind = it.kind;
+      if (kind !== "finding" && kind !== "question")
+        return { status: 409, error: "Only a finding or a question takes a talk with Claude." };
+      const p = JSON.parse(it.payload_json) as Partial<Pick<FindingPayload, "revises" | "path" | "anchor">>;
+      if (p.revises !== undefined) return { status: 409, error: `This is a new text for a ${kind}. Use it or keep yours first.` };
+      // Questions post together in one general comment, so a talk cannot draft into its thread.
+      if (kind === "question" && it.status === "posted")
+        return { status: 409, error: "A posted question takes no talk. Reply in its thread." };
       const pr = prRow(db, it.pr);
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
       const key = [pr.id, "discuss", id, sha256(message), source_head, target_head].join(":");
-      const same = taken(db, key, pr.id);
+      const same = taken(db, key, pr.id, "discuss", id);
       if (same?.status === 200) return same;
       if (turnCount(db, id) >= MAX_DISCUSS_MESSAGES) return { status: 409, error: DISCUSS_FULL };
       if (it.revision !== revision)
@@ -3314,7 +3336,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const profile = profileOf(settings.profiles(), brief.profile);
       return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "discuss", {
         ...(threads && { threads }),
-        discuss: { item: id, run: it.run, revision: it.revision, status: it.status, message, thread, paths },
+        discuss: { item: id, kind, run: it.run, revision: it.revision, status: it.status, message, thread, paths },
       });
     },
 
@@ -3392,7 +3414,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (pr.my_role !== "AUTHOR") return { status: 409, error: "Ask your session works only on your own pull requests." };
       // The tag suffix is new for each start, so the key leaves it out.
       const key = [id, "session", source_head, target_head, s.id, sha256(s.prompt.replaceAll(s.tag, ""))].join(":");
-      const busy = taken(db, key, id);
+      const busy = taken(db, key, id, "session");
       if (busy) return busy;
       const record: SessionRecord = {
         session: s.id,

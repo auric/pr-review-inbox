@@ -14,6 +14,7 @@ const TITLE = "Batch cache writes in the sync worker";
 const RUN_MS = 60_000;
 const QUESTION = "Which callers of flush() are not updated?";
 const SECOND = "Does the worker drop writes on shutdown?";
+const WAITS = "Claude is still answering. Follow up when the answer comes, or ask a new question.";
 const COVERAGE = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
 // Raw HTML and a remote image must not render. The fixture check fails on any request outside the app.
 const ANSWER =
@@ -157,7 +158,7 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
 
   await page.keyboard.press("q");
   // AC-B196: Ask waits while a run works on this pull request, and Ctrl+Enter only says why.
-  await expect(slot(page)).toContainText("Claude is reviewing this pull request. One run per pull request.");
+  await expect(slot(page)).toContainText("Claude is reviewing this pull request.");
   await expect(page.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute("aria-disabled", "true");
   await box(page).fill(QUESTION);
   await box(page).press("Control+Enter");
@@ -195,6 +196,45 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
   await page.keyboard.press("Escape");
   await expect(slot(page)).toHaveCount(0);
   await expect(strip(page).getByRole("button", { name: "Answering…" })).toHaveCount(0);
+});
+
+test("AC-B450: a new question runs beside a running answer; Follow up waits for the answer above it", async ({ page }) => {
+  await control("claude", { stream: "tree", hang: true });
+  await connect(page);
+  await page.keyboard.press("q");
+  await box(page).fill(QUESTION);
+  await box(page).press("Control+Enter");
+  await expect(answers(page)).toHaveCount(1);
+  await expect(answers(page).first().getByRole("status")).toContainText("Answering…", { timeout: RUN_MS });
+
+  // spec.md section 2.14: a follow-up needs the answer above it. Ctrl+Enter only says why, and the box keeps the text.
+  const primary = slot(page).locator("[data-primary]");
+  await expect(slot(page).locator("#ask-foot")).toHaveText(WAITS);
+  await expect(primary).toHaveAttribute("aria-disabled", "true");
+  await box(page).fill(SECOND);
+  await box(page).press("Control+Enter");
+  await expect(page.getByText("The question was not sent")).toBeVisible();
+  await expect(box(page)).toHaveValue(SECOND);
+  await expect(answers(page)).toHaveCount(1);
+
+  // spec.md section 6.26.1: a new question runs beside the running answer.
+  await slot(page).getByRole("button", { name: "New question" }).click();
+  await expect(slot(page).locator("#ask-foot")).toHaveText("Ctrl+Enter asks. Esc closes Ask.");
+  await box(page).press("Control+Enter");
+  await expect(answers(page)).toHaveCount(2);
+  await expect(conversations(page)).toHaveCount(2);
+  await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(2);
+  // AC-B454: the run record lists each running ask.
+  await expect(runRow(page, "ask")).toHaveCount(2);
+  // The new conversation leads, and its Follow up waits for its own answer.
+  await expect(slot(page).locator("#ask-foot")).toHaveText(WAITS);
+
+  await slot(page).getByRole("button", { name: "Cancel" }).first().click();
+  await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(1, { timeout: RUN_MS });
+  await slot(page).getByRole("button", { name: "Cancel" }).first().click();
+  await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(0, { timeout: RUN_MS });
+  await expect(runRow(page, "ask")).toHaveCount(1);
+  await expect(slot(page).locator("#ask-foot")).toHaveText("Ctrl+Enter asks. Esc closes Ask.");
 });
 
 // The live stream holds its messages while window.rlHold is set. release() sends them in their order.

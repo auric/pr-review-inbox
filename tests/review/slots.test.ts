@@ -5,7 +5,7 @@
 // No test starts the real CLI or reaches a forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
@@ -14,7 +14,15 @@ import { createLive } from "../../src/server/live";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { RunConflict, RunDetail, RunDto, RunSlotsDto } from "../../src/shared/dto";
+import {
+  type ApiError,
+  ASK_WAITS,
+  type AskDto,
+  type RunConflict,
+  type RunDetail,
+  type RunDto,
+  type RunSlotsDto,
+} from "../../src/shared/dto";
 import type { RunLimits } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, startFakeBitbucket } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
@@ -22,6 +30,7 @@ import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../suppor
 import { DASHBOARD_PATH } from "../support/scenarios";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
+console.log(`slots.test.ts imported from ${Bun.resolveSync("../../src/server/review/jobs", import.meta.dir)}`);
 const SLOW = 120_000;
 const PORT = 7317;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -51,7 +60,9 @@ async function setup(runLimits?: Partial<RunLimits>) {
   dirs.push(root);
   const remote = await reviewRemote(root, { 2: "source", 3: "source", 4: "source", 5: "source" });
   const runner = fakeRunner(root);
-  runner.write({ fixture: claudeStream(root, "b6", "claude-synthetic/review-flat.jsonl"), hang: true });
+  const stream = claudeStream(root, "b6", "claude-synthetic/review-flat.jsonl");
+  const scenario = (s: { hang?: boolean; waitFile?: string }) => runner.write({ fixture: stream, ...s });
+  scenario({ hang: true });
   // The settings check reads the token owner from the dashboard.
   const fake = startFakeBitbucket({ routes: { [key("GET", DASHBOARD_PATH)]: { status: 200, body: { values: [], isLastPage: true } } } });
   cleanup.push(() => fake.stop());
@@ -99,6 +110,8 @@ async function setup(runLimits?: Partial<RunLimits>) {
     return { status: res.status, body: (await res.json()) as T };
   };
   const start = (pr: number) => json<Start>(`/api/prs/${pr}/review`, { method: "POST" });
+  const ask = (pr: number, question: string, parent?: number) =>
+    json<Start & ApiError>(`/api/prs/${pr}/ask`, { body: { question, ...(parent !== undefined && { parent }) } });
   const status = async (run: number) => (await json<RunDetail>(`/api/runs/${run}`)).body.run.status;
   const slots = async () => (await json<RunSlotsDto>("/api/runs/slots")).body;
   const limit = (runsAtOnce: number) => json("/api/settings", { method: "PUT", body: { baseUrl: fake.url, runLimits: { runsAtOnce } } });
@@ -117,7 +130,7 @@ async function setup(runLimits?: Partial<RunLimits>) {
     expect(await waitFor(() => processes() === list.length)).toBe(true);
     return runs;
   };
-  return { db, prs, review, fake, json, start, status, slots, limit, calls, runCalls, processes, fill };
+  return { db, root, prs, review, fake, scenario, json, start, ask, status, slots, limit, calls, runCalls, processes, fill };
 }
 
 describe("several runs at once (spec.md section 6.26)", () => {
@@ -235,6 +248,72 @@ describe("several runs at once (spec.md section 6.26)", () => {
         full: 1,
       } as never);
       expect(await h.slots()).toEqual({ limit: 1, running: [{ run: ra, pr: a, kind: "review" }], stops: 1 });
+    },
+    SLOW,
+  );
+});
+
+describe("asks and talks share a pull request (spec.md section 6.26.1)", () => {
+  test(
+    "AC-B450: two asks on one PR run at once, each as its own process and to its own answer; a review and a follow-up of a running ask get 409",
+    async () => {
+      const h = await setup();
+      const [a] = h.prs as [number];
+      h.scenario({ waitFile: "go" });
+      const q1 = await h.ask(a, "Why does the lock move?");
+      const q2 = await h.ask(a, "Who calls flush()?");
+      expect([q1.status, q2.status]).toEqual([202, 202]);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      expect(new Set(h.runCalls().map((x) => x.pid)).size).toBe(2);
+      expect((await h.slots()).running).toEqual([
+        { run: q1.body.id, pr: a, kind: "ask" },
+        { run: q2.body.id, pr: a, kind: "ask" },
+      ]);
+      // A review holds the PR alone, so it waits for both asks.
+      const review = await h.start(a);
+      expect(review.status).toBe(409);
+      expect(review.body).toEqual({ error: ON_PR, running: { run: q1.body.id, pr: a, kind: "ask" } } as never);
+      // spec.md section 2.16: a follow-up needs the answer of its parent.
+      const early = await h.ask(a, "And its callers?", q1.body.id);
+      expect([early.status, early.body]).toEqual([409, { error: ASK_WAITS }] as never);
+
+      writeFileSync(join(h.root, "go"), "");
+      await h.review.wait();
+      const asks = (await h.json<AskDto[]>(`/api/prs/${a}/asks`)).body;
+      expect(asks.map((x) => [x.run.id, x.run.status, x.answer])).toEqual([
+        [q2.body.id, "completed", "Echo: Who calls flush()?"],
+        [q1.body.id, "completed", "Echo: Why does the lock move?"],
+      ]);
+      const follow = await h.ask(a, "And its callers?", q1.body.id);
+      expect(follow.status).toBe(202);
+      await h.review.wait();
+      expect(h.db.query("SELECT parent_run FROM review_run WHERE id = $id").get({ id: follow.body.id })).toEqual({
+        parent_run: q1.body.id,
+      });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B451: an ask start gets 409 while a review runs; a full pool still refuses an ask beside a running ask",
+    async () => {
+      const h = await setup({ runsAtOnce: 2 });
+      const [a, b] = h.prs as [number, number];
+      const [ra] = (await h.fill([a])) as [number];
+      const refused = await h.ask(a, "Why does the lock move?");
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: ON_PR, running: { run: ra, pr: a, kind: "review" } } as never);
+      const q1 = await h.ask(b, "First?");
+      expect(q1.status).toBe(202);
+      expect(await waitFor(() => h.processes() === 2)).toBe(true);
+      const q2 = await h.ask(b, "Second?");
+      expect(q2.status).toBe(409);
+      expect(q2.body).toEqual({
+        error: "Claude runs 2 runs at once, your limit. Start yours when one ends.",
+        running: { run: ra, pr: a, kind: "review" },
+        full: 2,
+      } as never);
+      expect(h.db.query("SELECT COUNT(*) AS n FROM review_run WHERE kind = 'ask'").get()).toEqual({ n: 1 });
     },
     SLOW,
   );

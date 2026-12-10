@@ -316,7 +316,8 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
     .post(
       "/items/:id/discuss",
       itemParam,
-      // docs/plans/review-v2/spec.md section 2.3: a talk about one finding. Each message is one discuss run. Nothing posts.
+      // docs/plans/review-v2/spec.md sections 2.3 and 2.20: a talk about one finding or question. Each message is one discuss run.
+      // Nothing posts.
       validator("json", (v, c) => {
         const r = discussInput.safeParse(v);
         return r.success ? r.data : c.json<ApiError>({ error: "Invalid message." }, 400);

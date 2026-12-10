@@ -38,6 +38,7 @@ import {
   type DescribeResult,
   type DiscussResult,
   describeResult,
+  discussQuestionResult,
   discussResult,
   displayGroup,
   type ExplainResult,
@@ -1553,12 +1554,13 @@ const firstLine = (s: string) =>
     .find((l) => l.trim())
     ?.trim() ?? "";
 
-// docs/plans/review-v2/spec.md section 2.4: a discuss run stores its answer. jobs.ts end() checks the finding and applies the verdict
-// in the transaction of the run end. A revision counts only with the verdict revised.
-export function judgeDiscuss(o: RunOutcome, servers: string[], gaps: string[]): Ending {
+// docs/plans/review-v2/spec.md section 2.4: a discuss run stores its answer. jobs.ts end() checks the item and applies the verdict
+// in the transaction of the run end. A revision counts only with the verdict revised. question: a talk about a question item, whose
+// revision has the question shape (spec.md section 2.20).
+export function judgeDiscuss(o: RunOutcome, servers: string[], gaps: string[], question = false): Ending {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
-  const parsed = parseCut(discussResult, o.result?.structured_output);
+  const parsed = parseCut<DiscussResult>(question ? discussQuestionResult : discussResult, o.result?.structured_output);
   if (!parsed.success) return schemaFailure(parsed.error.issues, "discuss", raw, o);
   const r = parsed.data;
   const down = unavailable(o, servers, gaps);

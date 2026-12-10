@@ -246,7 +246,7 @@ export const SQL = {
     "WHERE r.pr = $pr AND r.kind = 'ask' AND r.status IN ('completed', 'incomplete') AND r.answer IS NOT NULL ORDER BY r.id DESC",
   historyItems: `SELECT * FROM review_item i WHERE run = $run AND kind = 'finding' AND ${NOT_REVISION} ORDER BY id`,
   // docs/plans/review-v2/spec.md section 2.15: the parent of a follow-up, and the follow-up that a run already has.
-  askParent: "SELECT id, pr, kind, profile FROM review_run WHERE id = $id",
+  askParent: "SELECT id, pr, kind, profile, status FROM review_run WHERE id = $id",
   followUp: "SELECT id FROM review_run WHERE parent_run = $id",
   // The earlier turns of an ask run, newest first. UNION drops a repeated ID, so a parent loop ends the walk.
   chain: `WITH RECURSIVE up(id) AS (

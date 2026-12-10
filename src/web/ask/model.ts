@@ -38,9 +38,11 @@ export function askView(a: AskDto, runner: string): AskView {
 }
 
 // docs/plans/review-v2/parallel-runs.md section 3.5, W1 to W3. where: "this pull request", the PR key, or the task key.
-// W1: a run works on the PR of the start control.
-export const busyText = (runner: string, kind: RunKind, where: string) =>
-  `${runner} is ${RUN_TEXT[kind].doing} ${where}. One run per pull request.`;
+// W1: a run holds the PR of the start control (docs/plans/review-v2/spec.md section 6.26.1).
+export const busyText = (runner: string, kind: RunKind, where: string) => `${runner} is ${RUN_TEXT[kind].doing} ${where}.`;
+
+// spec.md section 2.14: the newest turn runs, and the box is in Follow up mode.
+export const askWaitsText = (runner: string) => `${runner} is still answering. Follow up when the answer comes, or ask a new question.`;
 
 // W3: every run slot is in use.
 export const fullText = (runner: string, limit: number) => `${runner} runs ${plural(limit, "run")} at once, your limit.`;

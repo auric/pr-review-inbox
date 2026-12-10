@@ -144,11 +144,15 @@ The run log shows each tool call of the review and of its subagents. The calls o
 
 ![The run log](docs/screenshots/run-log.webp)
 
-### Ask Claude about a finding
+### Ask Claude about a finding or a question
 
-Each finding card has "Ask Claude about this". The key `t` opens the same talk under the card, with the focus in its box. Ask why, push back, or add context, then press "Ask" or `Ctrl+Enter`. Each message is one run, and Claude reads the code again before it answers. The answer starts with "Claude keeps this point", "Claude changed this point", or "Claude withdrew this point", and gives the reason.
+Each finding card and each question card has "Ask Claude about this". The key `t` opens the same talk under the card, with the focus in its box. Ask why, push back, or add context, then press "Ask" or `Ctrl+Enter`. Each message is one run, and Claude reads the code again before it answers. The answer starts with "Claude keeps this point", "Claude changed this point", or "Claude withdrew this point", and gives the reason.
 
 A changed point shows the new text on the card as a word diff against your text. "Use the new text" makes it the finding, not accepted. "Keep mine" drops it. A withdrawn point moves to the discarded drafts with its reason, and Restore brings it back. On a posted finding, the More menu of its thread has "Ask Claude about this comment". The answer can draft a reply in the thread, marked "from your talk with Claude". Nothing posts until you accept and post it. A talk takes up to 100 messages. When the finding changes while Claude works, the answer applies nothing and says so. `Esc` closes the talk. The talk stays for the next open.
+
+You can talk about several findings and questions at the same time. Each talk runs one message at a time: while Claude answers, the talk keeps your next message in the box until the answer comes.
+
+On a question, Claude keeps it ("Claude keeps this question"), rewords it ("Claude reworded this question"), or withdraws it when the code answers it ("Claude withdrew this question"). A reworded question shows the new text and the new reason as a word diff, with "Use the new text" and "Keep mine". A withdrawn question moves to the discarded drafts, and the answer stays in the talk. A posted question has no talk.
 
 ![A finding with the talk under it: the answer changed the point, and the card shows the new text as a word diff](docs/screenshots/discuss.webp)
 
@@ -196,7 +200,7 @@ When the run gives no fix, the card says why: Already done, Not valid, Out of sc
 
 Press `q` to ask a question about the pull request. The answer stays in PR Review Inbox. Nothing posts.
 
-After an answer, the box is "Follow up". Claude then sees the last three questions and answers of the conversation, so a question such as "and its callers?" works. A follow-up uses the profile of the answer that it follows. "New question" starts a new conversation that does not see the earlier answers. Earlier conversations stay below under "Earlier questions". An answer from an older head says "The head changed since this answer."
+After an answer, the box is "Follow up". Claude then sees the last three questions and answers of the conversation, so a question such as "and its callers?" works. A follow-up uses the profile of the answer that it follows. "New question" starts a new conversation that does not see the earlier answers. Earlier conversations stay below under "Earlier questions". While Claude answers, a follow-up waits for that answer, but "New question" asks at once: several questions run at the same time. An answer from an older head says "The head changed since this answer."
 
 ### Explain this PR
 
@@ -263,9 +267,9 @@ Settings, App, Run limits holds "Review run time" and "Runs at once". Settings, 
 - "Plan turns": the plan run stops after this number of turns. Default 80, from 20 to 500.
 - "Session context cap": when the Claude session of a task part has a larger context, its next run starts a new session. Default 100,000 tokens, from 20,000 to 500,000.
 - "Session run turns": one Claude run of a task part stops after this number of turns, and the app continues it once by itself. Default 500, from 50 to 1000.
-- "Runs at once": Claude runs at most this number of runs at the same time. Reviews, Explain, Ask, Fix, and task steps share it. Default 3, from 1 to 10. Builds of 2 or more sub-tasks at once run beside it. More runs use your Claude usage faster. One Thorough review uses one slot but runs two Claude processes.
+- "Runs at once": Claude runs at most this number of runs at the same time. Reviews, Explain, Ask, talks, Fix, and task steps share it. Default 3, from 1 to 10. Builds of 2 or more sub-tasks at once run beside it. More runs use your Claude usage faster. One Thorough review uses one slot but runs two Claude processes.
 
-Each pull request has one run at a time. While a run works on a pull request, these buttons of that pull request are off and say why: Start review, Ask, the Explain button, "Propose fixes for <n>" in the Fix list, Ask in the talk of a finding, and "Ask the session". An example: "Claude is reviewing this pull request. One run per pull request." When every slot is in use, the same buttons of the other pull requests are off too. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7." The buttons come back when a run ends. Another start, such as Draft replies, that finds no free slot says so in a message. A task step that finds every slot in use waits with "Waiting for a free run slot" and starts when a run ends.
+A review, Fix, reply drafts, Explain, Write description, or "Ask the session" run holds its pull request alone. Questions and talks share a pull request: several of them run at the same time. While a run holds a pull request, these buttons of that pull request are off and say why: Start review, Ask, the Explain button, "Propose fixes for <n>" in the Fix list, Ask in a talk, and "Ask the session". An example: "Claude is reviewing this pull request." While a question or a talk runs, Start review and the other buttons that hold the pull request wait too. An example: "Claude is answering a question on this pull request." When every slot is in use, the same buttons of the other pull requests are off too. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7." The buttons come back when a run ends. Another start, such as Draft replies, that finds no free slot says so in a message. A task step that finds every slot in use waits with "Waiting for a free run slot" and starts when a run ends.
 
 ![Settings, Tasks: the branch prefixes, the plan check switch, and the task run limits](docs/screenshots/settings-tasks.webp)
 
@@ -441,7 +445,7 @@ Press `?` in the app for the full list. "Mark unread" is also in the More action
 | `c` | Review only the commits since the last review |
 | `q` | Ask a question |
 | `w` | Open the Explain page. `Esc` goes back to the pull request. |
-| `t` | Ask Claude about the current finding. `Esc` closes the talk. |
+| `t` | Ask Claude about the current finding or question. `Esc` closes the talk. |
 | `Ctrl+Enter` | Start the review from the brief, or send the question or the message |
 | `a` `e` `d` | Accept, edit, or discard the current draft |
 | `p` | Post the accepted items |

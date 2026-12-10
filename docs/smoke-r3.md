@@ -283,7 +283,7 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 1. Open Settings, App, Run limits. Set "Runs at once" to 3. Expect "Saved. New runs use these limits." [ ] pass [ ] fail
 2. Start a review on A, B, and C within 10 s: open each one, press Shift+R, and click "Start review". Expect each run line to show a running review. (real CLI) [ ] pass [ ] fail
 3. Open D and press Shift+R. Expect "Start review" off with the note "Claude runs 3 runs at once, your limit. Running: Review of <A>, Review of <B>, and Review of <C>." Press Esc. [ ] pass [ ] fail
-4. Open A and press q. Expect Ask off with the note "Claude is reviewing this pull request. One run per pull request." Press Esc. [ ] pass [ ] fail
+4. Open A and press q. Expect Ask off with the note "Claude is reviewing this pull request." Press Esc. [ ] pass [ ] fail
 5. Wait until the three runs end. Expect no `auth` and no `process` error on the run lines. [ ] pass [ ] fail
 6. Run `claude auth status`. Expect `"authMethod": "claude.ai"`. Start `claude` in a terminal, then exit it. Expect a normal start. [ ] pass [ ] fail
 7. Start a review on A, B, and C again. Cancel the review of C while A and B run. Expect only C to end as cancelled, and A and B to end as done. (real CLI) [ ] pass [ ] fail

@@ -76,19 +76,21 @@ Why one run per PR: two runs on one PR race on the forced refs `refs/rl/<id>/*` 
 - `RUN_LIMITS.runsAtOnce = { def: 3, min: 1, max: 10 }` (shared/task.ts). The server reads it at each start, as `runTimeMs` does.
 - Pool runs: every PR run (review, re-review, reply, ask, explain, discuss, fix, session) and every task run with `extra = false` (interview, spec, and the steps of a task with one part at a time).
 - Outside the pool: the steps of a task with 2 or more parts at once, and Improve prompt.
-- One run per PR. Task runs have pr NULL.
+- One run per PR, with one exception (user decisions of 2026-12-10, spec.md section 6.26.1): ask and discuss runs share a PR with each other. Several asks and talks on different items run on one PR at the same time, one running turn per talk. Every other PR run holds its PR alone. Task runs have pr NULL.
 
 ### 3.2 Start rule (jobs.ts)
 
-The order is load-bearing: same key first (A14), then same PR, then the limit.
+The order is load-bearing: same key first (A14), then a run that holds the PR, then a running turn of the same talk, then the limit. A run holds the PR unless both it and the start are an ask or a talk (`sharesPr`).
 
 ```ts
 const limit = () => runLimitsOf(settings.config()?.runLimits).runsAtOnce;
 const active = new Set<Job | TaskJob>(); // insertion order: the first one is the oldest
-function taken(db: Database, key: string, pr: number): StartResult | null {
+function taken(db: Database, key: string, pr: number, kind: RunKind, item?: number): StartResult | null {
   for (const j of active) if (j.db === db && j.key === key) { const r = runRow(db, j.id); if (r) return { status: 200, run: toRunDto(r) }; }
-  const mine = [...active].find((j) => j.db === db && j.pr === pr);
-  if (mine) return { status: 409, conflict: busyConflict(mine) };
+  const same = [...active].filter((j) => j.db === db && j.pr === pr);
+  const holds = same.find((j) => !sharesPr(kind, j.kind));
+  if (holds) return { status: 409, conflict: busyConflict(holds) };
+  if (item !== undefined && same.some((j) => j.discuss?.item === item)) return { status: 409, error: DISCUSS_TURN_RUNS };
   return active.size >= limit() ? { status: 409, conflict: busyConflict(first(active), limit()) } : null;
 }
 ```
@@ -113,25 +115,29 @@ function taken(db: Database, key: string, pr: number): StartResult | null {
 ### 3.5 Texts
 
 Server (the `error` of a 409):
-- S1, the PR has a running run: "A run is working on this pull request. Start yours when it ends." No `full`.
+- S1, a run holds the PR: "A run is working on this pull request. Start yours when it ends." No `full`.
+- S4, a running turn of the same talk: "Claude is still answering your last message in this talk. Send this one when the answer comes." No `running`.
+- S5, a follow-up of a running ask: "Claude is still answering this conversation. Follow up when the answer comes, or ask a new question."
 - S2, full pool, oldest is a PR run: "Claude runs <N> runs at once, your limit. Start yours when one ends." Body `full: N`.
 - S3, full pool, oldest is a task step: the AC-B18 sentence stays. Body `full: N`.
 
 Waiting task step (loop.ts `waitSlot`): limit 1 keeps today's texts. Limit 2 or more: "Waiting for a free run slot. Claude runs <N> runs at once, your limit." Task row status: "Waiting for a free run slot".
 
 Web:
-- W1, the PR has a running run: "<runner> is <doing> <where>. One run per pull request."
+- W1, a run holds the PR: "<runner> is <doing> <where>."
+- W6, Ask in Follow up mode while the newest turn runs: "<runner> is still answering. Follow up when the answer comes, or ask a new question."
+- W7, a talk while its own turn runs: "<runner> is still answering your last message. Send the next one when the answer comes."
 - W2, full pool, note under a start control: "<runner> runs <N> runs at once, your limit. Running: <Kind> of <where>, <Kind> of <where>, and <k> more." At most 3 names.
 - W3, toast for a full pool: "<runner> runs <N> runs at once, your limit."
 - W4, refused Discuss start, full pool: "<W3> Ask again when one ends."
 - W5, `fixReason`: "<busy> Propose fixes when a run ends."
-- Setting: label "Runs at once", unit "runs", help "Reviews, Explain, Ask, Fix, and task steps share this number. Each pull request has one run at a time. Builds of 2 or more sub-tasks at once run beside it. More runs use your Claude usage faster."
+- Setting: label "Runs at once", unit "runs", help "Reviews, Explain, Ask, Fix, and task steps share this number. Builds of 2 or more sub-tasks at once run beside it. A review, Fix, or reply holds its pull request alone. Questions and talks on one pull request run side by side. More runs use your Claude usage faster."
 
 ### 3.6 UI
 
 - New route `GET /api/runs/slots` gives `RunSlotsDto = { limit; running: (RunConflict["running"] & { taskKey?: string })[] }`, oldest first. Register it before `/runs/:id`.
 - New hook `useRunSlots()` with key `["runs", "slots"]`; the existing `changed` invalidation covers it.
-- `slotBusy(slots, prRuns, pr)` replaces `activeRun`. It keeps the stale-data guard.
+- `slotBusy(slots, prRuns, pr, kind)` replaces `activeRun`. It keeps the stale-data guard. An ask or talk start skips the asks and talks of its PR.
 - Users: useStart, AskPanel, Discuss, ExplainPage, Consult. The server still decides. No queue position.
 
 ### 3.7 Stop and cancel
@@ -166,7 +172,7 @@ Web:
 ## 4. Spec text (proposed section 6.26)
 
 - Run pool: at most `runLimits.runsAtOnce` pool runs at the same time (default 3, 1 to 10). Every PR run and every task run of a task with one part at a time is a pool run. Steps of a task with 2 or more parts at once and Improve prompt run beside the pool.
-- One run per pull request. A user start never waits; a full pool gives 409. Each run has its own CLI runner. `worktree add` and `worktree prune` of each run folder run under the per-cache lock.
+- One run per pull request, except that asks and talks share it (spec.md section 6.26.1). A user start never waits; a full pool gives 409. Each run has its own CLI runner. `worktree add` and `worktree prune` of each run folder run under the per-cache lock.
 
 Acceptance criteria:
 

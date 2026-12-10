@@ -712,10 +712,13 @@ export type Obligations = Record<ObligationOutcome, number> & {
 };
 
 // session: a direct consult of the user's own session (docs/plans/session-consult.md part C).
-// explain: an Explain this PR run. discuss: one turn of a talk about a finding (docs/plans/review-v2/spec.md sections 2 and 3).
+// explain: an Explain this PR run. discuss: one turn of a talk about a finding or a question (docs/plans/review-v2/spec.md sections 2 and 3).
 // interview, spec, implement: the runs of a task (spec.md section 6.2). They have pr NULL, so no PR route gives them.
 // describe: Write description, a proposed title and description for an own pull request.
 export type RunKind = "review" | "reply" | "ask" | "fix" | "session" | "explain" | "discuss" | "describe" | TaskRunKind;
+// docs/plans/review-v2/spec.md section 6.26.1: an ask run and a discuss run share a pull request with each other. Every other run of a
+// pull request holds it alone.
+export const sharesPr = (a: RunKind, b: RunKind) => (a === "ask" || a === "discuss") && (b === "ask" || b === "discuss");
 
 export type RunDto = {
   id: number;
@@ -1038,6 +1041,8 @@ export type AskDto = { run: RunDto; answer: string | null; parent: number | null
 // The 409 of an ask whose parent already has a follow-up. run: that follow-up.
 export const MOVED_ON = "This conversation moved on in another tab. The newest turn is shown now.";
 export type MovedConflict = ApiError & { moved: { run: number } };
+// The 409 of a follow-up whose parent still runs (docs/plans/review-v2/spec.md section 2.15).
+export const ASK_WAITS = "Claude is still answering this conversation. Follow up when the answer comes, or ask a new question.";
 
 // ---------- Write description ----------
 
@@ -1064,14 +1069,16 @@ export type DescriptionConflict = ApiError & { title: string; description: strin
 // changed file (path percent-decoded) and lines that its diff shows on that side. A risk with a path has the lines of its code.
 // POST /api/prs/:id/explain takes reviewRunInput and gives RunDto: 202 for a new run, 200 for the running run or a stored result.
 export type ExplainDto = { run: RunDto; result: ExplainResult | null; previous?: { run: RunDto; result: ExplainResult } };
-// POST /api/items/:id/discuss (spec.md section 2.3). revision: the finding revision on screen. A mismatch gives 409 with ItemConflict.
-// 202 with the run. 200 with the running run of the same item and message. 409: not a finding, a revision, MAX_DISCUSS_MESSAGES, or
-// the run slot is busy (RunConflict).
+// POST /api/items/:id/discuss (spec.md sections 2.3 and 2.20). revision: the item revision on screen. A mismatch gives 409 with
+// ItemConflict. 202 with the run. 200 with the running run of the same item and message. 409: not a finding or question, a revision,
+// a posted question, MAX_DISCUSS_MESSAGES, a running turn of the same item (DISCUSS_TURN_RUNS), or no free run slot (RunConflict).
 export const discussInput = z.object({ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version });
 export type DiscussInput = z.infer<typeof discussInput>;
 export const DISCUSS_FULL = `This talk has reached ${MAX_DISCUSS_MESSAGES} messages. Start a new review for a fresh look.`;
+export const DISCUSS_TURN_RUNS = "Claude is still answering your last message in this talk. Send this one when the answer comes.";
 // The note of a turn whose finding changed during the run (DiscussTurnDto changed).
 export const DISCUSS_CHANGED = "The finding changed while Claude worked. Nothing was applied.";
+export const DISCUSS_CHANGED_QUESTION = "The question changed while Claude worked. Nothing was applied.";
 // GET /api/items/:id/discuss gives DiscussTurnDto[], oldest first. run: the discuss run. message: the user message. at: ms of the start.
 // answer, verdict, reason, revision: null until the run ends with a valid result. error: the error text of a failed run.
 // cites: the checked thread numbers that the answer relies on. notes: the note suggestions of the run that wait for Keep or Dismiss

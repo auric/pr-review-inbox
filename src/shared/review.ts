@@ -409,10 +409,21 @@ export const discussResult = z.object({
   cites,
 });
 
-export type DiscussResult = z.infer<typeof discussResult>;
+// docs/plans/review-v2/spec.md section 2.20: the talk about a question item. revised gives the new question text and its why.
+export const discussQuestionResult = discussResult.extend({
+  revision: z
+    .object({ text: z.string().max(4000), why: z.string().max(4000) })
+    .nullable()
+    .default(null)
+    .describe("For revised: the new question text and why the author must answer it. Else null."),
+});
+
+export type FindingRevision = NonNullable<z.infer<typeof discussResult>["revision"]>;
+export type QuestionRevision = NonNullable<z.infer<typeof discussQuestionResult>["revision"]>;
+export type DiscussResult = Omit<z.infer<typeof discussResult>, "revision"> & { revision: FindingRevision | QuestionRevision | null };
 // review_run.discuss_json (spec.md sections 2.2 and 2.9). cites: the checked cites. notes: the IDs of the stored note suggestions.
-// applied: the revision item, the discard of the finding, or the reply draft that the run stored. changed: the finding changed during
-// the run, so the run applied nothing.
+// applied: the revision item, the discard of the item, or the reply draft that the run stored. changed: the item changed during
+// the run, so the run applied nothing. A talk about a question stores a QuestionRevision.
 export type DiscussRecord = Pick<DiscussResult, "verdict" | "reason" | "revision" | "reply" | "cites"> & {
   notes: number[];
   applied: { revision?: number; discarded?: true; draft?: number };
@@ -420,6 +431,16 @@ export type DiscussRecord = Pick<DiscussResult, "verdict" | "reason" | "revision
 };
 
 export const discussJsonSchema = (): Record<string, unknown> => aiJsonSchema(discussResult);
+export const discussQuestionJsonSchema = (): Record<string, unknown> => aiJsonSchema(discussQuestionResult);
+// A question item payload. withdrawn, revises, discussedIn, dropped, and revisedBy work as on FindingPayload (spec.md section 2.20).
+export type QuestionPayload = Question & {
+  fromRisk?: number;
+  withdrawn?: WithdrawnMark;
+  revises?: number;
+  discussedIn?: number;
+  dropped?: true;
+  revisedBy?: number;
+};
 
 // ---------- Explain this PR (docs/plans/review-v2/spec.md section 3) ----------
 

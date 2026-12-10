@@ -17,6 +17,7 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import {
   type ApiError,
+  ASK_WAITS,
   type AskDto,
   MOVED_ON,
   type MovedConflict,
@@ -202,7 +203,7 @@ describe("ask follow-ups", () => {
   );
 
   test(
-    "AC-F5: 400 for a parent of another PR or kind, 200 for the same follow-up, 409 moved on for a second one, and the slot check after it",
+    "AC-F5: 400 for a parent of another PR or kind, 200 for the same follow-up, 409 moved on for a second one, and the wait for a running parent after it",
     async () => {
       const h = await setup();
       const first = await h.ask("What changes?");
@@ -233,8 +234,9 @@ describe("ask follow-ups", () => {
       const moved = await h.ask("Who calls it?", { parent: first.body.id });
       expect(moved.status).toBe(409);
       expect(moved.body as object).toEqual({ error: MOVED_ON, moved: { run: follow.body.id } });
+      // AC-B450: a follow-up of a running ask waits for its answer (spec.md section 2.15).
       const busy = await h.ask("Who calls it?", { parent: follow.body.id });
-      expect([busy.status, busy.body.running]).toEqual([409, { run: follow.body.id, pr: h.pr, kind: "ask" }]);
+      expect([busy.status, busy.body as object]).toEqual([409, { error: ASK_WAITS }]);
       expect(await waitFor(() => h.hung() > 0)).toBe(true);
       expect((await h.json(`/api/runs/${follow.body.id}/cancel`, { method: "POST" })).status).toBe(202);
       expect((await h.finish(follow.body.id)).run.status).toBe("cancelled");

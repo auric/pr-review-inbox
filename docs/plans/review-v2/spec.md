@@ -365,27 +365,28 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 
 ### 2.1 What the user sees
 
-- Each finding card has the link "Ask Claude about this" (key t). It opens a chat under the card body. Focus goes to its text box.
+- Each finding card has the link "Ask Claude about this" (key t). It opens a chat under the card body. Focus goes to its text box. A question card has the same talk (section 2.20).
 - The box says "Ask why, push back, or add context". The primary button is "Ask" (Ctrl+Enter).
 - While Claude works: "Claude is reading the code. Started 20 s ago." with Cancel and Log.
 - Each answer shows a chip: "Claude keeps this point", "Claude changed this point", or "Claude withdrew this point", then the answer text (Markdown.tsx) and the one-line reason.
 - Changed: the card shows the word diff of the new text against the current text (the reply revision component), with "Use the new text" and "Keep mine".
 - Withdrawn: the finding moves to discarded with the mark "Withdrawn after your talk: <reason>" and Restore.
 - A posted finding: the thread More menu has "Ask Claude about this comment". The answer can make a reply draft in the thread ("Draft from your talk with Claude"). Nothing posts.
-- Slot busy: "Another run is working: Review of PR 12. Ask again when it ends." with "Open it".
+- Slot busy: "Another run is working: Review of PR 12. Ask again when it ends." with "Open it". Asks and talks on other items run beside the talk (section 6.26.1).
+- Own turn running: Ask waits with "Claude is still answering your last message. Send the next one when the answer comes." The box keeps its text.
 - Esc closes the chat and returns focus to the link. The chat history stays.
 
 ### 2.2 Data
 
 - review_run gains (migration 030): kind "discuss"; item INTEGER REFERENCES review_item (id) ON DELETE SET NULL; discuss_json TEXT. The question column holds the user message. The answer column holds the answer text.
-- discuss_json: {verdict, reason, revision?: {severity, title, body}, reply?: string, applied: {revision?: item ID, discarded?: true, draft?: item ID}}.
+- discuss_json: {verdict, reason, revision?: {severity, title, body}, reply?: string, applied: {revision?: item ID, discarded?: true, draft?: item ID}}. A talk about a question stores revision {text, why} (section 2.20).
 - The chat of a finding is the list of discuss runs with that item, oldest first, of any status. A failed or cancelled turn shows its error and "Ask again".
 - Finding revision: review_item kind finding, status discarded, payload = the finding payload with the new severity, title, and body, plus revises <finding ID> and discussedIn <run ID>. Ready to post, the post plan, history.md, the Drafts list, the counts, and the stats skip an item with revises.
 - Withdrawn mark: payload withdrawn {run, reason, was: "new" or "accepted"}. Restore sets status to was and keeps the mark with "You restored it".
 
 ### 2.3 Route
 
-- POST /api/items/:id/discuss, body `{ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version }`. 404 for an unknown item. 409 for a non-finding item, for a revision item, for a finding with 100 messages, and when the PR has a running run or the run pool is full (with the running run, section 6.26). 202 with the run.
+- POST /api/items/:id/discuss, body `{ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version }`. 404 for an unknown item. 409 for an item that is no finding or question, for a posted question, for a revision item, for an item with 100 messages, for a running turn of the same item (DISCUSS_TURN_RUNS), and when a run holds the PR or the run pool is full (with the running run, section 6.26). 202 with the run.
 - GET /api/items/:id/discuss returns DiscussTurnDto[] {run, status, message, answer, verdict, reason, revision, at, error}.
 - The run key: `pr:discuss:<item>:<hash of message>:<source>:<target>`. A second POST with the same message gets the running run.
 
@@ -727,14 +728,14 @@ design.md D14 to D19 give the decisions (added 2026-10-22, Q41). Today the Ask p
 - Earlier conversations follow under the heading "Earlier questions", newest conversation first, each oldest to newest. They are read only. To pick up an old topic, the user asks a new question.
 - A turn answered at another head shows "Answered on a1b2c3d. The head changed since this answer." next to the time.
 - Newest turn failed or cancelled: the turn shows its reason, as today. When the box is empty, it gets that question as its text, so one Ask sends it again as a follow-up.
-- Newest turn running: the box stays and keeps its text. Ask gets the slot-busy toast, as today.
+- Newest turn running: the box stays and keeps its text. In Follow up mode, Ask waits with "Claude is still answering. Follow up when the answer comes, or ask a new question." New question sends a question that runs beside it (section 6.26.1).
 - Keys: q opens Ask and focuses the box (PrDetail.tsx openAsk, id ask-q), in both modes. Ctrl+Enter asks. Esc closes Ask, as today. "New question" is in the tab order after Ask. After a switch, the focus stays in the box. After a send, the focus stays in the box, and the new turn scrolls into view (block nearest). The polite live region says "Asked. Claude is answering." or "New question asked. Claude is answering.". Every target is at least 24 by 24 px.
 - Two tabs: a follow-up on a turn that already has a follow-up gets 409. The toast says "This conversation moved on in another tab. The newest turn is shown now." The panel loads the asks again, and the box keeps its text.
 
 ### 2.15 Ask follow-ups: data and route
 
 - review_run gains parent_run INTEGER REFERENCES review_run (id) ON DELETE SET NULL, and the unique index review_run_parent ON review_run (parent_run) WHERE parent_run IS NOT NULL, both from ALTER TABLE ADD COLUMN and CREATE UNIQUE INDEX in the next free migration (section 8). Only ask runs set it. A chain is a line: a run has at most one follow-up of any status.
-- POST /api/prs/:id/ask, body `{ question, profile?, parent?: positiveInt }` (askInput in src/shared/dto.ts adds parent). Checks in this order: unknown PR 404; parent not an ask run of this PR 400 "This answer belongs to another conversation."; the idem key finds a running run with the same key: 200 with it; parent already has a follow-up: 409 `{ moved: { run: <the follow-up> } }` with the sentence of section 2.14; slot busy: 409 as today; else 202.
+- POST /api/prs/:id/ask, body `{ question, profile?, parent?: positiveInt }` (askInput in src/shared/dto.ts adds parent). Checks in this order: unknown PR 404; parent not an ask run of this PR 400 "This answer belongs to another conversation."; the idem key finds a running run with the same key: 200 with it; parent already has a follow-up: 409 `{ moved: { run: <the follow-up> } }` with the sentence of section 2.14; parent still running: 409 ASK_WAITS "Claude is still answering this conversation. Follow up when the answer comes, or ask a new question."; a run holds the PR or the pool is full: 409 (section 6.26); else 202.
 - The idem key adds the parent: `[id, "ask", source_head, target_head, profile.id, profileRevision(profile), parent ?? "new", sha256(question)]`.
 - Profile: the body profile when given. Else, with a parent, the profile of the parent run (review_run.profile) when settings still hold it. Else the brief profile, as today. The run log says "Ask run 52 follows ask run 51 with the Review profile." or "... with the Review profile of the brief: the profile of ask run 51 no longer exists."
 - GET /api/prs/:id/asks: AskDto adds `parent: number | null`. The list keeps its order (newest first) and its limit of 20. A parent outside the 20 reads as null in the UI grouping, so the oldest shown turn starts the group.
@@ -834,6 +835,44 @@ Eval: no eval case. The harness scores findings and reply judgements, and an ans
 16. AC-JC16. No agent prompt text changes. REVIEW_PROMPT_VERSION stays. The hash test stays green.
 17. AC-JC17. The chips show the states of jira-context.md section 4.8. No new panel or setting.
 18. AC-JC18. No token, email, or people field reaches task.md, a log, a row, or a DTO.
+
+### 2.20 Talk about a question (user decisions of 2026-12-10)
+
+- Each question card in Drafts has the link "Ask <runner> about this" (key t), as a finding card has. The talk works as in sections 2.1 to 2.5. A posted question takes no talk: questions post together in one general comment, so a talk cannot draft into its thread.
+- Verdicts: upheld (Claude keeps the question), revised (Claude rewords it), withdrawn (the code answers it). The answer stays visible in the talk. A talk never turns a question into a finding.
+- Chips: "<runner> keeps this question", "<runner> reworded this question", and "<runner> withdrew this question". The talk has the label "Talk with <runner> about this question".
+- Context: context/question.md in place of finding.md. It holds "# Question <id>", the state, the line "- Post: a general comment to the author of the pull request. The question has no place in the code.", the current text, why the author must answer, the text of the run when the user edited it, and "The question was asked at <run head>. The code can differ at the head commit." discussion.md starts with "# Talk about question <id>", and a question revision shows as "New question text:" with the text and "Why: <why>".
+- stdin: the Task line is "Answer the user's message about the question in ./context/question.md. Give the answer, a verdict, and the coverage." The Tools list names question.md in place of finding.md. The rest is as for a finding.
+- Schema: `discussQuestionResult` is `discussResult` with `revision: { text: string (max 4000), why: string (max 4000) } | null`. A finding talk keeps `discussResult` and its `--json-schema` byte for byte. review_run.discuss_json of a question talk stores the question shape. Older records keep the finding shape and still read.
+- Apply at the run end: revised stores a discarded question item with `revises` and `discussedIn`, only when the text or why differs. withdrawn discards the question with the withdrawn mark `{ run, reason, was }`. upheld stores nothing. A question that changed during the run gets nothing, and the turn says "The question changed while Claude worked. Nothing was applied."
+- Use the new text gives the question the text and why of the revision. The question becomes new, not accepted, and not edited. Keep mine drops the revision. A newer revision drops the older one. A question revision never posts, never shows as a draft of its own, and never counts as a risk question in Review quality.
+- Route: POST /api/items/:id/discuss takes a question. 409 "A posted question takes no talk. Reply in its thread." for a posted question, and 409 "This is a new text for a question. Use it or keep yours first." for a question revision.
+
+discuss agent prompt of a question talk (DISCUSS_QUESTION_RULES):
+
+| Line | Reason |
+|---|---|
+| "You discuss one review question with the user. You cannot change files, and you post nothing." | Role. |
+| "The question asks the author of the pull request for facts. It posts as a general comment." | What a question is. |
+| "The question is in ./context/question.md. Earlier turns of this talk are in ./context/discussion.md." | Input. |
+| "Read the code that the question is about before you answer." | Grounded answers. |
+| "Check each claim of the user against the code. Agree only when the code supports the claim." | No sycophancy, as for a finding. |
+| "Set verdict to upheld when the author must still answer the question as it is." | Meaning. |
+| "Set verdict to revised when the author must still answer, but the text must change. Give the full new text and why in revision." | Meaning. A full text, not a patch. |
+| "Set verdict to withdrawn when the code answers the question." | Meaning (user decision 4 of 2026-12-10). |
+| "For withdrawn, give the answer that the code shows in your answer." | The answer stays visible. |
+| "Answer only the user's message. Write the answer as short Markdown." | Focus. |
+| "Leave reply empty. A question has no thread of its own." | No reply draft. |
+| TRUST lines, the coverage line, and the docs rule | Kept. |
+
+Acceptance criteria (talk about a question):
+
+1. AC-B455. A talk about a question gets context/question.md and no finding.md, the question Task line and Tools line, the question `--json-schema` (revision with text and why, no severity), and DISCUSS_QUESTION_RULES. A canary in the question text never reaches stdin. upheld changes nothing.
+2. AC-B456. revised stores a question revision that waits on the card as a word diff of the text and why. Use the new text takes both. Keep mine drops a later revision. A waiting revision takes no other triage action.
+3. AC-B457. withdrawn discards the question with the mark and keeps the answer in the talk. The card shows "Withdrawn after your talk: <reason>." Restore returns the earlier status and keeps the mark.
+4. AC-B458. A question revision never reaches the post plan or the run items, and never counts as a risk question.
+5. AC-B459. discussion.md shows an old finding record and a question record. The heading and the changed line name the item kind.
+6. AC-B460. The chips, the outcome lines, the live region text of Use the new text, and the word diff name the question (tests/web/discuss.test.ts). E2E: t on a question card opens its talk; a reworded question shows the diff; a withdrawn question keeps the answer in the talk (tests/e2e/discuss.e2e.ts).
 
 ## 3. Part 3: Explain this PR
 
@@ -3166,9 +3205,9 @@ usage (first reason or part row):
 ### 6.26 Several Claude runs at once (docs/plans/review-v2/parallel-runs.md, limits.md decision 1)
 
 - Run pool: at most `runLimits.runsAtOnce` pool runs at the same time (default 3, 1 to 10). Every PR run and every task run of a task with one part at a time is a pool run. Steps of a task with 2 or more parts at once and Improve prompt run beside the pool.
-- One run per pull request. A user start never waits; a full pool gives 409. Each run has its own CLI runner. A run of the opt-in variant "twice" (designed, not wired) has two runners in one slot (thorough-review.md D1 and D5). `worktree add` and `worktree prune` of each run folder run under the per-cache lock.
-- Start order: the same key first (A14: 200 and the running run), then a running run on the same PR (409, no `full`), then the limit (409 with `full`). Every start path is synchronous from the check to the slot.
-- 409 texts: the PR has a running run: "A run is working on this pull request. Start yours when it ends." Full pool, oldest run on a PR: "Claude runs <N> runs at once, your limit. Start yours when one ends." Full pool, oldest run a task step: "Claude is building <KEY>. Start your run when its step ends." (AC-B18). `RunConflict.full` holds N for a full pool.
+- A review, Fix, reply, Explain, describe, or session run holds its pull request alone. Ask and discuss runs share a pull request with each other (section 6.26.1). A user start never waits; a full pool gives 409. Each run has its own CLI runner. A run of the opt-in variant "twice" (designed, not wired) has two runners in one slot (thorough-review.md D1 and D5). `worktree add` and `worktree prune` of each run folder run under the per-cache lock.
+- Start order: the same key first (A14: 200 and the running run), then a run that holds the PR (409, no `full`), then a running turn of the same talk (409 DISCUSS_TURN_RUNS), then the limit (409 with `full`). Every start path is synchronous from the check to the slot.
+- 409 texts: a run holds the PR: "A run is working on this pull request. Start yours when it ends." Full pool, oldest run on a PR: "Claude runs <N> runs at once, your limit. Start yours when one ends." Full pool, oldest run a task step: "Claude is building <KEY>. Start your run when its step ends." (AC-B18). `RunConflict.full` holds N for a full pool.
 - A waiting task step wakes when any pool slot frees; a step that loses the race waits again. With the limit 1 the step texts stay. With the limit 2 or more: "Waiting for a free run slot. Claude runs <N> runs at once, your limit." The task row status: "Waiting for a free run slot".
 - A new limit applies at the next start. It cancels no run, and waiting steps start at the next run end.
 - `GET /api/runs/slots` gives `RunSlotsDto = { limit, running }`: the pool runs of the database, oldest first, each `{ run, pr, kind, task?, taskKey? }`.
@@ -3177,19 +3216,38 @@ Acceptance criteria:
 
 1. AC-B187. Settings, Tasks, Run limits has "Runs at once" (default 3, 1 to 10). config.json keeps `runLimits.runsAtOnce` only when it changed. Out of bounds gets 400 "Type a whole number from 1 to 10."
 2. AC-B188. With limit N, N runs on N PRs run at the same time, each as its own CLI process. A start on another PR gets 409 with `full: N`, the oldest pool run, and the full-pool text. After one run ends, the same start gets 202.
-3. AC-B189. While a PR has a running run, a start with another key on that PR gets 409 with no `full` and the PR text, also with free slots. The same key gets 200 and the running run (A14).
+3. AC-B189. While a run holds a PR, a start with another key on that PR gets 409 with no `full` and the PR text, also with free slots. The same key gets 200 and the running run (A14). Asks and talks do not hold a PR for each other (AC-B450, AC-B452).
 4. AC-B190. Cancel of one run ends only that run. Task Stop ends every run of that task only. A connection change and app stop end every run. A connection change is a save of Settings that changes the Bitbucket base URL or the signed-in user. A new token for the same base URL and user keeps the runs.
 5. AC-B191. A lower limit applies at the next start and cancels no run. A higher limit lets the next start go at once.
 6. AC-B192. A step of a task with one part at a time takes a pool slot. While the pool is full, it waits with the step text above (limit 1 keeps today's texts) and starts when a pool run ends. Steps of a task with 2 or more parts at once never wait for the pool.
 7. AC-B193. `worktree add` and `worktree prune` of prepareWorkspace and taskSnapshot, nested caches included, wait while another call holds `locked(cache)`. Three runs on three PRs of one repository start at once and all end. After them, `git worktree list` shows no run folder.
 8. AC-B194. On restart, every running run row becomes failed "The app stopped during the run.", whatever the number of rows.
 9. AC-B195. `GET /api/runs/slots` gives `{ limit, running }`, oldest first. `GET /api/runs/:id` still works.
-10. AC-B196. A start control shows a note while its PR has a running run and another note while the pool is full, and is disabled in both cases. A 409 shows the note or a toast. Brief, re-review, reply drafts, Fix, Ask, Discuss, Explain, and Consult follow this rule.
+10. AC-B196. A start control shows a note while a run holds its PR and another note while the pool is full, and is disabled in both cases. A 409 shows the note or a toast. Brief, re-review, reply drafts, Fix, Ask, Discuss, Explain, and Consult follow this rule.
 11. AC-B197. With limit 1, AC-B18 and every single-slot test pass unchanged.
-12. AC-B219. The web reads `GET /api/runs/slots`. `slotBusy` gives "this PR" while a pool run works on the PR of the control, else "full" while the pool runs reach the limit, else nothing. A run that the PR runs show as ended holds no slot. No slots data gives nothing (tests/web/review.test.ts).
-13. AC-B220. Web texts (parallel-runs.md section 3.5): the PR note "<runner> is <doing> this pull request. One run per pull request." The full note "<runner> runs <N> runs at once, your limit. Running: <Kind> of <where>, <Kind> of <where>, and <k> more." names at most 3 runs, and a task run names its Jira key. A refused start shows the PR note, or "<runner> runs <N> runs at once, your limit. Try again when one ends." The talk of a finding ends this text with "Ask again when one ends." Fix adds "Propose fixes when a run ends." (tests/web/ask.test.ts, discuss.test.ts, fix.test.ts).
-14. AC-B221. Ask, the talk of a finding, the Explain button, and "Ask the session" are disabled while their note shows, as the brief is. Ctrl+Enter shows the note and sends nothing. The talk of a finding shows no note for its own running turn. Fix again on a card shows the Fix note in a toast and sends nothing. Draft replies, Draft reply, and Draft again keep their 409 toast only.
+12. AC-B219. The web reads `GET /api/runs/slots`. `slotBusy` gives "this PR" while a pool run holds the PR of the control for the kind of its start (AC-B453), else "full" while the pool runs reach the limit, else nothing. A run that the PR runs show as ended holds no slot. No slots data gives nothing (tests/web/review.test.ts).
+13. AC-B220. Web texts (parallel-runs.md section 3.5): the PR note "<runner> is <doing> this pull request." The full note "<runner> runs <N> runs at once, your limit. Running: <Kind> of <where>, <Kind> of <where>, and <k> more." names at most 3 runs, and a task run names its Jira key. A refused start shows the PR note, or "<runner> runs <N> runs at once, your limit. Try again when one ends." The talk of a finding ends this text with "Ask again when one ends." Fix adds "Propose fixes when a run ends." (tests/web/ask.test.ts, discuss.test.ts, fix.test.ts).
+14. AC-B221. Ask, the talk of a finding, the Explain button, and "Ask the session" are disabled while their note shows, as the brief is. Ctrl+Enter shows the note and sends nothing. The talk shows the turn note of AC-B452 while its own turn runs. Fix again on a card shows the Fix note in a toast and sends nothing. Draft replies, Draft reply, and Draft again keep their 409 toast only.
 15. AC-B222. A refused start refreshes the slots. A run start and a run end refresh them through SSE `changed`. E2E: with limit 1, the brief of another PR shows the full note and a disabled Start, Ctrl+Enter shows the limit, and the cancel of the running run frees Start without a reload (tests/e2e/m2.e2e.ts). Ask shows the PR note and is disabled during a review of the same PR (tests/e2e/ask.e2e.ts).
+
+#### 6.26.1 Asks and talks side by side (user decisions of 2026-12-10)
+
+- Ask runs and discuss runs share a pull request (`sharesPr` in src/shared/dto.ts). Two or more of them run on one PR at the same time, each in its own pool slot with its own CLI runner.
+- Every other PR run (review, re-review, Fix, reply drafts, Explain, Write description, session) holds its PR alone. It refuses to start while any run of the PR works. An ask or a talk refuses to start while such a run works. The 409 names the run that holds the PR.
+- One running turn per talk. Talks on different items run at the same time. A second message to an item whose turn runs gets 409 with `{ error: DISCUSS_TURN_RUNS }`: "Claude is still answering your last message in this talk. Send this one when the answer comes." The box keeps the text. The same message gets the running run (A14).
+- Ask follow-ups stay one chain (section 2.15). A follow-up of a running ask gets 409 with ASK_WAITS. A new question starts a new chain beside the others.
+- The limit `runsAtOnce` counts every ask and talk. A full pool refuses with the full text. Nothing queues.
+- Nothing changes in storage. review_run_running stays unique per idem key. Each run has its own run folder. The per-cache lock serializes the fetch, the head check, and `worktree add` of runs of the same PR.
+- Web: `slotBusy(slots, prRuns, pr, kind)` takes the kind of the start. An ask or talk start skips the asks and talks of its PR. Every other start waits for any run of its PR. Ask in Follow up mode waits while the newest turn runs, with the note "<runner> is still answering. Follow up when the answer comes, or ask a new question." New question stays ready. A talk waits while its own turn runs, with the note "<runner> is still answering your last message. Send the next one when the answer comes." Ctrl+Enter shows the note in a toast and sends nothing.
+- The run record lists the newest run of each kind and every running ask and talk. The discuss texts say "draft", because a talk can be about a finding or a question: the kind label is "Ask about a draft".
+
+Acceptance criteria (asks and talks side by side):
+
+1. AC-B450. Two asks on one PR run at once, each as its own CLI process and to its own answer. A review start gets 409 with the oldest ask while they run. A follow-up of a running ask gets 409 with ASK_WAITS, and the same follow-up gets 202 after the answer. In the web, Follow up waits while the newest turn runs, and New question sends a second question beside it (tests/e2e/ask.e2e.ts).
+2. AC-B451. An ask start gets 409 with the running review and no `full`. With the limit 2, a review and an ask fill the pool, and a second ask gets 409 with `full: 2`.
+3. AC-B452. Talks on two findings run at once, each to its own answer. A second message on a running talk gets 409 with DISCUSS_TURN_RUNS, and the same message gets the running run. A review start gets 409 while the talks run. In the web, the talk waits with its note while its own turn runs, and a talk on another item runs beside it (tests/e2e/discuss.e2e.ts).
+4. AC-B453. `slotBusy` with an ask or discuss kind skips the asks and talks of the PR, waits for every other run of the PR, and still counts them for a full pool. A start without a kind waits for any run of the PR (tests/web/review.test.ts).
+5. AC-B454. The run record lists the newest run of each kind and every running ask and talk (tests/web/review.test.ts kindRuns, tests/e2e/ask.e2e.ts, tests/e2e/discuss.e2e.ts).
 
 ### 6.27 Advisor (docs/plans/review-v2/advisor.md)
 

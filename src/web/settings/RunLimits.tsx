@@ -39,7 +39,7 @@ const FIELDS: Record<RunLimitKey, { label: string; unit: string; help: (runner: 
     label: "Runs at once",
     unit: "runs",
     help: (r) =>
-      `Reviews, Explain, Ask, Fix, and task steps share this number. Each pull request has one run at a time. Builds of 2 or more sub-tasks at once run beside it. More runs use your ${r} usage faster.`,
+      `Reviews, Explain, Ask, Fix, and task steps share this number. Builds of 2 or more sub-tasks at once run beside it. A review, Fix, or reply holds its pull request alone. Questions and talks on one pull request run side by side. More runs use your ${r} usage faster.`,
   },
   sessionContextCap: {
     label: "Session context cap",

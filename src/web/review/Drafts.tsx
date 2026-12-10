@@ -108,9 +108,9 @@ export type DraftCtx = {
   // Your own PR: opens the Fix list with only this finding ticked. null: a PR of another author.
   onFix: ((id: number) => void) | null;
   triage: TriageCtx;
-  // spec.md section 2.1: the link "Ask <runner> about this" opens or closes the talk under a finding card.
+  // spec.md sections 2.1 and 2.20: the link "Ask <runner> about this" opens or closes the talk under a finding or question card.
   talk: { toggle: (id: number) => void };
-  // Use the new text and Keep mine of a changed finding. take: rev replaces the text of it. keep: rev goes.
+  // Use the new text and Keep mine of a changed finding or question. take: rev replaces the text of it. keep: rev goes.
   revision: { take: (rev: ReviewItemDto, it: ReviewItemDto) => void; keep: (rev: ReviewItemDto) => void };
 };
 
@@ -156,7 +156,7 @@ export const Draft = memo(function Draft({
   const label = !f
     ? closed
       ? `Discarded question${explained ? ", from Explain" : ""}`
-      : `Question from ${short}${explained ? ", from Explain" : ""}${accepted ? ", accepted" : ""}`
+      : `Question from ${short}${explained ? ", from Explain" : ""}${accepted ? ", accepted" : ""}${it.revised ? ". A new text waits." : ""}`
     : closed
       ? closed === "Discarded"
         ? `Discarded draft. ${where}.`
@@ -242,7 +242,7 @@ export const Draft = memo(function Draft({
           (f ? (
             <FindingBody it={it} mode={mode} busy={busy} fix={fix} talk={talk} ctx={ctx} />
           ) : (
-            <QuestionBody it={it} mode={mode} busy={busy} ctx={ctx} />
+            <QuestionBody it={it} mode={mode} busy={busy} talk={talk} ctx={ctx} />
           ))}
       </div>
     </article>
@@ -387,10 +387,14 @@ function FindingBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean
   );
 }
 
-// prototype pr-view-v4 draft 14. The body is the question as it will post. why stays as the runner wrote it.
-// publish/plan.ts generalText puts the questions into one general comment.
-function QuestionBody({ it, mode, busy, ctx }: { it: ReviewItemDto; mode: TriageMode; busy: boolean; ctx: DraftCtx }) {
+// prototype pr-view-v4 draft 14. The body is the question as it will post. why stays as the runner wrote it, or as a talk reworded it.
+// publish/plan.ts generalText puts the questions into one general comment. talk: the open talk under the card (spec.md section 2.20).
+function QuestionBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean; talk: ReactNode; ctx: DraftCtx }) {
+  const { it, mode, busy, ctx } = props;
   const p = it.payload as Question;
+  const short = ctx.meta.runner.short;
+  const withdrawn = withdrawnNote(it);
+  const rev = it.revised;
   return (
     <div className={body}>
       {mode === "edit" && it.status !== "discarded" ? (
@@ -404,9 +408,31 @@ function QuestionBody({ it, mode, busy, ctx }: { it: ReviewItemDto; mode: Triage
             <Inline text={p.why} />
           </p>
           <p className={note}>A question for {ctx.asker}. It posts as a general comment.</p>
-          <Acts it={it} busy={busy} flush ctx={ctx.triage} />
+          {withdrawn && (
+            <p className={note} data-withdrawn>
+              <Inline text={withdrawn} />
+            </p>
+          )}
+          <Acts
+            it={it}
+            busy={busy}
+            flush
+            ctx={ctx.triage}
+            always={<TalkLink it={it} open={!!props.talk} runner={short} onClick={() => ctx.talk.toggle(it.id)} />}
+          />
+          {rev && (
+            <FindingRevision
+              it={it}
+              rev={rev}
+              busy={busy}
+              runner={short}
+              onTake={() => ctx.revision.take(rev, it)}
+              onKeep={() => ctx.revision.keep(rev)}
+            />
+          )}
         </>
       )}
+      {props.talk}
     </div>
   );
 }

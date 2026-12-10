@@ -26,7 +26,7 @@ const linkish = "rl-hit inline-flex w-fit cursor-pointer items-center gap-1 roun
 export function WriteDescriptionButton({ pr, runner, announce }: DescribeProps) {
   const q = useDescribe(pr);
   const start = useStartDescribe(pr);
-  const { note: busy, refused } = useSlots(pr, runner, (run) => run === q.data?.run.id);
+  const { note: busy, refused } = useSlots(pr, runner, { own: (run) => run === q.data?.run.id });
   const running = q.data?.run.status === "running";
   const fail = (description: string) => toast.add({ title: "Write description did not start", description });
   const begin = () => {

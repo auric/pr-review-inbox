@@ -58,8 +58,8 @@ export type ReviewApi = {
   fixFinding(id: number, key?: boolean): void;
   // Plan r2 UI-DIFF: opens a draft and focuses it, for "Go to draft" in the diff.
   openDraft(id: number): void;
-  // Key t (docs/plans/review-v2/spec.md section 2.1): the talk about the focused finding, or about the posted finding of the focused
-  // thread, with the focus in its box.
+  // Key t (docs/plans/review-v2/spec.md sections 2.1 and 2.20): the talk about the focused finding or question, or about the posted
+  // finding of the focused thread, with the focus in its box.
   discuss(): void;
   // The layer that Esc closes first, for focus at target.
   layer(target: EventTarget | null): Layer;
@@ -99,7 +99,7 @@ export type ReviewUi = {
 const detailOf = (r: RunDto | null, d: RunDetail | undefined): RunDetail | null =>
   r ? (d?.run.id === r.id ? { ...d, run: { ...d.run, stale: r.stale } } : { run: r, events: [], items: [] }) : null;
 
-// The box of the talk about a finding (Discuss.tsx Talk).
+// The box of the talk about a finding or a question (Discuss.tsx Talk).
 const boxOf = (item: number) => `talk-${item}-box`;
 
 const without = (s: ReadonlySet<number>, v: number): ReadonlySet<number> => {
@@ -165,7 +165,7 @@ export function useReview(
   const replyItems = replies.data ?? NO_ITEMS;
   const summary = detail?.run.summary;
   const tr = useTriage(pr, { meta, items, summary, replyItems, threads: o.threads, announce: o.announce, focusAfter });
-  const { triage, ds, groups, list, openDraft, triageCtx, onTriage } = tr;
+  const { triage, ds, qs, groups, list, openDraft, triageCtx, onTriage } = tr;
 
   const onLog = useRef(openLog);
   onLog.current = openLog;
@@ -280,7 +280,7 @@ export function useReview(
   const talkCards = useMemo(() => {
     const out = new Map<number, ReactNode>();
     for (const id of talkItems) {
-      const it = ds.find((x) => x.id === id);
+      const it = ds.find((x) => x.id === id) ?? qs.find((x) => x.id === id);
       const close = () => {
         setTalkItems((s) => without(s, id));
         focusAfter({ id: `talk-link-${id}`, block: "nearest", flash: false });
@@ -288,7 +288,7 @@ export function useReview(
       if (it) out.set(id, <Talk it={it} onClose={close} ctx={talkCtx} />);
     }
     return out;
-  }, [talkItems, ds, talkCtx, focusAfter]);
+  }, [talkItems, ds, qs, talkCtx, focusAfter]);
   const openThreadTalk = (thread: number) => {
     const t = talkable.get(thread);
     if (!t) return;
@@ -398,15 +398,12 @@ export function useReview(
     openDraft,
     discuss() {
       const at = document.activeElement;
-      const d = Number(at?.closest("[data-draft]")?.getAttribute("data-draft"));
+      const card = at?.closest("[data-draft], [data-draft-question]");
+      const d = Number(card?.getAttribute("data-draft") ?? card?.getAttribute("data-draft-question"));
       if (d) return openTalk(d);
       const t = Number(at?.closest("[data-thread]")?.getAttribute("data-thread"));
       if (t && talkable.has(t)) return openThreadTalk(t);
-      toast.add({
-        title: at?.closest("[data-draft-question]")
-          ? `A question has no talk. Move to a finding. Then t asks ${short} about it.`
-          : `Move to a finding first. Then t asks ${short} about it.`,
-      });
+      toast.add({ title: `Move to a finding or a question first. Then t asks ${short} about it.` });
     },
     layer(target) {
       const inSheet = target instanceof Node && !!document.getElementById("run-log")?.contains(target);

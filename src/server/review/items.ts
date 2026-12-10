@@ -16,6 +16,7 @@ import {
   type FindingPayload,
   type FixedMark,
   moveChoices,
+  type QuestionPayload,
   type ReplyPayload,
   type SessionMark,
   type WithdrawnMark,
@@ -64,7 +65,7 @@ const ROLLBACK = new Error("rollback");
 export function triage(db: Database, id: number, input: ItemActionInput, at = Date.now()): TriageResult {
   const row = db.query(SQL.item).get({ id }) as Row | null;
   if (!row) return { status: 404 };
-  const dto = (r: Row) => (r.kind === "reply" || r.kind === "finding" ? withRevision(r, revisions(db, r.pr)) : toItemDto(r));
+  const dto = (r: Row) => withRevision(r, revisions(db, r.pr));
   const conflict = (error: string): TriageResult => ({ status: 409, conflict: { error, item: dto(row) } });
   if (row.status === "posted") return conflict("The item is posted.");
   if (row.revision !== input.revision) return conflict(CHANGED);
@@ -83,6 +84,9 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
   const next = { ...row };
   const reply = row.kind === "reply" ? (JSON.parse(row.payload_json) as ReplyPayload) : null;
   const finding = row.kind === "finding" ? (JSON.parse(row.payload_json) as FindingPayload) : null;
+  const question = row.kind === "question" ? (JSON.parse(row.payload_json) as QuestionPayload) : null;
+  // docs/plans/review-v2/spec.md section 2.20: a question takes revisions as a finding does.
+  const talked = finding ?? question;
   const ticked = reply?.resolveTick === true;
   // A "Fixed in" draft of an undone commit can never post (outbox.ts fixCheck), so it stays discarded.
   if (reply?.fix && input.action !== "discard" && input.action !== "keep-mine" && db.query(SQL.undone).get({ id: reply.fix.id }))
@@ -90,8 +94,8 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
   // A waiting revision takes only Use revision and Keep mine. Its own triage would break the one-open-draft rule. A revision of a
   // finding is no finding of its own (docs/plans/review-v2/spec.md section 2.2).
   if (reply?.revises !== undefined && !revisionAction) return { status: 400, error: "Use the revision or keep your draft first." };
-  if (finding?.revises !== undefined && !revisionAction) return { status: 400, error: "Use the new text or keep yours first." };
-  if (reply?.dropped || finding?.dropped) return conflict("A newer revision or Keep mine dropped this revision.");
+  if (talked?.revises !== undefined && !revisionAction) return { status: 400, error: "Use the new text or keep yours first." };
+  if (reply?.dropped || talked?.dropped) return conflict("A newer revision or Keep mine dropped this revision.");
   // docs/plans/thread-outcome.md P9: an out-of-date draft cannot post (outbox.ts blockedDrafts), so no action approves its text.
   const approves = input.action === "accept" || input.action === "edit" || input.action === "plain";
   // docs/plans/review-v3.md D1: the app never posts a pre-existing finding (publish/plan.ts skips it too).
@@ -201,9 +205,9 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
       break;
     }
     case "use-revision":
-      return finding ? takeFindingRevision(db, row, finding, input.draft) : takeRevision(db, row, reply, input.draft, at);
+      return talked ? takeFindingRevision(db, row, talked, input.draft) : takeRevision(db, row, reply, input.draft, at);
     case "keep-mine": {
-      const of = reply?.revises ?? finding?.revises;
+      const of = reply?.revises ?? talked?.revises;
       if (of === undefined) return { status: 400, error: "Only a revision of your draft can go." };
       if (!db.query(SQL.dropRevision).run({ id, revision: input.revision }).changes) return conflict(CHANGED);
       const mine = db.query(SQL.item).get({ id: of }) as Row | null;
@@ -293,16 +297,20 @@ function takeRevision(db: Database, row: Row, reply: ReplyPayload | null, draft:
 
 // docs/plans/review-v2/spec.md section 2.5: Use the new text of a finding. The finding takes the severity, title, and body of the
 // revision in place, so its ID, place, posts, and talk stay. It becomes new, not accepted, and not edited. The revision stops waiting.
-// draft: the finding revision on screen.
-function takeFindingRevision(db: Database, row: Row, rev: FindingPayload, draft: number): TriageResult {
+// A question takes the text and why of its revision the same way (section 2.20). draft: the revision of the item on screen.
+function takeFindingRevision(db: Database, row: Row, rev: FindingPayload | QuestionPayload, draft: number): TriageResult {
   const conflict = (error: string): TriageResult => ({ status: 409, conflict: { error, item: toItemDto(row) } });
-  if (rev.revises === undefined) return { status: 400, error: "Only a new text of a finding can replace it." };
+  const what = row.kind === "question" ? "question" : "finding";
+  if (rev.revises === undefined) return { status: 400, error: `Only a new text of a ${what} can replace it.` };
   const mine = db.query(SQL.item).get({ id: rev.revises }) as Row | null;
   if (!mine || (mine.status !== "new" && mine.status !== "accepted"))
-    return conflict("The finding is not open now. Keep mine drops the new text.");
-  if (mine.revision !== draft) return conflict("The finding changed on another page. Check it again.");
-  const was = JSON.parse(mine.payload_json) as FindingPayload;
-  const payload: FindingPayload = { ...was, severity: rev.severity, title: rev.title, body: rev.body, revisedBy: row.id };
+    return conflict(`The ${what} is not open now. Keep mine drops the new text.`);
+  if (mine.revision !== draft) return conflict(`The ${what} changed on another page. Check it again.`);
+  const was = JSON.parse(mine.payload_json) as FindingPayload & QuestionPayload;
+  const payload =
+    "severity" in rev
+      ? { ...was, severity: rev.severity, title: rev.title, body: rev.body, revisedBy: row.id }
+      : { ...was, text: rev.text, why: rev.why, revisedBy: row.id };
   const swap = db.transaction(() => {
     if (!db.query(SQL.dropRevision).run({ id: row.id, revision: row.revision }).changes) return false;
     const r = db.query(SQL.update).run({

@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Discuss a finding (docs/plans/review-v2/spec.md sections 2.2 to 2.5): the turns of a finding, the thread of a posted finding, and the
-// apply of a discuss result at the run end. jobs.ts runs each turn as one run in the run slot. Nothing here posts.
+// Discuss a finding or a question (docs/plans/review-v2/spec.md sections 2.2 to 2.5 and 2.20): the turns of an item, the thread of a
+// posted finding, and the apply of a discuss result at the run end. jobs.ts runs each turn as one run in the run slot. Nothing here posts.
 import type { Database } from "bun:sqlite";
 import type { DiscussTurnDto, ItemStatus } from "../../shared/dto";
 import { isMe } from "../../shared/me";
-import type { DiscussRecord, DiscussResult, FindingPayload, ReplyPayload, WithdrawnMark } from "../../shared/review";
+import type {
+  DiscussRecord,
+  DiscussResult,
+  FindingPayload,
+  FindingRevision,
+  QuestionPayload,
+  QuestionRevision,
+  ReplyPayload,
+  WithdrawnMark,
+} from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
 import type { DiscussTurnRow } from "./context-files";
 import { checkCites, liveThreads, type NoteRow, toNoteDto } from "./notes";
@@ -26,12 +35,12 @@ const SQL = {
   thread: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr AND root_id = $root`,
   notes: "SELECT * FROM pr_note WHERE run = $run AND deleted_at IS NULL AND state = 'proposed' ORDER BY created_at, id",
-  // A newer revision of a finding ends the wait of the older ones. shared/review.ts says why the rows stay.
+  // A newer revision of a finding or a question ends the wait of the older ones. shared/review.ts says why the rows stay.
   dropRevisions: `UPDATE review_item SET payload_json = json_set(payload_json, '$.dropped', json('true')), revision = revision + 1
-    WHERE kind = 'finding' AND status = 'discarded' AND json_extract(payload_json, '$.revises') = $finding
+    WHERE kind IN ('finding', 'question') AND status = 'discarded' AND json_extract(payload_json, '$.revises') = $finding
       AND json_extract(payload_json, '$.dropped') IS NULL`,
   revision: `INSERT INTO review_item (run, kind, payload_json, body, path, side, line, line_end, anchor_state, excerpt_json, status, thread, edited)
-    VALUES ($run, 'finding', $payload, $body, $path, $side, $line, $line_end, $anchor_state, $excerpt_json, 'discarded', NULL, 0) RETURNING id`,
+    VALUES ($run, $kind, $payload, $body, $path, $side, $line, $line_end, $anchor_state, $excerpt_json, 'discarded', NULL, 0) RETURNING id`,
   withdraw: `UPDATE review_item SET status = 'discarded', payload_json = $payload, revision = revision + 1
     WHERE id = $id AND revision = $revision AND status = $status`,
   draft: "SELECT id FROM review_item WHERE run = $run AND kind = 'reply' AND thread = $thread ORDER BY id DESC LIMIT 1",
@@ -47,10 +56,11 @@ export const turnCount = (db: Database, item: number) => (db.query(SQL.count).ge
 export const earlierTurns = (db: Database, item: number, run: number) =>
   (db.query(SQL.turns).all({ item }) as TurnRow[]).filter((t) => t.id < run);
 
-// item: the finding. run: the run of the finding. revision, status: the finding at the start. thread: the thread of a posted finding
-// with a live message, else null. paths: the path and the old path of the finding, for the sort of ./context/pr-context.md.
+// item: the finding or question. run: the run of the item. revision, status: the item at the start. thread: the thread of a posted
+// finding with a live message, else null. paths: the path and the old path of the finding, for the sort of ./context/pr-context.md.
 export type DiscussStart = {
   item: number;
+  kind: "finding" | "question";
   run: number;
   revision: number;
   status: ItemStatus;
@@ -110,7 +120,7 @@ export type DiscussPlan = {
 
 const sameText = (a: string | undefined, b: string | undefined) => (a ?? "").trim() === (b ?? "").trim();
 
-// spec.md section 2.5. Reads only. A finding that changed during the run (an edit, an accept, a discard, a post) gets nothing.
+// spec.md sections 2.5 and 2.20. Reads only. An item that changed during the run (an edit, an accept, a discard, a post) gets nothing.
 export function planDiscuss(db: Database, run: { id: number; pr: number }, s: DiscussStart, r: DiscussResult): DiscussPlan {
   const cited = checkCites(r.cites, s.thread?.thread ?? null, new Set(liveThreads(db, run.pr, null).keys()), "the answer");
   const record = { verdict: r.verdict, reason: r.reason, revision: r.revision, reply: r.reply, cites: cited.cites };
@@ -158,17 +168,28 @@ export function planDiscuss(db: Database, run: { id: number; pr: number }, s: Di
     return plan;
   }
   if (r.verdict !== "revised") return plan;
-  const rev = r.revision;
-  if (!rev) return { ...plan, skipped: [...plan.skipped, "The answer changed the point but gave no new text. Nothing was stored."] };
-  // The current text is the user's text when the user edited the finding.
-  if (rev.severity === p.severity && sameText(rev.title, p.title) && sameText(rev.body, cur.body)) return plan;
-  const payload: FindingPayload = { ...p, severity: rev.severity, title: rev.title, body: rev.body, revises: cur.id, discussedIn: run.id };
+  if (!r.revision) return { ...plan, skipped: [...plan.skipped, "The answer changed the point but gave no new text. Nothing was stored."] };
+  // The current text is the user's text when the user edited the item.
+  let payload: FindingPayload | QuestionPayload;
+  let body: string;
+  if (s.kind === "question") {
+    const rev = r.revision as QuestionRevision;
+    const q = p as unknown as QuestionPayload;
+    if (sameText(rev.text, cur.body) && sameText(rev.why, q.why)) return plan;
+    payload = { ...q, text: rev.text, why: rev.why, revises: cur.id, discussedIn: run.id };
+    body = rev.text;
+  } else {
+    const rev = r.revision as FindingRevision;
+    if (rev.severity === p.severity && sameText(rev.title, p.title) && sameText(rev.body, cur.body)) return plan;
+    payload = { ...p, severity: rev.severity, title: rev.title, body: rev.body, revises: cur.id, discussedIn: run.id };
+    body = rev.body;
+  }
   plan.revision = {
     run: cur.run,
     item: {
-      kind: "finding",
+      kind: s.kind,
       payload_json: JSON.stringify(payload),
-      body: rev.body,
+      body,
       path: cur.path,
       side: cur.side,
       line: cur.line,
@@ -196,6 +217,7 @@ export function applyDiscuss(db: Database, run: number, s: DiscussStart, plan: D
     const it = plan.revision.item;
     const r = db.query(SQL.revision).get({
       run: plan.revision.run,
+      kind: it.kind,
       payload: it.payload_json,
       body: it.body,
       path: it.path,

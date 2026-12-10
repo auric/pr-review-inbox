@@ -147,7 +147,7 @@ describe("ask runs", () => {
   );
 
   test(
-    "202 then 200 for the same question; 409 for another question or a review; cancel ends the run with no items",
+    "202 then 200 for the same question; 202 for another question beside it (AC-B450); 409 for a review; cancel ends each run with no items",
     async () => {
       const h = await setup();
       h.scenario({ hang: true });
@@ -156,23 +156,28 @@ describe("ask runs", () => {
       const again = await h.ask(" What changes? ");
       expect(again.status).toBe(200);
       expect(again.body.id).toBe(first.body.id);
+      // spec.md section 6.26.1: another question runs beside the first one. A review still waits for both.
       const other = await h.ask("Something else?");
-      expect(other.status).toBe(409);
-      expect(other.body.running).toEqual({ run: first.body.id, pr: h.pr, kind: "ask" });
-      expect((await h.json<Start>(`/api/prs/${h.pr}/review`, { method: "POST" })).status).toBe(409);
+      expect(other.status).toBe(202);
+      const review = await h.json<Start>(`/api/prs/${h.pr}/review`, { method: "POST" });
+      expect([review.status, review.body.running]).toEqual([409, { run: first.body.id, pr: h.pr, kind: "ask" }]);
 
-      expect(await waitFor(() => h.calls().some((c) => c.childPid))).toBe(true);
+      expect(await waitFor(() => h.calls().filter((c) => c.childPid).length === 2)).toBe(true);
       // The workspace holds agents.json only while the run is active.
       const c = h.runCalls()[0] as Call;
       const agents = JSON.parse(readFileSync(flag(c.argv, "--agents"), "utf8")) as Record<string, { tools: string[] }>;
       expect(Object.keys(agents)).toEqual(["rl-main"]);
       expect(agents["rl-main"]?.tools.some((t) => t.startsWith("Agent"))).toBe(false);
       expect(agents["rl-main"]?.tools).toContain("mcp__learn__docs_search");
-      expect((await h.json(`/api/runs/${first.body.id}/cancel`, { method: "POST" })).status).toBe(202);
-      const d = await h.finish(first.body.id);
-      expect(d.run).toMatchObject({ kind: "ask", status: "cancelled", hasRaw: true });
-      expect(d.items).toEqual([]);
-      expect((await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body).toMatchObject([{ answer: null }]);
+      // finish() waits for every run, so both cancels go first.
+      for (const id of [first.body.id, other.body.id])
+        expect((await h.json(`/api/runs/${id}/cancel`, { method: "POST" })).status).toBe(202);
+      for (const id of [first.body.id, other.body.id]) {
+        const d = await h.finish(id);
+        expect(d.run).toMatchObject({ kind: "ask", status: "cancelled", hasRaw: true });
+        expect(d.items).toEqual([]);
+      }
+      expect((await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body).toMatchObject([{ answer: null }, { answer: null }]);
     },
     SLOW,
   );

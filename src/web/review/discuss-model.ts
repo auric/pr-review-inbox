@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Pure rules of a talk about a finding (docs/plans/review-v2/spec.md section 2.1). No DOM access, so bun test runs them directly.
+// Pure rules of a talk about a finding or a question (docs/plans/review-v2/spec.md sections 2.1 and 2.20). No DOM access, so bun test
+// runs them directly.
 import {
   DISCUSS_CHANGED,
+  DISCUSS_CHANGED_QUESTION,
   type DiscussTurnDto,
   type PostDto,
   type ReviewItemDto,
@@ -11,13 +13,17 @@ import {
   type RunDto,
   type RunKind,
 } from "../../shared/dto";
-import { type DiscussVerdict, type FindingPayload, MAX_DISCUSS_MESSAGES } from "../../shared/review";
+import { type DiscussVerdict, type FindingPayload, MAX_DISCUSS_MESSAGES, type QuestionPayload } from "../../shared/review";
 import { fullText } from "../ask/model";
 import { type DiffLine, wordDiff } from "../lib/textdiff";
 import { KIND_LABEL, plural, RUN_TEXT, SEVERITY } from "./model";
 
-// The chip of an answer. The words carry the state, so the icon only repeats it.
-export function verdictChip(v: DiscussVerdict, runner: string): string {
+// The chip of an answer. The words carry the state, so the icon only repeats it. question: the talk is about a question item.
+export function verdictChip(v: DiscussVerdict, runner: string, question = false): string {
+  if (question) {
+    if (v === "upheld") return `${runner} keeps this question`;
+    return v === "revised" ? `${runner} reworded this question` : `${runner} withdrew this question`;
+  }
   if (v === "upheld") return `${runner} keeps this point`;
   return v === "revised" ? `${runner} changed this point` : `${runner} withdrew this point`;
 }
@@ -29,7 +35,7 @@ export type TurnView =
   | { kind: "failed"; text: string }
   | { kind: "cancelled" };
 
-export function turnView(t: DiscussTurnDto, runner: string): TurnView {
+export function turnView(t: DiscussTurnDto, runner: string, question = false): TurnView {
   switch (t.status) {
     case "running":
       return { kind: "running", startedAt: t.at };
@@ -38,7 +44,7 @@ export function turnView(t: DiscussTurnDto, runner: string): TurnView {
     case "failed":
       return { kind: "failed", text: `${RUN_TEXT.discuss.failed} ${t.error?.trim() || "No reason was recorded."}` };
     default:
-      return { kind: "answered", chip: t.verdict ? verdictChip(t.verdict, runner) : null, answer: t.answer, reason: t.reason };
+      return { kind: "answered", chip: t.verdict ? verdictChip(t.verdict, runner, question) : null, answer: t.answer, reason: t.reason };
   }
 }
 
@@ -51,7 +57,10 @@ export function startedText(startedAt: number, now: number): string {
 // The messages that the talk still takes. Every turn counts, also a failed one (jobs.ts discuss counts each run).
 export const talkLeft = (turns: readonly DiscussTurnDto[]) => Math.max(0, MAX_DISCUSS_MESSAGES - turns.length);
 
-// The line under the box. busy: the run-slot note (W1 or W2) of useSlots.
+// spec.md section 2.1: the talk has a running turn. A second turn waits for its answer (section 6.26.1).
+export const turnWaitsText = (runner: string) => `${runner} is still answering your last message. Send the next one when the answer comes.`;
+
+// The line under the box. busy: the turn note, or the run-slot note (W1 or W2) of useSlots.
 export function talkHint(turns: readonly DiscussTurnDto[], busy: string | null): string {
   if (busy) return busy;
   const left = talkLeft(turns);
@@ -68,14 +77,18 @@ export const refusedLine = (runner: string, c: RunConflict, where: (pr: number |
 
 export const askedText = (runner: string) => `Asked. ${runner} is reading the code.`;
 
-// What the run stored, in plain words. posted: the finding is posted. waiting: the revision that the finding card shows now.
-export function outcomeLines(t: DiscussTurnDto, o: { posted: boolean; waiting: number | undefined; runner: string }): string[] {
-  if (t.changed) return [DISCUSS_CHANGED];
+// What the run stored, in plain words. posted: the finding is posted. waiting: the revision that the card shows now. question: the talk
+// is about a question item.
+export function outcomeLines(
+  t: DiscussTurnDto,
+  o: { posted: boolean; waiting: number | undefined; runner: string; question?: boolean },
+): string[] {
+  if (t.changed) return [o.question ? DISCUSS_CHANGED_QUESTION : DISCUSS_CHANGED];
   if (t.applied.draft !== undefined) return [`${o.runner} drafted a reply in this thread. Nothing posts until you accept it.`];
   if (o.posted) return [];
   if (t.applied.revision !== undefined && t.applied.revision === o.waiting)
     return ["The new text waits on the card. Use it, or keep your text."];
-  if (t.applied.discarded) return ["The finding moved to the discarded drafts. Restore brings it back."];
+  if (t.applied.discarded) return [`The ${o.question ? "question" : "finding"} moved to the discarded drafts. Restore brings it back.`];
   return [];
 }
 
@@ -111,11 +124,21 @@ export function talkThreads(posts: readonly PostDto[] | undefined): Map<number, 
 }
 
 // The new text of a changed finding against the current text. severity and title: null when they stay. A finding from before
-// review v2 has no title, so its new title shows as added text.
+// review v2 has no title, so its new title shows as added text. A question has why instead (spec.md section 2.20): null when it stays.
 export function revisionParts(
   it: ReviewItemDto,
   rev: ReviewItemDto,
-): { severity: DiffLine[] | null; title: DiffLine[] | null; body: DiffLine[] } {
+): { severity: DiffLine[] | null; title: DiffLine[] | null; body: DiffLine[]; why: DiffLine[] | null } {
+  if (it.kind === "question") {
+    const whyA = (it.payload as QuestionPayload).why.trim();
+    const whyB = (rev.payload as QuestionPayload).why.trim();
+    return {
+      severity: null,
+      title: null,
+      body: wordDiff(it.body.trim(), rev.body.trim()),
+      why: whyA === whyB ? null : wordDiff(whyA, whyB),
+    };
+  }
   const a = it.payload as FindingPayload;
   const b = rev.payload as FindingPayload;
   const titleA = a.title?.trim() ?? "";
@@ -124,15 +147,16 @@ export function revisionParts(
     severity: a.severity === b.severity ? null : wordDiff(SEVERITY[a.severity], SEVERITY[b.severity]),
     title: titleA === titleB ? null : wordDiff(titleA, titleB),
     body: wordDiff(it.body.trim(), rev.body.trim()),
+    why: null,
   };
 }
 
 const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
-// spec.md section 2.2: the withdrawn mark of a finding. A restore keeps the mark and says so. null: no mark, or the user discarded the
-// finding again after the restore.
+// spec.md sections 2.2 and 2.20: the withdrawn mark of a finding or a question. A restore keeps the mark and says so. null: no mark, or
+// the user discarded the item again after the restore.
 export function withdrawnNote(it: ReviewItemDto): string | null {
-  const w = it.kind === "finding" ? (it.payload as FindingPayload).withdrawn : undefined;
+  const w = it.kind === "reply" ? undefined : it.payload.withdrawn;
   if (!w) return null;
   const lead = `Withdrawn after your talk: ${sentence(w.reason)}`;
   if (!w.restored) return it.status === "discarded" ? lead : null;

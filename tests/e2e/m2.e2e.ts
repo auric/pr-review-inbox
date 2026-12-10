@@ -299,7 +299,7 @@ test("two pages share one run: the brief of the second page cannot start while i
   await other.keyboard.press("r");
   const start = other.locator("#brief").getByRole("button", { name: "Start review" });
   await expect(start).toHaveAttribute("aria-disabled", "true");
-  await expect(start).toHaveAccessibleDescription("Claude is reviewing this pull request. One run per pull request.");
+  await expect(start).toHaveAccessibleDescription("Claude is reviewing this pull request.");
   await other.getByLabel("Your note").press("Control+Enter");
   await expect(other.locator("[data-slot=toast-title]", { hasText: "Claude is reviewing this pull request." })).toBeVisible();
   expect((await runs(request)).length).toBe(1);

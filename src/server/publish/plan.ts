@@ -110,8 +110,9 @@ export function buildPlan(input: PlanInput): PlannedPost[] {
   const sev = (it: ReviewItemDto) => (input.severity ? severityOf(it) : undefined);
   const resolved = new Set(input.resolved);
   const blocked = new Set(input.blocked?.map((b) => b.item));
-  // docs/plans/review-v2/spec.md section 2.2: a revision of a finding never posts. Only Use the new text moves its text to the finding.
-  const revision = (i: ReviewItemDto) => i.kind === "finding" && (i.payload as { revises?: number }).revises !== undefined;
+  // docs/plans/review-v2/spec.md sections 2.2 and 2.20: a revision of a finding or a question never posts. Only Use the new text moves
+  // its text to the item.
+  const revision = (i: ReviewItemDto) => i.kind !== "reply" && (i.payload as { revises?: number }).revises !== undefined;
   // docs/plans/review-v3.md D1: a pre-existing finding never posts. items.ts refuses to accept it.
   const pre = (i: ReviewItemDto) => i.kind === "finding" && (i.payload as { preexisting?: boolean }).preexisting === true;
   for (const run of input.runs) {

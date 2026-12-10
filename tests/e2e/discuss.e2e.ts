@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Discuss a finding in the browser (docs/plans/review-v2/spec.md section 2.1; AC-D3, AC-D4, AC-D6, AC-D7, AC-D9; AC-UX1, AC-UX3, AC-UX7,
-// AC-UX10 for the talk): t and the link open the talk with the focus in its box, Esc gives the focus back, one primary button, the
-// running state with Cancel, the slot line, the kept, changed, and withdrawn answers, Use the new text and Keep mine, Restore, the
-// talk under the thread of a posted finding with its reply draft, and the 20-message cap. Runs against serve.ts only: the fake
+// Discuss a finding or a question in the browser (docs/plans/review-v2/spec.md sections 2.1 and 2.20; AC-D3, AC-D4, AC-D6, AC-D7, AC-D9;
+// AC-UX1, AC-UX3, AC-UX7, AC-UX10 for the talk; AC-B452 to AC-B457): t and the link open the talk with the focus in its box, Esc gives
+// the focus back, one primary button, the running state with Cancel, the wait for a running turn, a talk beside another talk, the
+// kept, changed, and withdrawn answers, Use the new text and Keep mine, Restore, the talk of a question, the talk under the thread of a
+// posted finding with its reply draft, and the 100-message cap. Runs against serve.ts only: the fake
 // Bitbucket, a temp git remote, and the fake Claude Code CLI.
 import { test as base, expect, type Page } from "@playwright/test";
 import { APP_PORT, control, E2E_TOKEN, FAKE_URL, openApp, writes } from "./control";
@@ -35,6 +36,27 @@ const WITHDRAWN = {
   coverage: NO_COVERAGE,
 };
 const FULL = "This talk has reached 100 messages. Start a new review for a fresh look.";
+// docs/plans/review-v2/spec.md section 2.20: the talk about the question of REVIEW_RESULT.
+const REWORDED = {
+  answer: "The point is the readers, not the writers. The new text asks about them.",
+  verdict: "revised",
+  reason: "The readers decide if a partial batch is a problem.",
+  revision: {
+    text: "May a reader of the cache see a partial batch during flush()?",
+    why: "flush() now takes the lock per entry, so a reader can run between two entries.",
+  },
+  reply: "",
+  coverage: NO_COVERAGE,
+};
+const ANSWERED = {
+  answer: "`read()` takes the cache lock too, so no reader sees a partial batch.",
+  verdict: "withdrawn",
+  reason: "The code answers the question",
+  revision: null,
+  reply: "",
+  coverage: NO_COVERAGE,
+};
+const TURN_WAITS = "Claude is still answering your last message. Send the next one when the answer comes.";
 
 const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
   seen: [
@@ -140,7 +162,9 @@ test("t opens the talk with the focus in its box; Esc gives the focus back to th
   await expect(turns).toHaveCount(1);
 });
 
-test("a running turn says who works and since when, with Cancel; another start names the run that holds the slot", async ({ page }) => {
+test("a running turn says who works and since when, with Cancel; the next message waits for it; a talk on the question runs beside it", async ({
+  page,
+}) => {
   await control("claude", { stream: "tree" });
   await connect(page);
   const id = await reviewed(page);
@@ -151,16 +175,32 @@ test("a running turn says who works and since when, with Cancel; another start n
   await expect(turns.first()).toContainText("Claude is reading the code.");
   await expect(turns.first()).toContainText(/Started \d+ s ago\./);
 
-  // AC-UX7: the refused start names the cause in one sentence, with one button that opens the run.
+  // AC-B452: one running turn per talk. Ask waits, Ctrl+Enter only says why, and the box keeps the text.
+  await expect(talk.locator(`#talk-${id}-help`)).toHaveText(TURN_WAITS);
+  await expect(talk.locator("[data-primary]")).toHaveAttribute("aria-disabled", "true");
   await ask(page, id, "And the second caller?");
-  const refused = talk.locator("[data-talk-refused]");
-  await expect(refused).toHaveText(/Another run is working: Ask about a finding of this pull request\. Ask again when it ends\./);
-  await refused.getByRole("button", { name: "Open it" }).click();
-  await expect(page.getByRole("dialog", { name: "Ask about a finding run log" })).toBeVisible();
+  await expect(page.locator("[data-slot=toast-title]", { hasText: TURN_WAITS })).toBeVisible();
+  await expect(turns).toHaveCount(1);
+  await expect(talkOf(page, id).box).toHaveValue("And the second caller?");
+  await turns.first().getByRole("button", { name: "Log" }).click();
+  await expect(page.getByRole("dialog", { name: "Ask about a draft run log" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Ask about a finding run log" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Ask about a draft run log" })).toHaveCount(0);
 
-  // Cancel ends the turn. Ask again sends the same message once more.
+  // AC-B452, AC-B454: a talk about the question runs beside it, and the run record lists both running turns.
+  const q = page.locator("[data-draft-question]").first();
+  const qid = Number(await q.getAttribute("data-draft-question"));
+  await q.locator("[data-row-head]").click();
+  await talkOf(page, qid).link.click();
+  await expect(talkOf(page, qid).talk).toHaveAccessibleName("Talk with Claude about this question");
+  await ask(page, qid, "Does the code answer this?");
+  await expect(talkOf(page, qid).turns.first()).toContainText("Claude is reading the code.");
+  await expect(runRow(page, "discuss")).toHaveCount(2);
+  await expect(talk.locator(`#talk-${id}-help`)).toHaveText(TURN_WAITS);
+
+  // Cancel ends each turn. Ask again sends the same message once more.
+  await talkOf(page, qid).turns.first().getByRole("button", { name: "Cancel" }).click();
+  await expect(talkOf(page, qid).turns.first()).toContainText("You cancelled this message.", { timeout: RUN_MS });
   await turns.first().getByRole("button", { name: "Cancel" }).click();
   await expect(turns.first()).toContainText("You cancelled this message.", { timeout: RUN_MS });
   await control("claude", { stream: "tree" });
@@ -168,7 +208,7 @@ test("a running turn says who works and since when, with Cancel; another start n
   await expect(turns).toHaveCount(2);
   await expect(turns.nth(1).locator("[data-verdict='upheld']")).toBeVisible({ timeout: RUN_MS });
   await expect(turns.nth(1)).toContainText(MESSAGE);
-  // The text that the refused start left stays in the box.
+  // The text that waited stays in the box.
   await expect(talkOf(page, id).box).toHaveValue("And the second caller?");
 });
 
@@ -248,6 +288,56 @@ test("a withdrawn point moves to the discarded drafts with its reason; Restore b
     "Withdrawn after your talk: Every caller holds the cache lock. You restored it.",
   );
   await expect(status(page)).toHaveText("Restored.");
+});
+
+test("AC-B456, AC-B457: a question card has the talk; a reworded question shows the diff; a withdrawn question keeps the answer in the talk", async ({
+  page,
+}) => {
+  await control("claude", { stream: "tree", discuss: REWORDED });
+  await connect(page);
+  await reviewed(page);
+  const q = page.locator("[data-draft-question]").first();
+  const qid = Number(await q.getAttribute("data-draft-question"));
+  const { talk, box, link, turns } = talkOf(page, qid);
+  const card = page.locator(`#q-${qid}`);
+
+  // t on the focused question opens the talk with the focus in its box. Esc gives the focus back to the link.
+  await card.locator("[data-row-head]").click();
+  await card.focus();
+  await page.keyboard.press("t");
+  await expect(box).toBeFocused();
+  await expect(talk).toHaveAccessibleName("Talk with Claude about this question");
+  await page.keyboard.press("Escape");
+  await expect(link).toBeFocused();
+  await link.click();
+  await ask(page, qid, "Ask it about the readers.");
+  await expect(turns.first().locator("[data-verdict='revised']")).toHaveText("Claude reworded this question", { timeout: RUN_MS });
+  await expect(turns.first().locator("[data-talk-outcome]")).toHaveText("The new text waits on the card. Use it, or keep your text.");
+  const rev = card.locator("[data-revision]");
+  await expect(rev).toContainText("Claude reworded this question");
+  await expect(rev.locator("[data-diff] ins").first()).toBeVisible();
+  await expect(rev.locator("[data-diff-why] ins").first()).toBeVisible();
+  await rev.getByRole("button", { name: "Use the new text" }).click();
+  await expect(rev).toHaveCount(0);
+  await expect(status(page)).toHaveText("The new text is the question now. Accept it to post.");
+  await expect(card).toContainText(REWORDED.revision.text);
+  await expect(card).toContainText(REWORDED.revision.why);
+
+  // AC-B457: withdrawn. The question moves to the discarded drafts, and the answer stays in the talk.
+  await control("claude", { stream: "tree", discuss: ANSWERED });
+  await box.focus();
+  await ask(page, qid, "Does the code answer it?");
+  await expect(turns.nth(1).locator("[data-verdict='withdrawn']")).toHaveText("Claude withdrew this question", { timeout: RUN_MS });
+  // The answer renders as Markdown, so the code span loses its backticks.
+  await expect(turns.nth(1)).toContainText("read() takes the cache lock too, so no reader sees a partial batch.");
+  await expect(turns.nth(1).locator("[data-talk-outcome]")).toHaveText(
+    "The question moved to the discarded drafts. Restore brings it back.",
+  );
+  await expect(card).toHaveAccessibleName("Discarded question");
+  await expect(card.locator("[data-row-head]")).toContainText("Withdrawn");
+  await expect(card.locator("[data-withdrawn]")).toHaveText(`Withdrawn after your talk: ${ANSWERED.reason}.`);
+  await expect(talk).toBeVisible();
+  expect(await writes()).toEqual([]);
 });
 
 test("a posted finding: More opens the talk under its thread; the answer makes a reply draft there, and nothing posts", async ({

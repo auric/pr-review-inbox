@@ -27,7 +27,7 @@ import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
 import { askKey, loadDraft, MovedOn, saveDraft, useAsks, useStartAsk } from "./data";
-import { askBox, askConversations, askView, type BoxMode } from "./model";
+import { askBox, askConversations, askView, askWaitsText, type BoxMode } from "./model";
 
 const icon = "size-[15px] shrink-0";
 const linkish =
@@ -110,8 +110,10 @@ export function AskPanel(props: {
     forge: meta.forge.name,
   });
 
-  // Ask cannot start while busy is set.
-  const { note: busy, refused } = useSlots(pr.id, runner);
+  // Ask cannot start while busy is set. spec.md section 2.14: a follow-up needs the answer above it. A new question runs beside it
+  // (section 6.26.1).
+  const { note: slot, refused } = useSlots(pr.id, runner, { kind: "ask" });
+  const busy = slot ?? (mode === "follow" && newest?.run.status === "running" ? askWaitsText(runner) : null);
 
   const change = (v: string) => {
     setText(v);

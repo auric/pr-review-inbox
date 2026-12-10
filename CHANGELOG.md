@@ -17,6 +17,7 @@
 - Review profiles: a failed list of skills or MCP servers shows the reason and a "Check again" button.
 - Settings: when runs are going, Connection shows "N runs will stop" next to Save before you save a new URL, or a token that can sign in as another user.
 - Inbox: "Mark unread" in the More actions menu of a pull request, and the key u, show its newest message as new again. The open pull request keeps it unread until you open it again.
+- Ask and talks: several questions and talks on one pull request now run at the same time, up to "Runs at once". Each talk runs one message at a time, and a follow-up waits for the answer above it. A question card now has "Ask Claude about this" (key `t`) too. Claude keeps the question, rewords it, or withdraws it when the code answers it.
 - Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.

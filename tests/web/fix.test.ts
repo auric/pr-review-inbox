@@ -293,9 +293,9 @@ describe("Fix list", () => {
       text: "The brief uses the Explain profile, which proposes no fixes. Press r and pick a review profile.",
     });
     // W5 (docs/plans/review-v2/parallel-runs.md section 3.5).
-    expect(fixReason({ ...base, busy: "Claude is reviewing this pull request. One run per pull request." })).toEqual({
+    expect(fixReason({ ...base, busy: "Claude is reviewing this pull request." })).toEqual({
       kind: "busy",
-      text: "Claude is reviewing this pull request. One run per pull request. Propose fixes when a run ends.",
+      text: "Claude is reviewing this pull request. Propose fixes when a run ends.",
     });
     expect(fixReason({ ...base, ticked: 0 })).toEqual({ kind: "none", text: "Tick at least one thread or finding." });
     expect(fixReason({ ...base, rows: 120, ticked: 100 }).kind).toBe("ok");

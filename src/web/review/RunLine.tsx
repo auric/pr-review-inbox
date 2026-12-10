@@ -237,12 +237,12 @@ export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
       </h2>
       <ul
         id="runline"
-        aria-label="Newest run of each kind"
+        aria-label="Newest run of each kind, and every running ask or talk"
         data-mounting={!steady || undefined}
         className="m-0 grid list-none gap-4 border-l-[3px] border-foreground py-1 pl-3.5 text-sm text-ink-2"
       >
         {shown.map((row, i) => (
-          <RunRow key={row.run.kind} row={row} first={row.run.id === newest} repeat={repeats[i] === true} {...props} />
+          <RunRow key={row.run.id} row={row} first={row.run.id === newest} repeat={repeats[i] === true} {...props} />
         ))}
       </ul>
     </section>

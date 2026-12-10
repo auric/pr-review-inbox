@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/spec.md section 2.1: the pure rules of a talk about a finding. The state and the chip of each turn, the line under
-// the box, the 20-message cap, what a run stored, the threads of posted findings, the new text of a changed finding, and the withdrawn
-// mark.
+// docs/plans/review-v2/spec.md sections 2.1 and 2.20: the pure rules of a talk about a finding or a question. The state and the chip of
+// each turn, the line under the box, the 100-message cap, what a run stored, the threads of posted findings, the new text of a changed
+// item, and the withdrawn mark.
 import { describe, expect, test } from "bun:test";
-import { DISCUSS_CHANGED, type DiscussTurnDto, type PostDto, type ReviewItemDto, type RunDto } from "../../src/shared/dto";
-import type { FindingPayload } from "../../src/shared/review";
+import {
+  DISCUSS_CHANGED,
+  DISCUSS_CHANGED_QUESTION,
+  type DiscussTurnDto,
+  type PostDto,
+  type ReviewItemDto,
+  type RunDto,
+} from "../../src/shared/dto";
+import type { FindingPayload, QuestionPayload } from "../../src/shared/review";
 import {
   busyLine,
   outcomeLines,
@@ -18,6 +25,7 @@ import {
   talkLeft,
   talkThreads,
   turnView,
+  turnWaitsText,
   verdictChip,
   withdrawnNote,
 } from "../../src/web/review/discuss-model";
@@ -68,6 +76,18 @@ const finding = (o: Partial<ReviewItemDto> = {}, p: Partial<FindingPayload> = {}
   edited: false,
   ...o,
 });
+const question = (o: Partial<ReviewItemDto> = {}, p: Partial<QuestionPayload> = {}): ReviewItemDto => ({
+  id: 8,
+  run: 3,
+  kind: "question",
+  body: "Must flush() keep the order of the batch?",
+  payload: { text: "Must flush() keep the order of the batch?", why: "The reader expects one batch.", ...p },
+  anchor: null,
+  status: "new",
+  revision: 1,
+  edited: false,
+  ...o,
+});
 
 describe("turns", () => {
   test("the chip says in plain words what the runner did with the point", () => {
@@ -76,16 +96,23 @@ describe("turns", () => {
     expect(verdictChip("withdrawn", "Claude")).toBe("Claude withdrew this point");
   });
 
+  test("AC-B460: the chip of a question talk names the question", () => {
+    expect(verdictChip("upheld", "Claude", true)).toBe("Claude keeps this question");
+    expect(verdictChip("revised", "Claude", true)).toBe("Claude reworded this question");
+    expect(verdictChip("withdrawn", "Claude", true)).toBe("Claude withdrew this question");
+    expect(turnView(turn({ verdict: "withdrawn" }), "Claude", true)).toMatchObject({ chip: "Claude withdrew this question" });
+  });
+
   test("each run state gives one view; a failed turn names its cause", () => {
     expect(turnView(turn({ status: "running", answer: null, verdict: null }), "Claude")).toEqual({ kind: "running", startedAt: 1_000 });
     expect(turnView(turn({ status: "cancelled" }), "Claude")).toEqual({ kind: "cancelled" });
     expect(turnView(turn({ status: "failed", error: "The CLI exited with code 1." }), "Claude")).toEqual({
       kind: "failed",
-      text: "The answer about the finding failed. The CLI exited with code 1.",
+      text: "The answer about the draft failed. The CLI exited with code 1.",
     });
     expect(turnView(turn({ status: "failed", error: null }), "Claude")).toEqual({
       kind: "failed",
-      text: "The answer about the finding failed. No reason was recorded.",
+      text: "The answer about the draft failed. No reason was recorded.",
     });
     expect(turnView(turn({ verdict: "revised" }), "Claude")).toEqual({
       kind: "answered",
@@ -127,9 +154,12 @@ describe("the box and the cap", () => {
     expect(talkHint([], null)).toBe("Ctrl+Enter asks. Esc closes the talk.");
     expect(talkHint(many(3), null)).toBe("Ctrl+Enter asks. Esc closes the talk. 97 messages left.");
     expect(talkHint(many(99), null)).toBe("Ctrl+Enter asks. Esc closes the talk. 1 message left.");
-    expect(talkHint(many(3), "Claude is reviewing this pull request. One run per pull request.")).toBe(
-      "Claude is reviewing this pull request. One run per pull request.",
-    );
+    expect(talkHint(many(3), "Claude is reviewing this pull request.")).toBe("Claude is reviewing this pull request.");
+  });
+
+  test("AC-B452: a running turn of the talk waits the next message", () => {
+    expect(turnWaitsText("Claude")).toBe("Claude is still answering your last message. Send the next one when the answer comes.");
+    expect(talkHint(many(2), turnWaitsText("Claude"))).toBe(turnWaitsText("Claude"));
   });
 
   test("every turn counts toward the 100 messages, a failed one too", () => {
@@ -142,7 +172,7 @@ describe("the box and the cap", () => {
   test("a refused start names the run of the pull request, or the limit of a full pool (W4)", () => {
     expect(busyLine("review", "PROJ/repo #12")).toBe("Another run is working: Review of PROJ/repo #12. Ask again when it ends.");
     expect(busyLine("discuss", "this pull request")).toBe(
-      "Another run is working: Ask about a finding of this pull request. Ask again when it ends.",
+      "Another run is working: Ask about a draft of this pull request. Ask again when it ends.",
     );
     const where = (pr: number | null) => (pr === 7 ? "this pull request" : "PROJ/repo #12");
     const running = { run: 5, pr: 7, kind: "explain" as const };
@@ -160,6 +190,17 @@ describe("what a run stored", () => {
 
   test("a finding that changed during the run gets the note, and nothing else", () => {
     expect(outcomeLines(turn({ verdict: "revised", changed: true, applied: {} }), o)).toEqual([DISCUSS_CHANGED]);
+  });
+
+  test("AC-B460: a question talk names the question in its outcome lines", () => {
+    const q = { ...o, question: true };
+    expect(outcomeLines(turn({ verdict: "revised", changed: true }), q)).toEqual([DISCUSS_CHANGED_QUESTION]);
+    expect(outcomeLines(turn({ verdict: "withdrawn", applied: { discarded: true } }), q)).toEqual([
+      "The question moved to the discarded drafts. Restore brings it back.",
+    ]);
+    expect(outcomeLines(turn({ verdict: "revised", applied: { revision: 91 } }), { ...q, waiting: 91 })).toEqual([
+      "The new text waits on the card. Use it, or keep your text.",
+    ]);
   });
 
   test("a new text that waits on the card says so; an older or a dropped one says nothing", () => {
@@ -239,7 +280,32 @@ describe("a changed finding", () => {
         { kind: "del", text: "loop." },
         { kind: "add", text: "loop, when readers need whole batches." },
       ],
+      why: null,
     });
+  });
+
+  test("AC-B460: a reworded question shows the text and the why as word diffs; an unchanged why shows nothing", () => {
+    const it = question();
+    const rev = question(
+      { id: 91, body: "Must flush() keep the order of each batch?" },
+      { why: "The reader reads whole batches.", revises: 8 },
+    );
+    expect(revisionParts(it, rev)).toEqual({
+      severity: null,
+      title: null,
+      body: [
+        { kind: "same", text: "Must flush() keep the order of " },
+        { kind: "del", text: "the" },
+        { kind: "add", text: "each" },
+        { kind: "same", text: " batch?" },
+      ],
+      why: [
+        { kind: "same", text: "The reader " },
+        { kind: "del", text: "expects one batch." },
+        { kind: "add", text: "reads whole batches." },
+      ],
+    });
+    expect(revisionParts(it, question({ id: 92, body: "Is the order kept?" }, { revises: 8 })).why).toBe(null);
   });
 
   test("a finding from before review v2 has no title, so the new title is added text; your edited text is the base", () => {
@@ -267,6 +333,12 @@ describe("a withdrawn finding", () => {
     expect(withdrawnNote(finding({ status: "discarded" }))).toBe(null);
   });
 
+  test("AC-B457: a withdrawn question shows the same mark, and the row says Withdrawn", () => {
+    const q = question({ status: "discarded" }, { withdrawn: { ...mark, reason: "flush() sorts the batch" } });
+    expect(withdrawnNote(q)).toBe("Withdrawn after your talk: flush() sorts the batch.");
+    expect(closedLabel(q)).toBe("Withdrawn");
+  });
+
   test("the row says Withdrawn only while the talk's discard holds", () => {
     expect(closedLabel(finding({ status: "discarded" }, { withdrawn: mark }))).toBe("Withdrawn");
     expect(closedLabel(finding({ status: "discarded" }, { withdrawn: { ...mark, restored: true } }))).toBe("Discarded");
@@ -276,5 +348,8 @@ describe("a withdrawn finding", () => {
     const rev = finding({ id: 90 }, { revises: 7 });
     expect(triageText(rev, finding(), "use-revision")).toBe("The new text is the finding now. Accept it to post.");
     expect(triageText(rev, finding(), "keep-mine")).toBe("Kept your text. The new text is gone.");
+    expect(triageText(question({ id: 91 }, { revises: 8 }), question(), "use-revision")).toBe(
+      "The new text is the question now. Accept it to post.",
+    );
   });
 });

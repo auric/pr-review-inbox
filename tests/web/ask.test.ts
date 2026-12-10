@@ -4,7 +4,7 @@
 // Plan r2 UI-ASK: the pure Ask rules. The state of each answer, the busy note, the conversations, and the box texts.
 import { describe, expect, test } from "bun:test";
 import type { AskDto, RunDto } from "../../src/shared/dto";
-import { askBox, askConversations, askView, busyText, fullText, refusedText, slotNote } from "../../src/web/ask/model";
+import { askBox, askConversations, askView, askWaitsText, busyText, fullText, refusedText, slotNote } from "../../src/web/ask/model";
 import type { SlotRun } from "../../src/web/review/model";
 
 const run = (o: Partial<RunDto> = {}): RunDto => ({
@@ -106,13 +106,14 @@ describe("ask", () => {
   });
 
   test("the busy note names the run of the pull request, never a review for an ask", () => {
-    expect(busyText("Claude", "ask", "this pull request")).toBe(
-      "Claude is answering a question on this pull request. One run per pull request.",
-    );
-    expect(busyText("Claude", "review", "this pull request")).toBe("Claude is reviewing this pull request. One run per pull request.");
-    expect(busyText("Claude", "reply", "this pull request")).toBe(
-      "Claude is drafting replies for this pull request. One run per pull request.",
-    );
+    expect(busyText("Claude", "ask", "this pull request")).toBe("Claude is answering a question on this pull request.");
+    expect(busyText("Claude", "review", "this pull request")).toBe("Claude is reviewing this pull request.");
+    expect(busyText("Claude", "reply", "this pull request")).toBe("Claude is drafting replies for this pull request.");
+    expect(busyText("Claude", "discuss", "this pull request")).toBe("Claude is answering about a draft on this pull request.");
+  });
+
+  test("AC-B450: a follow-up waits for the answer above it; a new question does not", () => {
+    expect(askWaitsText("Claude")).toBe("Claude is still answering. Follow up when the answer comes, or ask a new question.");
   });
 });
 
@@ -129,7 +130,7 @@ describe("run slot notes", () => {
 
   test("the note names the run of this pull request, else the runs of a full pool", () => {
     expect(slotNote("Claude", { kind: "pr", run: slot(5, 7, { kind: "fix" }) }, where)).toBe(
-      "Claude is proposing fixes for this pull request. One run per pull request.",
+      "Claude is proposing fixes for this pull request.",
     );
     expect(slotNote("Claude", { kind: "full", limit: 1, running: [slot(5, 12)] }, where)).toBe(
       "Claude runs 1 run at once, your limit. Running: Review of PROJ/repo #12.",
@@ -157,7 +158,7 @@ describe("run slot notes", () => {
 
   test("a refused start names the run of the pull request, or the limit and the next step", () => {
     const running = { run: 5, pr: 7, kind: "review" as const };
-    expect(refusedText("Claude", { error: "x", running }, where)).toBe("Claude is reviewing this pull request. One run per pull request.");
+    expect(refusedText("Claude", { error: "x", running }, where)).toBe("Claude is reviewing this pull request.");
     expect(refusedText("Claude", { error: "x", running: { ...running, pr: 12 }, full: 3 }, where)).toBe(
       "Claude runs 3 runs at once, your limit. Try again when one ends.",
     );

@@ -1279,12 +1279,35 @@ export const DISCUSS_RULES = [
   "Never write in a reply that the user resolves the thread. Never put secrets into a reply.",
 ];
 
-export function discussAgent(p: Profile, c: RunFiles = {}): AgentSpec {
+// docs/plans/review-v2/spec.md section 2.20: one turn of a talk about one question item. A question asks the author for facts.
+export const DISCUSS_QUESTION_RULES = [
+  "You discuss one review question with the user. You cannot change files, and you post nothing.",
+  "The question asks the author of the pull request for facts. It posts as a general comment.",
+  "The question is in ./context/question.md. Earlier turns of this talk are in ./context/discussion.md.",
+  "Read the code that the question is about before you answer.",
+  "Check each claim of the user against the code. Agree only when the code supports the claim.",
+  "Set verdict to upheld when the author must still answer the question as it is.",
+  "Set verdict to revised when the author must still answer, but the text must change. Give the full new text and why in revision.",
+  "Set verdict to withdrawn when the code answers the question.",
+  "For withdrawn, give the answer that the code shows in your answer.",
+  "Answer only the user's message. Write the answer as short Markdown.",
+  "Leave reply empty. A question has no thread of its own.",
+];
+
+// question: the talk is about a question item (spec.md section 2.20).
+export function discussAgent(p: Profile, c: RunFiles = {}, question = false): AgentSpec {
   return {
-    description: "Read-only talk about one review finding of one pull request.",
-    prompt: [...DISCUSS_RULES, ...prContextRules(c), ...(c.prContext ? NOTES_RULES : []), ...TRUST, COVERAGE_RULE, ...docsRule(p)].join(
-      "\n",
-    ),
+    description: question
+      ? "Read-only talk about one review question of one pull request."
+      : "Read-only talk about one review finding of one pull request.",
+    prompt: [
+      ...(question ? DISCUSS_QUESTION_RULES : DISCUSS_RULES),
+      ...prContextRules(c),
+      ...(c.prContext ? NOTES_RULES : []),
+      ...TRUST,
+      COVERAGE_RULE,
+      ...docsRule(p),
+    ].join("\n"),
   };
 }
 

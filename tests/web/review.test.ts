@@ -817,6 +817,19 @@ describe("one row per run kind", () => {
     expect(kindRuns(undefined)).toEqual([]);
   });
 
+  test("AC-B454: every running ask and talk shows beside the newest run of each kind", () => {
+    const runs = [
+      run({ id: 9, kind: "ask", status: "running" }),
+      run({ id: 8, kind: "discuss", status: "running" }),
+      run({ id: 7, kind: "ask", status: "running" }),
+      run({ id: 6, kind: "ask" }),
+      run({ id: 5, kind: "discuss", status: "running" }),
+      run({ id: 4, kind: "reply" }),
+      run({ id: 3, kind: "reply", status: "running" }),
+    ];
+    expect(kindRuns(runs).map((r) => r.id)).toEqual([9, 8, 7, 5, 4]);
+  });
+
   test("the result names the outcome of each kind, and it is empty while the items load", () => {
     const items = [replyItem(1, "reply"), replyItem(2, "reply"), replyItem(3, "none")];
     expect(result(run({ kind: "reply" }), items)).toBe("2 reply drafts, 1 thread needs no reply");
@@ -927,6 +940,24 @@ describe("slotBusy", () => {
   test("a run on this PR waits the start also with free slots, and it wins over a full pool", () => {
     expect(slotBusy(slots(3, slot(5, 7, { kind: "ask" })), undefined, 7)).toEqual({ kind: "pr", run: slot(5, 7, { kind: "ask" }) });
     expect(slotBusy(slots(2, slot(4, 9), slot(5, 7)), undefined, 7)).toEqual({ kind: "pr", run: slot(5, 7) });
+  });
+
+  test("AC-B453: an ask or a talk start passes asks and talks of this PR, and waits for every other run of it", () => {
+    const ask = slot(5, 7, { kind: "ask" });
+    const talk = slot(6, 7, { kind: "discuss" });
+    for (const k of ["ask", "discuss"] as const) {
+      expect(slotBusy(slots(3, ask, talk), undefined, 7, k)).toBeNull();
+      expect(slotBusy(slots(3, ask, slot(8, 7, { kind: "fix" })), undefined, 7, k)).toEqual({
+        kind: "pr",
+        run: slot(8, 7, { kind: "fix" }),
+      });
+      expect(slotBusy(slots(3, slot(8, 7)), undefined, 7, k)).toEqual({ kind: "pr", run: slot(8, 7) });
+      // The pool still counts them.
+      expect(slotBusy(slots(2, ask, talk), undefined, 7, k)).toEqual({ kind: "full", limit: 2, running: [ask, talk] });
+    }
+    // A review start, or a start with no kind, waits for an ask of this PR.
+    expect(slotBusy(slots(3, ask), undefined, 7, "review")).toEqual({ kind: "pr", run: ask });
+    expect(slotBusy(slots(3, talk), undefined, 7)).toEqual({ kind: "pr", run: talk });
   });
 
   test("the pool is full at the limit, and a lower limit keeps it full", () => {

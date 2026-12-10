@@ -104,7 +104,7 @@ Non-goals:
 
 | ID | Decision | Alternatives | Why |
 |---|---|---|---|
-| D1 | One CLI run per user message (kind discuss), in the one run slot. | A chat session with `--resume`. | BRIEF 3.5: app runs never resume and delete their transcripts. Resume loads the whole history, which costs quota. |
+| D1 | One CLI run per user message (kind discuss), in the one run slot. Amended (user decisions of 2026-12-10): talks on different items and asks run side by side on one PR, one running turn per talk, and a question item takes a talk too (spec sections 2.20 and 6.26.1). | A chat session with `--resume`. | BRIEF 3.5: app runs never resume and delete their transcripts. Resume loads the whole history, which costs quota. |
 | D2 | Each turn rebuilds its context: the finding with its run head, anchor excerpt, verdicts, and the user's current text; the earlier turns; a fresh snapshot at the current heads. | Resume the review run's session. | Deterministic and safe. The same pattern as Ask and fix runs. |
 | D3 | No message table. Each turn is a review_run row: question (the user message), answer, discuss_json (verdict and revision), and item (the finding). | A new item_message table. | Run rows already give status, log, cancel, usage, and errors. |
 | D4 | Verdict upheld changes nothing. Revised stores a revision item of the finding (payload revises) for Use revision or Keep mine. Withdrawn discards the finding with a mark and Restore. On a posted finding, the answer can make a reply draft through the writer priority. Nothing posts. | Overwrite the finding text. | The thread-outcome revision rule (BRIEF, Revisions): no AI writer overwrites the user's text. |

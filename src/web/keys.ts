@@ -241,7 +241,7 @@ export const HELP_KEYS: { group: string; keys: { keys: string[]; second?: string
       { keys: ["w"], text: "Open the walkthrough of this pull request: Explain this PR. Esc goes back to the pull request." },
       {
         keys: ["t"],
-        text: "Talk about the current finding, or the finding of the current posted comment. Esc closes the talk. Nothing posts.",
+        text: "Talk about the current finding or question, or the finding of the current posted comment. Esc closes the talk. Nothing posts.",
       },
       { keys: ["Ctrl", "Enter"], text: "Start the review from the brief, or send the question from the Ask box or the talk" },
       { keys: ["Esc"], text: "Close an edit, the review brief, the post confirm, or the run log" },

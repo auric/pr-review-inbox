@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Discuss a finding (docs/plans/review-v2/spec.md section 2.1): the talk under a finding card or under the thread of a posted finding,
-// and the new text of a changed finding. Each message is one run in a slot of the run pool. Nothing posts.
+// Discuss a finding or a question (docs/plans/review-v2/spec.md sections 2.1 and 2.20): the talk under a draft card or under the thread
+// of a posted finding, and the new text of a changed item. Each message is one run in a slot of the run pool. Nothing posts.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -44,6 +44,7 @@ import {
   talkHint,
   talkLeft,
   turnView,
+  turnWaitsText,
 } from "./discuss-model";
 import { Cites, DiffText, type ReplyCtx, Suggestions } from "./ReplyDraft";
 import { RunStatus } from "./RunLine";
@@ -149,8 +150,8 @@ function Started({ at }: { at: number }) {
   return <span>{startedText(at, useNow(true))}</span>;
 }
 
-// The talk of one finding: its turns oldest first, then one box with one primary button. posted: the finding is posted, so the talk
-// sits under its thread and an answer can make a reply draft there. onClose: Esc and Close; the caller moves the focus back.
+// The talk of one finding or question: its turns oldest first, then one box with one primary button. posted: the finding is posted, so
+// the talk sits under its thread and an answer can make a reply draft there. onClose: Esc and Close; the caller moves the focus back.
 export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => void; ctx: TalkCtx }) {
   const { meta } = ctx;
   const runner = meta.runner.short;
@@ -173,8 +174,10 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
     if (full && (!a || a === document.body)) fullRef.current?.focus({ preventScroll: true });
   }, [full]);
 
-  // The turn of this talk shows its own state, so only another run gives the busy line.
-  const { note: busy, where } = useSlots(ctx.pr, runner, (run) => list.some((t) => t.run === run));
+  // spec.md section 6.26.1: talks on other items and asks run beside this talk. One turn of this talk runs at a time.
+  const { note: slot, where } = useSlots(ctx.pr, runner, { kind: "discuss" });
+  const busy = list.some((t) => t.status === "running") ? turnWaitsText(runner) : slot;
+  const question = it.kind === "question";
 
   const change = (v: string) => {
     setText(v);
@@ -216,7 +219,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
             toast.add({ title: e.message });
             return;
           }
-          // A 409 names its cause in one sentence: the message cap, a missing sync, or an item that takes no talk.
+          // A 409 names its cause in one sentence: the message cap, a missing sync, a running turn, or an item that takes no talk.
           setRefused({ text: e instanceof ApiError && e.status === 409 ? e.message : failText(e), run: null });
           if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: talkKey(ctx.pr, it.id) });
         },
@@ -235,7 +238,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
     <section
       id={id}
       data-talk={it.id}
-      aria-label={`Talk with ${runner} about this finding`}
+      aria-label={`Talk with ${runner} about this ${question ? "question" : "finding"}`}
       className="rl-enter mt-3 grid max-w-[72ch] gap-2 border-l-2 border-rule-strong pl-3"
       onKeyDown={onKeyDown}
     >
@@ -253,6 +256,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
                 key={t.run}
                 t={t}
                 posted={posted}
+                question={question}
                 waiting={it.revised?.id}
                 cancelling={cancel.isPending && cancel.variables === t.run}
                 onCancel={() => cancel.mutate(t.run, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
@@ -344,6 +348,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
 function Turn(props: {
   t: DiscussTurnDto;
   posted: boolean;
+  question: boolean;
   waiting: number | undefined;
   cancelling: boolean;
   onCancel: () => void;
@@ -352,7 +357,7 @@ function Turn(props: {
 }) {
   const { t, ctx } = props;
   const runner = ctx.meta.runner.short;
-  const v = turnView(t, runner);
+  const v = turnView(t, runner, props.question);
   const turnId = `talk-turn-${t.run}`;
   // The buttons of each turn name its message for screen readers.
   const about = `${turnId}-q`;
@@ -422,7 +427,8 @@ function Turn(props: {
         </>
       );
   }
-  const lines = v.kind === "answered" ? outcomeLines(t, { posted: props.posted, waiting: props.waiting, runner }) : [];
+  const lines =
+    v.kind === "answered" ? outcomeLines(t, { posted: props.posted, waiting: props.waiting, runner, question: props.question }) : [];
   return (
     <li id={turnId} data-turn={t.run} tabIndex={-1} className="rl-enter grid grid-cols-[minmax(0,1fr)] gap-1.5 border-b py-2.5 first:pt-0">
       <p className="m-0 flex gap-2">
@@ -482,7 +488,8 @@ export function ThreadTalk({ item, run, onClose, ctx }: { item: number; run: num
   );
 }
 
-// spec.md section 2.1: the new text of a changed finding as a word diff against the current text, with Use the new text and Keep mine.
+// spec.md sections 2.1 and 2.20: the new text of a changed finding or question as a word diff against the current text, with Use the
+// new text and Keep mine.
 export function FindingRevision(props: {
   it: ReviewItemDto;
   rev: ReviewItemDto;
@@ -493,6 +500,7 @@ export function FindingRevision(props: {
 }) {
   const id = useId();
   const parts = revisionParts(props.it, props.rev);
+  const what = props.it.kind === "question" ? "question" : "finding";
   return (
     <section
       aria-labelledby={`${id}-t`}
@@ -501,7 +509,7 @@ export function FindingRevision(props: {
     >
       <p id={`${id}-t`} className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm font-semibold">
         <PenLine aria-hidden className="size-[13px] shrink-0 text-pen" />
-        {props.runner} changed this point
+        {what === "question" ? `${props.runner} reworded this question` : `${props.runner} changed this point`}
       </p>
       {parts.severity && (
         <p data-diff-severity className="m-0 mt-1 text-sm">
@@ -516,8 +524,13 @@ export function FindingRevision(props: {
       <p data-diff className="m-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
         <DiffText parts={parts.body} />
       </p>
+      {parts.why && (
+        <p data-diff-why className="m-0 mt-1 text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className="font-semibold">Why:</span> <DiffText parts={parts.why} />
+        </p>
+      )}
       <p id={`${id}-d`} className="m-0 mt-1.5 text-xs text-muted-foreground">
-        Struck text leaves your text, underlined text comes in. Use the new text makes it the finding, not accepted. Keep mine drops it.
+        Struck text leaves your text, underlined text comes in. Use the new text makes it the {what}, not accepted. Keep mine drops it.
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onTake}>
