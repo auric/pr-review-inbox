@@ -80,6 +80,7 @@ import {
   VOLUME_NAME,
 } from "./model";
 import { mustAsk, PolicyDialog } from "./PolicyDialog";
+import { runnerNote } from "./RunnerNote";
 import { keyParam, TaskChips, taskKey, useTaskChips } from "./TaskChips";
 import {
   type AttachmentRow,
@@ -108,15 +109,6 @@ const Markdown = lazy(() => import("../pr/Markdown").then((m) => ({ default: m.M
 // The note saves this long after the last key. Start, Cancel, Esc, and a profile change save at once.
 const SAVE_MS = 600;
 const icon = "size-[15px] shrink-0";
-
-// Plan v3 section 7: runner unavailable and wrong login route show a note at the button. The inbox keeps working.
-function runnerNote(meta: MetaDto): { short: string; message: string } | null {
-  const c = meta.runner.check;
-  if (!c || c.ok) return null;
-  return c.kind === "auth"
-    ? { short: "Review needs the subscription login", message: `${c.message} Run: ${meta.runner.login}` }
-    : { short: `${meta.runner.name} is not available`, message: c.message };
-}
 
 // The parts are items of the action bar (Header.tsx). extra: buttons before the Review button, such as Draft replies (WP18).
 // onOpen: opens the brief, as the r key does. The brief holds the profile pick (plan pr-view-v4 2.2).

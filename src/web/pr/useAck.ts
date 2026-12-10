@@ -5,7 +5,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import type { CommentDto } from "../../shared/dto";
-import { isStale, sendRead } from "../shell/data";
+import { acksHeld, isStale, sendRead } from "../shell/data";
 import { createAck, isSeen } from "./ack";
 
 // ponytail: 1% steps catch a message up to 50 times the pane height. A taller one needs per-element thresholds.
@@ -30,11 +30,13 @@ export function useAck(pr: number, comments: CommentDto[]) {
   mutate.current = read.mutateAsync;
 
   useEffect(() => {
+    // An open marks the PR read again.
+    acksHeld.delete(pr);
     const a = createAck((items) => mutate.current({ items }), { fatal: isStale });
     ack.current = a;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (document.visibilityState !== "visible") return;
+        if (document.visibilityState !== "visible" || acksHeld.has(pr)) return;
         for (const e of entries) if (isSeen(e)) a.seen(Number((e.target as HTMLElement).dataset.id));
       },
       // The detail pane scrolls inside [data-scroll]. Its box is the viewport for the 50% rule.
@@ -57,7 +59,7 @@ export function useAck(pr: number, comments: CommentDto[]) {
       ack.current = null;
     };
     // PrDetail remounts per PR, so one tracker per mount is one per PR.
-  }, []);
+  }, [pr]);
 
   // After each commit, the rendered versions are the versions on screen.
   useEffect(() => {

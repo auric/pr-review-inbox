@@ -792,10 +792,16 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
 
       {asking && view.screen === "plan" && (
         <AskAgain
+          task={t.id}
           runner={runner}
           busy={busy}
           onCancel={() => setAsking(false)}
-          onSend={(text) => send({ kind: "plan-again", text }, () => setAsking(false))}
+          onSend={(text, done) =>
+            send({ kind: "plan-again", text }, () => {
+              done();
+              setAsking(false);
+            })
+          }
         />
       )}
 
@@ -803,6 +809,7 @@ const Loaded = forwardRef<TaskApi, { t: TaskDto; meta: MetaDto; onPr: (ref: PrRe
         <TellClaude
           // A text belongs to the part of its box, so a focus on another part starts an empty box.
           key={part?.id ?? 0}
+          draft={{ task: t.id, part: part?.id ?? 0 }}
           runner={runner}
           box={box}
           pending={busy}
@@ -1042,8 +1049,8 @@ function Content(props: {
             questions={open}
             label={(q) => questionPart(t, q)}
             busy={busy}
-            onSend={(answers) => props.onSend({ kind: "answers", input: { answers } })}
-            onRecommended={() => props.onSend({ kind: "answers", input: { answers: [], recommended: true } })}
+            onSend={(answers, done) => props.onSend({ kind: "answers", input: { answers } }, done)}
+            onRecommended={(done) => props.onSend({ kind: "answers", input: { answers: [], recommended: true } }, done)}
           />
         )}
       </div>

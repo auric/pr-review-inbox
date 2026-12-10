@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { RepoTaskSettingsDto, RepoTaskSettingsInput } from "../../shared/dto";
-import { DEFAULT_TEST_GLOBS, SHELL_MODES, type ShellMode, TASK_CACHE_ENV } from "../../shared/task";
+import { DEFAULT_TEST_GLOBS, SHELL_MODES, type ShellMode, TASK_CACHE_ENV, TASK_DEFAULTS } from "../../shared/task";
 import { api } from "../api";
 import { read } from "../shell/data";
 import { AllowEditor, type ShellAsk, ShellDialog, useShellNames } from "../tasks/AllowEditor";
@@ -37,6 +37,7 @@ import { CommandsEditor } from "../tasks/CommandsEditor";
 import { type CommandDraft, draftsToCommands, toDraft } from "../tasks/commands";
 import { useRepoTaskSettings, useTasks } from "../tasks/data";
 import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
+import { parseRules, type RuleProblems, type RuleRows, ruleRows } from "./repoRules";
 
 export function TaskCommands() {
   const tasks = useTasks();
@@ -116,6 +117,7 @@ type Rows = {
   cache: boolean;
   checks: boolean;
   tests: string;
+  rules: RuleRows;
 };
 
 function Editor({ s }: { s: RepoTaskSettingsDto }) {
@@ -130,6 +132,7 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
     cache: s.taskCache,
     checks: s.runChecks,
     tests: testGlobsText(s.testGlobs),
+    rules: ruleRows(s),
   }));
   // The newest rows. Event handlers set them before the render, so a save in the same handler sends the change.
   const latest = useRef(rows);
@@ -140,6 +143,7 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
   const allow = draftsToAllow(rows.allow);
   const sec = timeoutSec(rows.minutes);
   const tests = parseTestGlobs(rows.tests);
+  const { problems } = parseRules(rows.rules, s);
   // A part with a problem stays unsaved. The other parts save with the stored value of that part.
   const { state, saver } = useSaver(
     (): RepoTaskSettingsInput | null => {
@@ -156,10 +160,17 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
         taskCache,
         runChecks,
         testGlobs,
+        specDir,
+        approvals,
+        excludeGlobs,
+        lineBudget,
+        maxOpen,
         ...rest
       } = cur;
       const t = parseTestGlobs(r.tests);
+      const kept = { specDir, approvals, excludeGlobs, lineBudget, maxOpen };
       const next = {
+        ...parseRules(r.rules, kept).rules,
         commands: draftsToCommands(r.commands) ?? cur.commands,
         shellMode: r.mode,
         allow: draftsToAllow(r.allow) ?? stored.map(({ pattern, reason }) => ({ pattern, reason })),
@@ -169,6 +180,7 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
         testGlobs: "globs" in t ? t.globs : testGlobs,
       };
       const was = {
+        ...kept,
         commands: cur.commands,
         shellMode,
         allow: stored.map(({ pattern, reason }) => ({ pattern, reason })),
@@ -214,10 +226,19 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
                 ? `"Longest command" is not saved. ${TIMEOUT_PROBLEM}`
                 : "problem" in tests
                   ? `"Test files" is not saved. ${tests.problem}`
-                  : null
+                  : Object.keys(problems).length
+                    ? "A marked task rule is not saved. Fix it to save the rule."
+                    : null
         }
         saved="Saved. The next step uses these commands."
         onRetry={() => saver.request(0)}
+      />
+      <RepoRules
+        id={id}
+        rows={rows.rules}
+        problems={problems}
+        onChange={(rules) => change({ rules }, true)}
+        onBlur={() => void saver.flush()}
       />
       <FieldSet className="gap-1.5">
         <FieldLegend variant="label" className="mb-0 font-semibold">
@@ -383,5 +404,84 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
       </FieldSet>
       <ShellDialog ask={ask} onClose={() => setAsk(null)} />
     </div>
+  );
+}
+
+// The task rules of the repository. A value that a task sets for itself, such as its line budget, wins over the value here.
+function RepoRules(props: { id: string; rows: RuleRows; problems: RuleProblems; onChange: (rows: RuleRows) => void; onBlur: () => void }) {
+  const { id, rows, problems } = props;
+  const set = (patch: Partial<RuleRows>) => props.onChange({ ...rows, ...patch });
+  const number = (field: "approvals" | "budget" | "maxOpen", label: string, help: string, min: number) => (
+    <Field data-task-rule={field} data-invalid={problems[field] ? true : undefined} className="gap-1">
+      <FieldLabel htmlFor={`${id}-${field}`}>{label}</FieldLabel>
+      <Input
+        id={`${id}-${field}`}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        step={1}
+        className="h-[30px]"
+        aria-invalid={problems[field] ? true : undefined}
+        aria-describedby={`${id}-${field}-help`}
+        value={rows[field]}
+        onChange={(e) => set({ [field]: e.target.value })}
+        onBlur={props.onBlur}
+      />
+      <FieldDescription id={`${id}-${field}-help`}>
+        {problems[field] ? <span className="font-medium text-destructive">{problems[field]} </span> : null}
+        {help}
+      </FieldDescription>
+    </Field>
+  );
+  return (
+    <FieldSet data-task-rules className="gap-3">
+      <FieldLegend variant="label" className="mb-0 font-semibold">
+        Task rules
+      </FieldLegend>
+      <Field data-task-rule="specDir" data-invalid={problems.specDir ? true : undefined} className="gap-1">
+        <FieldLabel htmlFor={`${id}-specDir`}>Plan folder</FieldLabel>
+        <Input
+          id={`${id}-specDir`}
+          spellCheck={false}
+          translate="no"
+          className="h-[30px] font-mono text-xs"
+          aria-invalid={problems.specDir ? true : undefined}
+          aria-describedby={`${id}-specDir-help`}
+          value={rows.specDir}
+          onChange={(e) => set({ specDir: e.target.value })}
+          onBlur={props.onBlur}
+        />
+        <FieldDescription id={`${id}-specDir-help`}>
+          {problems.specDir ? <span className="font-medium text-destructive">{problems.specDir} </span> : null}A folder in the repository
+          for the plan files of a new task, such as plan.md. <code translate="no">{"{key}"}</code> stands for the task key. Default:{" "}
+          <code translate="no">{TASK_DEFAULTS.specDir}</code>
+        </FieldDescription>
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {number("budget", "Line budget", "The changed lines of one part PR. Over it, the commit row gets a note.", 1)}
+        {number("approvals", "Approvals needed", "A part PR passes its gate with this many and no failed or running build.", 0)}
+        {number("maxOpen", "Open PRs at most", "The stacked part PRs of a large plan that you approve yourself.", 1)}
+      </div>
+      <Field data-task-rule="exclude" data-invalid={problems.exclude ? true : undefined} className="gap-1">
+        <FieldLabel htmlFor={`${id}-exclude`}>Excluded files</FieldLabel>
+        <Textarea
+          id={`${id}-exclude`}
+          rows={3}
+          spellCheck={false}
+          translate="no"
+          className="font-mono text-xs"
+          placeholder="Empty: the lock files"
+          aria-invalid={problems.exclude ? true : undefined}
+          aria-describedby={`${id}-exclude-help`}
+          value={rows.exclude}
+          onChange={(e) => set({ exclude: e.target.value })}
+          onBlur={props.onBlur}
+        />
+        <FieldDescription id={`${id}-exclude-help`}>
+          {problems.exclude ? <span className="font-medium text-destructive">{problems.exclude} </span> : null}These files do not count
+          against the line budget. One glob per line. Empty means the lock files, such as bun.lock and package-lock.json.
+        </FieldDescription>
+      </Field>
+    </FieldSet>
   );
 }

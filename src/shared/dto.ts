@@ -1507,7 +1507,8 @@ export type RunDetail = { run: RunDto; events: RunEvent[]; items: ReviewItemDto[
 export type RunConflict = ApiError & { running: { run: number; pr: number | null; kind: RunKind; task?: number }; full?: number };
 
 // GET /api/runs/slots (spec.md section 6.26): the run limit and the pool runs, oldest first. taskKey: the Jira key of a task run.
-export type RunSlotsDto = { limit: number; running: (RunConflict["running"] & { taskKey?: string })[] };
+// stops: every run of the app, in the pool and beside it. A save of a new Bitbucket URL or user stops them all (jobs.ts).
+export type RunSlotsDto = { limit: number; running: (RunConflict["running"] & { taskKey?: string })[]; stops: number };
 
 // model: the model of a run without --model, from ANTHROPIC_MODEL. null: the Claude Code default, which the app cannot see.
 // effort: the effort of a run without --effort, by model choice. Key "": no --model. The other keys: each alias and each profile model text.

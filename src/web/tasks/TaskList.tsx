@@ -12,7 +12,9 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
-import { REPO_LIST_MAX, SUBTASKS_READ, subtasksFirst, taskProfileId } from "../../shared/task";
+import { REPO_LIST_MAX, subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
+import { useMeta } from "../meta";
+import { RunnerNote } from "../review/RunnerNote";
 import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
@@ -138,6 +140,7 @@ function NewTask(props: {
   onCreate: (input: TaskCreateInput) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
+  const meta = useMeta().data;
   const listed = useTaskRepos(open);
   const all = repoChoices(
     [...props.repos.flatMap((g) => g.repos.map((r) => ({ project: g.project, repo: r.repo }))), ...props.used],
@@ -179,13 +182,14 @@ function NewTask(props: {
   const k = key.trim().toUpperCase();
   const read = issue?.key === k ? issue : null;
   const rows = read ? fileChoices(read.attachments, []) : [];
-  // The server reads the first SUBTASKS_READ sub-tasks in tracker order. A done one keeps its key, summary, and status only.
+  // The server reads the sub-tasks of subtasksKept. A done one keeps its key, summary, and status only.
   const subList = read?.subtasks ?? [];
-  const openSubs = subList.slice(0, SUBTASKS_READ).filter((s) => s.category !== "done");
+  const openSubs = subtasksKept(subList).filter((s) => s.category !== "done");
+  const cut = read ? subtasksCutText(read.key, subList) : null;
   const withSubs = subList.length > 0 && mode === "subtasks";
   // One tracker read per open sub-task, on the click that shows the sub-task mode.
   const loadSubs = (i: TaskIssueDto) => {
-    for (const s of i.subtasks.slice(0, SUBTASKS_READ).filter((x) => x.category !== "done")) {
+    for (const s of subtasksKept(i.subtasks).filter((x) => x.category !== "done")) {
       if (subs[s.key] !== undefined) continue;
       readIssue(s.key)
         .then((d) => {
@@ -267,6 +271,7 @@ function NewTask(props: {
         }
       }}
     >
+      <RunnerNote meta={meta} what="Task steps" />
       <div className="grid gap-1 text-sm">
         <label htmlFor="new-task-key" className="text-ink-2">
           {props.tracker} key
@@ -352,11 +357,7 @@ function NewTask(props: {
           {subList.length > 0 && (
             <fieldset className="m-0 grid gap-1 border-0 p-0">
               <legend className="mb-1 p-0 text-sm">{subtaskCount(read.key, subList)}</legend>
-              {subList.length > SUBTASKS_READ && (
-                <p className="m-0 text-xs text-ink-2">
-                  {read.key} has {subList.length} sub-tasks. The app reads the first {SUBTASKS_READ}.
-                </p>
-              )}
+              {cut && <p className="m-0 text-xs text-ink-2">{cut}</p>}
               {(["subtasks", "one"] as const).map((m) => (
                 <label key={m} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm">
                   <input

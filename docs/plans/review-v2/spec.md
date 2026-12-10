@@ -2186,7 +2186,7 @@ Constants (src/shared/task.ts): SUBTASKS_READ = 20, SUBTASK_PARTS_MAX = 12 (the 
 - "Read the task" reads the parent once. When the parent has sub-tasks, the form shows "ABC-10 has 4 sub-tasks: 2 open, 2 in review." and two radio buttons: "Build the sub-tasks, one PR each" and "Build ABC-10 as one task". The first one starts selected when at least one sub-task is not done (design.md Q64).
 - POST /api/tasks without `subtasks` uses the same rule.
 - The parent has no sub-tasks: the normal flow, and the form shows no choice.
-- The create click reads each sub-task that is not done: summary, text, status, parent, links, attachment list, and comments. It reads at most SUBTASKS_READ sub-tasks, in Jira order. A read sub-task whose `fields.parent.key` is not the parent key is dropped. Done sub-tasks keep only key, summary, and status from the parent read (design.md Q70).
+- The create click reads each sub-task that is not done: summary, text, status, parent, links, attachment list, and comments. It keeps at most SUBTASKS_READ sub-tasks, in Jira order. Done sub-tasks go out first, so they never take the place of an open one (subtasksKept). A read sub-task whose `fields.parent.key` is not the parent key is dropped. Done sub-tasks keep only key, summary, and status from the parent read (design.md Q70).
 - The interview and the spec run get context/subtasks.md. The app writes it as untrusted data. Per sub-task, it holds the key, the status, the summary, the text, the attachments (section 6.20.3), the links to other sub-tasks of the parent, and the branches and PRs that name its key. A link line uses the link text of the server, for example "ABC-13 is blocked by ABC-12".
 
 #### 6.20.2 Found work (adoption)
@@ -2471,7 +2471,7 @@ The update and instruct routes take the part in the path or the body, as today. 
 
 #### 6.20.15 Edge cases
 
-- Over SUBTASKS_READ sub-tasks: the first 20 in Jira order, and "ABC-10 has 26 sub-tasks. The app reads the first 20."
+- Over SUBTASKS_READ sub-tasks: the done ones go out first, then the open ones after the first 20. The kept ones stay in Jira order. The form says "ABC-10 has 26 sub-tasks. The app reads 20. It leaves out 6 done sub-tasks."
 - Over SUBTASK_PARTS_MAX parts: the spec result fails its schema, and the plan screen says so.
 - A sub-task moves to Done in Jira while its part is planned: the row says "Done in Jira." with "Drop this sub-task".
 - A tracked PR is declined: its row says "Declined outside the app." Parts that build on it wait. "Drop this sub-task" frees them to start from the base.

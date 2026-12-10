@@ -358,3 +358,18 @@ describe("j and k over the items of the detail", () => {
     expect(text("o")).toBe("Open or close the current draft, thread, or file");
   });
 });
+
+describe("u marks the selected pull request unread", () => {
+  test("u in the list or the detail gives mark-unread, keeps the focus, and needs a selected row", () => {
+    const list = reduceKey({ ...S, selected: 20 }, "u", C);
+    expect([list.effect, list.state.focus, list.state.selected]).toEqual(["mark-unread", "list", 20]);
+    const detail = reduceKey({ ...S, focus: "detail", mobile: "detail", selected: 20 }, "u", C);
+    expect([detail.effect, detail.state.focus]).toEqual(["mark-unread", "detail"]);
+    expect(reduceKey(S, "u", C).handled).toBe(false);
+    expect(reduceKey({ ...S, selected: 20 }, "u", { ...C, typing: true }).handled).toBe(false);
+    expect(reduceKey({ ...S, selected: 20 }, "u", { ...C, dialog: true }).handled).toBe(false);
+    // Settings hides the PR, so u must not act on it.
+    expect(reduceKey({ ...S, selected: 20, settings: true }, "u", C).handled).toBe(false);
+    expect(HELP_KEYS.flatMap((g) => g.keys).some((k) => k.keys[0] === "u")).toBe(true);
+  });
+});

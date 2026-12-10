@@ -274,6 +274,24 @@ export type StartMode = (typeof START_MODES)[number];
 // spec.md section 6.20.1: "Build the sub-tasks, one PR each" starts selected when at least one sub-task is not done (design.md Q64).
 export const subtasksFirst = (subtasks: readonly { category: string | null }[]) => subtasks.some((s) => s.category !== "done");
 
+// spec.md section 6.20.15: over SUBTASKS_READ sub-tasks, the done ones go out first. The kept ones stay in Jira order.
+export function subtasksKept<T extends { category: string | null }>(list: readonly T[]): T[] {
+  let open = SUBTASKS_READ;
+  let done = Math.max(0, SUBTASKS_READ - list.filter((s) => s.category !== "done").length);
+  return list.filter((s) => (s.category === "done" ? done-- > 0 : open-- > 0));
+}
+
+// The note of a cut list, or null when the app reads every sub-task.
+export function subtasksCutText(key: string, list: readonly { category: string | null }[]): string | null {
+  if (list.length <= SUBTASKS_READ) return null;
+  const kept = subtasksKept(list);
+  const doneAll = list.filter((s) => s.category === "done").length;
+  const doneOut = doneAll - kept.filter((s) => s.category === "done").length;
+  const openOut = list.length - kept.length - doneOut;
+  const out = [doneOut && `${doneOut} done`, openOut && `${openOut} open`].filter(Boolean).join(" and ");
+  return `${key} has ${list.length} sub-tasks. The app reads ${kept.length}. It leaves out ${out} sub-tasks.`;
+}
+
 // spec.md section 6.20.2: the key as a whole token, the Jira convention that links branches and PRs to issues. ABC-1 never matches
 // ABC-12.
 export const namesKey = (text: string, key: string) => JIRA_KEY.test(key) && new RegExp(`(^|[^A-Za-z0-9])${key}($|[^0-9])`).test(text);

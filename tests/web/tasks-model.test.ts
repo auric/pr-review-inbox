@@ -2438,7 +2438,7 @@ describe("ps5-plan.md section 4.4: push-back questions", () => {
   const form = (questions: TaskQuestionDto[]) =>
     renderToStaticMarkup(
       createElement(QuestionsForm, {
-        task: { key: "ABC-1", title: "Add a flag" },
+        task: { id: 1, key: "ABC-1", title: "Add a flag" },
         questions,
         busy: false,
         onSend: () => {},
@@ -2492,7 +2492,7 @@ describe("ps5-plan.md section 4.4: push-back questions", () => {
 
 // Copy as Markdown and Save .md: the open questions for another session.
 describe("the open questions as Markdown", () => {
-  const T = { key: "ABC-1", title: "Add a flag" };
+  const T = { id: 1, key: "ABC-1", title: "Add a flag" };
   const card = {
     id: 31,
     check: "The loop reads past the end.",
@@ -2551,7 +2551,14 @@ describe("the open questions as Markdown", () => {
 describe("ps5-plan.md section 4.10: the Tell box hint", () => {
   const html = (box: "open" | "live" | "queued" | "busy", pending = false) =>
     renderToStaticMarkup(
-      createElement(TellClaude, { runner: R, box, pending, restore: { id: 1, text: "Use works." }, onSend: async () => {} }),
+      createElement(TellClaude, {
+        draft: { task: 1, part: 0 },
+        runner: R,
+        box,
+        pending,
+        restore: { id: 1, text: "Use works." },
+        onSend: async () => {},
+      }),
     );
   const sendable = (h: string) => !/<button type="submit"[^>]* disabled=""/.test(h);
 

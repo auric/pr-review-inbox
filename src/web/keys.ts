@@ -83,6 +83,8 @@ export type Effect =
   | "back"
   | "full-on"
   | "full-off"
+  // The selected PR: its newest message shows as new again. Focus stays.
+  | "mark-unread"
   | null;
 
 export type KeyResult = { state: KeyState; effect: Effect; handled: boolean };
@@ -181,6 +183,8 @@ export function reduceKey(state: KeyState, key: string, ctx: KeyContext): KeyRes
     // x resolves the current thread, or reopens it when it is resolved. It never acts behind the post confirm.
     case "x":
       return prKeys && ctx.layer !== "confirm" ? done(inDetail, "resolve") : ignore(s);
+    case "u":
+      return hasPr && !s.settings ? done(s, "mark-unread") : ignore(s);
     case "z":
       return hasPr && !ctx.narrow ? done(inDetail, ctx.full ? "full-off" : "full-on") : ignore(s);
     default: {
@@ -217,6 +221,7 @@ export const HELP_KEYS: { group: string; keys: { keys: string[]; second?: string
     keys: [
       { keys: ["n", "N"], text: "Next or previous new message" },
       { keys: ["y"], text: "Next thread where it is your turn" },
+      { keys: ["u"], text: "Mark the pull request unread: its newest message shows as new again" },
       { keys: ["o"], text: "Open or close the current draft, thread, or file" },
       { keys: ["g"], second: ["f", "c"], text: "Open and go to Files or Commits" },
       { keys: ["g"], second: ["d"], text: "Show the current inline thread or draft on its line in the diff" },

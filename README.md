@@ -285,6 +285,8 @@ When Claude Code refuses a command that a step needs, the step stops and the tas
 
 ![A task that waits: Claude asks to allow a command, with the refused command, the reason, and the three choices](docs/screenshots/task-allow.webp)
 
+Settings, Commands also shows the task rules of each repository under "Task rules": "Plan folder" (the folder of the plan files of a new task, `{key}` stands for the task key, default `specs/{key}/`), "Line budget" (the changed lines of one part PR; over it, the commit row gets a note), "Approvals needed" (a part PR passes its gate with this many approvals and no failed or running build), "Open PRs at most" (how many stacked part PRs of a large plan that you approve yourself can be open at once), and "Excluded files" (globs that do not count against the line budget; empty means the lock files). Each rule saves as you type. A value out of bounds shows its problem at the field and stays unsaved. A value that a task sets for itself wins over the rule.
+
 Settings, Commands edits the list of each repository. Each pattern says where it came from: a plan, a request, or you. "Longest command" sets how long one command can run (10 minutes by default, 60 at most). The mode switch has three modes. The line under it names what the mode blocks.
 
 - "Allowlist" (the default): Claude runs only the commands that match a pattern of the list. Claude can always run grep, rg, and read-only commands such as ls and cat. Claude cannot run `cd` or read files outside the folder of the step, so it uses a folder option, such as `make -C repo`.
@@ -295,7 +297,7 @@ The deny list matches the command text only. So a command such as `bash -c 'git 
 
 A change of the mode applies to the next step. A running step keeps its mode. The switch "Claude may run the approved checks" lets the tests, code, fix, and Tell Claude steps run the build, test, and lint commands, also with an empty list. It is off by default and shows the warning first. A command with a character other than letters, digits, and `_ . / : = @ % + , -`, or one that the deny list refuses, gets no rule, and the step notes name it. The task header says which list applies, such as "Commands: allowlist, 2 patterns, 1 approved check", "Commands: most commands", or "Commands: unrestricted". The Log tab lists the commands that Claude ran in each step. The run log shows each command with the end of its output. A refused command says why: "Refused by the allowlist" (allowlist mode only), "Refused by the deny list", or "Refused by a Claude Code safety check" when Claude Code refuses it for its own reasons, also in Most commands mode. Claude changes files only with its Edit and Write tools. A new file that a Bash command writes stays out of the commit. The step notes name it, and the next step gets the line "Write <path> with the Write tool, so it is committed."
 
-![Settings, Commands: the section heading, the commands that the app runs with their time limits and the shared task folder, the test files field with the default globs, and the commands that Claude may run with the mode and its help, the switch of the approved checks, the patterns, and the longest command time](docs/screenshots/settings-commands.webp)
+![Settings, Commands: the section heading, the task rules of the repository, the commands that the app runs with their time limits and the shared task folder, the test files field with the default globs, and the commands that Claude may run with the mode and its help, the switch of the approved checks, the patterns, and the longest command time](docs/screenshots/settings-commands.webp)
 
 Read this before you allow a command:
 
@@ -419,7 +421,7 @@ Below 760 px, PR Review Inbox shows one pane at a time.
 
 ## Keyboard
 
-Press `?` in the app for the full list.
+Press `?` in the app for the full list. "Mark unread" is also in the More actions menu of a pull request. A pull request that is open when you mark it stays unread until you open it again.
 
 | Keys | Action |
 |---|---|
@@ -430,6 +432,7 @@ Press `?` in the app for the full list.
 | `z` | Full width on or off |
 | `n` `N` | Next or previous new message |
 | `y` | Next thread where it is your turn |
+| `u` | Mark the pull request unread: its newest message shows as new again |
 | `o` | Open or close the current draft, fold, thread, or file |
 | `g` then `f` or `c` | Go to Files or Commits |
 | `g` then `d` | Show the current thread or draft in the diff |

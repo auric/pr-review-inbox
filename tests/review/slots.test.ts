@@ -138,6 +138,8 @@ describe("several runs at once (spec.md section 6.26)", () => {
           { run: rb, pr: b, kind: "review" },
           { run: rc, pr: c, kind: "review" },
         ],
+        // Settings shows this count before a save of a new Bitbucket URL or user.
+        stops: 3,
       });
       expect((await h.json(`/api/runs/${ra}`)).status).toBe(200);
 
@@ -232,7 +234,7 @@ describe("several runs at once (spec.md section 6.26)", () => {
         running: { run: ra, pr: a, kind: "review" },
         full: 1,
       } as never);
-      expect(await h.slots()).toEqual({ limit: 1, running: [{ run: ra, pr: a, kind: "review" }] });
+      expect(await h.slots()).toEqual({ limit: 1, running: [{ run: ra, pr: a, kind: "review" }], stops: 1 });
     },
     SLOW,
   );

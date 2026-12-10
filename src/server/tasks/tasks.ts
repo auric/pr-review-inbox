@@ -81,6 +81,7 @@ import {
   stepDetail,
   stepStrip,
   subtasksFirst,
+  subtasksKept,
   subtaskTally,
   TASK_DEFAULTS,
   TASK_DOCS,
@@ -2456,7 +2457,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     }
   }
 
-  // spec.md section 6.20.1: one read of each sub-task that is not done, at most SUBTASKS_READ in Jira order, one after the other. A done
+  // spec.md section 6.20.1: one read of each sub-task that is not done, one after the other, in the order of subtasksKept. A done
   // sub-task keeps the key, summary, and status of the parent read. A sub-task of another parent is dropped.
   async function readSubtasks(
     parent: string,
@@ -2467,7 +2468,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const siblings = listed.map((s) => s.key);
     const subs: { sub: IssueSubtask; issue: IssueContext | null }[] = [];
     try {
-      for (const sub of listed.slice(0, SUBTASKS_READ)) {
+      for (const sub of subtasksKept(listed)) {
         if (sub.category === "done") subs.push({ sub, issue: null });
         else {
           const issue = await source.fetchSubtask(parent, siblings, sub.key);
@@ -3354,7 +3355,12 @@ export function createTaskService(opts: TaskServiceOptions) {
     if ("status" in got) return got;
     let subs: { sub: IssueSubtask; issue: IssueContext | null }[] = [];
     if (t.subtasks === 1) {
-      const r = await readSubtasks(t.key, got.issue.subtasks ?? []);
+      // Only the keys with a row. A sub-task that moved to Done must not move the cut of subtasksKept to other keys.
+      const kept = new Set(subtaskRows(db, id).map((r) => r.key));
+      const r = await readSubtasks(
+        t.key,
+        (got.issue.subtasks ?? []).filter((s) => kept.has(s.key)),
+      );
       if ("status" in r) return r;
       subs = r.subs;
     }

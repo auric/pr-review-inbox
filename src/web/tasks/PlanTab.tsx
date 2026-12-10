@@ -36,6 +36,7 @@ import { BaseField, BranchSection } from "./BranchSection";
 import { CommandsEditor } from "./CommandsEditor";
 import { type CommandDraft, draftProblem, draftsToCommands, splitArgv, toDraft } from "./commands";
 import { useBranchCheck } from "./data";
+import { loadTaskDraft, saveTaskDraft } from "./drafts";
 import {
   ACCESS_TEXT,
   type BranchPick,
@@ -799,15 +800,22 @@ function SubtaskPlan(props: {
 }
 
 // spec.md section 6.20.12: "Ask the runner again" starts the plan run again with the user's text as an answer line.
-export function AskAgain(props: { runner: string; busy: boolean; onSend: (text: string) => void; onCancel: () => void }) {
-  const [text, setText] = useState("");
+// done: the server took the text. The stored draft then goes (drafts.ts).
+export function AskAgain(props: {
+  task: number;
+  runner: string;
+  busy: boolean;
+  onSend: (text: string, done: () => void) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(() => loadTaskDraft(props.task, "again"));
   return (
     <form
       aria-label={`Ask ${props.runner} again`}
       className="grid max-w-[72ch] gap-2 rounded-md border bg-card px-4 py-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) props.onSend(text.trim());
+        if (text.trim()) props.onSend(text.trim(), () => saveTaskDraft(props.task, "again", ""));
       }}
     >
       <label htmlFor="plan-again" className="text-sm font-medium">
@@ -820,7 +828,10 @@ export function AskAgain(props: { runner: string; busy: boolean; onSend: (text: 
         maxLength={MAX_TASK_ANSWER}
         value={text}
         placeholder="For example: build ABC-13 after ABC-12 merges…"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          saveTaskDraft(props.task, "again", e.target.value);
+        }}
       />
       <p className="m-0 text-xs text-muted-foreground">{props.runner} writes the plan again. Nothing goes to the server.</p>
       <div className="flex gap-2">

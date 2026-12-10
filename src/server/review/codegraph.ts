@@ -74,6 +74,8 @@ export type IndexInput = {
   cacheDb: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  // The limit when no cache exists. The first index of a big repository needs longer than a sync. Absent: timeoutMs.
+  firstTimeoutMs?: number;
 };
 
 type Exec = { code: number | null; out: string };
@@ -81,7 +83,9 @@ type Exec = { code: number | null; out: string };
 // Builds the index in repo/.codegraph. Returns null on success, else a reason without paths or command text.
 export async function indexCodegraph(input: IndexInput): Promise<string | null> {
   const { entry, repo, cacheDb, signal } = input;
-  const deadline = Date.now() + (input.timeoutMs ?? INDEX_TIMEOUT_MS);
+  const cached = existsSync(cacheDb);
+  const limit = (cached ? undefined : input.firstTimeoutMs) ?? input.timeoutMs ?? INDEX_TIMEOUT_MS;
+  const deadline = Date.now() + limit;
   const base = childEnv();
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...base, ...expandAll(entry.env, base) })) if (!DROP.test(k)) env[k] = v;
@@ -124,11 +128,7 @@ export async function indexCodegraph(input: IndexInput): Promise<string | null> 
     }
   };
   const failed = (what: string) =>
-    signal?.aborted
-      ? "cancelled"
-      : timedOut
-        ? `no index in ${Math.round((input.timeoutMs ?? INDEX_TIMEOUT_MS) / 1000)} s`
-        : `${what} failed`;
+    signal?.aborted ? "cancelled" : timedOut ? `no index in ${Math.round(limit / 1000)} s` : `${what} failed`;
 
   const dir = join(repo, ".codegraph");
   const db = join(dir, DB);
@@ -138,7 +138,7 @@ export async function indexCodegraph(input: IndexInput): Promise<string | null> 
   };
   try {
     let ok: boolean;
-    if (existsSync(cacheDb)) {
+    if (cached) {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
       copyFileSync(cacheDb, db);

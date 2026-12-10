@@ -459,6 +459,7 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
           { run, pr: null, kind: "interview", task: a.body.id, taskKey: ISSUE_KEY },
           { run: review.body.id, pr: h.pr, kind: "review" },
         ],
+        stops: 2,
       });
       const stop = await h.json<TaskDto>(`/api/tasks/${a.body.id}/stop`, { body: { version: (await h.get(a.body.id)).version } });
       expect([stop.status, stop.body.state]).toEqual([200, "stopped"]);

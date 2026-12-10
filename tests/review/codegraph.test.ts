@@ -155,6 +155,20 @@ describe("indexCodegraph with a fake codegraph", () => {
     setTimeout(() => ac.abort(), 300);
     expect(await indexCodegraph({ ...cancel, signal: ac.signal })).toBe("cancelled");
   }, 30_000);
+
+  test("the first index gets firstTimeoutMs. A sync of the cache keeps timeoutMs", async () => {
+    const first = fixture({ FAKE_CG: "hang" });
+    let t0 = Date.now();
+    expect(await indexCodegraph({ ...first, timeoutMs: 1_000, firstTimeoutMs: 2_500 })).toBe("no index in 3 s");
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(2_400);
+
+    const seed = fixture();
+    expect(await indexCodegraph(seed)).toBeNull();
+    const synced = fixture({ FAKE_CG: "hang" }, join(seed.cacheDb, ".."));
+    t0 = Date.now();
+    expect(await indexCodegraph({ ...synced, timeoutMs: 1_000, firstTimeoutMs: 60_000 })).toBe("no index in 1 s");
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  }, 30_000);
 });
 
 // Real codegraph, when it is on PATH. It indexes a two-file temp folder only.

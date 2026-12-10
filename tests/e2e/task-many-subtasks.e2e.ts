@@ -65,7 +65,7 @@ test("the Build form of a task with 40 sub-tasks scrolls in a short window and k
   await form.getByLabel("Jira key").fill("BIG-1");
   await pickRepo(form, "PROJ1/sample-repo-2");
   await form.getByRole("button", { name: "Read the task" }).click();
-  await expect(form.getByText("BIG-1 has 40 sub-tasks. The app reads the first 20.")).toBeVisible();
+  await expect(form.getByText("BIG-1 has 40 sub-tasks. The app reads 20. It leaves out 20 open sub-tasks.")).toBeVisible();
   // The sub-task reads arrive after the form shows. Each open sub-task read adds its files to the form.
   await expect(form.getByRole("region", { name: "Files of BIG-21" }).getByRole("checkbox").first()).toBeVisible();
   await expect(form.getByRole("status")).toHaveCount(0);

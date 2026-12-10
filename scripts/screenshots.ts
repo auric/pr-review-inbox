@@ -367,7 +367,7 @@ async function shots(browser: Browser) {
   await rest();
   // The clip shows the Commands section with its heading only. The Clones section below it shows a temp path. The section is taller
   // than the pane, so a tall viewport holds all of it.
-  await page.setViewportSize({ width: WIDE.width, height: 1800 });
+  await page.setViewportSize({ width: WIDE.width, height: 2200 });
   await rest();
   await save(page, "settings-commands", page.locator("section[aria-labelledby='h-commands']"));
   // Settings > Tasks: the branch prefixes and the task run limits (docs/plans/review-v2/limits.md decision 3).

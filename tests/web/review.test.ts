@@ -916,7 +916,7 @@ describe("skills of a run", () => {
 // docs/plans/review-v2/parallel-runs.md section 3.6, AC-B219.
 describe("slotBusy", () => {
   const slot = (id: number, pr: number | null, o: Partial<SlotRun> = {}): SlotRun => ({ run: id, pr, kind: "review", ...o });
-  const slots = (limit: number, ...running: SlotRun[]): RunSlotsDto => ({ limit, running });
+  const slots = (limit: number, ...running: SlotRun[]): RunSlotsDto => ({ limit, running, stops: running.length });
 
   test("no slots data yet, an empty pool, or a free slot: no wait", () => {
     expect(slotBusy(undefined, undefined, 7)).toBeNull();

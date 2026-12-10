@@ -98,7 +98,9 @@ export async function getRun(qc: QueryClient, id: number) {
   const d = await read<RunDetail>(await api.api.runs[":id"].$get(param(id)));
   if (d.run.status !== "running")
     qc.setQueryData<RunSlotsDto>(["runs", "slots"], (s) =>
-      s?.running.some((r) => r.run === id) ? { ...s, running: s.running.filter((r) => r.run !== id) } : undefined,
+      s?.running.some((r) => r.run === id)
+        ? { ...s, running: s.running.filter((r) => r.run !== id), stops: Math.max(0, s.stops - 1) }
+        : undefined,
     );
   return d;
 }

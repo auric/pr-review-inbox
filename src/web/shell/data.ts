@@ -74,6 +74,26 @@ export const usePr = (id: number, enabled = true) =>
 export const sendSeen = async (id: number) =>
   read<{ id: number; seenAt: number }>(await api.api.prs[":id"].seen.$post({ param: { id: String(id) } }));
 
+// The PRs that were marked unread. Their open detail sends no ack until the PR opens again (useAck).
+export const acksHeld = new Set<number>();
+
+// Mark unread: the newest message of the PR is unread again, and its seen time goes back to never.
+export function useMarkUnread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: number; label: string }) => {
+      acksHeld.add(id);
+      return read<{ id: number; seenAt: null }>(await api.api.prs[":id"].unread.$post({ param: { id: String(id) } }));
+    },
+    onSuccess: (_, { label }) => toast.add({ title: `Marked ${label} unread` }),
+    onError: (e, { id }) => {
+      acksHeld.delete(id);
+      toast.add({ title: "Mark unread failed", description: failText(e, "page") });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["prs"] }),
+  });
+}
+
 export const claimEvents = async () => read<Claimed[]>(await api.api.notifications.claim.$post());
 
 // keepalive: the request also completes when the page closes.

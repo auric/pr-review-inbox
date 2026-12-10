@@ -84,6 +84,13 @@ const SQL = {
   archive: "UPDATE pull_request SET archived_at = IIF($archived = 1, COALESCE(archived_at, $now), NULL) WHERE id = $id",
   followState: "SELECT id, followed, archived_at FROM pull_request WHERE id = $id",
   seen: "UPDATE pull_request SET seen_at = $now WHERE id = $id",
+  // Mark unread: the newest message of another author that UNREAD can count loses its ack. The app stores no ack time, so it cannot find
+  // the messages of the last visit. The sync acks your own messages (reconcile.ts), so they never count. lower() folds A to Z, as isMe.
+  unreadNewest: `UPDATE comment SET ack_version = NULL WHERE pr = $id AND comment_id = (
+    SELECT c.comment_id FROM comment c JOIN pull_request p ON p.id = c.pr
+    WHERE c.pr = $id AND p.followed = 1 AND c.tombstoned_at IS NULL AND lower(c.author_slug) <> lower($me) ORDER BY c.updated_at DESC, c.comment_id DESC LIMIT 1)`,
+  unseen: "UPDATE pull_request SET seen_at = NULL WHERE id = $id",
+  prExists: "SELECT followed FROM pull_request WHERE id = $id",
   followKey: `INSERT INTO pull_request (project, repo, pr_id, followed, archived_at, initialized_at) VALUES ($project, $repo, $pr_id, 1, NULL, NULL)
     ON CONFLICT (project, repo, pr_id) DO UPDATE SET followed = 1, archived_at = NULL RETURNING id`,
   // One statement, so two concurrent claims never return the same event.
@@ -358,6 +365,18 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
 // null for an unknown PR.
 export function markSeen(db: Database, id: number, now: number): { id: number; seenAt: number } | null {
   return db.query(SQL.seen).run({ id, now }).changes ? { id, seenAt: now } : null;
+}
+
+// Mark unread: the seen time goes back to never, and the newest message of another author is unread again. null: no such PR. "none": the
+// PR is not followed or has no message of another author, so no message can be unread.
+export function markUnread(db: Database, id: number, me: string): { id: number; seenAt: null } | null | "none" {
+  return db.transaction(() => {
+    const pr = db.query(SQL.prExists).get({ id }) as { followed: number } | null;
+    if (!pr) return null;
+    if (!db.query(SQL.unreadNewest).run({ id, me }).changes) return "none";
+    db.query(SQL.unseen).run({ id });
+    return { id, seenAt: null };
+  })();
 }
 
 export function markRead(db: Database, pr: number, items: { id: number; version: number }[]): number {

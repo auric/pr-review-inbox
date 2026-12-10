@@ -131,11 +131,13 @@ type ServerList = Map<string, McpServerDto> | undefined;
 // The remote connectors of the runner account, by ID. undefined: the list is loading, failed, or was not asked for.
 type ConnectorList = Map<string, McpConnectorDto> | undefined;
 // prefix: the start of each connector ID, from meta. undefined: meta is loading.
+// A failed list: the reason and Check again. null: the list loads or loaded.
+type ListFailure = { message: string; checking: boolean; retry: () => void } | null;
 type Lists = {
   skills: SkillList;
-  skillsFailed: boolean;
+  skillsFailed: ListFailure;
   servers: ServerList;
-  serversFailed: boolean;
+  serversFailed: ListFailure;
   connectors: ConnectorList;
   prefix: string | undefined;
 };
@@ -162,6 +164,29 @@ async function putSettings(input: Parameters<typeof api.api.settings.$put>[0]["j
   return read<SettingsDto>(await api.api.settings.$put({ json: input }));
 }
 
+const failureOf = (q: { isError: boolean; error: Error | null; isFetching: boolean; refetch: () => unknown }): ListFailure =>
+  q.isError ? { message: q.error?.message ?? "", checking: q.isFetching, retry: () => void q.refetch() } : null;
+
+function ListFailed({ what, failed }: { what: string; failed: NonNullable<ListFailure> }) {
+  return (
+    <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+      <p role="alert" className="m-0 mr-auto min-w-0 text-sm text-destructive">
+        Could not list the {what}. {failed.message}
+      </p>
+      <Button
+        variant="outline"
+        size="xs"
+        disabled={failed.checking}
+        focusableWhenDisabled
+        className="aria-disabled:cursor-default aria-disabled:opacity-50"
+        onClick={failed.retry}
+      >
+        Check again<span className="sr-only"> {what}</span>
+      </Button>
+    </div>
+  );
+}
+
 // target: the profile that "Edit profile…" opened. n changes on each request, so the same profile can be asked again.
 export function ReviewProfiles({ settings, target }: { settings: SettingsDto; target?: { id: string; n: number } | null }) {
   const qc = useQueryClient();
@@ -181,9 +206,9 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
   );
   const lists: Lists = {
     skills: skills.data,
-    skillsFailed: skills.isError,
+    skillsFailed: failureOf(skills),
     servers: files,
-    serversFailed: servers.isError,
+    serversFailed: failureOf(servers),
     connectors: connectors.data,
     prefix,
   };
@@ -1537,7 +1562,7 @@ function SkillsDialog(props: {
   title: string;
   picked: string[];
   skills: SkillList;
-  failed: boolean;
+  failed: ListFailure;
   onChange: (skills: string[]) => void;
   always: string[];
   onAlways: (always: string[]) => void;
@@ -1634,7 +1659,7 @@ function SkillsDialog(props: {
           Tick the skill first.
         </span>
         <div className="-mx-1 min-h-0 flex-1 overflow-auto px-1">
-          {props.failed && <p className="m-0 text-sm text-destructive">Could not list the skills.</p>}
+          {props.failed && <ListFailed what="skills" failed={props.failed} />}
           {!skills && !props.failed && <p className="m-0 text-sm text-muted-foreground">Loading skills…</p>}
           {skills && skills.size === 0 && <p className="m-0 text-sm text-muted-foreground">{runner} has no skills.</p>}
           {skills && skills.size > 0 && !shown.length && <p className="m-0 text-sm text-muted-foreground">No skill matches the search.</p>}
@@ -1724,7 +1749,7 @@ function McpDialog(props: {
   title: string;
   picked: McpPick[];
   servers: ServerList;
-  failed: boolean;
+  failed: ListFailure;
   onChange: (mcp: McpPick[]) => void;
 }) {
   const { picked, servers } = props;
@@ -1768,7 +1793,7 @@ function McpDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <div className="-mx-1 min-h-0 flex-1 overflow-auto px-1">
-          {props.failed && <p className="m-0 text-sm text-destructive">Could not list the MCP servers.</p>}
+          {props.failed && <ListFailed what="MCP servers" failed={props.failed} />}
           {!servers && !props.failed && <p className="m-0 text-sm text-muted-foreground">Loading MCP servers…</p>}
           {servers && servers.size === 0 && (
             <p className="m-0 text-sm text-muted-foreground">Your {runner} config files have no MCP servers.</p>

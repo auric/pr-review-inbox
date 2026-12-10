@@ -7,6 +7,14 @@
 - Review: "N changed files that no agent read" in Run setup now lists up to 20 of the paths, and each path opens its file in Files. A longer list says how many paths it leaves out.
 - Draft replies: the run now drafts only the threads that still need a reply. The cap of 25 threads counts only them, so threads that already have a draft no longer block the run.
 - Files: a diff over 32 MB no longer stops at "The diff is too large to show". Files lists the changed paths, and each file opens on its own. Only one file over 32 MB stays too large.
+- Settings: Commands shows the task rules of each repository: plan folder, line budget, approvals needed, open PRs at most, and excluded files. A value out of bounds shows its problem at the field and stays unsaved.
+- Review profiles: the first CodeGraph index of a repository gets the run time limit of Settings, Run limits, so a big repository gets its index and its cache. A sync of the cache keeps the 120 s limit.
+- Tasks: interview answers, the Tell box, and "Ask Claude again" keep your text after a reload. A successful send clears it.
+- Tasks: the Build task form and Settings show the note when Claude Code is missing or has the wrong login.
+- Tasks: done sub-tasks no longer use up the 20 places of the sub-task list. The app leaves them out first, and the form says how many done and open sub-tasks it leaves out.
+- Review profiles: a failed list of skills or MCP servers shows the reason and a "Check again" button.
+- Settings: when runs are going, Connection shows "N runs will stop" next to Save before you save a new URL, or a token that can sign in as another user.
+- Inbox: "Mark unread" in the More actions menu of a pull request, and the key u, show its newest message as new again. The open pull request keeps it unread until you open it again.
 - Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.

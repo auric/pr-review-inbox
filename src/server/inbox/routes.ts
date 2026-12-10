@@ -33,6 +33,7 @@ import {
   listPrs,
   markRead,
   markSeen,
+  markUnread,
   prDetail,
   reviewTarget,
   setArchived,
@@ -113,6 +114,19 @@ export function createInboxRoutes(opts: { settings: Settings; sync: SyncEngine; 
       if (!seen) return c.json({ error: "Pull request not found." }, 404);
       changed(seen.id);
       return c.json(seen, 200);
+    })
+    .post("/prs/:id/unread", idParam, (c) => {
+      const s = open();
+      if (!s) return c.json(unconfigured, 409);
+      const r = markUnread(s.db, c.req.valid("param").id, s.me);
+      if (!r) return c.json({ error: "Pull request not found." }, 404);
+      if (r === "none")
+        return c.json(
+          { error: "This pull request has no message of another person to mark unread. Follow it to track its messages." },
+          409,
+        );
+      changed(r.id);
+      return c.json(r, 200);
     })
     .post("/prs/:id/archive", idParam, json(archiveInput), (c) => {
       const s = open();

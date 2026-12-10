@@ -696,6 +696,42 @@ describe("POST /api/prs/:id/seen", () => {
   });
 });
 
+describe("POST /api/prs/:id/unread", () => {
+  test("the newest live message is unread again, the seen time goes back to never, and the row counts it", async () => {
+    const h = await setup();
+    const p = h.pr();
+    h.comment(p, 1, { ack_version: 0, updated_at: 1000 });
+    h.comment(p, 2, { ack_version: 0, updated_at: 3000 });
+    h.comment(p, 3, { ack_version: 0, updated_at: 4000, tombstoned_at: 4500 });
+    // Your own newest message never counts as unread.
+    h.comment(p, 4, { ack_version: 0, updated_at: 5000, author_slug: ME.toUpperCase() });
+    await h.json(`/api/prs/${p}/seen`, { method: "POST" });
+    expect((await h.row(p))?.unread).toBe(0);
+    h.sent.length = 0;
+    const res = await h.json<{ id: number; seenAt: null }>(`/api/prs/${p}/unread`, { method: "POST" });
+    expect(res).toEqual({ status: 200, body: { id: p, seenAt: null } } as never);
+    expect(await h.row(p)).toMatchObject({ unread: 1, seenAt: null });
+    expect((await h.json<PrDetail>(`/api/prs/${p}`)).body.comments.filter((c) => c.unread).map((c) => c.id)).toEqual([2]);
+    expect(h.sent).toEqual([["changed", { prs: [p] }]]);
+  });
+
+  test("a PR with no message or not followed gives 409 and changes nothing. An unknown PR gives 404", async () => {
+    const h = await setup();
+    const empty = h.pr();
+    await h.json(`/api/prs/${empty}/seen`, { method: "POST" });
+    const seenAt = (await h.row(empty))?.seenAt;
+    expect((await h.call(`/api/prs/${empty}/unread`, { method: "POST" })).status).toBe(409);
+    expect((await h.row(empty))?.seenAt).toBe(seenAt as number);
+    const off = h.pr({ followed: 0, on_dashboard: 1 });
+    h.comment(off, 1, { ack_version: 0 });
+    expect((await h.call(`/api/prs/${off}/unread`, { method: "POST" })).status).toBe(409);
+    const mine = h.pr();
+    h.comment(mine, 1, { ack_version: 0, author_slug: ME });
+    expect((await h.call(`/api/prs/${mine}/unread`, { method: "POST" })).status).toBe(409);
+    expect((await h.call("/api/prs/999/unread", { method: "POST" })).status).toBe(404);
+  });
+});
+
 describe("GET /api/meta", () => {
   test("meta gives the forge name and no setting value", async () => {
     const h = await setup();

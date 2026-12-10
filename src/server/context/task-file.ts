@@ -369,7 +369,7 @@ function subtasksText(db: Database, t: TaskRef, parent: IssueContext, all: FileR
     `# Sub-tasks of ${t.key}`,
     "",
     total > rows.length
-      ? `${t.key} has ${total} sub-tasks. The app reads the first ${rows.length}.`
+      ? `${t.key} has ${total} sub-tasks. The app reads ${rows.length} of them. Done sub-tasks go out first.`
       : `${t.key} has ${rows.length} sub-tasks.`,
     "The task builds one PR per part. A part builds one or more sub-tasks.",
     ...(o.searched ? [] : ["The app searches the branches and PRs of each open sub-task when the plan run starts."]),

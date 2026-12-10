@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { MAX_INSTRUCTION } from "../../shared/task";
+import { loadTaskDraft, saveTaskDraft } from "./drafts";
 import type { TellBox } from "./model";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -18,6 +19,8 @@ const count = (n: number) => n.toLocaleString("en-US");
 // a task action of the page waits for the server. restore: the text of a stopped send, which comes back once when the box is empty.
 // onSend: POST /api/tasks/:id/instructions; it rejects with the sentence of a 409.
 export function TellClaude(props: {
+  // The draft slot of the box (drafts.ts): one per task and part.
+  draft: { task: number; part: number };
   runner: string;
   box: Exclude<TellBox, "none">;
   pending: boolean;
@@ -32,7 +35,12 @@ export function TellClaude(props: {
     queued: `${runner} reads this when the current run ends.`,
     busy: `${runner} or the checks are working. You can send when this run ends.`,
   }[props.box];
-  const [text, setText] = useState(props.restore?.text ?? "");
+  const slot = `tell:${props.draft.part}`;
+  const [text, setText] = useState(() => loadTaskDraft(props.draft.task, slot) || (props.restore?.text ?? ""));
+  const write = (next: string) => {
+    setText(next);
+    saveTaskDraft(props.draft.task, slot, next);
+  };
   const [restored, setRestored] = useState(props.restore?.id ?? null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +60,7 @@ export function TellClaude(props: {
     setError(null);
     try {
       await props.onSend(text.trim());
-      setText("");
+      write("");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -86,7 +94,7 @@ export function TellClaude(props: {
           placeholder={`What should ${runner} change? For example: rename the flag to useNewParser.`}
           className="field-sizing-fixed resize-y bg-pane leading-normal"
           onChange={(e) => {
-            setText(e.target.value);
+            write(e.target.value);
             setError(null);
           }}
           onKeyDown={(e) => {

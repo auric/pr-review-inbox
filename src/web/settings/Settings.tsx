@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-import { ArrowLeft, type LucideIcon, Monitor, Moon, Sun, X } from "lucide-react";
+import { ArrowLeft, type LucideIcon, Monitor, Moon, Sun, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
@@ -12,6 +12,8 @@ import { CHECK_CHOICES, type PrRow, type SettingsDto } from "../../shared/dto";
 import type { SettingsSection } from "../lib/route";
 import { useForge, useMeta } from "../meta";
 import { notifyPermission } from "../notify";
+import { useRunSlots } from "../review/data";
+import { RunnerNote } from "../review/RunnerNote";
 import { trackerOf } from "../review/tasks";
 import { useSaveSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
@@ -20,6 +22,7 @@ import { About } from "./About";
 import { BranchPrefixes } from "./BranchPrefixes";
 import { CiSettings } from "./CiSettings";
 import { Clones } from "./Clones";
+import { stopNote } from "./connection";
 import { JiraSettings } from "./JiraSettings";
 import { ProjectInstructions } from "./ProjectInstructions";
 import { ReviewProfiles } from "./ReviewProfiles";
@@ -175,6 +178,9 @@ export function Settings({
   const tracker = meta ? trackerOf(meta) : null;
   // The token lives only in this field until submit. It is never read back from the server.
   const [token, setToken] = useState("");
+  // The typed URL. null: the field still shows the saved URL.
+  const [url, setUrl] = useState<string | null>(null);
+  const stops = stopNote(settings.baseUrl, url ?? settings.baseUrl ?? "", token, useRunSlots().data?.stops ?? 0);
   const memory = settings.tokenStorage === "memory";
   const missing = settings.baseUrl !== null && !settings.tokenStored;
   // ux-review S7: four groups of sections. The page shows the sections in this order, and the section spy needs the same order.
@@ -248,6 +254,7 @@ export function Settings({
       {
         onSuccess: () => {
           setToken("");
+          setUrl(null);
           onSaved();
         },
       },
@@ -331,6 +338,11 @@ export function Settings({
         )}
       </header>
       <div ref={spy.pane} className="@container relative flex-1 overflow-auto px-6 pt-[18px] pb-16 max-[759px]:px-4">
+        {settings.baseUrl !== null && (
+          <div className="mb-4 max-w-[560px] empty:hidden">
+            <RunnerNote meta={meta} what="Reviews and task steps" />
+          </div>
+        )}
         <section aria-labelledby="h-connection" className="grid max-w-[560px] gap-3">
           <div className="grid gap-0.5">
             <h2 id="h-connection" tabIndex={-1} className={sectionTitle}>
@@ -357,6 +369,7 @@ export function Settings({
                   placeholder="https://forge.example.com"
                   autoComplete="url"
                   spellCheck={false}
+                  onChange={(e) => setUrl(e.target.value)}
                 />
                 <FieldDescription>The base URL only. Include the context path if your server has one.</FieldDescription>
               </Field>
@@ -403,14 +416,20 @@ export function Settings({
                 </p>
               )}
             </FieldGroup>
-            <div className="flex items-center gap-2">
-              <Button type="submit" disabled={save.isPending}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" disabled={save.isPending} aria-describedby={stops ? "set-stops" : undefined}>
                 {save.isPending ? "Checking…" : "Save"}
               </Button>
               {!required && (
                 <Button type="button" variant="outline" onClick={onBack}>
                   Cancel
                 </Button>
+              )}
+              {stops && (
+                <p id="set-stops" role="status" className="m-0 flex items-center gap-1.5 text-sm font-medium text-warn">
+                  <TriangleAlert aria-hidden className="size-[15px] shrink-0" />
+                  {stops}
+                </p>
               )}
             </div>
           </form>

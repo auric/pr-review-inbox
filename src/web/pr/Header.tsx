@@ -21,6 +21,7 @@ import {
   History,
   Link,
   LoaderCircle,
+  Mail,
   Maximize2,
   MessageCircleQuestionMark,
   MessageSquare,
@@ -50,7 +51,7 @@ import { useNarrow } from "../lib/media";
 import { useMeta } from "../meta";
 import { repliesButton } from "../review/model";
 import type { RepliesMenu } from "../review/ReplyDraft";
-import { type ReviewStatus, useArchive, useFollow, useReviewStatus } from "../shell/data";
+import { type ReviewStatus, useArchive, useFollow, useMarkUnread, useReviewStatus } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { prKey, taskHint } from "../shell/model";
 import { BUILD_WORD, countsText, namedBuild } from "./build";
@@ -252,7 +253,8 @@ function MoreMenu({
 }) {
   const web = webLink(pr.webUrl);
   const own = pr.role === "AUTHOR";
-  if (!web && !own && !moved) return null;
+  const markUnread = useMarkUnread();
+  if (!web && !own && !moved && !pr.followed) return null;
   const copyLink = (url: string) =>
     copyText(url).then((ok) =>
       ok
@@ -277,7 +279,18 @@ function MoreMenu({
       </Hint>
       <DropdownMenuContent align="end" className="w-72">
         {moved && <MovedItems moved={moved} />}
-        {moved && (web || own) && <DropdownMenuSeparator />}
+        {moved && (web || own || pr.followed) && <DropdownMenuSeparator />}
+        {/* Only a followed PR tracks its messages, so only it can show one as new. */}
+        {pr.followed && (
+          <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => markUnread.mutate({ id: pr.id, label: prKey(pr) })}>
+              <Mail aria-hidden />
+              Mark unread
+              <DropdownMenuShortcut>u</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        )}
+        {pr.followed && (web || own) && <DropdownMenuSeparator />}
         {web && (
           <DropdownMenuGroup>
             <DropdownMenuItem render={<a href={web} {...external} />}>

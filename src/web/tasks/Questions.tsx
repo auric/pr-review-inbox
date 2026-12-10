@@ -14,12 +14,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { MAX_TASK_ANSWER, type TaskAnswersInput, type TaskQuestionDto } from "../../shared/dto";
 import { copyText, useCopied } from "../lib/clipboard";
+import { loadAnswer, saveAnswer } from "./drafts";
 import { questionsMarkdown, recommendedOf } from "./model";
 
 type Pick = { choice: number | null; text: string };
 
-const start = (qs: TaskQuestionDto[]): Record<number, Pick> =>
-  Object.fromEntries(qs.map((q) => [q.id, { choice: recommendedOf(q), text: "" }]));
+// The recommended options, then the stored drafts of this task (drafts.ts). A stored option that the question lacks drops out.
+const start = (task: number, qs: TaskQuestionDto[]): Record<number, Pick> =>
+  Object.fromEntries(
+    qs.map((q) => {
+      const d = loadAnswer(task, q.id);
+      const choice = d && (d.choice === null || d.choice < q.options.length) ? d.choice : recommendedOf(q);
+      return [q.id, { choice, text: d?.text ?? "" }];
+    }),
+  );
 
 // The answers of the form: a choice question sends its option and its note, a text question its text. A choice without an option
 // and without a note gets an error line. A push-back question needs its option, also with a note.
@@ -39,21 +47,31 @@ export const changedPicks = (qs: TaskQuestionDto[], picks: Record<number, Pick>)
   qs.some((q) => q.kind === "choice" && recommendedOf(q) !== null && (picks[q.id]?.choice ?? null) !== recommendedOf(q));
 
 export function QuestionsForm(props: {
-  task: { key: string; title: string };
+  task: { id: number; key: string; title: string };
   // The interview summary that the screen shows above the form. The Markdown export includes it.
   summary?: string | null;
   questions: TaskQuestionDto[];
   // spec.md section 6.25.6: the part of each loop question in a task with sub-tasks.
   label?: (q: TaskQuestionDto) => string | null;
   busy: boolean;
-  onSend: (answers: TaskAnswersInput["answers"]) => void;
-  onRecommended: () => void;
+  // done: the server took the answers. The stored drafts then go.
+  onSend: (answers: TaskAnswersInput["answers"], done: () => void) => void;
+  onRecommended: (done: () => void) => void;
 }) {
   const { questions } = props;
+  const task = props.task.id;
   const noRecommended = questions.some((q) => q.point !== null);
-  const [picks, setPicks] = useState(() => start(questions));
+  const [picks, setPicks] = useState(() => start(task, questions));
   const [missing, setMissing] = useState<number | null>(null);
-  const set = (id: number, p: Partial<Pick>) => setPicks((all) => ({ ...all, [id]: { ...(all[id] ?? { choice: null, text: "" }), ...p } }));
+  const set = (id: number, p: Partial<Pick>) => {
+    const next = { ...(picks[id] ?? { choice: null, text: "" }), ...p };
+    const q = questions.find((x) => x.id === id);
+    saveAnswer(task, id, next.text || (q && next.choice !== recommendedOf(q)) ? next : null);
+    setPicks((all) => ({ ...all, [id]: next }));
+  };
+  const clear = () => {
+    for (const q of questions) saveAnswer(task, q.id, null);
+  };
   const send = () => {
     const a = answersOf(questions, picks);
     if ("missing" in a) {
@@ -62,7 +80,7 @@ export function QuestionsForm(props: {
       return;
     }
     setMissing(null);
-    props.onSend(a);
+    props.onSend(a, clear);
   };
   return (
     <form
@@ -167,7 +185,7 @@ export function QuestionsForm(props: {
           Send answers
         </Button>
         {!noRecommended && changedPicks(questions, picks) && (
-          <Button type="button" variant="outline" disabled={props.busy} onClick={props.onRecommended}>
+          <Button type="button" variant="outline" disabled={props.busy} onClick={() => props.onRecommended(clear)}>
             Use the recommended answers
           </Button>
         )}

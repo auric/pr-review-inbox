@@ -61,6 +61,7 @@ import {
   useArchived,
   useCheckNow,
   useFollowUrl,
+  useMarkUnread,
   usePrs,
   useRestore,
   useSettings,
@@ -80,6 +81,7 @@ import {
   navIds,
   otherMatch,
   postGroups,
+  prKey,
   repoTree,
   type Slot,
   statusInfo,
@@ -196,6 +198,7 @@ function Shell({ stale }: { stale: boolean }) {
   const status = useStatus();
   const settings = useSettings();
   const checkNow = useCheckNow();
+  const markUnread = useMarkUnread();
   const follow = useFollowUrl();
   const restore = useRestore();
   const narrow = narrowMedia.use();
@@ -616,8 +619,17 @@ function Shell({ stale }: { stale: boolean }) {
       explain: !tasksView && explainOn && !showSettings,
     });
     if (!r.handled) return;
-    if (tasksView && (r.effect === "full-on" || r.effect === "full-off" || (r.effect !== null && DETAIL_ONLY.has(r.effect)))) return;
+    if (
+      tasksView &&
+      (r.effect === "full-on" || r.effect === "full-off" || r.effect === "mark-unread" || (r.effect !== null && DETAIL_ONLY.has(r.effect)))
+    )
+      return;
     e.preventDefault();
+    if (r.effect === "mark-unread") {
+      const row = r.state.selected === null ? undefined : byId.get(r.state.selected);
+      if (row) markUnread.mutate({ id: row.id, label: prKey(row) });
+      return;
+    }
     // Esc leaves full width first. The text field keeps the focus, as in the prototype.
     if (e.key === "Escape" && typing && r.effect !== "full-off") t.blur();
     if (r.effect === "back") return goBack();

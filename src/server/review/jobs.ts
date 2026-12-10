@@ -152,7 +152,7 @@ import {
   sweepCwdFolders,
   type UserMcpEntry,
 } from "./claude";
-import { codegraphEntry, codegraphIndex, indexCodegraph } from "./codegraph";
+import { codegraphEntry, codegraphIndex, INDEX_TIMEOUT_MS, indexCodegraph } from "./codegraph";
 import { type Connector, listConnectors } from "./connectors";
 import {
   askConversation,
@@ -981,6 +981,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       dataDir,
       cacheDb: join(dataDir, "cache", "codegraph", ref.project, ref.repo, "codegraph.db"),
       signal: j.abort.signal,
+      firstTimeoutMs: Math.max(INDEX_TIMEOUT_MS, runTimeMs()),
     });
     j.phase = undefined;
     j.abort = undefined;
@@ -3479,6 +3480,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     slots: (db: Database | null): RunSlotsDto => ({
       limit: limit(),
       running: db ? [...active].filter((j) => j.db === db).map(holder) : [],
+      stops: active.size + extras.size,
     }),
 
     taskRemote,
