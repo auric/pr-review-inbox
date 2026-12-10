@@ -59,6 +59,7 @@ import {
   type Question,
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
+  unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../src/shared/review";
 import { eventPhase, type RunEvent } from "../../src/shared/run-log";
@@ -307,7 +308,7 @@ type Recorded = { kind: "find" | "verify"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
 // variants "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "show-unsure", "verify-scope"] satisfies Variant[]),
+  ...(["obligations", "recheck", "recheck-plain", "show-unsure", "verify-scope"] satisfies Variant[]),
   "refute-issue",
   "security2-verify",
   "verify2",
@@ -443,6 +444,7 @@ function items(d: RunDetail, volume: Volume | undefined): EvalItem[] {
         finderSeverity: p.finderSeverity ?? p.severity,
         verdict: p.verify?.verdict ?? null,
         ...(p.verify?.reason !== undefined && { checkReason: p.verify.reason }),
+        ...(p.verify?.by !== undefined && { checkBy: p.verify.by }),
         check: checkOf(p),
         group: displayGroup(p, volume),
         status: it.status,
@@ -666,9 +668,12 @@ export function caseInfo(c: EvalCase, base: string, head: string, earlier?: Earl
   };
 }
 
-// The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). Each other schema is a finder or salvage call.
+// The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). The recheck call of the variant recheck
+// has unsureRecheckJsonSchema. Each other schema is a finder or salvage call.
 export const callKind = (spec: object): Recorded["kind"] =>
-  "schema" in spec && [false, true].some((o) => sameValue(spec.schema, verifyJsonSchema(o))) ? "verify" : "find";
+  "schema" in spec && [verifyJsonSchema(false), verifyJsonSchema(true), unsureRecheckJsonSchema()].some((x) => sameValue(spec.schema, x))
+    ? "verify"
+    : "find";
 
 // Records each CLI call of one case run in ctx.calls. With ctx.replay, a finder or salvage call returns its recorded outcome, and
 // only a verify call runs the CLI. A call without a recording sets missing and fails the run, so no finder runs live.

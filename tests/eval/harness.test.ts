@@ -43,7 +43,7 @@ import { git } from "../../src/server/review/git";
 import { createStreamParser } from "../../src/server/review/stream";
 import { movedGitlinks } from "../../src/server/review/submodules";
 import { DEFAULT_VERIFIER } from "../../src/shared/dto";
-import { REVIEW_PROMPT_VERSION, reviewJsonSchema, verifyJsonSchema } from "../../src/shared/review";
+import { REVIEW_PROMPT_VERSION, reviewJsonSchema, unsureRecheckJsonSchema, verifyJsonSchema } from "../../src/shared/review";
 import { CHECK_EVENT, type RunEvent } from "../../src/shared/run-log";
 import { readRecords, schemaKind } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
@@ -207,7 +207,19 @@ describe("eval harness without --real (AC-M2)", () => {
     // what-else.md: what-else adds a finder turn, so --replay-find and --candidate-replay refuse it like second-look.
     expect(finderChange(base, { ...p.profile, variants: ["what-else"] })).toEqual(["variants"]);
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
-    expect(VERIFY_ONLY).toEqual(["obligations", "show-unsure", "verify-scope", "refute-issue", "security2-verify", "verify2"]);
+    expect(VERIFY_ONLY).toEqual([
+      "obligations",
+      "recheck",
+      "recheck-plain",
+      "show-unsure",
+      "verify-scope",
+      "refute-issue",
+      "security2-verify",
+      "verify2",
+    ]);
+    // spec.md section 1.11: the recheck variants add a process after the check. The finder and the first check keep their bytes.
+    expect(finderChange(base, { ...p.profile, variants: ["recheck", "show-unsure"] })).toEqual([]);
+    expect(finderChange(base, { ...p.profile, variants: ["recheck-plain", "show-unsure"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["show-unsure"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["twice-small"] })).toEqual(["variants"]);
     // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts. spec-focus changes the finder.
@@ -223,6 +235,8 @@ describe("eval harness without --real (AC-M2)", () => {
     // A replay runs each verify call live, also one with the obligations schema.
     expect(callKind({ schema: verifyJsonSchema() })).toBe("verify");
     expect(callKind({ schema: verifyJsonSchema(true) })).toBe("verify");
+    // The recheck call has its own schema. A replay must run it live too.
+    expect(callKind({ schema: unsureRecheckJsonSchema() })).toBe("verify");
     expect(callKind({ schema: reviewJsonSchema() })).toBe("find");
     expect(callKind({})).toBe("find");
     expect(finderChange(base, { ...p.profile, variants: ["security2-verify"] })).toEqual([]);
@@ -340,7 +354,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, lenses3, obligations, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, lenses3, obligations, recheck, recheck-plain, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1090,6 +1104,8 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // The miss analysis of 2026-11-28: verify-scope replays on a recording without it. spec-focus changes the finder.
       expect(refusal(["--variants", "verify-scope"])).toBeNull();
       expect(refusal(["--variants", "obligations,verify-scope"])).toBeNull();
+      expect(refusal(["--variants", "recheck,show-unsure"])).toBeNull();
+      expect(refusal(["--variants", "recheck-plain,show-unsure"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
       // what-else.md: what-else adds a finder turn, as second-look adds a finder run.
       expect(refusal(["--variants", "what-else"])).toContain("the recording ran finder prompt version");
@@ -1132,6 +1148,105 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(runOf(g, "probe-clean-axis-ticks")?.status).toBe(runOf(a, "probe-clean-axis-ticks")?.status);
       // Only the clean case runs its verify call live, for its recorded risk.
       expect(calls("gap")).toEqual([["verify", "medium"]]);
+    },
+    SLOW,
+  );
+
+  test(
+    "spec.md section 1.11: --replay-find accepts the recheck variants with show-unsure and runs the check and the recheck live",
+    async () => {
+      const dir = temp("recheck");
+      const [task] = loadCases("probe-task-csv-quoting", SETS.probe);
+      const bug = task?.bugs[0];
+      if (!task || !bug) throw new Error("The case probe-task-csv-quoting or its bug is missing.");
+      const repo = await buildRepo(task, temp("repo"));
+      const text = (await repo.show(repo.head, bug.path)).split("\n");
+      const finding = {
+        path: bug.path,
+        side: "new",
+        line: bug.lines[0],
+        lineEnd: bug.lines[1],
+        anchorText: (text[bug.lines[0] - 1] ?? "").trim(),
+        severity: "major",
+        category: "logic",
+        body: "A finding of the fake CLI.",
+        evidence: `${bug.path}:${bug.lines[0]}`,
+        evidenceStatus: "code",
+        confidence: "high",
+        agent: null,
+      };
+      const coverage = { read: [], skipped: [], unavailable: [], notChecked: [] };
+      // One eval run of the case. kinds: the --json-schema kind of each model call. run: its run in the result file.
+      const run = async (name: string, findings: unknown[], args: string[], extra: Record<string, unknown> = {}) => {
+        const record = join(dir, `${name}-calls.jsonl`);
+        const scenario = join(dir, `${name}.json`);
+        const structured = { summary: "Fake review.", risks: [], questions: [], coverage, findings };
+        writeFileSync(
+          scenario,
+          JSON.stringify({
+            record,
+            auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+            fixture: claudeStream(dir, name, "claude-synthetic/review-agent-tree.jsonl", structured),
+            delayMs: 1,
+            ...extra,
+          }),
+        );
+        const out = join(dir, `out-${name}`);
+        const r = await bun([
+          RUN,
+          "--set",
+          "probe",
+          "--cases",
+          task.id,
+          ...args,
+          "--out",
+          out,
+          "--runner",
+          process.execPath,
+          FAKE,
+          scenario,
+        ]);
+        expect(r.stderr).toBe("");
+        expect(r.code).toBe(0);
+        const file = join(
+          out,
+          readdirSync(out, { withFileTypes: true }).find((f) => f.isFile() && f.name.endsWith(".json"))?.name ?? "none",
+        );
+        const kinds = readRecords<{ argv: string[] }>(record)
+          .filter((x) => x.argv.includes("-p"))
+          .map((x) => schemaKind(JSON.parse(x.argv[x.argv.indexOf("--json-schema") + 1] ?? "{}").properties ?? {}));
+        return { file, kinds, run: readResult(file).runs[0] };
+      };
+      const rec = await run("record", [finding], []);
+      expect(rec.kinds).toEqual(["review", "verify"]);
+      // A result without a recheck names the first check.
+      expect(rec.run?.items.map((i) => [i.verdict, i.checkBy])).toEqual([["confirmed", "rl-verify"]]);
+      expect(rec.run?.verify).not.toHaveProperty("recheck");
+
+      // A live finder of these scenarios finds nothing, so the item comes from the recording. The first verify call gives unsure,
+      // and the second one is the recheck.
+      const unsure = {
+        candidate: 1,
+        verdict: "unsure",
+        severity: "major",
+        reason: "No file shows it.",
+        evidence: "",
+        duplicateOf: null,
+        question: "",
+      };
+      const seq = {
+        verify: [{ verify: { verdicts: [unsure], coverage } }, { verify: { verdicts: [{ ...unsure, verdict: "confirmed" }], coverage } }],
+      };
+      for (const v of ["recheck", "recheck-plain"]) {
+        const again = await run(v, [], ["--replay-find", rec.file, "--variants", `${v},show-unsure`], { seq });
+        expect(again.kinds).toEqual(["verify", "verify"]);
+        expect(again.run?.items.map((i) => [i.path, i.line, i.verdict, i.checkBy])).toEqual([
+          [bug.path, bug.lines[0], "confirmed", "rl-recheck"],
+        ]);
+        expect(again.run?.verify?.recheck).toEqual({ asked: 1, confirmed: 1, refuted: 0, unsure: 0 });
+        // The replay records all three calls: the replayed finder call, the check, and the recheck.
+        expect(readdirSync(callsDir(again.file)).sort()).toEqual([`${task.id}-1-1.json`, `${task.id}-1-2.json`, `${task.id}-1-3.json`]);
+      }
     },
     SLOW,
   );

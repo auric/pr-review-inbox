@@ -228,7 +228,8 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // "second-look": docs/plans/review-v2/research/review-practice-2026-11-27.md R2. "spec-focus" and "verify-scope": the miss analysis of
 // 2026-11-28 (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
-// section 8.
+// section 8. "recheck" and "recheck-plain": docs/plans/review-v2/spec.md section 1.11 (WP-R1). "recheck-plain" is the control arm of the
+// probe only.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph") drops on read. The retired
 // trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and "risk-check" as defaults.
@@ -239,6 +240,8 @@ export const VARIANTS = [
   "handoff",
   "lenses3",
   "obligations",
+  "recheck",
+  "recheck-plain",
   "second-look",
   "show-unsure",
   "spec-focus",
@@ -651,8 +654,12 @@ export type ProfileDto = {
 export type RunUsage = { costUsd: number; turns: number; durationMs: number; tokens: Record<string, unknown>; advisor?: string[] };
 // docs/plans/review-v2/spec.md section 1.8: the verdict counts of a review run. unchecked: the candidates without a verdict, because
 // the verify phase is off, failed, or gave none. failed: the verify phase ended without a result. A run with no candidates has zeros.
+// recheck (spec.md section 1.11): a recheck process started. asked: the candidates that it got. unsure: asked minus confirmed and
+// refuted. The other counts hold the verdicts after the recheck. Absent: no recheck process.
+export type RecheckCounts = Record<"asked" | "confirmed" | "refuted" | "unsure", number>;
 export type VerifySummary = Record<"candidates" | "confirmed" | "refuted" | "unsure" | "questions" | "duplicates" | "unchecked", number> & {
   failed?: { kind: RunErrorKind | null; text: string | null };
+  recheck?: RecheckCounts;
 };
 export type RunPhase = { name: "find" | "check" | "recheck"; startedAt: number; endedAt: number | null; usage: RunUsage | null };
 // dropped: findings that the validator could not anchor. They show as coverage only.

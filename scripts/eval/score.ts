@@ -90,6 +90,9 @@ export type EvalItem = {
   verdict: string | null;
   // verifier-rule.md AC-R59: the verify reason. No metric reads it. Absent without a verify verdict and in older files.
   checkReason?: string;
+  // The agent that gave the verdict (payload.verify.by). "rl-recheck": the recheck process of spec.md section 1.11 gave it, so the first
+  // check gave unsure. No metric reads it. Absent without a verify verdict and in older files.
+  checkBy?: string;
   // null: a run without a verify phase (prompt version 1).
   check: Check | null;
   group: Group;

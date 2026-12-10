@@ -752,3 +752,11 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-10: verdict of git-history, stored files (eval:measure record)
 
 - git-history: inconclusive (2026-12-10, stored files), class arms, d -14.6 (-35.9 to +8.3) points, c 1.24 (1.00 to 1.64) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-10: recheck not measured (eval:measure record)
+
+- recheck: not-measured (2026-12-10). No run on real pull requests yet.
+
+### 2026-12-10: recheck-plain not measured (eval:measure record)
+
+- recheck-plain: not-measured (2026-12-10). It is the control arm of a probe only.

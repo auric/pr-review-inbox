@@ -361,6 +361,56 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 49. AC-R74. A finder process of a review or re-review that passes its time limit with notes starts one salvage run with `--max-turns 6`, SALVAGE_TIME_MS, and the cause "passed its time limit" in stdin and the agent prompt. Its findings go through the check, and coverage.notChecked and the Salvage event hold the time limit line. Without notes, the run fails with kind process and REVIEW_TIME_TEXT, and no salvage run starts. A cancel during that salvage run stops it, and the run ends cancelled. Each pass of lenses3, each half of a Thorough review, and the second look handle their own time limit.
 50. AC-R75. Each limit message names its setting with the exact LIMIT_HINTS sentence: REVIEW_TIME_TEXT, the salvage line after the turn cap, the failed review text after the finder turn cap, and the task part text after two cut build runs. The run line, the run log, and the task status show that sentence as a link to its Settings section: Run limits, the profile of the run, or Tasks. A run with its own time keeps TIME_LIMIT_TEXT.
 
+### 1.11 Recheck of unsure findings (docs/plans/review-v2/recheck-unsure.md, WP-R1, user answers of 2026-12-10)
+
+Status: built as two hidden variants. "recheck" is the feature. "recheck-plain" is the control arm of the probe only, and WP-R3 removes it after the probe. The profile editor has no switch for them (WP-R2 adds it). Neither variant is measured.
+
+- Trigger (D-R1). The profile has a variant, the check finished with a valid result, and at least one target exists. A target is a candidate in candidates.md that is new, not pre-existing, and unsure after the first check. New means not carried. judge.ts `recheckTargets` gives the targets from `effectiveVerdicts`. Without a target, no recheck process starts. "recheck" wins over "recheck-plain".
+- Process (D-R2). One fresh `claude -p` runs right after the check in the same workspace, run row, and run slot. It is no resume and no follow-up message, so it does not start from its own first answer. It keeps ./context/candidates.md, so each verdict keeps its candidate number. It gets the verifier model and effort, the advisor, the MCP servers, and the skills of the check. It gets the tools of the check without the Agent tool. The job phase stays "checking". Its event IDs get "recheck:" after the check prefix: "check:recheck:", or "check:pass<k>:recheck:" in a Thorough run.
+- Turn cap: max(12, min(maxTurns, 10 + RECHECK_TURNS × k)) for k targets, with RECHECK_TURNS = 10 (catalog.ts `recheckMaxTurns`). A talk about one finding used 12 to 25 turns, and the targets share the setup reads.
+- ./context/recheck.md holds one "## Candidate N" block per target. A block has the reason and the evidence of the first check, as untrusted data. The stdin prompt lists the file.
+- Task line: "Check only candidates N, M in ./context/candidates.md against the change A..B in ./repo. Give one verdict for each of them." The other stdin sections are those of the verify prompt.
+- Rules (D-R3). The agent starts with the opening of rl-verify and the line "You check the candidates that the request names." Then come the context block, the verify rules, RECHECK_LINES, and the coverage line. The verify rules have no question and no risk block rules here. RECHECK_LINES say this:
+  - A first check could not settle the named candidates, and recheck.md gives its reason for each.
+  - Check each named candidate on its own: read the code at its anchor and follow its trigger again.
+  - Look first for the proof that the reason names as missing.
+  - Search the callers, the tests, the config, and the git history with the rl-git tools.
+  - Search the linked repositories and use the issue tools when the run has them.
+  - Give confirmed or refuted only when a file or tool of this run decides it, with path:line.
+  - Otherwise give unsure, and start reason with "Missing:". Then name the file, repository, service, or runtime fact. The app does not edit the reason.
+  - A confirmed candidate can have another trigger in the code than its text says. Then give a new title and body in rewrite. Else set rewrite to null.
+- Schema. `unsureRecheckJsonSchema()` is the verify schema without obligations, plus the key `rewrite` in each verdict. `rewrite` is null, or a new title and a new body. The title has at most 200 characters, and the body has at most 2,000. `verifyVerdict` and `verifyResult` do not change.
+- New text (user answer Q1). A verdict never changes the finding text by itself. A confirmed recheck verdict with `rewrite` stores `recheckRevision: { title, body }` in the finding payload. It stores nothing when the trimmed title and body equal those of the finding. The stored text is a pending choice, as the new text of a talk (section 2.5). No code applies it. The Drafts list does not show it yet. A follow-up package gives it "Use the new text" and "Keep mine". That package can write a revision item (payload `revises`) at the insert, and then the Drafts list needs no change. WP-R1 does not write that item, because the item needs the ID of its finding. Only the inserts in jobs.ts (`end()` and `insertItems`) know that ID, and `mergeRuns` copies the candidate links before them. The rules for a task run, a hidden copy, and a carried copy are open.
+- State of one target (D-R5). settle reads the recheck result without `verdictsOf`, so a candidate without a recheck verdict adds no line.
+
+| First verdict | Recheck outcome | Final |
+|---|---|---|
+| unsure | exactly one verdict, confirmed | checked. The severity comes from the recheck. `verify.by` is "rl-recheck". |
+| unsure | exactly one verdict, refuted (user answer Q2) | demoted: status new with `demoted` and the chip "Refuted". It shows in the fold at quiet and balanced, and in main at thorough. It is never discarded, also when the profile hides refuted findings. `verify.by` is "rl-recheck". |
+| unsure | exactly one verdict, unsure | unsure, with the reason and the evidence of the recheck. `verify.by` is "rl-recheck". |
+| unsure | question, duplicate, two or more verdicts, or no verdict | unsure, with the first verdict kept (`verify.by` "rl-verify"). |
+| unsure | no valid result: the process failed, reached its turn cap or a usage limit, or broke the schema | unsure, with every first verdict kept. coverage.notChecked gets one line: "The recheck of N unsure findings did not finish. They stay unsure." The line is no gap, so the run does not become incomplete. `verify.failed` stays unset. |
+| any | Cancel during the recheck | the run is cancelled, with the usage of all three processes. |
+
+- A recheck verdict for a candidate that is no target changes nothing.
+- Summary (D-R6). The counts of `summary.verify` hold the final verdicts. `summary.verify.recheck = { asked, confirmed, refuted, unsure }` exists only when a recheck process started. Its unsure is asked minus confirmed and refuted. The check phase holds the usage of both check processes, and the raw output gets a "# Recheck" part. The coverage lines of the recheck go to notChecked with the prefix "Recheck: ", and its read list joins coverage.read. An MCP server that the recheck process could not reach joins coverage.unavailable and is no gap.
+- Thorough (D-R4). The recheck runs inside `verifyPhase`. So each run of a Thorough review rechecks its own targets in its own folder with its own runner. `mergeRuns` adds the recheck counts. The own review of a task gets the recheck too.
+- "recheck-plain" (D-R7). The same process, state rows, and summary. It gets the verify schema (no `rewrite`), the rules without RECHECK_LINES, no recheck.md, and 10 + 3 × k turns. So the two arms differ only in what the probe tests.
+- Eval. Both names are in `VERIFY_ONLY`, and `callKind` reads the recheck schema as a verify call. So `--replay-find` and `--candidate-replay` replay the finder calls and run the check and the recheck live. Each item of a result file holds `checkBy`, the value of payload `verify.by`. With it, the probe finds the items that the recheck settled. eval:measure refuses an arm that holds "recheck" and "show-unsure" together. `classOf` gives them different classes (replay and rescore). The probe runs through `bun run eval` with `--replay-find`.
+- Not built: a recheck of risks, questions, obligations, and carried findings. Also not built: a recheck once after `mergeRuns`, the UI of the waiting new text, and the profile switch.
+
+Acceptance criteria (tests/review/recheck-unsure.test.ts, tests/eval/harness.test.ts):
+
+1. AC-R80. With neither variant, each prompt and each --json-schema keep their bytes. With a variant, the finder prompts (rl-main, rl-reviewer, the salvage run) keep their bytes. So do the prompts of rl-verify and rl-verifier, the verify stdin, the verify --json-schema, and candidates.md. `promptVersion` ends in "+recheck" or "+recheck-plain".
+2. AC-R81. A run with the variant and no target starts no recheck process. Its summary has no `verify.recheck`.
+3. AC-R82. A run with a target starts exactly one more CLI process after the check. It uses the same workspace and run row. It has `unsureRecheckJsonSchema`, no Agent tool, the verifier effort, and the turn cap of `recheckMaxTurns`. Its task line names the targets, and recheck.md has one block per target.
+4. AC-R83. settle gives each target the state of its D-R5 row. A recheck refute demotes also when the profile hides refuted findings. A recheck verdict for a candidate that is no target changes nothing.
+5. AC-R84. A recheck that fails or gives an invalid result adds one notChecked line and no gap. The run stays completed, and `verify.failed` stays unset. A cancel during the recheck cancels the run.
+6. AC-R85. A confirmed recheck verdict with a different `rewrite` text stores `recheckRevision` in the payload. The title, the body, and the item body of the finding stay. No other verdict and no equal text stores it.
+7. AC-R86. `summary.verify` holds the final counts and the recheck counts. The check phase holds the usage of both check processes. Each run of a Thorough review rechecks its own targets, and `mergeRuns` adds the counts.
+8. AC-R87. "recheck-plain" starts the process with the verify schema, no RECHECK_LINES, no recheck.md, and 10 + 3 × k turns. Its state rows are those of AC-R83.
+9. AC-R88. `VERIFY_ONLY` holds both names, and `callKind` gives "verify" for the recheck schema. `--replay-find` accepts "recheck,show-unsure" and "recheck-plain,show-unsure" on a recording without them and runs no finder. Each eval item holds `checkBy`.
+
 ## 2. Part 2: Discuss a finding
 
 ### 2.1 What the user sees

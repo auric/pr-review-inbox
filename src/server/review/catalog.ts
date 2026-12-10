@@ -1715,6 +1715,8 @@ const VERIFY_OPENING = [
   "You check findings that another reviewer reported on one change. You cannot change files, and you post nothing.",
   './context/candidates.md lists the findings. The heading "## Candidate N" holds candidate N.',
 ];
+// rl-verifier and the recheck process check a part of the file.
+const VERIFY_NAMED = "You check the candidates that the request names.";
 
 // focused-passes.md section 4.5: the delegation line of a run with two or more finder passes.
 export const VERIFY_GROUP = "Give the candidates of one group to the same call.";
@@ -1954,7 +1956,7 @@ export function verifierAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questio
     description: "Read-only check of some findings of one review.",
     prompt: [
       ...VERIFY_OPENING,
-      "You check the candidates that the request names.",
+      VERIFY_NAMED,
       ...contextBlock(c),
       ...verifyRules(p, c, questions, risks),
       COVERAGE_RULE,
@@ -1962,6 +1964,48 @@ export function verifierAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questio
       questions || risks
         ? "Report each verdict with candidate, verdict, severity, reason, evidence, duplicateOf, question, and finding."
         : "Report each verdict with candidate, verdict, severity, reason, evidence, duplicateOf, and question.",
+    ].join("\n"),
+  };
+}
+
+// docs/plans/review-v2/spec.md section 1.11: the hidden variants "recheck" and "recheck-plain". After the check, one fresh process
+// checks the unsure candidates again. "recheck-plain" is the control arm of the probe. It gets the verify rules, the verify schema, the
+// turns per candidate of the check, and no recheck.md. Both variants keep the bytes of the finder prompts and of the first check. So
+// the eval can replay the finder calls (scripts/eval/run.ts VERIFY_ONLY). "recheck" wins over "recheck-plain".
+export const recheckMode = (p: Partial<Pick<Profile, "variants">>): "recheck" | "plain" | null =>
+  has(p, "recheck") ? "recheck" : has(p, "recheck-plain") ? "plain" : null;
+// The turns per candidate of a recheck. A talk about one finding used 12 to 25 turns, and the candidates of a recheck share the
+// setup reads. The plain arm gets the 3 turns per candidate of the check.
+export const RECHECK_TURNS = 10;
+export const recheckMaxTurns = (p: Pick<Profile, "maxTurns">, candidates: number, plain = false) =>
+  Math.max(12, Math.min(p.maxTurns, 10 + (plain ? 3 : RECHECK_TURNS) * candidates));
+// judge.ts settle: payload.verify.by of a verdict that the recheck process gave, with either variant.
+export const RECHECKER = "rl-recheck";
+// After the verify rules. The last two lines are the optional new text (user decision of 2026-12-10).
+export const RECHECK_LINES = [
+  "A first check could not settle the named candidates. ./context/recheck.md gives its reason for each.",
+  "Check each named candidate on its own: read the code at its anchor and follow its trigger again.",
+  "Look first for the proof that the reason names as missing.",
+  "Search the callers, the tests, the config, and the git history with the rl-git tools.",
+  "Search the linked repositories and use the issue tools when this run has them.",
+  "Give confirmed or refuted only when a file or tool of this run decides it. Name that line with path:line.",
+  'Otherwise give unsure. Start reason with "Missing:". Then name the file, repository, service, or runtime fact.',
+  "A confirmed candidate can have another trigger in the code than its text says. Then give a new title and body in rewrite.",
+  "The app shows that text to the user and changes no finding by itself. Else set rewrite to null.",
+];
+
+// The main agent of the recheck process. It gets no Agent tool. The caller adds skills and MCP tools. plain: the control arm.
+export function recheckAgent(p: Profile, c: ReviewContext = NO_CONTEXT, plain = false): AgentSpec {
+  return {
+    description: "Read-only second check of some findings of one review.",
+    prompt: [
+      ...VERIFY_OPENING,
+      VERIFY_NAMED,
+      ...contextBlock(c),
+      ...verifyRules(p, c),
+      ...(plain ? [] : RECHECK_LINES),
+      COVERAGE_RULE,
+      ...docsRule(p),
     ].join("\n"),
   };
 }

@@ -874,6 +874,8 @@ describe("review v3 prompt switches", () => {
       "handoff",
       "lenses3",
       "obligations",
+      "recheck",
+      "recheck-plain",
       "second-look",
       "show-unsure",
       "spec-focus",

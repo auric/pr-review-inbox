@@ -223,6 +223,23 @@ export type Defect = z.infer<typeof defect>;
 export const verifyJsonSchema = (obligations = false): Record<string, unknown> =>
   aiJsonSchema(obligations ? verifyResult : verifyResult.omit({ obligations: true }));
 
+// spec.md section 1.11: the result of the recheck process of the variant "recheck". rewrite: the optional new text of a confirmed
+// candidate. verifyVerdict and verifyResult keep their shape, so the verify --json-schema keeps its bytes. The re-check of posted
+// findings below owns the names recheckResult and recheckJsonSchema.
+export const unsureRecheckVerdict = verifyVerdict.extend({
+  rewrite: z
+    .object({
+      title: z.string().max(200).describe("The defect in one line of 12 words or fewer."),
+      body: z.string().max(2000).describe("The consequence and a fix direction in 3 sentences or fewer."),
+    })
+    .nullable()
+    .default(null)
+    .describe("For confirmed, when the code shows another trigger than the candidate text: the new title and body. Else null."),
+});
+export const unsureRecheckResult = z.object({ verdicts: z.array(unsureRecheckVerdict).max(MAX_FINDINGS), coverage });
+export type UnsureRecheckVerdict = z.infer<typeof unsureRecheckVerdict>;
+export const unsureRecheckJsonSchema = (): Record<string, unknown> => aiJsonSchema(unsureRecheckResult);
+
 export type Severity = (typeof severities)[number];
 // The check state of a finding item. It comes from the verdict at read time (spec.md section 1.7).
 export type Check = "checked" | "unsure" | "unchecked";
@@ -247,7 +264,10 @@ export type WithdrawnMark = { run: number; reason: string; was: "new" | "accepte
 // fromRisk (postable-risks.md section 4.1): the index in summary.finderRisks.list of the same run. Only a found risk sets it.
 // fromExplain (spec.md AC-B480): the index of the risk in explain_json of the same explain run. Add as draft sets it, so no check judged it.
 // postAnyway (AC-B483): the finding had the pre-existing mark, and Post anyway removed it.
+// recheckRevision (spec.md section 1.11): the new text that a recheck gave with its confirmed verdict. It waits for the user's choice.
+// No code applies it to title or body.
 export type FindingPayload = AnchoredFinding & {
+  recheckRevision?: { title: string; body: string };
   skipFix?: boolean;
   fromRisk?: number;
   fromExplain?: number;
