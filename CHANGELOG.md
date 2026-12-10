@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review profiles: the turn cap of a profile now goes up to 2000 turns, for reviews of very large PRs.
 - Review profiles: an MCP server that does not answer no longer leaves a temp folder and running processes on Windows.
 - Review profiles: the new Experimental switch "Blind-spot checks" makes the review also check changed tests for hangs, the documents of a spec PR, and the functions behind a stated property. It is off by default and costs more usage. "Copy to all profiles" also copies it.
 - Security: the server uses hono 4.13.23, and release builds use Bun 1.4.5. Both fix security advisories.

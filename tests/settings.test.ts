@@ -487,7 +487,7 @@ describe("settings API", () => {
     for (const body of [
       { profiles: [custom, { ...custom, name: "Other" }] },
       { profiles: [{ ...custom, maxTurns: 1 }] },
-      { profiles: [{ ...custom, maxTurns: 1001 }] },
+      { profiles: [{ ...custom, maxTurns: 2001 }] },
       { profiles: [] },
       { profiles: [{ ...custom, id: "Bad ID" }] },
       { checkSeconds: 45 },
@@ -497,6 +497,15 @@ describe("settings API", () => {
     }
     expect(readConfig(dir)).not.toHaveProperty("profiles");
     expect(readConfig(dir)).not.toHaveProperty("checkSeconds");
+  });
+
+  test("a profile turn cap of 2000 saves", async () => {
+    const s = setup();
+    expect((await s.put({ baseUrl: fake.url, token: FAKE_TOKEN })).status).toBe(200);
+    const res = await s.put({ baseUrl: fake.url, profiles: [{ ...custom, maxTurns: 2000 }] });
+    expect(res.status).toBe(200);
+    expect(s.settings.profiles()[0]?.maxTurns).toBe(2000);
+    s.settings.close();
   });
 
   // AC-B205, AC-B206: the advisor field and its save rule (docs/plans/review-v2/advisor.md).

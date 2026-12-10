@@ -30,7 +30,7 @@ export const LIMITS = {
   note: 200,
   prompt: MAX_NOTE,
   minTurns: 2,
-  maxTurns: 1000,
+  maxTurns: 2000,
   skills: MAX_PROFILE_SKILLS,
   mcp: MAX_PROFILE_MCP,
   mcpTools: MAX_MCP_TOOLS,

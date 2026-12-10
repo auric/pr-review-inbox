@@ -292,7 +292,7 @@ export const profileInput = z
     docs: z.boolean(),
     languageChecks: z.boolean().default(false),
     jiraFamily: z.boolean().default(false),
-    maxTurns: z.number().int().min(2).max(1000),
+    maxTurns: z.number().int().min(2).max(2000),
     skills: z
       .array(skillId)
       .max(MAX_PROFILE_SKILLS)
