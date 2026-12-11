@@ -372,7 +372,7 @@ async function shots(browser: Browser) {
   await save(page, "settings-commands", page.locator("section[aria-labelledby='h-commands']"));
   // Settings > Tasks: the branch prefixes and the task run limits (docs/plans/review-v2/limits.md decision 3).
   await page.goto(`${BASE}/settings/tasks`);
-  await page.locator("#limit-sessionTurns").waitFor();
+  await page.locator("#limit-testFixTries").waitFor();
   await rest();
   await save(page, "settings-tasks", page.locator("section[aria-labelledby='h-tasks']"));
   await page.setViewportSize(WIDE);

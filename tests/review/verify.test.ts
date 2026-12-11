@@ -159,7 +159,7 @@ const V = (candidate: number, verdict: string, o: Record<string, unknown> = {}) 
 });
 const VERIFY = (verdicts: unknown[]) => ({ verdicts, coverage: { read: [], skipped: [], unavailable: [], notChecked: [] } });
 
-// reviewTimeMs: the Review run time of each run without its own time.
+// reviewTimeMs: the Run time limit of each run without its own time.
 async function setup(o: { reviewTimeMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-verify-"));
   dirs.push(root);
@@ -1360,7 +1360,7 @@ describe("salvage after the finder turn cap", () => {
   // The time is long enough for the fake to stream its notes under load.
   const TIME_MS = 8000;
   const TIME_LINE =
-    "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise Review run time in Settings, Run limits.";
+    "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise the Run time limit in Settings, Run limits.";
 
   test(
     "AC-R74: a finder at its time limit with notes starts one salvage run; its findings go through the check, and the run line names the limit",
@@ -1387,14 +1387,14 @@ describe("salvage after the finder turn cap", () => {
   );
 
   test(
-    "AC-R74: a finder at its time limit without notes fails as before, and the text names Review run time",
+    "AC-R74: a finder at its time limit without notes fails as before, and the text names the Run time limit",
     async () => {
       const h = await setup({ reviewTimeMs: TIME_MS });
       h.runner.write({ fixture: capped(h, "max-turns-empty"), hang: true });
       const d = await h.done(h.start());
       expect(records(h)).toHaveLength(1);
       expect(d.run).toMatchObject({ status: "failed", errorKind: "process" });
-      expect(d.run.errorText).toBe("The run passed its time limit. Raise Review run time in Settings, Run limits.");
+      expect(d.run.errorText).toBe("The run passed its time limit. Raise the Run time limit in Settings, Run limits.");
       expect(d.items).toEqual([]);
     },
     SLOW,

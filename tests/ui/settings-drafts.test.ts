@@ -5,8 +5,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { RepoTaskSettingsDto } from "../../src/shared/dto";
+import type { ShellMode } from "../../src/shared/task";
 import { stopNote, storedUrl } from "../../src/web/settings/connection";
-import { parseRules, ruleRows } from "../../src/web/settings/repoRules";
+import { commandsSummary, parseRules, ruleRows } from "../../src/web/settings/repoRules";
 import { loadAnswer, loadTaskDraft, saveAnswer, saveTaskDraft } from "../../src/web/tasks/drafts";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
 
@@ -48,6 +50,23 @@ describe("parseRules", () => {
       exclude: "Enter 50 globs at most, each with 200 characters at most.",
     });
     expect(parseRules({ ...ruleRows(base), specDir: " " }, base).problems.specDir).toBe("Enter a folder.");
+  });
+});
+
+// settings-redesign.md section 2.2: the line of a closed row of "Repository commands and rules".
+describe("commandsSummary", () => {
+  // Only the list lengths and the mode count.
+  const rows = (commands: number, mode: ShellMode, patterns: number) => ({
+    commands: Array(commands).fill({}) as RepoTaskSettingsDto["commands"],
+    shellMode: mode,
+    allow: Array(patterns).fill({}) as RepoTaskSettingsDto["allow"],
+  });
+  test("counts the commands and, in the Allowlist mode only, the patterns", () => {
+    expect(commandsSummary(rows(3, "allowlist", 2))).toBe("3 commands, Allowlist, 2 patterns");
+    expect(commandsSummary(rows(1, "allowlist", 1))).toBe("1 command, Allowlist, 1 pattern");
+    expect(commandsSummary(rows(0, "allowlist", 0))).toBe("No commands, Allowlist, 0 patterns");
+    expect(commandsSummary(rows(0, "any", 2))).toBe("No commands, Most commands");
+    expect(commandsSummary(rows(1, "unrestricted", 0))).toBe("1 command, Unrestricted");
   });
 });
 

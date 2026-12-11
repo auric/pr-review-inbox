@@ -95,7 +95,8 @@ export const dialogKeys = (close: () => void) => (e: KeyboardEvent) => {
   close();
 };
 
-// repo: "PROJECT/repo". onSaved: the clone state after a save, or null after a clear.
+// repo: "PROJECT/repo". onSaved: the clone state after a save, or null after a clear. finalFocus: the element that gets the focus
+// after the close, when the opener can unmount; true keeps the default.
 export function CloneDialog(props: {
   pr: number;
   repo: string;
@@ -103,11 +104,12 @@ export function CloneDialog(props: {
   open: boolean;
   onClose: () => void;
   onSaved: (c: CloneDto | null) => void;
+  finalFocus?: () => HTMLElement | true;
 }) {
   const close = props.onClose;
   return (
     <Dialog open={props.open} onOpenChange={(on) => !on && close()}>
-      <DialogContent className="sm:max-w-[560px]" onKeyDown={dialogKeys(close)}>
+      <DialogContent className="sm:max-w-[560px]" onKeyDown={dialogKeys(close)} finalFocus={props.finalFocus}>
         <CloneForm {...props} />
       </DialogContent>
     </Dialog>

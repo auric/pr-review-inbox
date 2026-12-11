@@ -258,9 +258,9 @@ function Shell({ stale }: { stale: boolean }) {
   const s = settings.data;
   const locked = s ? s.baseUrl === null || (s.tokenStorage === "memory" && !s.tokenStored) : false;
   const showSettings = locked || ks.settings;
-  // A focus field serves one open. A later mount without openSettings, such as a lock, must not focus it again.
+  // A focus field and a repository row serve one open. A later mount without openSettings, such as a lock, must not use them again.
   useEffect(() => {
-    if (!showSettings) setSettingsAt((a) => (a.focus ? { ...a, focus: undefined } : a));
+    if (!showSettings) setSettingsAt((a) => (a.focus || a.repo ? { ...a, focus: undefined, repo: undefined } : a));
   }, [showSettings]);
   const all = prs.data ?? [];
   const forge = meta.data?.forge.name ?? "";
@@ -677,9 +677,10 @@ function Shell({ stale }: { stale: boolean }) {
 
   // Settings open at the top, at a section, or at one profile. Each open pushes a history entry (navMode).
   // focus: the ID of a field that takes the focus after Settings mounts. The opener can unmount in this render.
-  const openSettings = (section: SettingsSection | null = null, profile: string | null = null, focus?: string) => {
+  // repo: the repository row of "Repository commands and rules" to open, as "PROJECT/repo".
+  const openSettings = (section: SettingsSection | null = null, profile: string | null = null, focus?: string, repo?: string) => {
     setSettingsRoute({ section, profile });
-    setSettingsAt((a) => ({ section, profile, n: a.n + 1, focus }));
+    setSettingsAt((a) => ({ section, profile, n: a.n + 1, focus, repo }));
     go({ settings: true, mobile: "detail", focus: "detail" });
   };
 
@@ -897,7 +898,7 @@ function Shell({ stale }: { stale: boolean }) {
                       id={shownTask}
                       meta={meta.data}
                       onPr={openPr}
-                      onSection={(section, profile) => openSettings(section, profile)}
+                      onSection={(section, profile, repo) => openSettings(section, profile, undefined, repo)}
                     />
                   </Suspense>
                 </div>

@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The run limits (docs/plans/review-v2/limits.md decision 3). Settings > App "Run limits" holds the limits that all runs share
-// (ux-review S7). Settings > Tasks keeps the task-only limits. Each valid change saves by itself (autosave.tsx). A field with a
+// (ux-review S7). Settings, Task defaults keeps the task-only limits. Each valid change saves by itself (autosave.tsx). A field with a
 // problem holds only its own value back. The server reads each value when a run starts. No limit can be off. A typed 0 is no valid
 // number.
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,7 @@ import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
 // runner: the short runner name of the meta, such as the name of the CLI.
 const FIELDS: Record<RunLimitKey, { label: string; unit: string; help: (runner: string) => string }> = {
   reviewMinutes: {
-    label: "Review run time",
+    label: "Run time limit",
     unit: "minutes",
     help: (r) => `${r} stops a review, Explain, Ask, Fix, interview, or plan run after this time.`,
   },
@@ -56,6 +57,8 @@ const FIELDS: Record<RunLimitKey, { label: string; unit: string; help: (runner: 
 // Reviews, Explain, Ask, Fix, and task steps use these. The other limits apply to task runs only.
 export const SHARED_LIMITS: readonly RunLimitKey[] = ["reviewMinutes", "runsAtOnce"];
 export const TASK_LIMITS: readonly RunLimitKey[] = RUN_LIMIT_KEYS.filter((k) => !SHARED_LIMITS.includes(k));
+// docs/plans/settings-redesign.md section 2.3: these task limits sit in the closed fold "Advanced limits".
+const ADVANCED_LIMITS: readonly RunLimitKey[] = ["planTurns", "sessionContextCap", "sessionTurns"];
 
 const toDrafts = (l: Limits) => Object.fromEntries(RUN_LIMIT_KEYS.map((k) => [k, String(l[k])])) as Record<RunLimitKey, string>;
 
@@ -86,8 +89,50 @@ export function RunLimits({ settings, shared = false }: { settings: SettingsDto;
     },
   );
   const bad = keys.some((k) => limitOf(k) === null);
+  const folded = shared ? [] : ADVANCED_LIMITS;
+  const foldBad = folded.some((k) => limitOf(k) === null);
   // ps5-plan.md section 4.3, AC-B372: the usage resume saves at once, apart from the limits above.
   const usage = useSaveSettings();
+  const field = (k: RunLimitKey) => {
+    const f = FIELDS[k];
+    const { def, min, max } = RUN_LIMITS[k];
+    const invalid = limitOf(k) === null;
+    const id = `limit-${k}`;
+    return (
+      <Field key={k} data-invalid={invalid || undefined}>
+        <FieldLabel htmlFor={id}>{f.label}</FieldLabel>
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            name={k}
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max}
+            step={1}
+            className="h-[30px] w-24"
+            aria-invalid={invalid || undefined}
+            aria-describedby={`${id}-help${invalid ? ` ${id}-error` : ""}`}
+            value={drafts[k]}
+            onChange={(e) => {
+              setDrafts((d) => ({ ...d, [k]: e.target.value }));
+              saver.request(TYPING_MS);
+            }}
+            onBlur={() => void saver.flush()}
+          />
+          <span className="text-sm text-ink-2">{f.unit}</span>
+        </div>
+        <FieldDescription id={`${id}-help`}>
+          {f.help(runner)} Default {def}. From {min} to {max}.
+        </FieldDescription>
+        {invalid && (
+          <FieldError id={`${id}-error`}>
+            Type a whole number from {min} to {max}.
+          </FieldError>
+        )}
+      </Field>
+    );
+  };
 
   return (
     <Wrap shared={shared}>
@@ -111,46 +156,17 @@ export function RunLimits({ settings, shared = false }: { settings: SettingsDto;
       </div>
       {shared && <p className="m-0 -mt-2 text-xs text-muted-foreground">Reviews, Explain, Ask, Fix, and task steps share these limits.</p>}
       <FieldGroup role="group" aria-labelledby={titleId} className="gap-4">
-        {keys.map((k) => {
-          const f = FIELDS[k];
-          const { def, min, max } = RUN_LIMITS[k];
-          const invalid = limitOf(k) === null;
-          const id = `limit-${k}`;
-          return (
-            <Field key={k} data-invalid={invalid || undefined}>
-              <FieldLabel htmlFor={id}>{f.label}</FieldLabel>
-              <div className="flex items-center gap-2">
-                <Input
-                  id={id}
-                  name={k}
-                  type="number"
-                  inputMode="numeric"
-                  min={min}
-                  max={max}
-                  step={1}
-                  className="h-[30px] w-24"
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={`${id}-help${invalid ? ` ${id}-error` : ""}`}
-                  value={drafts[k]}
-                  onChange={(e) => {
-                    setDrafts((d) => ({ ...d, [k]: e.target.value }));
-                    saver.request(TYPING_MS);
-                  }}
-                  onBlur={() => void saver.flush()}
-                />
-                <span className="text-sm text-ink-2">{f.unit}</span>
-              </div>
-              <FieldDescription id={`${id}-help`}>
-                {f.help(runner)} Default {def}. From {min} to {max}.
-              </FieldDescription>
-              {invalid && (
-                <FieldError id={`${id}-error`}>
-                  Type a whole number from {min} to {max}.
-                </FieldError>
-              )}
-            </Field>
-          );
-        })}
+        {keys.filter((k) => !folded.includes(k)).map(field)}
+        {folded.length > 0 && (
+          <details data-advanced-limits className="group">
+            <summary className="rl-hit inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
+              <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0 self-center" />
+              Advanced limits
+              {foldBad && <span className="min-w-0 truncate text-xs font-normal text-destructive">: a marked limit is not saved</span>}
+            </summary>
+            <div className="mt-3 grid gap-4 pl-5">{folded.map(field)}</div>
+          </details>
+        )}
         {!shared && (
           <Field orientation="horizontal">
             <Switch

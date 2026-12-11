@@ -12,9 +12,9 @@ export type RunCut = "stall" | "loop" | "turns" | "time";
 // docs/plans/review-v2/spec.md section 1.6, limit hints: the setting that raises a limit. A message names it with this exact text, and
 // the web links each text to its Settings section (src/web/lib/route.ts LIMIT_SECTIONS). Old run rows have no hint.
 export const LIMIT_HINTS = {
-  time: "Raise Review run time in Settings, Run limits.",
+  time: "Raise the Run time limit in Settings, Run limits.",
   turns: "Raise the turn cap of the profile in Settings, Review profiles.",
-  session: "Raise Session run turns in Settings, Task defaults.",
+  session: "Raise Session run turns in Settings, Task defaults, Advanced limits.",
 } as const;
 export type LimitHint = keyof typeof LIMIT_HINTS;
 

@@ -697,6 +697,18 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
               {shellText("allowlist", t.shell.allow.length, t.shell.checks)}
             </span>
           )}
+          {/* settings-redesign.md section 2.4: Settings at the row of this repository. A modified click opens the section URL. */}
+          <a
+            href={formatRoute({ kind: "settings", section: "commands", profile: null })}
+            className="text-xs text-pen hover:underline"
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onSection("commands", null, `${t.project}/${t.repo}`);
+            }}
+          >
+            Repository settings
+          </a>
         </div>
         <StepStrip steps={stripSteps(t)} />
         <div className="grid gap-0.5">

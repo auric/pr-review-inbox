@@ -25,6 +25,7 @@ import {
 } from "../../shared/dto";
 import { REPO_LIST_MAX } from "../../shared/task";
 import { api } from "../api";
+import { CloneDialog } from "../fix/CloneDialog";
 import { useMeta } from "../meta";
 import { addRead, dropRead, type ReadEdit, RULE_NAME, readChoices, repoKey, ruleRead } from "../pr/read-repos";
 import { fullTime } from "../pr/Thread";
@@ -128,6 +129,10 @@ function GlobalSwitch() {
 function RepoRow({ r }: { r: InstructionRepoDto }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  // "Set a clone folder…": the clone routes take any stored PR of the repository, so the newest PR r.pr serves. A save removes the
+  // button, so the focus goes into the clone files.
+  const [cloning, setCloning] = useState(false);
+  const cloned = useRef(false);
   const [s, setS] = useState<InstructionsInput>(r.settings);
   const latest = useRef(s);
   const saved = useRef(r.settings);
@@ -198,7 +203,7 @@ function RepoRow({ r }: { r: InstructionRepoDto }) {
               </FieldDescription>
             </div>
           </Field>
-          <fieldset className="m-0 grid gap-1.5 border-0 p-0">
+          <fieldset id={`${id}-local`} tabIndex={-1} className="m-0 grid gap-1.5 border-0 p-0 outline-none">
             <legend className="mb-1 text-sm font-medium">Local files from your clone</legend>
             {r.clone ? (
               <>
@@ -233,10 +238,44 @@ function RepoRow({ r }: { r: InstructionRepoDto }) {
                   </p>
                 )}
               </>
+            ) : r.pr !== null ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    cloned.current = false;
+                    setCloning(true);
+                  }}
+                >
+                  Set a clone folder…<span className="sr-only"> of {name(r)}</span>
+                </Button>
+                <span className="text-sm text-muted-foreground">Then tick the files that each run reads.</span>
+              </div>
             ) : (
-              <p className="m-0 text-sm text-muted-foreground">Set a clone path to use local files.</p>
+              <p className="m-0 text-sm text-muted-foreground">
+                Set a clone folder after a pull request of this repository shows in the inbox.
+              </p>
             )}
           </fieldset>
+          {r.pr !== null && (
+            <CloneDialog
+              pr={r.pr}
+              repo={name(r)}
+              path={r.clone}
+              open={cloning}
+              onClose={() => setCloning(false)}
+              onSaved={async () => {
+                cloned.current = true;
+                void qc.invalidateQueries({ queryKey: previewKey(r) });
+                // The dialog closes after the list shows the folder, so the focus cannot return to the removed button.
+                await qc.invalidateQueries({ queryKey: reposKey });
+                setCloning(false);
+              }}
+              // Base UI focuses the first tabbable element in the fieldset: a clone file box, else the fieldset itself.
+              finalFocus={() => (cloned.current && document.getElementById(`${id}-local`)) || true}
+            />
+          )}
           <Field>
             <FieldLabel htmlFor={`${id}-extra`}>Extra text (optional)</FieldLabel>
             <Textarea

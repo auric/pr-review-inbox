@@ -275,9 +275,9 @@ Claude can also find that an approved command is wrong, such as its argument lis
 
 #### Run limits
 
-Settings, App, Run limits holds "Review run time" and "Runs at once". Settings, Task defaults, Task run limits holds the other limits. Each value applies to runs that start after the change.
+Settings, App, Run limits holds "Run time limit" and "Runs at once". Settings, Task defaults, Task run limits holds the other limits. "Plan turns", "Session context cap", and "Session run turns" are in its closed fold "Advanced limits". Each value applies to runs that start after the change.
 
-- "Review run time": Claude stops a review, Explain, Ask, Fix, interview, or plan run after this time. Default 60 minutes, from 10 to 240. A review that passes this time keeps the findings in its notes so far: a short run of at most 5 minutes reads the notes, and the check then checks those findings. The message of a run that passes this time links to this setting.
+- "Run time limit": Claude stops a review, Explain, Ask, Fix, interview, or plan run after this time. Default 60 minutes, from 10 to 240. A review that passes this time keeps the findings in its notes so far: a short run of at most 5 minutes reads the notes, and the check then checks those findings. The message of a run that passes this time links to this setting.
 - "Interview rounds": Claude can ask questions in this number of rounds before it writes the plan. Default 2, from 1 to 5. Round 1 asks at most 8 questions, each later round at most 4.
 - "Test-fix tries": Claude tries to fix red tests this number of times. Then the task waits for you. Default 3, from 1 to 10.
 - "Plan turns": the plan run stops after this number of turns. Default 80, from 20 to 500.
@@ -287,7 +287,7 @@ Settings, App, Run limits holds "Review run time" and "Runs at once". Settings, 
 
 A review, Fix, reply drafts, Explain, Write description, or "Ask the session" run holds its pull request alone. Questions and talks share a pull request: several of them run at the same time. While a run holds a pull request, these buttons of that pull request are off and say why: Start review, Ask, the Explain button, "Propose fixes for <n>" in the Fix list, Ask in a talk, and "Ask the session". An example: "Claude is reviewing this pull request." While a question or a talk runs, Start review and the other buttons that hold the pull request wait too. An example: "Claude is answering a question on this pull request." When every slot is in use, the same buttons of the other pull requests are off too. Their note names the limit and up to 3 running runs, for example "Claude runs 3 runs at once, your limit. Running: Review of PROJ/repo #12, Ask of PROJ/repo #14, and Build step of ABC-7." The buttons come back when a run ends. Another start, such as Draft replies, that finds no free slot says so in a message. A task step that finds every slot in use waits with "Waiting for a free run slot" and starts when a run ends.
 
-![Settings, Task defaults: the branch prefixes, the plan check switch, and the task run limits](docs/screenshots/settings-tasks.webp)
+![Settings, Task defaults: the branch prefixes, the plan check switch, the task run limits, and the closed fold Advanced limits](docs/screenshots/settings-tasks.webp)
 
 #### Commands Claude may run
 
@@ -305,9 +305,9 @@ When Claude Code refuses a command that a step needs, the step stops and the tas
 
 ![A task that waits: Claude asks to allow a command, with the refused command, the reason, and the three choices](docs/screenshots/task-allow.webp)
 
-Settings, Repository commands and rules also shows the task rules of each repository under "Task rules": "Plan folder" (the folder of the plan files of a new task, `{key}` stands for the task key, default `specs/{key}/`), "Line budget" (the changed lines of one part PR; over it, the commit row gets a note), "Approvals needed" (a part PR passes its gate with this many approvals and no failed or running build), "Open PRs at most" (how many stacked part PRs of a large plan that you approve yourself can be open at once), and "Excluded files" (globs that do not count against the line budget; empty means the lock files). Each rule saves as you type. A value out of bounds shows its problem at the field and stays unsaved. A value that a task sets for itself wins over the rule.
+Settings, Repository commands and rules also shows the task rules of each repository under "Plan and pull request rules": "Plan folder" (the folder of the plan files of a new task, `{key}` stands for the task key, default `specs/{key}/`), "Line budget" (the changed lines of one part PR; over it, the commit row gets a note), "Approvals needed" (a part PR passes its gate with this many approvals and no failed or running build), "Open PRs at most" (how many stacked part PRs of a large plan that you approve yourself can be open at once), and "Excluded files" (globs that do not count against the line budget; empty means the lock files). Each rule saves as you type. A value out of bounds shows its problem at the field and stays unsaved. A value that a task sets for itself wins over the rule.
 
-Settings, Repository commands and rules edits the list of each repository. Each pattern says where it came from: a plan, a request, or you. "Longest command" sets how long one command can run (10 minutes by default, 60 at most). The mode switch has three modes. The line under it names what the mode blocks.
+Settings, Repository commands and rules edits the list of each repository. A closed repository row shows a summary, such as "3 commands, Allowlist, 2 patterns". "Repository settings" in the task header opens the row of the task repository. Each pattern says where it came from: a plan, a request, or you. "Longest command" sets how long one command can run (10 minutes by default, 60 at most). The mode switch has three modes. The line under it names what the mode blocks.
 
 - "Allowlist" (the default): Claude runs only the commands that match a pattern of the list. Claude can always run grep, rg, and read-only commands such as ls and cat. Claude cannot run `cd` or read files outside the folder of the step, so it uses a folder option, such as `make -C repo`.
 - "Most commands": Claude runs every command, except the fixed deny list. Only a saved pattern for ssh lifts the block of its program, and then every ssh command runs. Claude can run `cd repo` before a command, such as `cd repo && bun test`.
@@ -317,7 +317,7 @@ The deny list matches the command text only. So a command such as `bash -c 'git 
 
 A change of the mode applies to the next step. A running step keeps its mode. The switch "Claude may run the approved checks" lets the tests, code, fix, and Tell Claude steps run the build, test, and lint commands, also with an empty list. It is off by default and shows the warning first. A command with a character other than letters, digits, and `_ . / : = @ % + , -`, or one that the deny list refuses, gets no rule, and the step notes name it. The task header says which list applies, such as "Commands: allowlist, 2 patterns, 1 approved check", "Commands: most commands", or "Commands: unrestricted". The Log tab lists the commands that Claude ran in each step. The run log shows each command with the end of its output. A refused command says why: "Refused by the allowlist" (allowlist mode only), "Refused by the deny list", or "Refused by a Claude Code safety check" when Claude Code refuses it for its own reasons, also in Most commands mode. Claude changes files only with its Edit and Write tools. A new file that a Bash command writes stays out of the commit. The step notes name it, and the next step gets the line "Write <path> with the Write tool, so it is committed."
 
-![Settings, Repository commands and rules: the section heading, the task rules of the repository, the commands that the app runs with their time limits and the shared task folder, the test files field with the default globs, and the commands that Claude may run with the mode and its help, the switch of the approved checks, the patterns, and the longest command time](docs/screenshots/settings-commands.webp)
+![Settings, Repository commands and rules: the section heading, the repository row with its summary, the plan and pull request rules, the commands that the app runs with their time limits and the shared task folder, the test files field with the default globs, and the commands that Claude may run with the mode and its help, the switch of the approved checks, the patterns, and the longest command time](docs/screenshots/settings-commands.webp)
 
 Read this before you allow a command:
 
@@ -416,7 +416,7 @@ stateDiagram-v2
 
 ### Project instructions
 
-Each run can read the CLAUDE.md files of your clone, extra text from Settings, and your global CLAUDE.md. CLAUDE.md files in the pull request do not load as instructions. Settings shows the full text that a run gets. The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
+Each run can read the CLAUDE.md files of your clone, extra text from Settings, and your global CLAUDE.md. CLAUDE.md files in the pull request do not load as instructions. Settings shows the full text that a run gets. The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Without a clone folder, "Set a clone folder…" opens the clone dialog of the repository. It needs a pull request of that repository in the inbox. Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
 
 ### Linked repositories
 

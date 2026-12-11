@@ -1,10 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The task rules of a repository in Settings, Commands: plan folder, approvals, excluded files, line budget, and open PRs. The checks
-// are the bounds of repoTaskSettingsInput, so a value that passes here passes the save route. The route gives only a general error
-// for a bound, so each field names its own problem here.
+// The task rules of a repository in Settings, Repository commands and rules: plan folder, approvals, excluded files, line budget, and
+// open PRs. The checks are the bounds of repoTaskSettingsInput, so a value that passes here passes the save route. The route gives only
+// a general error for a bound, so each field names its own problem here.
 import { type RepoTaskSettingsDto, repoTaskSettingsInput } from "../../shared/dto";
+import { MODE_TEXT } from "../tasks/allow";
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// docs/plans/settings-redesign.md section 2.2: the line of a closed repository row, such as "3 commands, Allowlist, 2 patterns". The
+// patterns count only in the Allowlist mode, as in the task header (allow.ts shellText).
+export const commandsSummary = (s: Pick<RepoTaskSettingsDto, "commands" | "shellMode" | "allow">) =>
+  [
+    s.commands.length ? count(s.commands.length, "command", "commands") : "No commands",
+    MODE_TEXT[s.shellMode],
+    ...(s.shellMode === "allowlist" ? [count(s.allow.length, "pattern", "patterns")] : []),
+  ].join(", ");
 
 export type RuleRows = { specDir: string; approvals: string; exclude: string; budget: string; maxOpen: string };
 export type Rules = Pick<RepoTaskSettingsDto, "specDir" | "approvals" | "excludeGlobs" | "lineBudget" | "maxOpen">;

@@ -49,8 +49,8 @@ function jump(e: MouseEvent<HTMLAnchorElement>, id: string) {
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
 
 // The section that the URL names, and the heading of each section. focus: the ID of a field that takes the focus after this open.
-// It never goes into the URL.
-export type SettingsAt = { section: SettingsSection | null; profile: string | null; n: number; focus?: string };
+// repo: the repository row of "Repository commands and rules" to open, as "PROJECT/repo". Neither goes into the URL.
+export type SettingsAt = { section: SettingsSection | null; profile: string | null; n: number; focus?: string; repo?: string };
 const HEADINGS: Record<SettingsSection, string> = {
   connection: "h-connection",
   checks: "checks-title",
@@ -234,10 +234,11 @@ export function Settings({
   const { hold, pane } = spy;
   // ReviewProfiles scrolls to the profile on each new target, so the target changes only with at.
   const target = useMemo(() => (at.profile ? { id: at.profile, n: at.n } : null), [at.profile, at.n]);
-  // A focus field takes the focus first. The URL names a section: its heading takes the focus. A lost token names the connection, as
-  // that form is no longer first. Else the pane starts at the top.
+  const repoTarget = useMemo(() => (at.repo ? { repo: at.repo, n: at.n } : null), [at.repo, at.n]);
+  // A profile or a repository row scrolls itself into view. A focus field takes the focus first. The URL names a section: its heading
+  // takes the focus. A lost token names the connection, as that form is no longer first. Else the pane starts at the top.
   useEffect(() => {
-    if (at.profile) return;
+    if (at.profile || at.repo) return;
     const field = at.focus ? document.getElementById(at.focus) : null;
     if (field) return field.focus();
     const section = at.section ?? (missing ? "connection" : null);
@@ -364,7 +365,7 @@ export function Settings({
             <ProjectInstructions />
             <Clones settings={settings} />
             <BranchPrefixes settings={settings} />
-            <TaskCommands />
+            <TaskCommands target={repoTarget} />
           </>
         )}
         <section aria-labelledby="h-connection" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">

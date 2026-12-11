@@ -8,7 +8,7 @@
 // run the approved checks", and each switch to Most commands or to Unrestricted show their own dialog here.
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, TriangleAlert } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,9 +37,10 @@ import { CommandsEditor } from "../tasks/CommandsEditor";
 import { type CommandDraft, draftsToCommands, toDraft } from "../tasks/commands";
 import { useRepoTaskSettings, useTasks } from "../tasks/data";
 import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
-import { parseRules, type RuleProblems, type RuleRows, ruleRows } from "./repoRules";
+import { commandsSummary, parseRules, type RuleProblems, type RuleRows, ruleRows } from "./repoRules";
 
-export function TaskCommands() {
+// target: the repository that "Repository settings" of the task view opened, as "PROJECT/repo". n changes on each request.
+export function TaskCommands({ target }: { target?: { repo: string; n: number } | null }) {
   const tasks = useTasks();
   const runner = useShellNames().runner;
   const repos = [...new Map((tasks.data ?? []).map((t) => [`${t.project}/${t.repo}`, { project: t.project, repo: t.repo }])).values()].sort(
@@ -64,9 +65,10 @@ export function TaskCommands() {
         </p>
       ) : repos.length ? (
         <ul aria-label="Task repositories" className="m-0 grid list-none rounded-md border p-0">
-          {repos.map((r) => (
-            <RepoCommands key={`${r.project}/${r.repo}`} project={r.project} repo={r.repo} />
-          ))}
+          {repos.map((r) => {
+            const name = `${r.project}/${r.repo}`;
+            return <RepoCommands key={name} project={r.project} repo={r.repo} target={target?.repo === name ? target : null} />;
+          })}
         </ul>
       ) : (
         <p className="m-0 text-sm text-muted-foreground">No repository yet. A repository shows here after you start a task in it.</p>
@@ -75,16 +77,26 @@ export function TaskCommands() {
   );
 }
 
-function RepoCommands({ project, repo }: { project: string; repo: string }) {
+function RepoCommands({ project, repo, target }: { project: string; repo: string; target: { n: number } | null }) {
   const name = `${project}/${repo}`;
   const [open, setOpen] = useState(false);
+  const q = useRepoTaskSettings(project, repo);
+  const head = useRef<HTMLElement>(null);
+  // A new target opens this row and puts it at the top of the pane.
+  useLayoutEffect(() => {
+    if (!target) return;
+    setOpen(true);
+    head.current?.scrollIntoView({ block: "start" });
+    head.current?.focus({ preventScroll: true });
+  }, [target]);
   return (
     <li data-task-commands={name} className="border-b last:border-b-0">
       <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary className="cursor-pointer px-3 py-2">
+        <summary ref={head} className="flex cursor-pointer scroll-mt-4 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2">
           <span translate="no" className="font-mono text-sm font-semibold [overflow-wrap:anywhere]">
             {name}
           </span>
+          {q.data && <span className="text-xs text-muted-foreground">{commandsSummary(q.data)}</span>}
         </summary>
         {open && <RepoCommandsBody project={project} repo={repo} />}
       </details>
@@ -432,7 +444,7 @@ function RepoRules(props: { id: string; rows: RuleRows; problems: RuleProblems; 
   return (
     <FieldSet data-task-rules className="gap-3">
       <FieldLegend variant="label" className="mb-0 font-semibold">
-        Task rules
+        Plan and pull request rules
       </FieldLegend>
       <Field data-task-rule="specDir" data-invalid={problems.specDir ? true : undefined} className="gap-1">
         <FieldLabel htmlFor={`${id}-specDir`}>Plan folder</FieldLabel>

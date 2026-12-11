@@ -218,7 +218,22 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 240_000 });
   await expect(page.locator("[data-task-item] details", { hasText: "deps" }).first()).toContainText("exit 0");
 
-  // 5. Settings, Repository commands and rules has its own heading and section link. The Task defaults link goes to its heading.
+  // 5. settings-redesign.md section 2.4: "Repository settings" in the task header opens Settings at the row of the task repository. The
+  // row names its commands and its mode (section 2.2): the plan added deps and test to the saved command.
+  const box = page.locator(`[data-task-commands='${REPO}']`);
+  await page.locator("[data-task]").getByRole("link", { name: "Repository settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/commands$/);
+  await expect(box.locator("details")).toHaveAttribute("open", "");
+  await expect(box.locator("summary")).toBeFocused();
+  await expect(box.locator("summary")).toBeInViewport();
+  await expect(page.getByRole("navigation", { name: "Settings sections" }).locator("[aria-current='true']")).toHaveText(
+    "Repository commands and rules",
+  );
+  const n = ((await settings(page)).allow as unknown[]).length;
+  await expect(box.locator("summary > span").nth(1)).toHaveText(`3 commands, Allowlist, ${n} ${n === 1 ? "pattern" : "patterns"}`);
+  await expect(box.getByRole("group", { name: "Plan and pull request rules" })).toBeVisible();
+
+  // Settings, Repository commands and rules has its own heading and section link. The Task defaults link goes to its heading.
   const COMMANDS = "Repository commands and rules";
   await openApp(page, "/settings/commands");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
@@ -233,7 +248,6 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page).toHaveURL(/\/settings\/commands$/);
 
   // 6. The "Shared task folder" switch is off, warns about the empty home folder, and saves at once.
-  const box = page.locator(`[data-task-commands='${REPO}']`);
   await box.locator("summary").click();
   const cache = box.getByRole("switch", { name: "Shared task folder" });
   await expect(cache).not.toBeChecked();

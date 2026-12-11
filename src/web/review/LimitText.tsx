@@ -5,7 +5,8 @@
 // a modifier key keeps the browser default.
 import { formatRoute, limitLink, type SettingsSection } from "../lib/route";
 
-export type OpenSettings = (section: SettingsSection, profile: string | null) => void;
+// repo: the repository row of "Repository commands and rules" to open, as "PROJECT/repo".
+export type OpenSettings = (section: SettingsSection, profile: string | null, repo?: string) => void;
 
 // profile: the profile of the run, for the turn cap hint.
 export function LimitText({ text, profile = null, onOpen }: { text: string; profile?: string | null; onOpen: OpenSettings }) {

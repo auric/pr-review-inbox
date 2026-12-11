@@ -219,7 +219,7 @@ function PlanCheckSwitch({ settings }: { settings: SettingsDto }) {
       <FieldContent>
         <FieldLabel htmlFor="task-plan-check">Check each plan with a second {runner} run</FieldLabel>
         <FieldDescription id="task-plan-check-help">
-          {runner} checks a new plan against the code before you see it. A blocker or major problem starts one more plan run. Saves at once.
+          {runner} checks a new plan against the code before you see it. A blocker or major problem starts one more plan run.
         </FieldDescription>
       </FieldContent>
     </Field>

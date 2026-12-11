@@ -77,7 +77,7 @@ const RESULT = (findings: unknown[], summary = "One line.") => ({ summary, risks
 const ARM1 = "^\\d+$";
 const ARM2 = "-2$";
 
-// reviewTimeMs: the Review run time of each run without its own time.
+// reviewTimeMs: the Run time limit of each run without its own time.
 async function setup(o: { reviewTimeMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-twice-"));
   dirs.push(root);
@@ -394,7 +394,7 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
         ["SALVAGED.", 2],
       ]);
       expect(d.run.summary?.coverage.notChecked).toContain(
-        "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise Review run time in Settings, Run limits.",
+        "The review passed its time limit. A short salvage run read its notes after the limit. These findings come from these notes. Raise the Run time limit in Settings, Run limits.",
       );
       expect(d.events.some((e) => e.id.startsWith("pass1:salvage:"))).toBe(false);
     },

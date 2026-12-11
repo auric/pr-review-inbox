@@ -20,7 +20,7 @@ const href = (text: string, profile: string | null = null) =>
 
 describe("limit messages", () => {
   test("each message names its setting, and the link opens the right Settings section", () => {
-    expect(REVIEW_TIME_TEXT).toBe(`${TIME_LIMIT_TEXT} Raise Review run time in Settings, Run limits.`);
+    expect(REVIEW_TIME_TEXT).toBe(`${TIME_LIMIT_TEXT} Raise the Run time limit in Settings, Run limits.`);
     expect(href(REVIEW_TIME_TEXT)).toBe("/settings/limits");
     const turns = salvageLine("turns", "The review", 100, "These");
     expect(turns).toBe(
@@ -29,7 +29,7 @@ describe("limit messages", () => {
     expect(href(turns, "general")).toBe("/settings/profiles/general");
     const time = salvageLine("time", "Pass 2 of 3 (tests)", 100, "Its");
     expect(time).toBe(
-      "Pass 2 of 3 (tests) passed its time limit. A short salvage run read its notes after the limit. Its findings come from these notes. Raise Review run time in Settings, Run limits.",
+      "Pass 2 of 3 (tests) passed its time limit. A short salvage run read its notes after the limit. Its findings come from these notes. Raise the Run time limit in Settings, Run limits.",
     );
     expect(href(time, "general")).toBe("/settings/limits");
     expect(href(`Needs you: the runs of part 1 reached their turn cap twice. ${LIMIT_HINTS.session}`)).toBe("/settings/tasks");

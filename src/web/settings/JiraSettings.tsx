@@ -205,7 +205,7 @@ function AskSwitch({ name, runner, settings }: { name: string; runner: string; s
         </FieldLabel>
         <FieldDescription id="ask-attachments-help">
           When on, “Include in runs” asks you to confirm that your company AI policy allows sending task attachments to an AI service. Your
-          first confirmation turns it off. Saves at once.
+          first confirmation turns it off.
         </FieldDescription>
         {save.error && !(save.error instanceof TypeError) && <FieldError>{save.error.message}</FieldError>}
       </FieldContent>

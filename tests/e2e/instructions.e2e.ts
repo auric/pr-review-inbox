@@ -39,37 +39,30 @@ async function connect(page: Page) {
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
 }
 
-// The clone folder goes in through the clone route of the page session, as the Apply dialog sends it.
-async function setClone(page: Page, path: string) {
-  const status = await page.evaluate(
-    async ({ repo, path }) => {
-      const headers = {
-        "content-type": "application/json",
-        "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
-      };
-      const rows = (await (await fetch("/api/instructions", { headers })).json()) as { project: string; repo: string; pr: number }[];
-      const row = rows.find((r) => `${r.project}/${r.repo}` === repo);
-      return (await fetch(`/api/prs/${row?.pr}/clone`, { method: "PUT", headers, body: JSON.stringify({ path }) })).status;
-    },
-    { repo: REPO, path },
-  );
-  expect(status).toBe(200);
-}
-
-test("Settings: tick a clone file, see the preview and the warning for a gone file; the run line lists the instruction files", async ({
+test("Settings: set the clone folder from the row, tick a clone file, see the preview and the warning for a gone file; the run line lists the instruction files", async ({
   page,
 }) => {
   await connect(page);
   const clone = await makeClone(1004);
   writeFileSync(join(clone, "CLAUDE.local.md"), "LOCAL-E2E-CANARY: keep each lock short.\n");
-  await setClone(page, clone);
 
   await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
   const section = page.getByRole("region", { name: "Instructions and linked repositories" });
   const row = section.locator(`[data-instructions='${REPO}']`);
   await expect(row).toContainText("target branch");
   await row.locator("summary").click();
+  // settings-redesign.md section 2.4: a row without a clone folder opens the clone dialog of the newest pull request of its repository.
+  await row.getByRole("button", { name: `Set a clone folder… of ${REPO}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Your clone of ${REPO}` });
+  await dialog.getByLabel("Clone folder").fill(clone);
+  await dialog.getByRole("button", { name: "Save folder" }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(row).toContainText(clone);
+  // The button is gone, so the focus moves into the clone files.
+  const files = row.getByRole("group", { name: "Local files from your clone" });
+  await expect.poll(() => files.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await expect(row.getByRole("button", { name: /^Set a clone folder/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Clone folders and sessions" }).locator(`[data-clone='${REPO}']`)).toContainText(clone);
   await expect(row.getByRole("switch", { name: "Committed CLAUDE.md from the target branch" })).toBeChecked();
   const local = row.getByRole("checkbox", { name: "CLAUDE.local.md" });
   await expect(local).not.toBeChecked();

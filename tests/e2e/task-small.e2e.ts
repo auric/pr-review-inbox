@@ -665,6 +665,12 @@ test("Settings, Task defaults keeps the branch prefixes in order and refuses a r
   // limits.md decision 3: Run limits. A value out of bounds shows its sentence and saves nothing. A valid value saves by itself.
   const limits = async () => ((await api(page, "GET", "/api/settings")).json as { runLimits: Record<string, number> }).runLimits;
   const turns = page.getByLabel("Session run turns");
+  // settings-redesign.md section 2.3: three task limits wait in the closed fold "Advanced limits". The other two stay open.
+  const fold = page.locator("[data-advanced-limits]");
+  await expect(fold).not.toHaveAttribute("open");
+  await expect(turns).toBeHidden();
+  await expect(page.getByLabel("Test-fix tries")).toBeVisible();
+  await fold.locator("summary").click();
   // spec.md section 6.26, AC-B187.
   await expect(page.getByLabel("Runs at once")).toHaveValue("3");
   // part-session.md section 2.10: the turns of one session run. No run limit can be off.
@@ -679,6 +685,10 @@ test("Settings, Task defaults keeps the branch prefixes in order and refuses a r
   await turns.blur();
   await expect(page.getByText("Type a whole number from 50 to 1000.")).toBeVisible();
   await expect(page.locator("#limits-status")).toHaveText("A marked limit is not saved. Fix it to save it.");
+  // A closed fold still names its problem.
+  await fold.locator("summary").click();
+  await expect(fold.locator("summary")).toHaveText("Advanced limits: a marked limit is not saved");
+  await fold.locator("summary").click();
   expect((await limits()).sessionTurns).toBe(500);
   await turns.fill("120");
   await turns.blur();

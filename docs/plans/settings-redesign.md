@@ -1,6 +1,6 @@
 # Settings redesign: groups, titles, and the profile editor
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1 is built (notes in section 5). SR-2 to SR-6 are not built. It is UI work, plus string edits in two server files and one new meta field.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, and SR-6 are built (notes in section 5). SR-3 to SR-5 are not built. It is UI work, plus string edits in two server files and one new meta field.
 
 ## 0. Files
 
@@ -317,6 +317,12 @@ SR-1 notes (built 2026-12-10):
 - A token in memory that is gone shows every section, not only the {forge} form (section 2.1 was wrong). Settings then lands on `connection`.
 - `LIMIT_HINTS.session` names "Settings, Task defaults". A stored message with the old text keeps its text, but it has no link.
 - The e2e scenario `revoked` makes the fake answer HTTP 401, for the banner test.
+
+SR-2 and SR-6 notes (built 2026-12-11):
+- The clone routes take any stored PR of the repository (`fix-routes.ts` PUT `/prs/:id/clone` checks only that the PR exists). So "Set a clone folder…" opens the clone dialog of the newest PR `pr` of the row. A row with no stored PR (`pr` null) keeps a sentence instead.
+- "Repository settings" opens `/settings/commands` and the row of the task repository. The row is no URL part: a reload or Back lands on the section heading.
+- The order in a row stays: the group "Plan and pull request rules", the group "Commands that the app runs", the field "Test files", and the group "Commands {runner} may run". The fold of 2.3 for Shared task folder and Test files is not built.
+- `LIMIT_HINTS.time` names "the Run time limit", and `LIMIT_HINTS.session` names the fold: "Settings, Task defaults, Advanced limits". A stored message with an old text keeps its text, but it has no link.
 
 Screenshot impact:
 - SR-1: `settings-profiles`, `settings-quality`, `settings-tasks`, `settings-commands`. All four show the nav or a title.
