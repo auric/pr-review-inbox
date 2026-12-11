@@ -109,8 +109,10 @@ const goTo = (key: LedgerPart["key"]) =>
     ? "Open the fold and go to its first draft"
     : key === "questions"
       ? "Go to the first question"
-      : `Go to the first ${SEVERITY[key].toLowerCase()} draft`;
-export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draft: number) => void }) {
+      : key === "resolve" || key === "withdraw"
+        ? `Go to the first re-check proposal to ${key}`
+        : `Go to the first ${SEVERITY[key].toLowerCase()} draft`;
+export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draft: number, key: LedgerPart["key"]) => void }) {
   if (!parts.length) return null;
   const btn = "rl-hit group inline-flex cursor-pointer items-baseline gap-1.5 rounded";
   const big = "text-[18px] leading-none font-bold tracking-[-0.01em] text-foreground";
@@ -120,7 +122,7 @@ export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draf
       {parts.map((p) => (
         <li key={p.key}>
           <Hint label={goTo(p.key)}>
-            <button type="button" data-ledger={p.key} className={btn} onClick={() => onDraft(p.first)}>
+            <button type="button" data-ledger={p.key} className={btn} onClick={() => onDraft(p.first, p.key)}>
               <span className={big}>{p.n}</span> <span className={word}>{p.word}</span>
             </button>
           </Hint>

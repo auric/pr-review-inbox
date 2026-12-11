@@ -4,7 +4,7 @@
 // The rows of the run record (plan r2 R14): the newest run of each kind with its state, its stale note, its ledger, and its task text.
 import type { CommitDto, FixDto, MetaDto, ReviewItemDto, RunDetail, RunDto, RunKind } from "../../shared/dto";
 import { useRun } from "./data";
-import { type DraftGroups, ledgerParts, questionJump, riskEntries, runLine, staleText } from "./model";
+import { type DraftGroups, ledgerParts, proposalLedger, questionJump, riskEntries, runLine, staleText } from "./model";
 import { RiskEntries } from "./RiskEntries";
 import { Ledger, Refuted } from "./RunLine";
 import { useTaskContext } from "./TaskChips";
@@ -27,6 +27,9 @@ export function useRunRecord(
     commits: CommitDto[] | undefined;
     now: number;
     openDraft: (id: number) => void;
+    // The live re-check proposals in screen order, and the action that shows the card of one of them.
+    proposals: ReviewItemDto[];
+    openReply: (id: number) => void;
     // Restore of a refuted or duplicate finding, and the items with a request out.
     restore: (it: ReviewItemDto) => void;
     busy: ReadonlySet<number>;
@@ -53,6 +56,9 @@ export function useRunRecord(
   };
   const qJump = questionJump(o.items);
   const ledger = ledgerParts(o.groups, qJump);
+  // The Drafts head shows only ledger. The run line adds the proposals, which show under their threads.
+  const runLedger = [...ledger, ...proposalLedger(o.proposals)];
+  const go = (id: number, key: string) => (key === "resolve" || key === "withdraw" ? o.openReply(id) : o.openDraft(id));
   const rows = kinds.map((r) => {
     const d = details.find((x) => x?.run.id === r.id);
     const shown = d ? { ...d.run, stale: r.stale } : r;
@@ -62,7 +68,7 @@ export function useRunRecord(
       state: runLine(shown, d, meta.profiles, o.fixes?.find((f) => f.run.id === r.id)?.edits.length),
       stale: staleText(shown, o.commits),
       // The ledger and the refuted list follow the drafts of latestReview. The record shows them only for a done run.
-      ledger: review ? <Ledger parts={ledger} onDraft={o.openDraft} /> : null,
+      ledger: review ? <Ledger parts={runLedger} onDraft={go} /> : null,
       refuted: review ? <Refuted hidden={o.groups.hidden} busy={o.busy} onRestore={o.restore} /> : null,
       // postable-risks.md section 4.3: o.items holds every item of latestReview, posted ones too.
       risks: review ? <RiskEntries entries={riskEntries(shown.summary, o.items, r.id)} onDraft={o.openDraft} /> : null,

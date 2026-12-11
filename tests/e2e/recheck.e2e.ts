@@ -99,18 +99,20 @@ test("r on the same head re-checks an unanswered posted finding: the withdrawal 
   await review(page);
   await expect(runLine(page)).toContainText("1 posted thread to withdraw");
 
-  // A reload forgets the threads that this page opened. The thread waits on others, so it starts closed. The first 2 goes to the
-  // drafts. The second goes on to the first reply draft and opens its thread.
+  // A reload forgets the threads that this page opened. The thread waits on others, but its live re-check card opens it.
   await page.reload();
   await page.locator("[data-row]", { hasText: TITLE }).first().click();
-  const head = page.locator(`#th-${mine.root}`);
-  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(`#th-${mine.root}`)).toHaveAttribute("aria-expanded", "true");
+  const c = card(page, mine.root);
+  const focused = thread(page, mine.root).locator(":focus");
+  // The run line part goes to the card.
+  await runRow(page).locator("[data-ledger='withdraw']").click();
+  await expect(focused).toHaveAttribute("id", /^rd-\d+$/);
+  // The first 2 goes to the drafts. The second goes on to the first reply draft.
   await page.keyboard.press("2");
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#s-drafts"))).toBe(true);
   await page.keyboard.press("2");
-  await expect(head).toHaveAttribute("aria-expanded", "true");
-  const c = card(page, mine.root);
-  await expect(thread(page, mine.root).locator(":focus")).toHaveAttribute("id", /^rd-\d+$/);
+  await expect(focused).toHaveAttribute("id", /^rd-\d+$/);
   await expect(c).toContainText("Reply draft");
   await expect(c).toContainText(REPLY);
   await expect(c.locator("[data-origin='resolve']")).toHaveText("from the re-check");

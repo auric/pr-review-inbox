@@ -36,14 +36,17 @@ import {
   latestByPr,
   latestReview,
   limitText,
+  liveProposal,
   logPhases,
   logTree,
   newCommits,
   notChecked,
   phaseParts,
   profileSetupText,
+  proposalLedger,
   questionJump,
   RUN_TEXT,
+  removedProposal,
   repeatedGaps,
   repliesButton,
   replyCard,
@@ -674,6 +677,29 @@ describe("reply drafts", () => {
     expect(replyCard(reply(5, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "ai" }), 105, false)).toBeNull();
     const declined = reply(6, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "user" });
     expect(replyCard(declined, 105, false)).toEqual({ kind: "discarded", it: declined });
+  });
+
+  // recheck-findings.md section 7: a live re-check card opens its thread, and the run line parts go to the first card of each kind.
+  test("re-check cards: only a live proposal opens its thread; a removed one has no card; the run line splits resolve and withdraw", () => {
+    const proposal = { origin: "resolve", resolve: true, resolveTick: true, recheck: { verdict: "fixed" } } as const;
+    const fixed = reply(1, 101, 105, {}, proposal);
+    const accepted = reply(2, 102, 106, { status: "accepted" }, proposal);
+    const invalid = reply(3, 103, 107, {}, { ...proposal, recheck: { verdict: "invalid" } });
+    expect([fixed, accepted, invalid].map(liveProposal)).toEqual([true, true, true]);
+    const removed = reply(4, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "ai" });
+    const declined = reply(5, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "user" });
+    const posted = reply(6, 101, 105, { status: "posted" }, proposal);
+    // An answer draft of the review is no re-check proposal, so it leaves a thread that waits on others closed.
+    const answer = reply(7, 101, 105, {}, { origin: "review" });
+    expect([removed, declined, posted, answer].map(liveProposal)).toEqual([false, false, false, false]);
+    expect([removed, declined, posted, answer].map(removedProposal)).toEqual([true, false, false, false]);
+
+    expect(proposalLedger([fixed, invalid, accepted])).toEqual([
+      { key: "resolve", n: 2, first: 1, word: "posted threads to resolve" },
+      { key: "withdraw", n: 1, first: 3, word: "posted thread to withdraw" },
+    ]);
+    expect(proposalLedger([invalid])).toEqual([{ key: "withdraw", n: 1, first: 3, word: "posted thread to withdraw" }]);
+    expect(proposalLedger([])).toEqual([]);
   });
 
   test("card focus: a lost focus goes to Draft again when the card went out of date, else to the card; a new pending line takes it", () => {

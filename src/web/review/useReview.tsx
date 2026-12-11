@@ -3,7 +3,7 @@
 
 // The review half of the detail (plan v3 WP11, replies.md WP18, pr-view-v4 2.6): buttons, brief, run record, drafts, questions,
 // reply drafts, and run log for one PR.
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from "../../shared/dto";
@@ -25,7 +25,7 @@ import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
-import { kindRuns, latestExplain, latestReview, replyMap, withQuestions } from "./model";
+import { kindRuns, latestExplain, latestReview, liveProposal, removedProposal, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
@@ -358,6 +358,24 @@ export function useReview(
     [meta, o.hints, o.announce, triageCtx, onTriage, author, notes, cite],
   );
   const byThread = useMemo(() => replyMap(replies.data), [replies.data]);
+  // The reply drafts with a card, in screen order. A removed re-check proposal has no card (replyCard).
+  const replyRows = ordered(o.threads, false).flatMap((t) => {
+    const it = byThread.get(t.id);
+    return it && !removedProposal(it) ? [{ thread: t.id, it }] : [];
+  });
+  const goReply = (thread: number, id: number) => {
+    o.reveal(thread);
+    focusAfter({ id: `rd-${id}`, block: "start", flash: true });
+  };
+  // recheck-findings.md section 7: a live re-check proposal opens its thread once, so a thread that the user closes stays closed.
+  const { show } = o;
+  const shownProposals = useRef(new Set<number>());
+  useEffect(() => {
+    const fresh = [...byThread.values()].filter((it) => liveProposal(it) && !shownProposals.current.has(it.id));
+    if (!fresh.length) return;
+    for (const it of fresh) shownProposals.current.add(it.id);
+    show(fresh.map((it) => replyOf(it).thread));
+  }, [byThread, show]);
   const { cards, drafted, findingCards, need } = useThreadCards(pr, {
     threads: o.threads,
     commits: o.commits,
@@ -382,16 +400,10 @@ export function useReview(
       // prototype/v3 goDrafts: the first row of the Drafts section that is not discarded. A fold draft counts only when no other row exists.
       // The reply drafts come next, in screen order. A press in the Drafts section goes on to them.
       const first = list.find((i) => i.status !== "discarded") ?? list[0] ?? groups.fold[0];
-      const rs = ordered(o.threads, false).flatMap((t) => {
-        const it = byThread.get(t.id);
-        return it ? [{ thread: t.id, it }] : [];
-      });
-      const reply = rs.find((r) => r.it.status !== "discarded") ?? rs[0];
+      const reply = replyRows.find((r) => r.it.status !== "discarded") ?? replyRows[0];
       const inReview = !!document.activeElement?.closest("#s-drafts");
-      if (reply && (inReview || !first)) {
-        o.reveal(reply.thread);
-        focusAfter({ id: `rd-${reply.it.id}`, block: "start", flash: true });
-      } else if (first) openDraft(first.id);
+      if (reply && (inReview || !first)) goReply(reply.thread, reply.it.id);
+      else if (first) openDraft(first.id);
       else toast.add({ title: `No drafts. Press r to start a review with ${meta.runner.name}.` });
     },
     log: () => openLog(null),
@@ -437,6 +449,11 @@ export function useReview(
     commits: o.commits,
     now: o.now,
     openDraft,
+    proposals: replyRows.flatMap((r) => (liveProposal(r.it) ? [r.it] : [])),
+    openReply: (id) => {
+      const r = replyRows.find((x) => x.it.id === id);
+      if (r) goReply(r.thread, id);
+    },
     restore: (it) => triageCtx.act(it, "restore"),
     busy: triage.busy,
   });

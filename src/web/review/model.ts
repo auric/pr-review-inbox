@@ -809,7 +809,13 @@ export const unreadList = (s: RunSummary | null | undefined) => {
 // The title of a draft row. A finding from before review v2 has no title, so the row shows its body.
 export const draftTitle = (it: ReviewItemDto) => (it.kind === "finding" && (it.payload as FindingPayload).title?.trim()) || it.body;
 
-export type LedgerPart = { key: AnchoredFinding["severity"] | "fold" | "questions"; n: number; first: number; word: string };
+// resolve and withdraw: the live re-check proposals (proposalLedger). Their first is a reply draft, not a Drafts row.
+export type LedgerPart = {
+  key: AnchoredFinding["severity"] | "fold" | "questions" | "resolve" | "withdraw";
+  n: number;
+  first: number;
+  word: string;
+};
 export const ledgerText = (p: LedgerPart) => `${p.n} ${p.word}`;
 
 // BRIEF section 5 UX: the open drafts as severity counts, with the card words of SEVERITY, for example "2 blockers · 1 nit · 4 more".
@@ -833,6 +839,20 @@ export function ledgerParts(g: DraftGroups, qs: { n: number; first: number } | n
         )
       : []),
     ...(qs ? [{ key: "questions" as const, n: qs.n, first: qs.first, word: qs.n === 1 ? "question" : "questions" }] : []),
+  ];
+}
+
+// recheck-findings.md section 6.11: the live re-check proposals in screen order, split like proposalParts. first: the card to go to.
+export function proposalLedger(live: ReviewItemDto[]): LedgerPart[] {
+  const invalid = (i: ReviewItemDto) => replyOf(i).recheck?.verdict === "invalid";
+  const part = (key: "resolve" | "withdraw", l: ReviewItemDto[]): LedgerPart[] =>
+    l[0] ? [{ key, n: l.length, first: l[0].id, word: `posted ${l.length === 1 ? "thread" : "threads"} to ${key}` }] : [];
+  return [
+    ...part(
+      "resolve",
+      live.filter((i) => !invalid(i)),
+    ),
+    ...part("withdraw", live.filter(invalid)),
   ];
 }
 
@@ -1065,15 +1085,22 @@ export function cardFocus(o: { before: CardState | null; now: CardState; lost: b
   return o.now.kind === "pending" && o.before?.kind !== "pending" ? "card" : null;
 }
 
+// docs/plans/review-v2/recheck-findings.md table 4.3: a later open verdict removed the untouched re-check proposal. It is no decline
+// of the user, so it shows no card and offers no Restore. The thread history keeps it.
+export const removedProposal = (it: ReviewItemDto) =>
+  it.status === "discarded" && replyOf(it).discardedBy === "ai" && replyOf(it).origin === "resolve";
+
+// A re-check proposal that waits for the user (recheck-findings.md section 7). Its thread opens once, so the card shows.
+export const liveProposal = (it: ReviewItemDto) =>
+  it.kind === "reply" && replyOf(it).origin === "resolve" && (it.status === "new" || it.status === "accepted");
+
 // newest: the newest live message of the thread. pending: a reply run that this page started for the thread runs now.
 export function replyCard(it: ReviewItemDto | undefined, newest: number | null, pending: boolean): ReplyCard | null {
   const stale = !!it && newest !== null && replyOf(it).replyTo !== newest;
   if (pending) return { kind: "pending", revise: !!it && stale && touchedDraft(it), id: it?.id ?? null };
   if (!it) return null;
   const p = replyOf(it);
-  // docs/plans/review-v2/recheck-findings.md table 4.3: a later open verdict removed the untouched re-check proposal. It is no decline
-  // of the user, so it offers no Restore. The thread history keeps it.
-  if (it.status === "discarded" && p.discardedBy === "ai" && p.origin === "resolve") return null;
+  if (removedProposal(it)) return null;
   if (!it.body.trim() && !p.resolve && !p.resolveTick) return { kind: "none", it, stale };
   return it.status === "discarded" ? { kind: "discarded", it } : { kind: "draft", it, stale };
 }
