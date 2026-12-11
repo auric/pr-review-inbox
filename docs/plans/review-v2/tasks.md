@@ -531,8 +531,8 @@ A large plan that the user approves alone builds as stacked part PRs on the part
 
 - WP-SA-D. Docs (implementer): BRIEF.md, spec.md (6.1, 6.2, 6.20 preface, 6.32), part-session.md (2.19, 9.3.1), tasks.md, ps6-ps7-plan.md section 7, CLAUDE.md, docs/smoke-task.md part LS. Built.
 - WP-SA-1. Machine and medium (implementer): TaskContext.selfReview, the guards noSpecPr and specPr, PLAN_REVIEWS, the medium build with one part, "Approve the plan" again for an approved plan, the README diagram. AC-SA1 to AC-SA3. Control mutation: remove medium from noSpecPr; the medium build test fails. Built.
-- WP-SA-2. Large self build (implementer-xhigh): taskPlanInput.review, partsPlan, stackParts, the engine sites, the Skip and Drop re-point. AC-SA5 to AC-SA12. Open.
-- WP-SA-3. Web, e2e, docs (implementer): the plan review radios, the stack build view, tests/e2e/task-large.e2e.ts, screenshots, README, CHANGELOG. AC-SA4, AC-SA13, AC-SA14. Open.
+- WP-SA-2. Large self build (implementer-xhigh): taskPlanInput.review, partsPlan, stackParts, the engine sites, the Skip and Drop re-point. AC-SA5 to AC-SA12. Built (61c91b1).
+- WP-SA-3. Web, e2e, docs (implementer): the plan review radios, the stack build view, tests/e2e/task-large.e2e.ts, screenshots, README, CHANGELOG. AC-SA4, AC-SA13, AC-SA14. Built (33d2c5d).
 - Gate UL-S (user): docs/smoke-task.md part LS. Open.
 
 ### Task builder v2 (spec.md section 6.33, docs/plans/task-builder-v2.md)

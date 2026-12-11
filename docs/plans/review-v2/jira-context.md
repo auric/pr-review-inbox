@@ -1,6 +1,6 @@
 # Jira context before a review
 
-Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). Not started. REVIEW_PROMPT_VERSION does not change.
+Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are built on main. Gate JC-G is done. WP-JC5 and WP-JC-E are on the branch jc5-r, not on main. Gates JC-A and JC-B are open. WP-JC6 is not started. REVIEW_PROMPT_VERSION does not change.
 
 ## 1. Request and verdict
 
