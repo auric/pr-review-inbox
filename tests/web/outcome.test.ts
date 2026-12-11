@@ -134,6 +134,40 @@ describe("outcome", () => {
     expect(line({ draft: reply({}, { body: "", status: "discarded" }) })).toBe("No reply needed");
   });
 
+  // docs/plans/review-v2/recheck-findings.md sections 4.2, 4.3, and 6.9: the proposals of the re-check phase in the user's own thread,
+  // where the user wrote the newest message.
+  test("re-check proposals: fixed, invalid, and outdated state Settled; a proposal that a later open verdict removed leaves the turn", () => {
+    const wait = { turn: "wait" as const, author: false };
+    const proposal = (
+      verdict: "fixed" | "invalid" | "outdated",
+      body: string,
+      o: Partial<ReviewItemDto> = {},
+      p: Partial<ReplyPayload> = {},
+    ) =>
+      reply(
+        {
+          action: body ? "reply" : "none",
+          judgement: body ? "settled" : null,
+          resolve: true,
+          resolveEvidence: "src/cache/flush.ts:3 takes the lock once.",
+          resolveTick: verdict !== "outdated",
+          origin: "resolve",
+          recheck: { verdict },
+          ...p,
+        },
+        { body, ...o },
+      );
+    expect(of({ ...wait, draft: proposal("fixed", "Fixed at eeeeeee. Thanks.") })).toMatchObject({ kind: "settled", label: "Settled" });
+    expect(line({ ...wait, draft: proposal("invalid", "I checked this again. My earlier point was wrong. Thanks.") })).toBe("Settled");
+    // The outdated proposal has no text and no tick. It still proposes the resolve.
+    expect(line({ ...wait, draft: proposal("outdated", "") })).toBe("Settled");
+    // A proposal waits for your accept: Draft replies has nothing to answer in your own turn.
+    expect(of({ ...wait, draft: proposal("invalid", "Thanks.") }).needsReply).toBe(false);
+    // rereview.ts DISCARD_PROPOSAL: the thread is back to the turn.
+    const removed = proposal("fixed", "Fixed at eeeeeee. Thanks.", { status: "discarded" }, { discardedBy: "ai" });
+    expect(of({ ...wait, draft: removed })).toMatchObject({ kind: "waiting", label: "Waiting on them" });
+  });
+
   test("P8: a session accept without a reply is To fix, not No reply needed", () => {
     expect(line({ draft: reply({ judgement: "valid", origin: "session" }, { body: "" }, accept) })).toBe("To fix");
     expect(line({ draft: reply({ judgement: "valid", origin: "session" }, {}, accept) })).toBe("To fix");

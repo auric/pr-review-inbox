@@ -92,14 +92,14 @@ export function logTree(events: RunEvent[]): LogNode[] {
   return roots;
 }
 
-// The top-level nodes of the log by phase, the finder first (docs/plans/review-v2/design.md section 5.1). A run without a check phase
-// gives one group.
-export function logPhases(tree: LogNode[]): { phase: "find" | "check"; nodes: LogNode[] }[] {
-  const check = tree.filter((n) => eventPhase(n.e) === "check");
-  if (!check.length) return [{ phase: "find", nodes: tree }];
-  // The events of the re-check phase stay in the first group until the Log has its own group for them.
-  const find = tree.filter((n) => eventPhase(n.e) !== "check");
-  return [...(find.length ? [{ phase: "find" as const, nodes: find }] : []), { phase: "check", nodes: check }];
+// The top-level nodes of the log by phase in run order: the re-check of posted findings (docs/plans/review-v2/recheck-findings.md
+// section 7), the finder, then the check (design.md section 5.1). Only phases with events give a group. A run with no event gives one
+// empty finder group.
+export function logPhases(tree: LogNode[]): { phase: "recheck" | "find" | "check"; nodes: LogNode[] }[] {
+  const groups = (["recheck", "find", "check"] as const)
+    .map((phase) => ({ phase, nodes: tree.filter((n) => eventPhase(n.e) === phase) }))
+    .filter((g) => g.nodes.length);
+  return groups.length ? groups : [{ phase: "find", nodes: tree }];
 }
 
 // Finished tool calls of all agents. Agent calls count as agents (prototype/v3 toolCalls, agentCount).
@@ -915,6 +915,7 @@ export function riskEntries(s: RunSummary | null | undefined, items: readonly Re
 export function runningText(r: RunDto): string {
   if (r.phase === "indexing") return "Indexing for codegraph…";
   if (r.kind !== "review" || r.explain) return RUN_TEXT[r.kind].running;
+  if (r.phase === "rechecking") return "Re-checking posted findings…";
   // review-questions.md and risk-check.md section 4.2: a check with no candidate names its questions and risks.
   if (r.phase === "checking") {
     const rest = [r.checkQuestions && plural(r.checkQuestions, "question"), r.checkRisks && plural(r.checkRisks, "risk")].filter(Boolean);
@@ -1070,6 +1071,9 @@ export function replyCard(it: ReviewItemDto | undefined, newest: number | null, 
   if (pending) return { kind: "pending", revise: !!it && stale && touchedDraft(it), id: it?.id ?? null };
   if (!it) return null;
   const p = replyOf(it);
+  // docs/plans/review-v2/recheck-findings.md table 4.3: a later open verdict removed the untouched re-check proposal. It is no decline
+  // of the user, so it offers no Restore. The thread history keeps it.
+  if (it.status === "discarded" && p.discardedBy === "ai" && p.origin === "resolve") return null;
   if (!it.body.trim() && !p.resolve && !p.resolveTick) return { kind: "none", it, stale };
   return it.status === "discarded" ? { kind: "discarded", it } : { kind: "draft", it, stale };
 }

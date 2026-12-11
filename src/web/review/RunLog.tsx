@@ -57,6 +57,7 @@ const shown = (e: RunEvent) => {
 // Below this depth, rows keep the indent of the cap level and drop the tree line.
 const LOG_CAP = 3;
 const icon = "size-[15px] shrink-0";
+const LOG_PHASE = { recheck: "Re-check", find: "Find", check: "Check" } as const;
 
 // A path breaks after a slash, not inside a name.
 const pathText = (s: string) =>
@@ -219,12 +220,13 @@ export function RunLog(props: {
             atEnd.current = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 8;
           }}
         >
-          {/* docs/plans/review-v2/spec.md section 1.1: the events of the check phase show under "Check". */}
+          {/* docs/plans/review-v2/spec.md section 1.1: the events of the check phase show under "Check". A re-check group names
+              itself also while it is the only group, because its events are no finder events (recheck-findings.md section 7). */}
           {phased.map(({ phase, nodes }) => (
             <Fragment key={phase}>
-              {phased.length > 1 && (
+              {(phased.length > 1 || phase === "recheck") && (
                 <li className="pt-2 pb-0.5 pl-(--g) font-sans text-xs font-semibold text-ink-2 first:pt-0" data-log-phase={phase}>
-                  {phase === "check" ? "Check" : "Find"}
+                  {LOG_PHASE[phase]}
                 </li>
               )}
               {nodes.map((n) => (

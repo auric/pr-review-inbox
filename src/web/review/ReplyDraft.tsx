@@ -194,7 +194,7 @@ const ORIGIN: Record<Exclude<ReplyOrigin, "discuss">, string> = {
   fix: "from your fix commit",
   nofix: "from the fix run",
   session: "from your session",
-  resolve: "from the re-review",
+  resolve: "from the re-check",
   user: "written by you",
 };
 // thread-outcome.md section 4: a draft stored before origin existed is "Fixed in" with fix, else a reply run.

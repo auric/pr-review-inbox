@@ -73,7 +73,7 @@ function replacer(it: ReviewItemDto): string {
     case "review":
       return "a draft of the review";
     case "resolve":
-      return "the resolve proposal";
+      return "the re-check proposal";
     default:
       return "a newer reply draft";
   }
@@ -204,6 +204,8 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       else if (by) tags.push(`Replaced by ${replacer(by.item)}`);
       else if (p.discardedBy === "user") tags.push("Discarded by you");
       else if (p.declined && !declined.has(it.id)) tags.push("Decline undone");
+      // recheck-findings.md table 4.3: an open verdict of a later run removes an untouched re-check proposal.
+      else if (p.discardedBy === "ai" && o === "resolve") tags.push("Removed: a later re-check says the point is still open");
       else if (p.discardedBy !== "ai") tags.push("Discarded");
     }
     add({

@@ -320,7 +320,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 - Edge: duplicateOf that points outside the group or to itself reads as unsure.
 - Edge: a re-review (since_head) runs the same two phases. Carried findings join as candidates with their stored text and get a verdict as well.
 - Edge: a posted finding is no carried finding (REVIEW_PROMPT_VERSION "2.10"). The finder of a re-review gets no posted ID, and findings.md holds no posted finding. A verdict for one goes to coverage.skipped as an unknown ID.
-- Edge: the re-check phase (recheck-findings.md) runs before the finder in a review or re-review run with posted findings in unanswered threads. It is one process with the verifier model, effort, and turn cap. It has no Agent tool, and BASE is the merge base. Its events have the ID prefix "recheck:" and a seq below 0. Its proposals are reply items with origin resolve and recheck {verdict}. Its lines go to coverage.notChecked and never change the run status. The phase is off until Gates U-RK1 and G-RK3 pass (RECHECK_POSTED in jobs.ts).
+- Edge: the re-check phase (recheck-findings.md) runs before the finder in a review or re-review run with posted findings in unanswered threads. It is one process with the verifier model, effort, and turn cap. It has no Agent tool, and BASE is the merge base. Its events have the ID prefix "recheck:" and a seq below 0. Its proposals are reply items with origin resolve and recheck {verdict}. Its lines go to coverage.notChecked and never change the run status. The phase is on by default, after Gates U-RK1 and G-RK3 (RECHECK_POSTED in jobs.ts).
 
 ### 1.10 Acceptance criteria (part 1)
 

@@ -188,9 +188,11 @@ function setClaude(c: ClaudeScenario) {
     planCheck: c.planCheck,
     implement: c.implement,
     review: c.review,
+    recheck: c.recheck,
     seq: usageSeq(c.seq, c.usageAt),
     match: c.match,
-    bySchema: c.bySchema ?? { verify: { fixture: CHECK_STREAM } },
+    // The re-check phase has no Agent tool either (docs/plans/review-v2/recheck-findings.md section 6.2).
+    bySchema: c.bySchema ?? { verify: { fixture: CHECK_STREAM }, recheck: { fixture: CHECK_STREAM } },
     byCwd: c.byCwd,
     authMethod: c.login,
     mcpStatus: c.mcpStatus ?? CONNECTOR_STATUS,
@@ -765,6 +767,8 @@ function boot() {
     },
     repoRemote,
     sessionGates: { ...SESSION_GATES, live: liveGate },
+    // docs/plans/review-v2/recheck-findings.md section 12 Q4: the re-check of posted findings ships on. The e2e runs it as shipped.
+    recheck: true,
   });
   const outbox = createOutbox({
     settings,

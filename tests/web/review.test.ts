@@ -36,9 +36,11 @@ import {
   latestByPr,
   latestReview,
   limitText,
+  logPhases,
   logTree,
   newCommits,
   notChecked,
+  phaseParts,
   profileSetupText,
   questionJump,
   RUN_TEXT,
@@ -49,6 +51,7 @@ import {
   rereviewCount,
   rereviewState,
   runLine,
+  runningText,
   runRows,
   runWhy,
   type SlotRun,
@@ -233,6 +236,31 @@ describe("log tree", () => {
       "built-in, claude-haiku-5-5, 812 tokens",
     );
     expect(agentDetails(ev("r2", 8))).toBe("");
+  });
+
+  // docs/plans/review-v2/recheck-findings.md section 7: the re-check of posted findings runs before the finder.
+  test("the re-check phase: its own Log group first, its running text, and its step", () => {
+    const groups = (events: RunEvent[]) => logPhases(logTree(events)).map((g) => [g.phase, g.nodes.map((n) => n.e.id)]);
+    const recheck = [ev("recheck:r1", -1_000_000), ev("recheck:r2", -999_999)];
+    expect(groups([...recheck, ev("f1", 1), ev("check:c1", 2)])).toEqual([
+      ["recheck", ["recheck:r1", "recheck:r2"]],
+      ["find", ["f1"]],
+      ["check", ["check:c1"]],
+    ]);
+    // While the phase runs, its events are the only group.
+    expect(groups(recheck)).toEqual([["recheck", ["recheck:r1", "recheck:r2"]]]);
+    expect(groups([ev("f1", 1)])).toEqual([["find", ["f1"]]]);
+    expect(groups([])).toEqual([["find", []]]);
+
+    expect(runningText(run({ status: "running", phase: "rechecking" }))).toBe("Re-checking posted findings…");
+    expect(runningText(run({ status: "running", phase: "rechecking", since: { head: "abcdef0123456789", incremental: true } }))).toBe(
+      "Re-checking posted findings…",
+    );
+    const phases = [
+      { name: "recheck", startedAt: 0, endedAt: 20_000, usage: null },
+      { name: "find", startedAt: 20_000, endedAt: 500_000, usage: null },
+    ] as const;
+    expect(phaseParts({ phases } as unknown as RunSummary)).toEqual(["Re-checking 20 s", "Finding 8 min"]);
   });
 });
 
@@ -640,6 +668,12 @@ describe("reply drafts", () => {
     const written = reply(4, 101, 105, { body: "My answer.", status: "accepted" }, { action: "none", body: "" });
     expect(replyCard(written, 105, false)).toMatchObject({ kind: "draft", stale: false });
     expect(replyCard(undefined, 105, false)).toBeNull();
+    // docs/plans/review-v2/recheck-findings.md table 4.3: a later open verdict removes an untouched re-check proposal, with no Restore.
+    // Your own discard of it keeps the folded card.
+    const proposal = { origin: "resolve", resolve: true, resolveTick: true, recheck: { verdict: "fixed" } } as const;
+    expect(replyCard(reply(5, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "ai" }), 105, false)).toBeNull();
+    const declined = reply(6, 101, 105, { status: "discarded" }, { ...proposal, discardedBy: "user" });
+    expect(replyCard(declined, 105, false)).toEqual({ kind: "discarded", it: declined });
   });
 
   test("card focus: a lost focus goes to Draft again when the card went out of date, else to the card; a new pending line takes it", () => {

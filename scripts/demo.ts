@@ -475,7 +475,7 @@ const DESCRIBE = {
 
 // The verify phase of a review run gets one tool call and no subagent (docs/plans/review-v2/spec.md section 1.6).
 const NO_AGENTS = claudeStream(claudeDir, "check", "claude-synthetic/review-flat.jsonl");
-runner.write({
+const SCENARIO: Parameters<typeof runner.write>[0] = {
   fixture: claudeStream(claudeDir, "tree", "claude-synthetic/review-agent-tree.jsonl", DEMO_RESULT),
   // Two synthetic claude.ai connectors in the profile MCP dialog.
   mcpStatus: CONNECTOR_STATUS,
@@ -586,11 +586,12 @@ runner.write({
     { when: "## Problems of the plan check", seq: { spec: [{ spec: TASK_REPAIRED }] } },
     { when: "# Plan check of ABC-10688", seq: { planCheck: [{ planCheck: CHECK_MAJOR }] } },
   ],
-  // The task runs get no subagent, as the verify phase.
+  // The task runs and the re-check of posted findings get no subagent, as the verify phase.
   bySchema: Object.fromEntries(
-    (["verify", "interview", "spec", "planCheck", "implement"] as const).map((k) => [k, { fixture: NO_AGENTS }]),
+    (["verify", "interview", "spec", "planCheck", "implement", "recheck"] as const).map((k) => [k, { fixture: NO_AGENTS }]),
   ),
-});
+};
+runner.write(SCENARIO);
 const SOURCE_PRS = [1001, 1002, 31, 210, 212, 77, 74, 33, 215, 9, 5, 2, 1004];
 const remote = await reviewRemote(claudeDir, { ...Object.fromEntries(SOURCE_PRS.map((id) => [id, "source" as const])), 81: "next" });
 // A task builds on the target branch of its PR (docs/plans/review-v2/spec.md section 6.2). The recorded PRs name topic/sample-4.
@@ -901,6 +902,44 @@ const HISTORY_AI = "Right. I will stop the timer in dispose().";
 const HISTORY_MINE = "Right. dispose() now stops the timer before the scheduler starts.";
 const HISTORY_POSTED = `${HISTORY_MINE}\n\nFixed in ${HISTORY_SHORT}: dispose() clears the timer first.`;
 
+// The re-check of posted findings (docs/plans/review-v2/recheck-findings.md): an earlier review run of PR 1001 posted this finding as
+// thread RECHECK. The finding is wrong: line 3 of the source head takes the lock before line 4. FLUSH_LINES are lines 1 to 7 of
+// src/cache/flush.ts at the source head (tests/support/review-fixture.ts FLUSH_HEAD).
+const RECHECK = 1160;
+const FLUSH_LINES = [
+  "export function flush(cache: Cache) {",
+  "  for (const entry of cache.dirty()) {",
+  "    const lock = cache.lock();",
+  "    write(entry);",
+  "    lock.release();",
+  "  }",
+  "}",
+];
+const WRONG = {
+  path: "src/cache/flush.ts",
+  side: "new",
+  line: 4,
+  lineEnd: null,
+  anchorText: "write(entry);",
+  severity: "major",
+  category: "Concurrency",
+  title: "write() runs without the cache lock",
+  body: "`write(entry)` runs without the cache lock. A reader can see a half-written entry.",
+  evidence: "",
+  evidenceStatus: "code",
+  confidence: "medium",
+  agent: null,
+  trigger: "A reader gets an entry while `write()` changes it.",
+  cause: null,
+  anchor: { state: "exact", path: "src/cache/flush.ts", oldPath: null, line: 4, lineEnd: null, excerpt: [] },
+};
+const WITHDRAW = {
+  verdict: "invalid",
+  reason: "src/cache/flush.ts:3 takes the lock before `write(entry)` on line 4, and line 5 releases it.",
+  reply:
+    "I checked this again. Line 3 takes the cache lock before `write(entry)`, and line 5 releases it. My earlier point was wrong. Thanks.",
+};
+
 const activities = new Map<Pr, () => S.Activity[]>([
   [
     prs.yourTurn,
@@ -920,6 +959,8 @@ const activities = new Map<Pr, () => S.Activity[]>([
       });
       // A posted question of an earlier review run (seeded below). The answer is partial, so a review drafts a follow-up question.
       t = thread(t, 1150, me, 298, "Does trim() still run while evict() holds the lock?");
+      // A posted finding of the same run that nobody answered. The next review re-checks it (seeded below).
+      t = thread(t, RECHECK, me, 297, `**Major:** ${WRONG.body}`, { path: WRONG.path, line: WRONG.line, code: FLUSH_LINES });
       t = reply(t, 1150, 1151, kenji, 290, "Usually not. The timer can start it, though.");
       t = thread(t, 1140, maria, 275, "Add a test for an empty cache before this merges.", { task: "OPEN" });
       t = thread(t, 1110, maria, 280, "Typo in the comment above trim().", { path: "src/cache/trim.ts", line: 8, resolved: true });
@@ -1242,6 +1283,8 @@ const review = createReviewJobs({
   gitRemote: remote.gitRemote,
   // A task pushes its branch to the demo remote, on "Open the PR" only. PROJ1/app and PROJ1/lib have their own remotes.
   repoRemote: async (project, repo) => ({ url: multi.remotes[`${project}/${repo}`] ?? remote.remote, config: [] }),
+  // docs/plans/review-v2/recheck-findings.md section 12 Q4: the re-check of posted findings ships on. The demo shows it as shipped.
+  recheck: true,
 });
 
 await sync.syncNow();
@@ -1310,6 +1353,18 @@ if (db && evictPr) {
       VALUES ($pr, $run, $kind, $key, $text, '{}', $items, 'confirmed', $root, 0, $at, $at)`,
     ).run({ pr: evictPr.id, run, kind, key: `demo-post-${root}`, text, items: JSON.stringify([{ id, revision: 0 }]), root, at: min(320) });
   }
+  // The same run posted the finding WRONG as thread RECHECK. The re-check of the next review withdraws it.
+  const { id: wrong } = db
+    .query(
+      `INSERT INTO review_item (run, kind, payload_json, body, status, path, side, line, anchor_state)
+      VALUES ($run, 'finding', $payload, $body, 'posted', $path, 'new', $line, 'exact') RETURNING id`,
+    )
+    .get({ run, payload: JSON.stringify(WRONG), body: WRONG.body, path: WRONG.path, line: WRONG.line }) as { id: number };
+  db.query(
+    `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, remote_id, remote_version, created_at, updated_at)
+    VALUES ($pr, $run, 'inline', 'demo-post-recheck', $body, '{}', $items, 'confirmed', $root, 0, $at, $at)`,
+  ).run({ pr: evictPr.id, run, body: WRONG.body, items: JSON.stringify([{ id: wrong, revision: 0 }]), root: RECHECK, at: min(320) });
+  runner.write({ ...SCENARIO, recheck: { rechecked: [{ id: wrong, ...WITHDRAW }] } });
 
   // A reply run drafted an answer to message 1124 of thread 1120, and I accepted it. Alex wrote 1125 later, so the draft is out of
   // date and the row shows the badge (docs/plans/thread-outcome.md section 11).
