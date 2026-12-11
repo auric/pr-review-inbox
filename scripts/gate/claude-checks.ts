@@ -4015,6 +4015,15 @@ type Part = ReturnType<typeof partFolder>;
 
 // B35 (i) and B36 U94: the files of the per-cwd folders and of the session folders (CLI 2.1.322: <tmpdir>/claude/<16 hex>/<session
 // id>/tasks) after a run with keepProjects. The gate deletes them, as the run end does.
+// CLI 2.1.339 reports output_file in the long form. TEMP and tmpdir() give the 8.3 short form.
+const realOrSelf = (s: string) => {
+  try {
+    return realpathSync.native(s);
+  } catch {
+    return s;
+  }
+};
+
 function cwdFiles(id: string, p: Part, r: Run) {
   const sids = r.events.flatMap((e) => (e.subtype === "init" && typeof e.session_id === "string" ? [e.session_id] : []));
   const folders = [...p.folders, ...sessionFolders(sids)];
@@ -4025,7 +4034,7 @@ function cwdFiles(id: string, p: Part, r: Run) {
   const others = tagged().filter((d) => d.includes(basename(p.base)) && d !== encodeCwd(p.work));
   // Labels only: an encoded folder name holds the home path.
   const outside = [
-    ...outsideFolders(outputFiles(r), folders).map((f) => `output file ${labelIds([basename(f)], {})[0]}`),
+    ...outsideFolders(outputFiles(r), folders, undefined, realOrSelf).map((f) => `output file ${labelIds([basename(f)], {})[0]}`),
     ...others.map(() => "another per-cwd folder of this check"),
   ];
   const inCwd = existsSync(join(p.work, ".claude")) ? listFiles(join(p.work, ".claude")) : [];

@@ -223,6 +223,14 @@ describe("event readers", () => {
     ).toEqual(["C:\\t\\other\\y.out", "C:\\p\\proj\\-w", "D:\\p\\proj\\-w\\z"]);
   });
 
+  test("outsideFolders maps both sides through real before the compare", () => {
+    const real = (s: string) => s.replace("C:\\Users\\LONGNA~1", "C:\\Users\\longname");
+    const dirs = ["C:\\Users\\LONGNA~1\\Temp\\claude\\-w"];
+    const files = ["C:\\Users\\longname\\Temp\\claude\\-w\\x.out", "C:\\Users\\longname\\Temp\\other\\y.out"];
+    expect(outsideFolders(files, dirs, win32)).toEqual(files);
+    expect(outsideFolders(files, dirs, win32, real)).toEqual(["C:\\Users\\longname\\Temp\\other\\y.out"]);
+  });
+
   test("outsideFolders with POSIX paths", () => {
     const dirs = ["/p/proj/-w", "/t/claude/-w"];
     expect(

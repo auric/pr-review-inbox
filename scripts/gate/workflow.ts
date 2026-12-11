@@ -192,10 +192,12 @@ export function overlap(events: unknown[], a: string, b: string) {
 
 // Files under the per-cwd folders, and output files of task_notification events that lie outside them.
 // The paths come from the host, so the host path module applies. path.win32 compares without case, path.posix with case.
-export function outsideFolders(files: string[], folders: string[], p: typeof path = path) {
+// `real` maps a path to one form on both sides: p.relative does not resolve Windows 8.3 short names.
+export function outsideFolders(files: string[], folders: string[], p: typeof path = path, real = (s: string) => s) {
+  const dirs = folders.map(real);
   const inside = (f: string) =>
-    folders.some((d) => {
-      const r = p.relative(d, f);
+    dirs.some((d) => {
+      const r = p.relative(d, real(f));
       return r !== "" && !r.startsWith("..") && !p.isAbsolute(r);
     });
   return files.filter((f) => !inside(f));
