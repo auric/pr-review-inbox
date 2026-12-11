@@ -245,9 +245,13 @@ export type WithdrawnMark = { run: number; reason: string; was: "new" | "accepte
 // part worktree, a plan file, or answers.md. fixedBy: the commit row of "Fix it anyway", else null.
 // skipFix (ps5-plan.md D3): the user chose "Go on without these fixes". The loop fixes the point no more, and "Fix these too" lists it.
 // fromRisk (postable-risks.md section 4.1): the index in summary.finderRisks.list of the same run. Only a found risk sets it.
+// fromExplain (spec.md AC-B480): the index of the risk in explain_json of the same explain run. Add as draft sets it, so no check judged it.
+// postAnyway (AC-B483): the finding had the pre-existing mark, and Post anyway removed it.
 export type FindingPayload = AnchoredFinding & {
   skipFix?: boolean;
   fromRisk?: number;
+  fromExplain?: number;
+  postAnyway?: true;
   pushback?: {
     step: number;
     why: "already" | "invalid" | "plan" | "scope" | null;
@@ -279,7 +283,8 @@ export const checkOf = (p: { verify?: Pick<VerifyMark, "verdict"> }): Check =>
       : "unchecked";
 
 // main: the Drafts list. fold: "More" (quiet and balanced). hidden: refuted and duplicates, in the run record only. preexisting: a
-// problem in unchanged code (docs/plans/review-v3.md WP-V6) in its own fold. The app never posts it. A polish point
+// problem in unchanged code (docs/plans/review-v3.md WP-V6) in its own fold. It posts only after Post anyway. A finding that the user
+// added from Explain stays in main at every volume (spec.md AC-B481). A polish point
 // of a finding stored before 2026-11-28 (docs/plans/review-v2/minor-fold.md D3) goes to fold at quiet and balanced, whatever its severity.
 export type DisplayGroup = "main" | "fold" | "preexisting" | "hidden";
 
@@ -288,13 +293,14 @@ export type DisplayGroup = "main" | "fold" | "preexisting" | "hidden";
 // on a copy that a later check confirmed, so the verdict must also be refuted. showUnsure at balanced: an unsure finding above nit goes to
 // main. The check caps an unsure finding at minor (judge.ts capOf), so it shows as minor.
 export function displayGroup(
-  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish" | "showUnsure"> & {
+  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish" | "showUnsure" | "fromExplain"> & {
     verify?: Pick<VerifyMark, "verdict">;
   },
   volume: Volume | undefined,
 ): DisplayGroup {
   if (p.discardedBy === "verify") return "hidden";
   if (p.preexisting === true) return "preexisting";
+  if (p.fromExplain !== undefined) return "main";
   if (p.polish === true && (volume === "quiet" || volume === "balanced")) return "fold";
   if (p.demoted && p.verify?.verdict === "refuted" && (volume === "quiet" || volume === "balanced")) return "fold";
   const check = checkOf(p);
@@ -480,6 +486,9 @@ export const explainResult = z.object({
 });
 
 export type ExplainResult = z.infer<typeof explainResult>;
+// The result as GET /api/prs/:id/explain gives it. draft: the risk has a stored anchor, so Add as draft can use it (spec.md AC-B480).
+// A result stored before Add as draft has no anchor, and its risks only link into the diff.
+export type ShownExplain = Omit<ExplainResult, "risks"> & { risks: (ExplainResult["risks"][number] & { draft?: true })[] };
 
 export const explainJsonSchema = (): Record<string, unknown> => aiJsonSchema(explainResult);
 

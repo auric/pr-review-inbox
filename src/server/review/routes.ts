@@ -24,8 +24,10 @@ import {
   replyRunInput,
   reviewRunInput,
   reviewStatsInput,
+  riskDraftInput,
 } from "../../shared/dto";
 import type { Live } from "../live";
+import { riskDraft } from "./explain-draft";
 import { threadHistory } from "./history";
 import { triage } from "./items";
 import type { ReviewJobs } from "./jobs";
@@ -40,6 +42,11 @@ const prParam = positiveId("pull request");
 const runParam = positiveId("run");
 const itemParam = positiveId("item");
 const proposalParam = positiveId("proposal");
+const riskParams = z.object({ id: z.coerce.number().int().positive(), risk: z.coerce.number().int().nonnegative() });
+const riskParam = validator("param", (v: Record<string, string>, c) => {
+  const r = riskParams.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: "Invalid pull request or risk." }, 400);
+});
 const historyParams = z.object({ id: z.coerce.number().int().positive(), thread: z.coerce.number().int().positive() });
 const historyParam = validator("param", (v: Record<string, string>, c) => {
   const r = historyParams.safeParse(v);
@@ -150,6 +157,24 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       const r = db && review.explanation(db, c.req.valid("param").id);
       return r ? c.json(r.explain, 200) : c.json(notFound("Pull request"), 404);
     })
+    .post(
+      "/prs/:id/explain/risks/:risk/draft",
+      riskParam,
+      validator("json", (v, c) => {
+        const r = riskDraftInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: "Invalid Explain run." }, 400);
+      }),
+      (c) => {
+        const db = review.open();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, risk } = c.req.valid("param");
+        const r = riskDraft(db, id, c.req.valid("json").run, risk);
+        if (r.status === 404) return c.json({ error: r.error }, 404);
+        if (r.status === 409) return c.json({ error: r.error }, 409);
+        if (r.status === 201) live.broadcast("changed", { prs: [r.pr], runs: [r.item.run] });
+        return r.status === 201 ? c.json(r.item, 201) : c.json(r.item, 200);
+      },
+    )
     .post(
       "/prs/:id/describe",
       prParam,

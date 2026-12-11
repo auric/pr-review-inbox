@@ -349,7 +349,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 37. AC-R37. The intent module lists the acceptance criteria, reads them with an issue tool when the MCP list has one, reports an unmet criterion with a quote, and puts a criterion that the code cannot show into coverage notChecked.
 38. AC-R38. summary.finderQuestions of a review run holds asked, answered, findings, kept, and answers. Settings, Review quality sums the counts per profile and prompt version and shows "Questions: N asked, A answered, F to findings, K kept" in the Check cell. A group without such a run shows no question line. The own review of a task stays out.
 39. AC-R39. Each run that offers the Agent tool has `Agent(model:*)` and `Agent(effort:*)` in `--disallowedTools`. A run without it keeps its flags. Each lead with the Agent tool has the line "Never pass model or effort on an Agent call. Each agent has its own model and effort." A refused Agent call gets a Log note that names the asked model or effort. REVIEW_PROMPT_VERSION is "2.8" (Gate B38, review-quality-2026.md item 9).
-40. AC-R73. rl-main, rl-reviewer, and the salvage run hold PREEXISTING_LINES after the anchor line, and rl-reviewer also holds PREEXISTING_REVIEWER. rl-verify and rl-verifier hold PREEXISTING_VERIFY. Every review and re-review --json-schema asks for `preexisting`. validate.ts keeps a marked blocker or major finding in unchanged code with cause null, and judge.ts settle keeps at most PREEXISTING_MAX (5). They show in the "Pre-existing" fold. The app does not post them: the single post on a click of review-v3.md D1 is not built. REVIEW_PROMPT_VERSION is "2.9" (review-v3.md WP-V6, Gate A of 2026-11-21).
+40. AC-R73. rl-main, rl-reviewer, and the salvage run hold PREEXISTING_LINES after the anchor line, and rl-reviewer also holds PREEXISTING_REVIEWER. rl-verify and rl-verifier hold PREEXISTING_VERIFY. Every review and re-review --json-schema asks for `preexisting`. validate.ts keeps a marked blocker or major finding in unchanged code with cause null, and judge.ts settle keeps at most PREEXISTING_MAX (5). They show in the "Pre-existing" fold. The app does not post them by default. Post anyway builds the single post on a click of review-v3.md D1 (AC-B483). REVIEW_PROMPT_VERSION is "2.9" (review-v3.md WP-V6, Gate A of 2026-11-21).
 41. AC-R40. Each review run, re-review, and own review of a task puts a "## Risk N" block into candidates.md for each finder risk, after the questions. N is written + asked + k + 1. Risk blocks come only when every candidate and question fits. The byte cap and MAX_FINDINGS cover all kinds. A finder result with only risks starts the verify phase. The critic of a task and Explain check no risk (risk-check.md WP-RC3, prompt 2.9).
 42. AC-R41. Without finder risks, each prompt byte and candidates.md stay as without the risk check.
 43. AC-R42. rl-verify and rl-verifier hold RISK_BLOCK_RULES only when candidates.md holds risks. Above VERIFY_SPLIT blocks, the delegation names the risks. The split and the turn cap count risks. A risk weighs 6 turns in the cap, a candidate or question 3 (recheck-unsure.md D-CB1). The check log line names the cap. The `finding` key of the verify schema names the "## Risk N" block.
@@ -881,7 +881,7 @@ Acceptance criteria (talk about a question):
 - The action bar has "Explain this PR" (key w). It opens the Explain page in the detail pane: URL `/:view/:project/:repo/:id/explain`. Back returns to the PR at its scroll position.
 - No result yet: one primary button "Explain this PR" and one line "Claude reads the change and writes a walkthrough. About 3 to 6 min."
 - Running: "Claude is reading the change. 2 min so far." with Cancel and Log.
-- Done: a page at reading width: the head line ("Head abc1234, 5 min ago"), the summary, "Read in this order" (a numbered list of files with one reason each), the walkthrough (Markdown with diagrams), "Risks" (each with a link to its code), "Files" (role chips: core, supporting, tests, config, generated, docs), and "Words used" (the glossary). Questions go to Drafts as today, with "From Explain".
+- Done: a page at reading width: the head line ("Head abc1234, 5 min ago"), the summary, "Read in this order" (a numbered list of files with one reason each), the walkthrough (Markdown with diagrams), "Risks" (each with a link to its code), "Files" (role chips: core, supporting, tests, config, generated, docs), and "Words used" (the glossary). Questions go to Drafts as today, with "From Explain". A risk with a place in the diff also has "Add as draft" (section 3.7).
 - Stale: "The PR changed after this walkthrough." with the primary button "Explain again".
 - A diff link opens the Files diff of that file at that line and pushes a history entry.
 - A diagram shows as an image with "Zoom", "Show code", and "Copy code". A click on the image or on "Zoom" opens a large dialog with the same image at the fit scale. The dialog has "Zoom out", the zoom in percent, "Zoom in", "Fit", and "100%", the keys + - 0 (fit) 1 (100%), Ctrl+wheel zoom, and drag or scroll to pan. A broken diagram shows its code, the first error line, and "Copy code".
@@ -890,7 +890,7 @@ Acceptance criteria (talk about a question):
 ### 3.2 Run and storage
 
 - Kind explain (migration 030 CHECK). Profile: the explain profile of the PR brief, else the first profile with explain true. Turn cap: the profile cap. No Agent tool. No history.md, no questions.md, no pr-context.md, and no notes.md (section 2.7). Language lists and module sections do not apply.
-- review_run.explain_json (migration 030) holds the validated result. summary_json holds the summary line and the coverage, so the run lists work unchanged.
+- review_run.explain_json (migration 030) holds the validated result. Each risk with a place in the diff also keeps its anchor there (judge.ts StoredRisk). explainResult drops the anchor on read, so the schema and the page DTO do not change. summary_json holds the summary line and the coverage, so the run lists work unchanged.
 - The page shows the newest explain run of the PR that completed or is incomplete. A failed run shows its error and "Explain again".
 - The run key: `pr:explain:<source>:<target>:<profile>:<revision>`.
 
@@ -970,6 +970,18 @@ stdin: "# Task", "Explain the change BASE..HEAD in ./repo for a reviewer. Give t
 6. AC-X6. The mermaid chunk loads only on a page with a diagram (the network log of the e2e run).
 7. AC-X7. A result for older heads shows the stale line and "Explain again". Opening the page starts no run.
 8. AC-X8. A version 4 explain profile with an unedited prompt gets the new lens. An edited one keeps it.
+
+### 3.7 Add as draft and Post anyway (user decisions of 2026-12-10)
+
+- Add as draft: POST /api/prs/:id/explain/risks/:risk/draft with `{run}` makes a finding item of the explain run from risk number `risk`. The payload gets `fromExplain: risk`, severity minor, category risk, confidence medium, evidence status unverified, and no verify mark. Explain gives no severity, and minor and medium add no "Nit:" and no "Can you check this?" to the post.
+- Post anyway: the item action `{action: "post-anyway", revision}` on an open (new) pre-existing finding removes `preexisting`, sets `postAnyway: true`, and accepts the finding. The post plan then treats it as any accepted finding.
+- Both actions only make or accept a draft. Only the confirm of the Post dialog sends it.
+
+1. AC-B480. Add as draft on a risk with a stored anchor makes a new finding item of the newest explain run with a result. It has `fromExplain`, no verify mark, status new, and the anchor and excerpt of the risk. The server returns 201. Nothing posts.
+2. AC-B481. The Drafts list shows the item in the main list at every volume, with the badge "From Explain" and the chip "Not checked". The Explain page button turns into "In Drafts", keeps the focus, and goes to the drafts on a click.
+3. AC-B482. A second Add as draft on the same risk returns the same item with 200. A risk without a place, a risk of an older explain run, or a result stored without anchors returns 409. An unknown risk returns 404. GET /api/prs/:id/explain marks each risk with a stored anchor `draft: true`, and only those risks show the button.
+4. AC-B483. A pre-existing card shows "Post anyway" and Discard, and no Accept, Edit, or Move. Post anyway on a new pre-existing finding removes the mark, sets postAnyway, and accepts it. The card leaves the Pre-existing fold for the main list. A discarded or unmarked finding gets 400.
+5. AC-B484. After Post anyway, the post plan puts the finding inline when its anchor is an added or context diff line, else in the general comment with its path and line. Accept and Edit of a still marked finding give 400.
 
 ## 4. Part 4: Measure quality
 

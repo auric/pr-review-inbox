@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v3.md WP-V6: the Pre-existing fold of the Drafts list. Its cards have no post action. Pure rules and static markup.
+// docs/plans/review-v3.md WP-V6: the Pre-existing fold of the Drafts list. Its cards post only through Post anyway (spec.md AC-B483). Pure rules and static markup.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReviewItemDto, RunSummary, Volume } from "../../src/shared/dto";
@@ -95,11 +95,21 @@ describe("card actions", () => {
     reason: noop,
     quiet: () => false,
   };
-  test("a pre-existing card offers Discard only: no Accept, no Edit, no Move", () => {
+  // spec.md AC-B483: Post anyway is the only way to post a pre-existing finding.
+  test("a pre-existing card offers Post anyway and Discard only: no Accept, no Edit, no Move", () => {
     const pre = renderToStaticMarkup(<Acts it={SET[2] as ReviewItemDto} busy={false} noPost ctx={tctx} />);
-    expect(pre).toContain("Discard");
+    for (const word of ["Post anyway", "Discard"]) expect(pre).toContain(word);
     for (const word of ["Accept", "Edit", "Move"]) expect(pre).not.toContain(word);
     const plain = renderToStaticMarkup(<Acts it={SET[0] as ReviewItemDto} busy={false} ctx={tctx} />);
     for (const word of ["Accept", "Edit", "Discard", "Move"]) expect(plain).toContain(word);
+    expect(plain).not.toContain("Post anyway");
+  });
+
+  test("after Post anyway the finding leaves the Pre-existing group for the main list at every volume", () => {
+    const { preexisting: _, ...rest } = (SET[2] as ReviewItemDto).payload as FindingPayload;
+    const after = finding(3, { ...rest, postAnyway: true }, { status: "accepted" });
+    expect(isPreexisting(after)).toBe(false);
+    for (const volume of ["quiet", "balanced", "thorough", undefined] as const)
+      expect(ids(draftGroups([after], summary(volume)).main)).toEqual([3]);
   });
 });

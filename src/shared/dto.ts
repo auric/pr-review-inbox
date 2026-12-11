@@ -13,7 +13,6 @@ import {
   type DiscussRecord,
   type DiscussResult,
   type DiscussVerdict,
-  type ExplainResult,
   type FixedMark,
   type FixNote,
   type Judgement,
@@ -29,6 +28,7 @@ import {
   type ReplyPayload,
   type SessionMark,
   type Severity,
+  type ShownExplain,
   type Side,
   type ValidatedResult,
   type WithdrawnMark,
@@ -813,6 +813,7 @@ export type ReviewItemDto = {
   // discardReason: the reason chip of a finding that the user discarded (docs/plans/review-v2/spec.md section 4.1).
   // withdrawn: findings only, a discuss run withdrew the finding (spec.md section 2.2).
   // fromRisk: the index of the summary.finderRisks.list entry that made the item (postable-risks.md section 4.1).
+  // fromExplain: findings only, the index of the Explain risk that Add as draft made the item from (spec.md AC-B480).
   payload: (AnchoredFinding | Question | ReplyPayload) & {
     carried?: Carried;
     fixed?: FixedMark;
@@ -820,6 +821,7 @@ export type ReviewItemDto = {
     discardReason?: { code: DiscardReason };
     withdrawn?: WithdrawnMark;
     fromRisk?: number;
+    fromExplain?: number;
   };
   // Findings only: the current anchor.
   anchor: (Anchor & { side: Side }) | null;
@@ -909,8 +911,13 @@ export const itemActionInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reply-to-newest"), revision: version }),
   // A finding that the user discarded: store payload.discardReason {code}. The item stays discarded.
   z.object({ action: z.literal("reason"), revision: version, code: z.enum(DISCARD_REASONS) }),
+  // An open pre-existing finding: remove the mark and accept the finding (spec.md AC-B483). It posts only on the Post click.
+  z.object({ action: z.literal("post-anyway"), revision: version }),
 ]);
 export type ItemActionInput = z.infer<typeof itemActionInput>;
+// POST /api/prs/:id/explain/risks/:risk/draft (spec.md AC-B480). run: the explain run on screen. 201: a new finding item, 200: the item
+// of an earlier call. Both give the ReviewItemDto.
+export const riskDraftInput = z.object({ run: positiveInt });
 // item: the current item, for a reload.
 export type ItemConflict = ApiError & { item: ReviewItemDto };
 
@@ -1068,7 +1075,7 @@ export type DescriptionConflict = ApiError & { title: string; description: strin
 // The server checked the result (src/server/review/judge.ts judgeExplain): each walkthrough link diff:<path>#N<a>[-<b>] or #O names a
 // changed file (path percent-decoded) and lines that its diff shows on that side. A risk with a path has the lines of its code.
 // POST /api/prs/:id/explain takes reviewRunInput and gives RunDto: 202 for a new run, 200 for the running run or a stored result.
-export type ExplainDto = { run: RunDto; result: ExplainResult | null; previous?: { run: RunDto; result: ExplainResult } };
+export type ExplainDto = { run: RunDto; result: ShownExplain | null; previous?: { run: RunDto; result: ShownExplain } };
 // POST /api/items/:id/discuss (spec.md sections 2.3 and 2.20). revision: the item revision on screen. A mismatch gives 409 with
 // ItemConflict. 202 with the run. 200 with the running run of the same item and message. 409: not a finding or question, a revision,
 // a posted question, MAX_DISCUSS_MESSAGES, a running turn of the same item (DISCUSS_TURN_RUNS), or no free run slot (RunConflict).

@@ -64,6 +64,7 @@ import {
   replyJsonSchema,
   rereviewJsonSchema,
   reviewJsonSchema,
+  type ShownExplain,
   verifyJsonSchema,
 } from "../../shared/review";
 import {
@@ -222,6 +223,7 @@ import {
   type PlacedObligations,
   placeAnswers,
   placeObligations,
+  type StoredRisk,
   salvaged,
   salvageFailed,
   settle,
@@ -3066,8 +3068,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const row = db.query(SQL.explainJson).get({ id: r.id }) as { explain_json: string | null } | null;
     if (!row?.explain_json || (r.status !== "completed" && r.status !== "incomplete")) return null;
     try {
-      const parsed = explainResult.safeParse(JSON.parse(row.explain_json));
-      return parsed.success ? parsed.data : null;
+      const raw = JSON.parse(row.explain_json) as { risks?: StoredRisk[] };
+      const parsed = explainResult.safeParse(raw);
+      if (!parsed.success) return null;
+      // spec.md AC-B482: only a risk with a stored anchor offers Add as draft. The anchor itself stays on the server.
+      const risks = parsed.data.risks.map((x, i) => (raw.risks?.[i]?.anchor ? { ...x, draft: true as const } : x));
+      return { ...parsed.data, risks } satisfies ShownExplain;
     } catch {
       return null;
     }

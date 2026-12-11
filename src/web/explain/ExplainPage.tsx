@@ -7,9 +7,11 @@
 import {
   ArrowLeft,
   Braces,
+  Check,
   CircleAlert,
   CircleStop,
   ClipboardCopy,
+  CopyPlus,
   Ellipsis,
   FileCode,
   History,
@@ -27,20 +29,20 @@ import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
-import type { MetaDto, PrRow, RunDto } from "../../shared/dto";
+import type { MetaDto, PrRow, ReviewItemDto, RunDto } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
-import type { ExplainResult } from "../../shared/review";
+import type { FindingPayload, ShownExplain } from "../../shared/review";
 import type { FileRef } from "../lib/route";
 import { Markdown } from "../pr/Markdown";
 import { agoLong } from "../pr/threads";
 import { Inline } from "../review/Drafts";
-import { useBrief, useCancelRun } from "../review/data";
+import { useBrief, useCancelRun, useRun } from "../review/data";
 import { notChecked } from "../review/model";
 import { useSlots } from "../review/useSlots";
 import { Hint } from "../shell/Hint";
 import { failText, prKey } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
-import { useExplain, useStartExplain } from "./data";
+import { useAddRisk, useExplain, useStartExplain } from "./data";
 import { linesText, parseDiffLink, placeText, riskLink } from "./links";
 import { type ExplainView, explainMarkdown, explainProfiles, explainView, headText, ROLE_LABEL, soFar } from "./model";
 
@@ -104,6 +106,24 @@ export function ExplainPage(props: {
   const start = useStartExplain(pr.id);
   const cancel = useCancelRun();
   const v = explainView(q.data, runner);
+  // spec.md AC-B480: the risks of the shown run that the user added as drafts are finding items of that run.
+  const shownRun = v.shown?.run.id ?? null;
+  const runItems = useRun(shownRun).data?.items;
+  const addRisk = useAddRisk(pr.id);
+  const risks: RiskDrafts = {
+    added: (k) => runItems?.find((x) => x.kind === "finding" && (x.payload as FindingPayload).fromExplain === k),
+    busy: addRisk.isPending ? (addRisk.variables?.risk ?? null) : null,
+    add: (k) => {
+      if (shownRun === null || addRisk.isPending) return;
+      addRisk.mutate(
+        { run: shownRun, risk: k },
+        {
+          onSuccess: () => announce("Added as a draft. It waits in Drafts, marked From Explain. Accept it and click Post to post it."),
+          onError: (e) => toast.add({ title: "The risk was not added", description: failText(e) }),
+        },
+      );
+    },
+  };
   const profiles = explainProfiles(meta.profiles, brief?.profile, v.shown?.run.profile ?? v.run?.profile);
   const [chosen, setChosen] = useState<string | null>(null);
   const pick = chosen !== null && profiles.list.some((p) => p.id === chosen) ? chosen : profiles.pick;
@@ -266,7 +286,9 @@ export function ExplainPage(props: {
                 }
               />
             )}
-            {v.shown && <Walk result={v.shown.result} runner={runner} links={links} onDiff={onDiff} onDrafts={props.onDrafts} />}
+            {v.shown && (
+              <Walk result={v.shown.result} runner={runner} links={links} onDiff={onDiff} onDrafts={props.onDrafts} risks={risks} />
+            )}
           </>
         )}
       </div>
@@ -389,15 +411,40 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
+// spec.md AC-B480 to AC-B482. added: the finding item that risk k made, else undefined. busy: the risk of the add that is out.
+type RiskDrafts = { added: (k: number) => ReviewItemDto | undefined; busy: number | null; add: (k: number) => void };
+
+// One button for both states, so the focus stays on it after the add. The draft posts only after Accept and the Post click.
+function RiskDraftButton({ k, drafts, onDrafts }: { k: number; drafts: RiskDrafts; onDrafts: () => void }) {
+  const it = drafts.added(k);
+  return (
+    <button
+      type="button"
+      data-risk-draft={it ? "added" : "add"}
+      className={cn(linkish, "font-normal")}
+      // aria-disabled, not disabled: a disabled button drops the focus while the add is out.
+      aria-disabled={drafts.busy === k || undefined}
+      aria-label={
+        it ? "In Drafts, marked From Explain. Go to the drafts." : "Add as draft. Nothing posts until you accept it and click Post."
+      }
+      onClick={() => (it ? onDrafts() : drafts.add(k))}
+    >
+      {it ? <Check aria-hidden className={icon} /> : <CopyPlus aria-hidden className={icon} />}
+      {it ? "In Drafts" : "Add as draft"}
+    </button>
+  );
+}
+
 // The walkthrough in the order of spec.md section 3.1. Each part shows only when the run gave it.
 function Walk(props: {
-  result: ExplainResult;
+  result: ShownExplain;
   runner: string;
   links: (href: string) => (() => void) | null;
   onDiff: (to: FileRef) => void;
   onDrafts: () => void;
+  risks: RiskDrafts;
 }) {
-  const { result: r, onDiff } = props;
+  const { result: r, onDiff, risks: drafts } = props;
   const gaps = notChecked(r.coverage);
   return (
     <>
@@ -442,16 +489,19 @@ function Walk(props: {
                     <Inline text={x.text} />
                   </span>
                   {l && (
-                    <button
-                      type="button"
-                      data-risk-link
-                      className={cn(linkish, "col-start-2 justify-self-start font-normal")}
-                      aria-label={`Open ${l.path}, ${linesText(l)}, in the Files diff`}
-                      onClick={() => onDiff({ path: l.path, line: l.line, side: l.side })}
-                    >
-                      <FileCode aria-hidden className={icon} />
-                      <span translate="no">{placeText(l)}</span>
-                    </button>
+                    <span className="col-start-2 flex flex-wrap items-center gap-x-4 gap-y-0.5">
+                      <button
+                        type="button"
+                        data-risk-link
+                        className={cn(linkish, "font-normal")}
+                        aria-label={`Open ${l.path}, ${linesText(l)}, in the Files diff`}
+                        onClick={() => onDiff({ path: l.path, line: l.line, side: l.side })}
+                      >
+                        <FileCode aria-hidden className={icon} />
+                        <span translate="no">{placeText(l)}</span>
+                      </button>
+                      {x.draft && <RiskDraftButton k={i} drafts={drafts} onDrafts={props.onDrafts} />}
+                    </span>
                   )}
                 </li>
               );

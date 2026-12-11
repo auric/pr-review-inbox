@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Triage of drafts and questions (plan v3 WP14a, prototype/v3 acts, editor, mover): accept, edit, discard, restore, and move.
-import { Check, CircleAlert, MoveVertical, Pencil, Undo2, X } from "lucide-react";
+import { Check, CircleAlert, MoveVertical, Pencil, Send, Undo2, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ import { DISCARD_REASONS, type DiscardReason, MAX_NOTE, type ReviewItemDto } fro
 import { moveChoices } from "../../shared/review";
 import { DISCARD_LABEL } from "./model";
 
-export type TriageAction = "accept" | "discard" | "restore";
+export type TriageAction = "accept" | "discard" | "restore" | "post-anyway";
 // The open triage control of one item.
 export type TriageMode = "edit" | "move" | null;
 
@@ -78,7 +78,8 @@ function onEscape(e: KeyboardEvent, close: () => void) {
 // flush: no indent under an avatar, as in the open rows of the Drafts section. lead: a button after the triage buttons, before Move.
 // lead and children show only on an item that is not discarded. always: the last control, also on a discarded item. stale: an
 // out-of-date reply draft. items.ts refuses Accept and Edit for it, so only Discard or Undo accept shows. noPost: a pre-existing
-// finding. items.ts refuses Accept and Edit for it, and a place change has no use, so only Discard shows.
+// finding. items.ts refuses Accept and Edit for it, and a place change has no use, so only Post anyway and Discard show. Post anyway
+// removes the mark and accepts the finding (spec.md AC-B483). The finding then posts only on the Post click.
 export function Acts(props: {
   it: ReviewItemDto;
   busy: boolean;
@@ -141,6 +142,12 @@ export function Acts(props: {
             <Button size="sm" variant="outline" disabled={busy} title="Key: a" aria-keyshortcuts="a" onClick={() => ctx.act(it, "accept")}>
               <Check aria-hidden data-icon="inline-start" />
               Accept
+            </Button>
+          )}
+          {props.noPost && it.status === "new" && (
+            <Button size="sm" variant="outline" disabled={busy} data-post-anyway onClick={() => ctx.act(it, "post-anyway")}>
+              <Send aria-hidden data-icon="inline-start" />
+              Post anyway
             </Button>
           )}
           {edit}

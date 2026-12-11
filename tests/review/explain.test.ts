@@ -27,8 +27,8 @@ import { checkWalkthrough, diffLinkOk } from "../../src/server/review/judge";
 import { buildExplainPrompt, type PromptInput } from "../../src/server/review/prompt";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ApiError, ExplainDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
-import { explainJsonSchema, explainResult, MAX_DIAGRAM_CHARS } from "../../src/shared/review";
+import type { ApiError, ExplainDto, PostPlanDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import { checkOf, displayGroup, explainJsonSchema, explainResult, type FindingPayload, MAX_DIAGRAM_CHARS } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
@@ -613,6 +613,66 @@ describe("explain runs (spec.md section 3.2)", () => {
       expect((await h.json("/api/prs/999/explain", { method: "POST" })).status).toBe(404);
       expect((await h.json("/api/prs/999/explain")).status).toBe(404);
       expect(h.runCalls()).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+describe("Add as draft of a risk (spec.md AC-B480 to AC-B482)", () => {
+  test(
+    "a placed risk becomes a new finding of the explain run, marked From Explain with no check; it posts only after Accept and the Post click",
+    async () => {
+      const h = await setup();
+      const d = await h.finish((await h.start()).body.id);
+      const run = d.run.id;
+      const add = (risk: number, body: unknown = { run }) =>
+        h.json<ReviewItemDto & ApiError>(`/api/prs/${h.pr}/explain/risks/${risk}/draft`, { body });
+      // The page DTO keeps its shape: the stored anchor stays on the server.
+      const shown = (await h.get()).body?.result?.risks ?? [];
+      expect(shown.some((x) => "anchor" in x)).toBe(false);
+      // Only the placed risks offer Add as draft (AC-B482).
+      expect(shown.map((x) => x.draft === true)).toEqual([true, true, false, false, false]);
+
+      const first = await add(0);
+      expect(first.status).toBe(201);
+      expect(first.body).toMatchObject({ run, kind: "finding", status: "new", body: "Lock per entry.", edited: false });
+      const p = first.body.payload as FindingPayload;
+      expect(p).toMatchObject({ fromExplain: 0, severity: "minor", category: "risk", confidence: "medium", agent: null });
+      expect(p.verify).toBeUndefined();
+      expect(checkOf(p)).toBe("unchecked");
+      expect(displayGroup(p, "quiet")).toBe("main");
+      expect(first.body.anchor).toMatchObject({ path: "src/cache/flush.ts", side: "new", line: 3, lineEnd: 3 });
+      expect(first.body.anchor?.excerpt.some((l) => l.n === 3 && l.kind === "add")).toBe(true);
+
+      // A second click gives the same item. A risk without a place, an unknown risk, and an older run make none.
+      expect(await add(0)).toMatchObject({ status: 200, body: { id: first.body.id } });
+      expect(await add(4)).toMatchObject({ status: 409 });
+      expect(await add(9)).toMatchObject({ status: 404 });
+      expect(await add(0, { run: 0 })).toMatchObject({ status: 400 });
+      expect((await h.finish(run)).items.map((i) => i.kind)).toEqual(["question", "finding"]);
+
+      // Nothing posts: the post plan leaves out a new item, and no post row exists until a confirm.
+      const plan = async () => (await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.posts;
+      const posts = () => (h.db.query("SELECT COUNT(*) AS n FROM post").get() as { n: number }).n;
+      expect((await plan()).flatMap((x) => x.items.map((i) => i.id))).not.toContain(first.body.id);
+      const ok = await h.json<ReviewItemDto>(`/api/items/${first.body.id}`, { body: { action: "accept", revision: first.body.revision } });
+      expect(ok).toMatchObject({ status: 200, body: { status: "accepted" } });
+      const inline = (await plan()).find((x) => x.items.some((i) => i.id === first.body.id));
+      expect(inline?.destination).toMatchObject({ kind: "inline", path: "src/cache/flush.ts", line: 3 });
+      expect(inline?.body).toBe("🤖 **Minor:** Lock per entry.");
+      expect(posts()).toBe(0);
+
+      // An Explain run from before Add as draft stored no anchor.
+      h.db.run("UPDATE review_run SET explain_json = json_remove(explain_json, '$.risks[1].anchor') WHERE id = ?", [run]);
+      expect(await add(1)).toMatchObject({ status: 409 });
+      expect((await h.get()).body?.result?.risks.map((x) => x.draft === true)).toEqual([true, false, false, false, false]);
+
+      // A newer explain result makes the older run read-only for Add as draft.
+      await h.push();
+      const next = await h.finish((await h.start()).body.id);
+      expect(next.run.id).not.toBe(run);
+      expect(await add(0, { run })).toMatchObject({ status: 409 });
+      expect(await add(0, { run: next.run.id })).toMatchObject({ status: 201 });
     },
     SLOW,
   );

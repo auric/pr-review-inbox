@@ -436,10 +436,11 @@ export function slotBusy(slots: RunSlotsDto | undefined, prRuns: RunDto[] | unde
 export const latestExplain = (runs: RunDto[] | undefined) =>
   runs?.find((r) => r.kind === "explain" && (r.status === "completed" || r.status === "incomplete")) ?? null;
 
-// The items of the Drafts: the items of the newest review run, then the questions of the newest explain run. The same array while
-// no explain question exists.
+// The items of the Drafts: the items of the newest review run, then the questions and added risks of the newest explain run. The
+// same array while the explain run has no item.
 export function withQuestions(review: ReviewItemDto[], explain: ReviewItemDto[] | undefined): ReviewItemDto[] {
-  const qs = explain?.filter((i) => i.kind === "question") ?? [];
+  // spec.md AC-B481: the risks that the user added as drafts are finding items of the explain run.
+  const qs = explain?.filter((i) => i.kind === "question" || i.kind === "finding") ?? [];
   return qs.length ? [...review, ...qs] : review;
 }
 
@@ -684,7 +685,7 @@ export type DraftGroups = {
   checked: boolean;
 };
 export const PREEXISTING_NAME = "Pre-existing";
-// A pre-existing finding never posts, so its card has no Accept, Edit, or Move (Triage.tsx Acts noPost).
+// A pre-existing finding posts only after Post anyway, so its card has no Accept, Edit, or Move (Triage.tsx Acts noPost).
 export const isPreexisting = (it: ReviewItemDto) => it.kind === "finding" && (it.payload as FindingPayload).preexisting === true;
 export function draftGroups(ds: ReviewItemDto[], summary: RunSummary | null | undefined): DraftGroups {
   const volume = summary?.volume;
@@ -990,6 +991,8 @@ export function triageText(before: ReviewItemDto, after: ReviewItemDto, action: 
       return "The draft answers the newest message now.";
     case "reason":
       return "Saved the reason.";
+    case "post-anyway":
+      return "Accepted. The finding posts with the next Post.";
   }
 }
 

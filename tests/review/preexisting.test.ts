@@ -8,6 +8,7 @@ import { buildPlan } from "../../src/server/publish/plan";
 import type { RunOutcome } from "../../src/server/review/claude";
 import { type Candidate, candidatesFile } from "../../src/server/review/context-files";
 import { triage } from "../../src/server/review/items";
+import { type ItemRow, toItemDto } from "../../src/server/review/jobs";
 import { answerFinding, type CheckRun, type Found, obligationFinding, type SettleInput, settle } from "../../src/server/review/judge";
 import type { NewItem } from "../../src/server/review/run-rows";
 import { validate } from "../../src/server/review/validate";
@@ -294,7 +295,7 @@ describe("post guard", () => {
       { action: "accept", revision: 0 },
       { action: "edit", revision: 0, body: "New." },
     ] as const)
-      expect(triage(db, pre, input)).toEqual({ status: 400, error: "A pre-existing finding is never posted." });
+      expect(triage(db, pre, input)).toEqual({ status: 400, error: "A pre-existing finding posts only after Post anyway." });
     expect(triage(db, plain, { action: "accept", revision: 0 })).toMatchObject({ status: 200, item: { status: "accepted" } });
     expect(triage(db, pre, { action: "discard", revision: 0 })).toMatchObject({ status: 200, item: { status: "discarded" } });
     expect(triage(db, pre, { action: "restore", revision: 1 })).toMatchObject({ status: 200, item: { status: "new" } });
@@ -316,6 +317,53 @@ describe("post guard", () => {
     const plan = (items: ReviewItemDto[]) =>
       buildPlan({ me: "me", mark: false, severity: false, runs, items, comments: [] }).flatMap((p) => p.items.map((i) => i.id));
     expect(plan([item(1, payload(2)), item(2, payload(3, { preexisting: undefined }))])).toEqual([2]);
+  });
+
+  // spec.md AC-B483 and AC-B484. Post anyway only accepts. buildPlan is the post plan; only the confirm of the Post dialog sends it.
+  test("Post anyway removes the mark and accepts; an outside place goes to the general comment, a diff line posts inline", () => {
+    const db = openDb(":memory:");
+    db.run("INSERT INTO pull_request (id, project, repo, pr_id) VALUES (1, 'PROJ', 'repo', 1)");
+    const { id: run } = db
+      .query(
+        `INSERT INTO review_run (pr, kind, profile, profile_name, prompt_version, note, idem_key, source_head, target_head, status, started_at)
+        VALUES (1, 'review', 'general', 'General', '2.9', '', 'k', 'h', 't', 'completed', 1) RETURNING id`,
+      )
+      .get() as { id: number };
+    const add = (p: FindingPayload, state: string, excerpt: object[]) =>
+      (
+        db
+          .query(
+            `INSERT INTO review_item (run, kind, payload_json, body, path, side, line, line_end, anchor_state, excerpt_json, status, revision, edited)
+            VALUES ($run, 'finding', $payload, 'Body.', $path, 'new', 2, 2, $state, $excerpt, 'new', 0, 0) RETURNING id`,
+          )
+          .get({ run, payload: JSON.stringify(p), path: p.anchor.path, state, excerpt: JSON.stringify(excerpt) }) as { id: number }
+      ).id;
+    const outside = add(payload(2), "outside", [{ n: 2, kind: "ctx", text: "line 2" }]);
+    const inDiff = add({ ...payload(2), path: "src/a.ts", anchor: { ...anchor(2), path: "src/a.ts" } }, "exact", [
+      { n: 2, kind: "add", text: "const b = 3;" },
+    ]);
+    const runs = [{ id: run, sourceHead: "a".repeat(40), targetHead: "b".repeat(40), mergeBase: "c".repeat(40) }];
+    const items = () =>
+      (db.query("SELECT i.*, r.pr FROM review_item i JOIN review_run r ON r.id = i.run").all() as ItemRow[]).map(toItemDto);
+    const plan = () => buildPlan({ me: "me", mark: false, severity: false, runs, items: items(), comments: [] });
+    expect(plan()).toEqual([]);
+    for (const id of [outside, inDiff]) {
+      const r = triage(db, id, { action: "post-anyway", revision: 0 });
+      expect(r).toMatchObject({ status: 200, item: { status: "accepted" } });
+      const p = r.status === 200 ? (r.item.payload as FindingPayload) : null;
+      expect(p?.preexisting).toBeUndefined();
+      expect(p?.postAnyway).toBe(true);
+      expect(displayGroup(p as FindingPayload, "quiet")).toBe("main");
+    }
+    expect(plan().map((p) => [p.destination.kind, p.items.map((i) => i.id)])).toEqual([
+      ["inline", [inDiff]],
+      ["general", [outside]],
+    ]);
+    // A second click, a plain finding, and a discarded finding take no Post anyway.
+    expect(triage(db, outside, { action: "post-anyway", revision: 1 })).toMatchObject({ status: 400 });
+    const gone = add(payload(3), "outside", []);
+    expect(triage(db, gone, { action: "discard", revision: 0 })).toMatchObject({ status: 200 });
+    expect(triage(db, gone, { action: "post-anyway", revision: 1 })).toMatchObject({ status: 400 });
   });
 });
 

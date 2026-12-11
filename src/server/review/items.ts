@@ -98,8 +98,8 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
   if (reply?.dropped || talked?.dropped) return conflict("A newer revision or Keep mine dropped this revision.");
   // docs/plans/thread-outcome.md P9: an out-of-date draft cannot post (outbox.ts blockedDrafts), so no action approves its text.
   const approves = input.action === "accept" || input.action === "edit" || input.action === "plain";
-  // docs/plans/review-v3.md D1: the app never posts a pre-existing finding (publish/plan.ts skips it too).
-  if (finding?.preexisting === true && approves) return { status: 400, error: "A pre-existing finding is never posted." };
+  // docs/plans/review-v3.md D1: the app posts a pre-existing finding only after Post anyway removes the mark (publish/plan.ts skips it too).
+  if (finding?.preexisting === true && approves) return { status: 400, error: "A pre-existing finding posts only after Post anyway." };
   if (reply && approves && !replyCurrent(db, row.pr, reply.replyTo))
     return conflict("New messages arrived after this draft. Draft it again, or reply to the newest as is.");
   // One open draft per thread.
@@ -201,6 +201,15 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
         return { status: 400, error: "The commit is on the pull request. The draft posts as it is." };
       const { fix: _, ...rest } = reply;
       next.payload_json = JSON.stringify({ ...rest, origin: "user", touchedAt: at } satisfies ReplyPayload);
+      next.status = "accepted";
+      break;
+    }
+    case "post-anyway": {
+      // spec.md AC-B483. A discarded finding goes back with Restore first, so the user sees it before the post.
+      if (finding?.preexisting !== true || row.status !== "new")
+        return { status: 400, error: "Only an open pre-existing finding takes Post anyway." };
+      const { preexisting: _, ...rest } = finding;
+      next.payload_json = JSON.stringify({ ...rest, postAnyway: true } satisfies FindingPayload);
       next.status = "accepted";
       break;
     }

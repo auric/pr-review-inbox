@@ -95,7 +95,8 @@ export function CheckChip({ label }: { label: string }) {
 
 // asker: the person that the questions ask, as the question rows name them.
 // checked: the run of the drafts had the check step, so each finding card shows its check chip.
-// explainRun: the explain run whose questions are in the list (docs/plans/review-v2/spec.md section 3.1). They show "From Explain".
+// explainRun: the explain run whose questions and added risks are in the list (docs/plans/review-v2/spec.md section 3.1). They show
+// "From Explain".
 export type DraftCtx = {
   meta: MetaDto;
   asker: string;
@@ -150,9 +151,10 @@ export const Draft = memo(function Draft({
   const accepted = it.status === "accepted";
   const carried = carriedNote(it);
   const restored = fixedNote(it) ?? restoredNote(it);
-  const chip = f ? checkChip(it, ctx.checked) : null;
+  // spec.md AC-B481: a risk added from Explain had no check, so its row says Not checked also without a review run.
+  const explained = it.run === ctx.explainRun;
+  const chip = f ? (explained ? CHECK_LABEL.unchecked : checkChip(it, ctx.checked)) : null;
   const demoted = isDemoted(it);
-  const explained = !f && it.run === ctx.explainRun;
   const label = !f
     ? closed
       ? `Discarded question${explained ? ", from Explain" : ""}`
@@ -161,7 +163,7 @@ export const Draft = memo(function Draft({
       ? closed === "Discarded"
         ? `Discarded draft. ${where}.`
         : `Draft, ${closed.toLowerCase()}. ${where}.`
-      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
+      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${explained ? " From Explain." : ""}${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
   const cut = path ? path.lastIndexOf("/") + 1 : 0;
   return (
     <article
@@ -251,7 +253,8 @@ export const Draft = memo(function Draft({
 
 // The body lines up with the kind column of the row.
 const body = "pt-1 pr-1.5 pb-4 pl-[30px]";
-const PREEXISTING_NOTE = "Pre-existing: the problem is in unchanged code that the change touches. The app does not post it.";
+const PREEXISTING_NOTE =
+  "Pre-existing: the problem is in unchanged code that the change touches. The app does not post it unless you click Post anyway.";
 const note = "m-0 mt-1.5 max-w-[72ch] text-xs text-muted-foreground [overflow-wrap:anywhere]";
 
 function FindingBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean; fix: ReactNode; talk: ReactNode; ctx: DraftCtx }) {

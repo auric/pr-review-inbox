@@ -164,7 +164,11 @@ function rawOutput(o: RunOutcome): string {
 
 export const failure = (kind: RunErrorKind, text: string): Ending => ({ status: "failed", kind, text, raw: `${kind}: ${text}` });
 
-const findingItem = (f: AnchoredFinding, status: "new" | "discarded" = "new"): NewItem => ({
+// A risk of explain_json. anchor: only a risk with a place in the diff has it. explainResult drops it on read, so the AI schema and the
+// Explain page never see it.
+export type StoredRisk = ExplainResult["risks"][number] & { anchor?: AnchoredFinding["anchor"] };
+
+export const findingItem = (f: AnchoredFinding, status: "new" | "discarded" = "new"): NewItem => ({
   kind: "finding",
   payload_json: JSON.stringify(f),
   body: f.body,
@@ -912,7 +916,7 @@ export function settle(f: Found, s: SettleInput): Ending {
   const links = new Map<NewItem, CandidateLink>();
   const carried = new Map<number, CarriedMark>();
   // docs/plans/review-v3.md WP-V6 and Q6: the shown pre-existing findings, capped after the loop. low: those that ended below major or as
-  // a question. A pre-existing finding is never demoted, never asked, and never posted.
+  // a question. A pre-existing finding is never demoted and never asked. It posts only after Post anyway.
   const pres: { item: NewItem; link: CandidateLink; rank: number }[] = [];
   let low = 0;
   for (const c of f.candidates) {
@@ -1215,11 +1219,11 @@ export async function judgeExplain(o: RunOutcome, ws: Workspace, servers: string
   type Risk = ExplainResult["risks"][number];
   const placeable = (x: Risk): x is Risk & { path: string; line: number } => x.path !== null && x.line !== null && changed(x.path) !== null;
   const { anchor } = anchorer({ diff: ws.diff, ...(await readBlobs(ws, r.risks.filter(placeable))) });
-  const risks = r.risks.map((x): Risk => {
+  const risks = r.risks.map((x): StoredRisk => {
     const a = placeable(x) ? anchor(x) : null;
-    // The link of a risk opens the Files diff, so its lines must be lines that the diff shows.
+    // The link of a risk opens the Files diff, so its lines must be lines that the diff shows. The anchor stays for Add as draft.
     return a !== null && typeof a !== "string" && a.state !== "outside"
-      ? { ...x, path: a.path, line: a.line, lineEnd: a.lineEnd }
+      ? { ...x, path: a.path, line: a.line, lineEnd: a.lineEnd, anchor: a }
       : { ...x, path: null, line: null, lineEnd: null };
   });
   const walk = checkWalkthrough(r.walkthrough, files);

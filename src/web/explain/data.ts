@@ -3,8 +3,8 @@
 
 // Explain server state (docs/plans/review-v2/spec.md section 3.2). Key ['pr', pr, 'explain']: live.ts invalidates it with the PR
 // when a run starts or ends.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ExplainDto } from "../../shared/dto";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ExplainDto, ReviewItemDto, RunDetail } from "../../shared/dto";
 import { api } from "../api";
 import { started, useStart } from "../review/data";
 import { read } from "../shell/data";
@@ -31,5 +31,21 @@ export function useStartExplain(pr: number) {
       });
     void qc.invalidateQueries({ queryKey: explainKey(pr) });
     return r;
+  });
+}
+
+// POST /api/prs/:id/explain/risks/:risk/draft (spec.md AC-B480): the risk becomes a finding draft of its explain run. Nothing posts.
+export function useAddRisk(pr: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (o: { run: number; risk: number }) =>
+      read<ReviewItemDto>(
+        await api.api.prs[":id"].explain.risks[":risk"].draft.$post({
+          param: { id: String(pr), risk: String(o.risk) },
+          json: { run: o.run },
+        }),
+      ),
+    onSuccess: (it) =>
+      qc.setQueryData<RunDetail>(["run", it.run], (old) => old && { ...old, items: [...old.items.filter((x) => x.id !== it.id), it] }),
   });
 }

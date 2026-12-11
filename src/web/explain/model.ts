@@ -4,7 +4,7 @@
 import type { ExplainDto, ProfileDto, RunDto } from "../../shared/dto";
 // The Explain page in plain words (docs/plans/review-v2/spec.md sections 3.1, 3.2, and 7.1). Pure, so the unit tests need no DOM.
 import { shortHash } from "../../shared/outcome";
-import type { ExplainResult, FileRole } from "../../shared/review";
+import type { ExplainResult, FileRole, ShownExplain } from "../../shared/review";
 import { limitText, RUN_TEXT } from "../review/model";
 import { linesText, riskLink } from "./links";
 
@@ -20,7 +20,7 @@ export type ExplainView = {
   sentence: string | null;
   primary: typeof START | typeof AGAIN | null;
   run: RunDto | null;
-  shown: { run: RunDto; result: ExplainResult } | null;
+  shown: { run: RunDto; result: ShownExplain } | null;
 };
 
 export function explainView(e: ExplainDto | null | undefined, runner: string): ExplainView {
