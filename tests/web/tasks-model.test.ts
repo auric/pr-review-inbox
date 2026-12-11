@@ -3361,6 +3361,22 @@ describe("ps5-plan.md section 3 (AC-B368, AC-B380): ticks and tries", () => {
     // A failed row ticks nothing.
     expect(done(plannedTasks({ ...t, steps: [ticked(9, 7, "fix", ["T1.2"], "failed")] }))).toEqual(["T2.2"]);
   });
+
+  // part-session.md section 2.19: the task lines of a small plan are in the card, those of a medium plan in the brief.
+  test("plannedTasks reads the task lines of the card and of the brief; the run rows tick them", () => {
+    const lines = "### [ ] T1.1 Trim\n### [ ] T1.2 Test\n";
+    const steps = [ticked(8, 7, "commit", ["T1.1"])];
+    for (const docs of [
+      { version: 1, card: `# Card: K-1 T\n\n## Tasks\n\n${lines}` },
+      { version: 1, brief: `# Brief: K-1 T\n\n${lines}` },
+    ]) {
+      const tasks = plannedTasks({ docs, steps, subtasks: null, size: "small", settings: {} });
+      expect(tasks.map((k) => [k.id, k.done])).toEqual([
+        ["T1.1", true],
+        ["T1.2", false],
+      ]);
+    }
+  });
 });
 
 describe("part-session.md section 2.17: the ready row", () => {

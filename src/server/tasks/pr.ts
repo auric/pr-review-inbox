@@ -26,7 +26,7 @@ import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { endStep, insertStep } from "./implement";
-import type { Plan } from "./plan";
+import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan";
 import { commitGitlink, noMergeText, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushResult, pushTaskBranch } from "./push";
@@ -136,20 +136,27 @@ const joined = (p: TextParts, mark: boolean) => {
   return { title: p.title, description: mark ? AI_MARK + description : description };
 };
 
-function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, file: string): TextParts {
+// part-session.md section 2.19: the description of a card (small) is the card: the goal, acceptance, and tests, then the app-owned task
+// list, because git holds no plan file to link. A brief (medium) gives the goal and acceptance. The other levels link the file that Claude
+// ticks.
+function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, level: PlanLevel): TextParts {
   const out: string[] = [];
   for (const p of plan.parts) {
     out.push(plan.parts.length > 1 ? `Part ${p.n}: ${p.goal}` : p.goal, "");
     out.push("Acceptance:", ...p.acceptance.map((a) => `- ${a.id} ${a.text}`), "");
-    if (p.tests.length) out.push("Tests:", ...p.tests.map((x) => `- ${x.test}: proves ${x.proves.join(", ")}`), "");
+    if (level !== "brief" && p.tests.length) out.push("Tests:", ...p.tests.map((x) => `- ${x.test}: proves ${x.proves.join(", ")}`), "");
   }
-  return { title: `${t.key}: ${t.title}`, body: out.join("\n"), tail: `The plan: ${t.spec_dir.replace(/\/+$/, "")}/${file}` };
+  const tail =
+    level === "card"
+      ? ["Tasks:", ...plan.parts.flatMap((p) => p.tasks.map((x) => `- ${x.id} ${x.title}`))].join("\n")
+      : `The plan: ${t.spec_dir.replace(/\/+$/, "")}/${tickDoc(level)}.md`;
+  return { title: `${t.key}: ${t.title}`, body: out.join("\n"), tail };
 }
 
 // spec.md section 6.9, the PR text: title "<KEY>: <title>", and a description with the goal, the acceptance criteria, and the tests of
 // the plan. The mark follows the markAi setting.
-export function prText(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, mark: boolean, file: string) {
-  return joined(prParts(t, plan, file), mark);
+export function prText(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, mark: boolean, level: PlanLevel) {
+  return joined(prParts(t, plan, level), mark);
 }
 
 // spec.md section 6.20.6: the PR text of a part of a parts plan. The title and the plan link name the part. The description adds the
@@ -166,7 +173,7 @@ function subtaskParts(db: Database, t: TaskRow, partId: number): TextParts | nul
   const own = prParts(
     { key: names.get(part.id)?.commit ?? t.key, title: part.title, spec_dir: part.spec_dir ?? t.spec_dir },
     docs.parsed,
-    "plan.md",
+    docsLevel(docs),
   );
   const stateOf = (p: ListRow) => {
     if (p.id === part.id) return "this PR";
@@ -200,21 +207,21 @@ export function subtaskPrText(db: Database, t: TaskRow, partId: number, mark: bo
   return p && joined(p, mark);
 }
 
-// The PR text of a part: the text of its part of a parts plan, else the text of the task.
-const partsOf = (db: Database, t: TaskRow, part: { id: number }, plan: Plan) =>
-  (partsPlan(t) ? subtaskParts(db, t, part.id) : null) ?? prParts(t, plan, t.size === "small" ? "plan.md" : "tasks.md");
-const textOf = (db: Database, t: TaskRow, part: { id: number }, plan: Plan, mark: boolean) => joined(partsOf(db, t, part, plan), mark);
+// The PR text of a part: the text of its part of a parts plan, else the text of the task at the level of its docs.
+const partsOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs) =>
+  (partsPlan(t) ? subtaskParts(db, t, part.id) : null) ?? prParts(t, docs.parsed, docsLevel(docs));
+const textOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs, mark: boolean) => joined(partsOf(db, t, part, docs), mark);
 
 // Write description on a live task PR: the app keeps its own lines. The text loses each line of the current tail. It also loses each
-// line of the old app block: the stored description from its plan link on, as Claude reads it. Its related section goes too. The current
-// tail and the stored related section follow the rest. A leading AI mark stays. Any other PR keeps the text. Without the plan link in the
-// stored text, old part list lines stay, because only the plan link marks the start of the old app block.
+// line of the old app block: the stored description from its plan link (or the "Tasks:" line of a card) on, as Claude reads it. Its
+// related section goes too. The current tail and the stored related section follow the rest. A leading AI mark stays. Any other PR keeps
+// the text. Without that first line in the stored text, old part list lines stay, because only it marks the start of the old app block.
 export function keepTaskLines(db: Database, pr: number, text: string, stored: string | null): string {
   const live = liveTaskPart(db, pr);
   const t = live && taskRow(db, live.task);
   const docs = t && docsOf(t);
   if (!live || !t || !docs) return text;
-  const { tail } = partsOf(db, t, { id: live.part }, docs.parsed);
+  const { tail } = partsOf(db, t, { id: live.part }, docs);
   const own = tail.split("\n");
   const robot = AI_MARK.trimEnd();
   const unmarked = (s: string) => (s.startsWith(robot) ? s.slice(robot.length).trimStart() : s);
@@ -366,14 +373,14 @@ export function createPrOpener(deps: OpenPrDeps) {
     try {
       await matchBase(db, id, partId);
       const cur = db.query(Q.part).get({ part: partId, task: id }) as PartRow;
-      return await push(db, t, cur, docs.parsed, input.reviewers);
+      return await push(db, t, cur, docs, input.reviewers);
     } finally {
       opening.delete(id);
       changed(id);
     }
   }
 
-  async function push(db: Database, t: TaskRow, part: PartRow, plan: Plan, reviewers: string[]): Promise<TaskResult> {
+  async function push(db: Database, t: TaskRow, part: PartRow, docs: Docs, reviewers: string[]): Promise<TaskResult> {
     const id = t.id;
     const head = part.head as string;
     const key = keyOf(t, part);
@@ -422,7 +429,7 @@ export function createPrOpener(deps: OpenPrDeps) {
 
     const prStep = insertStep(db, { task: id, part: part.id, kind: "pr", item: part.branch }, now());
     changed(id);
-    const text = textOf(db, t, part, plan, deps.settings.config()?.markAi ?? true);
+    const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
     let created: { prId: number; dropped: string[] };
     try {
       const provider = await deps.settings.provider();
@@ -582,7 +589,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       try {
         if (!provider) throw new Error("Configure the Bitbucket URL and token first.");
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
-        const text = textOf(db, t, part, docs.parsed, deps.settings.config()?.markAi ?? true);
+        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
         const others = rows
           .filter((o) => o !== r && o.remotePr !== null)
           .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: urls.get(o.taskRepo) }));
@@ -956,7 +963,7 @@ export function createPrOpener(deps: OpenPrDeps) {
         } catch (e) {
           log(`Task ${t.id}: Bitbucket did not open PR #${ref.id} again: ${noUrl((e as Error).message)}`);
           const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
-          const text = textOf(db, t, part, docs.parsed, deps.settings.config()?.markAi ?? true);
+          const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
           const reviewers = pr.reviewers.map((r) => r.login);
           const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to, reviewers });
           reopened(followKey(db, { project: t.project, repo: t.repo, pr_id: res.pr.ref.id }).id, res.pr.ref.id);

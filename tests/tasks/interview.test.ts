@@ -240,7 +240,10 @@ describe("agents and stdin (spec.md section 6.6)", () => {
       "The app runs each command without a shell, from the repository root of a fresh checkout.",
       "On Windows, the Python of a venv is .venv/Scripts/python.exe, not .venv/bin/python.",
       "When the project needs a venv, add a setup command that creates it first, such as python -m venv .venv.",
-      "For small, write only change and leave design and spec null.",
+      // part-session.md section 2.19: the card and the brief hold the change. The full spec holds the design and the spec.
+      "Propose a size. Small: one pull request under the budget, with no schema or API change. Its description is the task card: the goal, acceptance, tests, and tasks.",
+      "Medium: one pull request with a short brief and the code. Large: more pull requests, one after another, after the full spec.",
+      "For small and medium, write only change and leave design and spec null. For large, write design and spec.",
     ])
       expect(p).toContain(line);
     // The Project instructions rule comes before the repository files rule.

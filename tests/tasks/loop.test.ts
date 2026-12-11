@@ -75,8 +75,8 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(s.blocked()).toBeNull();
       expect(s.t().state).toBe("implementing");
       expect(s.part().state).toBe("self_reviewed");
+      // part-session.md section 2.19: a small plan is the card, so no plan commit comes first.
       expect(s.flow()).toEqual([
-        "commit:plan:ok",
         "check:base:ok",
         "implement:build:ok",
         "check:checks:failed",
@@ -88,14 +88,15 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       ]);
       // The critic (part-session.md section 2.7) is a review run before the own review.
       expect(s.runCalls().map(s.modeOf)).toEqual(["build", "fix", "review", "review"]);
+      expect(s.runCalls()[0]?.stdin).toContain("Tick tasks only in ./card.md.");
       // part-session.md section 2.6 item 5: one commit per green gate, with the user's name and email and the ticked IDs in the body.
-      expect(await s.log()).toEqual([
-        `Ada Example <ada@example.invalid>|${KEY}: Add the plan`,
-        `Ada Example <ada@example.invalid>|${KEY}: Add the feature`,
-      ]);
+      expect(await s.log()).toEqual([`Ada Example <ada@example.invalid>|${KEY}: Add the feature`]);
       const w = await s.wt();
       expect((await git([`--git-dir=${w.admin}`, "log", "-1", "--format=%b"], { env: w.env })).trim()).toBe("Tasks done: T1.1");
-      expect(readFileSync(join(w.repo, "specs", KEY, "plan.md"), "utf8")).toContain("### [x] T1.1 Write the feature");
+      // Claude ticks the card in the part folder. No commit holds it, and the spec folder stays empty.
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toContain("### [x] T1.1 Write the feature");
+      const paths = await git([`--git-dir=${w.admin}`, "log", "--name-only", "--format=", `${s.base}..HEAD`], { env: w.env });
+      expect(paths.trim().split("\n").sort()).toEqual(["src/feature.ts", "tests/feature.test.ts"]);
       expect(readFileSync(join(w.repo, "src", "feature.ts"), "utf8")).toContain("works");
       expect(await status(w)).toEqual([]);
       // The check output of the red run is in the step row (the Log tab) and in failure.md of the fix run.
@@ -117,7 +118,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(reviewCall.argv[reviewCall.argv.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
       expect(reviewCall.context["task.md"] ?? "").toContain("# The plan of the task");
       expect(reviewCall.context["pr.md"] ?? "").toContain(`# ${KEY}: Add the feature`);
-      // The part lines: plan.md, the test, and the feature, against the budget.
+      // The part lines: the test and the feature, against the budget.
       expect(s.part().lines).toBeGreaterThan(0);
       expect(s.part().lines).toBe((await changedLines(w, s.base, s.part().head as string, LOCK_GLOBS)).lines);
       // Live events for the UI.
@@ -912,7 +913,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(JSON.parse(impl.detail_json).checked).toBe(true);
       // The changes of the build run are not committed yet.
       const w = await s.wt();
-      expect((await status(w)).map((e) => e.path).sort()).toEqual(["specs/K-1/plan.md", "src/feature.ts", "tests/feature.test.ts"]);
+      expect((await status(w)).map((e) => e.path).sort()).toEqual(["src/feature.ts", "tests/feature.test.ts"]);
       s.mode("green");
       const resumed = s.loop.resume(s.db, s.task, { version: s.t().version });
       expect([resumed.status, (resumed as { task: TaskDto }).task.state]).toEqual([200, "implementing"]);
@@ -963,7 +964,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(existsSync(join(w.dir, "..", "patches"))).toBe(false);
       const files = await git([`--git-dir=${w.admin}`, "show", "--name-only", "--format=", "HEAD"], { env: w.env });
       expect((await s.log()).at(-1)).toBe(`Ada Example <ada@example.invalid>|${KEY}: Add the feature`);
-      expect(files.trim().split("\n").sort()).toEqual(["specs/K-1/plan.md", "src/feature.ts", "src/helper.ts", "tests/feature.test.ts"]);
+      expect(files.trim().split("\n").sort()).toEqual(["src/feature.ts", "src/helper.ts", "tests/feature.test.ts"]);
     },
     SLOW,
   );
@@ -1132,7 +1133,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       const red = s.blocked();
       expect(red?.text).toBe("Needs you: the checks of part 1 stay red after 1 try.");
       const w = await s.wt();
-      const kept = ["specs/K-1/plan.md", "src/feature.ts", "tests/feature.test.ts"];
+      const kept = ["src/feature.ts", "tests/feature.test.ts"];
       expect((await status(w)).map((e) => e.path).sort()).toEqual(kept);
       s.scenario({ seq: { "implement:instruct": [{ writes: [] }] } });
       expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Why is the test red?" }).status).toBe(202);
@@ -1187,7 +1188,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(Date.now() - t0).toBeLessThan(3000);
       const runs = s.db.query("SELECT kind, status FROM review_run WHERE task = $t").all({ t: s.task });
       expect(runs).toEqual([{ kind: "implement", status: "cancelled" }]);
-      expect(s.flow()).toEqual(["commit:plan:ok", "check:base:ok", "implement:build:cancelled"]);
+      expect(s.flow()).toEqual(["check:base:ok", "implement:build:cancelled"]);
       expect(s.t().state).toBe("stopped");
       expect(s.blocked()).toBeNull();
     },
@@ -1215,7 +1216,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(fired).toBe(true);
       expect(s.runCalls()).toHaveLength(0);
       expect(s.db.query("SELECT COUNT(*) AS n FROM review_run WHERE task = $t").get({ t: s.task })).toEqual({ n: 0 });
-      expect(s.flow()).toEqual(["commit:plan:ok", "check:base:ok", "implement:build:cancelled"]);
+      expect(s.flow()).toEqual(["check:base:ok", "implement:build:cancelled"]);
       expect(JSON.parse((s.steps().at(-1) as Step).detail_json).notes).toEqual(["The build stopped before the step started."]);
       expect(s.t().state).toBe("stopped");
     },
@@ -1276,7 +1277,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(second.context["step.md"]).toContain("- Attempt: 2");
       expect(s.part().state).toBe("self_reviewed");
       const w = await s.wt();
-      expect(readFileSync(join(w.repo, "specs", KEY, "plan.md"), "utf8")).toContain("### [x] T1.1");
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toContain("### [x] T1.1");
       expect(
         s
           .steps()
@@ -1301,7 +1302,8 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       const r = await s.loop.specChange(s.db, s.task, b?.step as number, { version: s.t().version, accept: true });
       expect(r.status).toBe(200);
       await s.loop.idle(s.task);
-      expect((await s.log()).at(1)).toBe(`Ada Example <ada@example.invalid>|${KEY}: Change the plan`);
+      // part-session.md section 2.19: the card has no commit, so the plan change is the first commit.
+      expect((await s.log()).at(0)).toBe(`Ada Example <ada@example.invalid>|${KEY}: Change the plan`);
       const w = await s.wt();
       // The commit holds the plan files only. The build starts again under the new plan.
       const files = await git([`--git-dir=${w.admin}`, "show", "--name-only", "--format=", "HEAD~1"], { env: w.env });
@@ -1411,7 +1413,7 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       // The fix run wrote WORKS, and the red checks left it uncommitted.
       const w = await s.wt();
       expect(readFileSync(join(w.repo, "src", "feature.ts"), "utf8")).toContain("works");
-      expect((await status(w)).map((e) => e.path).sort()).toEqual(["specs/K-1/plan.md", "src/feature.ts", "tests/feature.test.ts"]);
+      expect((await status(w)).map((e) => e.path).sort()).toEqual(["src/feature.ts", "tests/feature.test.ts"]);
       // The row of an older app version. The fix row reads unchecked, so the Continue rule would reset WORKS, and only the no-reset rule
       // of the legacy reason keeps it.
       const fix = s
@@ -1898,14 +1900,11 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
       const files = (await git([`--git-dir=${w.admin}`, "log", "--name-only", "--format=", `${s.base}..HEAD`], { env: w.env }))
         .split("\n")
         .filter(Boolean);
-      expect([...new Set(files)].sort()).toEqual([`specs/${KEY}/plan.md`, "src/feature.ts", "tests/feature.test.ts"]);
+      expect([...new Set(files)].sort()).toEqual(["src/feature.ts", "tests/feature.test.ts"]);
       expect(existsSync(join(w.repo, ".venv", "bin", "python")) && existsSync(join(w.repo, "build", "out.bin"))).toBe(true);
       const note = "Not committed: 2 new files that Claude did not write (.venv/, build/).";
       const commits = s.steps().filter((x) => x.kind === "commit");
-      expect(commits.map((x) => [x.item, (JSON.parse(x.detail_json).notes as string[]).includes(note)])).toEqual([
-        ["plan", false],
-        ["build", true],
-      ]);
+      expect(commits.map((x) => [x.item, (JSON.parse(x.detail_json).notes as string[]).includes(note)])).toEqual([["build", true]]);
       // "Run setup again" through the route (ps5-plan.md D2: the resume option setup with the part): 202, 409 while it runs, then a
       // second setup row.
       const SESSION = "s".repeat(64);
@@ -1959,11 +1958,11 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
       await s.build();
       expect(s.blocked()?.text).toBe("Needs you: the setup commands of part 1 failed. See why.");
       expect(s.part().state).toBe("implementing");
-      expect(s.flow()).toEqual(["commit:plan:ok", "check:setup:failed"]);
+      expect(s.flow()).toEqual(["check:setup:failed"]);
       writeFileSync(join(s.root, "setup-mode.txt"), "ok");
       expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "setup", part: s.part().id }).status).toBe(202);
       await until(() => setups(s) === 2 && s.blocked() === null && !s.loop.running(s.task));
-      expect(s.flow().slice(0, 3)).toEqual(["commit:plan:ok", "check:setup:failed", "check:setup:ok"]);
+      expect(s.flow().slice(0, 2)).toEqual(["check:setup:failed", "check:setup:ok"]);
       expect(s.flow()).toContain("review:review:ok");
       expect(s.part().state).toBe("self_reviewed");
       expect(s.t().state).toBe("implementing");
@@ -1982,7 +1981,7 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
         kind: "red",
         text: 'Needs you: the setup command "venv" of part 1 reached its time limit of 0.02 min.',
       });
-      expect(s.flow()).toEqual(["commit:plan:ok", "check:setup:failed"]);
+      expect(s.flow()).toEqual(["check:setup:failed"]);
       const row = s.steps().find((x) => x.kind === "check") as { detail_json: string };
       expect(JSON.parse(row.detail_json).commands[0]).toMatchObject({ name: "venv", exit: null, timedOut: true, timeoutSec: 1 });
     },
@@ -2209,7 +2208,7 @@ if (process.argv[2] === "setup") {
 
 describe("tracked files that the commands change stay out of the commit (fix-setup-checks.md section 4)", () => {
   const BASE_STAMP = "// stamp 0\n";
-  const PLAN = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/plan.md#Feature" };
+  const PLAN = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/card.md#Feature" };
   const NOTE = (paths: string[]) =>
     `Not committed: ${paths.length} ${paths.length === 1 ? "file" : "files"} that your setup or check commands changed (${paths.join(", ")}).`;
   const withStamp = (s: Awaited<ReturnType<typeof setup>>, paths = ["stamp.h"], withSetup = false) => {
@@ -2824,7 +2823,8 @@ describe("the tick and try facts (ps5-plan.md D5)", () => {
   test(
     "AC-B380: the build run row and the build commit row list the ticked task; the plan commit lists none",
     async () => {
-      const s = await setup({ seq: { "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }] } });
+      // part-session.md section 2.19: only a small task of before PS9 has a plan commit.
+      const s = await setup({ level: "plan", seq: { "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }] } });
       await s.build();
       expect(s.part().state).toBe("self_reviewed");
       const rows = s.steps().filter((x) => x.kind === "implement" || x.kind === "commit");

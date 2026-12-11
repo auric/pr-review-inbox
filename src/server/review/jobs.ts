@@ -94,9 +94,9 @@ import { noteTaskWaits } from "../tasks/notify";
 import { keepTaskLines } from "../tasks/pr";
 import { taskRepos } from "../tasks/repos";
 import { originsOf, type StepShell } from "../tasks/shell";
-import { liveTaskPart, taskPrText } from "../tasks/task-pr";
+import { liveCard, liveTaskPart, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
-import { inside, tasksRoot } from "../tasks/worktree";
+import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
   askAgent,
   changedLineCount,
@@ -1068,7 +1068,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // AC-B386: the plan section of a PR run on the main PR of a live task part. The blobs come from the cache at the source head, so a
-  // link in the branch never loads. null when the head holds no plan file.
+  // link in the branch never loads. Without a plan file at the head, the section holds the stored card. null: no plan file and no card.
   async function taskPlan(db: Database, pr: number, ws: Workspace): Promise<string | null> {
     const live = liveTaskPart(db, pr);
     if (!live?.main) return null;
@@ -1083,7 +1083,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         loaded++;
       } else if (!r.missing) files.push({ name, text: `(The app did not load this file: ${r.error}.)` });
     }
-    if (!loaded) return null;
+    if (!loaded) {
+      const card = liveCard(db, live);
+      if (card === null) return null;
+      files.push({ name: CARD, text: card });
+    }
     const answers = stepAnswers(db, live.task);
     return planSection(answers ? [...files, answers] : files);
   }

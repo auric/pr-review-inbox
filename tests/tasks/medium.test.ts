@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/self-approved-plans.md section 6 (SA-1, AC-SA2, AC-SA3): a medium plan has no spec PR. Its approval goes to
-// implementing, and it builds one part on one branch, as a small plan does. The part commits design.md, spec.md, and tasks.md, and its
-// PR text names tasks.md. An approved medium plan that waits in spec_draft builds after a second approval. The fake CLI writes the files;
+// implementing, and it builds one part on one branch, as a small plan does. part-session.md section 2.19 (PS9): the part commits one
+// brief.md, and its PR text gives the goal and acceptance and names brief.md. An approved medium plan that waits in spec_draft builds after a second approval. The fake CLI writes the files;
 // a bun script stands in for the approved test command. No test starts the real CLI or reaches a real forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -181,7 +181,7 @@ async function setup(approved: boolean) {
 
 describe("a medium plan builds one PR (self-approved-plans.md section 6)", () => {
   test(
-    "AC-SA2: GET /branch names the one branch; the approval builds one part that commits the three plan files; the PR text names tasks.md",
+    "AC-SA2, PS9: GET /branch names the one branch; the approval builds one part that commits one brief; the PR text names brief.md",
     async () => {
       const s = await setup(false);
       const branch = await s.json<BranchCheckDto>(`/api/tasks/${s.task}/branch?prefix=feature%2F`);
@@ -197,10 +197,13 @@ describe("a medium plan builds one PR (self-approved-plans.md section 6)", () =>
       const r = await s.json<TaskDto>(`/api/tasks/${s.task}/parts/${part.id}/pr`, { version: built.version, reviewers: [] });
       expect([r.status, r.body.state]).toEqual([200, "ready"]);
       const plan = (await s.files(part.branch)).filter((f) => f.startsWith(`specs/${KEY}/`));
-      expect(plan.sort()).toEqual([`specs/${KEY}/design.md`, `specs/${KEY}/spec.md`, `specs/${KEY}/tasks.md`]);
-      expect(await s.show(part.branch, `specs/${KEY}/tasks.md`)).toContain("### [x] T1.1 ");
+      expect(plan).toEqual([`specs/${KEY}/brief.md`]);
+      expect(await s.show(part.branch, `specs/${KEY}/brief.md`)).toContain("### [x] T1.1 ");
       expect(s.writes.writes).toHaveLength(1);
-      expect(s.writes.writes[0]?.body?.description).toContain(`The plan: specs/${KEY}/tasks.md`);
+      const text = String(s.writes.writes[0]?.body?.description);
+      expect(text).toContain(`The plan: specs/${KEY}/brief.md`);
+      expect(text).toContain("Acceptance:\n- A1.1 ");
+      expect(text).not.toContain("Tests:");
     },
     SLOW,
   );

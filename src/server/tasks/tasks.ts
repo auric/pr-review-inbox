@@ -149,15 +149,16 @@ import {
   checkProposals,
   convertDocs,
   type Docs,
-  docNames,
+  docsLevel,
   type ListedRepo,
   largeRepoProblem,
+  levelDocs,
   NEW_COMMAND,
   type Plan,
   type PlanPart,
-  parsePlan,
-  parseTasks,
+  parseDoc,
   renderDocs,
+  renderLevel,
   repoListFile,
   sizeFloor,
   toPlan,
@@ -1342,10 +1343,21 @@ export function setLowerHow(db: Database, part: number, how: LowerHow) {
 }
 export const lowerHowOf = (db: Database, part: number): LowerHow | null => lowerHows.get(db)?.get(part) ?? null;
 
+// part-session.md section 2.19: a part that committed its plan.md before PS9 (a plan commit after its restart mark) keeps that level.
+// The restart mark is implement.ts MARK, spelled out: implement.ts imports this module.
+const PLAN_COMMIT = `SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'plan'
+  AND id > COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)`;
+export const committedPlan = (db: Database, part: number) => db.query(PLAN_COMMIT).get({ part }) !== null;
+
 // spec.md section 6.20.6, Plan file: the docs of one part of a parts plan. The plan holds only this part (task_part.ord is its plan part
 // number) and the map entries of its files, under the first key and the summary of its sub-task, else the task key and the part title.
-// Every other task keeps its docs. null: no plan, or no plan part with this number.
-export function partDocsOf(db: Database, t: TaskRow, part: { ord: number; keys_json: string | null; title: string }): Docs | null {
+// Every other task keeps its docs. The part takes the small level, the card (self-approved-plans.md section 7). null: no plan, or no plan
+// part with this number.
+export function partDocsOf(
+  db: Database,
+  t: TaskRow,
+  part: { id: number; ord: number; keys_json: string | null; title: string },
+): Docs | null {
   const docs = docsOf(t);
   if (!docs || !partsPlan(t)) return docs;
   const pp = docs.parsed.parts.find((x) => x.n === part.ord);
@@ -1366,7 +1378,8 @@ export function partDocsOf(db: Database, t: TaskRow, part: { ord: number; keys_j
   };
   const key = keysOf(part)[0] ?? t.key;
   const summary = subtaskRows(db, t.id).find((r) => r.key === key)?.summary ?? part.title;
-  return { ...renderDocs(key, summary, "small", plan), version: docs.version, parsed: plan, approved: docs.approved };
+  const level = committedPlan(db, part.id) ? "plan" : "card";
+  return { ...renderLevel(key, summary, level, plan, "small"), version: docs.version, parsed: plan, approved: docs.approved };
 }
 
 type ScheduleRow = {
@@ -2735,10 +2748,9 @@ export function createTaskService(opts: TaskServiceOptions) {
     const l = loadPlan(db, id, input.version);
     if ("status" in l) return l;
     const size = l.t.size ?? l.docs.parsed.proposed;
-    if (!docNames(size).includes(input.doc)) return conflict(db, l.t, `A ${size} plan has no ${input.doc}.md.`);
+    if (!levelDocs(docsLevel(l.docs)).includes(input.doc)) return conflict(db, l.t, `A ${size} plan has no ${input.doc}.md.`);
     const text = input.text.replaceAll("\r\n", "\n");
-    const parsed =
-      input.doc === "tasks" ? parseTasks(text, l.docs.parsed.parts) : input.doc === "plan" ? parsePlan(text, l.docs.parsed.parts) : null;
+    const parsed = parseDoc(input.doc, text, l.docs.parsed.parts);
     if (parsed && "error" in parsed) return { status: 422, error: parsed.error, line: parsed.line };
     const next: Docs = {
       ...l.docs,

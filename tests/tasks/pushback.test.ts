@@ -35,7 +35,7 @@ const EXTRA = { path: "repo/src/extra.ts", text: "export const extra = 1;\n" };
 const onTest = { ...point("major"), path: "tests/feature.test.ts", anchorText: "test('feature works', () => {});", body: "A test point." };
 const onExtra = { ...point("blocker"), path: "src/extra.ts", anchorText: "export const extra = 1;", body: "An extra point." };
 const FORCED = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const checked = true;\n// Forced.\n" };
-const PLAN = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/plan.md#Feature" };
+const PLAN = { verdict: "pushback" as const, why: "plan", reason: "The plan keeps a fixed value.", cite: "spec/card.md#Feature" };
 const LOST = { verdict: "pushback" as const, why: "already", reason: "The guard handles it.", cite: "src/missing.ts:3" };
 const ECHO = { summary: "s", done: true, tests: [], question: null, specChange: "", notes: [], coverage: NO_COVERAGE };
 

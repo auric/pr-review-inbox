@@ -5,19 +5,20 @@
 import type { Database } from "bun:sqlite";
 import type { TaskPartDto } from "../../shared/dto";
 import type { ReplyPayload } from "../../shared/review";
-import type { TaskSize } from "../../shared/task";
+import { TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
 import { byThread, type TurnMsg, threadTurn } from "../../shared/turn";
 import { threadPlace } from "../review/context-files";
 import { currentDrafts } from "../review/drafts";
-import { docNames } from "./plan";
-import { partsPlan } from "./tasks";
+import { docsLevel, levelDocs, sizeLevel } from "./plan";
+import { committedPlan, partDocsOf, partsPlan, taskRow } from "./tasks";
 
 // A live task PR: the PR of a task_part or task_pr row whose part is not adopted and whose task is not done or failed. The newest
 // part wins. main: the PR is task_part.pr, so its branch holds the plan files. plan: the repository paths of the plan files.
 export type LiveTaskPart = { task: number; key: string; part: number; main: boolean; plan: string[] };
 
+// docs: the plan file names that task.docs_json holds, as a JSON array.
 const LIVE = `SELECT t.id AS task, t.key, p.id AS part, p.pr = $pr AS main, COALESCE(p.spec_dir, t.spec_dir) AS specDir, t.size,
-    t.subtasks, t.settings_json
+    t.subtasks, t.settings_json, (SELECT json_group_array(d.key) FROM json_each(t.docs_json) d) AS docs
   FROM task_part p JOIN task t ON t.id = p.task
   WHERE p.adopted = 0 AND t.state NOT IN ('done', 'failed')
     AND (p.pr = $pr OR EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id AND x.pr = $pr))
@@ -36,11 +37,35 @@ export function liveTaskPart(db: Database, pr: number): LiveTaskPart | null {
     size: TaskSize | null;
     subtasks: number;
     settings_json: string;
+    docs: string;
   } | null;
   if (!r) return null;
-  // A task without a size has no plan files yet. A part of a parts plan holds the plan.md of its slice.
-  const plan = r.size === null ? [] : docNames(partsPlan(r) ? "small" : r.size).map((n) => specPath(r.specDir, n));
+  // A task without a size has no plan files yet. part-session.md section 2.19: the card of a small level is in no branch. A part of a parts
+  // plan holds the card of its slice, or the plan.md that it committed before PS9. The stored files give the level, else the size.
+  const keys = (JSON.parse(r.docs) as string[]).filter((k): k is TaskDoc => (TASK_DOCS as readonly string[]).includes(k));
+  const docs = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<TaskDoc, true>>;
+  const level = partsPlan(r)
+    ? committedPlan(db, r.part)
+      ? "plan"
+      : "card"
+    : keys.length || r.size === null
+      ? docsLevel(docs)
+      : sizeLevel(r.size);
+  const plan = r.size === null || level === "card" ? [] : levelDocs(level).map((n) => specPath(r.specDir, n));
   return { task: r.task, key: r.key, part: r.part, main: r.main === 1, plan };
+}
+
+// AC-B386: the stored card of a live part, the text that the task view shows. A PR run reads it, because no branch holds the card
+// (part-session.md section 2.19). null: the part has no card.
+export function liveCard(db: Database, live: LiveTaskPart): string | null {
+  const t = taskRow(db, live.task);
+  const part = db.query("SELECT id, ord, keys_json, title FROM task_part WHERE id = $id").get({ id: live.part }) as {
+    id: number;
+    ord: number;
+    keys_json: string | null;
+    title: string;
+  } | null;
+  return (t && part && partDocsOf(db, t, part)?.card) || null;
 }
 
 // AC-B396: the refusal of Fix and of the Apply of a fix run on a live task PR.

@@ -17,7 +17,7 @@ import { toItemDto } from "../../src/server/review/run-rows";
 import { reviewStats } from "../../src/server/review/stats";
 import { UNTRUSTED } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
-import { liveTaskPart } from "../../src/server/tasks/task-pr";
+import { type LiveTaskPart, liveCard, liveTaskPart } from "../../src/server/tasks/task-pr";
 import { threadOutcome } from "../../src/shared/outcome";
 import { type ReplyPayload, replyDraft, replyResult } from "../../src/shared/review";
 
@@ -84,8 +84,9 @@ describe("liveTaskPart (ps6-ps7-plan.md section 1 item 11)", () => {
     const t = h.task();
     const p = h.part(t.id, main);
     h.subPr(t.id, p, sub);
-    expect(liveTaskPart(h.db, main)).toEqual({ task: t.id, key: t.key, part: p, main: true, plan: ["plans/x/plan.md"] });
-    expect(liveTaskPart(h.db, sub)).toEqual({ task: t.id, key: t.key, part: p, main: false, plan: ["plans/x/plan.md"] });
+    // part-session.md section 2.19: the card of a small task is in no branch.
+    expect(liveTaskPart(h.db, main)).toEqual({ task: t.id, key: t.key, part: p, main: true, plan: [] });
+    expect(liveTaskPart(h.db, sub)).toEqual({ task: t.id, key: t.key, part: p, main: false, plan: [] });
     expect(liveTaskPart(h.db, other)).toBeNull();
     for (const state of ["done", "failed"]) {
       h.db.query("UPDATE task SET state = $state WHERE id = $id").run({ state, id: t.id });
@@ -99,11 +100,25 @@ describe("liveTaskPart (ps6-ps7-plan.md section 1 item 11)", () => {
     expect(liveTaskPart(h.db, sub)).toBeNull();
   });
 
-  test("the part spec_dir wins; a medium task has three plan files; a task without a size has none", () => {
+  test("the part spec_dir wins; the stored files give the plan files, else the size; a task without a size has none", () => {
     const h = setup();
     const a = h.task("implementing", "medium");
     const pa = h.prRow(1);
     h.part(a.id, pa, { specDir: "specs/A/" });
+    expect(liveTaskPart(h.db, pa)?.plan).toEqual(["specs/A/brief.md"]);
+    // A medium task of before PS9 has three plan files, and a small one has plan.md.
+    const docs = (d: Record<string, string>) =>
+      h.db.query("UPDATE task SET docs_json = $d WHERE id = $id").run({ id: a.id, d: JSON.stringify(d) });
+    docs({ design: "", spec: "", tasks: "" });
+    expect(liveTaskPart(h.db, pa)?.plan).toEqual(["specs/A/design.md", "specs/A/spec.md", "specs/A/tasks.md"]);
+    docs({ plan: "" });
+    expect(liveTaskPart(h.db, pa)?.plan).toEqual(["specs/A/plan.md"]);
+    expect(liveCard(h.db, liveTaskPart(h.db, pa) as LiveTaskPart)).toBeNull();
+    // AC-B386: no branch holds the card, so a PR run reads the stored card.
+    docs({ card: "# Card: CARD-CANARY" });
+    expect(liveTaskPart(h.db, pa)?.plan).toEqual([]);
+    expect(liveCard(h.db, liveTaskPart(h.db, pa) as LiveTaskPart)).toBe("# Card: CARD-CANARY");
+    h.db.query("UPDATE task SET size = 'large', docs_json = NULL WHERE id = $id").run({ id: a.id });
     expect(liveTaskPart(h.db, pa)?.plan).toEqual(["specs/A/design.md", "specs/A/spec.md", "specs/A/tasks.md"]);
     const b = h.task("implementing", null);
     const pb = h.prRow(2);

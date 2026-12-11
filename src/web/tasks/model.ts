@@ -52,9 +52,20 @@ import { attachmentRows, sizeText } from "../review/tasks";
 import type { TaskAction } from "./data";
 
 // The Spec tab (SpecDocs.tsx): the file name of each plan file, and the files that the task has.
-export const DOC_FILE: Record<TaskDoc, string> = { plan: "plan.md", design: "design.md", spec: "spec.md", tasks: "tasks.md" };
+export const DOC_FILE: Record<TaskDoc, string> = {
+  plan: "plan.md",
+  design: "design.md",
+  spec: "spec.md",
+  tasks: "tasks.md",
+  brief: "brief.md",
+  card: "card.md",
+};
 
 export const docList = (t: Pick<TaskDto, "docs">) => TASK_DOCS.filter((d) => typeof t.docs?.[d] === "string");
+
+// part-session.md section 2.19: the card lives in the part folder, outside the repository. The other files live in the spec folder.
+export const docPath = (specDir: string, d: TaskDoc) => (d === "card" ? DOC_FILE.card : `${specDir.replace(/\/+$/, "")}/${DOC_FILE[d]}`);
+export const CARD_NOTE = "The task card. The app keeps it out of the repository and uses it as the PR description.";
 
 // "Copy all": each listed file under its name as a heading line, a blank line between the files.
 export const allDocsText = (t: Pick<TaskDto, "docs">) =>
@@ -179,10 +190,10 @@ export type TaskView = {
   running: boolean;
 };
 
-// spec.md section 6.1: the one-line meaning of each size.
+// spec.md section 6.1: the one-line meaning of each size. part-session.md section 3 item 9: the card and the brief.
 export const SIZE_LINE: Record<TaskSize, string> = {
-  small: "Small: one PR with a short plan and the code.",
-  medium: "Medium: one PR with the plan and the code.",
+  small: "Small: one PR whose description is the task card.",
+  medium: "Medium: one PR with a short brief and the code.",
   large: "Large: the code comes in small PRs, one after another.",
 };
 
@@ -742,7 +753,8 @@ export function plannedTasks(
 ) {
   // docs/plans/task-builder-v2.md section 5.4: a task that the app moved to the checklist is no task of the runner.
   const moved = new Set((t.external ?? []).flatMap((x) => (x.planTask ? [x.planTask] : [])));
-  const text = [t.docs?.plan, t.docs?.tasks].filter(Boolean).join("\n");
+  // part-session.md section 2.19: the file with the task lines is the card, the brief, plan.md of before PS9, or tasks.md.
+  const text = [t.docs?.card, t.docs?.brief, t.docs?.plan, t.docs?.tasks].filter(Boolean).join("\n");
   const mark = new Map<number | null, number>();
   for (const s of t.steps) if (s.kind === "commit" && s.item === "restart") mark.set(s.part, Math.max(mark.get(s.part) ?? 0, s.id));
   const done = new Set(

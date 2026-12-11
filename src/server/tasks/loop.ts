@@ -56,7 +56,6 @@ import {
   stepDetail,
   TASK_STATE_TEXT,
   type TaskBlocked,
-  type TaskSize,
   TOO_MANY_ASKS,
   taskBlocked,
   type UpdateDetail,
@@ -86,6 +85,7 @@ import { addExternal, movedTasks, type NewExternal } from "./external";
 import { movedReason } from "./gitstate";
 import {
   bashLine,
+  CARD_TICK,
   commitTask,
   endStep,
   insertStep,
@@ -105,7 +105,18 @@ import {
 import { type Answer, answerProblem, type QuestionRow } from "./interview";
 import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine } from "./machine";
 import { noteTaskWaits } from "./notify";
-import { closedTask, type Docs, docNames, type Plan, parsePlan, parseTasks, partStepFile } from "./plan";
+import {
+  closedTask,
+  type Docs,
+  docsLevel,
+  levelDocs,
+  type ParsedTasks,
+  type ParseError,
+  type Plan,
+  parseDoc,
+  partStepFile,
+  tickDoc,
+} from "./plan";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
@@ -192,6 +203,7 @@ import {
 import {
   adminOf,
   branchName,
+  cardPath,
   deepestFirst,
   firstFree,
   freeBranch,
@@ -374,14 +386,22 @@ export const moveTask = (text: string, id: string): string | null => markTask(te
 // `### [x] <id> `). null: disk holds another change, such as a tick of a heading that head does not hold open. Line ends do not count.
 // moved: the plan tasks that the app moved to the checklist (external.ts movedTasks). Only they may change from `[ ]` to `[-]`.
 export function tickDiff(head: string, disk: string, moved: ReadonlySet<string> = new Set()): string[] | null {
+  const r = tickApply(head, disk, moved);
+  return r.text === disk.replaceAll("\r\n", "\n") ? r.ids : null;
+}
+
+// head with the ticks of disk on its open tasks and the moved marks of disk, and the IDs of those ticks. Other changes of disk go.
+export function tickApply(head: string, disk: string, moved: ReadonlySet<string> = new Set()): { text: string; ids: string[] } {
   const h = head.replaceAll("\r\n", "\n");
   const d = disk.replaceAll("\r\n", "\n");
   const ids = [...d.matchAll(/^### \[x\] (\S+) /gm)].map((m) => m[1] as string).filter((id) => tickTask(h, id) !== null);
   let text = h;
   for (const id of ids) text = tickTask(text, id) as string;
   for (const id of moved) if (heading("-", id).test(d)) text = moveTask(text, id) ?? text;
-  return text === d ? ids : null;
+  return { text, ids };
 }
+// part-session.md section 2.19: the Log note of a run that changed the card beyond its ticks.
+export const CARD_DROPPED = `Claude changed ${CARD_TICK} beyond its ticks. The app kept only the ticks.`;
 
 // One command of the checks on the part base (StepDetail.baseline). red: it did not exit with 0. id: null in a row from before
 // task-builder-v2.md section 6.2.
@@ -656,7 +676,6 @@ type Ctx = {
   label: string;
   title: string;
   specDir: string;
-  size: TaskSize;
   docs: Docs;
   plan: Plan;
   budget: number;
@@ -808,6 +827,8 @@ const Q = {
   // restart mark), and the own reviews after it. The last own review of one repository at one head that ended ok (spec.md section 6.7).
   buildCommit: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'build' AND state = 'ok' AND id > ${MARK}
     LIMIT 1`,
+  partCommits: `SELECT id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok' AND item != 'restart' AND id > ${MARK}
+    ORDER BY id`,
   workCommit: `SELECT MAX(id) AS id FROM task_step WHERE part = $part AND kind = 'commit' AND state = 'ok'
     AND item NOT IN ('plan', 'eol', 'spec', 'restart') AND id > ${MARK}`,
   // Q57: a green update whose resolve run wrote code counts as a commit of Claude's work. An undone update left no code.
@@ -1166,23 +1187,58 @@ export function createLoop(opts: LoopOptions) {
 
   // ---------- Context of a Claude step (spec.md section 6.7) ----------
 
-  // The plan files of the branch: context/spec/<name>.md.
+  // The plan files of the branch, and the card beside repo/: context/spec/<name>.md.
   function planFiles(c: Ctx): ContextFile[] {
-    return docNames(c.size).flatMap((n) => {
-      const p = onDisk(c.wt, specPath(c.specDir, n));
+    return levelDocs(docsLevel(c.docs)).flatMap((n) => {
+      const p = n === "card" ? cardFile(c) : onDisk(c.wt, specPath(c.specDir, n));
       return existsSync(p) ? [{ name: `spec/${n}.md`, text: readFileSync(p, "utf8") }] : [];
     });
   }
 
   // The plan as the branch holds it, with the ticks of the done tasks.
-  function readPlan(c: Pick<Ctx, "wt" | "specDir" | "size" | "docs">): Plan | { error: string } {
-    const name = c.size === "small" ? "plan" : "tasks";
-    const p = onDisk(c.wt, specPath(c.specDir, name));
-    if (!existsSync(p)) return { error: `The branch has no ${specPath(c.specDir, name)}.` };
+  function readPlan(c: Ctx): Plan | { error: string } {
+    const doc = tickDoc(docsLevel(c.docs));
+    const file = tasksPath(c);
+    const p = file === null ? cardFile(c) : onDisk(c.wt, file);
+    if (!existsSync(p)) return { error: `The branch has no ${file}.` };
     const text = readFileSync(p, "utf8").replaceAll("\r\n", "\n");
-    const r = name === "plan" ? parsePlan(text, c.docs.parsed.parts) : parseTasks(text, c.docs.parsed.parts);
+    const r = parseDoc(doc, text, c.docs.parsed.parts) as ParsedTasks | ParseError;
     return "error" in r ? { error: r.error } : { ...c.docs.parsed, parts: r.parts };
   }
+
+  // part-session.md section 2.19: the card as of HEAD. git does not hold it, so it is the approved card with the ticks of the commit rows
+  // of the part after its newest restart mark (ps5-plan.md D5: a commit row lists the ticks of its body), and the moved marks. A part
+  // that continues the branch of an earlier task does not take the ticks of its commits.
+  function cardHead(c: Ctx): string {
+    let text = (c.docs.card ?? "").replaceAll("\r\n", "\n");
+    for (const { id } of c.db.query(Q.partCommits).all({ part: c.part.id }) as { id: number }[])
+      for (const t of stepDetailOf(c.db, id).ticked) text = tickTask(text, t) ?? text;
+    for (const id of movedTasks(c.db, c.id)) text = moveTask(text, id) ?? text;
+    return text;
+  }
+
+  // The card of a small plan in the part folder, as the app takes it: the card as of HEAD with only the ticks of its open tasks and the
+  // moved marks from disk. A missing card, or one that is no regular file with one link, becomes the card as of HEAD. A write never goes
+  // through a link or into a shared file. Every card read goes through here, so a run that ends without a result leaves no other change.
+  // dropped: the app removed another change of the card.
+  function cardRead(c: Ctx): { path: string; ticks: string[]; dropped: boolean } {
+    const p = cardPath(c.wt);
+    const head = cardHead(c);
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.nlink !== 1) {
+      putCard(p, head);
+      return { path: p, ticks: [], dropped: false };
+    }
+    const disk = readFileSync(p, "utf8").replaceAll("\r\n", "\n");
+    const r = tickApply(head, disk, movedTasks(c.db, c.id));
+    if (r.text !== disk) putCard(p, r.text);
+    return { path: p, ticks: r.ids, dropped: r.text !== disk };
+  }
+  const cardFile = (c: Ctx) => cardRead(c).path;
+  const putCard = (p: string, text: string) => {
+    rmSync(p, { recursive: true, force: true });
+    writeFileSync(p, text, { flag: "wx" });
+  };
 
   function refreshPlan(c: Ctx) {
     const p = readPlan(c);
@@ -1260,8 +1316,11 @@ export function createLoop(opts: LoopOptions) {
   // StepDetail.dirtyBefore, continue.md, and the guard checks. The setup mark holds the setup files, and they can be many.
   const appFiles = (c: Ctx) => new Set([...(readSetupMark(c.wt)?.files ?? []), ...madeSet(c.db, c.part.id, c.wt)]);
 
-  // The plan file that Claude ticks (spec.md section 6.4), as a path in the main repository.
-  const tasksPath = (c: Pick<Ctx, "specDir" | "size">) => specPath(c.specDir, c.size === "small" ? "plan" : "tasks");
+  // The plan file that Claude ticks (spec.md section 6.4), as a path in the main repository. null: the card beside repo/.
+  const tasksPath = (c: Pick<Ctx, "specDir" | "docs">) => {
+    const doc = tickDoc(docsLevel(c.docs));
+    return doc === "card" ? null : specPath(c.specDir, doc);
+  };
   // task-builder-v2.md section 5.4: a task with the [-] mark is outside Claude, so the gate never waits for it.
   const openTasks = (c: Ctx) => c.plan.parts.flatMap((p) => p.tasks.filter((t) => !closedTask(t)));
   const allFiles = (c: Ctx) => c.plan.parts.flatMap((x) => x.tasks.flatMap((t) => t.files));
@@ -1284,7 +1343,7 @@ export function createLoop(opts: LoopOptions) {
       why,
       purpose,
       heads,
-      tasksFile: `./repo/${tasksPath(c)}`,
+      tasksFile: tasksPath(c) === null ? CARD_TICK : `./repo/${tasksPath(c)}`,
       run: (s?.runs ?? 0) + 1,
       turns: limits.sessionTurns,
     };
@@ -1575,6 +1634,7 @@ export function createLoop(opts: LoopOptions) {
   // part-session.md section 2.4, the tick check: the ticks of the tasks file on disk against HEAD, or null for any other change.
   async function ticksOf(c: Ctx): Promise<string[] | null> {
     const file = tasksPath(c);
+    if (file === null) return cardRead(c).ticks;
     const p = onDisk(c.wt, file);
     if (!existsSync(p)) return null;
     const head = await wtGit(c.wt, ["show", `HEAD:${file}`]).catch(() => null);
@@ -1582,8 +1642,13 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // Each changed plan file must equal its HEAD text, except the ticks of the tasks file. spec: the plan files with another change.
-  async function planChanges(c: Ctx, changed: string[]): Promise<{ spec: string[]; ticks: string[] }> {
+  // dropped: the card had another change, which the app removed.
+  async function planChanges(c: Ctx, changed: string[]): Promise<{ spec: string[]; ticks: string[]; dropped?: boolean }> {
     const file = tasksPath(c);
+    if (file === null) {
+      const { ticks, dropped } = cardRead(c);
+      return { spec: changed.filter((p) => under(p, c.specDir)), ticks, dropped };
+    }
     const spec = changed.filter((p) => under(p, c.specDir) && !same(p, file));
     if (!changed.some((p) => same(p, file))) return { spec, ticks: [] };
     const ticks = await ticksOf(c);
@@ -1657,6 +1722,7 @@ export function createLoop(opts: LoopOptions) {
         block(c, runReason(c, r));
       }
       const plan = await planChanges(c, r.changed);
+      if (plan.dropped) patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, CARD_DROPPED] });
       // ps5-plan.md D5: the row gets every tick of the tasks file against HEAD. A cut or stopped run keeps its ticks with its work, and
       // the next run row lists them. A run can leave the tasks file out of changed, so the file is read again.
       const all = plan.ticks.length ? plan.ticks : ((await ticksOf(c)) ?? []);
@@ -1677,7 +1743,7 @@ export function createLoop(opts: LoopOptions) {
         patchStep(c.db, r.step, {
           notes: [
             ...stepDetailOf(c.db, r.step).notes,
-            `Claude listed the ticks ${listed.join(", ") || "none"}, and the plan file holds the new ticks ${ticked.join(", ") || "none"}.`,
+            `Claude listed the ticks ${listed.join(", ") || "none"}, and ${tasksPath(c) === null ? "the card" : "the plan file"} holds the new ticks ${ticked.join(", ") || "none"}.`,
           ],
         });
       const moved = moveOutside(c, r.step, r.result.outside);
@@ -1714,7 +1780,8 @@ export function createLoop(opts: LoopOptions) {
   function moveOutside(c: Ctx, step: number, outside: ImplementResult["outside"]): { ids: string[]; blocking: string[] } {
     const out = { ids: [] as string[], blocking: [] as string[] };
     if (!outside.length) return out;
-    const p = onDisk(c.wt, tasksPath(c));
+    const file = tasksPath(c);
+    const p = file === null ? cardFile(c) : onDisk(c.wt, file);
     let text = existsSync(p) ? readFileSync(p, "utf8") : "";
     const notes: string[] = [];
     const rows: NewExternal[] = [];
@@ -1732,7 +1799,8 @@ export function createLoop(opts: LoopOptions) {
       rows.push({ part: part.n, kind: o.kind, title: task.title, why: o.why, host: "", planTask: o.task });
     }
     if (out.ids.length) {
-      writeFileSync(p, text);
+      if (file === null) putCard(p, text);
+      else writeFileSync(p, text);
       c.db.transaction(() => addExternal(c.db, c.id, rows, now()))();
       notes.push(`The app moved ${out.ids.join(", ")} to your checklist.`);
       refreshPlan(c);
@@ -1897,7 +1965,7 @@ export function createLoop(opts: LoopOptions) {
     if (!c.who) block(c, { kind: "error", cause: "app", step: null, text: "Needs you: set user.name and user.email in your git config." });
     // fix-setup-checks.md section 4.2: the paths that only the setup or check commands changed stay on disk and out of the commit.
     const made = madeSet(c.db, c.part.id, c.wt);
-    // spec.md section 6.16.5, Size: a large build that changes a submodule stops. c.size is "small" for a part of a stack plan.
+    // spec.md section 6.16.5, Size: a large build that changes a submodule stops, also in a part of a stack plan.
     if (c.t.size === "large")
       for (const s of c.trees)
         if (s.row.role === "submodule" && s.wt && (await status(s.wt)).some((e) => !made.has(`${s.full}/${e.path}`)))
@@ -2386,7 +2454,7 @@ export function createLoop(opts: LoopOptions) {
   // repo/ (implement.ts). A repository can also hold its own repo/ folder, so the path as written counts too.
   function citeFound(c: Ctx, cite: string): boolean {
     const path = (cite.trim().split(/[:#]/)[0] ?? "").replace(/^\.\//, "");
-    if (path === "answers.md" || docNames(c.size).some((n) => path === `spec/${n}.md`)) return true;
+    if (path === "answers.md" || levelDocs(docsLevel(c.docs)).some((n) => path === `spec/${n}.md`)) return true;
     return [path, path.replace(/^repo[\\/]/, "")].some(
       (p) => p !== "" && !isAbsolute(p) && !p.split(/[\\/]/).includes("..") && existsSync(onDisk(c.wt, p)),
     );
@@ -2664,8 +2732,7 @@ export function createLoop(opts: LoopOptions) {
       label: name?.commit ?? t.key,
       title: name ? part.title : t.title,
       specDir: part.spec_dir ?? t.spec_dir,
-      // self-approved-plans.md section 5.6: each part of a parts plan commits and ticks the plan.md of its own slice.
-      size: many ? "small" : t.size,
+      // self-approved-plans.md section 7: each part of a parts plan ticks the card of its own slice. The level follows docs.
       docs,
       plan: docs.parsed,
       budget: budgetOf(db, t),
@@ -3071,8 +3138,10 @@ export function createLoop(opts: LoopOptions) {
     const c = await context(db, t, part);
     c.phase = "idle";
     guard(c);
-    // spec.md section 6.4: the plan files go into the part branch first.
-    const missing = docNames(c.size).filter((n) => !existsSync(onDisk(c.wt, specPath(c.specDir, n))) && c.docs[n] !== undefined);
+    // spec.md section 6.4: the plan files go into the part branch first. part-session.md section 2.19: the card never does.
+    const missing = levelDocs(docsLevel(c.docs)).filter(
+      (n) => n !== "card" && !existsSync(onDisk(c.wt, specPath(c.specDir, n))) && c.docs[n] !== undefined,
+    );
     for (const n of missing) {
       const p = onDisk(c.wt, specPath(c.specDir, n));
       mkdirSync(dirname(p), { recursive: true });

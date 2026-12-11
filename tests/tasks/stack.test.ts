@@ -242,7 +242,6 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
   const part = (id: number) => db.query("SELECT * FROM task_part WHERE id = $id").get({ id }) as Part;
   const wt = (ord: number, branch: string, from: string) =>
     openWorktree({ dataDir, db, project: "PROJ", repo: "repo", task, ord, branch, base: from });
-  const docOf = (ord: number) => partDocsOf(db, t(), { ord, keys_json: JSON.stringify([`ABC-1${ord}`]), title: "" })?.plan;
   const built = (id: number, head: string, commit: string) =>
     db.query("UPDATE task_part SET head = $head, base_commit = $commit, state = 'self_reviewed' WHERE id = $id").run({ id, head, commit });
   const open = async (id: number) => {
@@ -252,14 +251,15 @@ async function setup(o: { openB?: boolean; seq?: Record<string, unknown[]> } = {
 
   // Part A adds src/a.txt and src/only-a.txt.
   const wa = await wt(1, A, base);
-  await write(wa, { "specs/ABC-11/plan.md": docOf(1) as string, "src/a.txt": lines("a3"), "src/only-a.txt": "a\n" });
-  const aHead = (await commitStep(wa, "ABC-11: Add a", WHO, ["specs/ABC-11/plan.md", "src/a.txt", "src/only-a.txt"])) as string;
+  // part-session.md section 2.19: a part of a part plan commits no plan file. Its card stays outside the repository.
+  await write(wa, { "src/a.txt": lines("a3"), "src/only-a.txt": "a\n" });
+  const aHead = (await commitStep(wa, "ABC-11: Add a", WHO, ["src/a.txt", "src/only-a.txt"])) as string;
   built(pA, aHead, base);
   await open(pA);
   // Part B starts from the pushed head of A, changes line 3 of src/a.txt, and adds src/b.txt.
   const wb = await wt(2, B, aHead);
-  await write(wb, { "specs/ABC-12/plan.md": docOf(2) as string, "src/a.txt": lines("b3"), "src/b.txt": "b\n" });
-  const bHead = (await commitStep(wb, "ABC-12: Add b", WHO, ["specs/ABC-12/plan.md", "src/a.txt", "src/b.txt"])) as string;
+  await write(wb, { "src/a.txt": lines("b3"), "src/b.txt": "b\n" });
+  const bHead = (await commitStep(wb, "ABC-12: Add b", WHO, ["src/a.txt", "src/b.txt"])) as string;
   built(pB, bHead, aHead);
   if (o.openB !== false) await open(pB);
 
@@ -460,11 +460,7 @@ describe("the move after the lower part merged (spec.md section 6.20.10)", () =>
         [`ABC-12: merge main into ${B}`, `ABC-12: record the squash merge of ${A}`, `ABC-12: merge main into ${B}`].join("\n"),
       );
       // After the merges, main is in B: the PR diff against main holds only the files of B.
-      expect((await s.cacheGit(["diff", "--name-only", `${m1}...${b.head}`])).split("\n")).toEqual([
-        "specs/ABC-12/plan.md",
-        "src/a.txt",
-        "src/b.txt",
-      ]);
+      expect((await s.cacheGit(["diff", "--name-only", `${m1}...${b.head}`])).split("\n")).toEqual(["src/a.txt", "src/b.txt"]);
       expect((await s.cacheGit(["show", `${b.head}:src/a.txt`])).split("\n")[2]).toBe("b3");
 
       // Push and move: the push passes, the PUT fails, and the PR still points at A's branch.
@@ -762,14 +758,14 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
       const res = await app.request(`${ORIGIN}/api/tasks/${s.task}/parts/${s.pB}/diff`, { headers: HEADERS });
       const diff = (await res.json()) as TaskDiffDto;
       expect([res.status, diff.base]).toEqual([200, s.aHead]);
-      expect(diff.files.map((f) => f.path)).toEqual(["specs/ABC-12/plan.md", "src/a.txt", "src/b.txt"]);
+      expect(diff.files.map((f) => f.path)).toEqual(["src/a.txt", "src/b.txt"]);
 
       // The step file of a part plan names the part count of the whole plan.
-      const docs = partDocsOf(s.db, s.t(), { ord: 2, keys_json: '["ABC-12"]', title: "" });
+      const docs = partDocsOf(s.db, s.t(), { id: s.pB, ord: 2, keys_json: '["ABC-12"]', title: "" });
       const parsed = docs?.parsed as NonNullable<typeof docs>["parsed"];
       expect(parsed.parts.map((p) => p.n)).toEqual([2]);
       expect(parsed.external?.map((e) => e.id)).toEqual(["E1", "E3"]);
-      expect(docs?.plan).toContain(
+      expect(docs?.card).toContain(
         "## Outside Claude\n\n- E1 [app] Move the task to review (jira_move)\n- E3 [you] Check part two by hand (manual_verify, after part 2)",
       );
       expect(partStepFile(parsed, parsed.parts, "build", 1).text).toContain("- Part 2 of 3: Part two");

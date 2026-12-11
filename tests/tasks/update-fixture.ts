@@ -21,7 +21,7 @@ import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { commitTask } from "../../src/server/tasks/implement";
 import { createLoop, type PhaseStep } from "../../src/server/tasks/loop";
-import { renderDocs, toPlan } from "../../src/server/tasks/plan";
+import { renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { type RepoDeps, resolveTaskRepos, taskRepos } from "../../src/server/tasks/repos";
 import { taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, headOf, openRepoTrees, openWorktree, type RepoTree, type Worktree } from "../../src/server/tasks/worktree";
@@ -205,7 +205,8 @@ async function app(
   ).run({ repo, commands: JSON.stringify(commands) });
   const addTask = (base: string, target: string) => {
     const plan = toPlan(SPEC, base, [false], []);
-    const docs = { ...renderDocs(KEY, "Add the feature", "small", plan), version: 1, parsed: plan, approved: true };
+    // part-session.md section 2.19: a small task stored before PS9, with its plan.md committed in the part branch.
+    const docs = { ...renderLevel(KEY, "Add the feature", "plan", plan, "small"), version: 1, parsed: plan, approved: true };
     const id = (
       db
         .query(

@@ -214,7 +214,7 @@ async function expectChecking(h: H, t: TaskDto) {
   const v = t.version;
   for (const [method, path, body] of [
     ["POST", "plan", { version: v, size: "small", commands: ["new-1"], warning: true }],
-    ["PUT", "docs", { version: v, doc: "plan", text: "x" }],
+    ["PUT", "docs", { version: v, doc: "card", text: "x" }],
     ["POST", "size", { version: v, size: "medium" }],
     ["POST", "plan-again", { version: v, text: "Again." }],
     ["PUT", "base", { version: v, branch: "main2" }],
@@ -370,7 +370,7 @@ describe("the plan check run (spec.md section 6.22.5)", () => {
       expect(c.agents?.["rl-main"]?.prompt).toContain("You check the plan of one task against the code.");
       expect(c.agents?.["rl-main"]?.prompt).not.toContain(EXPLORER_RULE);
       expect(c.context["plan-check.md"]).toContain(`# Plan check of ${ISSUE_KEY}`);
-      expect(c.context["plan-check.md"]).toContain("## Plan\n### plan.md\n\n");
+      expect(c.context["plan-check.md"]).toContain("## Plan\n### card.md\n\n");
       expect(c.context["plan-check.md"]).toContain("## App checks");
       expect(Object.keys(c.context).sort()).not.toContain("related-work.md");
       expect(Object.keys(c.context).sort()).not.toContain("repo-list.md");
@@ -539,7 +539,7 @@ describe("the repair round (spec.md section 6.22.6)", () => {
       const specs = calls.filter((c) => h.kindOf(c) === "spec");
       expect(specs.length).toBe(2);
       const r = specs[1] as Call;
-      expect(r.context["plan-check.md"]).toContain("## Earlier plan\n### plan.md");
+      expect(r.context["plan-check.md"]).toContain("## Earlier plan\n### card.md");
       expect(r.context["plan-check.md"]).toContain(
         "## Problems of the plan check\n\n- p1 (major, part 1) README.md:1 Echo: the title line is in another file. Fix: Echo: name the right file.\n",
       );

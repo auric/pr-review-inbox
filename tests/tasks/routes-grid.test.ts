@@ -48,14 +48,14 @@ const STATES = [
 type State = (typeof STATES)[number];
 
 // pattern: the path under /api/tasks/:id/. body: the valid input. The grid adds the current version unless versioned is false. ":part"
-// stands for the part ID, ":step" for the step of the seeded reason, ":question" for its open question, and ":plan" for the stored plan.
+// stands for the part ID, ":step" for the step of the seeded reason, ":question" for its open question, and ":plan" for the stored card.
 type Route = { name: string; method: "POST" | "PUT"; pattern: string; body?: Record<string, unknown>; versioned?: false };
 const ROUTES: Route[] = [
   { name: "answers", method: "POST", pattern: "answers", body: { answers: [] } },
   { name: "answer", method: "POST", pattern: "answers", body: { answers: [{ question: ":question", text: "Use fast." }] } },
   { name: "allow", method: "POST", pattern: "allow", body: { step: ":step", decisions: [{ pattern: "make build", choice: "once" }] } },
   { name: "commands", method: "POST", pattern: "commands/:step", body: { decisions: [{ n: 0, choice: "approve" }] } },
-  { name: "docs", method: "PUT", pattern: "docs", body: { doc: "plan", text: ":plan" } },
+  { name: "docs", method: "PUT", pattern: "docs", body: { doc: "card", text: ":plan" } },
   { name: "plan", method: "POST", pattern: "plan", body: { size: "small", commands: [] } },
   { name: "plan-again", method: "POST", pattern: "plan-again", body: { text: "Ask again." } },
   { name: "stop", method: "POST", pattern: "stop", body: {} },
@@ -332,7 +332,8 @@ const fill = (pattern: string, ids: Ids) =>
 
 function bodyOf(s: S, r: Route, ids: Ids, version: number) {
   if (!r.body) return undefined;
-  const plan = (JSON.parse(s.t().docs_json ?? "{}") as { plan?: string }).plan ?? "";
+  // part-session.md section 2.19: the plan of a small task is its card.
+  const plan = (JSON.parse(s.t().docs_json ?? "{}") as { card?: string }).card ?? "";
   const body = JSON.parse(
     JSON.stringify(r.body)
       .replaceAll('":part"', String(ids.part))

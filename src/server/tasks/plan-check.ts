@@ -4,7 +4,14 @@
 // The plan check run and the repair round (docs/plans/review-v2/spec.md sections 6.22.5 and 6.22.6): context/plan-check.md, the judge
 // of the check result, the repair rule, and the state changes of task.docs_json.check. tasks.ts starts the runs.
 import { transition } from "xstate";
-import { PLAN_CHECK_BYTES, type PlanCheck, type PlanCheckResult, type PlanCheckState, type PlanProblem } from "../../shared/task";
+import {
+  PLAN_CHECK_BYTES,
+  type PlanCheck,
+  type PlanCheckResult,
+  type PlanCheckState,
+  type PlanProblem,
+  type TaskDoc,
+} from "../../shared/task";
 import type { ContextFile, SnapshotRepo } from "../review/workspace";
 import { type PlanCheckEvent, planCheckMachine } from "./machine";
 import { checkMap, type Docs, type Plan } from "./plan";
@@ -107,11 +114,7 @@ export const PLAN_CUT_LINE = "The app cut the plan at 64 KB.";
 
 // context/plan-check.md (section 6.22.5) of the check run, or of the repair run with sent: the problems that the repair gets. The file
 // stays at most PLAN_CHECK_BYTES. The plan section is cut first.
-export function planCheckFile(
-  key: string,
-  docs: Pick<Docs, "parsed" | "plan" | "design" | "spec" | "tasks">,
-  sent?: PlanProblem[],
-): ContextFile {
+export function planCheckFile(key: string, docs: Pick<Docs, "parsed" | TaskDoc>, sent?: PlanProblem[]): ContextFile {
   const repair = sent !== undefined;
   const checks = docs.parsed.checks ?? [];
   const head = [
@@ -132,7 +135,7 @@ export function planCheckFile(
     ...(repair ? ["", "## Problems of the plan check", "", ...(found.length ? found.map(problemLine) : ["(none)"])] : []),
     "",
   ].join("\n");
-  const plan = (["plan", "design", "spec", "tasks"] as const)
+  const plan = (["card", "brief", "plan", "design", "spec", "tasks"] as const)
     .flatMap((d) => (docs[d] === undefined ? [] : [`### ${d}.md\n\n${(docs[d] as string).trimEnd()}\n`]))
     .join("\n");
   const enc = (s: string) => new TextEncoder().encode(s).length;

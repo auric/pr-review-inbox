@@ -83,7 +83,8 @@ export type QuestionSource = (typeof QUESTION_SOURCES)[number];
 export const TASK_RUN_KINDS = ["interview", "spec", "implement"] as const;
 export type TaskRunKind = (typeof TASK_RUN_KINDS)[number];
 
-export const TASK_DOCS = ["design", "spec", "tasks", "plan"] as const;
+// part-session.md section 2.19: card (small) and brief (medium). plan: a small plan stored before PS9.
+export const TASK_DOCS = ["design", "spec", "tasks", "plan", "brief", "card"] as const;
 export type TaskDoc = (typeof TASK_DOCS)[number];
 
 // The run limits (limits.md decision 3). Settings > App "Run limits" holds reviewMinutes and runsAtOnce, Settings > Tasks the rest.

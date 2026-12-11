@@ -723,7 +723,7 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
 
 describe("answers (spec.md sections 6.2 and 6.11, AC-B2 and AC-B3)", () => {
   test(
-    "AC-B2: Use the recommended answers stores them and starts the spec run; the plan is small with plan.md",
+    "AC-B2: Use the recommended answers stores them and starts the spec run; the plan is small with the task card",
     async () => {
       const h = await setup();
       const t = await h.toPlan();
@@ -739,10 +739,9 @@ describe("answers (spec.md sections 6.2 and 6.11, AC-B2 and AC-B3)", () => {
       expect(spec?.stdin).toContain("- ./context/answers.md holds the user's answers to the questions of the interview.");
       expect(spec?.stdin).toContain("- Line budget: 400 changed lines per pull request");
       expect(t).toMatchObject({ state: "spec_draft", size: "small", sizeBy: "claude", baseCommit: h.remote.target, blocked: null });
-      expect(Object.keys(t.docs ?? {}).sort()).toEqual(["plan", "version"]);
-      expect(t.docs?.plan).toStartWith(
-        `# Plan: ${ISSUE_KEY} ${SUMMARY}\n\n## Integration map\n\n- README.md:1: change — Echo: the title line.\n`,
-      );
+      // part-session.md section 2.19: a small plan is the task card.
+      expect(Object.keys(t.docs ?? {}).sort()).toEqual(["card", "version"]);
+      expect(t.docs?.card).toStartWith(`# Card: ${ISSUE_KEY} ${SUMMARY}\n\n## Tasks\n\nSize: small\n`);
       expect(t.plan).toEqual({
         proposed: "small",
         minimum: "small",
@@ -901,7 +900,7 @@ describe("answers (spec.md sections 6.2 and 6.11, AC-B2 and AC-B3)", () => {
       }
       const docs = await h.json<TaskConflict>(`/api/tasks/${p.id}/docs`, {
         method: "PUT",
-        body: { version: p.version - 1, doc: "plan", text: "x" },
+        body: { version: p.version - 1, doc: "card", text: "x" },
       });
       expect(docs.status).toBe(409);
       expect((await h.json(`/api/tasks/${p.id}/answers`, { body: { version: p.version, answers: [] } })).status).toBe(409);
@@ -923,14 +922,16 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
             { path: "src/gone.ts", line: null, symbol: "", kind: "caller", what: "Gone." },
             { path: "README.md", line: 99, symbol: "", kind: "test", what: "Past the end." },
           ],
+          // The brief of a medium plan shows the map. The card of a small plan has none.
+          size: "medium",
         }),
       });
       const t = await h.toPlan();
       const at = h.remote.target.slice(0, 12);
       expect(t.plan?.missing).toBe(2);
-      expect(t.docs?.plan).toContain(`- src/gone.ts: caller — Gone. (not found at ${at})`);
-      expect(t.docs?.plan).toContain(`- README.md:99: test to extend — Past the end. (not found at ${at})`);
-      expect(t.docs?.plan).toContain("- README.md:1: change — The title.\n");
+      expect(t.docs?.brief).toContain(`- src/gone.ts: caller — Gone. (not found at ${at})`);
+      expect(t.docs?.brief).toContain(`- README.md:99: test to extend — Past the end. (not found at ${at})`);
+      expect(t.docs?.brief).toContain("- README.md:1: change — The title.\n");
       const spec = h.runs(t.id)[1];
       expect(spec?.status).toBe("incomplete");
       expect((JSON.parse(spec?.summary_json ?? "{}") as { coverage: { skipped: string[] } }).coverage.skipped).toEqual([
@@ -999,6 +1000,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
           parts: [{ ...part, tasks: [{ ...part?.tasks[0], files }] }],
           contracts: [{ name: "flush()", path: "src/cache/gone.ts", change: "change", users: "the writer", compat: "The old call stays." }],
           risks: [{ text: "A reader sees a partial batch.", check: "tests/flush.test.ts" }],
+          size: "medium",
         }),
       });
       const t = await h.toPlan();
@@ -1017,9 +1019,9 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect(t.plan?.missing).toBe(1);
       expect(t.plan?.contracts).toMatchObject([{ name: "flush()", path: "src/cache/gone.ts", change: "change", part: null }]);
       expect(t.plan?.risks).toEqual([{ text: "A reader sees a partial batch.", check: "tests/flush.test.ts", part: null }]);
-      expect(t.docs?.plan).toContain("- src/cache/flush.ts:1 `flush`: change — The flush.\n");
-      expect(t.docs?.plan).toContain("- README.md:1 `nothing`: caller — The title. (`nothing` is not in this file)\n");
-      expect(t.docs?.plan).toContain(
+      expect(t.docs?.brief).toContain("- src/cache/flush.ts:1 `flush`: change — The flush.\n");
+      expect(t.docs?.brief).toContain("- README.md:1 `nothing`: caller — The title. (`nothing` is not in this file)\n");
+      expect(t.docs?.brief).toContain(
         `## Contracts and risks\n\n- Contract \`flush()\` (change) in src/cache/gone.ts (not found at ${at}): users: the writer. Compat: The old call stays.\n- Risk: A reader sees a partial batch. Caught by: tests/flush.test.ts\n\n## Change\n`,
       );
       // step.md of a build step reads the stored plan.
@@ -1032,7 +1034,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect(spec?.status).toBe("incomplete");
       expect((JSON.parse(spec?.summary_json ?? "{}") as { coverage: { skipped: string[] } }).coverage.skipped).toEqual(texts);
       // AC-B93: the app checks never block the approval.
-      const body = { version: t.version, size: "small", commands: ["new-1"], warning: true };
+      const body = { version: t.version, size: "medium", commands: ["new-1"], warning: true };
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body });
       expect([ok.status, ok.body.state, ok.body.plan?.checks.length]).toEqual([200, "implementing", 6]);
     },
@@ -1052,7 +1054,8 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
         "medium",
         ["Set to medium: it changes the database."],
       ]);
-      expect(Object.keys(t.docs ?? {}).sort()).toEqual(["design", "spec", "tasks", "version"]);
+      // part-session.md section 2.19: a medium plan is one brief.
+      expect(Object.keys(t.docs ?? {}).sort()).toEqual(["brief", "version"]);
       expect(t.strip.steps).toEqual(["Questions", "Plan", "Build", "Done"]);
       for (const path of ["size", "plan"]) {
         const r = await h.json<TaskConflict>(`/api/tasks/${t.id}/${path}`, { body: { version: t.version, size: "small", commands: [] } });
@@ -1498,21 +1501,21 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
     async () => {
       const h = await setup();
       const t = await h.toPlan();
-      const plan = t.docs?.plan ?? "";
+      const plan = t.docs?.card ?? "";
       const added = `${plan}\n### [ ] T1.2 Second task\nFiles: README.md\nRun: tests/readme.test.ts\nDone when: The test passes.\n`;
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/docs`, {
         method: "PUT",
-        body: { version: t.version, doc: "plan", text: added },
+        body: { version: t.version, doc: "card", text: added },
       });
-      expect([ok.status, ok.body.docs?.plan, ok.body.docs?.version]).toEqual([200, added, (t.docs?.version ?? 0) + 1]);
+      expect([ok.status, ok.body.docs?.card, ok.body.docs?.version]).toEqual([200, added, (t.docs?.version ?? 0) + 1]);
       const broken = added.replace("Done when: The test passes.\n", "");
       const line = broken.split("\n").indexOf("### [ ] T1.2 Second task") + 1;
       const bad = await h.json<ApiError & { line: number }>(`/api/tasks/${t.id}/docs`, {
         method: "PUT",
-        body: { version: ok.body.version, doc: "plan", text: broken },
+        body: { version: ok.body.version, doc: "card", text: broken },
       });
-      expect([bad.status, bad.body]).toEqual([422, { error: `Fix line ${line} of plan.md: a task needs a "Done when" line.`, line }]);
-      expect((await h.get(t.id)).docs?.plan).toBe(added);
+      expect([bad.status, bad.body]).toEqual([422, { error: `Fix line ${line} of card.md: a task needs a "Done when" line.`, line }]);
+      expect((await h.get(t.id)).docs?.card).toBe(added);
       const wrong = await h.json<TaskConflict>(`/api/tasks/${t.id}/docs`, {
         method: "PUT",
         body: { version: ok.body.version, doc: "tasks", text: "x" },
@@ -1520,10 +1523,20 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
       expect([wrong.status, wrong.body.error]).toEqual([409, "A small plan has no tasks.md."]);
       const medium = await h.json<TaskDto>(`/api/tasks/${t.id}/size`, { body: { version: ok.body.version, size: "medium" } });
       expect([medium.status, medium.body.size, medium.body.sizeBy]).toEqual([200, "medium", "user"]);
-      expect(medium.body.docs?.design).toContain("## Decision\n\nEcho: change the title line.\n");
-      expect(medium.body.docs?.tasks).toContain("Size: medium");
-      expect(medium.body.docs?.tasks).toContain("### [ ] T1.2 Second task");
-      expect(medium.body.docs?.plan).toBeUndefined();
+      expect(medium.body.docs?.brief).toContain("## Change\n\nEcho: change the title line.\n");
+      expect(medium.body.docs?.brief).toContain("Size: medium");
+      expect(medium.body.docs?.brief).toContain("### [ ] T1.2 Second task");
+      expect(medium.body.docs?.card).toBeUndefined();
+      // A large plan has the full spec. The tasks keep the edit.
+      const large = await h.json<TaskDto>(`/api/tasks/${t.id}/size`, { body: { version: medium.body.version, size: "large" } });
+      expect([
+        large.status,
+        Object.keys(large.body.docs ?? {})
+          .filter((k) => k !== "version")
+          .sort(),
+      ]).toEqual([200, ["design", "spec", "tasks"]]);
+      expect(large.body.docs?.design).toContain("## Decision\n\nEcho: change the title line.\n");
+      expect(large.body.docs?.tasks).toContain("### [ ] T1.2 Second task");
     },
     SLOW,
   );

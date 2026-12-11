@@ -16,19 +16,28 @@ import {
   checkPlan,
   convertDocs,
   type Docs,
+  docNames,
+  docsLevel,
   mapLine,
   type Plan,
+  type PlanLevel,
+  parseBrief,
+  parseCard,
+  parseDoc,
   parsePlan,
   parseTasks,
   partStepFile,
   renderDocs,
+  renderLevel,
   sizeFloor,
+  sizeLevel,
   stepFile,
   symbolName,
   tasksBody,
+  tickDoc,
   toPlan,
 } from "../../src/server/tasks/plan";
-import { type SpecResult, specResult, stepStrip } from "../../src/shared/task";
+import { type SpecResult, specResult, stepStrip, TASK_SIZES, type TaskSize } from "../../src/shared/task";
 
 for (const m of ["tasks/plan", "review/git"])
   console.log(`plan.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -182,13 +191,49 @@ describe("the stored plan", () => {
   });
 });
 
-describe("rendering (spec.md section 6.4)", () => {
-  test("small: one plan.md with the three sections; patterns first in the map; a missing entry carries the mark", () => {
+describe("rendering (spec.md section 6.4, part-session.md section 2.19)", () => {
+  test("PS9 levels: small gets the card, medium the brief, large design.md, spec.md, and tasks.md", () => {
+    const p = planOf();
+    expect(Object.keys(renderDocs("K-1", "T", "small", p))).toEqual(["card"]);
+    expect(Object.keys(renderDocs("K-1", "T", "medium", p))).toEqual(["brief"]);
+    expect(Object.keys(renderDocs("K-1", "T", "large", p)).sort()).toEqual(["design", "spec", "tasks"]);
+    expect([docNames("small"), docNames("medium"), docNames("large")]).toEqual([["card"], ["brief"], ["design", "spec", "tasks"]]);
+    // Stored docs keep their level. A small plan stored before PS9 holds plan.md, a medium one the full files.
+    expect(docsLevel({ card: "" })).toBe("card");
+    expect(docsLevel({ brief: "" })).toBe("brief");
+    expect(docsLevel({ plan: "" })).toBe("plan");
+    expect(docsLevel({ design: "", spec: "", tasks: "" })).toBe("full");
+    expect(["card", "brief", "plan", "full"].map((l) => tickDoc(l as PlanLevel))).toEqual(["card", "brief", "plan", "tasks"]);
+  });
+
+  test("small: the card holds the goal, acceptance, tests, and tasks; no map and no change", () => {
     const docs = renderDocs("ABC-12", "Trim names", "small", planOf({}, [false, false, true]));
-    expect(Object.keys(docs)).toEqual(["plan"]);
-    const text = docs.plan as string;
+    const text = docs.card as string;
     expect(text.split("\n").filter((l) => l.startsWith("#"))).toEqual([
-      "# Plan: ABC-12 Trim names",
+      "# Card: ABC-12 Trim names",
+      "## Tasks",
+      "## Part 1: Name type (kind: contract)",
+      "### [ ] T1.1 Trim in the type",
+      "### [ ] T1.2 Add the cases",
+      "## Part 2: Form (kind: part)",
+      "### [ ] T2.1 Show it",
+    ]);
+    expect(text).toContain("Goal: The name type trims.\n\nAcceptance:\n- [ ] A1.1 A name with outer spaces is trimmed.");
+    expect(text).toContain("Tests:\n- ");
+    expect(text).toContain("Size: small\n");
+    expect(text).not.toContain("src/text.ts:3");
+    expect(text).not.toContain("Trim spaces at both ends");
+    const r = parseCard(text, planOf().parts);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.parts).toEqual(planOf().parts);
+  });
+
+  test("medium: one brief.md with the three sections; patterns first in the map; a missing entry carries the mark", () => {
+    const docs = renderDocs("ABC-12", "Trim names", "medium", planOf({}, [false, false, true]));
+    expect(Object.keys(docs)).toEqual(["brief"]);
+    const text = docs.brief as string;
+    expect(text.split("\n").filter((l) => l.startsWith("#"))).toEqual([
+      "# Brief: ABC-12 Trim names",
       "## Integration map",
       "## Contracts and risks",
       "## Change",
@@ -207,10 +252,17 @@ describe("rendering (spec.md section 6.4)", () => {
       `- tests/user.test.ts: test to extend — Extend the name cases. (not found at ${BASE.slice(0, 12)})`,
     ]);
     expect(text).toContain("## Change\n\nTrim spaces at both ends of a user name.\nKeep the inner spaces.\n");
+    expect(text).toContain("Size: medium\n");
+    // The plan.md of a small plan stored before PS9 has the same sections under "# Plan:".
+    const legacy = renderLevel("ABC-12", "Trim names", "plan", planOf(), "small").plan as string;
+    expect(legacy.split("\n")[0]).toBe("# Plan: ABC-12 Trim names");
+    expect(legacy.replace("# Plan:", "# Brief:").replace("Size: small", "Size: medium")).toBe(
+      renderDocs("ABC-12", "Trim names", "medium", planOf()).brief as string,
+    );
   });
 
-  test("medium and large: design.md, spec.md, and tasks.md; empty prose sections say None.", () => {
-    const docs = renderDocs("ABC-12", "Trim names", "medium", planOf({ design: { decision: "D.", alternatives: "", risks: "R." } }));
+  test("large: design.md, spec.md, and tasks.md; empty prose sections say None.", () => {
+    const docs = renderDocs("ABC-12", "Trim names", "large", planOf({ design: { decision: "D.", alternatives: "", risks: "R." } }));
     expect(Object.keys(docs).sort()).toEqual(["design", "spec", "tasks"]);
     expect(docs.design).toContain("## Decision\n\nD.\n");
     expect(docs.design).not.toContain("## Alternatives");
@@ -218,7 +270,7 @@ describe("rendering (spec.md section 6.4)", () => {
     expect(docs.tasks?.split("\n").slice(0, 7)).toEqual([
       "# Tasks: ABC-12 Trim names",
       "",
-      "Size: medium",
+      "Size: large",
       "Estimate: 2 parts, about 120 changed lines, 3 files, modules: api, web",
       "Flags: none",
       "Unknowns: none",
@@ -227,9 +279,9 @@ describe("rendering (spec.md section 6.4)", () => {
   });
 
   test("a prose line that starts with # cannot start a section", () => {
-    const docs = renderDocs("ABC-12", "T", "small", planOf({ change: "## Tasks\nreal text" }));
-    expect((docs.plan as string).split("\n").filter((l) => l === "## Tasks")).toHaveLength(1);
-    expect(docs.plan).toContain("\\## Tasks\nreal text");
+    const docs = renderDocs("ABC-12", "T", "medium", planOf({ change: "## Tasks\nreal text" }));
+    expect((docs.brief as string).split("\n").filter((l) => l === "## Tasks")).toHaveLength(1);
+    expect(docs.brief).toContain("\\## Tasks\nreal text");
   });
 
   test("mapLine keeps one line and drops backticks from the symbol", () => {
@@ -267,8 +319,8 @@ describe("rendering (spec.md section 6.4)", () => {
     return p;
   };
 
-  test("AC-B94: plan.md shows one line per contract, then per risk, right after the map", () => {
-    const text = renderDocs("ABC-12", "Trim names", "small", withContracts()).plan as string;
+  test("AC-B94: brief.md shows one line per contract, then per risk, right after the map", () => {
+    const text = renderDocs("ABC-12", "Trim names", "medium", withContracts()).brief as string;
     expect(
       text
         .split("\n")
@@ -276,14 +328,27 @@ describe("rendering (spec.md section 6.4)", () => {
         .slice(0, 4),
     ).toEqual(["## Integration map", "## Contracts and risks", "## Change", "## Tasks"]);
     expect(text).toContain(`\n${SECTION}\n## Change\n`);
-    expect("parts" in parsePlan(text, [])).toBe(true);
+    expect("parts" in parseBrief(text, [])).toBe(true);
+  });
+
+  test("AC-B94: the card shows the contracts and risks before its Tasks section, only when it has any", () => {
+    const text = renderDocs("ABC-12", "Trim names", "small", withContracts()).card as string;
+    expect(
+      text
+        .split("\n")
+        .filter((l) => l.startsWith("## "))
+        .slice(0, 2),
+    ).toEqual(["## Contracts and risks", "## Tasks"]);
+    expect(text).toContain(`# Card: ABC-12 Trim names\n\n${SECTION}\n## Tasks\n\nSize: small\n`);
+    expect("parts" in parseCard(text, [])).toBe(true);
+    expect(renderDocs("ABC-12", "Trim names", "small", planOf()).card).not.toContain("Contracts and risks");
   });
 
   test("AC-B94: design.md shows the section after the map and the Rollout section with design.risks", () => {
     const docs = renderDocs(
       "ABC-12",
       "Trim names",
-      "medium",
+      "large",
       withContracts({ design: { decision: "D.", alternatives: "A.", risks: "Flag x." } }),
     );
     const design = docs.design as string;
@@ -310,11 +375,17 @@ describe("tasks grammar (spec.md section 6.4)", () => {
     if ("error" in r) throw new Error(r.error);
     expect(r.parts).toEqual(p.parts);
     expect(`# Tasks: ABC-12 Trim names\n\n${tasksBody({ ...p, parts: r.parts }, "large")}`).toBe(text);
-    // plan.md holds the same grammar in its Tasks section.
-    const plan = renderDocs("ABC-12", "Trim names", "small", p).plan as string;
-    const q = parsePlan(plan, p.parts);
-    if ("error" in q) throw new Error(q.error);
-    expect(q.parts).toEqual(p.parts);
+    // The card, the brief, and the plan.md of before PS9 hold the same grammar in their Tasks section.
+    for (const [doc, text] of [
+      ["card", renderDocs("ABC-12", "Trim names", "small", p).card],
+      ["brief", renderDocs("ABC-12", "Trim names", "medium", p).brief],
+      ["plan", renderLevel("ABC-12", "Trim names", "plan", p, "small").plan],
+    ] as const) {
+      const q = parseDoc(doc, text as string, p.parts);
+      if (!q || "error" in q) throw new Error(`${doc}: ${q?.error}`);
+      expect(q.parts).toEqual(p.parts);
+    }
+    expect(parseDoc("design", "# Design", p.parts)).toBeNull();
   });
 
   test("an added part has no line estimate; an edited title and file list parse back", () => {
@@ -362,60 +433,113 @@ describe("tasks grammar (spec.md section 6.4)", () => {
     expect(parseTasks(good.replace("# Tasks: K-1 T", "# Plan"), [])).toMatchObject({ line: 1 });
   });
 
-  test("plan.md needs its three sections in order", () => {
-    const plan = renderDocs("K-1", "T", "small", planOf()).plan as string;
-    const r = parsePlan(plan.replace("## Change", "## Changes"), []);
-    expect("error" in r && r.error).toContain('plan.md: the file needs the "## Change" section');
+  test("brief.md and plan.md need their three sections in order; the card needs its Tasks section", () => {
+    const brief = renderDocs("K-1", "T", "medium", planOf()).brief as string;
+    const r = parseBrief(brief.replace("## Change", "## Changes"), []);
+    expect("error" in r && r.error).toContain('brief.md: the file needs the "## Change" section');
+    const plan = renderLevel("K-1", "T", "plan", planOf(), "small").plan as string;
+    const q = parsePlan(plan.replace("## Change", "## Changes"), []);
+    expect("error" in q && q.error).toContain('plan.md: the file needs the "## Change" section');
+    const card = renderDocs("K-1", "T", "small", planOf()).card as string;
+    const c = parseCard(card.replace("## Tasks", "## Task list"), []);
+    expect("error" in c && c.error).toContain('card.md: the file needs the "## Tasks" section');
+    expect(parseCard(card.replace("# Card:", "# Plan:"), [])).toMatchObject({ line: 1 });
   });
 });
 
 describe("size change of the files", () => {
-  const docsOf = (size: "small" | "medium", p: Plan): Docs => ({
-    ...renderDocs("K-1", "T", size, p),
+  const docsOf = (size: TaskSize, p: Plan): Docs => ({ ...renderDocs("K-1", "T", size, p), version: 1, parsed: p, approved: false });
+  // The docs of a plan stored before PS9: a small plan.md, or the full files of a medium plan.
+  const legacyOf = (size: "small" | "medium", p: Plan): Docs => ({
+    ...renderLevel("K-1", "T", size === "small" ? "plan" : "full", p, size),
     version: 1,
     parsed: p,
     approved: false,
   });
 
-  test("small to medium: the edited Change text becomes the Decision, and the tasks keep their edits", () => {
+  test("medium to large: the edited Change text becomes the Decision, and the tasks keep their edits", () => {
     const p = planOf();
-    const d = docsOf("small", p);
-    d.plan = (d.plan as string).replace("Keep the inner spaces.", "Keep the inner spaces. Edited.").replace("Show it", "Show it now");
-    const out = convertDocs("K-1", "T", "small", "medium", d);
+    const d = docsOf("medium", p);
+    d.brief = (d.brief as string).replace("Keep the inner spaces.", "Keep the inner spaces. Edited.").replace("Show it", "Show it now");
+    const out = convertDocs("K-1", "T", "medium", "large", d);
     expect(Object.keys(out).sort()).toEqual(["design", "spec", "tasks"]);
     expect(out.design).toContain("## Decision\n\nTrim spaces at both ends of a user name.\nKeep the inner spaces. Edited.\n");
-    expect(out.tasks).toContain("Size: medium");
+    expect(out.tasks).toContain("Size: large");
     expect(out.tasks).toContain("### [ ] T2.1 Show it now");
     const r = parseTasks(out.tasks as string, p.parts);
     expect("parts" in r).toBe(true);
   });
 
-  test("medium to small and back keeps the Decision; medium to large changes the Size line only", () => {
+  test("large to medium keeps the Decision; a medium plan stored before PS9 changes only the Size line to large", () => {
     const p = planOf({ design: { decision: "Decide it.", alternatives: "", risks: "" } });
-    const m = docsOf("medium", p);
-    const small = convertDocs("K-1", "T", "medium", "small", m);
-    expect(small.plan).toContain("## Change\n\nDecide it.\n");
-    expect("parts" in parsePlan(small.plan as string, p.parts)).toBe(true);
+    const l = docsOf("large", p);
+    const medium = convertDocs("K-1", "T", "large", "medium", l);
+    expect(medium.brief).toContain("## Change\n\nDecide it.\n");
+    expect("parts" in parseBrief(medium.brief as string, p.parts)).toBe(true);
+    const m = legacyOf("medium", p);
     const large = convertDocs("K-1", "T", "medium", "large", m);
     expect(large.tasks).toBe((m.tasks as string).replace("Size: medium", "Size: large"));
     expect(large.design).toBe(m.design);
   });
 
-  test("AC-B94: the edited Contracts and risks text moves from small to medium and back", () => {
+  test("small to medium: the card edits stay, and the map, change, and contracts come from the stored plan", () => {
     const p = planOf({ risks: [{ text: "A slow query.", check: "tests/perf.test.ts", part: null }] });
     const d = docsOf("small", p);
-    expect(d.plan).toContain("## Contracts and risks\n\n- Risk: A slow query. Caught by: tests/perf.test.ts\n");
-    d.plan = (d.plan as string).replace("- Risk: A slow query.", "- Risk: A slow query. Edited.");
-    const medium = convertDocs("K-1", "T", "small", "medium", d);
-    expect(medium.design).toContain("## Integration map\n\n- src/text.ts:3");
-    expect(medium.design).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited. Caught by: tests/perf.test.ts\n\n## Decision");
-    const small = convertDocs("K-1", "T", "medium", "small", { ...d, ...medium });
-    expect(small.plan).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited. Caught by: tests/perf.test.ts\n\n## Change");
-    expect("parts" in parsePlan(small.plan as string, p.parts)).toBe(true);
+    d.card = (d.card as string).replace("Show it", "Show it now").replace("- Risk: A slow query.", "- Risk: A slow query. Edited.");
+    const out = convertDocs("K-1", "T", "small", "medium", d);
+    expect(out.brief).toContain("## Integration map\n\n- src/text.ts:3");
+    expect(out.brief).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited. Caught by: tests/perf.test.ts\n\n## Change");
+    expect(out.brief).toContain("## Change\n\nTrim spaces at both ends of a user name.\nKeep the inner spaces.\n");
+    expect(out.brief).toContain("### [ ] T2.1 Show it now");
+    // Back to small: the card keeps the edited section and the tasks.
+    const back = convertDocs("K-1", "T", "medium", "small", { ...d, card: undefined, ...out });
+    expect(back.card).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited.");
+    expect(back.card).toContain("### [ ] T2.1 Show it now");
+  });
+
+  test("AC-B94: the edited Contracts and risks text moves from medium to large and back", () => {
+    const p = planOf({ risks: [{ text: "A slow query.", check: "tests/perf.test.ts", part: null }] });
+    const d = docsOf("medium", p);
+    expect(d.brief).toContain("## Contracts and risks\n\n- Risk: A slow query. Caught by: tests/perf.test.ts\n");
+    d.brief = (d.brief as string).replace("- Risk: A slow query.", "- Risk: A slow query. Edited.");
+    const large = convertDocs("K-1", "T", "medium", "large", d);
+    expect(large.design).toContain("## Integration map\n\n- src/text.ts:3");
+    expect(large.design).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited. Caught by: tests/perf.test.ts\n\n## Decision");
+    const medium = convertDocs("K-1", "T", "large", "medium", { version: 1, parsed: p, approved: false, ...large });
+    expect(medium.brief).toContain("## Contracts and risks\n\n- Risk: A slow query. Edited. Caught by: tests/perf.test.ts\n\n## Change");
+    expect("parts" in parseBrief(medium.brief as string, p.parts)).toBe(true);
     // A plan file stored before the section exists gets the section from the plan.
-    const old = { ...d, plan: (d.plan as string).replace(/## Contracts and risks\n\n.*\n\n/, "") };
+    const old = legacyOf("small", p);
+    old.plan = (old.plan as string).replace(/## Contracts and risks\n\n.*\n\n/, "");
     expect(old.plan).not.toContain("Contracts and risks");
-    expect(convertDocs("K-1", "T", "small", "medium", old).design).toContain("## Contracts and risks\n\n- Risk: A slow query. Caught by:");
+    expect(convertDocs("K-1", "T", "small", "large", old).design).toContain("## Contracts and risks\n\n- Risk: A slow query. Caught by:");
+  });
+
+  // part-session.md section 2.19: every pair of levels, and the levels of before PS9 as the source. Each result parses and keeps the
+  // tasks with their edits and ticks.
+  test("every size change gives files that parse and keep the tasks", () => {
+    const p = planOf({ risks: [{ text: "A slow query.", check: "tests/perf.test.ts", part: 2 }] });
+    const sources: [string, TaskSize, Docs][] = [
+      ...TASK_SIZES.map((s): [string, TaskSize, Docs] => [s, s, docsOf(s, p)]),
+      ["plan.md of before PS9", "small", legacyOf("small", p)],
+      ["full files of a medium plan of before PS9", "medium", legacyOf("medium", p)],
+    ];
+    for (const [name, from, src] of sources) {
+      const doc = tickDoc(docsLevel(src));
+      const edited = { ...src, [doc]: (src[doc] as string).replace("### [ ] T1.1 Trim in the type", "### [x] T1.1 Trim it now") };
+      for (const to of TASK_SIZES.filter((s) => s !== from)) {
+        const out = convertDocs("K-1", "T", from, to, edited);
+        expect(Object.keys(out).sort()).toEqual([...docNames(to)].sort());
+        const r = parseDoc(tickDoc(sizeLevel(to)), out[tickDoc(sizeLevel(to))] as string, p.parts);
+        if (!r || "error" in r) throw new Error(`${name} to ${to}: ${r?.error}`);
+        expect(r.parts.flatMap((x) => x.tasks.map((t) => `${t.id} ${t.title} ${t.ticked}`))).toEqual([
+          "T1.1 Trim it now true",
+          "T1.2 Add the cases false",
+          "T2.1 Show it false",
+        ]);
+        expect(out[tickDoc(sizeLevel(to))]).toContain(`Size: ${to}\n`);
+      }
+    }
   });
 });
 
@@ -650,7 +774,7 @@ describe("app checks (spec.md section 6.22.2)", () => {
     expect(checkLines(app)).toEqual(app.checks.slice(0, 6).map((c) => c.text));
   });
 
-  test("AC-B91: the plan takes the moved lines and the marks; plan.md and step.md show them", async () => {
+  test("AC-B91: the plan takes the moved lines and the marks; brief.md and step.md show them", async () => {
     const { r, base, app } = await run({
       map: [entry("src/a.ts", 120, "moved"), entry("src/a.ts", 120, "many"), entry("src/a.ts", 10, "absentName")],
     });
@@ -661,7 +785,7 @@ describe("app checks (spec.md section 6.22.2)", () => {
       [120, undefined, "far", false],
       [10, undefined, "absent", false],
     ]);
-    const text = renderDocs("ABC-12", "T", "small", p).plan as string;
+    const text = renderDocs("ABC-12", "T", "medium", p).brief as string;
     expect(text).toContain("- src/a.ts:188 `moved`: change — W.\n");
     expect(text).toContain("- src/a.ts:120 `many`: change — W. (`many` is not near this line)\n");
     expect(text).toContain("- src/a.ts:10 `absentName`: change — W. (`absentName` is not in this file)\n");
@@ -924,7 +1048,7 @@ describe("the external list and the [-] mark in the plan files (task-builder-v2.
     ]);
   });
 
-  test("tasks.md and plan.md end with Outside Claude, and the parse gives the same steps and the [-] mark back", () => {
+  test("tasks.md, the card, and the brief end with Outside Claude, and the parse gives the same steps and the [-] mark back", () => {
     const moved = outsideT12(planOf({ external: kinds }));
     const body = tasksBody(moved, "medium");
     expect(body).toContain("### [-] T1.2 Add the cases");
@@ -942,14 +1066,17 @@ describe("the external list and the [-] mark in the plan files (task-builder-v2.
     );
     const want = { parts: moved.parts, external: moved.external ?? [] };
     expect(parseTasks(`# Tasks: ABC-12 Trim names\n\n${body}`, moved.parts)).toEqual(want);
-    const plan = renderDocs("ABC-12", "Trim names", "small", moved).plan as string;
-    expect(parsePlan(plan, moved.parts)).toEqual(want);
-    // The size change keeps the section, and both directions parse.
-    const docs: Docs = { ...renderDocs("ABC-12", "Trim names", "small", moved), version: 1, parsed: moved, approved: false };
-    const medium = convertDocs("ABC-12", "Trim names", "small", "medium", docs);
-    expect(parseTasks(medium.tasks as string, moved.parts)).toEqual(want);
-    const back = convertDocs("ABC-12", "Trim names", "medium", "small", { ...docs, ...medium });
-    expect(parsePlan(back.plan as string, moved.parts)).toEqual(want);
+    const card = renderDocs("ABC-12", "Trim names", "small", moved).card as string;
+    expect(parseCard(card, moved.parts)).toEqual(want);
+    // The size change keeps the section, and every direction parses.
+    const docs: Docs = { ...renderDocs("ABC-12", "Trim names", "medium", moved), version: 1, parsed: moved, approved: false };
+    expect(parseBrief(docs.brief as string, moved.parts)).toEqual(want);
+    const large = convertDocs("ABC-12", "Trim names", "medium", "large", docs);
+    expect(parseTasks(large.tasks as string, moved.parts)).toEqual(want);
+    const back = convertDocs("ABC-12", "Trim names", "large", "medium", { ...docs, brief: undefined, ...large });
+    expect(parseBrief(back.brief as string, moved.parts)).toEqual(want);
+    const small = convertDocs("ABC-12", "Trim names", "medium", "small", docs);
+    expect(parseCard(small.card as string, moved.parts)).toEqual(want);
   });
 
   test("a host with parentheses and an empty title still render a line that parses", () => {

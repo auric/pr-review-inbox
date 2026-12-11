@@ -5,13 +5,13 @@
 // <task dir>/files/claude/<run>/ at the run end, skips links, keeps the caps, and serves each kept file as a download. The fake CLI
 // writes the files. No test starts the real CLI or reaches a forge.
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { collectOut, OUT, OUT_LINE, outDir, outsideRepo, patchStep } from "../../src/server/tasks/implement";
 import { taskDto } from "../../src/server/tasks/tasks";
-import type { Worktree } from "../../src/server/tasks/worktree";
+import { CARD, type Worktree } from "../../src/server/tasks/worktree";
 import { OUT_FILE_BYTES, OUT_FILES_MAX, type OutDetail } from "../../src/shared/task";
 import { type Call, cleanupAll, SLOW, type Step, setup, TEST_FILE, TODO, WORKS } from "./loop-fixture";
 import { builtTask, cleanup } from "./update-fixture";
@@ -216,5 +216,27 @@ describe("collectOut: lstat on each level, no link, and the caps", () => {
     mkdirSync(join(c.d, "elsewhere"));
     symlinkSync(join(c.d, "elsewhere"), c.from, "junction");
     expect(outsideRepo(wt, new Map())).toEqual([OUT]);
+  });
+
+  // part-session.md section 2.19: Claude may tick ./card.md. A link or a second name of the card still fails.
+  test("the path check skips a regular ./card.md; a folder, a junction, or a hard link named card.md fails", () => {
+    const c = fresh();
+    const part = join(c.d, "part");
+    const wt = { dir: part } as Worktree;
+    const card = join(part, CARD);
+    writeFileSync(card, "# Card: K-1 T\n");
+    expect(outsideRepo(wt, new Map())).toEqual([]);
+    rmSync(card);
+    mkdirSync(card);
+    writeFileSync(join(card, "x.md"), "x");
+    expect(outsideRepo(wt, new Map())).toEqual([`${CARD}/x.md`]);
+    rmSync(card, { recursive: true });
+    mkdirSync(join(c.d, "elsewhere"));
+    symlinkSync(join(c.d, "elsewhere"), card, "junction");
+    expect(outsideRepo(wt, new Map())).toEqual([CARD]);
+    rmSync(card, { recursive: true });
+    writeFileSync(join(c.d, "other.md"), "other");
+    linkSync(join(c.d, "other.md"), card);
+    expect(outsideRepo(wt, new Map())).toEqual([CARD]);
   });
 });

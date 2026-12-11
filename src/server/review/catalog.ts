@@ -1426,7 +1426,9 @@ export const specRules = (budget: number, platform: string = process.platform, t
   "When the tests need a service, such as a database, make its setup the first task.",
   // spec.md section 6.21 (D2).
   "List in testing.allow each command that the implement steps must run themselves. Examples are the remote build and the copy to the build host that a skill describes. Make each pattern as narrow as you can. Give a one-line reason. Never list git, a shell, or the Bitbucket or Jira host.",
-  "Propose a size. Small: one pull request under the budget, with no schema or API change. Medium: one code pull request after a plan review. Large: more code pull requests.",
+  // part-session.md section 2.19: the plan level of each size.
+  "Propose a size. Small: one pull request under the budget, with no schema or API change. Its description is the task card: the goal, acceptance, tests, and tasks.",
+  "Medium: one pull request with a short brief and the code. Large: more pull requests, one after another, after the full spec.",
   "Estimate the changed lines of each part from the files that you read. Do not count lock files.",
   `Start with the integration map. ${FIND_CODE} Give path and line for each entry.`,
   "Give each path from the repository root, such as src/app.ts. The app checks each entry against the commit.",
@@ -1443,7 +1445,7 @@ export const specRules = (budget: number, platform: string = process.platform, t
   "In contracts, list each route, table, type, event, config key, or flag that the change adds, changes, or removes.",
   "For each contract, name its users and say in compat how they keep working, or why they break.",
   "In risks, list what can break and the test or check that catches it.",
-  "For small, write only change and leave design and spec null. For medium and large, write design and spec and leave change empty.",
+  "For small and medium, write only change and leave design and spec null. For large, write design and spec.",
   "./context/repo-list.md lists the other repositories that the token can push to. Name one in repos only when the change needs code in it, and say why in reason.",
   "./context/related-work.md lists the commits, PRs, and branches that name the task key.",
   "Use it to find the code that earlier work on this task changed.",

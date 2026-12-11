@@ -286,14 +286,15 @@ async function setup(o: { baseUrl?: string } = {}) {
   const editRows = (run: number) =>
     db.query("SELECT ord, thread, path, old, new, start FROM fix_edit WHERE run = $run ORDER BY ord").all({ run });
   // ps6-ps7-plan.md section 1 item 11: a small task with part 1 on this PR and one interview answer. adopted: 1 for a PR that the
-  // app did not create.
-  const taskPart = (o: { adopted?: number } = {}) => {
+  // app did not create. docs: the stored plan files. part-session.md section 2.19: the default task is from before PS9, so its branch
+  // holds plan.md.
+  const taskPart = (o: { adopted?: number; docs?: Record<string, string> } = {}) => {
     const { id: task } = db
       .query(
-        `INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, created_at, updated_at)
-        VALUES ('PROJ', 'repo', 'T-1', 'Task', 'implementing', 'small', 'main', 'plans/T-1/', 1, 1) RETURNING id`,
+        `INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, docs_json, created_at, updated_at)
+        VALUES ('PROJ', 'repo', 'T-1', 'Task', 'implementing', 'small', 'main', 'plans/T-1/', $docs, 1, 1) RETURNING id`,
       )
-      .get() as { id: number };
+      .get({ docs: JSON.stringify(o.docs ?? { plan: "" }) }) as { id: number };
     db.query(
       `INSERT INTO task_question (task, source, round, ord, text, why, kind, answer_json, asked_at)
       VALUES ($task, 'interview', 1, 0, 'Keep the flush?', 'W.', 'text', '{"choice":null,"text":"ANSWER-CANARY"}', 1)`,
@@ -1189,6 +1190,27 @@ describe("task PR (AC-B386, AC-B396)", () => {
       expect(adopted.stdin).not.toContain("./context/task.md holds");
       expect(adopted.context["task.md"]).toBeUndefined();
       for (const line of PLAN_REPLY_RULES) expect(rlMain(adopted)).not.toContain(line);
+    },
+    SLOW,
+  );
+
+  test(
+    "a reply run on a live small task PR of PS9 holds the stored card as card.md and answers.md in the plan section",
+    async () => {
+      const h = await setup();
+      const card = "# Card: T-1 Task\n\n## Goal\n\nCARD-CANARY: keep the cache flush.";
+      h.taskPart({ docs: { card } });
+      const r = await h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body: { threads: [101] } });
+      expect(r.status).toBe(202);
+      await h.finish(r.body.id);
+      const run = readRecords<Rec>(join(h.root, "calls.jsonl"))
+        .filter((c) => c.argv?.includes("-p"))
+        .at(-1) as Rec;
+      const task = run.context["task.md"] ?? "";
+      expect(task).toContain(`# The plan of the task\n\n## card.md\n\n${card}\n\n## answers.md`);
+      expect(task).toContain("ANSWER-CANARY");
+      for (const line of PLAN_REPLY_RULES) expect(rlMain(run)).toContain(line);
+      expect(run.stdin).toContain("- ./context/task.md holds");
     },
     SLOW,
   );

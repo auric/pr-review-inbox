@@ -3,7 +3,7 @@
 
 // docs/plans/review-v2/self-approved-plans.md sections 3.2 and 5 (SA-2, AC-SA5 to AC-SA12): a large plan that the user approves alone
 // builds as stacked part PRs on the part engine. Part 1 starts from the target, part k builds on part k-1 and targets its branch, and each
-// part commits only the plan.md of its slice. Temp bare remotes, the fake Bitbucket, and the fake CLI. No test starts the real CLI or
+// part takes the card of its slice and commits no plan file. Temp bare remotes, the fake Bitbucket, and the fake CLI. No test starts the real CLI or
 // reaches a forge or Jira. Each push and PR write runs only on a route call, which stands for the user's click.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -24,7 +24,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { stackParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, partDocsOf, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { branchName, LARGE_REPOS_TEXT, specResult, type TaskBlocked } from "../../src/shared/task";
@@ -331,15 +331,18 @@ describe("the stack build (self-approved-plans.md sections 5.2 to 5.6)", () => {
       const pr1 = s.w.prs.get(p1.remotePr as number);
       expect(pr1?.toRef.id).toBe("refs/heads/main");
       expect(pr1?.fromRef.id).toBe(`refs/heads/${B1}`);
-      // AC-SA9: part 1 commits only its own plan slice, and each commit and the PR title name the part.
-      expect((await s.changed(s.base, B1)).filter((f) => f.startsWith("specs/"))).toEqual([`specs/${KEY}/part-1/plan.md`]);
-      expect(await s.subjects(s.base, B1)).toEqual([`${KEY} (part 1 of 3): Add the plan`, `${KEY} (part 1 of 3): Part one`]);
+      // AC-SA9, self-approved-plans.md section 7: part 1 commits no plan file. Its PR text holds the card of its own slice, and each
+      // commit and the PR title name the part.
+      expect((await s.changed(s.base, B1)).filter((f) => f.startsWith("specs/"))).toEqual([]);
+      expect(await s.subjects(s.base, B1)).toEqual([`${KEY} (part 1 of 3): Part one`]);
       expect(pr1?.title).toBe(`${KEY} (part 1 of 3): Part one`);
-      expect(pr1?.description).toContain(`The plan: specs/${KEY}/part-1/plan.md`);
+      expect(pr1?.description).toContain("Tasks:\n- T1.1 ");
+      expect(pr1?.description).not.toContain("T2.1");
+      expect(pr1?.description).not.toContain("The plan:");
       expect(pr1?.description).toContain(`${KEY} (1 of 3): this PR · ${KEY} (2 of 3): next, builds on this PR · ${KEY} (3 of 3): next`);
       expect(pr1?.description).toContain(`Please keep this branch until ${KEY} (2 of 3) moves to the new target.`);
       expect(pr1?.description).not.toContain("Parent:");
-      expect(liveTaskPart(s.db, p1.pr as number)?.plan).toEqual([`specs/${KEY}/part-1/plan.md`]);
+      expect(liveTaskPart(s.db, p1.pr as number)?.plan).toEqual([]);
       expect(s.w.writes).toHaveLength(1);
 
       // AC-SA8: part 2 still waits for the review of part 1. "Start now" overrides the wait.
@@ -363,8 +366,8 @@ describe("the stack build (self-approved-plans.md sections 5.2 to 5.6)", () => {
       const pr2 = s.w.prs.get(partOf(opened.body, 2).remotePr as number);
       expect(pr2?.toRef.id).toBe(`refs/heads/${B1}`);
       expect(await s.remote(["merge-base", `refs/heads/${B2}`, pushed1])).toBe(pushed1);
-      expect((await s.changed(pushed1, B2)).filter((f) => f.startsWith("specs/"))).toEqual([`specs/${KEY}/part-2/plan.md`]);
-      expect(await s.subjects(pushed1, B2)).toEqual([`${KEY} (part 2 of 3): Add the plan`, `${KEY} (part 2 of 3): Part two`]);
+      expect((await s.changed(pushed1, B2)).filter((f) => f.startsWith("specs/"))).toEqual([]);
+      expect(await s.subjects(pushed1, B2)).toEqual([`${KEY} (part 2 of 3): Part two`]);
       expect(pr2?.title).toBe(`${KEY} (part 2 of 3): Part two`);
       expect(pr2?.description).toContain(
         `${KEY} (1 of 3): #${p1.remotePr} (in review) · ${KEY} (2 of 3): this PR · ${KEY} (3 of 3): next, builds on this PR`,
@@ -500,8 +503,6 @@ async function stacked(o: { b: "open" | "built" | "planned"; subtasks?: boolean 
     };
   const wt = (ord: number, branch: string, from: string) =>
     openWorktree({ dataDir, db, project: "PROJ", repo: "repo", task, ord, branch, base: from });
-  const slice = (ord: number) =>
-    partDocsOf(db, t(), { ord, keys_json: JSON.stringify(rows[ord - 1]?.keys), title: `Part ${NAMES[ord - 1]}` })?.plan as string;
   const built = (id: number, head: string, commit: string) =>
     db.query("UPDATE task_part SET head = $head, base_commit = $commit, state = 'self_reviewed' WHERE id = $id").run({ id, head, commit });
   const open = async (id: number) => {
@@ -510,18 +511,17 @@ async function stacked(o: { b: "open" | "built" | "planned"; subtasks?: boolean 
   };
   // Part 1 adds src/a.txt with line 3 "a3". Part 2 changes line 3 to "b3" and adds src/b.txt.
   const lines = (third: string) => `${["line 1", "line 2", third, "line 4"].join("\n")}\n`;
-  const plan1 = `${rows[0]?.specDir}plan.md`;
+  // part-session.md section 2.19: a part of a part plan commits no plan file. Its card stays outside the repository.
   const wa = await wt(1, A, base);
-  await write(wa, { [plan1]: slice(1), "src/a.txt": lines("a3") });
-  const aHead = (await commitStep(wa, `${KEY}: Add a`, WHO, [plan1, "src/a.txt"])) as string;
+  await write(wa, { "src/a.txt": lines("a3") });
+  const aHead = (await commitStep(wa, `${KEY}: Add a`, WHO, ["src/a.txt"])) as string;
   built(pA, aHead, base);
   await open(pA);
   let bHead: string | null = null;
   if (o.b !== "planned") {
-    const plan2 = `${rows[1]?.specDir}plan.md`;
     const wb = await wt(2, B, aHead);
-    await write(wb, { [plan2]: slice(2), "src/a.txt": lines("b3"), "src/b.txt": "b\n" });
-    bHead = (await commitStep(wb, `${KEY}: Add b`, WHO, [plan2, "src/a.txt", "src/b.txt"])) as string;
+    await write(wb, { "src/a.txt": lines("b3"), "src/b.txt": "b\n" });
+    bHead = (await commitStep(wb, `${KEY}: Add b`, WHO, ["src/a.txt", "src/b.txt"])) as string;
     built(pB, bHead, aHead);
     if (o.b === "open") await open(pB);
   }
@@ -629,11 +629,7 @@ describe("updates and merges in a stack plan (self-approved-plans.md section 5.7
         [false, m1],
       ]);
       const head = s.part(s.pB).head as string;
-      expect((await s.cacheGit(["diff", "--name-only", `${m1}...${head}`])).split("\n")).toEqual([
-        `specs/${KEY}/part-2/plan.md`,
-        "src/a.txt",
-        "src/b.txt",
-      ]);
+      expect((await s.cacheGit(["diff", "--name-only", `${m1}...${head}`])).split("\n")).toEqual(["src/a.txt", "src/b.txt"]);
       expect((await s.prs.move(s.db, s.task, s.pB, { ...s.v(), push: true })).status).toBe(202);
       expect(s.prOf(s.pB)?.toRef.id).toBe("refs/heads/main");
       expect([s.part(s.pB).base_branch, s.part(s.pB).pushed]).toEqual(["main", head]);

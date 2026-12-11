@@ -367,8 +367,8 @@ describe("parts at the same time (spec.md section 6.20.6)", () => {
           .trim()
           .split("\n");
         const key = SUBS[i]?.key;
-        // part-session.md section 2.6: one commit per green gate, named after the part.
-        expect(log).toEqual([`${key}: Add the plan`, `${key}: Part ${NAMES[i]}`]);
+        // part-session.md section 2.6: one commit per green gate, named after the part. Section 2.19: the card of a part has no commit.
+        expect(log).toEqual([`${key}: Part ${NAMES[i]}`]);
       }
       // The time of each part from its first step to its last one. At no time do more than two parts build.
       const spans = (

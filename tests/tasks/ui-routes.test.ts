@@ -249,7 +249,10 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
       });
       expect(body?.description).toStartWith("🤖 The feature works.");
       expect(body?.description).toContain("- A1.1 The feature works.");
-      expect(body?.description).toContain(`The plan: specs/${KEY}/plan.md`);
+      // part-session.md section 2.19: the description of a small PR is the card, with the task list at its end.
+      expect(body?.description).toContain("- T1.1 Write the feature");
+      expect(body?.description).toContain("Tasks:\n- T1.1 ");
+      expect(body?.description).not.toContain("The plan: ");
       // The task follows its PR, so the sync reads it; the dropped reviewer is in the step notes.
       const row = s.db.query("SELECT id, followed FROM pull_request WHERE pr_id = 101").get() as { id: number; followed: number };
       expect([after.pr, row.followed]).toEqual([row.id, 1]);
@@ -491,7 +494,7 @@ describe("the small points, the diff, and the run log", () => {
       expect(diff.status).toBe(200);
       const file = diff.body.files.find((f) => f.path === "src/feature.ts");
       expect(file?.rows.map((x) => x.text)).toContain("// Named.");
-      expect(diff.body.files.map((f) => f.path)).toContain(`specs/${KEY}/plan.md`);
+      expect(diff.body.files.map((f) => f.path)).not.toContain(`specs/${KEY}/plan.md`);
       // A second fix of the same points is refused: no point waits.
       expect((await s.post<TaskConflict>(`/parts/${part.id}/fix`)).body.error).toBe("No point waits for a fix.");
       // The run log of the own review: the task route serves it, the PR route does not.

@@ -184,7 +184,7 @@ describe("Start again (AC-B351)", () => {
       expect(s.part().state).toBe("self_reviewed");
       const w = await s.wt();
       const old = await headOf(w);
-      expect((await s.log()).length).toBe(2);
+      expect((await s.log()).length).toBe(1);
       writeFileSync(join(w.repo, "notes.txt"), "kept\n");
       const r = await s.loop.restart(s.db, s.task, partId(s), v(s));
       expect(r.status).toBe(200);
@@ -196,8 +196,8 @@ describe("Start again (AC-B351)", () => {
       expect(notes[1]).toMatch(/^The work that was not committed is in the patch \d+\.patch\.$/);
       const at = (await git([`--git-dir=${w.cache}`, "rev-parse", "--verify", "-q", ref], { env: w.env })).trim();
       expect(at).toBe(old);
-      // runPart wrote the plan commit again, then the build commit: two commits on the part base, not four.
-      expect((await s.log()).map((l) => l.split("|")[1])).toEqual(["K-1: Add the plan", "K-1: Add the feature"]);
+      // The build commit again: one commit on the part base, not two. part-session.md section 2.19: the card has no commit.
+      expect((await s.log()).map((l) => l.split("|")[1])).toEqual(["K-1: Add the feature"]);
       expect(await headOf(w)).not.toBe(old);
       expect(existsSync(join(w.repo, "notes.txt"))).toBe(false);
       // The baseline ran once. The build, the critic, and the own review ran again, the build in a new session with no continue.md.

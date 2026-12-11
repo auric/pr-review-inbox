@@ -32,8 +32,9 @@ const APP = `http://127.0.0.1:${APP_PORT}`;
 // fixtures/jira/issue.json: the summary of ABC-42 is the task title.
 const TITLE = "Flush the cache before the write lock";
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
-// The line limit of the repository in this test. The plan estimate is under it, and the branch with its plan file is over it.
-const LIMIT = 10;
+// The line limit of the repository in this test. The plan estimate is under it, and the change of the branch is over it. The card
+// is no file of the branch (part-session.md section 2.19).
+const LIMIT = 4;
 // fixtures/bitbucket/dashboard-reviewer-page.json: the target branch of PR 1001. serve.ts gives the local remote this branch, and the
 // fake Bitbucket names it the default branch of the repository.
 const TARGET = "topic/sample-4";
@@ -43,7 +44,7 @@ const BASE = "main";
 const SPEC = {
   title: "Name the app state in the README",
   size: "small",
-  estimate: { parts: 1, lines: 5, files: 2, modules: ["docs"], db: false, api: false, unknowns: [] },
+  estimate: { parts: 1, lines: 3, files: 2, modules: ["docs"], db: false, api: false, unknowns: [] },
   map: [{ path: "README.md", line: 1, symbol: "", kind: "change", what: "The title line." }],
   change: "Add the word works to the title line of the README.",
   design: null,
@@ -54,7 +55,7 @@ const SPEC = {
       kind: "part",
       title: "README title",
       goal: "The README title says that the app works.",
-      lines: 5,
+      lines: 3,
       acceptance: [{ id: "A1", text: "The README title contains works." }],
       tests: [{ test: "tests/readme.test.ts", proves: ["A1"] }],
       tasks: [
@@ -247,7 +248,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await primary(page).click();
 
   // 3. The plan: the size, the commands, and the warning of the first build in this repository.
-  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   await expect(page.locator('[aria-current="step"]')).toHaveText("Plan");
   await expect(primary(page)).toHaveText("Approve the plan");
   await expect(page.getByRole("radio", { name: /^Small: one PR/ })).toBeChecked();
@@ -304,7 +305,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await confirm.getByRole("button", { name: "Write the plan again" }).click();
   await expect(confirm).toBeHidden();
   await expect(page.getByText(`PROJ1/sample-repo-2 into ${BASE}`)).toBeVisible();
-  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   await expect(planned).toHaveText("task/ABC-42-flush-the-cache-before-the-write-lock");
   await expect(base).toHaveValue(BASE);
   const taskId = Number(new URL(page.url()).pathname.split("/").pop());
@@ -413,7 +414,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await openApp(page, `/tasks/${(second.json as { id: number }).id}`);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
-  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   await expect(base).toHaveValue(BASE);
   await expect(chip(page, "feature/")).toBeChecked();
   await expect(page.getByText("already exists on the server.")).toHaveCount(0);
@@ -577,7 +578,7 @@ test("the Build form lists the attachments with boxes and asks the policy questi
   await expect(panel.getByText(/Downloaded\. \S+ does not get it\./)).toBeVisible();
   await expect(panel.getByText("A change applies from the next step.", { exact: false })).toBeVisible();
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
-  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   const spec = (await runFiles()).at(-1);
   expect(spec?.attachments).toEqual(["10100.png"]);
   expect(spec?.task).toContain("- sync-worker.log: 512 bytes, text/plain. Not included.");

@@ -693,9 +693,10 @@ function specDoc(key: string, t: string, p: Plan): string {
   ].join("\n");
 }
 
-const planDoc = (key: string, t: string, map: string, contracts: string, change: string, tasks: string) =>
+// head: "Brief" for the brief of a medium plan, "Plan" for the plan.md of a small plan stored before PS9.
+const planDoc = (head: "Brief" | "Plan", key: string, t: string, map: string, contracts: string, change: string, tasks: string) =>
   [
-    `# Plan: ${title(key, t)}`,
+    `# ${head}: ${title(key, t)}`,
     "",
     "## Integration map",
     "",
@@ -714,19 +715,51 @@ const planDoc = (key: string, t: string, map: string, contracts: string, change:
     tasks,
   ].join("\n");
 
-// The files of the plan for a size: small gets plan.md, medium and large get design.md, spec.md, and tasks.md.
-export function renderDocs(key: string, t: string, size: TaskSize, p: Plan): Partial<Record<TaskDoc, string>> {
+// part-session.md section 2.19: the plan level of a size. card: the task card of a small plan, outside repo/ and never committed.
+// brief: the one short brief of a medium plan. full: design.md, spec.md, and tasks.md of a large plan. plan: the plan.md of a small plan
+// stored before PS9. Stored docs keep their level, so a task in flight builds as it started.
+export type PlanLevel = "card" | "brief" | "plan" | "full";
+const LEVEL_DOCS: Record<PlanLevel, TaskDoc[]> = { card: ["card"], brief: ["brief"], plan: ["plan"], full: ["design", "spec", "tasks"] };
+export const sizeLevel = (size: TaskSize): PlanLevel => (size === "small" ? "card" : size === "medium" ? "brief" : "full");
+export const docNames = (size: TaskSize): TaskDoc[] => LEVEL_DOCS[sizeLevel(size)];
+export const levelDocs = (level: PlanLevel): TaskDoc[] => LEVEL_DOCS[level];
+// The level of stored docs: the files that they hold. Docs of a medium plan stored before PS9 hold the full files.
+export const docsLevel = (docs: Partial<Record<TaskDoc, unknown>>): PlanLevel =>
+  docs.card !== undefined ? "card" : docs.brief !== undefined ? "brief" : docs.plan !== undefined ? "plan" : "full";
+// The file of a level that Claude ticks.
+export const tickDoc = (level: PlanLevel): TaskDoc => (level === "full" ? "tasks" : level);
+
+// The card: the goal, acceptance, tests, and tasks in the tasks grammar. The contracts and risks of a part come first when it has any
+// (spec.md section 6.22.3, AC-B94).
+const cardDoc = (key: string, t: string, contracts: string, tasks: string) =>
+  [
+    `# Card: ${title(key, t)}`,
+    "",
+    ...(contracts === "None." ? [] : ["## Contracts and risks", "", contracts, ""]),
+    "## Tasks",
+    "",
+    tasks,
+  ].join("\n");
+
+// The files of the plan at a level. size: the "Size" line of the tasks grammar.
+export function renderLevel(key: string, t: string, level: PlanLevel, p: Plan, size: TaskSize): Partial<Record<TaskDoc, string>> {
   const map = mapText(p);
   const contracts = contractsText(p);
-  if (size === "small") return { plan: planDoc(key, t, map, contracts, prose(p.change || p.design?.decision || ""), tasksBody(p, size)) };
+  const tasks = tasksBody(p, size);
+  if (level === "card") return { card: cardDoc(key, t, contracts, tasks) };
+  if (level !== "full") {
+    const doc = planDoc(level === "brief" ? "Brief" : "Plan", key, t, map, contracts, prose(p.change || p.design?.decision || ""), tasks);
+    return { [level]: doc };
+  }
   return {
     design: designDoc(key, t, p, prose(p.design?.decision || p.change), map, contracts),
     spec: specDoc(key, t, p),
-    tasks: `# Tasks: ${title(key, t)}\n\n${tasksBody(p, size)}`,
+    tasks: `# Tasks: ${title(key, t)}\n\n${tasks}`,
   };
 }
 
-export const docNames = (size: TaskSize): TaskDoc[] => (size === "small" ? ["plan"] : ["design", "spec", "tasks"]);
+// The files of the plan for a size: small gets the card, medium the brief, and large design.md, spec.md, and tasks.md.
+export const renderDocs = (key: string, t: string, size: TaskSize, p: Plan) => renderLevel(key, t, sizeLevel(size), p, size);
 
 // The body under "## <heading>" up to the next level-2 heading. last: up to the end, so part headings stay in it.
 function section(text: string, heading: string, last = false): string | null {
@@ -743,24 +776,27 @@ function section(text: string, heading: string, last = false): string | null {
 const withSize = (tasks: string, size: TaskSize) => (/^Size: .*$/m.test(tasks) ? tasks.replace(/^Size: .*$/m, `Size: ${size}`) : tasks);
 
 // The files of the plan after a size change. The text of each section moves to the new files, so the edits of the user stay.
-// The first "Size:" line of a tasks text is its header line, because the grammar starts with it.
-export function convertDocs(key: string, t: string, from: TaskSize, to: TaskSize, docs: Docs): Partial<Record<TaskDoc, string>> {
+// The first "Size:" line of a tasks text is its header line, because the grammar starts with it. The source level is the level of the
+// stored docs, so a plan stored before PS9 converts too.
+export function convertDocs(key: string, t: string, _from: TaskSize, to: TaskSize, docs: Docs): Partial<Record<TaskDoc, string>> {
   const p = docs.parsed;
-  if ((from === "small") === (to === "small"))
-    return to === "small" ? { plan: docs.plan } : { design: docs.design, spec: docs.spec, tasks: withSize(docs.tasks ?? "", to) };
-  if (to === "small") {
-    const design = docs.design ?? "";
-    const tasks = (docs.tasks ?? "").replace(/^# Tasks: .*\r?\n/, "").trim();
-    const map = section(design, "Integration map") || mapText(p);
-    const contracts = section(design, "Contracts and risks") || contractsText(p);
-    return { plan: `${planDoc(key, t, map, contracts, section(design, "Decision") || "None.", withSize(tasks, to))}\n` };
-  }
-  const plan = docs.plan ?? "";
-  const map = section(plan, "Integration map") || mapText(p);
+  const src = docsLevel(docs);
+  const dst = sizeLevel(to);
+  if (src === dst) return Object.fromEntries(levelDocs(src).map((d) => [d, d === "tasks" ? withSize(docs.tasks ?? "", to) : docs[d]]));
+  // The file with the sections: design.md of the full level. A card has no map and no change, so they come from the stored plan.
+  const text = src === "full" ? (docs.design ?? "") : (docs[src] ?? "");
+  const grammar = src === "full" ? (docs.tasks ?? "").replace(/^# Tasks: .*\r?\n/, "").trim() : section(text, "Tasks", true);
+  const tasks = withSize(grammar || tasksBody(p, to), to);
+  const map = section(text, "Integration map") || mapText(p);
+  const contracts = section(text, "Contracts and risks") || contractsText(p);
+  const change =
+    src === "card" ? prose(p.change || p.design?.decision || "") : section(text, src === "full" ? "Decision" : "Change") || "None.";
+  if (dst === "card") return { card: `${cardDoc(key, t, contracts, tasks)}\n` };
+  if (dst === "brief") return { brief: `${planDoc("Brief", key, t, map, contracts, change, tasks)}\n` };
   return {
-    design: designDoc(key, t, p, section(plan, "Change") || "None.", map, section(plan, "Contracts and risks") || contractsText(p)),
+    design: designDoc(key, t, p, change, map, contracts),
     spec: specDoc(key, t, p),
-    tasks: `# Tasks: ${title(key, t)}\n\n${withSize(section(plan, "Tasks", true) ?? tasksBody(p, to), to)}\n`,
+    tasks: `# Tasks: ${title(key, t)}\n\n${tasks}\n`,
   };
 }
 
@@ -979,17 +1015,32 @@ export function parseTasks(text: string, previous: PlanPart[]): ParsedTasks | Pa
 }
 
 // plan.md: "# Plan: ...", then the sections Integration map, Change, and Tasks in this order. The Tasks section holds the grammar.
-export function parsePlan(text: string, previous: PlanPart[]): ParsedTasks | ParseError {
+// brief.md: the same with "# Brief: ...". card.md: "# Card: ...", then the Tasks section.
+const SECTIONS = { Plan: ["Integration map", "Change", "Tasks"], Brief: ["Integration map", "Change", "Tasks"], Card: ["Tasks"] };
+function parseSections(text: string, previous: PlanPart[], head: keyof typeof SECTIONS): ParsedTasks | ParseError {
+  const doc = `${head.toLowerCase()}.md`;
   const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
-  if (!lines[0]?.startsWith("# Plan: ")) return at("plan.md", { line: 1, error: 'the file must start with "# Plan: <key> <title>"' });
+  if (!lines[0]?.startsWith(`# ${head}: `)) return at(doc, { line: 1, error: `the file must start with "# ${head}: <key> <title>"` });
   let from = 0;
-  for (const h of ["Integration map", "Change", "Tasks"]) {
+  for (const h of SECTIONS[head]) {
     const i = lines.findIndex((l, k) => k > from && l === `## ${h}`);
-    if (i < 0) return at("plan.md", { line: lines.length, error: `the file needs the "## ${h}" section after the earlier sections` });
+    if (i < 0) return at(doc, { line: lines.length, error: `the file needs the "## ${h}" section after the earlier sections` });
     from = i;
   }
   const r = parseGrammar(lines.slice(from + 1), from + 2, previous);
-  return "error" in r ? at("plan.md", r) : r;
+  return "error" in r ? at(doc, r) : r;
+}
+export const parsePlan = (text: string, previous: PlanPart[]) => parseSections(text, previous, "Plan");
+export const parseBrief = (text: string, previous: PlanPart[]) => parseSections(text, previous, "Brief");
+export const parseCard = (text: string, previous: PlanPart[]) => parseSections(text, previous, "Card");
+
+// The parse of a plan file that holds the tasks grammar. null: design.md and spec.md hold none.
+export function parseDoc(doc: TaskDoc, text: string, previous: PlanPart[]): ParsedTasks | ParseError | null {
+  if (doc === "tasks") return parseTasks(text, previous);
+  if (doc === "card") return parseCard(text, previous);
+  if (doc === "plan") return parsePlan(text, previous);
+  if (doc === "brief") return parseBrief(text, previous);
+  return null;
 }
 
 // ---------- step.md (spec.md sections 6.4 and 6.7) ----------

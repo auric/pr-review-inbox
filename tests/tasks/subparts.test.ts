@@ -20,10 +20,10 @@ import { createSettings } from "../../src/server/settings";
 import { createLoop } from "../../src/server/tasks/loop";
 import { type Docs, renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener, subtaskPrText } from "../../src/server/tasks/pr";
-import { advancePart, partDocsOf, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, committedPlan, partDocsOf, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { openWorktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
-import { branchName, specResult, stepStrip, type TaskBlocked } from "../../src/shared/task";
+import { branchName, specResult, stepStrip, TASK_DOCS, type TaskBlocked } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
@@ -239,7 +239,8 @@ async function setup(o: { maxOpen: number }) {
   // The planned name of part 1 exists on the server. The found branch of ABC-12 has one commit.
   await r.g(["update-ref", `refs/heads/${p1Name}`, base]);
   await r.g(["update-ref", `refs/heads/${OLD}`, base]);
-  const old = await remoteCommit(r, OLD, { "notes/old.md": "old work\n" }, "Old work");
+  // part-session.md section 2.19: the body names a task of an earlier plan. The card of part 2 must not take this tick.
+  const old = await remoteCommit(r, OLD, { "notes/old.md": "old work\n" }, "Old work\n\nTasks done: T2.1");
 
   const t = () => taskRow(db, task) as TaskRow;
   const dto = (): TaskDto => taskDto(db, t());
@@ -317,25 +318,28 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       // Part 1: the first free suffix of its planned name, from the fetched head of the base.
       const one = s.part(s.p1);
       expect([one.branch, one.base_branch, one.base_commit, one.pushed]).toEqual([`${s.p1Name}-2`, "main", s.base, null]);
-      // part-session.md section 2.6: one commit per green gate, named after the part.
-      expect(await s.log(s.p1)).toEqual(["ABC-11: Add the plan", "ABC-11: Part one"]);
+      // part-session.md section 2.6: one commit per green gate, named after the part. Section 2.19: the card of a part has no commit.
+      expect(await s.log(s.p1)).toEqual(["ABC-11: Part one"]);
       // Part 2: Continue on the found branch, with its remote head as the lease.
       const two = s.part(s.p2);
       expect([two.branch, two.base_commit, two.pushed]).toEqual([OLD, s.base, s.old]);
       expect((await s.log(s.p2))[0]).toBe("Old work");
-      expect((await s.log(s.p2)).slice(1)).toEqual(["ABC-12: Add the plan", "ABC-12: Part two"]);
-      // Each part holds only its own plan part and map entries, in its own folder.
+      expect((await s.log(s.p2)).slice(1)).toEqual(["ABC-12: Part two"]);
+      // self-approved-plans.md section 7: each part holds the card of its own plan part in its part folder, outside the repository.
       const w1 = await s.wt(s.p1);
-      const plan1 = readFileSync(join(w1.repo, "specs", "ABC-11", "plan.md"), "utf8");
-      expect(plan1.startsWith("# Plan: ABC-11 Add the event generator\n")).toBe(true);
+      const plan1 = readFileSync(join(w1.dir, "card.md"), "utf8");
+      expect(plan1.startsWith("# Card: ABC-11 Add the event generator\n")).toBe(true);
       expect(plan1).toContain("### [x] T1.1 Write one");
       expect(plan1).toContain("src/one.ts");
       expect(plan1).not.toContain("## Part 2");
       expect(plan1).not.toContain("src/two.ts");
       expect(existsSync(join(w1.repo, "specs", PARENT))).toBe(false);
-      const plan2 = readFileSync(join((await s.wt(s.p2)).repo, "specs", "ABC-12", "plan.md"), "utf8");
+      expect(existsSync(join(w1.repo, "specs", "ABC-11"))).toBe(false);
+      const plan2 = readFileSync(join((await s.wt(s.p2)).dir, "card.md"), "utf8");
       expect(plan2).toContain("## Part 2: Part two");
       expect(plan2).not.toContain("## Part 1");
+      // The tick comes from the commit of part 2, which the build made. The body of "Old work" ticked nothing.
+      expect(plan2).toContain("### [x] T2.1 Write two");
 
       // AC-B77 in the loop: a part run gets the task files and only the files of its own sub-task.
       const byPart = (title: string) => s.calls().filter((c) => (c.context["step.md"] ?? c.context["pr.md"] ?? "").includes(title));
@@ -391,7 +395,7 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       const w3 = await s.wt(s.p3);
       const mb = (await git([`--git-dir=${w3.admin}`, "merge-base", "HEAD", pr1.pushed as string], { env: w3.env })).trim();
       expect(mb).toBe(pr1.pushed as string);
-      expect((await s.log(s.p3)).slice(-2)).toEqual(["ABC-13: Add the plan", "ABC-13: Part three"]);
+      expect((await s.log(s.p3)).slice(-1)).toEqual(["ABC-13: Part three"]);
 
       // The PR of part 3 targets the branch of part 1. Its text names the parent and the PR of each part.
       const opened3 = await op.open(s.db, s.task, s.p3, { version: s.dto().version, reviewers: [] });
@@ -400,7 +404,9 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       expect(pr3?.toRef.id).toBe(`refs/heads/${pr1.branch}`);
       expect(pr3?.fromRef.id).toBe(`refs/heads/${three.branch}`);
       expect(pr3?.title).toBe("ABC-13: Part three");
-      expect(pr3?.description).toContain("The plan: specs/ABC-13/plan.md");
+      // The description of a part is the card of its slice, with its own task list.
+      expect(pr3?.description).toContain("\nTasks:\n- T3.1 ");
+      expect(pr3?.description).not.toContain("The plan: ");
       expect(pr3?.description).toContain(`Parent: ${PARENT}\nABC-11: #${pr1.remote_pr} (in review) · ABC-12: next · ABC-13: this PR`);
       // The lower part asks to keep its branch until the part on top of it moves.
       const text1 = subtaskPrText(s.db, s.t(), s.p1, false);
@@ -485,7 +491,7 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
   );
 
   test(
-    "AC-B94: the plan file of a part holds its own contracts and risks and those of the whole task",
+    "AC-B94: the card of a part holds its own contracts and risks and those of the whole task; a part that committed plan.md keeps it",
     async () => {
       const s = await setup({ maxOpen: 3 });
       const c = (name: string, part: number | null) => ({
@@ -504,21 +510,37 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
         { text: "Two risk.", check: "T.", part: 2 },
       ];
       s.db.query("UPDATE task SET docs_json = $docs WHERE id = $id").run({ id: s.task, docs: JSON.stringify(docs) });
-      const two = partDocsOf(s.db, s.t(), { ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
+      const SECTION =
+        "## Contracts and risks\n\n- Contract `whole` (add): users: U. Compat: C\n- Contract `two` (add): users: U. Compat: C\n- Risk: Whole risk. Caught by: W.\n- Risk: Two risk. Caught by: T.\n";
+      // self-approved-plans.md section 7: each part of a part plan takes the small level, the card.
+      const two = partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
+      const docKeys = (d: Docs | null) => TASK_DOCS.filter((k) => d?.[k] !== undefined);
+      expect(docKeys(two)).toEqual(["card"]);
       expect(two?.parsed.contracts?.map((x) => x.name)).toEqual(["whole", "two"]);
       expect(two?.parsed.risks?.map((x) => x.text)).toEqual(["Whole risk.", "Two risk."]);
-      expect(two?.plan).toContain(
-        "## Contracts and risks\n\n- Contract `whole` (add): users: U. Compat: C\n- Contract `two` (add): users: U. Compat: C\n- Risk: Whole risk. Caught by: W.\n- Risk: Two risk. Caught by: T.\n\n## Change",
-      );
-      const one = partDocsOf(s.db, s.t(), { ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
+      expect(two?.card).toContain(`# Card: ABC-12 Flush the cache\n\n${SECTION}\n## Tasks\n\nSize: small\n`);
+      const one = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
       expect(one?.parsed.contracts?.map((x) => x.name)).toEqual(["whole", "one"]);
       expect(one?.parsed.risks?.map((x) => x.text)).toEqual(["Whole risk."]);
-      // A plan stored before the section reads it as empty.
+      // part-session.md section 2.19: a part that committed its plan.md before PS9 keeps that level until a restart drops the commit.
+      const step = (item: string) =>
+        s.db
+          .query("INSERT INTO task_step (task, part, kind, state, item, ord, started_at) VALUES ($t, $p, 'commit', 'ok', $item, 1, 1)")
+          .run({ t: s.task, p: s.p2, item });
+      step("plan");
+      const legacy = partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
+      expect(docKeys(legacy)).toEqual(["plan"]);
+      expect(legacy?.plan).toContain(`${SECTION}\n## Change`);
+      expect(committedPlan(s.db, s.p2)).toBe(true);
+      step("restart");
+      expect(committedPlan(s.db, s.p2)).toBe(false);
+      expect(partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" })?.card).toBeDefined();
+      // A plan stored before the section reads it as empty, so the card has no section.
       delete docs.parsed.contracts;
       delete docs.parsed.risks;
       s.db.query("UPDATE task SET docs_json = $docs WHERE id = $id").run({ id: s.task, docs: JSON.stringify(docs) });
-      const old = partDocsOf(s.db, s.t(), { ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
-      expect(old?.plan).toContain("## Contracts and risks\n\nNone.\n");
+      const old = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
+      expect(old?.card).not.toContain("Contracts and risks");
     },
     SLOW,
   );

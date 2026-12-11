@@ -16,7 +16,7 @@ import { CRITIC_TASK } from "../../src/server/review/prompt";
 import { openDb } from "../../src/server/storage/db";
 import { NO_COMMANDS_LINE } from "../../src/server/tasks/capabilities";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
-import { REVIEW_FIX_TRIES, resumeProblem, tickDiff, tickTask } from "../../src/server/tasks/loop";
+import { CARD_DROPPED, REVIEW_FIX_TRIES, resumeProblem, tickDiff, tickTask } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import {
   advance,
@@ -33,6 +33,7 @@ import {
   taskRow,
   WORKING,
 } from "../../src/server/tasks/tasks";
+import { resetWorktree } from "../../src/server/tasks/worktree";
 import { specResult, type TaskBlocked } from "../../src/shared/task";
 import { stoppedSend } from "../../src/web/tasks/model";
 import { callKey, readRecords } from "../support/fake-claude";
@@ -57,7 +58,7 @@ import {
   until,
   WORKS,
 } from "./loop-fixture";
-import { remoteCommit } from "./update-fixture";
+import { implement, remoteCommit } from "./update-fixture";
 
 for (const m of [
   "server/tasks/loop",
@@ -292,7 +293,10 @@ describe("the build run (part-session.md sections 2.3, 2.4, and 2.6)", () => {
       for (const line of [
         // task-builder-v2.md section 4 (AC-TB2): the manifest of a repository with no pattern.
         NO_COMMANDS_LINE,
-        `./context/spec/ holds a read-only copy of the plan. Tick tasks only in ./repo/specs/${KEY}/plan.md.`,
+        // part-session.md section 2.19: the card of a small plan sits in the part folder, outside ./repo.
+        "./context/spec/ holds a read-only copy of the plan. Tick tasks only in ./card.md.",
+        "When the plan is wrong, change no plan file. Set question, say why, and stop.",
+        "You may also tick tasks in ./card.md. Change nothing else in it.",
         "Do the open tasks of ./context/step.md in plan order, one at a time.",
         "For each task, write or change its tests first. Then change the code.",
         "Never skip, delete, or loosen a test to make it pass.",
@@ -337,6 +341,54 @@ describe("the build run (part-session.md sections 2.3, 2.4, and 2.6)", () => {
     SLOW,
   );
 
+  // part-session.md section 2.19: the card is no file of git. The commit bodies hold its ticks, so the app can write it again.
+  const tickedCard = () =>
+    (renderDocs(KEY, "Add the feature", "small", toPlan(SPEC, "0".repeat(40), [false], [])).card as string).replace(
+      "### [ ] T1.1",
+      "### [x] T1.1",
+    );
+
+  test(
+    "PS9: a card edit beyond the ticks keeps only the ticks, with a Log note, and the commit body names the tick",
+    async () => {
+      const card = tickedCard();
+      const edited = { path: "card.md", text: `${card.replace("Done when: The test passes.", "Done when: Anything.")}Extra line.\n` };
+      const s = await setup({ seq: { "implement:build": [{ writes: [TEST_FILE, WORKS, edited] }] } });
+      await s.build();
+      expect([s.blocked(), s.part().state]).toEqual([null, "self_reviewed"]);
+      const w = await s.wt();
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toBe(card);
+      const build = s.steps().find((x) => x.kind === "implement") as Step;
+      expect(detailOf(s, build.id)).toMatchObject({ ticked: ["T1.1"] });
+      expect(detailOf(s, build.id).notes).toContain(CARD_DROPPED);
+      expect((await git([`--git-dir=${w.admin}`, "log", "-1", "--format=%b"], { env: w.env })).trim()).toBe("Tasks done: T1.1");
+    },
+    SLOW,
+  );
+
+  test(
+    "PS9: a reset of the part folder deletes the card, and the next run gets it back from the commits with the committed tick",
+    async () => {
+      const s = await setup({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          "implement:instruct": [{ implement: implement({ summary: "Read it." }) }],
+        },
+      });
+      await s.build();
+      expect(s.part().state).toBe("self_reviewed");
+      const w = await s.wt();
+      await resetWorktree(w, s.part().head as string);
+      expect(existsSync(join(w.dir, "card.md"))).toBe(false);
+      expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Why?" }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toBe(tickedCard());
+      const call = s.runCalls().find((c) => s.modeOf(c) === "instruct") as Call;
+      expect(call.context["spec/card.md"]).toBe(tickedCard());
+    },
+    SLOW,
+  );
+
   test(
     "AC-B293: a run that leaves an open task twice gets two automatic continues, and the third run finishes the part with no reason",
     async () => {
@@ -360,9 +412,7 @@ describe("the build run (part-session.md sections 2.3, 2.4, and 2.6)", () => {
         expect(call.stdin).toContain("Go on with the open tasks of ./context/step.md.");
       }
       // The echo result lists no tick, so the last run gets the note.
-      expect(detailOf(s, (builds[2] as Step).id).notes).toContain(
-        "Claude listed the ticks none, and the plan file holds the new ticks T1.1.",
-      );
+      expect(detailOf(s, (builds[2] as Step).id).notes).toContain("Claude listed the ticks none, and the card holds the new ticks T1.1.");
     },
     SLOW,
   );
@@ -468,7 +518,7 @@ describe("the build run (part-session.md sections 2.3, 2.4, and 2.6)", () => {
         done: `Part ${n} works.`,
       });
       const spec = specResult.parse({ ...SPEC, parts: [{ ...SPEC.parts[0], tasks: [two(1), two(2)] }] });
-      const s = await setup({ spec, seq: { "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }] } });
+      const s = await setup({ spec, level: "plan", seq: { "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }] } });
       // The plan of the task as the old loop left it: T1.1 ticked.
       const docs = JSON.parse(s.t().docs_json as string) as { plan: string };
       s.db
@@ -1425,9 +1475,10 @@ describe("the transcript at the end of a part (part-session.md section 2.2, End 
       expect((await git([`--git-dir=${w.admin}`, "log", "-1", "--format=%B"], { env: w.env })).trim()).toBe(
         `${KEY}: Add the feature\n\nTasks done: T1.1`,
       );
-      expect(readFileSync(join(w.repo, "specs", KEY, "plan.md"), "utf8")).toContain("### [x] T1.1");
-      // The plan helpers of the fixture render the same plan that the loop committed.
-      expect(renderDocs(KEY, "Add the feature", "small", toPlan(SPEC, s.base, [false], [])).plan).toContain("### [ ] T1.1");
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toContain("### [x] T1.1");
+      // The plan helpers of the fixture render the same card that the loop wrote.
+      const card = renderDocs(KEY, "Add the feature", "small", toPlan(SPEC, s.base, [false], [])).card as string;
+      expect(readFileSync(join(w.dir, "card.md"), "utf8")).toBe(card.replace("### [ ] T1.1", "### [x] T1.1"));
     },
     SLOW,
   );

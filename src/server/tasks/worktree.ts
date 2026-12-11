@@ -66,6 +66,10 @@ export type Worktree = {
   env: Record<string, string>;
 };
 
+// part-session.md section 2.19: the task card of a small plan sits in the part folder, beside repo/. git never holds it.
+export const CARD = "card.md";
+export const cardPath = (wt: Pick<Worktree, "dir">) => join(wt.dir, CARD);
+
 const norm = (p: string) => {
   const r = resolve(p).replaceAll("\\", "/");
   return process.platform === "win32" ? r.toLowerCase() : r;
@@ -607,6 +611,8 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   }
   if (!gitLinkOk(wt)) await restoreGitLink(wt);
   await wtGit(wt, ["reset", "-q", "--hard", last]);
+  // The card can hold ticks after last. The loop writes it again from the commits of the part.
+  if (wt.repo === join(wt.dir, "repo")) await rm(cardPath(wt), { force: true });
   const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
   const lost =

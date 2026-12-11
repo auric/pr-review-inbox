@@ -7,7 +7,7 @@
 // for the approved test command. No test starts the real CLI or reaches a real forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
@@ -21,6 +21,7 @@ import { createSyncEngine } from "../../src/server/sync/engine";
 import { syncParts } from "../../src/server/tasks/gates";
 import { moveTask, tickDiff } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
+import { openWorktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { specResult } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
@@ -206,7 +207,7 @@ async function setup(build: { writes: { path: string; text: string }[]; blocking
   const act = async (item: number, action: "done" | "waive" | "reopen", version?: number) =>
     json<TaskDto & { error?: string }>(`/api/tasks/${task}/external/${item}`, { version: version ?? (await get()).version, action });
   const show = async (branch: string, path: string) => git(["--git-dir", r.remote, "show", `refs/heads/${branch}:${path}`], { env: r.env });
-  return { db, task, json, get, approve, settle, act, show };
+  return { db, task, json, get, approve, settle, act, show, dataDir, base };
 }
 
 const rowsOf = (t: TaskDto) => t.external.map((x) => [x.kind, x.owner, x.part, x.planTask, x.state]);
@@ -261,7 +262,19 @@ describe("the checklist of steps outside Claude (task-builder-v2.md sections 5.2
       const part = built.parts[0] as TaskDto["parts"][number];
       const pr = await s.json<TaskDto>(`/api/tasks/${s.task}/parts/${part.id}/pr`, { version: built.version, reviewers: [] });
       expect([pr.status, pr.body.state]).toEqual([200, "ready"]);
-      const plan = await s.show(part.branch, `specs/${KEY}/plan.md`);
+      // part-session.md section 2.19: the card of a small plan stays in the part folder. The branch holds no plan file.
+      expect(await s.show(part.branch, `specs/${KEY}/plan.md`).catch(() => null)).toBeNull();
+      const wt = await openWorktree({
+        dataDir: s.dataDir,
+        db: s.db,
+        project: "PROJ",
+        repo: "repo",
+        task: s.task,
+        ord: 1,
+        branch: part.branch,
+        base: s.base,
+      });
+      const plan = readFileSync(join(wt.dir, "card.md"), "utf8");
       expect(plan).toContain("### [x] T1.1 ");
       expect(plan).toContain("### [-] T1.2 ");
       expect(plan).toContain(

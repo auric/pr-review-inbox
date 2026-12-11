@@ -677,9 +677,9 @@ async function main() {
   }
 
   if (s.ticks) {
-    // path "*": the tasks file that the prompt names ("Tick tasks only in <file>."), as Claude reads it, else the first plan.md or
-    // tasks.md under repo/specs/<folder>/. ids ["*"]: every open task heading.
-    const named = /Tick tasks only in (\.\/repo\/\S+?\.md)/.exec(stdin)?.[1];
+    // path "*": the tasks file that the prompt names ("Tick tasks only in <file>."), as Claude reads it: a file under ./repo or the card
+    // ./card.md. Else the first plan.md or tasks.md under repo/specs/<folder>/. ids ["*"]: every open task heading.
+    const named = /Tick tasks only in (\.\/(?:repo\/\S+?|card)\.md)/.exec(stdin)?.[1];
     const plans = () => {
       if (named) return resolve(process.cwd(), named);
       const root = join(process.cwd(), "repo", "specs");

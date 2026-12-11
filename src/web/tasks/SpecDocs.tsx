@@ -11,7 +11,7 @@ import type { TaskDto } from "../../shared/dto";
 import type { TaskDoc } from "../../shared/task";
 import { CopyButton } from "../lib/CopyButton";
 import { Text } from "../pr/Thread";
-import { allDocsText, docList, DOC_FILE as NAME } from "./model";
+import { allDocsText, CARD_NOTE, docList, docPath, DOC_FILE as NAME } from "./model";
 
 export function SpecDocs(props: {
   t: TaskDto;
@@ -27,7 +27,6 @@ export function SpecDocs(props: {
   const docs = docList(t);
   const [draft, setDraft] = useState<{ doc: TaskDoc; text: string } | null>(null);
   if (!docs.length) return <p className="m-0 text-sm text-muted-foreground">The plan files show here when the plan is ready.</p>;
-  const dir = t.specDir.replace(/\/+$/, "");
   return (
     <div className="grid gap-5">
       <div className="flex">
@@ -43,7 +42,7 @@ export function SpecDocs(props: {
           <section key={d} aria-labelledby={`doc-${d}`} className="grid gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h3 id={`doc-${d}`} translate="no" className="m-0 font-mono text-sm font-semibold">
-                {dir}/{NAME[d]}
+                {docPath(t.specDir, d)}
               </h3>
               <CopyButton text={text} label={`Copy ${NAME[d]}`} className="ml-auto">
                 Copy
@@ -63,6 +62,7 @@ export function SpecDocs(props: {
                 </Button>
               )}
             </div>
+            {d === "card" && <p className="m-0 text-sm text-muted-foreground">{CARD_NOTE}</p>}
             {on ? (
               <form
                 className="grid gap-2"

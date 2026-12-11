@@ -304,7 +304,7 @@ describe("describe runs", () => {
   );
 
   test(
-    "a task PR keeps its plan link, part list, and related links once, and a stale part list goes",
+    "a task PR keeps its task list, part list, and related links once, and a stale part list goes",
     async () => {
       const h = await setup("AUTHOR");
       const spec = specResult.parse({
@@ -349,15 +349,16 @@ describe("describe runs", () => {
       expect(created).toContain("ABC-11: this PR · ABC-12: next");
       h.db.query("UPDATE pull_request SET description = $d WHERE id = $id").run({ d: created, id: h.pr });
       h.db.query("UPDATE task_part SET remote_pr = 102, state = 'pr_open' WHERE id = $id").run({ id: p2 });
-      const tail = "The plan: specs/ABC-10/plan.md\n\nParent: ABC-10\nABC-11: this PR · ABC-12: #102 (in review)";
-      // Claude keeps the old text below its own and moves the plan link up.
-      const text = `The plan: specs/ABC-10/plan.md\n\n## What changed and why\n\nTwo parts.\n\n${created}`;
+      // part-session.md section 2.19: each part takes the card of its slice, so the tail starts with its task list.
+      const tail = "Tasks:\n- T1.1 Write one\n\nParent: ABC-10\nABC-11: this PR · ABC-12: #102 (in review)";
+      // Claude keeps the old text below its own and moves the task list up.
+      const text = `Tasks:\n- T1.1 Write one\n\n## What changed and why\n\nTwo parts.\n\n${created}`;
       expect((await h.update({ version: 0, title: "T", description: text })).status).toBe(200);
       const put = h.forge.writes.at(-1)?.body.description as string;
       const count = (x: string) => put.split(x).length - 1;
       expect(put.startsWith(`${AI_MARK}## What changed and why\n\nTwo parts.`)).toBe(true);
       expect(put.endsWith(`\n\n${tail}${related}`)).toBe(true);
-      for (const x of ["The plan: ", "Parent: ABC-10", "ABC-11: this PR", "Related PRs:", "#7](", AI_MARK.trimEnd()])
+      for (const x of ["Tasks:", "- T1.1 Write one", "Parent: ABC-10", "ABC-11: this PR", "Related PRs:", "#7](", AI_MARK.trimEnd()])
         expect([x, count(x)]).toEqual([x, 1]);
       expect(put).not.toContain("ABC-12: next");
       // An update of the stored text changes nothing.

@@ -18,7 +18,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { createLoop, type PhaseStep } from "../../src/server/tasks/loop";
-import { renderDocs, toPlan } from "../../src/server/tasks/plan";
+import { renderDocs, renderLevel, toPlan } from "../../src/server/tasks/plan";
 import { taskRow } from "../../src/server/tasks/tasks";
 import { openWorktree } from "../../src/server/tasks/worktree";
 import type { ProfileInput } from "../../src/shared/dto";
@@ -179,6 +179,8 @@ export type Setup = {
   usageResume?: boolean;
   // part-session.md section 2.2: the gates of Gate B37 for the runner and the loop. Absent: SESSION_GATES.
   sessionGates?: typeof SESSION_GATES;
+  // part-session.md section 2.19: "plan" stores the plan.md of a small task of before PS9. Absent: the card of a small task now.
+  level?: "plan";
 };
 
 export async function setup(o: Setup = {}) {
@@ -265,7 +267,8 @@ export async function setup(o: Setup = {}) {
   });
   const addTask = (key: string, title: string) => {
     const plan = toPlan(o.spec ?? SPEC, base, [false], []);
-    const docs = { ...renderDocs(key, title, "small", plan), version: 1, parsed: plan, approved: true };
+    const files = o.level ? renderLevel(key, title, o.level, plan, "small") : renderDocs(key, title, "small", plan);
+    const docs = { ...files, version: 1, parsed: plan, approved: true };
     const now = Date.now();
     return (
       db
