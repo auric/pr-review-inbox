@@ -1,0 +1,36 @@
+diff --git a/docs/search.md b/docs/search.md
+index 461dfe9..402fa6d 100644
+--- a/docs/search.md
++++ b/docs/search.md
+@@ -2,4 +2,4 @@
+ 
+ `searchAll` reads every match of a text. It asks the search service for one page after the other.
+ 
+-Each page holds up to 100 IDs.
++Each page holds up to 250 IDs.
+diff --git a/src/search/all.ts b/src/search/all.ts
+index 1b07d18..60c1d61 100644
+--- a/src/search/all.ts
++++ b/src/search/all.ts
+@@ -1,6 +1,6 @@
+ import type { SearchClient } from "./client";
+ 
+-export const PAGE_SIZE = 100;
++export const PAGE_SIZE = 250;
+ 
+ // Every ID that matches the text, in the order of the service.
+ export async function searchAll(client: SearchClient, text: string): Promise<string[]> {
+diff --git a/tests/search/all.test.ts b/tests/search/all.test.ts
+index f5c0bdb..758130a 100644
+--- a/tests/search/all.test.ts
++++ b/tests/search/all.test.ts
+@@ -20,3 +20,9 @@ test("an empty result needs one request", async () => {
+   expect(await searchAll(f.client, "x")).toEqual([]);
+   expect(f.sizes).toHaveLength(1);
+ });
++
++test("a result of 600 IDs needs three requests of 250", async () => {
++  const f = fake(600);
++  expect(await searchAll(f.client, "x")).toEqual(f.ids);
++  expect(f.sizes).toEqual([250, 250, 250]);
++});

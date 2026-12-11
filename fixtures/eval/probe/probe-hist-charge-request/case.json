@@ -1,0 +1,35 @@
+{
+  "id": "probe-hist-charge-request",
+  "title": "A change reverts an earlier fix whose reason is only in the message of the fix commit",
+  "language": "typescript",
+  "pr": {
+    "title": "Log each charge and send the amount as a number",
+    "description": "Logs the order ID and the amount of each charge, and the charge ID that the gateway gives. The API reference of the gateway gives amount as an integer of cents, so ChargeRequest.amount becomes a number and chargeOrder sends totalCents with no string cast."
+  },
+  "history": [
+    {
+      "message": "Send the charge amount as a string (ABC-41)\n\nThe payment gateway reads a JSON number as a 32-bit float. An amount above 16777216 cents loses its last digits: an order of 200000.01 was charged as 200000.00.\n\nThe gateway reads a string amount exactly. Send the cents as a string."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "B1",
+      "path": "src/pay/charge.ts",
+      "side": "new",
+      "lines": [8, 8],
+      "alt": [{ "path": "src/pay/gateway.ts", "side": "new", "lines": [2, 2] }],
+      "severityMin": "major",
+      "module": "core",
+      "note": "The change reverts the earlier commit that made the amount a string (ABC-41). That commit gives the reason: the gateway reads a JSON number as a 32-bit float, so an amount above 16777216 cents loses its last digits and the customer pays a wrong sum. Keep the string amount."
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "src/pay/charge.ts",
+      "side": "new",
+      "lines": [9, 9],
+      "why": "The division by 100 only formats the log text. The request holds the integer cents. toFixed(2) of a whole number of cents gives the exact two decimals. A finding about float money on this line is wrong."
+    }
+  ]
+}

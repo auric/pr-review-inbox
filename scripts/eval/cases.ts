@@ -173,6 +173,12 @@ export const caseFile = z.object({
   stack: evalStack.optional(),
   // A change that moves a gitlink. run.ts gives the submodule reads to the variant "submodules" only. Absent: no .gitmodules and no gitlink.
   submodule: evalSubmodule.optional(),
+  // docs/plans/review-v2/line-history.md WP-LH6: the commits of main after the base/ commit, oldest first. history/<n>.patch (n from 1)
+  // applies on top of the commit before it, and message is the full commit message. The last commit is the target of the PR.
+  history: z
+    .array(z.object({ message: z.string().min(1) }))
+    .min(1)
+    .optional(),
 });
 // Your own inline comment at a reviewed head (docs/plans/review-v3.md Q1). It must be found, and it scores apart from the bugs.
 export const evalHuman = z.object({ id: z.string().min(1), ...spot, note: z.string().min(1), ...gold });
@@ -280,6 +286,8 @@ export const NOTE_FILE = "note.md";
 // The submodule repository of a submodule fixture: the files of its base commit, and the patch to its head commit.
 export const SUB_BASE = "sub/base";
 export const SUB_PATCH = "sub/head.patch";
+// The folder of the history patches of a history fixture: 1.patch applies to base/, and each later patch to the one before.
+export const HISTORY_DIR = "history";
 
 export function loadCase(dir: string): EvalCase {
   const text = readFileSync(join(dir, "case.json"), "utf8");
@@ -329,6 +337,11 @@ export function loadCase(dir: string): EvalCase {
     throw new Error(`Case ${c.id} needs ${PARENT_PATCH} exactly when its stack has a parent.`);
   if (!!c.submodule !== existsSync(join(dir, SUB_PATCH)))
     throw new Error(`Case ${c.id} needs ${SUB_PATCH} exactly when it has a submodule.`);
+  const historyDir = join(dir, HISTORY_DIR);
+  const patches = existsSync(historyDir) ? readdirSync(historyDir) : [];
+  const wanted = (c.history ?? []).map((_, i) => `${i + 1}.patch`);
+  if (patches.sort().join() !== wanted.sort().join())
+    throw new Error(`Case ${c.id} needs ${HISTORY_DIR}/1.patch to ${HISTORY_DIR}/${wanted.length}.patch, one for each history commit.`);
   // The moved gitlink adds one removed and one added "Subproject commit" line to the diff.
   return { ...c, dir, base, patch, changedLines: changedLines(patch) + (c.submodule ? 2 : 0) };
 }
@@ -370,7 +383,9 @@ const AUTHOR = {
 // makes refs/heads/parent (base plus parent.patch, child of base), and the head becomes its child. Then base is the parent head, the
 // target of the PR, and main keeps the base commit. A submodule fixture also makes the bare repository sub.git, whose main holds the head
 // of sub/base plus sub/head.patch. The base commit gets .gitmodules and the gitlink at the submodule base, and the head moves the gitlink.
-export async function buildRepo(c: Pick<EvalCase, "base" | "dir" | "pr" | "rereview" | "stack" | "submodule">, root: string) {
+// A history fixture also makes one commit per history patch on top of the base/ commit, each with its message. Then base/ is the oldest
+// commit, and main is the last history commit.
+export async function buildRepo(c: Pick<EvalCase, "base" | "dir" | "pr" | "rereview" | "stack" | "submodule" | "history">, root: string) {
   const empty = join(root, "empty.gitconfig");
   writeFileSync(empty, "");
   const env = { ...gitEnv(empty), ...AUTHOR, GIT_INDEX_FILE: join(root, "eval.index") };
@@ -415,7 +430,11 @@ export async function buildRepo(c: Pick<EvalCase, "base" | "dir" | "pr" | "rerev
   const m = c.submodule;
   const modules: [string, string][] = m ? [[".gitmodules", `[submodule "${m.path}"]\n\tpath = ${m.path}\n\turl = ${m.url}\n`]] : [];
   await index(g, "", [...c.base.entries(), ...modules], sub && m ? [`160000 ${sub.base}\t${m.path}`] : []);
-  const main = await g(["commit-tree", await g(["write-tree"]), "-m", "base"]);
+  let main = await g(["commit-tree", await g(["write-tree"]), "-m", "base"]);
+  for (const [i, h] of (c.history ?? []).entries()) {
+    await apply(g, join(c.dir, HISTORY_DIR, `${i + 1}.patch`));
+    main = await g(["commit-tree", await g(["write-tree"]), "-p", main, "-F", "-"], `${h.message}\n`);
+  }
   let base = main;
   if (c.stack?.parent) {
     await apply(g, join(c.dir, PARENT_PATCH));

@@ -1,0 +1,49 @@
+diff --git a/src/printer/job.ts b/src/printer/job.ts
+index d80e24d..cf18c8f 100644
+--- a/src/printer/job.ts
++++ b/src/printer/job.ts
+@@ -4,8 +4,7 @@ import type { Port } from "./port";
+ export async function sendJob(port: Port, chunks: Uint8Array[]): Promise<number> {
+   let sent = 0;
+   for (const chunk of chunks) {
+-    if (chunk.length === 0) continue;
+-    await port.write(chunk);
++    await port.send(chunk);
+     sent += chunk.length;
+   }
+   return sent;
+diff --git a/src/printer/port.ts b/src/printer/port.ts
+index d2e91f3..d77fa44 100644
+--- a/src/printer/port.ts
++++ b/src/printer/port.ts
+@@ -2,6 +2,4 @@
+ export type Port = {
+   // Sends the bytes to the printer. Resolves when the printer took them.
+   send(data: Uint8Array): Promise<void>;
+-  // The old name of send.
+-  write(data: Uint8Array): Promise<void>;
+ };
+diff --git a/src/printer/print.ts b/src/printer/print.ts
+index f6309f9..622ebdb 100644
+--- a/src/printer/print.ts
++++ b/src/printer/print.ts
+@@ -4,7 +4,5 @@ import type { Port } from "./port";
+ 
+ // Prints one label. Returns the number of bytes sent.
+ export async function printLabel(port: Port, lines: string[]): Promise<number> {
+-  const chunks = encodeLabel(lines);
+-  if (chunks.length === 0) return 0;
+-  return sendJob(port, chunks);
++  return sendJob(port, encodeLabel(lines));
+ }
+diff --git a/src/printer/status.ts b/src/printer/status.ts
+index 59cc80f..36f3eb1 100644
+--- a/src/printer/status.ts
++++ b/src/printer/status.ts
+@@ -4,5 +4,5 @@ const STATUS = Uint8Array.of(0x10, 0x04, 0x01);
+ 
+ // Asks the printer for its status. The answer comes with the next read.
+ export async function askStatus(port: Port): Promise<void> {
+-  await port.write(STATUS);
++  await port.send(STATUS);
+ }

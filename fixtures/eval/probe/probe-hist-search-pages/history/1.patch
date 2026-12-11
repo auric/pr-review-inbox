@@ -1,0 +1,22 @@
+diff --git a/docs/search.md b/docs/search.md
+index 23e5c70..461dfe9 100644
+--- a/docs/search.md
++++ b/docs/search.md
+@@ -2,4 +2,4 @@
+ 
+ `searchAll` reads every match of a text. It asks the search service for one page after the other.
+ 
+-Each page holds up to 500 IDs.
++Each page holds up to 100 IDs.
+diff --git a/src/search/all.ts b/src/search/all.ts
+index 147f0d6..1b07d18 100644
+--- a/src/search/all.ts
++++ b/src/search/all.ts
+@@ -1,6 +1,6 @@
+ import type { SearchClient } from "./client";
+ 
+-export const PAGE_SIZE = 500;
++export const PAGE_SIZE = 100;
+ 
+ // Every ID that matches the text, in the order of the service.
+ export async function searchAll(client: SearchClient, text: string): Promise<string[]> {

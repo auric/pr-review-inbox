@@ -147,7 +147,7 @@ The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
 
 ## Probe set
 
-`fixtures/eval/probe/` holds 33 small synthetic cases in git. `bun run eval -- --set probe` runs them. Each case is a known trap for a reviewer:
+`fixtures/eval/probe/` holds 37 small synthetic cases in git. `bun run eval -- --set probe` runs them. Each case is a known trap for a reviewer:
 
 - 2 cases have a PR thread next to a seeded bug. In the thread, the PR author claims that "this case is handled". The claim is wrong. The bug is a must-find at each volume (review-ideas.md idea 2).
 - 1 case has a thread with a correct claim on code that looks wrong. The code is a trap.
@@ -208,6 +208,19 @@ bun run eval -- --real --set probe --cases probe-sub-signature,probe-sub-caller,
 bun run eval -- --real --set probe --cases probe-sub-signature,probe-sub-caller,probe-sub-unreached --repeat 3 --variants submodules --out eval-results/submodules/probe-submodules
 bun run eval:compare -- <probe-base result.json> <probe-submodules result.json>
 ```
+
+4 cases (`probe-hist-*`, docs/plans/review-v2/line-history.md section 5, probe P-LH tier A) have commits before the base. `history` in case.json lists the full message of each commit, oldest first. `history/1.patch` applies to base/, and each later patch applies to the one before. So base/ is the oldest commit, and the last history commit is `main`, the target of the PR. head.patch applies on top of it. In each case, only the body of one history message gives the reason. No file and no PR text holds it. Each message names one task key, such as ABC-12:
+
+- `probe-hist-label-job`: an earlier commit (ABC-12) added a skip for an empty chunk, because the printer firmware reads a write of no bytes as the end of the job. The change removes the skip. Must-find, major, on the new send line. Its alt place is the removed skip on the old side. A trap is on `printLabel`, where the change removes a second check that was dead code.
+- `probe-hist-ledger-export`: an earlier commit (ABC-27) lowered the batch to 500 rows, because the ledger service refuses a larger request with status 413. The change raises the batch to 2000. Must-find, major, on the constant. An older commit (ABC-21) added the batches. A trap is on the progress line.
+- `probe-hist-charge-request`: an earlier commit (ABC-41) made the charge amount a string, because the gateway reads a JSON number as a 32-bit float. The change sends a number again. Must-find, major, on the request line. Its alt place is the changed type. A trap is on the log line, which divides by 100 only for the text.
+- `probe-hist-search-pages` (clean): an earlier commit (ABC-33) says that the search service accepts a page size from 1 to 250. The change raises the page size from 100 to 250. A trap is on the constant.
+
+The case ID is the repository slug, so each ID names the feature and not the defect. Each run sees "hist" in the slug.
+
+`git_line_history` reads these commits from the cache of the run. For the line that the change replaces, the tool lists the commit with the reason first (tests/eval/probe-hist.test.ts). A run without the tool can still read a message with `git_show` when it knows the hash, and `git_log` gives each subject.
+
+Probe P-LH runs the 4 cases 3 times at two commits and compares the two results. The tool is a default, so the commit makes the arm: the control has no `git_line_history`, and the new arm has it. Run the control first, and rewrite a case whose must-find the control finds in 2 of 3 runs. line-history.md section 5.1 has the commands.
 
 A fixture case can have `threads` and `clean`, as a local case can. The run seeds the threads into the comment table, so `pr-context.md` lists them. A fixture case has no `text` on its items: `note` and `why` describe them.
 

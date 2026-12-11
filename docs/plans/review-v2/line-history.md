@@ -6,7 +6,7 @@
 4. A key that the tool lists may go to an issue tool, read-only, also in Ask and the finding talk. The app caps what the tool names. The call cap is an instruction only.
 5. Proof is limited: one free timing check, one real-CLI gate, one small probe, and a usage count. The present set cannot prove a recall gain.
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). WP-LH0 passed and WP-LH1 is built on 2026-12-10. WP-LH2 to WP-LH7 are not built. All paths are relative to the repository root.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). WP-LH0 passed and WP-LH1 is built on 2026-12-10. WP-LH6 is built on 2026-12-11. WP-LH2 to WP-LH5 and WP-LH7 are not built. All paths are relative to the repository root.
 
 ## 1. Plan and work packages
 
@@ -20,7 +20,7 @@ Strict order, one implementer at a time. The packages are file-disjoint.
 | WP-LH3 | implementer | `src/server/review/jobs.ts` (the `gitMcpServer` calls at 1258, 1376, 2475; the `withMcp` calls), `src/server/tasks/rules.ts` (`ruleProjects`), `tests/review/jobs.test.ts`, `tests/support/review-fixture.ts` | Runs of a profile with the variant register the tool and pass the allowed projects. Ask and discuss get the key lines. | AC-LH17 to AC-LH19 (section 4.4). Control mutation: register the tool at only two of the three sites. | Lines without the tool. The init check then ends the run (`claude.ts:627`). |
 | WP-LH4 | implementer | `BRIEF.md:450`, `README.md:107`, `CHANGELOG.md`, `CLAUDE.md`, `docs/plans/review-v2/{review-questions,spec,git-history,experimental-switches}.md`, `docs/screenshots/` | Docs only. | `bun run screenshots`, then a look at each image. | A doc that still names the forced reads. |
 | WP-LH5 | implementer | `scripts/gate/claude-checks.ts` (new check B40), `scripts/gate/stub-mcp-server.ts` (mode "issue"), `integration-check.md` | None in the app. | The dry run of B40. The user runs the real gate. | The stub logs no arguments today (`stub-mcp-server.ts:51`). |
-| WP-LH6 | implementer-xhigh | `scripts/eval/cases.ts` (commits before the base), `fixtures/eval/probe/probe-hist-*` (new), `tests/eval/probe-hist.test.ts` (new), `docs/eval/local.md` | The probe set gets history cases. | The builder makes the commits with their messages. The existing probe cases build the same commits as before. | The builder is shared with the stack and submodule cases (`cases.ts:413-419`). |
+| WP-LH6 | implementer-xhigh | `scripts/eval/cases.ts` (commits before the base), `fixtures/eval/probe/probe-hist-*` (new), `tests/eval/probe-hist.test.ts` (new), `tests/eval/probe.test.ts`, `docs/eval/local.md` | The probe set gets history cases. | The builder makes the commits with their messages. The existing probe cases build the same commits as before. Built on 2026-12-11. | The builder is shared with the stack and submodule cases (`cases.ts:413-419`). |
 | WP-LH7 | runner, paid steps need your go | No file except the `record` outputs. | Help text numbers. | Section 5. | Cost. |
 
 Order against the Experimental switch packages: ES1 to ES4 share `dto.ts`, `profiles.ts`, `profiles.test.ts`, `verdicts.json`, README, and CHANGELOG with WP-LH2 and WP-LH4. Run WP-LH2 after ES3 and before ES4. If ES4 is built first, WP-LH2 changes its "Git history" help.
@@ -213,6 +213,39 @@ No line forces a call.
 
 - Stop rule: only the fail-cost state of measurement.md B3. No other threshold is set.
 - Tier B (the reason is only in the issue) is not built in the eval. The eval has no MCP flag (remeasure.md:31), and a live tracker is refused by design (remeasure.md:125). Gate B40 covers the mechanism once.
+
+### 5.1 Probe P-LH, the commands
+
+The cases are `probe-hist-label-job`, `probe-hist-ledger-export`, `probe-hist-charge-request`, and `probe-hist-search-pages` (clean). docs/eval/local.md, "Probe set", describes them.
+
+- The tool is a default (section 9, Q1), so no `--variants` flag makes the arm. The commit makes the arm, and both arms use the same command.
+- Control: a worktree at a commit that has WP-LH6 and not WP-LH2. Its review runs have no `git_line_history`.
+- New arm: a checkout that has WP-LH2 and WP-LH3. Each review run has the tool and the two on-demand lines.
+- Each arm is 4 cases times 3 repeats: 12 runs, 24 in all. The command without `--real` prints this plan and starts no run.
+- Model and effort follow the runs of 2026-12-10 (docs/eval/results.md).
+
+Set the run account and the pinned CLI in the shell of each arm first:
+
+```
+export CLAUDE_CONFIG_DIR=<run account folder> DISABLE_AUTOUPDATER=1 PATH="<pinned CLI folder>:$PATH"
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+claude auth status
+```
+
+`claude auth status` must show authMethod claude.ai. Then run the control first, in the control worktree:
+
+```
+bun run eval -- --real --set probe --cases probe-hist-label-job,probe-hist-ledger-export,probe-hist-charge-request,probe-hist-search-pages --repeat 3 --model claude-opus-5-5 --effort medium --out eval-results/line-history/p-lh-control
+```
+
+Read the control result before the next step. Rewrite each case whose must-find the control finds in 2 of 3 runs, and run the control again. Then run the new arm, in the checkout with WP-LH2 and WP-LH3:
+
+```
+bun run eval -- --real --set probe --cases probe-hist-label-job,probe-hist-ledger-export,probe-hist-charge-request,probe-hist-search-pages --repeat 3 --model claude-opus-5-5 --effort medium --out eval-results/line-history/p-lh-new
+bun run eval:compare -- <p-lh-control result.json> <p-lh-new result.json>
+```
+
+Read per arm: the must-finds found of 9 (3 cases times 3 runs), the trap hits, and the `git_line_history` calls. `<result>.calls/` holds the events of each CLI call, and each event names its tool.
 
 What cannot be proven:
 - A recall gain on real PRs. The set has no truth for "the reason of an earlier change", so B3 cannot give a pass.

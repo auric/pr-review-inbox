@@ -1,0 +1,32 @@
+diff --git a/src/pay/charge.ts b/src/pay/charge.ts
+index 6903ce0..8afb23f 100644
+--- a/src/pay/charge.ts
++++ b/src/pay/charge.ts
+@@ -1,9 +1,13 @@
+ import type { ChargeRequest, Gateway } from "./gateway";
++import { log } from "./log";
+ 
+ export type Order = { id: string; currency: string; totalCents: number };
+ 
+ // Charges the total of the order. Returns the charge ID of the gateway.
+ export async function chargeOrder(gateway: Gateway, order: Order): Promise<string> {
+-  const body: ChargeRequest = { orderId: order.id, currency: order.currency, amount: String(order.totalCents) };
+-  return (await gateway.post("/charges", body)).id;
++  const body: ChargeRequest = { orderId: order.id, currency: order.currency, amount: order.totalCents };
++  log(`charge ${order.id}: ${(order.totalCents / 100).toFixed(2)} ${order.currency}`);
++  const { id } = await gateway.post("/charges", body);
++  log(`charge ${order.id}: accepted as ${id}`);
++  return id;
+ }
+diff --git a/src/pay/gateway.ts b/src/pay/gateway.ts
+index ec605e5..de730d4 100644
+--- a/src/pay/gateway.ts
++++ b/src/pay/gateway.ts
+@@ -1,5 +1,5 @@
+-// The body of POST /charges of the payment gateway. amount is in cents.
+-export type ChargeRequest = { orderId: string; currency: string; amount: string };
++// The body of POST /charges of the payment gateway. amount is a whole number of cents.
++export type ChargeRequest = { orderId: string; currency: string; amount: number };
+ 
+ export type Gateway = {
+   post(path: string, body: ChargeRequest): Promise<{ id: string }>;

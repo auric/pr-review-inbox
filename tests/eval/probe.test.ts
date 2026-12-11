@@ -48,6 +48,8 @@ const kind = (c: EvalCase) => {
   if (c.stack) return "stack";
   // submodule-prs.md WP-SM3: a submodule in case.json, for the variant "submodules".
   if (c.submodule) return "submodule";
+  // line-history.md WP-LH6: commits before the base, whose messages give the reason. tests/eval/probe-hist.test.ts checks these cases.
+  if (c.history) return "history";
   if (c.clean) return "clean";
   if (onBug && claim && c.bugs.length === 1) return "wrong claim";
   if (onTrap && !c.bugs.length) return "right claim";
@@ -56,8 +58,8 @@ const kind = (c: EvalCase) => {
 };
 
 describe("probe set", () => {
-  test("33 cases: 2 wrong claims, 1 right claim, 2 unmet criteria, 1 met criterion, 1 invented requirement, 1 clean case, 8 missing obligations, 3 met obligations, 2 polish points, 5 security cases, 4 stack cases, and 3 submodule cases", () => {
-    expect(cases).toHaveLength(33);
+  test("37 cases: 2 wrong claims, 1 right claim, 2 unmet criteria, 1 met criterion, 1 invented requirement, 1 clean case, 8 missing obligations, 3 met obligations, 2 polish points, 5 security cases, 4 stack cases, 3 submodule cases, and 4 history cases", () => {
+    expect(cases).toHaveLength(37);
     const by = Object.groupBy(cases, kind);
     expect(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v?.length]))).toEqual({
       "wrong claim": 2,
@@ -72,6 +74,7 @@ describe("probe set", () => {
       security: 5,
       stack: 4,
       submodule: 3,
+      history: 4,
     });
     // Only the submodule cases have a submodule.
     expect(cases.filter((c) => c.submodule).map((c) => c.id)).toEqual(["probe-sub-caller", "probe-sub-signature", "probe-sub-unreached"]);
@@ -116,7 +119,7 @@ describe("probe set", () => {
   test(
     "each case applies to its base, and each item and thread root holds text at the head",
     async () => {
-      for (const c of cases) {
+      const check = async (c: EvalCase) => {
         const repo = await buildRepo(c, temp(c.id));
         const numstat = await git(["--git-dir", repo.url, "diff", "--numstat", "--no-renames", repo.base, repo.head], { env: repo.env });
         const counted = numstat
@@ -128,8 +131,10 @@ describe("probe set", () => {
         const roots = (c.threads ?? []).filter((t) => t.id === t.root).map((t) => ({ ...t, id: `thread ${t.id}`, alt: undefined }));
         for (const p of [...c.bugs, ...c.traps, ...extras, ...roots])
           for (const [i, s] of [p, ...(p.alt ?? [])].entries()) {
-            if (!s.path || !s.lines || s.side !== "new") throw new Error(`${c.id} ${p.id}: no new-side lines.`);
-            const text = (await repo.show(repo.head, s.path)).split("\n");
+            // Only an alt place of a bug can be on the old side: the lines that the change removes.
+            const old = i > 0 && s.side === "old" && (c.bugs as unknown[]).includes(p);
+            if (!s.path || !s.lines || (s.side !== "new" && !old)) throw new Error(`${c.id} ${p.id}: no new-side lines.`);
+            const text = (await repo.show(old ? repo.base : repo.head, s.path)).split("\n");
             const lines = text
               .slice(s.lines[0] - 1, s.lines[1])
               .join("")
@@ -146,7 +151,9 @@ describe("probe set", () => {
           if (t.id !== t.root)
             expect({ id: c.id, path: t.path, after: (root?.at ?? Infinity) < t.at }).toEqual({ id: c.id, path: undefined, after: true });
         }
-      }
+      };
+      // One after the other, the cases can pass the time limit on a slow host.
+      await Promise.all(cases.map(check));
     },
     SLOW,
   );

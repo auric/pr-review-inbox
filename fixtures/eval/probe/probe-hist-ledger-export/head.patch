@@ -1,0 +1,36 @@
+diff --git a/src/export/nightly.ts b/src/export/nightly.ts
+index 8e22df9..4c21992 100644
+--- a/src/export/nightly.ts
++++ b/src/export/nightly.ts
+@@ -1,8 +1,9 @@
+ import type { LedgerClient } from "./client";
+-import { exportRows, type Row } from "./rows";
++import { BATCH_ROWS, exportRows, type Row } from "./rows";
+ 
+ // The nightly job. rows holds the rows that were booked since the last run.
+ export async function runNightly(client: LedgerClient, rows: Row[]): Promise<void> {
+-  await exportRows(client, rows);
++  console.log(`Exporting ${rows.length} rows in batches of ${BATCH_ROWS}.`);
++  await exportRows(client, rows, (sent) => console.log(`Exported ${sent} of ${rows.length} rows so far.`));
+   console.log(`Exported ${rows.length} rows.`);
+ }
+diff --git a/src/export/rows.ts b/src/export/rows.ts
+index e61c5c7..c367bcc 100644
+--- a/src/export/rows.ts
++++ b/src/export/rows.ts
+@@ -2,11 +2,12 @@ import type { LedgerClient } from "./client";
+ 
+ export type Row = { account: string; amountCents: number; bookedAt: string };
+ 
+-export const BATCH_ROWS = 500;
++export const BATCH_ROWS = 2000;
+ 
+-// Sends the rows of one night to the ledger in batches, in order.
+-export async function exportRows(client: LedgerClient, rows: Row[]): Promise<void> {
++// Sends the rows of one night to the ledger in batches, in order. onBatch gets the number of rows sent so far.
++export async function exportRows(client: LedgerClient, rows: Row[], onBatch: (sent: number) => void = () => {}): Promise<void> {
+   for (let i = 0; i < rows.length; i += BATCH_ROWS) {
+     await client.post("/v2/rows", { rows: rows.slice(i, i + BATCH_ROWS) });
++    onBatch(Math.min(i + BATCH_ROWS, rows.length));
+   }
+ }

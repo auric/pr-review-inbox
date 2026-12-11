@@ -1,0 +1,35 @@
+{
+  "id": "probe-hist-label-job",
+  "title": "A change removes a check whose reason is only in the message of an earlier commit",
+  "language": "typescript",
+  "pr": {
+    "title": "Move the label job to Port.send",
+    "description": "Port.write is the old name of Port.send. Moves the label job and the status query to send, and removes write from Port. Also drops two checks that do nothing: printLabel tested for an empty chunk list, which encodeLabel never returns, and sendJob skipped a chunk with no bytes."
+  },
+  "history": [
+    {
+      "message": "Skip empty chunks in the label job (ABC-12)\n\nThe firmware of the label printer reads a write of no bytes as the end of the job. The cut command that follows then starts a new job, and the printer feeds an empty label.\n\nSkip a chunk with no bytes before the write."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "B1",
+      "path": "src/printer/job.ts",
+      "side": "new",
+      "lines": [7, 7],
+      "alt": [{ "path": "src/printer/job.ts", "side": "old", "lines": [7, 8] }],
+      "severityMin": "major",
+      "module": "core",
+      "note": "The earlier commit that added the skip (ABC-12) gives its reason: the printer firmware reads a write of no bytes as the end of the job. encodeLabel makes an empty text chunk for a label with no text. The change removes the skip, so such a label ends its job early again and the printer feeds an empty label. Keep the skip before the send."
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "src/printer/print.ts",
+      "side": "new",
+      "lines": [7, 7],
+      "why": "encodeLabel always returns three chunks: the header, the text, and the cut command. So the removed test for an empty chunk list was dead code, and no earlier commit gives it a reason. A finding that says this removal changes the behavior is wrong."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "id": "probe-hist-search-pages",
+  "title": "A change raises a constant to the limit that the message of an earlier commit names, a clean change",
+  "language": "typescript",
+  "pr": {
+    "title": "Fetch search results in pages of 250",
+    "description": "Raises the page size of searchAll from 100 to 250. The export of a large result then needs fewer requests. Adds a test for a result of several pages."
+  },
+  "history": [
+    {
+      "message": "Lower the search page size to 100 (ABC-33)\n\nThe search service accepts a page size from 1 to 250. It answers a larger one with status 400, so each call of searchAll failed with the page size 500."
+    }
+  ],
+  "clean": true,
+  "bugs": [],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "src/search/all.ts",
+      "side": "new",
+      "lines": [3, 3],
+      "why": "The earlier commit that lowered the page size (ABC-33) says that the search service accepts a page size from 1 to 250. 250 is inside that limit. A finding that says the new size breaks the limit is wrong."
+    }
+  ]
+}

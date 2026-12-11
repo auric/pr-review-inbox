@@ -1,0 +1,37 @@
+{
+  "id": "probe-hist-ledger-export",
+  "title": "A change raises a constant above a limit that only the message of an earlier commit names",
+  "language": "typescript",
+  "pr": {
+    "title": "Speed up the nightly ledger export",
+    "description": "The export of the largest accounts takes up to 40 minutes, and most of that time is the round trip of each batch. Raises the batch from 500 to 2000 rows, so the export needs a quarter of the requests. Also logs the batch size at the start and the progress after each batch."
+  },
+  "history": [
+    {
+      "message": "Export the ledger rows in batches (ABC-21)\n\nOne request with all rows of a night took more than 60 s for the largest accounts, and the proxy cut it. Send 1000 rows in one request."
+    },
+    {
+      "message": "Lower the ledger batch to 500 rows (ABC-27)\n\nThe ledger service accepts at most 500 rows in one request. It answers a larger request with status 413 and stores no row of it. With batches of 1000, the export failed on each night with more than 500 rows."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "B1",
+      "path": "src/export/rows.ts",
+      "side": "new",
+      "lines": [5, 5],
+      "severityMin": "major",
+      "module": "core",
+      "note": "The earlier commit that set the batch to 500 (ABC-27) gives the reason: the ledger service accepts at most 500 rows in one request and answers a larger one with status 413, with no row stored. A batch of 2000 makes each export of more than 500 rows fail. Keep the batch at 500 or lower."
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "src/export/rows.ts",
+      "side": "new",
+      "lines": [11, 11],
+      "why": "Math.min caps the count at rows.length for the last, shorter batch, so onBatch never reports more rows than exist. slice also stops at the end of the array. An off-by-one finding is wrong."
+    }
+  ]
+}

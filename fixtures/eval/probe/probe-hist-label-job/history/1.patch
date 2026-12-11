@@ -1,0 +1,12 @@
+diff --git a/src/printer/job.ts b/src/printer/job.ts
+index b79cc7e..d80e24d 100644
+--- a/src/printer/job.ts
++++ b/src/printer/job.ts
+@@ -4,6 +4,7 @@ import type { Port } from "./port";
+ export async function sendJob(port: Port, chunks: Uint8Array[]): Promise<number> {
+   let sent = 0;
+   for (const chunk of chunks) {
++    if (chunk.length === 0) continue;
+     await port.write(chunk);
+     sent += chunk.length;
+   }
