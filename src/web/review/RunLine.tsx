@@ -449,7 +449,7 @@ function RunRow({
   const riskLabel = risksLabel(sum);
   const files = sum?.coverage.read ?? [];
   return (
-    <li data-run-kind={run.kind} data-run-state={s.kind} className="grid gap-2.5">
+    <li data-run-kind={run.kind} data-run-id={run.id} data-run-state={s.kind} className="grid gap-2.5">
       <div className="flex items-baseline gap-x-3">
         {/* Three groups: the state, its details, and what the run read. A long error takes its own line. */}
         <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 [&>.rl-full]:basis-full">

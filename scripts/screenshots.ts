@@ -16,8 +16,9 @@ const ROOT = resolve(import.meta.dirname, "..");
 const OUT = resolve(process.env.SHOTS_OUT || join(ROOT, "docs", "screenshots"));
 const PORT = Number(process.env.SHOTS_PORT || 7419);
 const BASE = `http://127.0.0.1:${PORT}`;
-const START_MS = 60_000;
-const RUN_MS = 60_000;
+// A loaded machine can take minutes to build and start the demo or to finish a fake run.
+const START_MS = 300_000;
+const RUN_MS = 300_000;
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 400, height: 860 };
 // The browser takes the locale and the time zone of this computer by default. The README shots use English text and one zone.
@@ -116,6 +117,17 @@ function moveDemoBase() {
 const row = (page: Page, title: string) => page.locator("[data-row]", { hasText: title }).first();
 const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
 
+// Waits until the run that start() makes shows as done. The demo seeds done runs, so a match on the kind and state alone can find an older run.
+async function runDone(page: Page, kind: string, path: string, start: () => Promise<unknown>) {
+  const [res] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(path), { timeout: RUN_MS }),
+    start(),
+  ]);
+  if (!res.ok()) throw new Error(`POST ${path} failed with ${res.status()}: ${await res.text()}`);
+  const { id } = (await res.json()) as { id: number };
+  await page.locator(`#runline [data-run-kind='${kind}'][data-run-id='${id}'][data-run-state='done']`).waitFor({ timeout: RUN_MS });
+}
+
 async function openPr(page: Page, title: string) {
   await row(page, title).click();
   await page.locator("#s-threads").waitFor();
@@ -127,8 +139,7 @@ async function review(page: Page, brief?: () => Promise<void>) {
   const note = page.getByLabel("Your note");
   await note.waitFor();
   await brief?.();
-  await note.press("Control+Enter");
-  await runRow(page, "review").and(page.locator("[data-run-state='done']")).waitFor({ timeout: RUN_MS });
+  await runDone(page, "review", "/review", () => note.press("Control+Enter"));
 }
 
 async function shots(browser: Browser) {
@@ -204,16 +215,14 @@ async function shots(browser: Browser) {
   // Fix it on my own PR: a review, reply drafts, then the Fix list.
   await openPr(page, "Release the write lock after each entry");
   await review(page);
-  await page.locator("#replies-btn").click();
-  await runRow(page, "reply").and(page.locator("[data-run-state='done']")).waitFor({ timeout: RUN_MS });
+  await runDone(page, "reply", "/reply-run", () => page.locator("#replies-btn").click());
   await page.locator("#fix-btn").focus();
   await page.keyboard.press("Shift+F");
   const list = page.getByRole("dialog", { name: "Fix comments on your pull request" });
   await list.waitFor();
   await save(page, "fix-list");
   // The fix run of the two ticked threads. The first thread then shows its outcome line, its reply draft, and its fix card.
-  await list.getByRole("button", { name: /^Propose fixes for / }).click();
-  await runRow(page, "fix").and(page.locator("[data-run-state='done']")).waitFor({ timeout: RUN_MS });
+  await runDone(page, "fix", "/fix-run", () => list.getByRole("button", { name: /^Propose fixes for / }).click());
   const head = page.locator("#th-2000");
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await page.locator("#t-2000 [data-fix] [data-edit]").waitFor();

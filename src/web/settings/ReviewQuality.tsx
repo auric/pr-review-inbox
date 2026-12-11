@@ -155,7 +155,7 @@ export function ReviewQuality() {
                     <td className={`${td} whitespace-nowrap`}>
                       {s.candidates} found
                       <span className={sub}>
-                        {s.refuted} refuted, {s.unsure} unsure
+                        {s.refuted} refuted, {s.unsure} low-confidence
                       </span>
                       {s.questions.runs > 0 && (
                         <span className={sub} data-stats-questions>
