@@ -6,7 +6,7 @@
 // from the stored brief to stored drafts, edits, answers, or a walkthrough. One run at a time.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
@@ -100,6 +100,7 @@ import { inside, tasksRoot } from "../tasks/worktree";
 import {
   askAgent,
   changedLineCount,
+  checkSalvageAgent,
   createDocServers,
   DEFAULT_PROFILE,
   DOCS_RULE,
@@ -227,12 +228,14 @@ import {
   unreadAlways,
   unreadFiles,
   usageOf,
+  verdictRun,
 } from "./judge";
 import { languagesOf, withLanguages } from "./languages";
 import { liveThreads, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
 import { loadPrContext } from "./pr-context";
 import {
   buildAskPrompt,
+  buildCheckSalvagePrompt,
   buildDescribePrompt,
   buildDiscussPrompt,
   buildExplainPrompt,
@@ -348,6 +351,13 @@ export function salvageLine(cut: "turns" | "time", who: string, turns: number, t
   return cut === "turns"
     ? `${who} reached its turn cap (${turns}). ${these} findings come from its notes so far. ${LIMIT_HINTS.turns}`
     : `${who} passed its time limit. A short salvage run read its notes after the limit. ${these} findings come from these notes. ${LIMIT_HINTS.time}`;
+}
+// spec.md section 1.6, check salvage: the first coverage line of a check that a salvage run finished. turns: the turn cap of the check.
+// A check turn cap names no setting (limit hints).
+export function checkSalvageLine(cut: "turns" | "time", turns: number) {
+  return cut === "turns"
+    ? `The check reached its turn cap (${turns}). These verdicts come from its notes so far.`
+    : `The check passed its time limit. A short salvage run read its notes after the limit. These verdicts come from these notes. ${LIMIT_HINTS.time}`;
 }
 
 // The source item ID of a carried copy (rereview.ts carryOver).
@@ -1951,6 +1961,76 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled)
       return r.findUsage === undefined ? cancelledCheck(o, o2) : { ...cancelledCheck(o, o2), usage: addUsage(r.findUsage, usageOf(o2)) };
     const check: CheckRun = { o: o2, startedAt, endedAt: now(), written, asked, risks, ...(obligations && { obligations }) };
+    // The first free event seq after the check process.
+    let next = o2.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1 + offset;
+    // docs/plans/review-v2/spec.md section 1.6, check salvage: a check with blocks that reached its turn cap or its time limit, with
+    // notes, gets one new run on its notes. Same workspace, run row, and run slot, no Agent tool, no skills, and no resume (BRIEF 3.5).
+    const notes = o2.notes ?? [];
+    const cut = written + asked + risks > 0 && notes.length ? salvageCut(o2) : null;
+    if (cut) {
+      const line = checkSalvageLine(cut, cap);
+      const file = salvageNotesFile(notes);
+      writeFileSync(join(ws.context, file.name), file.text);
+      log(`Review run ${j.id}: the check ${SALVAGE_CAUSE[cut]}. A salvage run reads ${notes.length} notes.`);
+      const at = now();
+      const mark: RunEvent = {
+        id: `${pre}${SALVAGE_EVENT}start`,
+        seq: next,
+        parent: null,
+        tool: "Salvage",
+        target: `context/${file.name}`,
+        status: "ok",
+        note: line,
+        agent: null,
+        model: null,
+        tokens: null,
+        builtin: false,
+        startedAt: at,
+        endedAt: at,
+      };
+      const base = next + 1;
+      const saved = (e: RunEvent): RunEvent => ({
+        ...e,
+        id: pre + SALVAGE_EVENT + e.id,
+        parent: e.parent === null ? null : pre + SALVAGE_EVENT + e.parent,
+        seq: e.seq + base,
+      });
+      j.db.transaction(() => upsertEvents(j.db, j.id, [mark]))();
+      notify(j.id);
+      // No await since the cancel check above, so a later Cancel reaches the new process.
+      const s = await (r.runner ?? j.runner).run(
+        {
+          cwd: ws.work,
+          appDir: ws.app,
+          prompt: buildCheckSalvagePrompt({ ...r.input, count: written, asked, risks, rereview: r.rereview }, cut),
+          schema: verifyJsonSchema(),
+          main: withMcp(checkSalvageAgent(profile, context, asked > 0, risks > 0, cut), used, true),
+          maxTurns: SALVAGE_MAX_TURNS,
+          model: profile.verifier.model ?? profile.model,
+          effort: verifierEffort(profile),
+          advisor: profile.advisor,
+          // With agents {}, the CLI gets no Agent tool.
+          agents: {},
+          mcpServers: r.mcpServers,
+          ...(cut === "time" && { timeoutMs: SALVAGE_TIME_MS }),
+        },
+        (events) => {
+          j.db.transaction(() => upsertEvents(j.db, j.id, events.map(saved)))();
+          notify(j.id);
+        },
+      );
+      j.db.transaction(() => upsertEvents(j.db, j.id, s.events.map(saved)))();
+      // A recheck process in this workspace must not read these notes.
+      rmSync(join(ws.context, file.name), { force: true });
+      check.salvage = { o: s, line };
+      check.endedAt = now();
+      next = base + s.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
+      if (j.cancelled) {
+        const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
+        return { ...cancelledCheck(o, o2), usage: addUsage(spent, usageOf(s)) };
+      }
+      if (verdictRun(check) !== s) log(`Review run ${j.id}: the check salvage gave no valid result (${s.status}, ${s.kind ?? "schema"}).`);
+    }
     // docs/plans/review-v2/spec.md section 1.11: one fresh process checks the unsure candidates again. It runs in the same workspace,
     // run row, and run slot, with no Agent tool. The control arm "recheck-plain" gets the verify rules and schema and no recheck.md.
     const mode = recheckMode(profile);
@@ -1963,12 +2043,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       log(
         `Review run ${j.id}: rechecks ${named.length} unsure ${named.length === 1 ? "candidate" : "candidates"}${plain ? " with the plain rules" : ""}, turn cap ${turns}.`,
       );
-      const after = o2.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1 + offset;
       const again = (e: RunEvent): RunEvent => ({
         ...e,
         id: `${pre}recheck:${e.id}`,
         parent: e.parent === null ? null : `${pre}recheck:${e.parent}`,
-        seq: e.seq + after,
+        seq: e.seq + next,
       });
       const main = withMcp(withSkills(recheckAgent(profile, context, plain), folders, always, task), used, true);
       // No await since the cancel check above, so a later Cancel reaches the new process.
@@ -1994,7 +2073,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       j.db.transaction(() => upsertEvents(j.db, j.id, o3.events.map(again)))();
       if (j.cancelled) {
         const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
-        return { ...cancelledCheck(o, o2), usage: addUsage(spent, usageOf(o3)) };
+        const salvage = check.salvage ? usageOf(check.salvage.o) : null;
+        return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(spent, salvage), usageOf(o3)) };
       }
       check.recheck = { o: o3, named };
       check.endedAt = now();

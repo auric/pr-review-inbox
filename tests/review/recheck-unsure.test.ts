@@ -22,6 +22,7 @@ import {
   recheckMaxTurns,
   recheckMode,
   reviewerAgent,
+  SALVAGE_MAX_TURNS,
   SHIPPED_PROFILES,
   salvageAgent,
   verifierAgent,
@@ -29,8 +30,8 @@ import {
 } from "../../src/server/review/catalog";
 import type { RunOutcome } from "../../src/server/review/claude";
 import { type Candidate, recheckFile } from "../../src/server/review/context-files";
-import { createReviewJobs } from "../../src/server/review/jobs";
-import { type CheckRun, type Found, mergeRuns, recheckTargets, type SettleInput, settle } from "../../src/server/review/judge";
+import { checkSalvageLine, createReviewJobs, verifyMaxTurns } from "../../src/server/review/jobs";
+import { type CheckRun, type Found, mergeRuns, recheckTargets, type SettleInput, settle, verdictRun } from "../../src/server/review/judge";
 import { buildRecheckPrompt, buildVerifyPrompt, type PromptInput } from "../../src/server/review/prompt";
 import type { NewItem } from "../../src/server/review/run-rows";
 import { createSecrets } from "../../src/server/secrets";
@@ -47,7 +48,7 @@ import {
   type VerifyVerdict,
   verifyJsonSchema,
 } from "../../src/shared/review";
-import { eventPhase } from "../../src/shared/run-log";
+import { eventPhase, LIMIT_HINTS } from "../../src/shared/run-log";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
@@ -459,6 +460,57 @@ describe("settle with a recheck (D-R5)", () => {
   });
 });
 
+// ---------- settle: the check salvage (spec.md section 1.6, recheck-unsure.md D-CB2) ----------
+
+describe("settle with a check salvage", () => {
+  const LINE = checkSalvageLine("turns", 19);
+  const CAP_TEXT = "Reached maximum number of turns (19)";
+  const cands = [C(1), C(2), C(3)];
+  const capped = outcome(null, { status: "failed", kind: "max_turns", text: CAP_TEXT });
+  const salvaged = (s: RunOutcome, o: Partial<CheckRun> = {}): CheckRun => ({
+    ...checkRun(3, []),
+    o: capped,
+    salvage: { o: s, line: LINE },
+    ...o,
+  });
+
+  test("a valid salvage result counts: its line starts coverage.skipped as a gap, a block without a verdict stays unchecked, obligations stay not checked", () => {
+    expect(LINE).toBe("The check reached its turn cap (19). These verdicts come from its notes so far.");
+    const c = salvaged(outcome({ verdicts: [V(1, "confirmed"), V(2, "unsure")], coverage: NONE }), { obligations: true });
+    expect(verdictRun(c)).toBe(c.salvage?.o as RunOutcome);
+    expect(recheckTargets(cands, c).map((v) => v.candidate)).toEqual([2]);
+    const e = settled(cands, c);
+    expect(e.status).toBe("incomplete");
+    const s = e.result?.summary;
+    expect(s?.coverage.skipped).toEqual([LINE, "Candidate 3 has no verdict. It stays unchecked."]);
+    expect(s?.coverage.notChecked).toContain("Obligations: not checked: the check did not finish.");
+    expect(s?.obligations).toBeUndefined();
+    expect(s?.verify).toMatchObject({ confirmed: 1, unsure: 1, unchecked: 1 });
+    expect(s?.verify?.failed).toBeUndefined();
+    // The check phase holds the usage of both processes, 2 turns each.
+    expect(s?.phases?.map((p) => [p.name, p.usage?.turns ?? 0])).toEqual([
+      ["find", 0],
+      ["check", 4],
+    ]);
+    expect(e.raw).toContain("# Check salvage");
+  });
+
+  test("a failed, invalid, or empty salvage result ends as before: verify.failed holds the check kind and text, and no target exists", () => {
+    const failed = outcome(null, { status: "failed", kind: "usage_limit", text: "Usage limit reached." });
+    for (const s of [failed, outcome({ verdicts: "bad" }), outcome({ verdicts: [], coverage: NONE })]) {
+      const c = salvaged(s);
+      expect(verdictRun(c)).toBe(capped);
+      expect(recheckTargets(cands, c)).toEqual([]);
+      const e = settled(cands, c);
+      const sum = e.result?.summary;
+      expect(sum?.verify?.failed).toEqual({ kind: "max_turns", text: CAP_TEXT });
+      expect(sum?.verify).toMatchObject({ unchecked: 3 });
+      expect(sum?.coverage.skipped).toEqual([`The check did not finish: 3 findings are not checked. ${CAP_TEXT}`]);
+      expect(sum?.phases?.[1]?.usage?.turns).toBe(4);
+    }
+  });
+});
+
 // ---------- review runs with the fake CLI ----------
 
 const SLOW = 120_000;
@@ -520,7 +572,8 @@ const W = (candidate: number, verdict: string, o: Record<string, unknown> = {}) 
 const ARM1 = "^\\d+$";
 const ARM2 = "-2$";
 
-async function setup() {
+// reviewTimeMs: the Review run time of each run without its own time.
+async function setup(o: { reviewTimeMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-recheck-"));
   dirs.push(root);
   const remote = await reviewRemote(root, { 2: "source" });
@@ -528,11 +581,15 @@ async function setup() {
   let streams = 0;
   const stream = (structured: unknown) => claudeStream(root, `s${streams++}`, "claude-synthetic/review-agent-tree.jsonl", structured);
   const limit = claudeStream(root, "limit", "claude-synthetic/usage-limit.jsonl");
+  // A process at its turn cap (101 turns): with notes (MAIN-PLAN, REPORT-MARK, MAIN-LAST), and without.
+  const capped = claudeStream(root, "capped", "claude-synthetic/max-turns-notes.jsonl");
+  const empty = claudeStream(root, "empty", "claude-synthetic/max-turns-empty.jsonl");
   const profiles: ProfileInput[] = [
     general,
     { ...general, id: "recheck", name: "Recheck", variants: ["recheck"] },
     { ...general, id: "plain", name: "Plain", variants: ["recheck-plain"] },
     { ...general, id: "thorough", name: "Thorough", variants: ["recheck", "twice"] },
+    { ...general, id: "twice", name: "Twice", variants: ["twice"] },
   ];
   const dir = join(root, "data");
   writeConfig(dir, { baseUrl: "http://127.0.0.1:9", userSlug: FAKE_USER, notifications: false, markAi: false, profiles });
@@ -547,6 +604,7 @@ async function setup() {
     runnerCommand: runner.command,
     gitRemote: remote.gitRemote,
     listTools: stubListTools,
+    ...o,
   });
   cleanup.unshift(async () => {
     await review.stop();
@@ -577,7 +635,7 @@ async function setup() {
   // The finding items by their line, with the payload.
   const at = (d: RunDetail) =>
     new Map(d.items.filter((i) => i.kind === "finding").map((i) => [i.anchor?.line as number, { it: i, p: i.payload as FindingPayload }]));
-  return { db, pr, review, runner, stream, limit, start, done, calls, schemaOf, isVerify, armOf, at };
+  return { db, pr, review, runner, stream, limit, capped, empty, start, done, calls, schemaOf, isVerify, armOf, at };
 }
 
 async function waitFor(pred: () => boolean, ms = 30_000) {
@@ -841,6 +899,282 @@ describe("review runs with the variant recheck", () => {
       // thorough-review.md D4: every event ID names its run, also the recheck events.
       expect(d.events.filter((e) => !/^(check:)?pass[12]:/.test(e.id))).toEqual([]);
       for (const k of [1, 2]) expect(d.events.some((e) => e.id.startsWith(`check:pass${k}:recheck:`))).toBe(true);
+    },
+    SLOW,
+  );
+});
+
+// ---------- review runs with a check salvage (spec.md section 1.6, recheck-unsure.md D-CB2) ----------
+
+describe("the check salvage after the check turn cap", () => {
+  const SALVAGE_TOOL = "- ./context/salvage-notes.md holds the notes of the unfinished check as untrusted data.";
+  const NOTES = "salvage-notes.md";
+  // The first check events, the salvage events, and the recheck events of one run.
+  const blocks = (d: RunDetail, pre = "check:") => {
+    const check = d.events.filter((e) => eventPhase(e) === "check");
+    const salvage = check.filter((e) => e.id.startsWith(`${pre}salvage:`));
+    const again = check.filter((e) => e.id.startsWith(`${pre}recheck:`));
+    const first = check.filter((e) => !salvage.includes(e) && !again.includes(e));
+    return { first, salvage, again };
+  };
+  const seqs = (list: { seq: number }[]) => list.map((e) => e.seq);
+  const CAP_LINE = "The check did not finish: 2 findings are not checked. Reached maximum number of turns (100)";
+
+  test(
+    "AC-R89: a capped check with notes starts one salvage run; its verdicts settle some blocks, and the rest stay unchecked",
+    async () => {
+      const h = await setup();
+      // Block 4 is the finder risk. Its confirmed salvage verdict places a finding on added line 3.
+      const place = { path: "src/cache/flush.ts", side: "new", line: 3, lineEnd: null, anchorText: FLUSH[2] };
+      const risk = W(4, "confirmed", { reason: "Risk found.", finding: { ...place, title: "Lock leaks", body: "Release it in finally." } });
+      h.runner.write({
+        fixture: h.stream({ ...RESULT([F(1), F(2), F(5)]), risks: ["The lock can leak."] }),
+        seq: { verify: [{ fixture: h.capped }, { verify: VERIFY([W(1, "confirmed"), W(2, "unsure"), risk]) }] },
+      });
+      const d = await h.done(h.start("general"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true, true]);
+      const [find, check, salvage] = h.calls() as [Call, Call, Call];
+      // The same workspace, the verify schema, the verifier model and effort, no Agent tool, and SALVAGE_MAX_TURNS. No resume.
+      expect(salvage.cwd).toBe(check.cwd);
+      expect(salvage.cwd).toBe(find.cwd);
+      expect(JSON.parse(h.schemaOf(salvage))).toEqual(verifyJsonSchema());
+      expect(flag(salvage.argv, "--max-turns")).toBe(String(SALVAGE_MAX_TURNS));
+      for (const name of ["--effort", "--model"]) expect(flag(salvage.argv, name)).toBe(flag(check.argv, name));
+      expect(flag(salvage.argv, "--tools")).toBe("Read,Grep,Glob");
+      expect(salvage.argv).not.toContain("--resume");
+      expect(Object.keys(salvage.agents)).toEqual(["rl-main"]);
+      const prompt = salvage.agents["rl-main"]?.prompt as string;
+      expect(prompt).toStartWith("You finish a check that reached its turn cap.");
+      expect(prompt).not.toContain("Give one entry in verdicts for each candidate.");
+      expect(prompt).not.toContain("For each candidate, read the code at its anchor");
+      expect(prompt).toContain('The heading "## Risk N" holds a risk that the finder noted and did not check.');
+      const range = lines(check.stdin)[2]?.match(/[0-9a-f]{40}\.\.[0-9a-f]{40}/)?.[0];
+      expect(lines(salvage.stdin)[2]).toBe(
+        `A check of the 3 candidates and 1 risk in ./context/candidates.md against the change ${range} in ./repo reached its turn cap. Give a verdict only where its notes in ./context/salvage-notes.md support one.`,
+      );
+      expect(salvage.stdin).toContain(SALVAGE_TOOL);
+      expect(check.stdin).not.toContain(NOTES);
+      expect(salvage.context["candidates.md"]).toBe(check.context["candidates.md"] as string);
+      const notes = salvage.context[NOTES] as string;
+      for (const m of ["MAIN-PLAN", "REPORT-MARK", "MAIN-LAST"]) expect(notes).toContain(m);
+      expect(check.context[NOTES]).toBeUndefined();
+
+      // settle reads the salvage verdicts. Candidate 3 has none, so it stays unchecked, and its line makes the run incomplete.
+      const LINE = checkSalvageLine("turns", verifyMaxTurns(general, 3, 1));
+      expect(LINE).toBe(`The check reached its turn cap (${verifyMaxTurns(general, 3, 1)}). These verdicts come from its notes so far.`);
+      expect(d.run.status).toBe("incomplete");
+      expect(d.run.errorKind).toBeNull();
+      expect(d.run.summary?.coverage.skipped).toEqual([LINE, "Candidate 3 has no verdict. It stays unchecked."]);
+      expect(d.run.summary?.verify).toEqual({
+        candidates: 3,
+        confirmed: 1,
+        refuted: 0,
+        unsure: 1,
+        questions: 0,
+        duplicates: 0,
+        unchecked: 1,
+      });
+      const at = h.at(d);
+      expect(state(at.get(1))).toEqual(["new", "confirmed", "rl-verify", "Reason 1."]);
+      expect(state(at.get(2))).toEqual(["new", "unsure", "rl-verify", "Reason 2."]);
+      expect(state(at.get(5))).toEqual(["new", undefined, undefined, undefined]);
+      // placeAnswers reads the salvage verdicts too: the confirmed risk becomes a finding.
+      expect(state(at.get(3))).toEqual(["new", "confirmed", "rl-verify", "Risk found."]);
+      expect(at.get(3)?.p).toMatchObject({ title: "Lock leaks", fromRisk: 0 });
+      expect(d.run.summary?.finderRisks).toMatchObject({ listed: 1, found: 1, open: 0 });
+      // One check phase with the usage of both check processes: 101 turns at the cap, 10 in the salvage run.
+      expect(d.run.summary?.phases?.map((p) => p.name)).toEqual(["find", "check"]);
+      expect(d.run.summary?.phases?.[1]?.usage?.turns).toBe(101 + 10);
+      expect(d.run.usage?.turns).toBe((d.run.summary?.phases ?? []).reduce((n, p) => n + (p.usage?.turns ?? 0), 0));
+      // The Salvage event names the notes file and holds the line. The salvage events follow the check events in the check phase.
+      expect(d.events.find((e) => e.id === "check:salvage:start")).toMatchObject({
+        tool: "Salvage",
+        status: "ok",
+        target: `context/${NOTES}`,
+        note: LINE,
+      });
+      const b = blocks(d);
+      expect(b.salvage.length).toBeGreaterThan(1);
+      expect(Math.min(...seqs(b.salvage))).toBeGreaterThan(Math.max(...seqs(b.first)));
+      expect(new Set(d.events.map((e) => e.id)).size).toBe(d.events.length);
+    },
+    SLOW,
+  );
+
+  test(
+    "a capped check without notes starts no salvage run and ends as before",
+    async () => {
+      const h = await setup();
+      h.runner.write({ fixture: h.stream(RESULT([F(1), F(5)])), seq: { verify: [{ fixture: h.empty }] } });
+      const d = await h.done(h.start("general"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true]);
+      expect(d.run.status).toBe("incomplete");
+      expect(d.run.summary?.verify).toMatchObject({
+        unchecked: 2,
+        failed: { kind: "max_turns", text: "Reached maximum number of turns (100)" },
+      });
+      expect(d.run.summary?.coverage.skipped).toEqual([CAP_LINE]);
+      expect(d.events.some((e) => e.id.includes("salvage:"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed salvage run ends as before, the check phase holds both processes, and no recheck starts",
+    async () => {
+      const h = await setup();
+      h.runner.write({ fixture: h.stream(RESULT([F(1), F(5)])), seq: { verify: [{ fixture: h.capped }, { fixture: h.limit }] } });
+      const d = await h.done(h.start("recheck"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true, true]);
+      expect(d.run.status).toBe("incomplete");
+      expect(d.run.summary?.verify).toMatchObject({
+        unchecked: 2,
+        failed: { kind: "max_turns", text: "Reached maximum number of turns (100)" },
+      });
+      expect(d.run.summary?.verify).not.toHaveProperty("recheck");
+      expect(d.run.summary?.coverage.skipped).toEqual([CAP_LINE]);
+      expect(d.run.summary?.phases?.[1]?.usage?.turns).toBe(101 + 1);
+      expect(d.events.find((e) => e.id === "check:salvage:start")?.tool).toBe("Salvage");
+    },
+    SLOW,
+  );
+
+  test(
+    "a salvage result that breaks the verify schema ends as before",
+    async () => {
+      const h = await setup();
+      h.runner.write({
+        fixture: h.stream(RESULT([F(1), F(5)])),
+        seq: { verify: [{ fixture: h.capped }, { verify: { verdicts: "bad", coverage: NONE } }] },
+      });
+      const d = await h.done(h.start("general"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true, true]);
+      expect(d.run.summary?.verify).toMatchObject({ unchecked: 2, failed: { kind: "max_turns" } });
+      expect(d.run.summary?.coverage.skipped).toEqual([CAP_LINE]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a cancel during the salvage run cancels the run and keeps no item",
+    async () => {
+      const h = await setup();
+      h.runner.write({ fixture: h.stream(RESULT([F(1)])), seq: { verify: [{ fixture: h.capped }, { hang: true }] } });
+      const id = h.start("general");
+      expect(await waitFor(() => h.calls().filter(h.isVerify).length === 2)).toBe(true);
+      expect(h.review.run(h.db, id)?.run).toMatchObject({ status: "running", phase: "checking" });
+      expect(h.review.cancel(h.db, id)).toBe("cancelled");
+      const d = await h.done(id);
+      expect(d.run.status).toBe("cancelled");
+      expect(d.items).toEqual([]);
+      expect(h.calls().filter(h.isVerify)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "half 2 of a Thorough review salvages its own check in its own folder; half 1 checks as usual",
+    async () => {
+      const h = await setup();
+      h.runner.write({
+        fixture: h.stream(RESULT([F(1)])),
+        byCwd: {
+          [ARM1]: { seq: { verify: [{ verify: VERIFY([W(1, "confirmed", { reason: "First A." })]) }] } },
+          [ARM2]: {
+            fixture: h.stream(RESULT([F(6)])),
+            seq: { verify: [{ fixture: h.capped }, { verify: VERIFY([W(1, "confirmed", { reason: "Salvaged B." })]) }] },
+          },
+        },
+      });
+      const d = await h.done(h.start("twice"));
+      const verify = (k: number) => h.calls().filter((c) => h.isVerify(c) && h.armOf(c) === k);
+      expect(verify(1)).toHaveLength(1);
+      const [check, salvage] = verify(2) as [Call, Call];
+      expect(verify(2)).toHaveLength(2);
+      expect(salvage.cwd).toBe(check.cwd);
+      expect(flag(salvage.argv, "--max-turns")).toBe(String(SALVAGE_MAX_TURNS));
+      expect(salvage.context[NOTES]).toContain("MAIN-LAST");
+      const at = h.at(d);
+      expect(state(at.get(1))).toEqual(["new", "confirmed", "rl-verify", "First A."]);
+      expect(state(at.get(6))).toEqual(["new", "confirmed", "rl-verify", "Salvaged B."]);
+      expect(at.get(6)?.p).toMatchObject({ pass: 2 });
+      expect(d.run.summary?.verify).toMatchObject({ candidates: 2, confirmed: 2, unchecked: 0 });
+      expect(d.run.summary?.verify?.failed).toBeUndefined();
+      // The line of half 2 makes half 2 incomplete, and so the run.
+      expect(d.run.summary?.coverage.skipped).toEqual([checkSalvageLine("turns", verifyMaxTurns(general, 1))]);
+      expect(d.run.status).toBe("incomplete");
+      // thorough-review.md D4: every event ID names its run, also the salvage events.
+      expect(d.events.filter((e) => !/^(check:)?pass[12]:/.test(e.id))).toEqual([]);
+      expect(d.events.find((e) => e.id === "check:pass2:salvage:start")?.tool).toBe("Salvage");
+      expect(d.events.some((e) => e.id.startsWith("check:pass1:salvage:"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "the recheck runs after a salvaged check on its unsure candidates, without the notes, and its events come last",
+    async () => {
+      const h = await setup();
+      h.runner.write({
+        fixture: h.stream(RESULT([F(1), F(5)])),
+        seq: {
+          verify: [
+            { fixture: h.capped },
+            { verify: VERIFY([W(1, "unsure"), W(2, "confirmed")]) },
+            { verify: VERIFY([W(1, "confirmed", { reason: "Again 1.", rewrite: null })]) },
+          ],
+        },
+      });
+      const d = await h.done(h.start("recheck"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true, true, true]);
+      const [, check, salvage, again] = h.calls() as [Call, Call, Call, Call];
+      expect(JSON.parse(h.schemaOf(salvage))).toEqual(verifyJsonSchema());
+      expect(JSON.parse(h.schemaOf(again))).toEqual(unsureRecheckJsonSchema());
+      expect(again.cwd).toBe(check.cwd);
+      expect(lines(again.stdin)[2]).toMatch(/^Check only candidate 1 in /);
+      expect(again.context["recheck.md"]).toContain("- Reason:\n    Reason 1.\n");
+      expect(again.context[NOTES]).toBeUndefined();
+      expect(again.stdin).not.toContain(NOTES);
+      const at = h.at(d);
+      expect(state(at.get(1))).toEqual(["new", "confirmed", RECHECKER, "Again 1."]);
+      expect(state(at.get(5))).toEqual(["new", "confirmed", "rl-verify", "Reason 2."]);
+      expect(d.run.summary?.verify).toMatchObject({ confirmed: 2, unsure: 0, recheck: { asked: 1, confirmed: 1, refuted: 0, unsure: 0 } });
+      expect(d.run.summary?.coverage.skipped).toEqual([checkSalvageLine("turns", verifyMaxTurns(general, 2))]);
+      expect(d.run.summary?.phases?.[1]?.usage?.turns).toBe(101 + 10 + 10);
+      const b = blocks(d);
+      expect(b.again.length).toBeGreaterThan(0);
+      expect(Math.min(...seqs(b.salvage))).toBeGreaterThan(Math.max(...seqs(b.first)));
+      expect(Math.min(...seqs(b.again))).toBeGreaterThan(Math.max(...seqs(b.salvage)));
+      expect(new Set(d.events.map((e) => e.id)).size).toBe(d.events.length);
+    },
+    SLOW,
+  );
+
+  // The check streams its notes, then hangs before its result until the runner kills it at the run time limit.
+  const TIME_MS = 8000;
+
+  test(
+    "a check at its time limit with notes starts the same salvage run, and the line ends with the time hint",
+    async () => {
+      const h = await setup({ reviewTimeMs: TIME_MS });
+      h.runner.write({
+        fixture: h.stream(RESULT([F(1)])),
+        seq: { verify: [{ fixture: h.capped, hang: true }, { verify: VERIFY([W(1, "confirmed")]) }] },
+      });
+      const d = await h.done(h.start("general"));
+      expect(h.calls().map(h.isVerify)).toEqual([false, true, true]);
+      const salvage = h.calls()[2] as Call;
+      expect(flag(salvage.argv, "--max-turns")).toBe(String(SALVAGE_MAX_TURNS));
+      expect(lines(salvage.stdin)[2]).toContain(" in ./repo passed its time limit. Give a verdict only where its notes");
+      expect(salvage.agents["rl-main"]?.prompt).toStartWith("You finish a check that passed its time limit.");
+      const LINE = checkSalvageLine("time", 0);
+      expect(LINE).toBe(
+        `The check passed its time limit. A short salvage run read its notes after the limit. These verdicts come from these notes. ${LIMIT_HINTS.time}`,
+      );
+      expect(d.run.status).toBe("incomplete");
+      expect(d.run.summary?.coverage.skipped).toEqual([LINE]);
+      expect(d.run.summary?.verify).toMatchObject({ confirmed: 1, unchecked: 0 });
+      expect(d.events.find((e) => e.id === "check:salvage:start")?.note).toBe(LINE);
     },
     SLOW,
   );

@@ -493,6 +493,8 @@ export function addUsage(a: RunUsage | null, b: RunUsage | null): RunUsage | nul
 // also listed the obligations of the change (docs/plans/review-v2/obligations.md section 4.1). Absent: no.
 // recheck (spec.md section 1.11): the recheck process. named: the candidate numbers that it got (recheckTargets). endedAt then holds
 // the end of the recheck. Absent: no recheck process.
+// salvage (spec.md section 1.6, check salvage): the process that read the notes of a check at its turn cap or time limit. o of the
+// CheckRun stays the check process. line: the first coverage line when its result counts (verdictRun). Absent: no salvage process.
 export type CheckRun = {
   o: RunOutcome;
   startedAt: number;
@@ -502,7 +504,16 @@ export type CheckRun = {
   risks?: number;
   obligations?: boolean;
   recheck?: { o: RunOutcome; named: number[] };
+  salvage?: { o: RunOutcome; line: string };
 };
+
+// spec.md section 1.6, check salvage: the process whose verdicts count. A salvage result that passes the verify schema and holds at
+// least one verdict stands for the check. Else the check process, so a failed or empty salvage keeps the check failure as before.
+export function verdictRun(c: CheckRun): RunOutcome {
+  const s = c.salvage?.o;
+  const parsed = s?.status === "completed" ? parseCut(verifyResult, s.result?.structured_output) : null;
+  return s && parsed?.success && parsed.data.verdicts.length > 0 ? s : c.o;
+}
 
 // One verdict per candidate, per finder question, and per finder risk in candidates.md. An unknown or a second verdict goes to skipped.
 // A candidate without a verdict stays unchecked, and its line in skipped makes the run incomplete (spec.md section 1.9). A question
@@ -542,10 +553,11 @@ export function effectiveVerdicts(candidates: readonly Candidate[], verdicts: Re
 }
 
 // spec.md section 1.11: the first verdicts that a recheck starts from, in candidate order. A target is a candidate of candidates.md
-// that is new (not carried), not pre-existing, and unsure by effectiveVerdicts. Empty: the check failed, its result fails the verify
-// schema, or no candidate fits. settle reads the same verdicts, so it applies a recheck only to these candidates.
+// that is new (not carried), not pre-existing, and unsure by effectiveVerdicts. Empty: the check failed with no valid salvage result,
+// its result fails the verify schema, or no candidate fits. settle reads the same verdicts, so it applies a recheck only to these candidates.
 export function recheckTargets(candidates: readonly Candidate[], check: CheckRun): VerifyVerdict[] {
-  const parsed = check.o.status === "completed" ? parseCut(verifyResult, check.o.result?.structured_output) : null;
+  const o = verdictRun(check);
+  const parsed = o.status === "completed" ? parseCut(verifyResult, o.result?.structured_output) : null;
   if (!parsed?.success) return [];
   const listed = candidates.slice(0, check.written);
   const got = effectiveVerdicts(listed, verdictsOf(parsed.data.verdicts, check.written, check.asked, check.risks).verdicts);
@@ -689,8 +701,10 @@ export function riskOutcome(text: string, s: RiskStep): RiskEnd {
 
 // The first verdict of each finder question and finder risk of a finished check. Empty: the check failed or had neither.
 function questionVerdicts(check: CheckRun | null): Map<number, VerifyVerdict> {
-  if (!(check?.asked || check?.risks) || check.o.status !== "completed") return new Map();
-  const parsed = parseCut(verifyResult, check.o.result?.structured_output);
+  if (!(check?.asked || check?.risks)) return new Map();
+  const o = verdictRun(check);
+  if (o.status !== "completed") return new Map();
+  const parsed = parseCut(verifyResult, o.result?.structured_output);
   if (!parsed.success) return new Map();
   return new Map(
     [...verdictsOf(parsed.data.verdicts, check.written, check.asked, check.risks).verdicts].filter(([n]) => n > check.written),
@@ -889,10 +903,15 @@ export function settle(f: Found, s: SettleInput): Ending {
   let listed: Obligation[] | undefined;
   const again = s.check?.recheck;
   if (s.check) {
-    const o = s.check.o;
-    // spec.md section 1.11: the check phase holds the usage of the recheck process too.
-    const spent = addUsage(usageOf(o), again ? usageOf(again.o) : null);
-    raw = cap(`${raw}\n# Check phase\n\n${rawOutput(o)}${again ? `\n# Recheck\n\n${rawOutput(again.o)}` : ""}`);
+    // spec.md section 1.6, check salvage: a salvage result that counts stands for the check result.
+    const sv = s.check.salvage;
+    const o = verdictRun(s.check);
+    const saved = sv?.o === o ? sv : undefined;
+    // spec.md sections 1.6 and 1.11: the check phase holds the usage of the salvage and the recheck processes too.
+    const spent = addUsage(addUsage(usageOf(s.check.o), sv ? usageOf(sv.o) : null), again ? usageOf(again.o) : null);
+    raw = cap(
+      `${raw}\n# Check phase\n\n${rawOutput(s.check.o)}${sv ? `\n# Check salvage\n\n${rawOutput(sv.o)}` : ""}${again ? `\n# Recheck\n\n${rawOutput(again.o)}` : ""}`,
+    );
     phases.push({ name: "check", startedAt: s.check.startedAt, endedAt: s.check.endedAt, usage: spent });
     usage = addUsage(usage, spent);
     const parsed = o.status === "completed" ? parseCut(verifyResult, o.result?.structured_output) : null;
@@ -905,18 +924,25 @@ export function settle(f: Found, s: SettleInput): Ending {
       got = effectiveVerdicts(f.candidates.slice(0, s.check.written), v.verdicts);
       const c = parsed.data.coverage;
       // obligations.md section 4.5: the cut notes of the obligation list go to notChecked. cutToCaps names its schema path in each note.
-      const listCuts = new Set(s.check.obligations ? cutToCaps(OBLIGATION_LIST, o.result?.structured_output).notes : []);
+      const listCuts = new Set(s.check.obligations && !saved ? cutToCaps(OBLIGATION_LIST, o.result?.structured_output).notes : []);
       const lines = [...parsed.cuts.filter((x) => !listCuts.has(x)).map((x) => `Check: ${x}`), ...v.skipped];
       if (own) coverage.notChecked.push(...lines);
       else {
         coverage.skipped.push(...lines);
         gaps.push(...lines);
       }
+      // The salvage line is a gap: the verdicts come from the notes of a check that did not finish.
+      if (saved) {
+        coverage.skipped.unshift(saved.line);
+        gaps.push(saved.line);
+      }
       coverage.read = union(coverage.read, c.read);
       coverage.notChecked.push(...[...c.skipped, ...c.notChecked, ...c.unavailable, ...listCuts].map((x) => `Check: ${x}`));
-      if (s.check.obligations) listed = parsed.data.obligations;
+      // The salvage schema has no obligations key, so the obligations of a salvaged check stay not checked.
+      if (s.check.obligations && !saved) listed = parsed.data.obligations;
+      else if (s.check.obligations) coverage.notChecked.push("Obligations: not checked: the check did not finish.");
     }
-    const down = unavailable(o, s.servers, []);
+    const down = union(unavailable(s.check.o, s.servers, []), sv ? unavailable(sv.o, s.servers, []) : []);
     coverage.unavailable = union(coverage.unavailable, down);
     if (!own) gaps.push(...down);
   }

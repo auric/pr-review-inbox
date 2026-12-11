@@ -1839,6 +1839,36 @@ export function salvageAgent(p: Profile, cut: keyof typeof SALVAGE_CAUSE = "turn
   };
 }
 
+// spec.md section 1.6, check salvage: the main agent of the salvage run after a check that reached its turn cap or its time limit. No
+// Agent tool, no skills, and no obligation lines. The caller adds the MCP tools. questions and risks: candidates.md holds such blocks.
+// style55 can add a reason to a verify rule, so the filter compares the start of each line.
+export function checkSalvageAgent(
+  p: Profile,
+  c: ReviewContext,
+  questions: boolean,
+  risks: boolean,
+  cut: keyof typeof SALVAGE_CAUSE,
+): AgentSpec {
+  return {
+    description: `Read-only finish of a check that ${SALVAGE_CAUSE[cut]}.`,
+    prompt: [
+      `You finish a check that ${SALVAGE_CAUSE[cut]}. It checked the findings that another reviewer reported on one change.`,
+      "You cannot change files, and you post nothing.",
+      VERIFY_OPENING[1] as string,
+      "./context/salvage-notes.md holds the notes of that check: the text of the checker and the reports of its subagents.",
+      "Give a verdict only for a candidate whose verdict the notes support with path:line. The same holds for a question or a risk.",
+      "When you are not sure of a line, check it with Read.",
+      "Give no entry for any other candidate, question, or risk. The app keeps them unchecked. Invent nothing.",
+      ...contextBlock(c),
+      ...verifyRules(p, c, questions, risks).filter(
+        (l) => !l.startsWith("For each candidate, read the code") && !l.startsWith("Give one entry in verdicts"),
+      ),
+      COVERAGE_RULE,
+      ...docsRule(p),
+    ].join("\n"),
+  };
+}
+
 // The delegation lines come last, as for the finder. questions: candidates.md holds finder questions. group: VERIFY_GROUP.
 // risks: candidates.md holds finder risks. obligations: the obligation check is on.
 export const withVerifyDelegation = (

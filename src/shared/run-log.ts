@@ -68,7 +68,8 @@ export const sandboxRefusal = (note: string | null) => note !== null && SANDBOX_
 // docs/plans/review-v2/design.md section 5.1: the events of the verify phase share the run with the finder events. Their id and parent
 // carry this prefix, so the tool_use ids of two processes never collide, and their seq follows the last finder event.
 export const CHECK_EVENT = "check:";
-// The events of a salvage run (docs/plans/review-v2/spec.md section 1.6) get this prefix. They count as finder events.
+// The events of a salvage run (docs/plans/review-v2/spec.md section 1.6) get this prefix. They count as finder events. The salvage
+// run of a check gets CHECK_EVENT first ("check:salvage:", or "check:pass<k>:salvage:"), so its events count as check events.
 export const SALVAGE_EVENT = "salvage:";
 // The stored events of the second run of the removed variant "second-look" (review-practice-2026-11-27.md R2) carry this prefix. They
 // count as finder events.

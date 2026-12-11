@@ -1,6 +1,6 @@
 # Recheck unsure findings and check budget
 
-Status: design of 2026-12-10. It covers the user's request about low-confidence findings. The user decided on 2026-12-10 that the check budget fix belongs here too. WP-CB1 is built. The rest is not started.
+Status: design of 2026-12-10. It covers the user's request about low-confidence findings. The user decided on 2026-12-10 that the check budget fix belongs here too. WP-CB1, WP-CB2, and WP-R1 are built. WP-R2 and WP-R3 are not started.
 
 ## 1. Request
 
@@ -126,6 +126,11 @@ The budget does cause "Not checked" (coordinator facts):
 - End: settle reads the salvage verdicts. A block without a verdict stays unchecked, and its existing skipped line remains (judge.ts:508). coverage.skipped starts with "The check reached its turn cap (N). These verdicts come from its notes so far." The check phase holds the usage of both processes.
 - No notes, or a failed salvage: the run ends as today, with `verify.failed`.
 - Obligations of a capped check stay "not checked".
+- Built rules (WP-CB2, spec.md section 1.6, check salvage):
+  - A time limit with notes starts the same salvage, as for the finder (UX A). It gets SALVAGE_TIME_MS, and its line names Review run time.
+  - The salvage line is a gap, so a salvaged run is incomplete.
+  - The recheck reads the salvage verdicts. It never runs after a failed salvage or a check without notes.
+  - A salvage result that fails the verify schema or holds no verdict counts as a failed salvage (U4: thin notes end as today).
 
 ### D-CB3. The failure line names the half
 
