@@ -1088,7 +1088,7 @@ const specPart = z.object({
         proof: z
           .object({
             command: exact(z.string().max(60).describe("The exact name of a command in testing.commands or of a saved command.")),
-            test: exact(z.string().max(400).describe("The path of a test file that a build run can execute.")),
+            test: exact(z.string().max(400).describe("The path of a test file that an approved command runs.")),
           })
           .default({ command: "", test: "" })
           .describe("Set at least one of command and test."),

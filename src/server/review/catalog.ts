@@ -1324,7 +1324,9 @@ export const INTERVIEW_RULES = [
 // docs/plans/task-builder-v2.md sections 4.2 and 5.1: the proof and owner rules, and the owner of each external kind.
 export const PROOF_RULES = [
   "Give each task a proof: an approved command or a test file.",
-  "A Done-when line names an approved command or a test file that a build run can execute.",
+  "A Done-when line names an approved command or a test file that an approved command runs.",
+  "The app runs the approved commands itself after each step, also when Claude cannot run commands.",
+  "So a run of an approved command is never an external step, and never a manual check.",
 ];
 export const OWNER_RULE = "Put each step that needs the app or the user in external, with its kind. Never put it in tasks.";
 export const OWNER_KINDS_LINE = `The app does the ${EXTERNAL_KINDS.filter((k) => externalOwner(k) === "app").join(" and ")} steps. The user does every other kind.`;

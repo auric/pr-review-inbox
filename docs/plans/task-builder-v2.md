@@ -1,6 +1,6 @@
 # Build a Jira task, version 2
 
-Status: design of 2026-11-19, approved by the user on 2026-11-19 (section 15: D3 deferred, the rest as recommended). TB-D0, TB-1, TB-2, TB-3, and TB-4 are built. Gate U1 is open. Section 13 holds wording; item 2 (D3) waits. The machine tables of section 11 start from the `sa` machine (guards `noSpecPr` and `specPr`).
+Status: design of 2026-11-19, approved by the user on 2026-11-19 (section 15: D3 deferred, the rest as recommended). TB-D0, TB-1, TB-2, TB-3, and TB-4 are built. Gate U1 passed on 2026-12-11 on the fake Bitbucket and the fake Jira with the real CLI (docs/smoke-task.md part V). Its gaps: questions not exercised (0 asked), V7 not reached, and PR review sync on a real Bitbucket not covered. Section 13 holds wording; item 2 (D3) waits. The machine tables of section 11 start from the `sa` machine (guards `noSpecPr` and `specPr`).
 
 ## 0. Summary
 

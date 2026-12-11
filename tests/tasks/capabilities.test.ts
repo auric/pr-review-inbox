@@ -157,6 +157,10 @@ describe("AC-TB3: the spec and interview prompts hold the build manifest and the
       expect(prompt).toContain(`- ${TRY_FIRST_RULE}`);
       expect(prompt).toContain('- Then "Point <repo> at the merged commit" moves the submodule pointer.');
       for (const r of PROOF_RULES) expect(prompt).toContain(r);
+      // Gate U1: with no Bash tool, the plan put "Run bun test" in Outside Claude, although the app runs the checks.
+      expect(prompt).toContain("The app runs the approved commands itself after each step, also when Claude cannot run commands.");
+      expect(prompt).toContain("never an external step, and never a manual check.");
+      expect(prompt).not.toContain("that a build run can execute");
     }
     expect(spec).toContain(OWNER_RULE);
     // TB-2: the external list replaces the risks stopgap of TB-1, and the owners follow from the kinds.
