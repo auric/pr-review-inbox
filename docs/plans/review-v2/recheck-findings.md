@@ -1,6 +1,6 @@
 # Re-check posted findings
 
-Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D, WP-RK1, and WP-RK2 are built. WP-RK3, WP-RK4, and the optional WP-RK5 are not started. The phase is off until Gates U-RK1 and G-RK3 pass: RECHECK_POSTED in src/server/review/jobs.ts is false (section 6.14).
+Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D and WP-RK1 to WP-RK3 are built. WP-RK4 and the optional WP-RK5 are not started. Gate U-RK1 passed on 2026-12-11. The phase is off until Gate G-RK3 passes: RECHECK_POSTED in src/server/review/jobs.ts is false (section 6.14). The branch ships only with the gate on (decision of 2026-12-11).
 
 ## 1. Request
 
@@ -212,6 +212,13 @@ PostOutcomes gains `withdrawn`. A posted finding is withdrawn when a confirmed p
 
 Withdrawn findings leave "addressed" and the Y of AC-R28. scripts/eval/local.ts imports stats.ts (local.ts:21), so the local set builder gets the same rule.
 
+As built (WP-RK3):
+- stats.ts exports `WITHDRAWAL`, the SQL test of a withdrawal reply. reviewStats and the local set builder both use it.
+- reviewStats counts a withdrawn finding only for an inline post, because a general comment holds many items. The finding leaves `addressed` and gets the outcome `withdrawn`. `PostOutcomes.withdrawn` is a required key.
+- A later reopen of the thread does not undo the withdrawal: the resolve step of the reply stays done.
+- Settings, Review quality shows "N withdrawn" apart, like "N pending", and only above zero. No text that always shows changed, so the screenshot stays.
+- The local set builder keeps its rule that a posted withdrawal reply makes a trap, with no resolve needed. It now also takes the reply of the re-check phase for an invalid finding. For a talk, it tests resolve true in place of the judgement settled. discuss.ts sets both together since its first version, so no stored case changes, and LOCAL_RULES stays.
+
 ### 6.13 Prompt version and docs
 
 - REVIEW_PROMPT_VERSION becomes 2.10 (review.ts:27), because the re-review finder loses the posted line.
@@ -230,7 +237,18 @@ Withdrawn findings leave "addressed" and the Y of AC-R28. scripts/eval/local.ts 
 - Table 4.3: an open verdict discards an untouched proposal with discardedBy ai. A later closing verdict can then make a new proposal. drafts.ts userDraft reads only another discard as the user's decline. A closing verdict replaces an untouched proposal through placeReplies (SUPERSEDE).
 - Outdated (Q3 (a)): the proposal has no text and no tick. items.ts refuses to accept it until the user ticks the box ("Write the reply first, or tick Resolve after posting."). An accepted proposal without text and without a tick posts nothing (publish/plan.ts).
 - Fake CLI: the schema kind "recheck" (properties.rechecked) and the scenario field `recheck`. The echo gives open for each ID of the "Posted findings:" line.
-- Not done here: the eval (WP-RK3). scripts/eval/run.ts replays calls by their order, and the phase adds a call before the finder. Its `resolves` list counts origin resolve proposals, which no eval run makes while the eval leaves the phase off. tests/eval/rereview.test.ts records that state: `resolves` is empty and verdictOk is 0 for its resolved thread.
+- The eval: see section 6.15.
+
+### 6.15 As built (WP-RK3, eval)
+
+- `bun run eval -- --recheck` passes `recheck: true` to the review jobs and records `requested.recheck`. Without the flag, the default of the app applies.
+- Recording: the re-check call has its own kind and its own file, `<case>-<repeat>-recheck.json`. The finder calls keep their numbers. So one recording replays with and without the phase. `--replay-find` runs the re-check call live, as it runs the verify calls.
+- Closes: a run records `resolves` (proposals with origin resolve) and `answerCloses` (answer drafts that propose the resolve). verdictOk counts a close of either kind. A result file without `answerCloses` scores as before.
+- Thread turn: the run gives each posted earlier finding `unanswered`, from the seeded comment rows and the rule of 4.1 (`threadTurn`). The stored cases need no rebuild and keep their fingerprint.
+- New rows of eval:compare: "unanswered closes", "answered closes", "re-check done", and "re-check cost". The first counts the closes on unanswered threads, per repeat. The second is the share of answered threads with a close. The third is the share of case runs with an unanswered thread whose phase finished. The fourth is the phase cost per case run that ran it.
+- A phase that did not finish has `failed` with the kind in its entry of summary.phases. "re-check done" reads it.
+- `eventPhase` gives "recheck" for the events of the phase, so the opened-file counts of the eval leave them out. The Log still shows them in its first group.
+- Limit of the set: a case keeps only the replies of the PR author in the thread of a posted earlier finding (local.ts caseThreads). So a thread where you wrote the newest message after an answer reads as answered in the eval. A thread that only another reviewer answered reads as unanswered.
 
 ## 7. UI
 
@@ -271,8 +289,8 @@ Withdrawn findings leave "addressed" and the Y of AC-R28. scripts/eval/local.ts 
   - So under 4.1, the 30 belong to the answered path, and the re-check gets 4 threads.
 - verdictOk counts only origin resolve proposals (scripts/eval/run.ts:893-898, score.ts:645, 686-688). An answer draft blocks a proposal on its thread (rereview.ts:89), so today's score mixes two paths. Baselines: "always propose" is 30/34, "never" is 4/34. No result file records a verdictOk number: not recorded.
 - Truth limit: a resolve can follow a fix or a withdrawal. eval:label labels findings, not earlier verdicts (label.ts:4-6). No truth for invalid exists.
-- Replay: --replay-find fails a call that has no recording (run.ts:674-689). The re-check call must run live in a replay, as verify does.
-- Eval changes proposed:
+- Replay: --replay-find fails a call that has no recording (run.ts:674-689). The re-check call must run live in a replay, as verify does. Built in WP-RK3 (section 6.15).
+- Eval changes (built in WP-RK3, section 6.15):
   - Count a close per thread: a re-check proposal, or an answer draft with resolve.
   - Report the 4 unanswered threads as a false-close guard.
   - Optional WP-RK5: add hand-written synthetic cases: a wrong finding on correct code, a finding that a later commit fixes, and a finding that is still open.
@@ -295,13 +313,64 @@ Run them in order, one implementer at a time. Each package ends green on `bun ru
 
 - G-RK1: `bun run check` after each package, and `bun run test:e2e` after WP-RK4.
 - Bitbucket: no new gate. U62, U64, U65, and U67 are recorded. U66 and U56 stay unverified, and the design does not depend on them.
-- U-RK1 (new, real CLI): the CLI accepts recheckJsonSchema with `--json-schema`, and it fills reply for invalid (like U68, integration-check.md:399). Record it before WP-RK2 ships as a default. Run: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only U-RK1`. Output: `.gate0/v3-local/results.urk1.json`. Own call cap: URK1 1 (haiku). Not run yet.
+- U-RK1 (new, real CLI): the CLI accepts recheckJsonSchema with `--json-schema`, and it fills reply for invalid (like U68, integration-check.md:399). Run: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only U-RK1`. Output: `.gate0/v3-local/results.urk1.json`. Own call cap: URK1 1 (haiku). PASS on 2026-12-11 (CLI 2.1.341): integration-check.md, section "Re-check of posted findings".
 - Smoke (user): post a wrong finding on a test PR. Press r on the same head. Expect a reply draft with "Resolve after posting". Accept and Post. Check the reply and the resolve on the PR.
-- G-RK3 (paid, needs the user's go): the 17 re-review cases, A = current main, B = this design. Proposed pass:
+- G-RK3 (paid, needs the user's go): the 17 re-review cases, A = the code before the phase, B = this design with the phase on. Proposed pass:
   - B makes no close on the 4 unanswered threads.
   - The closes of the answered path on the 30 threads do not fall.
   - The phase cost per case is reported.
   - These thresholds are proposals.
+
+### 11.1 Gate G-RK3: the run plan (WP-RK3)
+
+Not run. Each command below with `--real` uses the plan quota and needs the user's go.
+
+Arms:
+- X is the commit of main that the branch sits on. `git merge-base origin/main <B commit>` prints it.
+- A is the app code at X with the eval harness of B. The harness of X records no answer draft, so it cannot score the second rule.
+- B is X with the commits of WP-RK2 and WP-RK3, run with `--recheck`.
+- Checked on 2026-12-11 with the fake CLI, with X at a5b2292: the app code of X with run.ts, score.ts, and compare.ts of B passes its own tests/eval/rereview.test.ts (14 pass, 0 fail). That test covers `resolves` on A. B does not change validate.ts and drafts.ts, so both arms write an answer draft the same way. Do this check again when X moves.
+
+Case set: the 17 stored re-review cases of the local set, in `<set>/rereview/`. Both arms get the same `REVIEW_LOOP_EVAL_LOCAL=<set>`. The set needs no rebuild: the run computes `unanswered` itself. `bun run eval -- --set local --rereview` without `--real` prints the plan with the case count and starts no run. A set from a later `eval:local --freeze` build can hold more re-review cases (docs/eval/local.md, "Grow the set"). Then use the printed count in the formula below.
+
+Commands:
+
+```
+git worktree add <A folder> <X>
+git -C <A folder> checkout <B commit> -- scripts/eval/run.ts scripts/eval/score.ts scripts/eval/compare.ts
+cd <A folder> && bun install
+REVIEW_LOOP_EVAL_LOCAL=<set> bun run eval -- --real --set local --rereview --model claude-opus-5-5 --effort medium --repeat 2 --out <results>/g-rk3/a
+cd <B folder>
+REVIEW_LOOP_EVAL_LOCAL=<set> bun run eval -- --real --set local --rereview --recheck --model claude-opus-5-5 --effort medium --repeat 2 --out <results>/g-rk3/b
+bun run eval:compare <results>/g-rk3/a/<file>.json <results>/g-rk3/b/<file>.json
+```
+
+- The A folder must not run `eval:local` or `eval:ab`: only the three harness files come from B.
+- `--model claude-opus-5-5 --effort medium` follows measurement.md ("All arms get the same `--model <id>` and `--effort medium`"). `--repeat 2` is a proposal.
+- A run that the usage limit cuts continues with `--resume <result.json>` and the same flags.
+- Open: measurement.md B8 (holdout and rolling control, 2026-12-10) is newer than this plan, and this plan does not apply it. The user decides if G-RK3 needs holdout re-review cases.
+
+Validity, checked first. Without it, rule 1 passes with nothing checked: a failed run or a failed phase makes no proposal.
+- "failed runs" of B is 0.
+- "re-check done" of B is 100%. Each case run with an unanswered thread then has a re-check phase that finished.
+- The same row of A reads 0%, because A has no phase.
+
+Pass rule, read from the eval:compare table. Each threshold is a proposal until the user sets it:
+
+| Rule | Row | Proposed threshold |
+|---|---|---|
+| 1. No false close | "unanswered closes" of B | 0 in each repeat. The set has 4 unanswered threads, and all 4 stayed open. |
+| 2. The answered path does not fall | "answered closes" of A and B | The mean of B is not below the mean of A. No noise margin is set: one thread is 3.3 points of 30. |
+| 3. Cost | "re-check cost" of B, and "cost per case" of A and B | Reported only. No limit is set. |
+
+Watch rows, with no threshold: "re-raises" (section 13: the finder of B does not see the posted findings), "verdict ok", and "failed runs".
+
+Cost and time:
+- Formula: 17 cases x repeats x 2 arms. With `--repeat 2` it is 68 case runs.
+- The eval docs record the cost of review cases only (docs/eval/results.md, both at effort medium): $1.59 and 3.8 minutes per case run (run C1b, 2026-11-16), and $2.63 and 5.3 minutes (baseline r6, 2026-11-25).
+- With these numbers, 68 case runs cost $108 to $179 and take 4.3 to 6.0 hours in sequence.
+- No doc records the cost of a re-review case run. A re-review reads only the new commits, so the real cost can be lower. This is not measured.
+- The cost of the phase is not measured (section 5). It adds one process with the verifier model for each B case run with an unanswered thread: at most 4 cases x repeats. Its turn cap for one finding is 13.
 
 ## 12. Questions for the user
 

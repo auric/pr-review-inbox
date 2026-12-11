@@ -98,7 +98,8 @@ const item = (o: Partial<EvalItem> & Pick<EvalItem, "line">): EvalItem => ({
   agent: null,
   ...o,
 });
-const caseRun = (items: EvalItem[], resolves: string[]): CaseRun => ({
+const caseRun = (items: EvalItem[], resolves: string[], more: Partial<CaseRun> = {}): CaseRun => ({
+  ...more,
   case: "r",
   repeat: 1,
   run: 1,
@@ -188,6 +189,41 @@ describe("re-review score", () => {
     expect(score({ ...RR, runs: [caseRun([], ["posted"])] }).suite.verdictOk?.mean).toBe(1);
     expect(score({ ...RR, runs: [caseRun([], ["posted", "kept"])] }).suite.verdictOk?.mean).toBe(1 / 2);
     expect(score({ ...RR, runs: [caseRun([], [])] }).suite.verdictOk?.mean).toBe(1 / 2);
+  });
+
+  // docs/plans/review-v2/recheck-findings.md sections 9 and 11 (Gate G-RK3).
+  test("a close is a re-check proposal or an answer draft with resolve; the unanswered and the answered threads score apart", () => {
+    // An answer draft with resolve closes the thread as a proposal of the re-check phase does.
+    expect(score({ ...RR, runs: [caseRun([], [], { answerCloses: ["posted"] })] }).suite.verdictOk?.mean).toBe(1);
+    expect(score({ ...RR, runs: [caseRun([], ["kept"], { answerCloses: ["posted"] })] }).suite.verdictOk?.mean).toBe(1 / 2);
+    // A file made before the thread turn existed gives no value for the two new rows.
+    const old = score({ ...RR, runs: [caseRun([], ["posted"])] }).suite;
+    expect([old.unansweredCloses, old.answeredCloseRate, old.recheckDone, old.recheckCostUsd]).toEqual([null, null, null, null]);
+
+    // "posted" has an answer, "kept" has none, and "late" has none and no later thread state.
+    const c = RR.cases[0] as EvalResult["cases"][number];
+    const earlier = [
+      ...(c.earlier ?? []).map((e) => (e.status === "posted" ? { ...e, unanswered: e.id === "kept" } : e)),
+      { ...early("late", 95, "posted"), unanswered: true },
+    ];
+    const turned: EvalResult = { ...RR, cases: [{ ...c, earlier }] };
+    const of = (resolves: string[], answerCloses: string[], more: Partial<CaseRun> = {}) =>
+      score({ ...turned, runs: [caseRun([], resolves, { answerCloses, ...more })] }).suite;
+    const none = of([], []);
+    expect([none.unansweredCloses?.mean, none.answeredCloseRate?.mean]).toEqual([0, 0]);
+    const both = of(["kept", "late"], ["posted"]);
+    expect([both.unansweredCloses?.mean, both.answeredCloseRate?.mean, both.verdictOk?.mean]).toEqual([2, 1, 1 / 2]);
+    // The cost of the re-check phase comes from the phase list of the run. A run without the phase gives no value.
+    const usage = { costUsd: 0.25, turns: 3, durationMs: 1, tokens: {} };
+    const phases: CaseRun["phases"] = [
+      { name: "recheck", startedAt: 0, endedAt: 1, usage },
+      { name: "find", startedAt: 1, endedAt: 2, usage: { ...usage, costUsd: 2 } },
+    ];
+    expect(of([], [], { phases }).recheckCostUsd?.mean).toBe(0.25);
+    expect(of([], [], { phases: phases.slice(1) }).recheckCostUsd).toBeNull();
+    // Gate G-RK3 validity: the case has an unanswered thread, so its run must have a re-check phase that finished.
+    const stopped: CaseRun["phases"] = [{ name: "recheck", startedAt: 0, endedAt: 1, usage, failed: "schema" }];
+    expect([phases, stopped, phases.slice(1)].map((x) => of([], [], { phases: x }).recheckDone?.mean)).toEqual([1, 0, 0]);
   });
 
   test("a plain result has no re-raise and no verdict value, and compare refuses a mix of modes", () => {
@@ -315,7 +351,8 @@ const finding = (at: string[], l: number, o: Record<string, unknown> = {}) => ({
 
 type Heads = { base: string; a: string; b: string };
 
-function makeDb(dir: string, h: Heads) {
+// answered: the PR author answered in the thread of the posted finding before the re-review started.
+function makeDb(dir: string, h: Heads, answered = true) {
   writeFileSync(
     join(dir, "config.json"),
     JSON.stringify({ baseUrl: "https://bitbucket.example.invalid", userSlug: "me", notifications: false }),
@@ -389,12 +426,13 @@ function makeDb(dir: string, h: Heads) {
       VALUES (1, 201, 0, NULL, 201, 'quinn-other', 'A claim in a thread.', NULL, 0, 1, 1)`,
   );
   // Replies in the thread of the posted finding. The re-review case gets the reply of the PR author before the run start only.
-  db.run(
-    `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, text, anchor_json, thread_resolved, created_at, updated_at)
-      VALUES (1, 202, 0, 200, 200, 'author', 'The author explains the posted finding.', NULL, 0, 5, 5),
-        (1, 203, 0, 200, 200, 'author', 'After the run start.', NULL, 0, 2000, 2000),
-        (1, 204, 0, 200, 200, 'quinn-other', 'Another person in your thread.', NULL, 0, 5, 5)`,
-  );
+  if (answered)
+    db.run(
+      `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, text, anchor_json, thread_resolved, created_at, updated_at)
+        VALUES (1, 202, 0, 200, 200, 'author', 'The author explains the posted finding.', NULL, 0, 5, 5),
+          (1, 203, 0, 200, 200, 'author', 'After the run start.', NULL, 0, 2000, 2000),
+          (1, 204, 0, 200, 200, 'quinn-other', 'Another person in your thread.', NULL, 0, 5, 5)`,
+    );
   db.close();
   return { file, ids };
 }
@@ -548,6 +586,8 @@ describe("eval:local re-review cases", () => {
       // The seeded earlier run is the first run of the temp database, so its items have IDs 1 to 5 in case order. Item 1 is the posted
       // finding. Since prompt 2.10 it is no earlier finding of the finder (docs/plans/review-v2/recheck-findings.md section 6.1).
       const earlier = [{ id: 4, status: "open", reason: "Still there.", path: null, line: 15 }];
+      // The PR author answered in the thread of the posted finding (comment 1), so the finder judges the answer.
+      const answered = [{ thread: 1, question: null, outcome: "settled", evidence: "Message 8.", reply: "Thanks, clear.", finding: null }];
       writeFileSync(
         scenario,
         JSON.stringify({
@@ -561,18 +601,22 @@ describe("eval:local re-review cases", () => {
             findings: [],
           }),
           rereview: { summary: "Fake re-review.", risks: [], questions: [], coverage, findings, earlier },
+          answered,
           delayMs: 1,
         }),
       );
       const out = join(dir, "out");
+      // --recheck: the thread has an answer, so the re-check phase takes no finding and starts no process.
       const r = await bun(
-        [RUN, "--set", "local", "--rereview", "--verifier", "off", "--out", out, "--runner", process.execPath, FAKE, scenario],
+        [RUN, "--set", "local", "--rereview", "--recheck", "--verifier", "off", "--out", out, "--runner", process.execPath, FAKE, scenario],
         { REVIEW_LOOP_EVAL_LOCAL: OUT },
       );
       expect(r.stderr).toBe("");
       expect(r.code).toBe(0);
       expect(r.stdout).toContain("[1/1] pr1-rr2 #1: completed");
-      const stdin = readRecords<{ argv: string[]; stdin: string }>(record).find((x) => x.argv.includes("-p"))?.stdin ?? "";
+      const calls = readRecords<{ argv: string[]; stdin: string }>(record).filter((x) => x.argv.includes("-p"));
+      expect(calls).toHaveLength(1);
+      const stdin = calls[0]?.stdin ?? "";
       expect(stdin).toContain(`An earlier run reviewed this change at ${heads.a}.`);
       expect(stdin).toContain("Earlier findings: 4\n");
       expect(stdin).not.toContain("Posted findings");
@@ -591,16 +635,19 @@ describe("eval:local re-review cases", () => {
       const [file] = readdirSync(out).filter((f) => f.endsWith(".json"));
       const result = JSON.parse(readFileSync(join(out, file as string), "utf8")) as EvalResult;
       expect(result.rereview).toBe(true);
-      // The earlier lines at head B: A lines 10 to 24 move down by 2, and A line 30 changed.
-      expect(result.cases[0]?.earlier?.map((e) => [e.status, e.lines])).toEqual([
-        ["posted", [12, 12]],
-        ["discarded", [24, 24]],
-        ["dropped", [16, 16]],
-        ["open", [15, 15]],
-        ["discarded", null],
+      expect((result.requested as { recheck?: boolean }).recheck).toBe(true);
+      // The earlier lines at head B: A lines 10 to 24 move down by 2, and A line 30 changed. Only the posted finding has a thread: it
+      // has an answer.
+      expect(result.cases[0]?.earlier?.map((e) => [e.status, e.lines, e.unanswered])).toEqual([
+        ["posted", [12, 12], false],
+        ["discarded", [24, 24], undefined],
+        ["dropped", [16, 16], undefined],
+        ["open", [15, 15], undefined],
+        ["discarded", null, undefined],
       ]);
-      // The eval starts no re-check phase before WP-RK3, so no run proposes a resolve. The resolved thread counts against verdictOk.
-      expect(result.runs[0]?.resolves).toEqual([]);
+      // The answer draft proposes the resolve, and you resolved the thread later: a right close of the answered path.
+      expect([result.runs[0]?.resolves, result.runs[0]?.answerCloses]).toEqual([[], [`item-${ids.posted}`]]);
+      expect(result.runs[0]?.phases?.map((x) => x.name)).toEqual(["find"]);
       expect(result.runs[0]?.items.map((i) => [i.line, i.carried ?? false])).toEqual([
         [2, false],
         [24, false],
@@ -611,9 +658,101 @@ describe("eval:local re-review cases", () => {
       expect(s.recall?.mean).toBe(1);
       expect(s.reRaises?.mean).toBe(1);
       expect(s.noise?.mean).toBe(2);
-      expect(s.verdictOk?.mean).toBe(0);
+      expect([s.verdictOk?.mean, s.answeredCloseRate?.mean, s.unansweredCloses, s.recheckDone, s.recheckCostUsd]).toEqual([
+        1,
+        1,
+        null,
+        null,
+        null,
+      ]);
     },
     SLOW,
+  );
+
+  // docs/plans/review-v2/recheck-findings.md section 9: the re-check call of a run records apart and runs live in a replay.
+  test(
+    "--recheck re-checks a posted finding without an answer; --replay-find runs the re-check call live and no finder",
+    async () => {
+      const dir = temp("recheck");
+      // The same pull request, but nobody answered in the thread of the posted finding.
+      const set = join(dir, "eval-local");
+      const db = makeDb(temp("copy"), heads, false);
+      expect((await bun([LOCAL, "--db", db.file, "--cache", CACHE, "--out", set])).code).toBe(0);
+      const env = { REVIEW_LOOP_EVAL_LOCAL: set };
+      const posted = `item-${db.ids.posted}`;
+      const record = join(dir, "calls.jsonl");
+      const scenario = join(dir, "scenario.json");
+      const coverage = { read: [PATH], skipped: [], unavailable: [], notChecked: [] };
+      const write = (reason: string) =>
+        writeFileSync(
+          scenario,
+          JSON.stringify({
+            record,
+            auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+            fixture: claudeStream(dir, "eval", "claude-synthetic/review-agent-tree.jsonl", {
+              summary: "s",
+              risks: [],
+              questions: [],
+              coverage,
+              findings: [],
+            }),
+            rereview: {
+              summary: "Fake re-review.",
+              risks: [],
+              questions: [],
+              coverage,
+              findings: [],
+              earlier: [{ id: 4, status: "open", reason: "Still there.", path: null, line: 15 }],
+            },
+            // Item 1 of the temp database is the posted finding. Head B is newer than the head of its post, so fixed stays.
+            recheck: { rechecked: [{ id: 1, verdict: "fixed", reason, reply: "" }] },
+            delayMs: 1,
+          }),
+        );
+      const kinds = () =>
+        readRecords<{ argv: string[] }>(record)
+          .filter((x) => x.argv.includes("-p"))
+          .map(
+            (x) => Object.keys((JSON.parse(x.argv[x.argv.indexOf("--json-schema") + 1] ?? "{}") as { properties: object }).properties)[0],
+          );
+      const run = async (out: string, more: string[]) => {
+        const args = [RUN, "--set", "local", "--rereview", "--verifier", "off", "--out", out, ...more];
+        const r = await bun([...args, "--runner", process.execPath, FAKE, scenario], env);
+        expect([r.stderr, r.code]).toEqual(["", 0]);
+        const [file] = readdirSync(out).filter((f) => f.endsWith(".json"));
+        return { file: join(out, file as string), result: JSON.parse(readFileSync(join(out, file as string), "utf8")) as EvalResult };
+      };
+      const callFiles = (file: string) => readdirSync(file.replace(/\.json$/, ".calls")).sort();
+
+      write("The new commit fixes it.");
+      const first = await run(join(dir, "out"), ["--recheck"]);
+      // The phase runs before the finder. Its call has its own file name, so the finder call keeps number 1.
+      expect(kinds()).toEqual(["rechecked", "summary"]);
+      expect(callFiles(first.file)).toEqual(["pr1-rr2-1-1.json", "pr1-rr2-1-recheck.json"]);
+      expect(first.result.cases[0]?.earlier?.[0]).toMatchObject({ id: posted, status: "posted", resolved: true, unanswered: true });
+      expect([first.result.runs[0]?.resolves, first.result.runs[0]?.answerCloses]).toEqual([[posted], []]);
+      expect(first.result.runs[0]?.phases?.map((x) => x.name)).toEqual(["recheck", "find"]);
+      const s = score(first.result).suite;
+      expect([s.verdictOk?.mean, s.unansweredCloses?.mean, s.recheckDone?.mean, s.answeredCloseRate]).toEqual([1, 1, 1, null]);
+      expect(s.recheckCostUsd?.mean).toBeGreaterThan(0);
+
+      // A replay with the phase: only the re-check call runs the CLI. The new verdict shows that it ran live.
+      const before = kinds().length;
+      write("Replayed.");
+      const replay = await run(join(dir, "replay"), ["--recheck", "--replay-find", first.file]);
+      expect(kinds().slice(before)).toEqual(["rechecked"]);
+      expect(callFiles(replay.file)).toEqual(["pr1-rr2-1-1.json", "pr1-rr2-1-recheck.json"]);
+      expect(replay.result.runs[0]).toMatchObject({ status: "completed", resolves: [posted] });
+      // A replay without the phase reads the same finder call and starts no process.
+      const plain = await run(join(dir, "plain"), ["--replay-find", first.file]);
+      expect(kinds()).toHaveLength(before + 1);
+      expect(callFiles(plain.file)).toEqual(["pr1-rr2-1-1.json"]);
+      expect(plain.result.runs[0]).toMatchObject({ status: "completed", resolves: [] });
+      // No phase ran, so 0 closes shows nothing: the validity row says so.
+      const off = score(plain.result).suite;
+      expect([off.unansweredCloses?.mean, off.recheckDone?.mean]).toEqual([0, 0]);
+    },
+    SLOW * 2,
   );
 
   test("--rereview refusals exit 2", async () => {

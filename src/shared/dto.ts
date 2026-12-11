@@ -665,7 +665,14 @@ export type VerifySummary = Record<"candidates" | "confirmed" | "refuted" | "uns
   failed?: { kind: RunErrorKind | null; text: string | null };
   recheck?: RecheckCounts;
 };
-export type RunPhase = { name: "find" | "check" | "recheck"; startedAt: number; endedAt: number | null; usage: RunUsage | null };
+// failed: the re-check phase only: why it did not finish (docs/plans/review-v2/recheck-findings.md section 6.8). Absent: it finished.
+export type RunPhase = {
+  name: "find" | "check" | "recheck";
+  startedAt: number;
+  endedAt: number | null;
+  usage: RunUsage | null;
+  failed?: string;
+};
 // dropped: findings that the validator could not anchor. They show as coverage only.
 // volume, verify, phases: absent in summaries stored before review v2. The display uses the volume of the run, not of the profile.
 export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" | "dropped"> & {
@@ -1647,8 +1654,9 @@ export type ReviewStatsDto = {
   // obligation. runs: the runs with that key. Absent until stats.ts fills it (WP-OB4).
   obligations?: Omit<Obligations, "list"> & { runs: number; posted: number; discarded: number };
 };
-// withdrawn: a posted finding that the user withdrew (docs/plans/review-v2/recheck-findings.md section 6.12). Absent: counted as 0.
-export type PostOutcomes = { addressed: number; open: number; pending: number; withdrawn?: number };
+// withdrawn: a posted finding that the user withdrew in its thread (docs/plans/review-v2/recheck-findings.md section 6.12). It is
+// neither addressed nor open.
+export type PostOutcomes = { addressed: number; open: number; pending: number; withdrawn: number };
 
 // ---------- Build a Jira task (docs/plans/review-v2/spec.md sections 6.3 and 6.11) ----------
 

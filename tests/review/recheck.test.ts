@@ -403,7 +403,10 @@ describe("the re-check phase of a review run", () => {
 
       // Section 6.10: the phase has its own usage, and the run usage holds it. Its events sort before the finder events.
       const phases = d.run.summary?.phases ?? [];
-      expect(phases.map((p) => p.name)).toEqual(["recheck", "find"]);
+      expect(phases.map((p) => [p.name, p.failed])).toEqual([
+        ["recheck", undefined],
+        ["find", undefined],
+      ]);
       expect(phases[0]?.usage?.turns).toBeGreaterThan(0);
       expect(d.run.usage?.turns).toBe(phases.reduce((n, p) => n + (p.usage?.turns ?? 0), 0));
       const own = d.events.filter((e) => e.id.startsWith("recheck:"));
@@ -611,7 +614,11 @@ describe("the re-check phase of a review run", () => {
       expect([schema.run.status, replies(schema)]).toEqual(["completed", []]);
       expect(schema.run.summary?.coverage.notChecked).toContain(line("schema"));
       expect(schema.items.filter((i) => i.kind === "finding").length).toBeGreaterThan(0);
-      expect(schema.run.summary?.phases?.map((p) => p.name)).toEqual(["recheck", "find", "check"]);
+      expect(schema.run.summary?.phases?.map((p) => [p.name, p.failed])).toEqual([
+        ["recheck", "schema"],
+        ["find", undefined],
+        ["check", undefined],
+      ]);
 
       // A CLI error of the phase only.
       before = h.calls().length;
@@ -620,6 +627,7 @@ describe("the re-check phase of a review run", () => {
       expect(h.calls().slice(before).map(kindOf)).toEqual(["recheck", "review"]);
       expect([limit.run.status, replies(limit)]).toEqual(["completed", []]);
       expect(limit.run.summary?.coverage.notChecked).toContain(line("usage_limit"));
+      expect(limit.run.summary?.phases?.[0]).toMatchObject({ name: "recheck", failed: "usage_limit" });
 
       // Cancel while the phase runs: the finder never starts.
       before = h.calls().length;

@@ -10,7 +10,16 @@ import { severities } from "../../shared/review";
 import { api } from "../api";
 import { DISCARD_LABEL, SEVERITY } from "../review/model";
 import { read } from "../shell/data";
-import { type AddressedRow, addressedRows, addressedText, pendingText, questionsText, risksText, severityText } from "./quality";
+import {
+  type AddressedRow,
+  addressedRows,
+  addressedText,
+  pendingText,
+  questionsText,
+  risksText,
+  severityText,
+  withdrawnText,
+} from "./quality";
 
 const DAYS = 30;
 
@@ -69,11 +78,13 @@ function Addressed({ rows }: { rows: AddressedRow[] }) {
                   <td className={`${td} whitespace-nowrap`}>
                     {addressedText(r.all)}
                     {r.all.pending > 0 && <span className={sub}>{pendingText(r.all)}</span>}
+                    {r.all.withdrawn > 0 && <span className={sub}>{withdrawnText(r.all)}</span>}
                   </td>
                   {severities.map((v) => (
                     <td key={v} className={`${td} whitespace-nowrap`}>
                       {severityText(r.bySeverity[v])}
                       {r.bySeverity[v].pending > 0 && <span className={sub}>{pendingText(r.bySeverity[v])}</span>}
+                      {r.bySeverity[v].withdrawn > 0 && <span className={sub}>{withdrawnText(r.bySeverity[v])}</span>}
                     </td>
                   ))}
                 </tr>

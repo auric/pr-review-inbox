@@ -147,8 +147,12 @@ export type CaseRun = {
   items: EvalItem[];
   dropped: EvalDropped[];
   questions: number;
-  // A re-review only: the IDs of the posted earlier findings whose thread got a resolve proposal (a fixed verdict).
+  // A re-review only: the IDs of the posted earlier findings whose thread got a proposal with origin resolve. The re-check phase
+  // writes it (docs/plans/review-v2/recheck-findings.md). In files made before the phase, a fixed verdict of the finder wrote it.
   resolves?: string[];
+  // A re-review only: the IDs of the posted earlier findings whose thread got an answer draft that proposes the resolve
+  // (thread-outcome.md section 9). Absent in files made before this field existed: such a file counts only resolves as a close.
+  answerCloses?: string[];
   // docs/plans/review-v3.md WP-V13 (run.ts runFacts): the rl-reviewer calls of the find phase, the repository paths that it opened, and
   // the most tool calls under one rl-reviewer call. Absent in files made before these fields existed.
   agentCalls?: number;
@@ -179,7 +183,9 @@ export type ObligationCounts = { listed: number; met: number; deferred: number; 
 const OBLIGATION_KEYS = ["listed", "met", "deferred", "covered", "found", "open"] as const;
 
 // An earlier finding of a re-review case (cases.ts evalEarlier). lines: its range at the head of the case, or null when the change from
-// the earlier head to the head touches it. resolved: the later state of the thread of a posted finding, else null.
+// the earlier head to the head touches it. resolved: the later state of the thread of a posted finding, else null. unanswered: a
+// posted finding only. true: at the run start, its thread was open and you wrote its newest message (recheck-findings.md section
+// 4.1). The re-check phase takes it. false: the answered path takes it. Absent in files made before this field existed.
 export type EarlierInfo = {
   id: string;
   path: string;
@@ -187,6 +193,7 @@ export type EarlierInfo = {
   lines: [number, number] | null;
   status: EvalEarlier["status"];
   resolved: boolean | null;
+  unanswered?: boolean;
 };
 
 export type EvalCaseInfo = {
@@ -380,6 +387,10 @@ export const METRICS = [
   "partsRead",
   "reRaises",
   "verdictOk",
+  "unansweredCloses",
+  "answeredCloseRate",
+  "recheckDone",
+  "recheckCostUsd",
   "minutes",
   "costUsd",
   "notCompleted",
@@ -591,6 +602,16 @@ type Tally = {
   reRaises: number;
   verdicts: number;
   verdictOk: number;
+  // The posted earlier findings with a known thread turn, by turn, and those whose thread got a close.
+  unanswered: number;
+  unansweredCloses: number;
+  answered: number;
+  answeredCloses: number;
+  // recheckDue: the run has an unanswered thread, so the re-check phase must run. recheckDone: its phase finished.
+  recheckDue: number;
+  recheckDone: number;
+  // The cost of the re-check phase. null: the run had no such phase, or the CLI gave no usage.
+  recheckCostUsd: number | null;
   minutes: number | null;
   costUsd: number | null;
   // A failed, cancelled, or error run. An incomplete run finished and counts in incomplete.
@@ -649,6 +670,12 @@ function tally(c: EvalCaseInfo, run: CaseRun, t: number, volume: Volume | null, 
     e.lines && (e.status === "posted" || e.status === "discarded") ? [{ path: e.path, side: e.side, lines: e.lines }] : [],
   );
   const scored = (c.earlier ?? []).filter((e) => e.status === "posted" && e.resolved !== null);
+  // recheck-findings.md section 9: a close of a thread is a proposal of the re-check phase, or an answer draft with resolve.
+  const closed = (e: EarlierInfo) => (r.resolves ?? []).includes(e.id) || (r.answerCloses ?? []).includes(e.id);
+  const turned = (c.earlier ?? []).filter((e) => e.status === "posted" && e.unanswered !== undefined);
+  const unanswered = turned.filter((e) => e.unanswered);
+  const answered = turned.filter((e) => !e.unanswered);
+  const phase = r.phases?.find((p) => p.name === "recheck");
   const bugs = mustFind(c, volume);
   const found = bugs.filter((b) => shown.some((i) => matches(i, b, t)));
   // review-quality-2026.md E5: the denominator of recall, so candidateRecall - recall is the share that the check lost.
@@ -689,9 +716,16 @@ function tally(c: EvalCaseInfo, run: CaseRun, t: number, volume: Volume | null, 
     partsRead: r.partsRead ?? null,
     rereview: c.earlier !== undefined,
     reRaises: shown.filter(reRaise).length,
-    // A fixed verdict on a posted finding is right when you resolved its thread later. open and outdated give no proposal.
+    // A close of the thread of a posted finding is right when you resolved the thread later. No close is right when you did not.
     verdicts: scored.length,
-    verdictOk: scored.filter((e) => (r.resolves ?? []).includes(e.id) === e.resolved).length,
+    verdictOk: scored.filter((e) => closed(e) === e.resolved).length,
+    unanswered: unanswered.length,
+    unansweredCloses: unanswered.filter(closed).length,
+    answered: answered.length,
+    answeredCloses: answered.filter(closed).length,
+    recheckDue: unanswered.length ? 1 : 0,
+    recheckDone: unanswered.length && phase && !phase.failed ? 1 : 0,
+    recheckCostUsd: phase?.usage?.costUsd ?? null,
     minutes: r.minutes,
     costUsd: r.usage ? r.usage.costUsd : null,
     notCompleted: finished(r) ? 0 : 1,
@@ -784,6 +818,12 @@ function metrics(ts: Tally[]): Record<Metric, number | null> {
     // null outside a re-review, so plain results show no value.
     reRaises: ts.some((x) => x.rereview) ? ratio(sum(ts, "reRaises"), ts.length) : null,
     verdictOk: ratio(sum(ts, "verdictOk"), sum(ts, "verdicts")),
+    // recheck-findings.md section 11, Gate G-RK3. null without a posted earlier finding of that turn.
+    unansweredCloses: sum(ts, "unanswered") ? sum(ts, "unansweredCloses") : null,
+    answeredCloseRate: ratio(sum(ts, "answeredCloses"), sum(ts, "answered")),
+    // The validity of "unanswered closes": without a finished phase, 0 closes shows nothing.
+    recheckDone: ratio(sum(ts, "recheckDone"), sum(ts, "recheckDue")),
+    recheckCostUsd: meanOf(ts.map((t) => t.recheckCostUsd)),
     minutes: meanOf(ts.map((t) => t.minutes)),
     costUsd: meanOf(ts.map((t) => t.costUsd)),
     notCompleted: sum(ts, "notCompleted"),

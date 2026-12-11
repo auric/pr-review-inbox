@@ -22,7 +22,7 @@ import { removePathSync } from "../../src/server/remove";
 import { REVIEWER_MIN_FILES, REVIEWER_MIN_LINES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import { GitError, git, gitEnv } from "../../src/server/review/git";
-import { type StatsPayload, userDiscard } from "../../src/server/review/stats";
+import { type StatsPayload, userDiscard, WITHDRAWAL } from "../../src/server/review/stats";
 import { diffArgs } from "../../src/server/review/workspace";
 import { isMe } from "../../src/shared/me";
 import { bugClass, finding } from "../../src/shared/review";
@@ -166,13 +166,12 @@ const SQL = {
   threads: `SELECT json_extract(p.items_json, '$[0].id') AS item, c.thread_resolved AS resolved FROM post p
     JOIN comment c ON c.pr = p.pr AND c.comment_id = p.remote_id AND c.parent_id IS NULL AND c.tombstoned_at IS NULL
     WHERE p.kind = 'inline' AND p.state = 'confirmed' AND p.remote_id IS NOT NULL`,
-  // A posted finding that you withdrew in its thread: you posted the reply of a discuss run with verdict withdrawn. discuss.ts gives
-  // only that reply the judgement settled.
+  // A posted finding that you withdrew in its thread: you posted a withdrawal reply (stats.ts WITHDRAWAL). A discuss run with verdict
+  // withdrawn writes it. The re-check phase writes it for an invalid finding (recheck-findings.md section 6.12).
   withdrawn: `SELECT DISTINCT json_extract(p.items_json, '$[0].id') AS item FROM post p
     JOIN review_item r ON r.kind = 'reply' AND r.thread = p.remote_id AND r.status = 'posted'
     JOIN review_run rr ON rr.id = r.run AND rr.pr = p.pr
-    WHERE p.kind = 'inline' AND p.state = 'confirmed' AND p.remote_id IS NOT NULL
-      AND json_extract(r.payload_json, '$.origin') = 'discuss' AND json_extract(r.payload_json, '$.judgement') = 'settled'`,
+    WHERE p.kind = 'inline' AND p.state = 'confirmed' AND p.remote_id IS NOT NULL AND ${WITHDRAWAL}`,
   items: `SELECT i.id, i.run, i.status, i.path, i.side, i.line, i.line_end, i.body, i.payload_json,
       EXISTS (SELECT 1 FROM review_item c WHERE c.kind = 'finding' AND json_extract(c.payload_json, '$.carried.from') = i.id) AS copied
     FROM review_item i JOIN review_run r ON r.id = i.run

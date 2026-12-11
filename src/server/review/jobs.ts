@@ -1938,14 +1938,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       : [];
     const startedAt = now();
     let o: RunOutcome | null = null;
-    const set = (checked: CheckedRecheck[], notChecked: string[]) => {
-      const phase: RunPhase = { name: "recheck", startedAt, endedAt: now(), usage: o && usageOf(o) };
+    const set = (checked: CheckedRecheck[], notChecked: string[], failed?: string) => {
+      const phase: RunPhase = { name: "recheck", startedAt, endedAt: now(), usage: o && usageOf(o), ...(failed && { failed }) };
       j.recheck = { checked, notChecked: [...notChecked, ...left], phase, head };
       return null;
     };
     const failed = (kind: string) => {
       log(`Review run ${j.id}: the re-check did not finish: ${kind}.`);
-      return set([], [`The re-check of ${plural(posted.length, "posted finding")} did not finish: ${kind}. It made no proposal.`]);
+      return set([], [`The re-check of ${plural(posted.length, "posted finding")} did not finish: ${kind}. It made no proposal.`], kind);
     };
     try {
       // The finder context names BASE of a re-review and the history and questions files. The re-check reads from the merge base.

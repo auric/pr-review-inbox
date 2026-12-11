@@ -15,7 +15,7 @@ import type { ReviewStatsDto } from "../../src/shared/dto";
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
 const MIN = 60_000;
-const ZERO = { addressed: 0, open: 0, pending: 0 };
+const ZERO = { addressed: 0, open: 0, pending: 0, withdrawn: 0 };
 const NONE = { blocker: ZERO, major: ZERO, minor: ZERO, nit: ZERO };
 
 function setup() {
@@ -212,7 +212,7 @@ describe("reviewStats (AC-M4)", () => {
       // Comment 600 turned orphaned after its post. Comment 800 before it.
       outdated: 1,
       // AC-R29: 500 resolved, 600 changed after the post. 700 and 800 wait for a new head: a "Fixed in" draft is no signal.
-      outcomes: { ...NONE, major: { addressed: 2, open: 0, pending: 2 } },
+      outcomes: { ...NONE, major: { addressed: 2, open: 0, pending: 2, withdrawn: 0 } },
       medianMinutes: 7,
       usage: { costUsd: 0.75, turns: 6 },
       // Runs before prompt version 2.7 have no question counts.
@@ -356,22 +356,97 @@ describe("addressed rate of posted findings (AC-R29)", () => {
     // The PR head is still the run head: only the changed line and the resolved thread count.
     s.db.run("UPDATE pull_request SET source_head = 'h', state = 'OPEN'");
     expect(s.row("2.5").outcomes).toEqual({
-      blocker: { addressed: 1, open: 0, pending: 0 },
-      major: { addressed: 0, open: 0, pending: 1 },
-      minor: { addressed: 1, open: 0, pending: 0 },
-      nit: { addressed: 0, open: 0, pending: 1 },
+      blocker: { addressed: 1, open: 0, pending: 0, withdrawn: 0 },
+      major: { addressed: 0, open: 0, pending: 1, withdrawn: 0 },
+      minor: { addressed: 1, open: 0, pending: 0, withdrawn: 0 },
+      nit: { addressed: 0, open: 0, pending: 1, withdrawn: 0 },
     });
     // A new head that left the anchors of 2 and 4 alone (not orphaned): counted, not addressed.
     s.db.run("UPDATE pull_request SET source_head = 'h2'");
-    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 1, pending: 0 });
-    expect(s.row("2.5").outcomes.nit).toEqual({ addressed: 0, open: 1, pending: 0 });
+    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 1, pending: 0, withdrawn: 0 });
+    expect(s.row("2.5").outcomes.nit).toEqual({ addressed: 0, open: 1, pending: 0, withdrawn: 0 });
     // A merged or declined PR counts the rest too.
     s.db.run("UPDATE pull_request SET source_head = 'h', state = 'DECLINED'");
-    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 1, pending: 0 });
+    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 1, pending: 0, withdrawn: 0 });
     // An orphaned anchor from before the post is no change after it.
     s.db.run("UPDATE pull_request SET state = 'OPEN'");
     s.db.run(`UPDATE comment SET orphaned_at = ${NOW - DAY - 1} WHERE comment_id = 2`);
-    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 0, pending: 1 });
+    expect(s.row("2.5").outcomes.major).toEqual({ addressed: 0, open: 0, pending: 1, withdrawn: 0 });
+  });
+
+  // docs/plans/review-v2/recheck-findings.md section 6.12.
+  test("withdrawn: a posted withdrawal reply that resolved the thread takes the finding out of addressed and out of open", () => {
+    expect(postOutcome({ withdrawn: true, resolved: true, changed: true, moved: true })).toBe("withdrawn");
+    const s = setup();
+    const r = s.run({ version: "2.10", started: NOW - 2 * DAY });
+    // A posted reply item of thread, and its post with the state of the resolve step.
+    const reply = (thread: number, payload: object, resolve: "done" | "failed" | null) => {
+      const { id } = s.db
+        .query(
+          `INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $payload, 'Reply.', 'posted', $thread)
+          RETURNING id`,
+        )
+        .get({ run: r, thread, payload: JSON.stringify({ thread, action: "reply", replyTo: thread, ...payload }) }) as { id: number };
+      s.db
+        .query(
+          `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, remote_id, created_at, updated_at,
+            resolve_root, resolve_state)
+          VALUES (1, $run, 'reply', $key, 'Reply.', '{}', $items, 'confirmed', $remote, 1, 1, $root, $state)`,
+        )
+        .run({
+          run: r,
+          key: `w${id}`,
+          items: JSON.stringify([{ id, revision: 0 }]),
+          remote: 9000 + id,
+          root: resolve === null ? null : thread,
+          state: resolve,
+        });
+    };
+    const invalid = { origin: "resolve", resolve: true, recheck: { verdict: "invalid" } };
+    const posted = (severity: string, thread: number, resolved: boolean) => {
+      const id = s.finding(r, "posted", { severity });
+      s.comment(thread, { resolved });
+      s.post(r, [id], thread);
+      return id;
+    };
+    // The re-check phase withdrew the blocker, and a talk withdrew the major. Both replies resolved their threads.
+    posted("blocker", 11, true);
+    reply(11, invalid, "done");
+    posted("major", 12, true);
+    reply(12, { origin: "discuss", judgement: "settled", resolve: true }, "done");
+    // A fixed finding, and a talk reply without a withdrawal: the resolved thread counts as addressed.
+    posted("minor", 13, true);
+    reply(13, { origin: "resolve", resolve: true, recheck: { verdict: "fixed" } }, "done");
+    posted("minor", 14, true);
+    reply(14, { origin: "discuss", judgement: null, resolve: false }, null);
+    // The resolve step of a withdrawal reply failed, so the thread stays open: no withdrawal.
+    posted("nit", 15, false);
+    reply(15, invalid, "failed");
+    s.db.run("UPDATE pull_request SET source_head = 'h', state = 'OPEN'");
+    expect(s.row("2.10").outcomes).toEqual({
+      blocker: { ...ZERO, withdrawn: 1 },
+      major: { ...ZERO, withdrawn: 1 },
+      minor: { ...ZERO, addressed: 2 },
+      nit: { ...ZERO, pending: 1 },
+    });
+    // AC-M4: "resolved or fixed" leaves the withdrawn findings out too.
+    expect(s.row("2.10")).toMatchObject({ posted: 5, addressed: 2 });
+
+    // A later reopen of the thread does not undo the withdrawal.
+    s.db.run("UPDATE comment SET thread_resolved = 0 WHERE comment_id = 11");
+    expect(s.row("2.10").outcomes.blocker).toEqual({ ...ZERO, withdrawn: 1 });
+    // A general comment holds many items, so a withdrawal reply in its thread withdraws none of them.
+    const first = s.finding(r, "posted", { severity: "nit" });
+    const second = s.finding(r, "posted", { severity: "nit" });
+    s.comment(16, { resolved: true });
+    s.db
+      .query(
+        `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, remote_id, created_at, updated_at)
+        VALUES (1, $run, 'general', 'g16', 'b', '{}', $items, 'confirmed', 16, 1, 1)`,
+      )
+      .run({ run: r, items: JSON.stringify([first, second].map((id) => ({ id, revision: 0 }))) });
+    reply(16, invalid, "done");
+    expect(s.row("2.10").outcomes.nit).toEqual({ ...ZERO, addressed: 2, pending: 1 });
   });
 });
 

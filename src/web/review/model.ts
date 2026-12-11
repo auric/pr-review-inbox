@@ -97,7 +97,8 @@ export function logTree(events: RunEvent[]): LogNode[] {
 export function logPhases(tree: LogNode[]): { phase: "find" | "check"; nodes: LogNode[] }[] {
   const check = tree.filter((n) => eventPhase(n.e) === "check");
   if (!check.length) return [{ phase: "find", nodes: tree }];
-  const find = tree.filter((n) => eventPhase(n.e) === "find");
+  // The events of the re-check phase stay in the first group until the Log has its own group for them.
+  const find = tree.filter((n) => eventPhase(n.e) !== "check");
   return [...(find.length ? [{ phase: "find" as const, nodes: find }] : []), { phase: "check", nodes: check }];
 }
 

@@ -78,9 +78,10 @@ export const SECOND_LOOK_EVENT = "second:";
 // removed variant "lenses3" carry it for passes 1 to 3. The events of a pass count as finder events.
 export const passEvent = (k: number) => `pass${k}:`;
 // docs/plans/review-v2/recheck-findings.md section 6.2: the events of the re-check phase get this prefix. Their seq is below 0, so they
-// sort before the finder events. eventPhase reads them as finder events until the Log has a Re-check group.
+// sort before the finder events. They are no finder events: the opened-file counts leave them out.
 export const RECHECK_EVENT = "recheck:";
-export const eventPhase = (e: Pick<RunEvent, "id">): "find" | "check" => (e.id.startsWith(CHECK_EVENT) ? "check" : "find");
+export const eventPhase = (e: Pick<RunEvent, "id">): "recheck" | "find" | "check" =>
+  e.id.startsWith(CHECK_EVENT) ? "check" : e.id.startsWith(RECHECK_EVENT) ? "recheck" : "find";
 
 // ---------- stream-json messages (SDKMessage) ----------
 

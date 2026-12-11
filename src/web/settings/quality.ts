@@ -8,11 +8,12 @@ import { RISK_WORD } from "../review/model";
 
 export type AddressedRow = { promptVersion: string; all: PostOutcomes; bySeverity: Record<Severity, PostOutcomes> };
 
-const zero = (): PostOutcomes => ({ addressed: 0, open: 0, pending: 0 });
+const zero = (): PostOutcomes => ({ addressed: 0, open: 0, pending: 0, withdrawn: 0 });
 const add = (to: PostOutcomes, o: PostOutcomes) => {
   to.addressed += o.addressed;
   to.open += o.open;
   to.pending += o.pending;
+  to.withdrawn += o.withdrawn;
 };
 
 // Prompt versions without a posted finding give no row. Newest version first.
@@ -34,11 +35,11 @@ export function addressedRows(stats: ReviewStatsDto[]): AddressedRow[] {
     }
   }
   return [...rows.values()]
-    .filter((r) => r.all.addressed + r.all.open + r.all.pending > 0)
+    .filter((r) => r.all.addressed + r.all.open + r.all.pending + r.all.withdrawn > 0)
     .sort((a, b) => b.promptVersion.localeCompare(a.promptVersion, undefined, { numeric: true }));
 }
 
-// Pending findings are not in the denominator.
+// Pending and withdrawn findings are not in the denominator.
 const share = (o: PostOutcomes, noun: string) => {
   const of = o.addressed + o.open;
   return `${o.addressed} of ${of}${noun}${of ? ` (${Math.round((o.addressed / of) * 100)}%)` : ""}`;
@@ -71,3 +72,5 @@ export function risksText(r: ReviewStatsDto["risks"]): string[] {
 }
 export const severityText = (o: PostOutcomes) => (o.addressed + o.open + o.pending ? share(o, "") : "–");
 export const pendingText = (o: PostOutcomes) => (o.pending ? `${o.pending} pending` : "");
+// docs/plans/review-v2/recheck-findings.md section 6.12: the findings that you withdrew in their threads.
+export const withdrawnText = (o: PostOutcomes) => (o.withdrawn ? `${o.withdrawn} withdrawn` : "");

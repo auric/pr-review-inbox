@@ -677,3 +677,13 @@ Every run uses a temp part folder and the app env of a shell step. The argv is t
 | B41.stop. Run `stop` (`keep`): the app killTree during the writer's `sleep 600`. PASS: the CLI and the sleep end within 5 s. On Windows the Job Object lists the sleep | PASS (run 1, run 2) | Run 2 (CLI 2.1.345): the same as run 1. Run 1: The CLI and the sleep end in 3695 ms. The Job Object lists the sleep. No leftover exists. |
 | B41.stop.resume. Run `stop-resume`: a resume of the cut transcript with `--input-format stream-json`. PASS: the kept file holds an open Agent call, and the resume exits 0 | PASS (run 1, run 2) | Run 2 (CLI 2.1.345): the same as run 1. Run 1: The cut transcript holds 1 Agent call, and it is open. The resume exits 0. INFO: the resume makes no tool call, and its summary says the Agent call result is not in the copy. |
 | B41.version (INFO). `claude --version` | INFO (run 1, run 2) | Run 1: 2.1.339. Run 2: 2.1.345. |
+
+## Re-check of posted findings (Gate U-RK1 pass)
+
+Status: U-RK1 passes on 2026-12-11. Gate G-RK3 (paid) is not run. Design: docs/plans/review-v2/recheck-findings.md section 11.
+
+Run U-RK1: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only U-RK1`. Output: `.gate0/v3-local/results.urk1.json`. Own call cap: URK1 1 (haiku): the runner flag set of B11 with `recheckJsonSchema()`. A dry run counts its planned call, as every check does, so both forms print "urk1 1/1".
+
+| Fact | Result | Evidence |
+|---|---|---|
+| U-RK1. The real CLI accepts `recheckJsonSchema()` (the verdict enum open, fixed, invalid, and outdated, with a reply string) with `--json-schema`, `structured_output` parses with zod, and the entry with verdict invalid has a reply | PASS (2.1.341, haiku, 2026-12-11) | 1 haiku call, reported cost 0.0011 USD, exit 0, permissionMode default. `structured_output` parses with `recheckResult` and has 2 entries. Entry 1 has verdict invalid and a reply of 117 characters. Entry 2 has verdict open and an empty reply. On a rejection, the re-check phase fails with kind schema and adds one coverage line. The review continues (recheck-findings.md section 6.8). |

@@ -18,6 +18,11 @@ import { NOT_REVISION } from "./run-rows";
 
 const DAY_MS = 86_400_000;
 
+// docs/plans/review-v2/recheck-findings.md section 6.12: the payload of a reply item r that withdraws the finding of its thread. The
+// re-check phase marks an invalid finding. discuss.ts sets resolve only for the verdict withdrawn. scripts/eval/local.ts joins r too.
+export const WITHDRAWAL = `(json_extract(r.payload_json, '$.recheck.verdict') = 'invalid'
+    OR (json_extract(r.payload_json, '$.origin') = 'discuss' AND json_extract(r.payload_json, '$.resolve') = 1))`;
+
 const SQL = {
   // Running, failed, and cancelled runs store no findings to triage. The self-review of a task (pr NULL) counts nowhere.
   runs: `SELECT id, COALESCE(profile_name, profile) AS profile, COALESCE(prompt_version, '1') AS version, summary_json, usage_json,
@@ -37,6 +42,12 @@ const SQL = {
       EXISTS (SELECT 1 FROM post p, json_each(p.items_json) j
           JOIN comment c ON c.pr = p.pr AND c.comment_id = p.remote_id
         WHERE p.state = 'confirmed' AND json_extract(j.value, '$.id') = i.id AND c.thread_resolved = 1) AS resolved,
+      -- Section 6.12: the post w of a withdrawal reply resolved the thread of the inline post of the finding. An inline post holds one
+      -- finding. A later reopen of the thread does not undo the withdrawal.
+      EXISTS (SELECT 1 FROM post p
+          JOIN post w ON w.pr = p.pr AND w.resolve_root = p.remote_id AND w.resolve_state = 'done' AND w.state = 'confirmed'
+          JOIN review_item r ON r.id = json_extract(w.items_json, '$[0].id') AND r.kind = 'reply'
+        WHERE p.kind = 'inline' AND p.state = 'confirmed' AND json_extract(p.items_json, '$[0].id') = i.id AND ${WITHDRAWAL}) AS withdrawn,
       -- The outbox posts only while the PR head is the run head, so another head now is a head after the post.
       EXISTS (SELECT 1 FROM post p, json_each(p.items_json) j
           JOIN comment c ON c.pr = p.pr AND c.comment_id = p.remote_id
@@ -73,6 +84,7 @@ type ItemRow = {
   addressed: number;
   outdated: number;
   resolved: number;
+  withdrawn: number;
   moved: number;
   copied: number;
 };
@@ -114,8 +126,10 @@ export function userDiscard(p: StatsPayload, hasCopy: boolean): boolean {
 }
 
 // Candidate A (review-ideas.md): changed = the anchor turned orphaned after the post. moved = the PR got a new head or closed.
-// A posted finding stays pending until it is resolved, its line changed, or moved is true.
-export function postOutcome(o: { resolved: boolean; changed: boolean; moved: boolean }): keyof PostOutcomes {
+// A posted finding stays pending until it is resolved, its line changed, or moved is true. withdrawn: the user withdrew the finding
+// in its thread (recheck-findings.md section 6.12). It wins, so the finding is neither addressed nor open.
+export function postOutcome(o: { resolved: boolean; changed: boolean; moved: boolean; withdrawn?: boolean }): keyof PostOutcomes {
+  if (o.withdrawn) return "withdrawn";
   if (o.resolved || o.changed) return "addressed";
   return o.moved ? "open" : "pending";
 }
@@ -168,7 +182,9 @@ export function reviewStats(db: Database, days: number, now = Date.now()): Revie
           posted: 0,
           addressed: 0,
           outdated: 0,
-          outcomes: Object.fromEntries(severities.map((v) => [v, { addressed: 0, open: 0, pending: 0 }])) as ReviewStatsDto["outcomes"],
+          outcomes: Object.fromEntries(
+            severities.map((v) => [v, { addressed: 0, open: 0, pending: 0, withdrawn: 0 }]),
+          ) as ReviewStatsDto["outcomes"],
           medianMinutes: null,
           usage: { costUsd: 0, turns: 0 },
           questions: { runs: 0, asked: 0, answered: 0, findings: 0, kept: 0 },
@@ -228,10 +244,11 @@ export function reviewStats(db: Database, days: number, now = Date.now()): Revie
     }
     if (end.status === "posted") {
       d.posted++;
-      if (end.addressed) d.addressed++;
+      const withdrawn = end.withdrawn === 1;
+      if (end.addressed && !withdrawn) d.addressed++;
       if (end.outdated) d.outdated++;
       const sev = d.outcomes[end.p.severity];
-      if (sev) sev[postOutcome({ resolved: end.resolved === 1, changed: end.outdated === 1, moved: end.moved === 1 })]++;
+      if (sev) sev[postOutcome({ withdrawn, resolved: end.resolved === 1, changed: end.outdated === 1, moved: end.moved === 1 })]++;
     }
     if (end.status === "discarded" && userDiscard(end.p, end.copied === 1)) {
       d.discarded.total++;

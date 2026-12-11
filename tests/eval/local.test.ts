@@ -328,7 +328,12 @@ function makeDb(dir: string, h: Heads) {
       .query(
         `INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $payload, 'You are right.', 'posted', $thread)`,
       )
-      .run({ run: talk, thread, payload: JSON.stringify({ thread, action: "reply", origin: "discuss", judgement }) });
+      // discuss.ts sets resolve and the judgement settled only for the verdict withdrawn.
+      .run({
+        run: talk,
+        thread,
+        payload: JSON.stringify({ thread, action: "reply", origin: "discuss", judgement, resolve: judgement === "settled" }),
+      });
   reply("settled", 107);
   // A discuss reply without the withdrawn judgement keeps the posted finding a bug.
   reply(null as unknown as string, 103);

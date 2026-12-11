@@ -35,6 +35,7 @@ import { git, gitEnv } from "../../src/server/review/git";
 import { saveInstructionSettings } from "../../src/server/review/instructions";
 import { createReviewJobs, type ReviewJobs, type ReviewJobsOptions, type Runner } from "../../src/server/review/jobs";
 import { openedFiles } from "../../src/server/review/judge";
+import { SQL as RUN_SQL } from "../../src/server/review/run-rows";
 import { diffArgs, type GitRemote, syncCache } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
@@ -53,6 +54,7 @@ import {
   VERIFIER_MODES,
   type VerifierSetup,
 } from "../../src/shared/dto";
+import { isMe } from "../../src/shared/me";
 import {
   checkOf,
   displayGroup,
@@ -60,10 +62,12 @@ import {
   type Question,
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
+  recheckJsonSchema,
   unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../src/shared/review";
 import { eventPhase, type RunEvent } from "../../src/shared/run-log";
+import { byThread, type TurnMsg, threadTurn } from "../../src/shared/turn";
 import { stubListTools } from "../../tests/support/review-fixture";
 import {
   buildRepo,
@@ -117,13 +121,14 @@ const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
 export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_NAMES.join("|")}] [--cases all|id,id] [--rereview] [--profile general] [--profile-version ${PROFILES_VERSION}] [--modules security,api]
   [--volume balanced] [--model opus] [--effort ${EFFORTS.join("|")}] [--reviewer-effort ${EFFORTS.join("|")}] [--reviewer-mode ${REVIEWER_MODES.join("|")}] [--verifier ${VERIFIER_MODES.join("|")}] [--verifier-effort ${EFFORTS.join("|")}]
-  [--verifier-model sonnet] [--variants ${VARIANTS.join(",")}] [--notes] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
+  [--verifier-model sonnet] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
 --jira-family turns on the profile option "Include the Jira parent and sub-tasks". --tasks-overlay seeds the task rows of eval:refetch-tasks in place of the stored rows of the local cases (Gate JC-A). It refuses --replay-find.
 --real runs the claude CLI on PATH. --runner runs the given CLI instead and must come last. Without both, the plan prints and the exit code is 2.
 --rereview runs the re-review cases of the set: each case seeds its earlier run, then runs a re-review as the app does.
 --notes gives each local case the PR note of its source run, as the app did. Without it, each run has an empty note.
+--recheck turns on the re-check of your posted findings without an answer (docs/plans/review-v2/recheck-findings.md). Without it, the default of the app applies.
 --ordinals prints "case 1", "case 2" in place of the case IDs, and no error or coverage text of a run. The result file keeps them.
-Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls. It refuses a change of the finder setup and the variant twice.
+Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls and the re-check call. It refuses a change of the finder setup and the variant twice.
 --resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.`;
 
 export type Options = {
@@ -162,6 +167,8 @@ export type Options = {
   // jira-context.md Gate JC-A: the profile option jiraFamily, and the tasks-overlay.json file. null: the stored task rows.
   jiraFamily: boolean;
   tasksOverlay: string | null;
+  // docs/plans/review-v2/recheck-findings.md: turn the re-check phase on (ReviewJobsOptions.recheck). false: the default of the app.
+  recheck: boolean;
   // eval:ab: the output names no case. Case IDs, run errors, and coverage text can hold names from the user's own repositories.
   ordinals: boolean;
   repeat: number;
@@ -200,6 +207,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
         "tasks-overlay": { type: "string" },
         rereview: { type: "boolean", default: false },
         notes: { type: "boolean", default: false },
+        recheck: { type: "boolean", default: false },
         ordinals: { type: "boolean", default: false },
         repeat: { type: "string", default: "1" },
         out: { type: "string" },
@@ -276,6 +284,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
     notes: v.notes ?? false,
     jiraFamily: v["jira-family"] ?? false,
     tasksOverlay: v["tasks-overlay"] === undefined ? null : resolve(v["tasks-overlay"]),
+    recheck: v.recheck ?? false,
     ordinals: v.ordinals ?? false,
     repeat,
     out: resolve(v.out ?? join(REPO, "eval-results")),
@@ -315,9 +324,10 @@ export function evalProfile(o: Options) {
   return { list: list.data, profile };
 }
 
-// The CLI calls of a result file X.json: X.calls/<case>-<repeat>-<k>.json, k from 1 in call order.
+// The CLI calls of a result file X.json: X.calls/<case>-<repeat>-<k>.json, k from 1 in call order. The re-check call of a run is
+// X.calls/<case>-<repeat>-recheck.json: it runs before the finder, and it must not move the numbers of the finder calls.
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
-type Recorded = { kind: "find" | "verify"; outcome: RunOutcome };
+type Recorded = { kind: "find" | "verify" | "recheck"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
 // variants "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
@@ -602,6 +612,25 @@ function seedThreads(
   }
 }
 
+// docs/plans/review-v2/recheck-findings.md section 4.1, as jobs.ts unanswered() applies it to the same rows: the posted earlier
+// findings whose seeded thread is open. The user wrote its live root and its newest live message. roots: seedEarlier.
+function unansweredRoots(db: Database, pr: number, roots: ReadonlyMap<number, string>): Set<string> {
+  type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
+  const rows = db.query(RUN_SQL.turns).all({ pr }) as Row[];
+  const threads = byThread(rows.map((m): TurnMsg => ({ ...m, deleted: m.deleted === 1, threadResolved: m.threadResolved === 1 })));
+  const out = new Set<string>();
+  for (const [root, id] of roots) {
+    const msgs = threads.get(root) ?? [];
+    const first = msgs.find((m) => m.id === root);
+    const mine = !!first && !first.deleted && isMe({ slug: first.authorSlug, login: first.authorLogin }, USER);
+    if (mine && threadTurn(msgs, USER, false) === "wait") out.add(id);
+  }
+  return out;
+}
+// Only a posted earlier finding has a seeded thread, so only it gets the mark.
+const withTurns = (earlier: EarlierInfo[], unanswered: ReadonlySet<string>): EarlierInfo[] =>
+  earlier.map((e) => (e.status === "posted" ? { ...e, unanswered: unanswered.has(e.id) } : e));
+
 // The earlier findings at the head of the case. New-side lines move with the diff from the earlier head to the head, old-side lines
 // with the diff from the earlier merge base to the merge base.
 async function earlierAt(
@@ -652,6 +681,7 @@ type Context = {
   bundles: Map<string, string>;
   rereview: boolean;
   notes: boolean;
+  recheck: boolean;
   // callsDir of the result file: the run writes each CLI call there.
   calls: string;
   // --replay-find: the callsDir of the recording, and the head of each recorded case by case ID.
@@ -685,21 +715,25 @@ export function caseInfo(c: EvalCase, base: string, head: string, earlier?: Earl
 }
 
 // The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). The recheck call of the variant recheck
-// has unsureRecheckJsonSchema. Each other schema is a finder or salvage call.
-export const callKind = (spec: object): Recorded["kind"] =>
-  "schema" in spec && [verifyJsonSchema(false), verifyJsonSchema(true), unsureRecheckJsonSchema()].some((x) => sameValue(spec.schema, x))
-    ? "verify"
-    : "find";
+// has unsureRecheckJsonSchema. The re-check phase of posted findings has its own schema too (recheck-findings.md section 6.6). Each
+// other schema is a finder or salvage call.
+export const callKind = (spec: object): Recorded["kind"] => {
+  if (!("schema" in spec)) return "find";
+  if (sameValue(spec.schema, recheckJsonSchema())) return "recheck";
+  const check = [verifyJsonSchema(false), verifyJsonSchema(true), unsureRecheckJsonSchema()];
+  return check.some((x) => sameValue(spec.schema, x)) ? "verify" : "find";
+};
 
 // Records each CLI call of one case run in ctx.calls. With ctx.replay, a finder or salvage call returns its recorded outcome, and
-// only a verify call runs the CLI. A call without a recording sets missing and fails the run, so no finder runs live.
+// only a verify call and the re-check call run the CLI. A call without a recording sets missing and fails the run, so no finder runs
+// live. The re-check call has its own file name, so a recording replays with and without the re-check phase.
 function recorder(c: EvalCase, repeat: number, ctx: Context, missing: { name: string | null }) {
   let k = 0;
   return (r: Runner): Runner => ({
     ...r,
     run: async (spec, onEvents) => {
-      const name = `${c.id}-${repeat}-${++k}.json`;
       const kind = callKind(spec);
+      const name = `${c.id}-${repeat}-${kind === "recheck" ? "recheck" : ++k}.json`;
       let outcome: RunOutcome;
       if (ctx.replay && kind === "find") {
         const at = join(ctx.replay.dir, name);
@@ -803,7 +837,7 @@ async function runCase(
     if (ctx.rereview && !rr) return { run: errorRun(c, repeat, "The case has no earlier run."), head, base };
     if (ctx.replay && ctx.replay.heads.get(c.id) !== head)
       return { run: errorRun(c, repeat, "The recording has no run of this case at this head."), head, base };
-    const earlier = rr ? await earlierAt(rr, rr.earlier) : undefined;
+    const before = rr ? await earlierAt(rr, rr.earlier) : undefined;
     const dir = join(root, "data");
     writeConfig(dir, { baseUrl: BASE_URL, userSlug: USER, notifications: false, profiles: ctx.profiles });
     const settings = createSettings({ dir, secrets: createSecrets(null), jiraSecrets: createSecrets(null, "jira-token") });
@@ -830,6 +864,7 @@ async function runCase(
       listTools: ctx.listTools,
       gitRemote: async () => remote,
       runnerWrap: recorder(c, repeat, ctx, missing),
+      ...(ctx.recheck && { recheck: true }),
     });
     ctx.onJobs(jobs);
     try {
@@ -906,6 +941,7 @@ async function runCase(
       const roots = rr ? seedEarlier(db, pr, ctx.profile, rr, rr.earlier, USER) : new Map<number, string>();
       const earlierRoots = new Map([...roots].map(([root, id]) => [id, root]));
       seedThreads(db, pr, { head, base }, c.threads ?? [], rr ? rr.earlier.length : 0, earlierRoots);
+      const earlier = before && withTurns(before, unansweredRoots(db, pr, roots));
       const started = rr ? jobs.rereview(db, pr) : jobs.review(db, pr);
       if (started.status !== 202) {
         const why = "error" in started ? started.error : "conflict" in started ? started.conflict.error : `status ${started.status}`;
@@ -916,12 +952,17 @@ async function runCase(
       const d = jobs.run(db, started.run.id);
       if (!d) return { run: errorRun(c, repeat, "The run row is missing."), head, base, earlier };
       const r = d.run;
-      // rereview.ts resolveProposals: a fixed verdict on a posted finding gives a resolve proposal on its thread.
-      const resolves = d.items.flatMap((i) => {
-        const p = i.kind === "reply" ? (i.payload as ReplyPayload) : null;
-        const id = p?.origin === "resolve" ? roots.get(p.thread) : undefined;
-        return id === undefined ? [] : [id];
-      });
+      // The proposals to resolve the thread of a posted earlier finding, by writer. resolves: origin resolve. The re-check phase
+      // writes it (rereview.ts recheckProposals). Before the phase existed, a fixed verdict of the finder wrote it. answerCloses: an
+      // answer draft of the finder that proposes the resolve (thread-outcome.md section 9).
+      const closes = (origin: ReplyPayload["origin"]) =>
+        d.items.flatMap((i) => {
+          const p = i.kind === "reply" ? (i.payload as ReplyPayload) : null;
+          const id = p && p.origin === origin && p.resolve === true ? roots.get(p.thread) : undefined;
+          return id === undefined ? [] : [id];
+        });
+      const resolves = closes("resolve");
+      const answerCloses = closes("review");
       const fq = r.summary?.finderQuestions;
       const fr = r.summary?.finderRisks;
       const ob = r.summary?.obligations;
@@ -977,7 +1018,7 @@ async function runCase(
           ...(r.summary?.twiceSmall !== undefined && { twiceSmall: r.summary.twiceSmall }),
           ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),
           ...runFacts(d.events),
-          ...(rr && { resolves }),
+          ...(rr && { resolves, answerCloses }),
           // A flag only: the result file keeps the run text out.
           ...(c.expectMention && { mentioned: c.expectMention.some((m) => said.some((s) => s.includes(m.toLowerCase()))) }),
         },
@@ -1100,6 +1141,8 @@ export async function main(argv: string[]): Promise<number> {
       ...(o.replayFind && { replayOf: basename(o.replayFind) }),
       ...(o.notes && { notes: true as const }),
       ...(overlayHash && { tasksOverlay: overlayHash }),
+      // Only a set flag, so a result made before this field still resumes.
+      ...(o.recheck && { recheck: true as const }),
     };
     let result: EvalResult = {
       format: 1,
@@ -1183,6 +1226,7 @@ export async function main(argv: string[]): Promise<number> {
       },
       bundles: new Map(),
       rereview: o.rereview,
+      recheck: o.recheck,
       notes: o.notes,
       calls: callsDir(file),
       replay,
