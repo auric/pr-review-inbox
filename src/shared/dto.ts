@@ -503,6 +503,9 @@ export type PrRow = {
   seenAt: number | null;
   // D9: rule order, deduped, at most 10.
   tasks: PrTask[];
+  // spec.md section 6.12, Inbox: the live task of a task PR (server/tasks/task-pr.ts liveTaskPart). null: no live task. part: the
+  // number of the code part, null for the spec PR. parts: the count of code parts. status: shared/task-status.ts rowStatus of the task.
+  taskLine: { task: number; key: string; part: number | null; parts: number; status: string; needsYou: boolean } | null;
   // ms: the newest of the PR update and the comment updates.
   lastActivity: number;
   checkpoint: CheckpointDto | null;

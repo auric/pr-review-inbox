@@ -65,6 +65,7 @@ const row = (o: Partial<PrRow>): PrRow => ({
   checkpoint: null,
   build: null,
   rereview: null,
+  taskLine: null,
   ...o,
 });
 

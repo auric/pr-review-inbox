@@ -232,6 +232,12 @@ const SOURCE_WORD: Record<TaskSource, string> = { branch: "branch", title: "titl
 // The tooltip of a task ID: the ID and the field that holds it.
 export const taskHint = (t: Pick<PrTask, "key" | "source">) => `Task ${t.key}, from the ${SOURCE_WORD[t.source]}`;
 
+// spec.md section 6.12, Inbox: "Task ABC-1: part 2 of 4 · waiting for review". The spec PR has no part number.
+export function taskLineText(l: NonNullable<PrRow["taskLine"]>): string {
+  const status = l.status.charAt(0).toLowerCase() + l.status.slice(1);
+  return `Task ${l.key}${l.part === null ? "" : `: part ${l.part} of ${l.parts}`} · ${status}`;
+}
+
 // A filter text that is a PR URL on the configured origin. The server checks the origin again.
 export function followCandidate(q: string, baseUrl: string | null): PrRef | null {
   if (!baseUrl || !/^https?:\/\//i.test(q.trim())) return null;

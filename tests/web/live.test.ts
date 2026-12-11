@@ -57,10 +57,10 @@ describe("live event keys", () => {
     expect(await stale(f ? [f] : [])).toEqual(['["pr",1,"diff"]', '["pr",1,"diff","src/a.ts",0]']);
   });
 
-  test("a task event refetches the task list and that task only, never the PR list (spec.md section 6.11)", () => {
+  test("a task event refetches the task list, that task, and the PR list for PrRow.taskLine (spec.md sections 6.11 and 6.12)", () => {
     const keys = changedFilters({ tasks: [3] }).map((f) => JSON.stringify(f.queryKey));
-    expect(keys).toEqual(['["tasks"]', '["task",3]']);
-    // A task run event names the run and the task.
+    expect(keys).toEqual(['["tasks"]', '["task",3]', '["prs"]']);
+    // A task run event names the run and the task. It is a log update, so the PR list stays.
     expect(changedFilters({ prs: [], runs: [9], tasks: [3] }).map((f) => JSON.stringify(f.queryKey))).toEqual([
       '["tasks"]',
       '["task",3]',

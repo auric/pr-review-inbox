@@ -20,12 +20,14 @@ import type {
   PrTask,
 } from "../../shared/dto";
 import { mdSnippet } from "../../shared/outcome";
+import { rowStatus } from "../../shared/task-status";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { Reviewer, Role, User } from "../../shared/types";
 import { byArchive, byInbox } from "../../shared/views";
 import { prReadRepos } from "../review/instructions";
 import { OPEN_FINDINGS } from "../review/run-rows";
 import { liveTaskPart } from "../tasks/task-pr";
+import { rowDto, type TaskRow, taskRow } from "../tasks/tasks";
 import { BUILD_COLUMNS, type RawBuild, toBuild } from "./builds";
 import { openDrafts, staleCount } from "./stale";
 
@@ -111,6 +113,7 @@ const SQL = {
   // Plan v3 WP13: confirmed outbox rows link a remote comment to its source.
   posted: "SELECT remote_id, run IS NOT NULL AS run, kind FROM post WHERE pr = $pr AND state = 'confirmed' AND remote_id IS NOT NULL",
   checkpoint: "SELECT last_complete_at, incomplete_reason, last_error FROM sync_checkpoint WHERE scope = $scope",
+  part: "SELECT ord, kind FROM task_part WHERE id = $id",
 };
 
 type RawRow = RawBuild & {
@@ -217,7 +220,25 @@ const toCheckpoint = (k: RawCheckpoint): CheckpointDto => ({
   error: k.last_error,
 });
 
-const toRow = (r: RawRow, t: Turns, tasks: PrTask[], staleDrafts: number): PrRow => ({
+type TaskLineStatus = Pick<NonNullable<PrRow["taskLine"]>, "status" | "needsYou" | "parts">;
+
+// PrRow.taskLine. byTask: the status of each task, so one list reads each task once.
+function taskLineOf(db: Database, pr: number, byTask: Map<number, TaskLineStatus>): PrRow["taskLine"] {
+  const live = liveTaskPart(db, pr);
+  if (!live) return null;
+  let s = byTask.get(live.task);
+  if (!s) {
+    // liveTaskPart joins the task row, so it exists.
+    const row = rowDto(db, taskRow(db, live.task) as TaskRow);
+    const st = rowStatus(row);
+    s = { status: st.text, needsYou: st.needsYou, parts: row.progress.parts };
+    byTask.set(live.task, s);
+  }
+  const p = db.query(SQL.part).get({ id: live.part }) as { ord: number; kind: string };
+  return { task: live.task, key: live.key, part: p.kind === "spec" ? null : p.ord, ...s };
+}
+
+const toRow = (r: RawRow, t: Turns, tasks: PrTask[], staleDrafts: number, taskLine: PrRow["taskLine"]): PrRow => ({
   id: r.id,
   project: r.project,
   repo: r.repo,
@@ -250,6 +271,7 @@ const toRow = (r: RawRow, t: Turns, tasks: PrTask[], staleDrafts: number): PrRow
   waitSince: t.waitSince,
   seenAt: r.seen_at,
   tasks,
+  taskLine,
   lastActivity: r.last_activity,
   checkpoint: r.has_checkpoint ? toCheckpoint(r) : null,
   build: toBuild(r, r.source_head),
@@ -277,12 +299,14 @@ function selectRows(db: Database, me: string, sql: Scope, id: number | null): Pr
   }
   const tasks = Map.groupBy(db.query(sql.tasks).all({ id }) as (PrTask & { pr: number })[], (t) => t.pr);
   const drafts = openDrafts(db, id);
+  const byTask = new Map<number, TaskLineStatus>();
   return (db.query(sql.rows).all({ id }) as RawRow[]).map((r) =>
     toRow(
       r,
       turnsOf(msgs.get(r.id) ?? [], me, r.my_role === "AUTHOR"),
       (tasks.get(r.id) ?? []).map(({ key, source, url }) => ({ key, source, url })),
       staleCount(drafts.get(r.id) ?? [], msgs.get(r.id) ?? []),
+      taskLineOf(db, r.id, byTask),
     ),
   );
 }

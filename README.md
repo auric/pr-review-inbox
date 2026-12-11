@@ -364,6 +364,10 @@ The build makes sub-tasks that do not wait for each other at the same time, up t
 
 ![The task view of a task with sub-tasks: the shown sub-task is ready, and the list gives each sub-task with its sentence, who acts, and its Jira status](docs/screenshots/task-subtasks.webp)
 
+In My PRs, the row of a task pull request names the task, the part, and the task status, such as "Task ABC-42: part 2 of 4 · waiting for review". A status that needs you is bold, with a mark. The pull request of a spec has no part number.
+
+![My PRs with the pull request of a task part: the row names the task, the part, and the task status](docs/screenshots/task-pr-row.webp)
+
 What keeps this safe:
 
 - Claude edits files only in a git worktree in the data folder of the app, never in your clone. It has no web access, and it runs only the commands of "Commands Claude may run". It can start one agent of the app, rl-explorer, which only reads and searches files. The run log shows the calls of rl-explorer under its call. The worktree hides `.claude/`, `.mcp.json`, CLAUDE.md, AGENTS.md, and git hook folders. A step that writes such a file, or a file outside the worktree, loses only that file. A patch file holds it, and the task waits for you.

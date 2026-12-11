@@ -34,7 +34,7 @@ import { BUILD_WORD, buildHint } from "../pr/build";
 import type { ReadyLine } from "../publish/model";
 import { runWhy } from "../review/model";
 import { createHints, Hint, type Hints, HintTrigger, SharedHint } from "./Hint";
-import { ago, archiveWhy, incompleteText, type ListGroup, prKey, rereviewText, restoreWords, taskHint, why } from "./model";
+import { ago, archiveWhy, incompleteText, type ListGroup, prKey, rereviewText, restoreWords, taskHint, taskLineText, why } from "./model";
 
 // prototype/v3 kbd: an outlined mono key.
 const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
@@ -352,12 +352,27 @@ const Row = memo(function Row({
           <span translate="no" title={prKey(p)} className="min-w-0 truncate font-mono">
             {prKey(p)}
           </span>
-          {task && (
-            <HintTrigger hints={hints} label={taskHint(task)}>
-              <span translate="no" className="shrink-0 font-mono text-ink-2">
-                {task.key}
-              </span>
-            </HintTrigger>
+          {p.taskLine ? (
+            <span
+              data-task-line
+              title={taskLineText(p.taskLine)}
+              // The PR key gives way first, so the status stays readable.
+              className={cn(
+                "inline-flex min-w-0 shrink-[0.2] items-center gap-[5px]",
+                p.taskLine.needsYou ? "font-semibold text-turn" : "text-ink-2",
+              )}
+            >
+              {p.taskLine.needsYou && <CircleAlert aria-hidden className="size-[15px] shrink-0" />}
+              <span className="truncate">{taskLineText(p.taskLine)}</span>
+            </span>
+          ) : (
+            task && (
+              <HintTrigger hints={hints} label={taskHint(task)}>
+                <span translate="no" className="shrink-0 font-mono text-ink-2">
+                  {task.key}
+                </span>
+              </HintTrigger>
+            )
           )}
           {p.role === "AUTHOR" && <IconHint hints={hints} label="Your pull request" icon={User} />}
           {!p.followed && <IconHint hints={hints} label="Not followed" icon={BellOff} />}

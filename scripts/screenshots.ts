@@ -530,6 +530,17 @@ async function shots(browser: Browser) {
   await s.locator("[data-primary]", { hasText: "Open the PR" }).waitFor({ timeout: 3 * RUN_MS });
   await still();
   await save(s, "task-subtasks");
+  // spec.md section 6.12, Inbox (AC-UX9): the PR of the first part in My PRs, with the meta line of its task.
+  await s.locator("[data-primary]", { hasText: "Open the PR" }).click();
+  const opening = s.getByRole("dialog");
+  await opening.getByRole("button", { name: "Push and open PR" }).click();
+  await opening.waitFor({ state: "hidden", timeout: RUN_MS });
+  await s.locator("nav[aria-label='Views']").getByRole("button", { name: "My PRs" }).first().click();
+  const taskRow = s.locator("[data-row]", { has: s.locator("[data-task-line]") }).first();
+  await taskRow.waitFor({ timeout: RUN_MS });
+  await taskRow.click();
+  await still();
+  await save(s, "task-pr-row");
   await subs.close();
 }
 

@@ -10,7 +10,7 @@ export const liveEvents = new EventTarget();
 
 // The queries that one "changed" event makes stale.
 // The diff keys stay out: diffRefresh refetches them when the source head changes. A review run fills the missing code, so an index that asks for it refetches.
-// tasks: the tasks of docs/plans/review-v2/spec.md section 6.11. A task change alone leaves the PR list as it is.
+// tasks: the tasks of docs/plans/review-v2/spec.md section 6.11. PrRow.taskLine holds the task status, so a task change refetches the PR list.
 export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: number[] }): InvalidateQueryFilters[] {
   const prs = data.prs ?? [];
   const runs = data.runs ?? [];
@@ -19,6 +19,8 @@ export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: 
   // A run event without PRs is a log update. The PR list does not change with it.
   if (prs.length || (!runs.length && !tasks.length)) out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
   if (tasks.length) out.push({ queryKey: ["tasks"] }, ...tasks.map((id) => ({ queryKey: ["task", id] })));
+  // A task run event is a log update, so it leaves the PR list as it is.
+  if (tasks.length && !prs.length && !runs.length) out.push({ queryKey: ["prs"] });
   // TaskPartDto.comments reads the reply runs and drafts of a task PR, and their events name only the PR.
   if (prs.length) out.push({ queryKey: ["task"], predicate: (q) => q.queryKey.length === 2 });
   for (const id of prs)
