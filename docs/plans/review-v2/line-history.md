@@ -6,7 +6,7 @@
 4. A key that the tool lists may go to an issue tool, read-only, also in Ask and the finding talk. The app caps what the tool names. The call cap is an instruction only.
 5. Proof is limited: one free timing check, one real-CLI gate, one small probe, and a usage count. The present set cannot prove a recall gain.
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9), not built. All paths are relative to the repository root.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). WP-LH0 passed and WP-LH1 is built on 2026-12-10. WP-LH2 to WP-LH7 are not built. All paths are relative to the repository root.
 
 ## 1. Plan and work packages
 
@@ -14,8 +14,8 @@ Strict order, one implementer at a time. The packages are file-disjoint.
 
 | Step | Tier | Files and symbols | Behavior change | Tests | Main risk |
 |---|---|---|---|---|---|
-| WP-LH0 | runner, free | No file. One read-only `git log -L` on the largest real cache (section 2.3). | None. It decides the engine. | Pass: 5 ranges each end under the 60 s tool limit. | A slow history. Then use the fallback engine of section 2.3. |
-| WP-LH1 | implementer | `src/server/review/git-mcp.ts` (`GIT_MCP_TOOLS`, `gitMcpServer`, `createGitMcp`, `runGitMcp`), `src/shared/task.ts` (key scan pattern beside `JIRA_KEY`), `tests/review/git-mcp.test.ts`, `tests/build/compiled.test.ts` | With `--line-history`, the server has a fifth tool. Without it, nothing changes. | AC-LH1 to AC-LH10 (section 2.6). Control mutation: remove the project filter. | The parse of git output, and the marking of commit text. |
+| WP-LH0 | runner, free | No file. One read-only `git log -L` on the largest real cache (section 2.3). | None. It decides the engine. | Pass: 5 ranges each end under the 60 s tool limit. Passed on 2026-12-10 (section 2.3). | A slow history. Then use the fallback engine of section 2.3. |
+| WP-LH1 | implementer | `src/server/review/git-mcp.ts` (`GIT_MCP_TOOLS`, `gitMcpServer`, `createGitMcp`, `runGitMcp`), `src/shared/task.ts` (key scan pattern beside `JIRA_KEY`), `tests/review/git-mcp.test.ts`, `tests/build/compiled.test.ts` | With `--line-history`, the server has a fifth tool. Without it, nothing changes. | AC-LH1 to AC-LH10 (section 2.6). Control mutation: remove the project filter. Built on 2026-12-10. | The parse of git output, and the marking of commit text. |
 | WP-LH2 | implementer-xhigh | `src/shared/dto.ts` (`VARIANTS`, retired list), `src/server/review/catalog.ts` (`lineHistory`, `LINE_HISTORY_LINES`, `focus`, `verifyAgent`, `verifierAgent`, `askAgent`, `discussAgent`, `mcpLines`, `withMcp`, `resolveProfiles`, `TOOL_LABELS`), `src/shared/verdicts.json`, `docs/plans/review-v2/review-ledger.md`, `src/web/settings/ReviewProfiles.tsx`, `src/web/settings/profiles.ts`, `tests/review/git-history.test.ts` (becomes `line-history.test.ts`), `tests/review/prompt.test.ts`, `tests/review/finder-questions.test.ts`, `tests/ui/profiles.test.ts`, `tests/eval/{ab,harness,rereview}.test.ts`, `tests/e2e/m4.e2e.ts`, `scripts/ci-windows-timings.json` | The variant "git-history" becomes "line-history". Its nine forced lines go. The on-demand lines and the key lines come. | AC-LH11 to AC-LH16 (section 4.4). Control mutation: keep one line of `HISTORY_LINES`. | Prompt bytes of default runs. The hash tests of `prompt.test.ts` must stay green with no new hash. |
 | WP-LH3 | implementer | `src/server/review/jobs.ts` (the `gitMcpServer` calls at 1258, 1376, 2475; the `withMcp` calls), `src/server/tasks/rules.ts` (`ruleProjects`), `tests/review/jobs.test.ts`, `tests/support/review-fixture.ts` | Runs of a profile with the variant register the tool and pass the allowed projects. Ask and discuss get the key lines. | AC-LH17 to AC-LH19 (section 4.4). Control mutation: register the tool at only two of the three sites. | Lines without the tool. The init check then ends the run (`claude.ts:627`). |
 | WP-LH4 | implementer | `BRIEF.md:450`, `README.md:107`, `CHANGELOG.md`, `CLAUDE.md`, `docs/plans/review-v2/{review-questions,spec,git-history,experimental-switches}.md`, `docs/screenshots/` | Docs only. | `bun run screenshots`, then a look at each image. | A doc that still names the forced reads. |
@@ -59,6 +59,8 @@ What this engine gives up, against a blame engine:
 
 - My readings: 0.7 to 0.8 s warm and 8.6 s on the first call, in a history of 716 commits. This proves nothing for a large history.
 - Check: run the command of 2.2 with `--format=%H` on five ranges of old, often-changed files in the largest cache. Print only seconds.
+- Result of WP-LH0 (2026-12-10): git 2.56.0.windows.1, the largest real cache (3936 commits). Ranges of 1, 5, 20, 50, and 200 lines took 1.2 to 2.3 s with `--max-count=4`, and 2.24 s with `--max-count=11`. The engine of section 2.2 stays. The fallback is not needed.
+- A bare cache can have no usable HEAD. So the tool resolves each rev through the pinned aliases (section 2.1).
 - Fallback when a range needs more than 60 s: `blame --porcelain -M -C -L`, then one `log --no-walk` for the messages. It gives the last commit of each line and no older items. The tool name, the output form, and sections 3 to 6 stay the same.
 
 ### 2.4 Output

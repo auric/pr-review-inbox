@@ -296,6 +296,24 @@ export function subtasksCutText(key: string, list: readonly { category: string |
 // ABC-12.
 export const namesKey = (text: string, key: string) => JIRA_KEY.test(key) && new RegExp(`(^|[^A-Za-z0-9])${key}($|[^0-9])`).test(text);
 
+// line-history.md section 2.5: the first max distinct keys of text, in the JIRA_KEY form with the token borders of namesKey. projects:
+// the allowed parts before the dash; undefined allows every key. A single regex with these borders is quadratic on "A_A_A_...". Each
+// later start in a [A-Z0-9_] run ends at the same place, so the scan skips the run after a failed start and stays linear.
+export function scanKeys(text: string, max: number, projects?: ReadonlySet<string>): string[] {
+  const head = /(?<![A-Za-z0-9])[A-Z][A-Z0-9_]*/g;
+  const tail = /-[1-9][0-9]*/y;
+  const out: string[] = [];
+  for (let m = head.exec(text); m && out.length < max; m = head.exec(text)) {
+    tail.lastIndex = head.lastIndex;
+    const t = tail.exec(text);
+    if (!t) continue;
+    head.lastIndex = tail.lastIndex;
+    const key = m[0] + t[0];
+    if ((!projects || projects.has(m[0])) && !out.includes(key)) out.push(key);
+  }
+  return out;
+}
+
 // task_subtask.found_json (spec.md section 6.20.2): a PR or a branch that names the key. pr: the Bitbucket PR number. changes: the
 // changed paths of an open PR, at most FOUND_CHANGES_MAX. A branch without a PR: ref is the fetched task ref, subjects its commit
 // subjects, stat its diff stat against the base. error: why the app could not read it.

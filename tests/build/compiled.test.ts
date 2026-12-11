@@ -198,21 +198,30 @@ describe.skipIf(!existsSync(BIN))("compiled binary", () => {
     expect((await preview(plain)).sample).toEqual([{ key: "ABC-10145", source: "branch" }]);
   });
 
-  test("--git-mcp lists exactly the four git tools", async () => {
+  test("--git-mcp lists exactly the four git tools, and git_line_history only with --line-history", async () => {
     const hash = "0".repeat(40);
-    const client = new Client({ name: "compiled-test", version: "0" });
-    await client.connect(
-      new StdioClientTransport({
-        command: BIN,
-        args: ["--git-mcp", `--git-dir=${root}`, `--head=${hash}`, `--base=${hash}`, `--target=${hash}`],
-        stderr: "pipe",
-      }),
-    );
-    try {
-      const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(["git_blame", "git_diff", "git_log", "git_show"]);
-    } finally {
-      await client.close();
+    const four = ["git_blame", "git_diff", "git_log", "git_show"];
+    for (const [extra, names] of [
+      [[], four],
+      [
+        ["--line-history", "--task-projects=ABC"],
+        [...four, "git_line_history"],
+      ],
+    ]) {
+      const client = new Client({ name: "compiled-test", version: "0" });
+      await client.connect(
+        new StdioClientTransport({
+          command: BIN,
+          args: ["--git-mcp", `--git-dir=${root}`, `--head=${hash}`, `--base=${hash}`, `--target=${hash}`, ...(extra ?? [])],
+          stderr: "pipe",
+        }),
+      );
+      try {
+        const { tools } = await client.listTools();
+        expect(tools.map((t) => t.name).sort()).toEqual(names ?? []);
+      } finally {
+        await client.close();
+      }
     }
   });
 
