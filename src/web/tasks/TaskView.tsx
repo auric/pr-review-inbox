@@ -6,9 +6,9 @@
 // current step, then the tabs Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. Focus moves to the
 // new primary button after a state change.
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Ellipsis, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { type FormEvent, forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,6 +19,7 @@ import { taskUrl } from "../../shared/links";
 import { type TaskDoc, taskProfileId } from "../../shared/task";
 import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
+import { namedBuild } from "../pr/build";
 import { BuildLine, webLink } from "../pr/Header";
 import { confirmPosts, fetchPlan } from "../publish/data";
 import { LimitText, type OpenSettings } from "../review/LimitText";
@@ -31,6 +32,7 @@ import { TaskFiles } from "./Attachments";
 import { shellText } from "./allow";
 import { BaseField } from "./BranchSection";
 import { Checklist } from "./Checklist";
+import { CiLogDialog } from "./CiLogDialog";
 import { COMMAND_FORM, CommandProposalForm } from "./CommandProposal";
 import { CommentGroups } from "./CommentGroups";
 import { DiffTab } from "./DiffTab";
@@ -231,11 +233,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const [prError, setPrError] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  // The part of the open "Let <runner> fix the build" dialog.
+  const [ciPart, setCiPart] = useState<number | null>(null);
   const [limit, setLimit] = useState("");
   const [runLog, setRunLog] = useState<{ run: number; raw: boolean; n: number } | null>(null);
   const log = useTaskRun(t.id, runLog?.run ?? null);
   const root = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  // The primary action that is a link ("Go to the build").
+  const primaryLink = useRef<HTMLAnchorElement>(null);
   const focusAfter = useRef<string | null>(null);
   const menuFocus = useRef<HTMLElement | null>(null);
 
@@ -532,6 +538,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       case "push-post":
       case "post-replies":
         return target && void askPost(target, kind === "push-post");
+      case "fix-build":
+        setErrorText(null);
+        return target && setCiPart(target.id);
       case "update":
         return target && send({ kind: "update", part: target.id });
       case "undo-update":
@@ -571,7 +580,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       next?.focus();
       next?.scrollIntoView({ block: "nearest" });
     },
-    primary: () => primaryRef.current?.click(),
+    primary: () => (primaryRef.current ?? primaryLink.current)?.click(),
     layer: () => (runLog ? "log" : null),
     close: () => setRunLog(null),
   }));
@@ -593,7 +602,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
     const inside = !a || a === document.body || !!root.current?.contains(a);
     // A user who types in the Tell box keeps the focus there.
     const typing = !!a?.closest("[data-tell]");
-    if (inside && !typing && !prOpen) (primaryRef.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
+    if (inside && !typing && !prOpen)
+      (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
   }, [mark, prOpen, focusId]);
 
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
@@ -608,8 +618,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const gone = goneBase(t);
   // An action with a part acts on that part, else on the part that the view shows.
   const partFor = (a: Action) => (a.part === undefined ? part : (t.parts.find((x) => x.id === a.part) ?? null));
+  // go-build is a link to the page of the failed build (BuildStatus.url). It opens only in the browser.
+  const failedBuild = prBuild(t);
+  const buildName = (failedBuild && namedBuild(failedBuild)?.name) ?? null;
+  const buildHref = webLink((failedBuild && namedBuild(failedBuild)?.url) ?? null);
+  const external = { target: "_blank", rel: "noopener noreferrer" } as const;
   const button = (a: Action) =>
-    a.kind === "approve" ? (
+    a.kind === "go-build" && buildHref ? (
+      // A link, not a button: it opens the build page in a new tab.
+      <a ref={primaryLink} data-primary href={buildHref} {...external} className={buttonVariants()}>
+        {a.label}
+        <ExternalLink aria-hidden data-icon="inline-end" />
+        <span className="sr-only">, opens a new tab</span>
+      </a>
+    ) : a.kind === "approve" ? (
       <Button
         ref={primaryRef}
         data-primary
@@ -803,11 +825,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
                   }}
                 >
                   <DropdownMenuGroup>
-                    {view.more.map((a) => (
-                      <DropdownMenuItem key={a.kind} onClick={() => run(a.kind, partFor(a))}>
-                        {a.label}
-                      </DropdownMenuItem>
-                    ))}
+                    {view.more.map((a) =>
+                      a.kind === "go-build" ? (
+                        buildHref && (
+                          <DropdownMenuItem key={a.kind} render={<a href={buildHref} {...external} />}>
+                            {a.label}
+                            <ExternalLink aria-hidden className="ml-auto" />
+                          </DropdownMenuItem>
+                        )
+                      ) : (
+                        <DropdownMenuItem key={a.kind} onClick={() => run(a.kind, partFor(a))}>
+                          {a.label}
+                        </DropdownMenuItem>
+                      ),
+                    )}
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -982,6 +1013,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       )}
       <ConfirmDialog confirm={confirm} busy={busy} onClose={() => setConfirm(null)} />
       {timeOpen && late && <TimeLimitDialog project={t.project} repo={t.repo} late={late} onClose={() => setTimeOpen(false)} />}
+      {ciPart !== null && (
+        <CiLogDialog
+          runner={runner}
+          build={buildName}
+          onSend={(log) => act.mutateAsync({ kind: "ci", part: ciPart, log })}
+          onClose={() => setCiPart(null)}
+        />
+      )}
       {source && <JiraMoveDialog task={t.id} source={source} tracker={trackerName} issue={moving} onClose={() => setMoving(null)} />}
       {runLog && (
         <RunLog

@@ -584,6 +584,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
 
   // docs/plans/ci-builds.md, Layer A: the build rows come after the "not pushed" row.
   test("ready with a build: failed needs you, running and passed wait; Go to the PR stays", () => {
+    // ps6-ps7-plan.md section 5, PS7a-B: a failed build offers "Let Claude fix the build" first.
     const b = (state: BuildDto["state"], builds: BuildDto["builds"]): BuildDto => ({
       head: "a".repeat(40),
       state,
@@ -591,13 +592,12 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       builds,
       readAt: NOW,
     });
-    const at = (build: BuildDto | null) =>
-      view(building({ state: "ready", parts: [part({ state: "pr_open", remotePr: 101, prState: "OPEN", waiting: ["Anna Lee"], build })] }));
+    const at = (build: BuildDto | null) => view(building({ state: "ready", parts: [part({ ...PR_PART, build })] }));
     const failed = at(b("failed", [{ name: "unit tests", state: "FAILED", url: null }]));
     expect(shape(failed)).toEqual({
       status: "The build of your PR failed: unit tests.",
-      primary: "Go to the PR",
-      more: ["Close the task"],
+      primary: "Let Claude fix the build",
+      more: ["Go to the PR", "Close the task"],
       screen: "pr",
     });
     expect(failed.needsYou).toBe(true);
@@ -3707,6 +3707,121 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     });
     expect(verdictText(s)).toBe("1 fixed, 1 pushed back");
     expect(sendResult({ send: s, steps: [] }, R)).toBe("Claude changed no file. Comments: 1 fixed, 1 pushed back.");
+  });
+});
+
+// docs/plans/review-v2/ps6-ps7-plan.md section 5, PS7a-B, AC-B405: the red-build rows of a task PR, one test each. The paste dialog has
+// its test in tests/e2e/task-ci.e2e.ts.
+describe("AC-B405: the red-build rows of a task PR", () => {
+  const HEAD = "a".repeat(40);
+  const URL_7 = "https://ci.example.invalid/job/app/7/";
+  const failedBuild = (url: string | null = URL_7, head = HEAD): BuildDto => ({
+    head,
+    state: "failed",
+    counts: { successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 },
+    builds: [{ name: "app build", state: "FAILED", url }],
+    readAt: NOW,
+  });
+  const red = (o: Partial<TaskPartDto> = {}) => building({ state: "ready", parts: [part({ ...PR_PART, build: failedBuild(), ...o })] });
+  const ci = (o: Partial<NonNullable<TaskPartDto["ci"]>> = {}): TaskPartDto["ci"] => ({
+    step: 30,
+    head: HEAD,
+    cause: "infra",
+    quote: "ERROR: cannot reach the package mirror",
+    found: true,
+    changed: false,
+    ...o,
+  });
+  const ciSend = (o: Parameters<typeof instruct>[0] & { ci?: { cause: "code" | "infra"; quote: string; found: boolean } | null }) =>
+    step({
+      ...instruct(o),
+      item: "B1",
+      detail: stepDetail.parse({
+        instruct: {
+          text: "Fix the build of part 1",
+          part: 7,
+          blockedBefore: null,
+          result: o.result ?? null,
+          purpose: "ci",
+          ci: {
+            pr: 5,
+            head: HEAD,
+            build: { name: "app build", url: URL_7 },
+            source: "paste",
+            text: "Build failed.",
+            result: o.ci ?? null,
+          },
+        },
+        notes: o.notes ?? [],
+      }),
+    });
+
+  test("the build-failed row: Let Claude fix the build on the part, then Go to the build and Go to the PR", () => {
+    const v = view(red());
+    expect(shape(v)).toEqual({
+      status: "The build of your PR failed: app build.",
+      primary: "Let Claude fix the build",
+      more: ["Go to the build", "Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect([v.primary?.kind, v.primary?.part, v.more[0]?.kind, v.needsYou]).toEqual(["fix-build", 7, "go-build", true]);
+    // An adopted part has no PR of the app (the server refuses it), so Go to the build leads.
+    expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the build", more: ["Go to the PR", "Close the task"] });
+    // New commits that are not on the server come first: the build is of the old head.
+    expect(view(red({ head: "d".repeat(40) })).primary?.kind).toBe("push");
+    // After a push and before the sync reads the new PR head, the build is of an older commit, which the server refuses.
+    const pushed = "d".repeat(40);
+    expect(shape(view(red({ head: pushed, pushed })))).toMatchObject({
+      primary: "Go to the build",
+      more: ["Go to the PR", "Close the task"],
+    });
+  });
+
+  test("the following row: Claude fixes the build of part 1; Stop only", () => {
+    const t = { ...red(), canInstruct: false, steps: [ciSend({ state: "running", endedAt: null })] };
+    expect(shape(view(t))).toEqual({ status: "Claude fixes the build of part 1.", primary: null, more: ["Stop"], screen: "build" });
+  });
+
+  test("the no-change rows: the cause and the quote with Go to the build; a quote that the log does not hold gets its note", () => {
+    const infra = view(red({ ci: ci() }));
+    expect(shape(infra)).toEqual({
+      status: "Claude says the build failed outside the code: ERROR: cannot reach the package mirror.",
+      primary: "Go to the build",
+      more: ["Let Claude fix the build", "Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect([infra.needsYou, infra.detail]).toEqual([true, null]);
+    const code = view(red({ ci: ci({ cause: "code", quote: "Build failed.", found: false }) }));
+    expect([code.status, code.detail]).toEqual([
+      "Claude changed no file for the red build: Build failed.",
+      "The app did not find this line in the log.",
+    ]);
+    expect(view(red({ ci: ci({ cause: null, quote: null }) })).status).toBe("Claude changed no file for the red build.");
+    // A run of an older head, a run that committed, and a run that failed or stopped leave the build-failed row.
+    for (const o of [{ head: "e".repeat(40) }, { changed: true }, { changed: null }])
+      expect(view(red({ ci: ci(o) })).status).toBe("The build of your PR failed: app build.");
+  });
+
+  test("the Log row of a red-build run names it, with the cause, the quote, and the found mark", () => {
+    const html = (s: TaskStepDto) =>
+      renderToStaticMarkup(createElement(LogTab, { t: { ...red(), steps: [s] }, runner: R, onRunLog: () => {} }));
+    const found = html(ciSend({ result: "no_change", ci: { cause: "infra", quote: "ERROR: no mirror", found: true } }));
+    expect(found).toContain(">Red build<");
+    expect(found).toContain("Fix the build of part 1");
+    expect(found).toContain('data-ci-found="true"');
+    expect(found).toContain("Cause: outside the code. Claude quotes:");
+    expect(found).toContain("ERROR: no mirror</code> The app found this line in the log.");
+    const lost = html(
+      ciSend({
+        result: "no_change",
+        ci: { cause: "code", quote: "Build failed.", found: false },
+        notes: ["The app did not find this line in the log."],
+      }),
+    );
+    expect(lost).toContain("Cause: the code.");
+    expect(lost).not.toContain("The app found this line");
+    expect(lost).toContain("The app did not find this line in the log.");
+    expect(stoppedAt({ ...red(), steps: [ciSend({ state: "cancelled", result: "stopped" })] })).toBe("Stopped at: the red build.");
   });
 });
 

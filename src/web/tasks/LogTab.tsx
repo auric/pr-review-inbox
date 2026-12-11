@@ -18,6 +18,8 @@ import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
 import { ArgvLine } from "./CommandProposal";
 import {
+  CI_CAUSE_TEXT,
+  isCi,
   isComments,
   type LogRow,
   logRows,
@@ -145,6 +147,7 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
   const s = g.send;
   const result = sendResult(g, runner);
   const comments = isComments(s);
+  const ci = isCi(s) ? (s.detail.instruct?.ci?.result ?? null) : null;
   const end = s.detail.instruct?.result;
   const failed = end === "failed";
   const open = [s, ...g.steps].some((x) => x.state === "running" || x.state === "waiting");
@@ -162,7 +165,7 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <Icon aria-hidden className={cn("size-4 shrink-0", ICON[look].className)} />
-        <span className="font-semibold">{comments ? "PR comments" : KIND.instruct}</span>
+        <span className="font-semibold">{comments ? "PR comments" : isCi(s) ? "Red build" : KIND.instruct}</span>
         <time dateTime={new Date(s.startedAt).toISOString()} className="text-xs text-muted-foreground">
           {at}
         </time>
@@ -175,6 +178,16 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
       </div>
       <SendText text={s.detail.instruct?.text ?? ""} />
       <p className={cn("m-0 text-sm", failed ? "text-destructive" : "text-ink-2")}>{result}</p>
+      {/* ps6-ps7-plan.md section 5: the cause and the quote of a red-build run. A quote that the log does not hold has its note below. */}
+      {ci && (
+        <p data-ci-found={ci.found} className="m-0 text-xs text-ink-2 [overflow-wrap:anywhere]">
+          Cause: {CI_CAUSE_TEXT[ci.cause]}. {runner} quotes:{" "}
+          <code translate="no" className="font-mono text-foreground">
+            {ci.quote}
+          </code>
+          {ci.found && " The app found this line in the log."}
+        </p>
+      )}
       {s.detail.notes
         .filter((n) => n !== result)
         .map((n) => (
@@ -185,7 +198,13 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
       {s.detail.out && <OutFiles out={s.detail.out} task={task} step={s.id} runner={runner} />}
       {g.steps.length > 0 && (
         <ol
-          aria-label={comments ? "Steps of this comment run, newest first" : "Steps of these instructions, newest first"}
+          aria-label={
+            comments
+              ? "Steps of this comment run, newest first"
+              : isCi(s)
+                ? "Steps of this red-build run, newest first"
+                : "Steps of these instructions, newest first"
+          }
           className="m-0 grid list-none gap-1.5 border-l-2 py-0.5 pl-3"
         >
           {g.steps.map((x) => (

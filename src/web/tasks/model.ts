@@ -28,6 +28,7 @@ import {
 import { plural } from "../../shared/outcome";
 import {
   branchName,
+  type CiCause,
   type FoundItem,
   PART_STATE_TEXT,
   PATCH_LOST,
@@ -125,7 +126,10 @@ export type ActionKind =
   | "sort-comments"
   | "send-comments"
   | "push-post"
-  | "post-replies";
+  | "post-replies"
+  // ps6-ps7-plan.md section 5, PS7a-B: fix-build opens the paste dialog of a failed build. go-build opens the build page in the browser.
+  | "fix-build"
+  | "go-build";
 // part: the task_part ID of an action that acts on one part. Absent: the part that the view shows.
 export type Action = { kind: ActionKind; label: string; part?: number };
 
@@ -561,6 +565,15 @@ export function stoppedSend(t: Pick<TaskDto, "steps">, part: number | null = nul
 
 // The send is a comment run of a task PR (ps6-ps7-plan.md section 1 item 1).
 export const isComments = (s: Pick<TaskStepDto, "detail">) => s.detail.instruct?.purpose === "comments";
+// The send is a red-build run from a pasted log (ps6-ps7-plan.md section 5).
+export const isCi = (s: Pick<TaskStepDto, "detail">) => s.detail.instruct?.purpose === "ci";
+// The words of the cause of a red build (shared/task.ts CI_CAUSES).
+export const CI_CAUSE_TEXT: Record<CiCause, string> = {
+  code: "the code",
+  test: "a test",
+  infra: "outside the code",
+  unknown: "unknown",
+};
 
 // "1 fixed, 1 pushed back" of a comment run, or null before its verdicts.
 export function verdictText(s: Pick<TaskStepDto, "detail">): string | null {
@@ -673,6 +686,7 @@ function workText(
     case "judging":
       return `${runner} works on the review points${of}${tries ? ` (round ${tries.n} of ${tries.of})` : ""}.`;
     case "following":
+      if (s.kind === "instruct" && isCi(s)) return `${runner} fixes the build of part ${t.parts.find((p) => p.id === s.part)?.ord}.`;
       if (s.kind === "instruct")
         return isComments(s) ? `${runner} works on the PR comments${forRef}.` : `${runner} works on your instructions${forRef}.`;
       // fix-setup-checks.md section 5.2: the repair run changes no file.
@@ -847,7 +861,7 @@ export function stoppedAt(t: TaskDto): string {
   const where = [
     ...(ord !== null && codeParts(t).length > 1 ? [`part ${ord}`] : []),
     ...(s.item && /^T\d/.test(s.item) ? [`task ${s.item}`] : []),
-    ...(isComments(s) ? ["the PR comments"] : doingOf(s)),
+    ...(isComments(s) ? ["the PR comments"] : isCi(s) ? ["the red build"] : doingOf(s)),
   ];
   return where.length ? `Stopped at: ${where.join(", ")}.` : "Stopped.";
 }
@@ -1361,8 +1375,29 @@ export function taskView(
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
   const build = prBuild(t);
   if (build?.state === "failed") {
-    const name = namedBuild(build)?.name;
-    return wait(`The build of your PR failed${name ? `: ${name}` : ""}.`, goPr, [...(update ? [update] : []), CLOSE], "pr", true);
+    const failed = namedBuild(build);
+    const owner = prs.at(-1);
+    // ps6-ps7-plan.md section 5, PS7a-B: the runner reads the pasted end of the log (POST /parts/:part/ci). The server refuses an adopted
+    // part and a build of another commit than the pushed one, which shows until the sync reads the new PR head.
+    const fixable = owner && !owner.adopted && owner.pushed === build.head;
+    const fix: Action[] = fixable ? [{ kind: "fix-build", label: `Let ${R} fix the build`, part: owner.id }] : [];
+    // BuildStatus.url is http(s) only, else null.
+    const go: Action[] = failed?.url ? [{ kind: "go-build", label: "Go to the build" }] : [];
+    const tail = [goPr, ...(update ? [update] : []), CLOSE];
+    const row = (status: string, acts: Action[]) => wait(status, acts[0] ?? null, acts.slice(1), "pr", true);
+    // The newest red-build run of this head changed no file (TaskPartDto.ci).
+    const ci = owner?.ci;
+    if (ci && ci.changed === false && ci.head === build.head) {
+      const q = ci.quote
+        ? `: ${oneLine(ci.quote)
+            .trim()
+            .replace(/[^.?!]$/, "$&.")}`
+        : ".";
+      const said = ci.cause === "infra" ? `${R} says the build failed outside the code${q}` : `${R} changed no file for the red build${q}`;
+      const lost = ci.quote !== null && !ci.found;
+      return { ...row(said, [...go, ...fix, ...tail]), ...(lost && { detail: "The app did not find this line in the log." }) };
+    }
+    return row(`The build of your PR failed${failed ? `: ${failed.name}` : ""}.`, [...fix, ...go, ...tail]);
   }
   const allOpen = rows.length > 1 && rows.every((r) => r.state === "pr_open");
   const waiting = `${allOpen ? `All ${rows.length} PRs are open. ` : ""}Waiting for ${waitingFor(last?.waiting ?? [])}${of}.`;

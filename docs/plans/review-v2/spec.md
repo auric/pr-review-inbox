@@ -3375,7 +3375,7 @@ Acceptance criteria:
 6. AC-B210. The run usage of a run with advisor calls names the advisor model from modelUsage, and the run setup line shows it.
 7. AC-B211. Gate GADV.2 ignores `slash_commands`. GADV.2, GADV.4, and GADV.5a judge by init.tools and the advisor calls, with the run with `--advisor` as the control. GADV.5b judges by the advisor calls of that run.
 
-### 6.28 Part sessions (docs/plans/review-v2/part-session.md, packages PS3, PS4, PS5-S1, PS5-C, PS5-S2, PS6-C, and PS7a-A)
+### 6.28 Part sessions (docs/plans/review-v2/part-session.md, packages PS3, PS4, PS5-S1, PS5-C, PS5-S2, PS6-C, PS7a-A, and PS7a-B)
 
 One Claude session builds one part. This section covers the loop of PS3 and the follow-up runs of PS4 (docs/plans/review-v2/ps4-plan.md). PS6 adds the PR comments of a task PR (see PS6-C below). PS7a adds a red build from a pasted log (see PS7a-A below). The red-build fixes of the Jenkins read come in PS7b (ps6-ps7-plan.md).
 
@@ -3507,6 +3507,15 @@ PS7a-A: a red build from a pasted log, server side (ps6-ps7-plan.md section 5; p
 - The quote check: `ci.result.found` is true only when the log text of ci-log.md, without the indent, holds the quote. That text breaks lines at a bare CR and has no control characters other than the tab. A quote that the log does not hold adds the Log note "The app did not find this line in the log.". A null ci result adds "Claude gave no cause.".
 - A run that changed no file makes no commit, whatever the cause. A run that changed files runs the gate, one commit "<KEY>: Fix the build of part <k>", and the own review. Nothing pushes by itself: the part then waits for "Push to <branch>". A cut run runs again with the same log. A Stop undoes the work and writes "Stopped. The app undid the work on the red build.".
 - TaskPartDto.ci is the newest ci row of the part, or null: `{step, head, cause, quote, found, changed}`. cause and quote are null before the run ended or when Claude gave no cause. changed is true when the run committed, false when it changed no file, and null otherwise.
+
+PS7a-B: the red build in the Task view (AC-B405). The rows use the build of the newest code part with an open PR, after the "not pushed" row.
+
+- Build failed: "The build of your PR failed: <name>." with the primary "Let Claude fix the build" (only for a part that is not adopted, when the build is of its pushed head), then "Go to the build" when the failed status has a URL, "Go to the PR", and the update and Close actions.
+- "Let Claude fix the build" opens a dialog with one text field "End of the build log". Send with an empty field says "Paste the end of the build log." and sends nothing. A refusal of the route shows its sentence in the dialog.
+- Following: "Claude fixes the build of part <k>." with Stop only.
+- No change: when TaskPartDto.ci has changed false for the head of the failed build, the row says "Claude says the build failed outside the code: <quote>." for cause infra, else "Claude changed no file for the red build: <quote>.". The primary is "Go to the build", a link that opens the build page in a new tab. A quote with found false adds the detail "The app did not find this line in the log.". "Let Claude fix the build" moves to More.
+- A run that committed shows the existing "not pushed" row with "Push to <branch>".
+- The Log names the run "Red build" and shows "Cause: <words>. Claude quotes: <quote>", plus "The app found this line in the log." when found is true.
 
 ### 6.29 Agent file library (docs/plans/review-v2/agent-workflow.md sections 3.4 to 3.6, 3.10; AW1)
 

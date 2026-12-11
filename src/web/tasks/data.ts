@@ -234,7 +234,9 @@ export type TaskAction =
   | { kind: "start"; part: number }
   | { kind: "tracker-read"; source: TrackerId }
   // ps6-ps7-plan.md section 3: the threads of the Fix groups of the sorted PR comments.
-  | { kind: "comments"; part: number; threads: number[] };
+  | { kind: "comments"; part: number; threads: number[] }
+  // ps6-ps7-plan.md section 3: the pasted end of the log of the failed build.
+  | { kind: "ci"; part: number; log: string };
 
 async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
   const param = id$(t.id);
@@ -343,6 +345,8 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(
         await tasks.parts[":part"].comments.$post({ param: { ...param, part: String(a.part) }, json: { version, threads: a.threads } }),
       );
+    case "ci":
+      return read(await tasks.parts[":part"].ci.$post({ param: { ...param, part: String(a.part) }, json: { version, log: a.log } }));
   }
 }
 
