@@ -525,6 +525,7 @@ describe("eval:local selection", () => {
         note: "Comment 109 of another reviewer, on a line that a later head changed.",
         text: `${`eval-reviewer says ${"z".repeat(2500)}`.slice(0, THREAD_TEXT_MAX)}
 [The eval builder cut this comment.]`,
+        origin: "comment",
       },
     ]);
     // One defect is one must-find: comment 108 is on the lines of the session bug.
@@ -761,6 +762,14 @@ describe("eval:local selection", () => {
     }
   });
 
+  test("each bug names its origin: the variants of the run that found it, or comment for a comment of a reviewer", () => {
+    // The runs of this database record no prompt version, so they have no variant. docs/eval/grow-set.md WP-GS3.
+    expect(caseOf(heads.a).bugs.map((b) => b.origin)).toEqual([[], [], [], [], [], [], [], "comment"]);
+    expect(caseOf(heads.b).bugs.map((b) => b.origin)).toEqual([[], []]);
+    const a = caseOf(heads.a);
+    expect([...a.traps, ...a.extras, ...a.human].filter((x) => "origin" in x)).toEqual([]);
+  });
+
   test("MANIFEST.json counts the findings by decision per bug class, category, and module, with no text", () => {
     const m = JSON.parse(readFileSync(join(OUT, "MANIFEST.json"), "utf8")) as Manifest;
     const zero = { posted: 0, fixed: 0, session: 0, withdrawn: 0, notBugOrIntended: 0, otherDiscard: 0, refuted: 0 };
@@ -886,8 +895,9 @@ describe("eval:local refusals", () => {
 
 // The PRs of the clean rule (docs/plans/review-v2/review-quality-2026.md E1). Each comment names the expected result.
 // grown: the same database after one or two rounds of later work in the app (docs/eval/grow-set.md WP-GS2). The first rows keep their
-// IDs.
-function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 = 0) {
+// IDs. 3: also the comment heads and the run variants of WP-GS3. x: two commits of the mirror cache. side: a child of the base commit
+// that is no ancestor of head A. root: a commit without a parent.
+function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 | 3 = 0, x = { side: "", root: "" }) {
   writeFileSync(
     join(dir, "config.json"),
     JSON.stringify({ baseUrl: "https://bitbucket.example.invalid", userSlug: "me", notifications: false }),
@@ -902,33 +912,60 @@ function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 = 0) {
       )
       .run({ id, title: `PR ${id}`, state, head, base: h.base });
   let keys = 0;
-  const run = (p: number, head: string, base = h.base) =>
+  // version: review_run.prompt_version, the prompt version and the variants of the run (catalog.ts promptVersion).
+  const run = (p: number, head: string, base = h.base, version: string | null = null) =>
     (
       db
         .query(
-          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, status, started_at)
-          VALUES ($pr, 'review', 'general', '', $key, $head, $base, $base, 'completed', $started) RETURNING id`,
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, status, started_at,
+            prompt_version) VALUES ($pr, 'review', 'general', '', $key, $head, $base, $base, 'completed', $started, $version) RETURNING id`,
         )
-        .get({ pr: p, key: `c${keys++}`, head, base, started: RUN_START }) as { id: number }
+        .get({ pr: p, key: `c${keys++}`, head, base, started: RUN_START, version }) as { id: number }
     ).id;
   const item = (r: number, status: string, line: number, p: Record<string, unknown> = {}) =>
-    db
-      .query(
-        `INSERT INTO review_item (run, kind, payload_json, body, path, side, line, line_end, status)
-        VALUES ($run, 'finding', $payload, 'b', $path, 'new', $line, $line, $status)`,
-      )
-      .run({ run: r, payload: JSON.stringify({ severity: "minor", module: "core", body: "b", ...p }), path: PATH, line, status });
-  const comment = (id: number, p: number, author: string, toHash: string, orphaned = false) =>
+    Number(
+      db
+        .query(
+          `INSERT INTO review_item (run, kind, payload_json, body, path, side, line, line_end, status)
+          VALUES ($run, 'finding', $payload, 'b', $path, 'new', $line, $line, $status)`,
+        )
+        .run({ run: r, payload: JSON.stringify({ severity: "minor", module: "core", body: "b", ...p }), path: PATH, line, status })
+        .lastInsertRowid,
+    );
+  // o.old: a removed line, numbered on the old side at o.from. o.general: a comment without an anchor.
+  type CommentOptions = {
+    line?: number;
+    from?: string;
+    at?: number;
+    resolved?: boolean;
+    diffType?: string;
+    old?: boolean;
+    general?: boolean;
+  };
+  const comment = (id: number, p: number, author: string, toHash: string, orphaned = false, o: CommentOptions = {}) =>
     db
       .query(
         `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, text, anchor_json, thread_resolved, created_at,
-          updated_at) VALUES ($pr, $id, 0, NULL, $id, $author, 't', $anchor, 0, 1, 1)`,
+          updated_at) VALUES ($pr, $id, 0, NULL, $id, $author, 't', $anchor, $resolved, $at, $at)`,
       )
       .run({
         pr: p,
         id,
         author,
-        anchor: JSON.stringify({ path: PATH, line: 24, lineType: "ADDED", fileType: "TO", fromHash: h.base, toHash, orphaned }),
+        resolved: o.resolved ? 1 : 0,
+        at: o.at ?? 1,
+        anchor: o.general
+          ? null
+          : JSON.stringify({
+              path: PATH,
+              line: o.line ?? 24,
+              lineType: o.old ? "REMOVED" : "ADDED",
+              fileType: o.old ? "FROM" : "TO",
+              ...(o.diffType && { diffType: o.diffType }),
+              fromHash: o.from ?? h.base,
+              toHash,
+              orphaned,
+            }),
       });
   // 1: merged at head B. Head A had a later push, so it is no clean case. Head B: a clean case with its neutral extra. Its task row
   // has no text.
@@ -979,6 +1016,50 @@ function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 = 0) {
   if (grown >= 2) {
     pr(11, "OPEN", h.b);
     item(run(11, h.b), "posted", 3);
+  }
+  if (grown >= 3) {
+    const lost = { diffType: "EFFECTIVE" };
+    // 12: no review run. Two comments of another reviewer at head A, each on a line that a later push changed, give one case. Its
+    // cutoff is the creation time of the earlier one.
+    pr(12, "OPEN", h.b);
+    comment(1200, 12, "other", h.a, true, { ...lost, at: 5000 });
+    comment(1201, 12, "other", h.a, true, { ...lost, at: 3000, line: 12 });
+    // Left out at the same head: a resolved thread on an unchanged line, the PR author, you, a comment on the lines of comment 1200,
+    // and an anchor of another diff type.
+    comment(1202, 12, "other", h.a, false, { ...lost, at: 9000, line: 30, resolved: true });
+    comment(1203, 12, "author", h.a, true, { ...lost, at: 9000, line: 26 });
+    comment(1204, 12, "me", h.a, true, { ...lost, at: 9000, line: 28 });
+    comment(1205, 12, "other", h.a, true, { ...lost, at: 9000 });
+    comment(1206, 12, "other", h.a, true, { diffType: "COMMIT", at: 9000, line: 32 });
+    // General comments before the cutoff and after it.
+    comment(1210, 12, "third", h.a, false, { general: true, at: 2000 });
+    comment(1211, 12, "third", h.a, false, { general: true, at: 4000 });
+    // 13: no review run, and only a resolved thread on an unchanged line. No case.
+    pr(13, "OPEN", h.b);
+    comment(1300, 13, "other", h.a, false, { ...lost, resolved: true });
+    // 4, a PR of the old set: a comment at head C, made after the runs at heads A and B.
+    comment(400, 4, "other", h.c, true, { ...lost, at: RUN_START + 5 });
+    // 14: a comment at head A, made before the run at head B.
+    pr(14, "OPEN", h.c);
+    comment(1400, 14, "other", h.a, true, { ...lost, at: 1000 });
+    item(run(14, h.b), "posted", 3);
+    // 15: anchors that start at another commit than the base. The merge base of the side commit and head A is the base. Left out: an
+    // old-side line numbered at the side commit, an anchor without a merge base, a head that is not in the cache, and a short hash.
+    pr(15, "OPEN", h.b);
+    comment(1500, 15, "other", h.a, true, { ...lost, from: x.side });
+    comment(1501, 15, "other", h.a, true, { ...lost, from: x.side, old: true, line: 11 });
+    comment(1502, 15, "other", h.a, true, { ...lost, old: true, line: 10 });
+    comment(1503, 15, "other", h.a, true, { ...lost, from: x.root, line: 26 });
+    comment(1504, 15, "other", "e".repeat(40), true, lost);
+    comment(1505, 15, "other", h.a, true, { ...lost, from: "abc", line: 28 });
+    // 16: the run at head A has two variants. The re-review at head B has another one. It carries the finding of head A, finds one of
+    // its own, and holds a copy whose source is not in the database.
+    pr(16, "OPEN", h.b);
+    const found = item(run(16, h.a, h.base, "2.9+blind-spots+twice"), "discarded", 10);
+    const later = run(16, h.b, h.base, "2.9+stack");
+    item(later, "posted", 10, { carried: { from: found, verdict: "open", reason: "", since: h.a } });
+    item(later, "posted", 3);
+    item(later, "posted", 30, { carried: { from: 987_654, verdict: "open", reason: "", since: h.a } });
   }
   db.close();
   return file;
@@ -1692,7 +1773,7 @@ describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
   test("MANIFEST frozen counts the copies and the old IDs with newer decisions, and the set counts use the copies", () => {
     const m = manifestOf(NEW);
     const was = manifestOf(OLD);
-    expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1 });
+    expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1, ids: oldIds });
     // The copy of head A of PR 4 keeps its one bug. The database now has two.
     expect((JSON.parse(text(NEW, at(4, heads.a, heads.base))) as LocalCaseFile).bugs.map((b) => b.lines)).toEqual([[2, 2]]);
     expect(m.counts).toEqual({ ...was.counts, cases: 5, runs: 5, bugs: 2 });
@@ -1733,7 +1814,7 @@ describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
       const m = manifestOf(set);
       expect(readdirSync(join(set, "cases")).sort()).toEqual(oldIds);
       // The decisions need no commit, so the count of newer decisions holds. Only the case of PR 10 counts as lost.
-      expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1 });
+      expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1, ids: oldIds });
       expect(m.skipped.missingCommits).toBe(1);
       // Without --clean the two old clean cases stay.
       expect(m.clean).toEqual({ asked: 0, candidates: 2, cases: 2 });
@@ -1785,7 +1866,7 @@ describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
       const m = manifestOf(set);
       const was = manifestOf(OUT);
       // The main set has each kind of item, so each kind compares equal with its stored form.
-      expect(m.frozen).toEqual({ cases: 2, rereview: 0, bundles: 1, newer: 0 });
+      expect(m.frozen).toEqual({ cases: 2, rereview: 0, bundles: 1, newer: 0, ids: readdirSync(join(OUT, "cases")).sort() });
       expect([m.fingerprint, m.counts, m.skipped, m.clean]).toEqual([was.fingerprint, was.counts, was.skipped, was.clean]);
       expect(readFileSync(join(set, "cases", at(1, heads.a, heads.base), "note.md"), "utf8")).toBe(RUN_NOTE);
       const { "MANIFEST.json": _, ...copy } = tree(set);
@@ -1828,7 +1909,7 @@ describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
       expect([r.stderr, r.code]).toEqual(["", 0]);
       const m = manifestOf(next);
       // Head A of PR 4 still has one bug in its copy and two in the database.
-      expect(m.frozen).toEqual({ cases: 5, rereview: 1, bundles: 2, newer: 1 });
+      expect(m.frozen).toEqual({ cases: 5, rereview: 1, bundles: 2, newer: 1, ids });
       for (const id of ids) expect([id, text(next, id)]).toEqual([id, text(NEW, id)]);
       expect(readdirSync(join(next, "cases")).sort()).toEqual([...ids, at(11, heads.b, heads.base)].sort());
       const oldBundles = readdirSync(join(NEW, "bundles"));
@@ -1896,6 +1977,213 @@ describe("eval:local --freeze (docs/eval/grow-set.md WP-GS2)", () => {
     },
     SLOW,
   );
+
+  describe("comment heads (docs/eval/grow-set.md WP-GS3)", () => {
+    let set: string;
+    let db: string;
+    let mirror: string;
+    let made: { code: number; stdout: string; stderr: string };
+    const caseAt = (p: number, head: string) => JSON.parse(text(set, at(p, head, heads.base))) as LocalCaseFile;
+    const other = (id: number, lines: [number, number], side: "new" | "old" = "new"): EvalBug => ({
+      id: `comment-${id}`,
+      path: PATH,
+      side,
+      lines,
+      severityMin: "minor",
+      module: "core",
+      note: `Comment ${id} of another reviewer, on a line that a later head changed.`,
+      text: "t",
+      source: "other",
+      origin: "comment",
+    });
+
+    beforeAll(async () => {
+      // The mirror cache of docs/eval/local.md "Grow the set": <project>/<repo>.git, with the objects of the app cache through
+      // objects/info/alternates. The side commit and the root commit are only in the mirror.
+      mirror = join(temp("mirror"), "git");
+      const repo = join(mirror, "PROJ", "repo.git");
+      const who = { NAME: "Eval Author", EMAIL: "eval@example.invalid", DATE: "2026-01-02T00:00:00Z" };
+      const env = {
+        ...gitEnv(join(temp("git"), "none")),
+        ...Object.fromEntries(Object.entries(who).flatMap(([k, v]) => [`GIT_AUTHOR_${k}`, `GIT_COMMITTER_${k}`].map((n) => [n, v]))),
+      };
+      await git(["init", "-q", "--bare", "--template=", repo], { env });
+      mkdirSync(join(repo, "objects", "info"), { recursive: true });
+      writeFileSync(join(repo, "objects", "info", "alternates"), `${join(cache, "PROJ", "repo.git", "objects").replaceAll("\\", "/")}\n`);
+      const g = async (args: string[]) => (await git(["--git-dir", repo, ...args], { env })).trim();
+      const files = await g(["rev-parse", `${heads.base}^{tree}`]);
+      const side = await g(["commit-tree", files, "-p", heads.base, "-m", "side"]);
+      const root = await g(["commit-tree", files, "-m", "root"]);
+      db = makeCleanDb(temp("heads-db"), heads, 3, { side, root });
+      set = join(temp("heads"), "eval-local");
+      made = await bun([LOCAL, "--db", db, "--cache", mirror, "--out", set, "--freeze", OLD]);
+    }, SLOW);
+
+    test("a comment of another reviewer on a changed line, at a head with no review run, gives a case with one minor bug", () => {
+      expect([made.stderr, made.code]).toEqual(["", 0]);
+      // PR 4 has runs at heads A and B. Its comment at head C makes the case of head C.
+      const c = caseAt(4, heads.c);
+      expect(c.bugs).toEqual([other(400, [24, 24])]);
+      expect([c.traps, c.human, c.group, c.rules, c.clean, c.large]).toEqual([[], [], "pr4", 6, undefined, true]);
+      expect(c.bundle).toMatchObject({ base: heads.base, head: heads.c });
+      // PR 12 has no review run at all. Two comments at one head make one case. A comment on the lines of another adds none.
+      expect(caseAt(12, heads.a).bugs).toEqual([other(1200, [24, 24]), other(1201, [12, 12])]);
+      // The case has no run, so it has no note.
+      for (const id of readdirSync(join(set, "cases")).filter((x) => !oldIds.includes(x)))
+        expect(existsSync(join(set, "cases", id, "note.md"))).toBe(false);
+    });
+
+    test("a resolved thread on an unchanged line, the PR author, your own comment, and another diff type give no bug and no case", () => {
+      const cases = loadCases("all", join(set, "cases"));
+      // PR 13 holds only a resolved thread.
+      expect(cases.filter((c) => c.group === "pr13")).toEqual([]);
+      const found = cases.flatMap((c) => c.bugs.filter((b) => b.source === "other").map((b) => b.id)).sort();
+      expect(found).toEqual(["comment-1200", "comment-1201", "comment-1400", "comment-1500", "comment-1502", "comment-400"]);
+      expect(cases.flatMap((c) => c.human ?? [])).toEqual([]);
+    });
+
+    test("the thread cutoff is the creation time of the first comment of the head", () => {
+      // The general comment of time 2000 is before comment 1201 of time 3000. The one of time 4000 is after it.
+      expect(caseAt(12, heads.a).threads).toEqual([{ id: 1, root: 1, author: "reviewer-1", at: 2000, text: "t" }]);
+      expect(caseAt(15, heads.a).threads).toBeUndefined();
+    });
+
+    test("carry takes the creation time of the comments as the place of the head between the runs", () => {
+      // PR 14: the comment at head A is older than the run at head B. Its line holds at head B, so head B gets it as an extra.
+      const b = caseAt(14, heads.b);
+      expect(b.bugs.map((x) => x.lines)).toEqual([[3, 3]]);
+      expect(b.extras.map((x) => [x.lines, x.source, x.carriedFrom])).toEqual([[[24, 24], "other", heads.a]]);
+      expect(caseAt(14, heads.a)).toMatchObject({ bugs: [other(1400, [24, 24])], traps: [], extras: [] });
+      // PR 4: the comment at head C is newer than the runs, so head C gets the posted findings of head A as extras.
+      expect(caseAt(4, heads.c).extras.map((x) => [x.lines, x.source, x.carriedFrom])).toEqual([
+        [[2, 2], "posted", heads.a],
+        [[5, 5], "posted", heads.a],
+      ]);
+    });
+
+    test("the case base is the merge base of the anchor commits, and an old-side line counts only when the anchor starts there", () => {
+      // Comment 1500 starts at the side commit. Comment 1502 is on an old-side line of the base.
+      const c = caseAt(15, heads.a);
+      expect(c.bugs).toEqual([other(1500, [24, 24]), other(1502, [10, 10], "old")]);
+      expect(c.bundle).toMatchObject({ base: heads.base, head: heads.a });
+      expect(readdirSync(join(set, "cases")).filter((id) => id.startsWith("pr15-"))).toEqual([c.id]);
+    });
+
+    test("MANIFEST commentHeads counts the comments, heads, cases, and must-finds, and the old cases keep their bytes", () => {
+      const m = manifestOf(set);
+      expect(m.commentHeads).toEqual({ comments: 10, heads: 5, cases: 4, bugs: 6, missingCommits: 1, noMergeBase: 1, otherBase: 1 });
+      expect(made.stdout).toContain(
+        "Comment heads (--freeze): 10 line comments of other reviewers on a changed line, at 5 heads with no review run. Cases: 4, with 6 must-find comments. Comments left out: 1 with a commit that is not in the cache, 1 without a merge base, 1 on an old-side line of another base.",
+      );
+      // Comment 1205 is on the lines of comment 1200. A comment that makes a comment head is not left out.
+      expect([m.sources.other, m.skipped.otherOverlap, m.skipped.otherOtherHead]).toEqual([7, 1, 0]);
+      // The 3 old cases, 5 new cases at reviewed heads, and 4 comment heads, which add no run.
+      expect([m.counts.cases, m.counts.runs, m.counts.bugs]).toEqual([12, 8, 14]);
+      expect(m.frozen).toEqual({ cases: 3, rereview: 1, bundles: 1, newer: 1, ids: oldIds });
+      for (const id of oldIds) expect([id, text(set, id)]).toEqual([id, text(OLD, id)]);
+      expect(tree(OLD)).toEqual(oldTree);
+      for (const name of [TMP, "PROJ", "PR 12"]) expect(made.stdout).not.toContain(name);
+    });
+
+    test("the origin of a bug is the variants of the run that found it, also for a carried copy", () => {
+      const origin = (p: number, head: string) => caseAt(p, head).bugs.map((b) => [b.lines[0], b.origin]);
+      expect(origin(16, heads.a)).toEqual([[10, ["blind-spots", "twice"]]]);
+      // The re-review copied the finding of line 10 and found the one of line 3. The source of the copy of line 30 is not in the
+      // database, so its origin is unknown.
+      expect(origin(16, heads.b)).toEqual([
+        [10, ["blind-spots", "twice"]],
+        [3, ["stack"]],
+        [30, undefined],
+      ]);
+      // A run without a recorded prompt version has no variant.
+      expect(origin(10, heads.a)).toEqual([[10, []]]);
+    });
+
+    test(
+      "a build without --freeze makes no comment head and counts each comment as before",
+      async () => {
+        const out = join(temp("heads-plain"), "eval-local");
+        const r = await bun([LOCAL, "--db", db, "--cache", mirror, "--out", out]);
+        expect([r.stderr, r.code]).toEqual(["", 0]);
+        const m = manifestOf(out);
+        expect("commentHeads" in m).toBe(false);
+        expect(r.stdout).not.toContain("Comment heads");
+        const ids = readdirSync(join(out, "cases"));
+        for (const [p, head] of [
+          [4, heads.c],
+          [12, heads.a],
+          [14, heads.a],
+          [15, heads.a],
+        ] as const)
+          expect(ids).not.toContain(at(p, head, heads.base));
+        // Comments 400 and 1400 are in a PR with a review run: at a head with no review.
+        expect([m.sources.other, m.skipped.otherOverlap, m.skipped.otherOtherHead]).toEqual([0, 0, 2]);
+      },
+      SLOW,
+    );
+
+    test(
+      "a comment-head case runs from its bundle, and the result file holds the origin of its must-finds",
+      async () => {
+        const dir = temp("heads-run");
+        const scenario = join(dir, "scenario.json");
+        writeFileSync(
+          scenario,
+          JSON.stringify({
+            record: join(dir, "calls.jsonl"),
+            auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+            fixture: claudeStream(dir, "eval", "claude-synthetic/review-agent-tree.jsonl", {
+              summary: "Fake review.",
+              risks: [],
+              questions: [],
+              coverage: { read: [PATH], skipped: [], unavailable: [], notChecked: [] },
+              findings: [],
+            }),
+            delayMs: 1,
+          }),
+        );
+        const id = at(12, heads.a, heads.base);
+        const out = join(dir, "out");
+        const ran = await bun([RUN, "--set", "local", "--cases", id, "--out", out, "--runner", process.execPath, FAKE, scenario], {
+          REVIEW_LOOP_EVAL_LOCAL: set,
+        });
+        expect(ran.stderr).toBe("");
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toContain(`[1/1] ${id} #1: completed`);
+        const [file = ""] = readdirSync(out).filter((f) => f.endsWith(".json"));
+        const result = JSON.parse(readFileSync(join(out, file), "utf8")) as EvalResult;
+        expect(result.cases.map((c) => [c.id, c.base, c.head, c.bugs.map((b) => b.origin)])).toEqual([
+          [id, heads.base, heads.a, ["comment", "comment"]],
+        ]);
+      },
+      SLOW,
+    );
+
+    test(
+      "an old case without origin keeps its bytes, and the missing field is no newer decision",
+      async () => {
+        // A set of a build before the origin field: the main set without the field.
+        const before = join(temp("heads-before"), "eval-local");
+        cpSync(OUT, before, { recursive: true });
+        const ids = readdirSync(join(before, "cases")).sort();
+        for (const id of ids) {
+          const c = JSON.parse(text(before, id)) as LocalCaseFile;
+          const bugs = c.bugs.map(({ origin: _, ...b }) => b);
+          writeFileSync(join(before, "cases", id, "case.json"), `${JSON.stringify({ ...c, bugs }, null, 2)}\n`);
+        }
+        const texts = ids.map((id) => text(before, id));
+        expect(texts.join("")).not.toContain('"origin"');
+        const m = { ...manifestOf(before), fingerprint: setFingerprint(hashes(before, ids)) };
+        writeFileSync(join(before, "MANIFEST.json"), `${JSON.stringify(m, null, 2)}\n`);
+        const next = join(temp("heads-after"), "eval-local");
+        const r = await bun([LOCAL, "--db", dbFile, "--cache", cache, "--out", next, "--freeze", before]);
+        expect([r.stderr, r.code]).toEqual(["", 0]);
+        expect(manifestOf(next).frozen).toEqual({ cases: 2, rereview: 0, bundles: 1, newer: 0, ids });
+        expect(ids.map((id) => text(next, id))).toEqual(texts);
+      },
+      SLOW,
+    );
+  });
 });
 
 describe("seeded set fields (docs/plans/review-v2/seeded-truth.md WP-SG0)", () => {

@@ -5,9 +5,10 @@
 // description of its database read, so a case of an older head can hold a text of later commits.
 // Usage: bun run eval:pr-text -- [--db <db-*.sqlite>]
 // It reads a temp copy of the database and the case files of REVIEW_LOOP_EVAL_LOCAL. It writes pr-text.json into each label folder.
+// A frozen set (eval:local --freeze): it marks only the new cases, and it writes only pr-text.json at the root of the label store.
 // Exit codes: 0 done, 1 an error, 2 a usage error.
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -75,26 +76,46 @@ export async function main(argv: string[]): Promise<number> {
     if (existsSync(`${appDb}-wal`)) copyFileSync(`${appDb}-wal`, `${file}-wal`);
     const db = new Database(file, { readonly: true });
     let marks: PrTextFile;
+    // The IDs of the copied cases of a frozen set (MANIFEST.json frozen.ids). null: no frozen set.
+    let copied: Set<string> | null;
     try {
       // The app can write during the copy.
       const check = db.query("PRAGMA quick_check").get() as { quick_check: string };
       if (check.quick_check !== "ok") throw new Error("The database copy fails quick_check. Try again.");
-      const { createdAt } = JSON.parse(readFileSync(join(set, "MANIFEST.json"), "utf8")) as { createdAt: string };
-      marks = prTextMarks(db, setCases(set), Date.parse(createdAt));
+      const m = JSON.parse(readFileSync(join(set, "MANIFEST.json"), "utf8")) as { createdAt: string; frozen?: { ids?: string[] } };
+      if (m.frozen && !Array.isArray(m.frozen.ids))
+        throw new Error("MANIFEST.json of the frozen set does not list its copied cases. Build the set again with eval:local --freeze.");
+      copied = m.frozen ? new Set(m.frozen.ids) : null;
+      // A copied case holds the PR text of its own build (local.ts --freeze), so createdAt of this MANIFEST.json says nothing about it.
+      marks = prTextMarks(
+        db,
+        setCases(set).filter((c) => !copied?.has(c.id)),
+        Date.parse(m.createdAt),
+      );
     } finally {
       db.close();
     }
     const labels = join(set, "labels");
-    const keys = existsSync(labels) ? readdirSync(labels, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
-    for (const k of keys) {
-      const target = join(labels, k.name, PR_TEXT_FILE);
-      writeFileSync(`${target}.tmp`, `${JSON.stringify(marks, null, 2)}\n`);
+    const write = (target: string, file: PrTextFile) => {
+      writeFileSync(`${target}.tmp`, `${JSON.stringify(file, null, 2)}\n`);
       renameSync(`${target}.tmp`, target);
-    }
+    };
     const all = Object.values(marks.cases);
-    console.log(
-      `PR text from another head: ${all.length} cases, ${all.filter((m) => m.sure === false).length} not sure. Written to ${keys.length} label folders.`,
-    );
+    const found = `PR text from another head: ${all.length} cases, ${all.filter((x) => x.sure === false).length} not sure.`;
+    if (copied) {
+      // A frozen set: only the root file changes (label.ts readMarks), so each label folder of the old set keeps its bytes. The root
+      // entry of a copied case stays.
+      const root = join(labels, PR_TEXT_FILE);
+      const old = existsSync(root) ? (JSON.parse(readFileSync(root, "utf8")) as PrTextFile).cases : {};
+      const kept = Object.entries(old).filter(([id]) => copied?.has(id));
+      mkdirSync(labels, { recursive: true });
+      write(root, { format: 1, cases: { ...Object.fromEntries(kept), ...marks.cases } });
+      console.log(`${found} Written to the root file of the label store. The ${copied.size} copied cases keep their marks.`);
+      return 0;
+    }
+    const keys = existsSync(labels) ? readdirSync(labels, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
+    for (const k of keys) write(join(labels, k.name, PR_TEXT_FILE), marks);
+    console.log(`${found} Written to ${keys.length} label folders.`);
     return 0;
   } catch (e) {
     console.error((e as Error).message);

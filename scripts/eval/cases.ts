@@ -80,6 +80,10 @@ export const evalBug = z
     note: z.string().min(1),
     ...gold,
     seedKind: z.enum(SEED_KINDS).optional(),
+    // Local set only (docs/eval/grow-set.md WP-GS3). The variants of the review run that found the finding, as review_run.prompt_version
+    // records them, or "comment" for a comment of a reviewer. A plain string: an old run can name a variant that no longer exists.
+    // Absent: unknown, as in each case built before this field.
+    origin: z.union([z.literal("comment"), z.array(z.string().min(1))]).optional(),
   })
   .refine((b) => b.seedKind === undefined || b.source === "seeded", {
     message: "seedKind needs source seeded.",

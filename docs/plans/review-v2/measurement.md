@@ -117,6 +117,18 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - First paid check (grow-set.md 6.1, Q4 A): at least 150 counted holdout must-finds in at least 45 PR groups. After it, use a stored control of 3 to 4 repeats.
 - The verdict report prints V = M × SE² as information. SE is the half-width of the 90% interval of d divided by 1.645. Use V to calibrate the power figures of grow-set.md section 3 again.
 
+### B9. Truth origin (user decision 2026-12-10, experimental-switches.md Q3 A)
+
+- A must-find that a review run with variant X found gives X no fair verdict. The finder with X already showed it (grow-set.md 2.4).
+- Origin mark: each bug of a new local case has `origin` in case.json (cases.ts `evalBug`, local.ts). It holds the variants of the review run that found the finding, from `review_run.prompt_version`. A finding that a re-review carried has the variants of its first run. A comment of a reviewer has `"comment"`.
+- Rule: `estimate` (verdict.ts) takes the variants that only one arm runs. A must-find whose origin names one of them leaves d on both arms. So `pairedDelta` and the add-on estimator pair the same must-finds.
+- The must-find stays gold, so a finding on it is no noise. c and j do not change.
+- A must-find without `origin` counts for every arm. A case built before the field has none: each case of set r6, and each byte copy in a later set. A copy whose source finding is not in the database has none.
+- A comment of a reviewer counts for every arm.
+- The verdict report prints the "Truth origin" line: the must-finds that d leaves out, and the counted must-finds without an origin mark. It prints the line only when a compared case has a must-find with `origin`.
+- Only the verdict applies the rule: `eval:measure verdict`, `eval:measure record`, and verdict.ts. `eval:compare` and the result header count each must-find.
+- The 150 must-finds of the first paid check (B8) are then a count for each variant: the holdout must-finds that the rule keeps for it.
+
 ## C. Work packages and waves
 
 | WP | Tier | Files | Behavior and tests | Main risk |

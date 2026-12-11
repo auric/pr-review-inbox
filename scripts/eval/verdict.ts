@@ -22,6 +22,7 @@ import {
   noiseRule,
   pairedDelta,
   prTextOther,
+  type ScoredBug,
   scopeText,
   tallies,
 } from "./score";
@@ -337,11 +338,29 @@ export type Estimates = {
   cost: Cost;
   j: JudgeFp | null;
   warnings: string[];
-  // The must-find scope line and the PR text line (score.ts applyScope). Absent: no arm has a scope or a PR text mark.
+  // The must-find scope line, the PR text line (score.ts applyScope), and the truth origin line (fair). Absent: no arm has a scope or a
+  // PR text mark, and the origin rule has no must-find with an origin.
   scope?: string;
   // The CLI versions of each arm (cliVersions). Absent in hand-built estimates.
   cli?: { control: string[]; variant: string[] };
 };
+
+// The out-of-scope value of the origin rule. It is no module ID and not VOID_TRUTH, and it stays on the copies that d reads.
+const ORIGIN = "origin";
+// measurement.md B9 (user decision 2026-12-10): a must-find that a review run with a compared variant found gives that variant no fair
+// verdict. tested: the variants that only one arm runs. Such a must-find leaves d, and it stays gold. A must-find without origin (a
+// case built before the field) and a comment of a reviewer count.
+const biased = (b: ScoredBug, tested: readonly string[]) => Array.isArray(b.origin) && b.origin.some((v) => tested.includes(v));
+const fair = (x: Arm, tested: readonly string[]): Arm => ({
+  ...x,
+  r: {
+    ...x.r,
+    cases: x.r.cases.map((c) => ({
+      ...c,
+      bugs: c.bugs.map((b) => (biased(b, tested) && b.outOfScope === undefined ? { ...b, outOfScope: ORIGIN } : b)),
+    })),
+  },
+});
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
 export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
@@ -352,8 +371,12 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   const keep = new Set(ids);
   const a = { ...control, r: onlyCases(control.r, keep) };
   const b = { ...variant, r: onlyCases(variant.r, keep) };
-  const addOn = cls === "addon" ? addOnDelta(a, b) : null;
-  const pd = cls === "addon" ? null : pairedDelta(a.r, b.r, a.g, b.g);
+  const [va, vb] = [variantsOf(a.r), variantsOf(b.r)];
+  const tested = [...vb.filter((v) => !va.includes(v)), ...va.filter((v) => !vb.includes(v))];
+  // Both arms get the mark, so the pair stays paired. The other rows read a and b.
+  const [fa, fb] = [fair(a, tested), fair(b, tested)];
+  const addOn = cls === "addon" ? addOnDelta(fa, fb) : null;
+  const pd = cls === "addon" ? null : pairedDelta(fa.r, fb.r, fa.g, fb.g);
   const d =
     addOn ?? (pd && { value: pd.delta, low: pd.low, high: pd.high, mustFinds: pd.mustFinds, groups: pd.groups, grounded: pd.grounded });
   const side = (r: EvalResult) => ({ repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length });
@@ -363,6 +386,8 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   if (qa && qb && (qa.model !== qb.model || qa.effort !== qb.effort)) warnings.push("The arms ran different --model or --effort values.");
   const cli = { control: cliVersions(a.r), variant: cliVersions(b.r) };
   if (new Set([...cli.control, ...cli.variant]).size > 1) warnings.push("The compared runs ran more than one CLI version.");
+  // The must-finds of the variant arm before the origin rule.
+  const counted = b.r.cases.flatMap((c) => mustFind(c, b.r.volume));
   const notes = [
     ...(a.r.scope || b.r.scope
       ? [
@@ -371,6 +396,12 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
       : []),
     ...(prTextOther(a.r) || prTextOther(b.r)
       ? [`PR text from another head: control ${prTextOther(a.r)} cases, variant ${prTextOther(b.r)} cases. No score reads it.`]
+      : []),
+    // A set where no must-find has an origin predates the field, so the rule has nothing to say.
+    ...(tested.length && counted.some((x) => x.origin !== undefined)
+      ? [
+          `Truth origin: ${counted.filter((x) => biased(x, tested)).length} must-finds come from review runs with ${tested.join(", ")}, so d leaves them out on both arms. ${counted.filter((x) => x.origin === undefined).length} counted must-finds have no origin mark, so they count.`,
+        ]
       : []),
   ];
   const scope = notes.length ? notes.join("\n") : undefined;

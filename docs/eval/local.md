@@ -49,6 +49,7 @@ The matcher and the judge of docs/plans/review-v2/review-quality-2026.md (E3, E4
 - `text` on each bug, trap, extra, and own comment. A finding gives its title, trigger, and body, with an empty line between them. The body is the text after your edit, else the text of the finder. Your edit gets the names replaced, as a comment does. A carried finding gives the text of its newest copy. A finding of prompt version 1 gives its body only. A comment gives its text with the names replaced and the 2,000-character cap, as the thread text has them. The same person gets the same placeholder in the text and in the threads.
 - `category` on each finding: the category that the finder gave. A comment has none.
 - `source` on each item: `posted` (you posted the finding), `fixed` (a Fix commit covered it), `session` (your session accepted it), `other` (a line comment of another reviewer), or `own` (your discard, your withdrawal, or your own comment). So each trap and each extra has `own`.
+- `origin` on each bug (docs/eval/grow-set.md WP-GS3): the variants of the review run that found the finding, such as `["twice", "what-else"]`. The builder reads them from `review_run.prompt_version`. An empty list means a run without variants. A finding that a re-review carried has the variants of the run that found it first. A comment of a reviewer has `"comment"`. A case of an older build has no `origin`. A copy whose source finding is not in the database has none. The verdict uses the field (see "Offline verdict"). The field does not raise `rules`.
 - `group` on each case: an opaque key of the PR, such as `pr12`. All cases of one PR have the same group, so a bootstrap can resample by PR.
 - `hasTask` on each case: true when a task row has its text. The run then gets `task.md`. The name differs from `task`, which holds the task text of a fixture case.
 - `large` on each case: true for 1,200 or more changed lines or 30 or more files (catalog.ts `REVIEWER_MIN_LINES`, `REVIEWER_MIN_FILES`). The diff goes from the merge base to the head. The reviewer mode of the profile does not change it.
@@ -92,7 +93,7 @@ A clean case measures noise on a PR with no known defect (SWR-Bench clean PRs). 
 - A new case of an old PR gets its carried items from the database of this build. The copies give none.
 - A new bundle gets a file name that no bundle of the old set has. The same old set gives the same name again. So one repository can have one bundle for each build.
 - `--clean N` keeps the old clean cases. It adds new clean cases only until the set has N. An N below the old count adds none. A PR with an old clean case gives no second one.
-- MANIFEST.json `frozen` holds `cases`, `rereview`, and `bundles`: the copied cases, re-review cases, and bundle files. `newer` counts the old cases whose head has other decisions in the database now. The copy keeps the old decisions. Carried items do not count, because they repeat a decision of an earlier head. The build prints these counts on the "Frozen" line. A build without `--freeze` has no `frozen`.
+- MANIFEST.json `frozen` holds `cases`, `rereview`, and `bundles`: the copied cases, re-review cases, and bundle files. `newer` counts the old cases whose head has other decisions in the database now. The copy keeps the old decisions. Carried items do not count, because they repeat a decision of an earlier head. The build prints these counts on the "Frozen" line. `ids` lists the IDs of the copied cases, for `eval:pr-text`. A build without `--freeze` has no `frozen`.
 - `counts`, `clean`, and `rereview.counts` count the whole new set, with the copies. `counts.runs` and `counts.repositories` add the new cases to the counts of the old MANIFEST.json.
 - `sources`, `categories`, `skipped`, and `carried` count the database of this build, old heads too. An old ID is never a left-out case. `threads` counts only the new cases.
 - Labels: the build copies `labels/<old fingerprint>/` of the old set to `labels/<new fingerprint>/` of the new set. It also copies each label folder of the old set under its own key. A result of old cases keeps its fingerprint, so a stored result of the old set or of a subset finds its labels in the new set. The build also copies the root mark files `labels/scope.json` and `labels/pr-text.json` (docs/eval/grow-set.md WP-GS1). A folder or file that the new set already has stays, so a second build keeps your marks and labels.
@@ -100,15 +101,45 @@ A clean case measures noise on a PR with no known defect (SWR-Bench clean PRs). 
 - The build only reads the old folder. It refuses an `--out` that is the old folder, lies inside it, or holds it. It refuses a `--freeze` folder that holds a seeded set or has no MANIFEST.json. It also refuses one whose cases give another fingerprint than its MANIFEST.json, or that lacks a bundle. A refusal exits with code 2 and writes nothing.
 - A build without `--freeze` writes each case again. So it refuses an `--out` that holds a frozen set, with exit code 2. `bun run eval:ab` builds its set without `--freeze`, so it stops with this refusal on the folder of a frozen set. Run `bun run eval` and `bun run eval:measure` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
 
+### Comment heads
+
+A `--freeze` build also makes cases at heads that the app did not review (docs/eval/grow-set.md section 4, source 2). A build without `--freeze` makes none. Carry gives the items of a comment head to the later heads of its PR. A build without `--freeze` would then change those cases.
+
+- Rule: a root line comment of another reviewer makes a comment head. You did not write it, and the PR author did not write it. A later push changed its line, so its anchor has `orphaned`. Its anchor has `diffType` `EFFECTIVE` and two commit IDs of 40 characters. No finished review run is at its `toHash`, with or without a merge base.
+- A resolved thread on an unchanged line makes no comment head. Only a changed line shows that the author acted.
+- The case is at `toHash`. Its base is `git merge-base fromHash toHash`. The comments of one head with one base make one case. The case ID has the usual form.
+- Each comment is one must-find with severity `minor`, source `other`, and origin `comment`. A comment on the lines of another comment of the case adds none.
+- An old-side line counts only when `fromHash` is the merge base. The anchor numbers an old-side line at `fromHash`.
+- The thread cutoff is the creation time of the earliest comment of the head. The case holds the PR threads from before that time. The case has no review run, so it has no `note.md`, and it adds nothing to `counts.runs`.
+- Carry puts a comment head after each review run that started before the cutoff. So the head gets the items of the earlier heads of its PR. A later new case of the PR gets its comments as extras while their lines hold. An old case keeps its copy.
+- The PR title and the description come from the PR row of the build. They can belong to a later head. `eval:pr-text` marks such a case.
+- MANIFEST.json `commentHeads` holds `comments` (the comments that pass the rule), `heads`, `cases`, and `bugs` (the must-finds of these cases). It also counts the comments left out: `missingCommits` (an anchor commit is not in `--cache`), `noMergeBase`, and `otherBase` (an old-side line whose anchor starts at another commit). The build prints them on the "Comment heads" line.
+- A comment that makes a comment head does not count in `skipped.otherOtherHead`. `sources.other` counts it when it joins a case or is on the lines of another comment of the case. It does not count a comment that `commentHeads` lists as left out.
+- Triage each new comment must-find. Mark a question, a nit, or a style point as `"void"` in `labels/scope.json` at the root of the label store. Allow about 2 minutes for each comment (unverified).
+
+### Mirror cache
+
+The app cache holds only the commits that the app fetched. Most comment heads need other commits, and `missingCommits` counts them. Make a mirror cache one time, and pass it as `--cache`. The builder only reads it, as it only reads the app cache.
+
+1. Make a folder `<mirror>` outside the data folder of the app and outside this repository.
+2. For each repository folder `<data folder>/git/<project>/<repo>.git`, run `git clone --mirror <clone URL> <mirror>/<project>/<repo>.git`. Use your own git login. Keep the two folder names of the app cache.
+3. Write one line into `<mirror>/<project>/<repo>.git/objects/info/alternates`: the absolute path of `<data folder>/git/<project>/<repo>.git/objects`, with forward slashes. The mirror then also gives each commit of the app cache, so the old heads still build.
+4. Check one head of an old case: `git --git-dir <mirror>/<project>/<repo>.git cat-file -t <commit>` prints `commit`.
+5. Before each later build, run `git --git-dir <mirror>/<project>/<repo>.git remote update`.
+6. Build with `--cache <mirror>`. Read the "Comment heads" line. Its count of comments with a commit that is not in the cache gives the real yield.
+
+- Never write into the app cache. The alternates file is in the mirror, and the builder runs only `cat-file`, `diff`, and `merge-base` on `--cache`.
+- Unverified: the mirror can lack the head of a PR that was merged with a squash. It can also lack the pull request refs of the server.
+
 ### Monthly flow
 
 The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
 
 1. Close the app.
-2. Build the next set: `bun run eval:local -- --freeze <last set folder> --out <new folder> --clean N`. Use a new folder for each build, and keep the last set folder. Never build into the folder of a set that has results. This step takes about 10 minutes.
+2. Build the next set: `bun run eval:local -- --freeze <last set folder> --out <new folder> --clean N`. Add `--cache <mirror>` for the comment heads. Use a new folder for each build, and keep the last set folder. Never build into the folder of a set that has results. This step takes about 10 minutes.
 3. Read the "Frozen" line. A `newer` count above 0 means that old copies hold decisions that you changed later. The copies keep the old decisions. The build gives only the count.
 4. Triage the new must-finds. Write their marks into `labels/scope.json` at the root of the label store of the new set. Allow about 1 minute for each new must-find.
-5. Run `bun run eval:pr-text` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`. Limit: the command reads `createdAt` of the new MANIFEST.json for each case. A copied case holds the PR text of an older build, so its mark can be wrong.
+5. Run `bun run eval:pr-text` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`. Run it after each build and before the next build. On a frozen set it marks only the new cases. A copied case keeps the mark of its own build.
 6. Run the eval commands with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
 
 - Dev and holdout: each case of a PR group of the first frozen set is a dev case. Each later case of such a group is dev too. Each case of a new group is a holdout case (docs/eval/grow-set.md section 6.2). `group` in case.json names the PR group.
@@ -337,6 +368,8 @@ The variant `codegraph` was removed on 2026-11-28. A profile can still pick a co
 - Otherwise the head at the build is unknown. The mark gets `"sure": false` and the source head of today.
 - The result header and the verdict report print `PR text from another head: N cases`. No score reads it.
 - Run it again after each set build. Re-review cases get no mark.
+- A frozen set (`eval:local --freeze`): a copied case holds the PR text of its own build. So `createdAt` of the new MANIFEST.json says nothing about it. The command marks only the cases that are not in MANIFEST.json `frozen.ids`. It writes only `labels/pr-text.json` at the root of the label store, and it changes no label folder. In that file, each entry of a copied case stays, and the entries of the new cases are written again. The label folders of the old set keep the marks of their own build. A folder entry wins over a root entry.
+- A frozen set whose MANIFEST.json has no `frozen.ids` comes from an older builder. The command stops with exit code 1 and writes nothing. Build the set again.
 
 ### Grounded and augmented metrics
 
@@ -411,6 +444,7 @@ bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<mo
 - `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Another `--class` must be the derived class.
 - An add-on arm in which no run has an item of pass 2 gives not-measured, never no-gain. The report gives the count of runs with an item of pass 2.
 - A d range of zero width never gives no-gain (user decision 2026-12-04). The other rules still apply, so such a range below +4 points gives inconclusive or a fail state. The help text says "the same in every run" in place of the range.
+- Truth origin (docs/plans/review-v2/measurement.md B9): d leaves out each must-find whose `origin` names a variant that only one arm runs. Both arms leave it out. The must-find stays gold, so a finding on it is no noise. A comment of a reviewer and a must-find without `origin` count. The report prints the "Truth origin" line with both counts when a compared case has a must-find with `origin`. `eval:compare` and the result header do not apply this rule.
 - `bun scripts/eval/verdict.ts --control <a.json> --variant <b.json>` takes the same flags.
 
 ### Record a verdict

@@ -8,7 +8,8 @@
 // The builder only reads --db and --cache: it reads a temp copy of the database, and its git commands only read the cache.
 // It refuses an --out folder in the live data folder. stdout gets counts only: no path, host, or name.
 // --freeze (docs/eval/grow-set.md section 6.3): the new set gets a byte copy of the cases and bundles of the old set, and the build writes
-// only new case IDs. The build only reads the old folder.
+// only new case IDs. The build only reads the old folder. Only a --freeze build makes the comment heads (WP-GS3): a case at a head with
+// no review run, from the line comments of other reviewers that a later push orphaned.
 // Exit codes: 0 done, 1 a build error, 2 a usage error or a refused path.
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -20,7 +21,7 @@ import { dataDir, dbPath } from "../../src/server/config";
 import { removePathSync } from "../../src/server/remove";
 import { REVIEWER_MIN_FILES, REVIEWER_MIN_LINES } from "../../src/server/review/catalog";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
-import { git, gitEnv } from "../../src/server/review/git";
+import { GitError, git, gitEnv } from "../../src/server/review/git";
 import { type StatsPayload, userDiscard } from "../../src/server/review/stats";
 import { diffArgs } from "../../src/server/review/workspace";
 import { isMe } from "../../src/shared/me";
@@ -51,6 +52,8 @@ export const USAGE =
   "Usage: bun run eval:local -- [--db <db-*.sqlite>] [--cache <git folder>] [--out <folder>] [--user <slug>] [--clean N] [--freeze <old set folder>]";
 // cachePath of src/server/review/workspace.ts: a project key or a repository slug that is a safe folder name.
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]*$/;
+// docs/eval/grow-set.md WP-GS3: a comment head takes only the 40-character commit IDs of an anchor.
+const SHA1 = /^[0-9a-f]{40}$/;
 // docs/plans/review-v3.md WP-V1: Not a bug and Intended must not come back. The other codes and no code are neutral.
 const TRAP_CODES = new Set(["bug", "intended"]);
 // docs/plans/review-v3.md Q3.
@@ -155,7 +158,9 @@ export function liveDb(dir: string): string | null {
 const SQL = {
   // stats.ts: running, failed, and cancelled runs store no findings to triage. The self-review of a task (pr NULL) counts nowhere.
   // since: the earlier head of a re-review. explain: the run is an old Explain run, which run-rows.ts baseRun skips.
-  runs: `SELECT id, pr, source_head AS head, merge_base AS base, since_head AS since, COALESCE(explain, profile = 'explain') AS explain
+  // version: the prompt version and the variants of the run (catalog.ts promptVersion). NULL: version 1, which has no variant.
+  runs: `SELECT id, pr, source_head AS head, merge_base AS base, since_head AS since, COALESCE(explain, profile = 'explain') AS explain,
+      prompt_version AS version
     FROM review_run WHERE pr IS NOT NULL AND kind = 'review' AND status IN ('completed', 'incomplete') ORDER BY id`,
   // The thread of a posted finding: its confirmed inline post holds one finding (run-rows.ts posted).
   threads: `SELECT json_extract(p.items_json, '$[0].id') AS item, c.thread_resolved AS resolved FROM post p
@@ -174,7 +179,7 @@ const SQL = {
     WHERE i.kind = 'finding' AND r.pr IS NOT NULL AND r.kind = 'review' AND r.status IN ('completed', 'incomplete') ORDER BY i.id`,
   // The outbox posts findings and reply drafts. Only a root comment that it did not post is a human comment: yours or of another person.
   comments: `SELECT c.pr, c.comment_id, c.author_slug, c.author_login, c.text, c.anchor_json, c.excerpt_json,
-      c.thread_resolved AS resolved, pr.author_slug AS pr_author FROM comment c JOIN pull_request pr ON pr.id = c.pr
+      c.thread_resolved AS resolved, c.created_at, pr.author_slug AS pr_author FROM comment c JOIN pull_request pr ON pr.id = c.pr
     WHERE c.parent_id IS NULL AND c.tombstoned_at IS NULL AND c.anchor_json IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM post p WHERE p.pr = c.pr AND p.remote_id = c.comment_id) ORDER BY c.pr, c.comment_id`,
   // Every comment of a PR for its threads at a reviewed head (caseThreads). author_name is read only to remove it from the text.
@@ -197,7 +202,7 @@ const SQL = {
     ORDER BY t.pr, t.ord`,
 };
 
-type RunRow = { id: number; pr: number; head: string; base: string | null; since: string | null; explain: number };
+type RunRow = { id: number; pr: number; head: string; base: string | null; since: string | null; explain: number; version: string | null };
 type ItemRow = {
   id: number;
   run: number;
@@ -219,6 +224,7 @@ type CommentRow = {
   anchor_json: string;
   excerpt_json: string | null;
   resolved: number;
+  created_at: number;
   pr_author: string | null;
 };
 export type ThreadRow = {
@@ -256,6 +262,7 @@ type Spot = { path: string; side: "new" | "old"; lines: [number, number] };
 // One case before the repository steps: a reviewed (PR, head, merge base) and the decisions of its runs. first, last: its run IDs.
 // touched: the head had a must-find or a trap before the conflict rule, or a comment of you or a reviewer is on its code. So it is no
 // clean case.
+// cutoff: a comment head only (CommentHead). It has no run: runs is 0, and first and last give its place between the run IDs.
 export type Draft = {
   pr: number;
   head: string;
@@ -268,7 +275,12 @@ export type Draft = {
   extras: EvalExtra[];
   human: EvalHuman[];
   touched?: true;
+  cutoff?: number;
 };
+
+// docs/eval/grow-set.md WP-GS3: a head with no review run, and the orphaned line comments of other reviewers at it. from: the fromHash
+// of the anchor, where the old-side lines of the comment are numbered. cutoff: the earliest creation time of the comments, in ms.
+export type CommentHead = { pr: number; head: string; cutoff: number; comments: { from: string; bug: EvalBug }[] };
 
 // A re-review case (docs/plans/review-v3.md WP-V3): one re-review run, the decisions on its own items, and its earlier run.
 export type RereviewDraft = Omit<Draft, "runs" | "first" | "last" | "human"> & {
@@ -331,11 +343,13 @@ export const rereviewId = (d: Pick<RereviewDraft, "pr" | "run">) => `pr${d.pr}-r
 const span = (line: number, end: number | null): [number, number] => [Math.min(line, end ?? line), Math.max(line, end ?? line)];
 
 // Pure: the database rows to drafts. me: the user slug, as isMe reads it. textOf: the text of a comment of the PR as caseThreads
-// writes it, with the names replaced and the cap.
+// writes it, with the names replaced and the cap. commentHeads: also select the comment heads (a --freeze build only, because carry
+// moves their items to the later heads of the PR). Without it, heads is empty and every count is as before.
 export function select(
   db: Database,
   me: string,
   textOf: (pr: number, text: string) => string,
+  commentHeads = false,
 ): {
   drafts: Draft[];
   skipped: Skipped;
@@ -343,6 +357,7 @@ export function select(
   categories: Categories;
   rereviews: RereviewDraft[];
   rereviewSkipped: RereviewSkipped;
+  heads: CommentHead[];
 } {
   const skipped: Skipped = {
     refuted: 0,
@@ -434,6 +449,15 @@ export function select(
     for (let next = copyOf.get(at.id); next; next = copyOf.get(at.id)) at = next;
     return at;
   };
+  // The variants of the run that found the finding: the run of the first item of its carry chain. A re-review copies a carried finding
+  // and does not find it. undefined: the source of a copy is not in the read, so the run is unknown.
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const variants = new Map(runs.map((r) => [r.id, (r.version ?? "").split("+").slice(1)]));
+  const originOf = (i: (typeof items)[number]): string[] | undefined => {
+    let at: (typeof items)[number] | undefined = i;
+    while (at?.p.carried) at = byId.get(at.p.carried.from);
+    return at && variants.get(at.run);
+  };
   const withdrawn = new Set((db.query(SQL.withdrawn).all() as { item: number }[]).map((t) => t.item));
   for (const i of items) {
     const d = byRun.get(i.run);
@@ -483,6 +507,7 @@ export function select(
               : `Posted finding ${end.id}.`,
         ...gold,
         source,
+        origin: originOf(i),
       };
       sources[source]++;
       count(end.p, module, source);
@@ -536,14 +561,52 @@ export function select(
     }
 
   const byPr = Map.groupBy(drafts.values(), (d) => d.pr);
+  // A finished review run at the head, with or without a merge base.
+  const reviewed = new Set(runs.map((r) => `${r.pr} ${r.head}`));
+  const heads = new Map<string, CommentHead>();
+  // A comment has no severity. minor counts at the volumes balanced and thorough (score.ts mustFind).
+  const otherBug = (c: CommentRow, place: Spot): EvalBug => ({
+    id: `comment-${c.comment_id}`,
+    ...place,
+    severityMin: "minor",
+    module: "core",
+    source: "other",
+    note: `Comment ${c.comment_id} of another reviewer, ${c.resolved === 1 ? "resolved" : "on a line that a later head changed"}.`,
+    text: textOf(c.pr, c.text),
+    origin: "comment",
+  });
   for (const c of db.query(SQL.comments).all() as CommentRow[]) {
     const list = byPr.get(c.pr);
-    if (!list) continue;
+    if (!list && !commentHeads) continue;
     const mine = isMe({ slug: c.author_slug, login: c.author_login }, me);
-    const anchor = JSON.parse(c.anchor_json) as { fromHash?: unknown; toHash?: unknown };
+    const anchor = JSON.parse(c.anchor_json) as { fromHash?: unknown; toHash?: unknown; diffType?: unknown };
     const excerpt = c.excerpt_json === null ? undefined : (JSON.parse(c.excerpt_json) as ExcerptLine[]);
     const spot = threadSpot({ anchor, excerpt });
     const byAuthor = !mine && !!c.author_slug && c.author_slug === c.pr_author;
+    // docs/eval/grow-set.md WP-GS3: only an orphaned comment counts at a head with no review run, because nothing else shows that the
+    // author changed the code. The merge base of the two anchor commits is the base of the case, so the anchor must use the effective diff.
+    const { fromHash: from, toHash: to } = anchor;
+    if (
+      commentHeads &&
+      !mine &&
+      !byAuthor &&
+      spot?.orphaned &&
+      spot.line !== null &&
+      anchor.diffType === "EFFECTIVE" &&
+      typeof from === "string" &&
+      typeof to === "string" &&
+      SHA1.test(from) &&
+      SHA1.test(to) &&
+      !reviewed.has(`${c.pr} ${to}`)
+    ) {
+      const key = `${c.pr} ${to}`;
+      const h = heads.get(key) ?? { pr: c.pr, head: to, cutoff: c.created_at, comments: [] };
+      heads.set(key, h);
+      h.cutoff = Math.min(h.cutoff, c.created_at);
+      h.comments.push({ from, bug: otherBug(c, { path: spot.path, side: spot.side, lines: span(spot.line, spot.lineEnd) }) });
+      continue;
+    }
+    if (!list) continue;
     // A clean case has no comment of you or of a reviewer on its code: none at its head, and none at an earlier head that a push did not
     // orphan (integration-check.md U12), because the PR still shows such a comment on its lines.
     if (spot && !byAuthor) for (const d of list) if (anchor.toHash === d.head || !spot.orphaned) d.touched = true;
@@ -566,23 +629,19 @@ export function select(
     const at = list.filter((d) => d.head === anchor.toHash && (spot.side === "new" || d.base === anchor.fromHash));
     if (!at.length) skipped[mine ? "commentOtherHead" : "otherOtherHead"]++;
     else if (!mine) sources.other++;
-    const place = { path: spot.path, side: spot.side, lines: span(spot.line, spot.lineEnd) };
-    const text = textOf(c.pr, c.text);
+    const place: Spot = { path: spot.path, side: spot.side, lines: span(spot.line, spot.lineEnd) };
     for (const d of at)
-      if (mine) d.human.push({ id: `comment-${c.comment_id}`, ...place, note: `Your comment ${c.comment_id}.`, text, source: "own" });
-      // A comment has no severity. minor counts at the volumes balanced and thorough (score.ts mustFind).
-      // One defect is one must find. A comment on the lines of a must find of the case adds none.
-      else if (d.bugs.some((b) => b.path === place.path && b.side === place.side && overlaps(b.lines, place.lines))) skipped.otherOverlap++;
-      else
-        d.bugs.push({
+      if (mine)
+        d.human.push({
           id: `comment-${c.comment_id}`,
           ...place,
-          severityMin: "minor",
-          module: "core",
-          source: "other",
-          note: `Comment ${c.comment_id} of another reviewer, ${c.resolved === 1 ? "resolved" : "on a line that a later head changed"}.`,
-          text,
+          note: `Your comment ${c.comment_id}.`,
+          text: textOf(c.pr, c.text),
+          source: "own",
         });
+      // One defect is one must find. A comment on the lines of a must find of the case adds none.
+      else if (d.bugs.some((b) => b.path === place.path && b.side === place.side && overlaps(b.lines, place.lines))) skipped.otherOverlap++;
+      else d.bugs.push(otherBug(c, place));
   }
 
   // Must find and must not raise on overlapping lines of one case: both go.
@@ -605,7 +664,7 @@ export function select(
     const apart = <T extends Spot>(list: T[], other: Spot[]) => list.filter((x) => !other.some((y) => hit(x, y)));
     return { ...rr, bugs: apart(rr.bugs, rr.traps), traps: apart(rr.traps, rr.bugs) };
   });
-  return { drafts: [...drafts.values()], skipped, sources, categories, rereviews, rereviewSkipped: rrSkipped };
+  return { drafts: [...drafts.values()], skipped, sources, categories, rereviews, rereviewSkipped: rrSkipped, heads: [...heads.values()] };
 }
 
 // ---------- Carry ----------
@@ -956,8 +1015,23 @@ export type Manifest = {
   invalid: { cases: number; first: string | null };
   // --freeze (docs/eval/grow-set.md WP-GS2): the cases, re-review cases, and bundles that are byte copies of the old set. counts and
   // clean include the copies. newer: old cases whose head has other decisions in the database of this build. Their copies keep the old
-  // decisions. Absent: a build without --freeze.
-  frozen?: { cases: number; rereview: number; bundles: number; newer: number };
+  // decisions. ids: the IDs of the copied plain cases, sorted. eval:pr-text gives them no new mark, because a copy holds the PR text
+  // of its own build. Absent: a build without --freeze.
+  frozen?: { cases: number; rereview: number; bundles: number; newer: number; ids: string[] };
+  // --freeze only (docs/eval/grow-set.md WP-GS3). comments: the orphaned line comments of other reviewers at a head with no review
+  // run. heads: their (PR, head) pairs. cases, bugs: the cases in cases/ at a comment head of this build, the copies too, and their
+  // must-finds. counts includes them. Comments left out: missingCommits: an anchor commit is not in --cache. noMergeBase: the anchor
+  // commits have no common ancestor. otherBase: an old-side comment whose anchor does not start at the merge base.
+  // skipped.otherOverlap also counts a comment on the lines of another comment of its case.
+  commentHeads?: {
+    comments: number;
+    heads: number;
+    cases: number;
+    bugs: number;
+    missingCommits: number;
+    noMergeBase: number;
+    otherBase: number;
+  };
 };
 
 // ---------- Freeze ----------
@@ -1001,12 +1075,12 @@ function readFrozen(dir: string): Frozen {
 }
 
 // The decisions at the head of a case, as the write path stores them. A carried item repeats a decision of an earlier head, so it stays
-// out. null: the lists fail the case schema.
+// out. origin is no decision, and a case built before that field has none. null: the lists fail the case schema.
 const truthLists = localCaseFile.pick({ bugs: true, traps: true, extras: true, human: true });
 function ownTruth(c: Pick<LocalCaseFile, "bugs" | "traps" | "extras" | "human">) {
   const r = truthLists.safeParse(c);
   const own = <T extends { carriedFrom?: string }>(l: T[]) => l.filter((x) => !x.carriedFrom);
-  return r.success ? [own(r.data.bugs), own(r.data.traps), own(r.data.extras), r.data.human] : null;
+  return r.success ? [own(r.data.bugs).map(({ origin: _, ...b }) => b), own(r.data.traps), own(r.data.extras), r.data.human] : null;
 }
 
 // The opaque key of the PR of a case (case.json group).
@@ -1047,7 +1121,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
         namers.set(pr, n);
         return n.clean(text);
       };
-      sel = select(db, o.me, textOf);
+      sel = select(db, o.me, textOf, o.frozen !== undefined);
       prs = new Map((db.query(SQL.prs).all() as PrRow[]).map((p) => [p.id, p]));
       tasks = db.query(SQL.tasks).all() as TaskRow[];
       const runRows = db.query(SQL.starts).all() as { id: number; at: number; note: string }[];
@@ -1064,10 +1138,14 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     // --freeze: an old ID keeps its copy. Its draft still gives its items to the later heads of its PR (carry), and it gets no case.
     const old = new Set(o.frozen?.cases.map((w) => w.id));
     const fresh = (l: Draft[]) => l.filter((d) => !old.has(caseId(d)));
-    const newer = (o.frozen?.cases ?? []).filter((w) => {
-      const d = drafts.find((x) => caseId(x) === w.id);
-      return d !== undefined && !Bun.deepEquals(ownTruth(d), ownTruth(w.c));
-    }).length;
+    // The comment heads whose commits are in the cache, as drafts. The repository loop makes them.
+    const headDrafts = new Map<string, Draft>();
+    const headTally = { missingCommits: 0, noMergeBase: 0, otherBase: 0 };
+    // A comment head has no run. Its place in run order: after each run that started before its cutoff, and by cutoff among the
+    // comment heads. So carry gives it the items of the earlier heads of its PR, and gives its items to the later ones.
+    const cutoffs = [...new Set(sel.heads.map((h) => h.cutoff))].sort((a, b) => a - b);
+    const placeOf = (cutoff: number) =>
+      [...starts].reduce((m, [id, at]) => (at < cutoff && id > m ? id : m), 0) + (cutoffs.indexOf(cutoff) + 1) / (cutoffs.length + 1);
     const oldClean = (o.frozen?.cases ?? []).filter((w) => w.c.clean);
     const cleanGroups = new Set(oldClean.map((w) => w.c.group));
     // review-quality-2026.md E1, SWR-Bench clean PRs: the PR merged with this head as its last source head, and nothing to find or
@@ -1130,11 +1208,13 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     };
     const byRepo = Map.groupBy(drafts, (d) => repoOf(d.pr));
     const rrByRepo = Map.groupBy(rereviews, (d) => repoOf(d.pr));
+    const headsByRepo = Map.groupBy(sel.heads, (h) => repoOf(h.pr));
     const need = (d: Draft | RereviewDraft) => ("since" in d ? [d.base, d.head, d.since, d.sinceBase] : [d.base, d.head]);
     const work: RepoWork[] = [];
-    for (const key of [...new Set([...byRepo.keys(), ...rrByRepo.keys()])].sort()) {
+    for (const key of [...new Set([...byRepo.keys(), ...rrByRepo.keys(), ...headsByRepo.keys()])].sort()) {
       const list = byRepo.get(key) ?? [];
       const rrs = rrByRepo.get(key) ?? [];
+      const pending = (headsByRepo.get(key) ?? []).flatMap((h) => h.comments.map((c) => ({ ...c, h })));
       const [project = "", repo = ""] = key.split("/");
       const cache = join(o.cache, project, `${repo}.git`);
       // A case with nothing to find or avoid stays empty without its commits. An old ID is in the set through its copy.
@@ -1147,12 +1227,55 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       if (!NAME.test(project) || !NAME.test(repo) || !existsSync(cache)) {
         lost(list);
         rrSkipped.missingCommits += rrs.length;
+        headTally.missingCommits += pending.length;
         continue;
       }
       const g = (args: string[], stdin?: string) => git(["--git-dir", cache, ...args], { env, stdin });
-      const shas = [...new Set([...list, ...rrs].flatMap(need))];
+      const shas = [...new Set([...[...list, ...rrs].flatMap(need), ...pending.flatMap((c) => [c.from, c.h.head])])];
       const types = (await g(["cat-file", "--batch-check=%(objecttype)"], `${shas.join("\n")}\n`)).split("\n");
       const present = new Set(shas.filter((_, k) => types[k] === "commit"));
+      // Each comment of a comment head joins the draft at (PR, head, merge base of its anchor commits).
+      for (const c of pending) {
+        if (!present.has(c.from) || !present.has(c.h.head)) {
+          headTally.missingCommits++;
+          continue;
+        }
+        // git-merge-base(1): exit code 1 when the commits have no common ancestor. git() reports it as "(exit 1)".
+        const base = await g(["merge-base", c.from, c.h.head]).then(
+          (out) => out.trim(),
+          (e: unknown) => {
+            if (e instanceof GitError && e.message.includes("(exit 1)")) return null;
+            throw e;
+          },
+        );
+        if (base === null) headTally.noMergeBase++;
+        // Old-side lines are numbered at fromHash (BRIEF section 3.3), so they hold only when the case starts there.
+        else if (c.bug.side === "old" && base !== c.from) headTally.otherBase++;
+        else {
+          present.add(base);
+          const { pr, head, cutoff } = c.h;
+          const id = `${pr} ${head} ${base}`;
+          const at = placeOf(cutoff);
+          const d = headDrafts.get(id) ?? {
+            pr,
+            head,
+            base,
+            runs: 0,
+            first: at,
+            last: at,
+            bugs: [],
+            traps: [],
+            extras: [],
+            human: [],
+            cutoff,
+          };
+          if (!headDrafts.has(id)) list.push(d);
+          headDrafts.set(id, d);
+          sel.sources.other++;
+          if (d.bugs.some((b) => b.path === c.bug.path && b.side === c.bug.side && overlaps(b.lines, c.bug.lines))) skipped.otherOverlap++;
+          else d.bugs.push(c.bug);
+        }
+      }
       const all = list.filter((d) => need(d).every((c) => present.has(c)));
       const rrOk = rrs.filter((d) => need(d).every((c) => present.has(c)));
       lost(list.filter((d) => !all.includes(d)));
@@ -1201,7 +1324,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       await git(["init", "-q", "--bare", "--template=", temp], { env });
       mkdirSync(join(temp, "objects", "info"), { recursive: true });
       // The temp repository borrows the objects of the cache, so the cache gets no write. Against the cache itself, the builder runs
-      // only cat-file, diff, and log, which read.
+      // only cat-file, diff, log, and merge-base, which read.
       writeFileSync(join(temp, "objects", "info", "alternates"), `${join(cache, "objects").replaceAll("\\", "/")}\n`);
       const commits = [...new Set([...cases, ...rrOk].flatMap(need))];
       await git(["--git-dir", temp, "update-ref", "--stdin"], { env, stdin: commits.map((c) => `create refs/eval/${c} ${c}\n`).join("") });
@@ -1212,8 +1335,9 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       // diff fail, so the thread stays without lines.
       const threadsOf = async (d: Draft | RereviewDraft) => {
         const rr = "since" in d;
-        // The review run of the case started at this time. A re-review case reviews its own run, a plain case its first run.
-        const before = starts.get(rr ? d.run : d.first) as number;
+        // The review run of the case started at this time. A re-review case reviews its own run, a plain case its first run. A comment
+        // head has no run: its first comment starts the review of the head.
+        const before = d.cutoff ?? (starts.get(rr ? d.run : d.first) as number);
         const must = [...d.bugs, ...("human" in d ? d.human : [])];
         const skip = new Set([...must, ...d.traps].map((x) => x.id));
         const earlier = new Map<number, string>();
@@ -1236,9 +1360,9 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
         return list.length ? { threads: list } : {};
       };
       // The note of the run that threadsOf takes. It stays out of case.json, so the set fingerprint does not change. An empty note
-      // writes no file, as noteSection gives no section.
+      // writes no file, as noteSection gives no section. A comment head has no run, so it has no note.
       const writeNote = (d: Draft | RereviewDraft, dir: string) => {
-        const note = notes.get("since" in d ? d.run : d.first) ?? "";
+        const note = d.cutoff === undefined ? (notes.get("since" in d ? d.run : d.first) ?? "") : "";
         if (note.trim()) writeFileSync(join(dir, NOTE_FILE), note);
       };
       // The fields of each case: the PR text, the task rows, the commits, the size, and the rules 5 fields.
@@ -1305,6 +1429,13 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     // The counts come from the case files, so a copy of the old set counts with its own lists.
     const total = (k: "bugs" | "traps" | "extras" | "human") => written.reduce((n, w) => n + w.c[k].length, 0);
     const rrTotal = (k: "bugs" | "traps" | "extras") => rrWritten.reduce((n, w) => n + w.c[k].length, 0);
+    const known = [...drafts, ...headDrafts.values()];
+    const newer = (o.frozen?.cases ?? []).filter((w) => {
+      const d = known.find((x) => caseId(x) === w.id);
+      return d !== undefined && !Bun.deepEquals(ownTruth(d), ownTruth(w.c));
+    }).length;
+    const headIds = new Set([...headDrafts.values()].map(caseId));
+    const headCases = written.filter((w) => headIds.has(w.id));
     const manifest: Manifest = {
       format: 1,
       createdAt: new Date().toISOString(),
@@ -1337,7 +1468,20 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       },
       invalid,
       ...(o.frozen && {
-        frozen: { cases: o.frozen.cases.length, rereview: o.frozen.rereview.length, bundles: o.frozen.bundles.length, newer },
+        frozen: {
+          cases: o.frozen.cases.length,
+          rereview: o.frozen.rereview.length,
+          bundles: o.frozen.bundles.length,
+          newer,
+          ids: o.frozen.cases.map((w) => w.id).sort(),
+        },
+        commentHeads: {
+          comments: sel.heads.reduce((n, h) => n + h.comments.length, 0),
+          heads: sel.heads.length,
+          cases: headCases.length,
+          bugs: headCases.reduce((n, w) => n + w.c.bugs.length, 0),
+          ...headTally,
+        },
       }),
     };
     // Each old case keeps its bytes, so the labels and the marks of the old set stay valid. Each label folder keeps its key, because a
@@ -1381,6 +1525,12 @@ export function report(m: Manifest): string {
     lines.push(
       `Frozen (--freeze): ${m.frozen.cases} cases, ${m.frozen.rereview} re-review cases, and ${m.frozen.bundles} bundles are byte copies of the old set. Old cases with other decisions in the database now: ${m.frozen.newer}. Their copies keep the old decisions.`,
     );
+  if (m.commentHeads) {
+    const h = m.commentHeads;
+    lines.push(
+      `Comment heads (--freeze): ${h.comments} line comments of other reviewers on a changed line, at ${h.heads} heads with no review run. Cases: ${h.cases}, with ${h.bugs} must-find comments. Comments left out: ${h.missingCommits} with a commit that is not in the cache, ${h.noMergeBase} without a merge base, ${h.otherBase} on an old-side line of another base.`,
+    );
+  }
   if (n.cases < MINIMUM.cases || n.bugs < MINIMUM.bugs || n.traps < MINIMUM.traps)
     lines.push(
       `The set is below the recommended minimum of ${MINIMUM.cases} cases, ${MINIMUM.bugs} must-find findings, and ${MINIMUM.traps} must-not-raise findings.`,

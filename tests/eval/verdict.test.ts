@@ -478,6 +478,51 @@ describe("estimate and reportText", () => {
     expect(estimate(control, variant, "arms").cli).toEqual({ control: ["2.1.300"], variant: ["2.1.300"] });
   });
 
+  test("truth origin (measurement.md B9): a must-find from a run with the compared variant leaves d, and one without origin counts", () => {
+    // Case 1: B1 comes from a run with blind-spots and twice, and B2 from a run with stack. Case 2: B3 is a comment of a reviewer,
+    // and B4 has no origin. The control shows B2. The variant shows B1, B2, and B3.
+    const cs = [
+      kase(ID(1), {
+        group: "g1",
+        bugs: [
+          { ...bug("B1"), origin: ["blind-spots", "twice"] },
+          { ...bug("B2", 20), origin: ["stack"] },
+        ],
+      }),
+      kase(ID(2), { group: "g2", bugs: [{ ...bug("B3"), origin: "comment" }, bug("B4", 20)] }),
+    ];
+    const g = grounding({ b1: ["bug:B1"], b2: ["bug:B2"], b3: ["bug:B3"] });
+    const a: Arm = { r: result(cs, [run(ID(1), 1, [item("b2")]), run(ID(2), 1, [])]), g };
+    const runs = [run(ID(1), 1, [item("b1"), item("b2")]), run(ID(2), 1, [item("b3")])];
+    const b: Arm = { r: result(cs, runs, { profile: { ...a.r.profile, variants: ["blind-spots"] } }), g };
+    const e = estimate(a, b, "arms");
+    // B1 is out on both arms: B2 gives 0, B3 gives +1, and B4 gives 0.
+    expect(e.d?.mustFinds).toBe(3);
+    expect(e.d?.value).toBeCloseTo(1 / 3, 12);
+    expect(e.scope).toBe(
+      "Truth origin: 1 must-finds come from review runs with blind-spots, so d leaves them out on both arms. 1 counted must-finds have no origin mark, so they count.",
+    );
+    expect(reportText(e, verdictOf(e, FINAL))).toContain("Truth origin: 1 must-finds come from review runs with blind-spots");
+    // The same holds when only the control runs the variant.
+    expect(estimate(b, a, "arms").d?.mustFinds).toBe(3);
+    // Arms with the same variants compare on all four must-finds, and the report has no origin line.
+    const same = estimate(a, { ...b, r: { ...b.r, profile: a.r.profile } }, "arms");
+    expect(same.d?.mustFinds).toBe(4);
+    expect(same.d?.value).toBeCloseTo(0.5, 12);
+    expect(same.scope).toBeUndefined();
+    // The add-on estimator reads the same copies. Case 1 holds the only must-find that the add-on gets credit for.
+    const marked = ADD_CASES.map((c, n) => (n ? c : { ...c, bugs: [{ ...bug("B1"), origin: ["what-else"] }] }));
+    const add = estimate(
+      { r: { ...ADD_CONTROL, cases: marked }, g: G },
+      { r: { ...ADD_VARIANT, cases: marked, profile: { ...ADD_VARIANT.profile, variants: ["what-else"] } }, g: G },
+      "addon",
+    );
+    expect(add.addOn).toMatchObject({ mustFinds: 4, credited: [0], value: 0 });
+    // A set without any origin mark predates the field: no line, and every must-find counts.
+    expect(estimate(control, { ...variant, r: { ...variant.r, profile: b.r.profile } }, "arms")).toMatchObject({ d: { mustFinds: 2 } });
+    expect(estimate(control, { ...variant, r: { ...variant.r, profile: b.r.profile } }, "arms").scope).toBeUndefined();
+  });
+
   test("the report gives V = M x SE squared from the 90% interval of d (grow-set.md 3.1)", () => {
     // grow-set.md 3.1: M 60 with a half-width of 5.55 points gives V 0.068.
     const d = { value: 0.06, low: 0.06 - 0.0555, high: 0.06 + 0.0555, mustFinds: 60, groups: 18, grounded: true };
