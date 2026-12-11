@@ -199,10 +199,11 @@ describe("eval harness without --real (AC-M2)", () => {
       "reviewer",
     ]);
     expect(finderChange(base, { ...p.profile, variants: ["handoff"] })).toEqual(["variants"]);
-    // focused-passes.md section 5.4: --candidate-replay refuses lenses3, because it changes the finder. style55 changes the finder too.
+    // focused-passes.md section 5.4: the removed lenses3 changed the finder, so an old recording with it cannot replay. style55 changes the
+    // finder too.
     expect(finderChange(base, { ...p.profile, variants: ["lenses3"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["style55"] })).toEqual(["variants"]);
-    // review-practice-2026-11-27.md R2: second-look adds a finder run, so --candidate-replay refuses it too.
+    // review-practice-2026-11-27.md R2: the removed second-look added a finder run, so an old recording with it cannot replay.
     expect(finderChange(base, { ...p.profile, variants: ["second-look"] })).toEqual(["variants"]);
     // what-else.md: what-else adds a finder turn, so --replay-find and --candidate-replay refuse it like second-look.
     expect(finderChange(base, { ...p.profile, variants: ["what-else"] })).toEqual(["variants"]);
@@ -330,6 +331,8 @@ describe("eval harness without --real (AC-M2)", () => {
     const removed = ["broad", "verify2", "security2", "security2-verify", "refute-issue", "runs3"];
     // Removed 2026-11-28.
     removed.push("callers", "classes", "parts", "minor-fold", "codegraph");
+    // Removed 2026-12-11 (experimental-switches.md ES1).
+    removed.push("second-look", "lenses3", "verify-scope");
     for (const bad of ["bogus", ...retired, ...removed, "handoff,", ""]) expect(parseOptions(["--variants", bad])).toHaveProperty("error");
     expect(profileOf([]).variants).toEqual([]);
     expect(profileOf(["--variants", "handoff,architecture"]).variants).toEqual(["architecture", "handoff"]);
@@ -354,7 +357,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, lenses3, obligations, recheck, recheck-plain, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -616,31 +619,31 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(shown.stdout).toMatch(/Unsure findings moved from fold to main: \d+\./);
       expect((JSON.parse(readFileSync(unsureOut, "utf8")) as EvalResult).unsureShown).toBe(true);
 
-      // focused-passes.md WP-L2: each item of a lenses3 run carries its pass. The calls record 3 finder calls, then the verify call.
-      const lensOut = join(dir, "lenses3");
-      const lensed = await bun([
+      // focused-passes.md WP-L2: each item of a Thorough review run carries its arm as pass. The calls record 2 finder and 2 verify calls.
+      const twiceOut = join(dir, "twice");
+      const twiced = await bun([
         RUN,
         "--cases",
         c.id,
         "--variants",
-        "lenses3",
+        "twice",
         "--out",
-        lensOut,
+        twiceOut,
         "--runner",
         process.execPath,
         FAKE,
         scenario,
       ]);
-      expect(lensed.code).toBe(0);
-      const lensFile = join(lensOut, readdirSync(lensOut).find((f) => f.endsWith(".json")) as string);
-      const lensResult = JSON.parse(readFileSync(lensFile, "utf8")) as EvalResult;
-      expect(lensResult.promptVersion).toBe(`${REVIEW_PROMPT_VERSION}+lenses3`);
-      const passes = lensResult.runs[0]?.items.map((i) => i.pass) ?? [];
-      expect(passes).toEqual([...findings.map(() => 1), ...findings.map(() => 2), ...findings.map(() => 3)]);
-      const recorded = readdirSync(callsDir(lensFile))
-        .sort((x, y) => Number(/-(\d+)\.json$/.exec(x)?.[1]) - Number(/-(\d+)\.json$/.exec(y)?.[1]))
-        .map((f) => (JSON.parse(readFileSync(join(callsDir(lensFile), f), "utf8")) as { kind: string }).kind);
-      expect(recorded).toEqual(["find", "find", "find", "verify"]);
+      expect(twiced.code).toBe(0);
+      const twiceFile = join(twiceOut, readdirSync(twiceOut).find((f) => f.endsWith(".json")) as string);
+      const twiceResult = JSON.parse(readFileSync(twiceFile, "utf8")) as EvalResult;
+      expect(twiceResult.promptVersion).toBe(`${REVIEW_PROMPT_VERSION}+twice`);
+      const passes = twiceResult.runs[0]?.items.map((i) => i.pass) ?? [];
+      expect(passes).toEqual([...findings.map(() => 1), ...findings.map(() => 2)]);
+      const recorded = readdirSync(callsDir(twiceFile))
+        .map((f) => (JSON.parse(readFileSync(join(callsDir(twiceFile), f), "utf8")) as { kind: string }).kind)
+        .sort();
+      expect(recorded).toEqual(["find", "find", "verify", "verify"]);
       expect(result.runs[0]?.items.some((i) => i.pass !== undefined)).toBe(false);
     },
     SLOW,
@@ -1101,18 +1104,20 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // obligations changes only the verify prompts. handoff changes the finder.
       expect(refusal(["--variants", "obligations"])).toBeNull();
       expect(refusal(["--variants", "handoff"])).toContain("the recording ran finder prompt version");
-      // The miss analysis of 2026-11-28: verify-scope replays on a recording without it. spec-focus changes the finder.
-      expect(refusal(["--variants", "verify-scope"])).toBeNull();
-      expect(refusal(["--variants", "obligations,verify-scope"])).toBeNull();
+      // The miss analysis of 2026-11-28: spec-focus changes the finder.
       expect(refusal(["--variants", "recheck,show-unsure"])).toBeNull();
       expect(refusal(["--variants", "recheck-plain,show-unsure"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
-      // what-else.md: what-else adds a finder turn, as second-look adds a finder run.
+      // what-else.md: what-else adds a finder turn, so it cannot replay.
       expect(refusal(["--variants", "what-else"])).toContain("the recording ran finder prompt version");
-      expect(refusal(["--variants", "second-look"])).toContain("the recording ran finder prompt version");
       // An old recording with a removed verify-only variant replays. One with a removed finder variant is refused.
       const removed = (v: string) => ({ ...a, promptVersion: `${a.promptVersion}+${v}`, profile: { ...a.profile, variants: [v] } });
       for (const v of ["verify2", "refute-issue", "security2-verify"]) expect(refusal([], removed(v))).toBeNull();
+      // Removed 2026-12-11 (experimental-switches.md ES1): second-look added a finder run.
+      expect(refusal([], removed("second-look"))).toContain(`the recording ran finder prompt version ${a.promptVersion}+second-look`);
+      // Removed 2026-12-11 (experimental-switches.md ES3): verify-scope changed only the verify prompts, so its recording replays.
+      expect(refusal([], removed("verify-scope"))).toBeNull();
+      expect(refusal(["--variants", "obligations"], removed("verify-scope"))).toBeNull();
       // thorough-review.md section 9: twice in the recording or in this run is refused, also when both have it.
       const twice = "a Thorough review (variant twice or twice-small) cannot replay";
       expect(refusal(["--variants", "twice"])).toContain(twice);
@@ -1639,22 +1644,18 @@ describe("submodule probe cases with the fake CLI (WP-SM3)", () => {
 describe("summary fields in the result (measurement plan MS2)", () => {
   const ID = "probe-clean-axis-ticks";
   test(
-    "twice-small copies runs, twiceSmall, and unreadFiles; second-look and what-else copy their counts with costUsd",
+    "twice-small copies runs, twiceSmall, and unreadFiles; what-else copies its counts with costUsd",
     async () => {
       const small = (await fakeEval(ID, ["--variants", "twice-small"])).result.runs[0];
       expect(small?.status).toBe("completed");
       expect(small?.runs).toEqual({ count: 2, copies: 0 });
       expect(small?.twiceSmall).toEqual({ lines: 24, max: 650, ran: true });
       expect(small?.unreadFiles).toBe(3);
-      expect(small?.secondLook).toBeUndefined();
       expect(small?.whatElse).toBeUndefined();
-      const look = (await fakeEval(ID, ["--variants", "second-look"])).result.runs[0];
-      expect(look?.secondLook).toEqual({ found: 0, costUsd: expect.any(Number) });
-      expect(look?.secondLook?.costUsd).toBeGreaterThan(0);
-      expect(look?.runs).toBeUndefined();
-      expect(look?.twiceSmall).toBeUndefined();
       const more = (await fakeEval(ID, ["--variants", "what-else"])).result.runs[0];
       expect(more?.whatElse).toEqual({ found: 0, costUsd: expect.any(Number) });
+      expect(more?.runs).toBeUndefined();
+      expect(more?.twiceSmall).toBeUndefined();
     },
     SLOW,
   );

@@ -1,6 +1,6 @@
 # What else: one more turn in the live finder session
 
-Status: Opt-in switch 'What else?' under Experimental (user decision 2026-11-29). The smoke passed on 2026-11-29. The pilot failed on 2026-11-29 on cost and noise. See docs/eval/results.md, section "2026-11-29 twice-small and what-else".
+Status: Opt-in switch 'What else?' under Experimental (user decision 2026-11-29). The smoke passed on 2026-11-29. The pilot failed on 2026-11-29 on cost and noise. See docs/eval/results.md, section "2026-11-29 twice-small and what-else". The variants "second-look" and "lenses3" were removed on 2026-12-11 (experimental-switches.md ES1 and ES2). Since then, only twice and twice-small turn what-else off.
 
 - Pilot (10 cases, repeat 1, against r6): grounded recall 14 of 28 against 11.5 of 28 (+8.9 points), noise 1.60 against 1.10 (limit +0.11), cost 1.61x (limit 1.4x).
 - Turn 2 alone gives 3 of the 14 must-finds at about $0.17 per case (6.6% of run cost) and +0.30 judge-true noise. This reading is an estimate from one repeat. The user decision is open.
@@ -39,8 +39,8 @@ The finder prompts, the argv without the flag, the stdin prompt, and agents.json
 ## 4. Run flow (jobs.ts)
 
 - Scope: a full review with one pass. A re-review, Explain, and every other run kind get no second turn.
-- Precedence: lenses3, twice, and twice-small win, and the log names it. The live gate of claude.ts SESSION_GATES also turns what-else off. With second-look also on, what-else wins and second-look does not run. Both look for missed defects, and two such passes would double the cost.
-- The second turn gives only its findings. Its answered list and its questions go before the judge: the same session can repeat those of the first turn, and an answer with a first-turn finding number would drop as a coverage gap. The judge is that of second-look: no re-review items and no asked threads, so only the first turn makes reply drafts. `mergeFound` adds its findings after the first ones as pass 2, and the check runs with the group line, so a repeat of a first finding is a duplicate in its group.
+- Precedence: twice and twice-small win, and the log names it. The live gate of claude.ts SESSION_GATES also turns what-else off. Until 2026-12-11, lenses3 won too, and what-else won over second-look.
+- The second turn gives only its findings. Its answered list and its questions go before the judge: the same session can repeat those of the first turn, and an answer with a first-turn finding number would drop as a coverage gap. The judge gets no re-review items and no asked threads, so only the first turn makes reply drafts. `mergeFound` adds its findings after the first ones as pass 2, and the check runs with the group line, so a repeat of a first finding is a duplicate in its group.
 - A failed second turn gets no salvage run. Its findings are missing, the first findings stay, and the coverage gets "The what-else turn failed: <kind>. Its findings are missing." The run is then incomplete, as with second-look.
 - A cancel between the turns ends the run cancelled. No check runs.
 - The run summary gets `whatElse: { found, failed? }`. `found` counts the candidates of the second turn before the check. `failed` is the error kind of the second turn, or "not sent" when the first turn gave no result with structured output.

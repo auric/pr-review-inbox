@@ -70,11 +70,11 @@ export const sandboxRefusal = (note: string | null) => note !== null && SANDBOX_
 export const CHECK_EVENT = "check:";
 // The events of a salvage run (docs/plans/review-v2/spec.md section 1.6) get this prefix. They count as finder events.
 export const SALVAGE_EVENT = "salvage:";
-// The events of the second run of the variant "second-look" (review-practice-2026-11-27.md R2) get this prefix. They count as finder
-// events.
+// The stored events of the second run of the removed variant "second-look" (review-practice-2026-11-27.md R2) carry this prefix. They
+// count as finder events.
 export const SECOND_LOOK_EVENT = "second:";
-// docs/plans/review-v2/focused-passes.md section 4.9: with two or more finder passes, each event of pass k gets this prefix. A one-pass
-// run stays untagged. The events of a pass count as finder events.
+// thorough-review.md D4: each event of arm k of a Thorough review gets this prefix. A one-run review stays untagged. Stored runs of the
+// removed variant "lenses3" carry it for passes 1 to 3. The events of a pass count as finder events.
 export const passEvent = (k: number) => `pass${k}:`;
 export const eventPhase = (e: Pick<RunEvent, "id">): "find" | "check" => (e.id.startsWith(CHECK_EVENT) ? "check" : "find");
 

@@ -10,16 +10,17 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
-import { SHIPPED_PROFILES, secondLook, WHAT_ELSE_PROMPT, whatElse } from "../../src/server/review/catalog";
+import { SHIPPED_PROFILES, VERIFY_GROUP, WHAT_ELSE_PROMPT, whatElse } from "../../src/server/review/catalog";
 import { createClaudeRunner, type RunOutcome, type RunSpec, SESSION_GATES } from "../../src/server/review/claude";
+import { candidatesFile } from "../../src/server/review/context-files";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
-import { followUpUsage, usageOf } from "../../src/server/review/judge";
+import { type Found, followUpUsage, mergeFound, usageOf } from "../../src/server/review/judge";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ProfileInput, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
-import { type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
-import type { SDKResultMessage } from "../../src/shared/run-log";
+import type { ProfileInput, ReviewItemDto, RunDetail, RunDto, Variant } from "../../src/shared/dto";
+import { type AnchoredFinding, type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
+import type { RunEvent, SDKResultMessage } from "../../src/shared/run-log";
 import { whatElseText } from "../../src/web/review/model";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
@@ -50,16 +51,12 @@ const shape = (argv: string[]) => argv.map((a) => (isAbsolute(a) ? basename(a) :
 const inputsOf = (record: string) => readRecords<{ input?: string }>(record).flatMap((r) => r.input ?? []);
 
 describe("whatElse and WHAT_ELSE_PROMPT", () => {
-  test("lenses3, twice, and twice-small win; what-else wins over second-look; the prompt keeps ASD-STE100 sentence length", () => {
+  test("twice and twice-small win; the removed name lenses3 does not turn it off; the prompt keeps ASD-STE100 sentence length", () => {
     expect(whatElse({ variants: ["what-else"] })).toBe(true);
     expect(whatElse({ variants: [] })).toBe(false);
-    expect(whatElse({ variants: ["what-else", "lenses3"] })).toBe(false);
+    expect(whatElse({ variants: ["what-else", "lenses3"] as Variant[] })).toBe(true);
     expect(whatElse({ variants: ["what-else", "twice"] })).toBe(false);
     expect(whatElse({ variants: ["what-else", "twice-small"] })).toBe(false);
-    expect(secondLook({ variants: ["what-else", "second-look"] })).toBe(false);
-    expect(secondLook({ variants: ["second-look"] })).toBe(true);
-    // what-else does not apply, so second-look keeps its own rules.
-    expect(secondLook({ variants: ["what-else", "twice-small", "second-look"] })).toBe(true);
     for (const s of WHAT_ELSE_PROMPT.split("\n").flatMap((l) => l.split(/(?<=[.!?:])\s+/)))
       expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
   });
@@ -232,8 +229,10 @@ async function setup(sessionGates?: typeof SESSION_GATES) {
     general,
     // The name of the general profile, so the prompt line "- Profile:" is the same.
     { ...general, id: "what", variants: ["what-else"] },
-    { ...general, id: "both", name: "Both", variants: ["second-look", "what-else"] },
-    { ...general, id: "lenses", name: "Lenses", variants: ["lenses3", "what-else"] },
+    // A stored profile with the removed variant second-look (experimental-switches.md ES1).
+    { ...general, id: "both", name: "Both", variants: ["second-look", "what-else"] as Variant[] },
+    // A stored profile with the removed variant lenses3 (experimental-switches.md ES2).
+    { ...general, id: "lenses", name: "Lenses", variants: ["lenses3", "what-else"] as Variant[] },
     { ...general, id: "twice", name: "Twice", variants: ["twice", "what-else"] },
     { ...explain, id: "xp", name: "Explain what", variants: ["what-else"] },
   ];
@@ -362,6 +361,21 @@ describe("variant what-else (what-else.md)", () => {
   );
 
   test(
+    "above 12 candidates in the union of both turns, the check gets the group line",
+    async () => {
+      const h = await setup();
+      const six = (tag: string) => FLUSH.map((_, i) => F(i + 1, `${tag}${i + 1}`));
+      h.runner.write({ fixture: h.stream(RESULT([...six("A"), F(3, "A7")])), later: [{ structured_output: RESULT(six("B")) }] });
+      await h.run("what");
+      expect(h.kinds()).toEqual(["find", "verify"]);
+      const v = h.calls().find(h.isVerify) as Call;
+      expect(v.context["candidates.md"]?.match(/^## Candidate \d+$/gm)).toHaveLength(13);
+      expect((v.agents["rl-main"]?.prompt ?? "").split("\n")).toContain(VERIFY_GROUP);
+    },
+    SLOW,
+  );
+
+  test(
     "the second turn gives only its findings: its questions and its answered list do not reach the run",
     async () => {
       const h = await setup();
@@ -443,7 +457,7 @@ describe("variant what-else (what-else.md)", () => {
   );
 
   test(
-    "with second-look too, what-else wins: one finder process and no first-findings.md",
+    "a stored profile with the removed second-look runs what-else alone: one finder process and no first-findings.md",
     async () => {
       const h = await setup();
       h.runner.write({
@@ -461,18 +475,19 @@ describe("variant what-else (what-else.md)", () => {
   );
 
   test(
-    "lenses3 and twice win: their finders get no stream-json input and no follow-up",
+    "a stored lenses3 name drops, so what-else asks its second turn; twice wins: its finders get no stream-json input",
     async () => {
       const h = await setup();
-      h.runner.write({ fixture: h.stream(RESULT([F(3, "PASS")])) });
+      h.runner.write({ fixture: h.stream(RESULT([F(3, "PASS")])), later: [{ structured_output: RESULT([]) }] });
       const lenses = await h.run("lenses");
-      expect(h.kinds()).toEqual(["find", "find", "find", "verify"]);
-      expect(lenses.run.summary?.whatElse).toBeUndefined();
+      expect(h.kinds()).toEqual(["find", "verify"]);
+      expect(lenses.run.summary?.whatElse).toEqual({ found: 0, costUsd: expect.any(Number) });
+      expect(h.version(lenses.run.id)).toBe(`${REVIEW_PROMPT_VERSION}+what-else`);
       const twice = await h.run("twice");
       expect(twice.run.summary?.whatElse).toBeUndefined();
-      expect(h.finders()).toHaveLength(3 + 2);
-      expect(h.live()).toEqual([]);
-      expect(h.inputs()).toEqual([]);
+      expect(h.finders()).toHaveLength(1 + 2);
+      expect(h.live()).toHaveLength(1);
+      expect(h.inputs()).toEqual([WHAT_ELSE_PROMPT]);
     },
     SLOW,
   );
@@ -515,4 +530,93 @@ describe("variant what-else (what-else.md)", () => {
     },
     SLOW,
   );
+});
+
+// focused-passes.md section 4.4: mergeFound joins the turns of what-else. These cases came from the removed passes.test.ts.
+const anchor = (line: number) => ({
+  path: "src/a.ts",
+  line,
+  lineEnd: line,
+  state: "exact" as const,
+  excerpt: [{ n: line, kind: "add" as const, text: `const x${line} = ${line};` }],
+});
+const finding = (line: number, o: Partial<AnchoredFinding> = {}): AnchoredFinding =>
+  ({
+    path: "src/a.ts",
+    side: "new",
+    line,
+    lineEnd: null,
+    anchorText: `const x${line} = ${line};`,
+    severity: "major",
+    category: "Correctness",
+    body: `Body ${line}.`,
+    evidence: `src/a.ts:${line}`,
+    evidenceStatus: "code",
+    confidence: "high",
+    agent: null,
+    title: `Title ${line}`,
+    trigger: `Trigger ${line}.`,
+    cause: null,
+    rule: "",
+    module: "core",
+    anchor: anchor(line),
+    ...o,
+  }) as AnchoredFinding;
+// A Found of one pass. raw names the pass.
+const found = (k: number, findings: AnchoredFinding[], o: Partial<Found> = {}): Found => ({
+  raw: `RAW-${k}`,
+  outcome: { status: "completed", events: [] } as unknown as RunOutcome,
+  summary: {
+    summary: `Summary ${k}.`,
+    risks: [`Risk ${k}.`, "Shared risk."],
+    coverage: { read: ["src/a.ts", `src/${k}.ts`], skipped: [`Skip ${k}.`], unavailable: [], notChecked: ["Shared note."] },
+    dropped: [],
+  },
+  candidates: findings.map((f, i) => ({ n: i + 1, finding: f, group: null, from: null })),
+  questions: [{ text: `Q${k}?`, why: "W." }],
+  replies: [],
+  gaps: [`Gap ${k}.`],
+  ...o,
+});
+
+describe("mergeFound (focused-passes.md section 4.4)", () => {
+  test("the union in pass order: renumbered, with pass, overlap groups over both passes, and the merge rules of each field", () => {
+    const reply = { status: "new", payload: { thread: 1 } } as unknown as Found["replies"][number];
+    const later = { status: "new", payload: { thread: 2 } } as unknown as Found["replies"][number];
+    const events = [{ id: "e1" }, { id: "e2" }] as RunEvent[];
+    const gap = "The what-else turn failed: schema. Its findings are missing.";
+    const m = mergeFound(
+      [
+        { k: 1, found: found(1, [finding(1), finding(5)], { replies: [reply] }) },
+        { k: 2, found: found(2, [finding(1), finding(9)], { replies: [later] }) },
+      ],
+      2,
+      { gaps: [gap], events },
+    );
+    expect(m.candidates.map((c) => [c.n, c.finding.anchor.line, c.finding.pass, c.group, c.from])).toEqual([
+      [1, 1, 1, 1, null],
+      [2, 5, 1, null, null],
+      [3, 1, 2, 1, null],
+      [4, 9, 2, null, null],
+    ]);
+    expect(m.questions.map((q) => q.text)).toEqual(["Q1?", "Q2?"]);
+    expect(m.replies).toEqual([reply]);
+    expect(m.summary.summary).toBe("Summary 1.");
+    expect(m.summary.risks).toEqual(["Risk 1.", "Shared risk.", "Risk 2."]);
+    expect(m.summary.coverage).toEqual({
+      read: ["src/a.ts", "src/1.ts", "src/2.ts"],
+      skipped: ["Skip 1.", "Skip 2.", gap],
+      unavailable: [],
+      notChecked: ["Shared note."],
+    });
+    expect(m.gaps).toEqual(["Gap 1.", "Gap 2.", gap]);
+    expect(m.raw).toBe("# Pass 1 of 2\n\nRAW-1\n# Pass 2 of 2\n\nRAW-2");
+    expect(m.outcome.events).toBe(events);
+    expect(m.checked).toBeUndefined();
+  });
+
+  test("candidates.md does not show the pass", () => {
+    const a = candidatesFile([{ n: 1, finding: finding(1), group: null, from: null }]).file.text;
+    expect(candidatesFile([{ n: 1, finding: finding(1, { pass: 2 }), group: null, from: null }]).file.text).toBe(a);
+  });
 });

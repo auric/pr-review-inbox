@@ -13,7 +13,6 @@ import { createJiraSource } from "../../src/server/context/jira";
 import { createLive, type LiveEvent } from "../../src/server/live";
 import {
   ARCHITECTURE_LINES,
-  CALLERS_LINES,
   DEFAULT_PROFILE,
   DOC_SERVERS,
   DOCS_RULE,
@@ -2050,7 +2049,6 @@ describe("language checks", () => {
       expect(plain.schema).toContain('"preexisting"');
       for (const name of ["rl-main", "rl-reviewer"]) {
         expect(plain.agents[name]?.prompt).toContain(`\n${PREEXISTING_LINES.join("\n")}\n`);
-        expect(plain.agents[name]?.prompt).not.toContain(CALLERS_LINES[0]);
         expect(plain.agents[name]?.prompt).not.toContain(ARCHITECTURE_LINES[0]);
       }
       const kept = plain.d.items.filter((i) => i.anchor?.path === "README.md");

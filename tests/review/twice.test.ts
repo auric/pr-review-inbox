@@ -4,7 +4,7 @@
 // docs/plans/review-v2/thorough-review.md WP-T1c: review runs of the variant "twice" with the fake CLI, a temp git remote, and a temp
 // data folder. One test per row of section 3. No test starts the real CLI.
 import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -16,7 +16,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { cachePath } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ProfileInput, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
+import type { ProfileInput, ReviewItemDto, RunDetail, RunDto, Variant } from "../../src/shared/dto";
 import { type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
@@ -90,7 +90,8 @@ async function setup(o: { reviewTimeMs?: number } = {}) {
   const profiles: ProfileInput[] = [
     general,
     { ...general, id: "twice", name: "Twice", variants: ["twice"], reviewer: always },
-    { ...general, id: "lenses3", name: "Lenses twice", variants: ["lenses3", "twice"], reviewer: always },
+    // A stored profile with the removed variant lenses3 (experimental-switches.md ES2).
+    { ...general, id: "lenses3", name: "Lenses twice", variants: ["lenses3", "twice"] as Variant[], reviewer: always },
   ];
   const dir = join(root, "data");
   writeConfig(dir, { baseUrl: "http://127.0.0.1:9", userSlug: FAKE_USER, notifications: false, markAi: false, profiles });
@@ -178,10 +179,10 @@ const alive = (pid: number) => {
 };
 
 describe("twice (catalog)", () => {
-  test("twice needs the variant; lenses3 wins", () => {
+  test("twice needs the variant; the removed name lenses3 does not turn it off", () => {
     expect(twice({ variants: ["twice"] })).toBe(true);
     expect(twice({ variants: [] })).toBe(false);
-    expect(twice({ variants: ["lenses3", "twice"] })).toBe(false);
+    expect(twice({ variants: ["lenses3", "twice"] as Variant[] })).toBe(true);
     expect(twice({ variants: ["twice", "handoff"] })).toBe(true);
   });
 });
@@ -543,28 +544,17 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
   );
 
   test(
-    "lenses3 with twice makes its three passes in one folder, and the log says that twice is off",
+    "a stored profile with the removed lenses3 and twice drops lenses3 and runs both arms (experimental-switches.md ES2)",
     async () => {
       const h = await setup();
       h.runner.write({ fixture: h.stream(RESULT([F(3, "Three.")])) });
-      const spy = spyOn(console, "log");
-      try {
-        const id = h.start("lenses3");
-        const d = await h.done(id);
-        expect(d.run.status).toBe("completed");
-        expect(h.kinds()).toEqual(["find1", "find1", "find1", "verify1"]);
-        expect(d.events.filter((e) => e.tool === "Pass").map((e) => e.note)).toEqual([
-          "Pass 1 of 3: failure paths.",
-          "Pass 2 of 3: contracts and callers.",
-          "Pass 3 of 3: the whole change.",
-        ]);
-        expect(spy.mock.calls.map((c) => String(c[0]))).toContain(
-          `Review run ${id}: the variant twice is off, because lenses3 runs its passes.`,
-        );
-        expect(h.version(id)).toBe(`${REVIEW_PROMPT_VERSION}+lenses3+twice`);
-      } finally {
-        spy.mockRestore();
-      }
+      const id = h.start("lenses3");
+      const d = await h.done(id);
+      expect(d.run.status).toBe("completed");
+      expect(h.kinds().slice(0, 2).sort()).toEqual(["find1", "find2"]);
+      expect(h.kinds().slice(2).sort()).toEqual(["verify1", "verify2"]);
+      expect(d.events.filter((e) => e.tool === "Pass").map((e) => e.note)).toEqual(["Run 1 of 2.", "Run 2 of 2."]);
+      expect(h.version(id)).toBe(`${REVIEW_PROMPT_VERSION}+twice`);
     },
     SLOW,
   );

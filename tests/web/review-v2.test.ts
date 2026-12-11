@@ -30,6 +30,7 @@ import {
   runsText,
   SEVERITY,
   SHOWN_CHECKS,
+  secondLookText,
   VOLUME_LINE,
 } from "../../src/web/review/model";
 import { problems, toDrafts, toProfiles } from "../../src/web/settings/profiles";
@@ -279,6 +280,16 @@ describe("ledger and refuted line", () => {
     expect(runsText(summary({ runs: { count: 2, copies: 1 } }))).toBe("2 runs at once. 1 repeated finding hidden.");
     expect(runsText(summary())).toBeNull();
     expect(runsText(null)).toBeNull();
+  });
+
+  test("a stored run of the removed variant second-look still shows its Run setup line (experimental-switches.md ES1)", () => {
+    expect(secondLookText(summary({ secondLook: { found: 1, costUsd: 0.01 } }))).toBe(
+      "The second run found 1 more candidate before the check.",
+    );
+    expect(secondLookText(summary({ secondLook: { found: 0, failed: "usage_limit" } }))).toBe(
+      "The second run failed (usage_limit). The findings of the first run stay.",
+    );
+    expect(secondLookText(summary())).toBeNull();
   });
 
   test("the run result leaves out the refuted points; a complete v2 run without findings names the checked areas", () => {

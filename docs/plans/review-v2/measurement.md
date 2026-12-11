@@ -83,6 +83,7 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - `src/shared/verdicts.json` has one entry per `VARIANTS` name. `verdictText()` builds the status and usage sentence.
 - `EXPERIMENTAL` help is the description plus that sentence.
 - Tests fail on a missing entry, a hand-written status, a "pass" inside the fold, a sentence over 20 words, or a ledger block that differs.
+- A removed variant loses its entry and its ledger line in the same commit. lenses3, second-look, and verify-scope went on 2026-12-11 (experimental-switches.md ES1 to ES3). Their names stay as plain strings in `ADD_ON` and `VERIFY_ONLY`, so stored results keep their class.
 
 ### B7. Must-find scope (user decision 2026-12-05, "Clean truth, measure later")
 

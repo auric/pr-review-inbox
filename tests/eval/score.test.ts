@@ -23,6 +23,7 @@ import {
   score,
   unionRecall,
 } from "../../scripts/eval/score";
+import { storedClass } from "../../scripts/eval/verdict";
 import { displayGroup } from "../../src/shared/review";
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/score.ts", import.meta.dir)}`);
@@ -1373,6 +1374,14 @@ describe("finder passes (focused-passes.md WP-L2)", () => {
     expect(rows(score(r))).toEqual(want);
     expect(summaryText(r, score(r, g))).toMatch(/\npass 1\s+1\/2\s+50\.0%/);
     expect(summaryText(r, score(r, g))).toMatch(/\nonly pass 1\s+0\/2\s+0\.0%/);
+  });
+
+  test("a stored result of the removed variant lenses3 still scores its three passes and keeps the class arms (ES2)", () => {
+    const r = gresult([c], [run("p", 1, items)]);
+    const old = { ...r, promptVersion: `${r.promptVersion}+lenses3`, profile: { ...r.profile, variants: ["lenses3"] } };
+    expect(rows(score(old, g))).toEqual(rows(score(r, g)));
+    expect(rows(score(old, g))["pass 3"]).toBe("1/2");
+    expect(storedClass(r, old)).toBe("arms");
   });
 
   test("dupShown counts a shown second copy of a claimed must-find, never a hidden one; a one-pass file prints - for the pass rows", () => {

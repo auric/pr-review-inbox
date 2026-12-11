@@ -36,8 +36,9 @@ export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2
 
 export { CLASSES, type Class, STATES, type State } from "../../src/shared/verdicts";
 
-// measurement.md B1: the variants whose extra pass marks its items with pass 2.
-export const ADD_ON: readonly string[] = ["what-else", "second-look", "twice-small", "twice"] satisfies Variant[];
+// measurement.md B1: the variants whose extra pass marks its items with pass 2. The removed variant "second-look" stays in the list, so
+// a stored result with it keeps its class.
+export const ADD_ON: readonly string[] = [...(["what-else", "twice-small", "twice"] satisfies Variant[]), "second-look"];
 
 // measurement.md B1: the class of an arm from its variants. show-unsure is in VERIFY_ONLY, but it only changes the display, so it rescores.
 // No variant: arms. Throws on variants of different classes.

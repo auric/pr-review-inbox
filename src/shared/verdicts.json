@@ -80,32 +80,6 @@
     "source": null,
     "reason": "The current eval sets cannot measure it."
   },
-  "lenses3": {
-    "state": "fail-cost",
-    "class": "arms",
-    "d": {
-      "value": 0.125,
-      "low": -0.035714,
-      "high": 0.304348
-    },
-    "c": {
-      "value": 4.721967,
-      "low": 4.183155,
-      "high": 5.381806
-    },
-    "j": {
-      "value": 0.25,
-      "low": -0.3,
-      "high": 0.888889
-    },
-    "costKind": "whole run",
-    "cases": 10,
-    "repeats": 1,
-    "design": true,
-    "recorded": "2026-12-02",
-    "source": "stored",
-    "reason": null
-  },
   "obligations": {
     "state": "inconclusive",
     "class": "replay",
@@ -160,32 +134,6 @@
     "recorded": "2026-12-10",
     "source": null,
     "reason": "It is the control arm of a probe only."
-  },
-  "second-look": {
-    "state": "fail-cost",
-    "class": "addon",
-    "d": {
-      "value": 0.107143,
-      "low": 0,
-      "high": 0.217391
-    },
-    "c": {
-      "value": 2.000459,
-      "low": 1.617039,
-      "high": 2.521008
-    },
-    "j": {
-      "value": -0.25,
-      "low": -0.5,
-      "high": 0
-    },
-    "costKind": "whole run",
-    "cases": 10,
-    "repeats": 1,
-    "design": true,
-    "recorded": "2026-12-02",
-    "source": "stored",
-    "reason": null
   },
   "show-unsure": {
     "state": "inconclusive",
@@ -334,32 +282,6 @@
     "design": true,
     "recorded": "2026-12-02",
     "source": "stored",
-    "reason": null
-  },
-  "verify-scope": {
-    "state": "inconclusive",
-    "class": "replay",
-    "d": {
-      "value": 0.008333,
-      "low": -0.020548,
-      "high": 0.043478
-    },
-    "c": {
-      "value": 0.999141,
-      "low": 0.988981,
-      "high": 1.011084
-    },
-    "j": {
-      "value": 0.073171,
-      "low": 0.021739,
-      "high": 0.138298
-    },
-    "costKind": "whole run",
-    "cases": 41,
-    "repeats": 2,
-    "design": true,
-    "recorded": "2026-12-04",
-    "source": "wave",
     "reason": null
   },
   "what-else": {

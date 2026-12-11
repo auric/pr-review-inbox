@@ -579,15 +579,16 @@ describe("eval:ab arguments", () => {
     const gate = ["--review-only", "--clean", "8", "--repeat", "2"];
     expect(parseAb([...gate, "--candidate-variants", "handoff"])).toMatchObject({ variants: ["handoff"], repeat: "2", reviewOnly: true });
     // Prompt 2.9 ships "preexisting" and "risk-check" as defaults, so their names are retired. The variants that failed their gates
-    // were removed on 2026-11-27 and 2026-11-28.
+    // were removed on 2026-11-27 and 2026-11-28. The Experimental switches of experimental-switches.md ES1 to ES3 went on 2026-12-11.
     for (const retired of [
       ...["signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check"],
       ...["broad", "verify2", "security2", "security2-verify", "refute-issue", "runs3"],
       ...["callers", "classes", "parts", "minor-fold", "codegraph"],
+      ...["second-look", "lenses3", "verify-scope"],
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, blind-spots, git-history, handoff, lenses3, obligations, recheck, recheck-plain, second-look, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-scope, what-else.",
+          "--variants must be a comma list of architecture, blind-spots, git-history, handoff, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, what-else.",
         ),
       });
   });
@@ -652,11 +653,6 @@ describe("eval:ab arguments", () => {
     expect(parseAb(["--candidate-replay", "--candidate-variants", "obligations"])).toMatchObject({
       replay: true,
       variants: ["obligations"],
-    });
-    // The miss analysis of 2026-11-28: verify-scope changes only the verify prompts.
-    expect(parseAb(["--candidate-replay", "--candidate-variants", "verify-scope"])).toMatchObject({
-      replay: true,
-      variants: ["verify-scope"],
     });
     // --effort changes both sides, so the finder of the replay matches its baseline.
     expect(parseAb(["--candidate-replay", "--effort", "medium"])).toMatchObject({ replay: true });

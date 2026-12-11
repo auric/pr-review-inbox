@@ -306,9 +306,10 @@ export function evalProfile(o: Options) {
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
 type Recorded = { kind: "find" | "verify"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
-// variants "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
+// variants "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "recheck", "recheck-plain", "show-unsure", "verify-scope"] satisfies Variant[]),
+  ...(["obligations", "recheck", "recheck-plain", "show-unsure"] satisfies Variant[]),
+  "verify-scope",
   "refute-issue",
   "security2-verify",
   "verify2",
@@ -952,7 +953,6 @@ async function runCase(
             obligations: { listed: ob.listed, met: ob.met, deferred: ob.deferred, covered: ob.covered, found: ob.found, open: ob.open },
           }),
           ...(r.summary?.runs !== undefined && { runs: r.summary.runs }),
-          ...(r.summary?.secondLook !== undefined && { secondLook: r.summary.secondLook }),
           ...(r.summary?.whatElse !== undefined && { whatElse: r.summary.whatElse }),
           ...(r.summary?.twiceSmall !== undefined && { twiceSmall: r.summary.twiceSmall }),
           ...(r.summary?.unreadFiles !== undefined && { unreadFiles: r.summary.unreadFiles }),

@@ -312,17 +312,14 @@ export const withVariant = (list: readonly Variant[], v: Variant, on: boolean): 
 // The switches of the closed "Experimental" fold of each profile: variant, label, description. The help adds the recorded verdict
 // (src/shared/verdicts.json). A description never states a measured result.
 const FOLD: readonly (readonly [Extract<Variant, Part>, string, string])[] = [
-  ["lenses3", "Three focused passes", "Three passes, each with a different focus, then one merged list."],
   ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run."],
   ["architecture", "Design rules", "Adds rules for design problems."],
   ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria."],
-  ["second-look", "Second look", "After the review, one more run reads the findings and looks only for missed problems."],
   [
     "what-else",
     "What else?",
-    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Replaces Second look. Three focused passes and Thorough review turn it off.",
+    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off.",
   ],
-  ["verify-scope", "Check scope", "The check keeps a finding that it cannot disprove, and treats a contradicting doc as a defect."],
   ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
   [
     "show-unsure",
@@ -512,13 +509,10 @@ export type Part =
   | "history"
   | "experimental"
   | "advanced"
-  | "lenses3"
   | "handoff"
   | "architecture"
   | "obligations"
-  | "second-look"
   | "what-else"
-  | "verify-scope"
   | "spec-focus"
   | "show-unsure"
   | "blind-spots"

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the opt-in variants "verify-scope" (verify prompts only)
-// and "spec-focus" (finder prompts only). Pure parts only. The default prompt bytes stay pinned in prompt.test.ts.
+// The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the opt-in variant "spec-focus" (finder prompts only). The
+// variant "verify-scope" was removed on 2026-12-11 (experimental-switches.md ES3). Pure parts only. The default prompt bytes stay pinned
+// in prompt.test.ts.
 import { describe, expect, test } from "bun:test";
 import {
   architecture,
@@ -17,11 +18,8 @@ import {
   salvageAgent,
   sharedRules,
   specFocus,
-  VERIFY_SCOPE_DOCS,
-  VERIFY_SCOPE_UNSURE,
   verifierAgent,
   verifyAgent,
-  verifyScope,
 } from "../../src/server/review/catalog";
 import type { Variant } from "../../src/shared/dto";
 import { REVIEW_PROMPT_VERSION } from "../../src/shared/review";
@@ -45,8 +43,6 @@ const FULL: ReviewContext = {
   plan: false,
 };
 const CONTEXTS = [NO_CONTEXT, FULL, { ...FULL, rereview: true }];
-const UNSURE = "unsure: the code that you can read neither confirms nor refutes it. In reason, name what is missing.";
-const LAST_ITEM = `- ${DO_NOT_FLAG.at(-1)}`;
 const reviews = SHIPPED_PROFILES.filter((p) => !p.explain);
 const flags = [
   [false, false],
@@ -62,41 +58,20 @@ function onlyAdded(base: string[], got: string[], added: string[]) {
   expect(got).toHaveLength(base.length + added.length);
 }
 
-describe("variant verify-scope (miss analysis 2026-11-28)", () => {
-  test("no shipped profile has it", () => {
-    for (const p of SHIPPED_PROFILES) expect(verifyScope(p)).toBe(false);
-  });
-
-  test("both verify prompts get the unsure lines after the unsure line and the doc lines after the do-not-flag list", () => {
-    for (const p of reviews)
-      for (const c of CONTEXTS)
-        for (const [q, r] of flags)
-          for (const build of [(x: Shipped) => verifyAgent(x, c, q, r), (x: Shipped) => verifierAgent(x, c, q, r)]) {
-            const base = lines(build(p).prompt);
-            const got = lines(build(withV(p, "verify-scope")).prompt);
-            const u = got.indexOf(UNSURE);
-            expect(got.slice(u + 1, u + 1 + VERIFY_SCOPE_UNSURE.length)).toEqual(VERIFY_SCOPE_UNSURE);
-            const d = got.indexOf(LAST_ITEM);
-            expect(got.slice(d + 1, d + 1 + VERIFY_SCOPE_DOCS.length)).toEqual(VERIFY_SCOPE_DOCS);
-            onlyAdded(base, got, [...VERIFY_SCOPE_UNSURE, ...VERIFY_SCOPE_DOCS]);
-          }
-  });
-
-  test("it touches no finder prompt and keeps the do-not-flag list", () => {
+describe("the removed variant verify-scope (experimental-switches.md ES3)", () => {
+  test("a profile that still lists it gets the default verify prompts, finder prompts, and prompt version", () => {
     for (const p of reviews) {
-      const on = withV(p, "verify-scope");
+      const on = withV(p, "verify-scope" as Variant);
       for (const c of CONTEXTS) {
+        for (const [q, r] of flags) {
+          expect(verifyAgent(on, c, q, r).prompt).toBe(verifyAgent(p, c, q, r).prompt);
+          expect(verifierAgent(on, c, q, r).prompt).toBe(verifierAgent(p, c, q, r).prompt);
+        }
         expect(mainAgent(on, c).prompt).toBe(mainAgent(p, c).prompt);
         expect(reviewerAgent(on, c).prompt).toBe(reviewerAgent(p, c).prompt);
       }
-      expect(salvageAgent(on).prompt).toBe(salvageAgent(p).prompt);
-      expect(sharedRules(on)).toEqual(sharedRules(p));
     }
     expect(DO_NOT_FLAG[0]).toBe("style, naming, formatting, or comment wording");
-  });
-
-  test("the prompt version gets +verify-scope", () => {
-    expect(promptVersion(withV(general, "verify-scope"))).toBe(`${REVIEW_PROMPT_VERSION}+verify-scope`);
   });
 });
 
@@ -133,14 +108,14 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
     }
   });
 
-  test("the prompt version gets +spec-focus, and both variants sort", () => {
+  test("the prompt version gets +spec-focus, and the variants sort", () => {
     expect(promptVersion(withV(general, "spec-focus"))).toBe(`${REVIEW_PROMPT_VERSION}+spec-focus`);
-    expect(promptVersion(withV(general, "verify-scope", "spec-focus"))).toBe(`${REVIEW_PROMPT_VERSION}+spec-focus+verify-scope`);
+    expect(promptVersion(withV(general, "spec-focus", "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+spec-focus`);
   });
 });
 
 test("ASD-STE100: every new line has at most 20 words in a sentence", () => {
-  const all = [...VERIFY_SCOPE_UNSURE, ...VERIFY_SCOPE_DOCS, ...SPEC_FOCUS_LINES];
+  const all = [...SPEC_FOCUS_LINES];
   const long = all.flatMap((l) => l.split(/(?<=[.!?:])\s+/)).filter((s) => s.split(/\s+/).length > 20);
   expect(long).toEqual([]);
 });

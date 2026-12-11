@@ -872,11 +872,9 @@ describe("review v3 prompt switches", () => {
       "blind-spots",
       "git-history",
       "handoff",
-      "lenses3",
       "obligations",
       "recheck",
       "recheck-plain",
-      "second-look",
       "show-unsure",
       "spec-focus",
       "stack",
@@ -884,7 +882,6 @@ describe("review v3 prompt switches", () => {
       "submodules",
       "twice",
       "twice-small",
-      "verify-scope",
       "what-else",
     ]);
     const { variants: _, ...old } = general;
@@ -897,6 +894,8 @@ describe("review v3 prompt switches", () => {
     retired.push("broad", "verify2", "security2", "security2-verify", "refute-issue", "runs3");
     // Removed 2026-11-28 (docs/plans/review-v2/review-ledger.md).
     retired.push("callers", "classes", "parts", "minor-fold", "codegraph");
+    // Removed 2026-12-11 (docs/plans/review-v2/experimental-switches.md ES1).
+    retired.push("second-look", "lenses3", "verify-scope");
     expect(
       profileInput.parse({ ...old, variants: ["handoff", ...retired.slice(-5), "bogus", 7, "architecture", "handoff"] }).variants,
     ).toEqual(["architecture", "handoff"]);
@@ -907,7 +906,7 @@ describe("review v3 prompt switches", () => {
     const revisions = [
       general,
       withVariants("architecture"),
-      withVariants("lenses3"),
+      withVariants("blind-spots"),
       withVariants("handoff"),
       withVariants("git-history"),
     ].map(profileRevision);

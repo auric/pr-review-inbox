@@ -10,8 +10,6 @@ import {
   gitHistory,
   gitToolLines,
   HISTORY_LINES,
-  LENS_LINES,
-  type Lens,
   mainAgent,
   NO_CONTEXT,
   promptVersion,
@@ -34,7 +32,7 @@ const GOAL: ReviewContext = { ...NO_CONTEXT, taskFile: true, goal: true, prConte
 const REREVIEW: ReviewContext = { ...NO_CONTEXT, rereview: true };
 const CONTEXTS = [NO_CONTEXT, GOAL, REREVIEW];
 const lines = (prompt: string) => prompt.split("\n");
-const finders = (p: Shipped, c: ReviewContext, lens: Lens | null = null) => [mainAgent(p, c, lens), reviewerAgent(p, c, lens)];
+const finders = (p: Shipped, c: ReviewContext) => [mainAgent(p, c), reviewerAgent(p, c)];
 const others = (p: Shipped, c: ReviewContext) => [
   explainAgent(p),
   verifyAgent(p, c),
@@ -61,7 +59,7 @@ describe("variant git-history (git-history.md WP-GH1)", () => {
     }
   });
 
-  test("AC-GH2: rl-main and rl-reviewer hold the block once, in one piece, after ARCHITECTURE_LINES and before the lens lines", () => {
+  test("AC-GH2: rl-main and rl-reviewer hold the block once, in one piece, after ARCHITECTURE_LINES", () => {
     for (const p of reviewProfiles)
       for (const c of CONTEXTS) {
         const base = finders(p, c);
@@ -75,11 +73,6 @@ describe("variant git-history (git-history.md WP-GH1)", () => {
           const s = lines(stacked[i]?.prompt ?? "");
           expect(once(s)).toBe(at(s, ARCHITECTURE_LINES) + ARCHITECTURE_LINES.length);
         }
-        for (const lens of ["failure", "contract", "system"] as const)
-          for (const a of finders(withV(p, "lenses3", "git-history"), c, lens)) {
-            const l = lines(a.prompt);
-            expect(at(l, LENS_LINES[lens])).toBe(once(l) + HISTORY_LINES.length);
-          }
       }
   });
 

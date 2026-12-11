@@ -17,7 +17,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { diffArgs } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ProfileInput, RunDetail, RunDto } from "../../src/shared/dto";
+import type { ProfileInput, RunDetail, RunDto, Variant } from "../../src/shared/dto";
 import { REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
@@ -42,7 +42,7 @@ const NONE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 const RESULT = { summary: "One line.", risks: [], questions: [], coverage: NONE, findings: [] };
 
 describe("twiceSmall (the size gate)", () => {
-  test("arm 2 runs up to the limit; twice and lenses3 win; the variant alone turns it on", () => {
+  test("arm 2 runs up to the limit; twice wins; the variant alone turns it on; the removed name lenses3 does nothing", () => {
     expect(TWICE_SMALL_MAX_LINES).toBe(650);
     const on = { variants: ["twice-small" as const] };
     expect(twiceSmall(on, 0)).toEqual({ lines: 0, max: 650, ran: true });
@@ -52,7 +52,7 @@ describe("twiceSmall (the size gate)", () => {
     expect(twiceSmall({ variants: [] }, 10)).toBeNull();
     expect(twiceSmall({ variants: ["twice", "twice-small"] }, 10)).toBeNull();
     expect(twice({ variants: ["twice", "twice-small"] })).toBe(true);
-    expect(twiceSmall({ variants: ["lenses3", "twice-small"] }, 10)).toBeNull();
+    expect(twiceSmall({ variants: ["lenses3", "twice-small"] as Variant[] }, 10)).toEqual({ lines: 10, max: 650, ran: true });
     expect(twice({ variants: ["twice-small"] })).toBe(false);
   });
 });

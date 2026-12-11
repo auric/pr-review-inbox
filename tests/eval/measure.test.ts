@@ -264,10 +264,10 @@ describe("arms and classes (measurement.md B1)", () => {
     expect(classOf(["obligations", "verify-scope"])).toBe("replay");
     // show-unsure is in VERIFY_ONLY, but it rescores.
     expect(classOf(["show-unsure"])).toBe("rescore");
-    expect(classOf(["lenses3", "handoff"])).toBe("arms");
+    expect(classOf(["architecture", "handoff"])).toBe("arms");
     expect(classOf([])).toBe("arms");
-    expect(() => classOf(["what-else", "lenses3"])).toThrow("Refused: the variants what-else, lenses3 have different classes");
-    expect(() => parseArm("what-else+verify-scope@all", 1)).toThrow("different classes (addon, replay)");
+    expect(() => classOf(["what-else", "architecture"])).toThrow("Refused: the variants what-else, architecture have different classes");
+    expect(() => parseArm("what-else+obligations@all", 1)).toThrow("different classes (addon, replay)");
   });
 
   test("the arm parser: variants, subsets, folders, and refusals", () => {
@@ -279,7 +279,11 @@ describe("arms and classes (measurement.md B1)", () => {
       subset: { kind: "out", file: resolve("C:/x/p10.json") },
       cls: "addon",
     });
-    expect(parseArm("lenses3+handoff@large", 2)).toMatchObject({ dir: "arm2-lenses3+handoff", subset: { kind: "large" }, cls: "arms" });
+    expect(parseArm("architecture+handoff@large", 2)).toMatchObject({
+      dir: "arm2-architecture+handoff",
+      subset: { kind: "large" },
+      cls: "arms",
+    });
     for (const bad of ["what-else", "what-else@", "what-else@in", "what-else@all:x", "nope@all", "what-else+what-else@all"])
       expect(() => parseArm(bad, 1)).toThrow("Refused:");
   });
@@ -288,7 +292,7 @@ describe("arms and classes (measurement.md B1)", () => {
     const plain = synth(ids, [], 1);
     expect(storedClass(plain, synth(ids, ["what-else"], 1))).toBe("addon");
     expect(storedClass(plain, plain)).toBe("arms");
-    expect(storedClass(synth(ids, ["lenses3"], 1), synth(ids, ["lenses3", "verify-scope"], 1))).toBe("replay");
+    expect(storedClass(synth(ids, ["architecture"], 1), synth(ids, ["architecture", "verify-scope"], 1))).toBe("replay");
     expect(storedClass(plain, { ...plain, unsureShown: true })).toBe("rescore");
     expect(chosenClass(undefined, "addon")).toBe("addon");
     expect(chosenClass("arms", "addon")).toBe("arms");
@@ -321,11 +325,13 @@ describe("arms and classes (measurement.md B1)", () => {
   });
 
   test("the options: --real needs --model, --real and --runner refuse each other, and --blocks keeps the --repeat limit", () => {
-    const base = ["--arms", "lenses3@all", "--blocks", "2", "--results", "r"];
+    const base = ["--arms", "architecture@all", "--blocks", "2", "--results", "r"];
     expect(parseMeasure([...base, "--real"])).toEqual({ error: "--real needs --model, so each run pins the same model." });
     expect(parseMeasure([...base, ...runner])).toEqual({ error: "--real needs --model, so each run pins the same model." });
     expect(parseMeasure([...base, "--model", "opus", "--real", ...runner])).toEqual({ error: "Pass --real or --runner, not both." });
-    expect(parseMeasure(["--arms", "lenses3@all", "--blocks", "11", "--results", "r"])).toEqual({ error: "--blocks must be 1 to 10." });
+    expect(parseMeasure(["--arms", "architecture@all", "--blocks", "11", "--results", "r"])).toEqual({
+      error: "--blocks must be 1 to 10.",
+    });
     expect(parseMeasure([...base, "--effort", "huge"])).toMatchObject({ error: expect.stringContaining("--effort must be one of") });
     expect(parseMeasure(base)).toMatchObject({ real: false, model: null, effort: "medium", blocks: 2 });
   });
@@ -385,7 +391,7 @@ describe("block order and arm states (measurement.md B2)", () => {
       effort: "medium",
       design: null,
       control: { cases: "h", count: 2 },
-      arms: [{ part: "arm1", name: "lenses3@all", variants: ["lenses3"], class: "arms" as const, cases: "h", count: 2 }],
+      arms: [{ part: "arm1", name: "architecture@all", variants: ["architecture"], class: "arms" as const, cases: "h", count: 2 }],
     };
     expect(planRefusal(key, key)).toBeNull();
     expect(planRefusal(key, { ...key, model: null })).toBeNull();
@@ -395,7 +401,7 @@ describe("block order and arm states (measurement.md B2)", () => {
     expect(planRefusal(key, { ...key, model: "sonnet" })).toContain("--model opus");
     expect(planRefusal(key, { ...key, effort: "high" })).toContain("--effort medium");
     expect(planRefusal(key, { ...key, design: "d" })).toContain("another --design set");
-    expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: lenses3@all");
+    expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: architecture@all");
   });
 });
 
@@ -480,7 +486,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     const deps: Deps = { run: fail, label: fail, check: fail, checkout: fail, verdict: DEPS.verdict };
     const host = caseFile("dry-host", [nat.host]);
     const { code, text } = await capture(() =>
-      main(["--arms", `what-else@out:${host},verify-scope@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
+      main(["--arms", `what-else@out:${host},obligations@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
     );
     expect(code).toBe(2);
     expect(existsSync(results)).toBe(false);
@@ -488,10 +494,10 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     expect(text).toContain("Control: the shipped profile without a variant, 2 cases.");
     expect(text).toContain("Arm 1 what-else@out: class addon, 1 case.");
     expect(text).toContain("Arm 3 show-unsure@in: class rescore, 1 case, no run (eval:rescore --show-unsure of the control).");
-    expect(text).toContain("Block 1: control, arm 2 verify-scope@all, arm 3 show-unsure@in, arm 1 what-else@out.");
-    expect(text).toContain("Block 2: arm 1 what-else@out, control, arm 2 verify-scope@all, arm 3 show-unsure@in.");
+    expect(text).toContain("Block 1: control, arm 2 obligations@all, arm 3 show-unsure@in, arm 1 what-else@out.");
+    expect(text).toContain("Block 2: arm 1 what-else@out, control, arm 2 obligations@all, arm 3 show-unsure@in.");
     expect(text).toContain(
-      "Runs per block: 5 (control 2, arm 1 what-else@out 1, arm 2 verify-scope@all 2, arm 3 show-unsure@in 0). Total runs: 10 at most.",
+      "Runs per block: 5 (control 2, arm 1 what-else@out 1, arm 2 obligations@all 2, arm 3 show-unsure@in 0). Total runs: 10 at most.",
     );
     expect(text).toContain("arm3-show-unsure/rescore.json");
     noCaseId(text);
@@ -504,37 +510,37 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const host = caseFile("wave-host", [nat.host]);
       // The steps print case IDs: the output guard replaces each one.
       const { deps, calls } = standIns({ leak: true });
-      const arms = `lenses3@all,verify-scope@all,show-unsure@all,what-else@in:${host}`;
+      const arms = `architecture@all,obligations@all,show-unsure@all,what-else@in:${host}`;
       const { code, text } = await capture(() => main(argv(results, arms), deps));
       expect(code).toBe(0);
       const controlFile = fileIn(join(results, "control"));
       const r = runs(calls);
       expect(r.map((c) => `${c.part}#${c.repeat}`)).toEqual([
         "control#1",
-        "arm2-verify-scope#1",
-        "arm1-lenses3#1",
+        "arm2-obligations#1",
+        "arm1-architecture#1",
         "arm4-what-else#1",
         "arm4-what-else#2",
-        "arm1-lenses3#2",
+        "arm1-architecture#2",
         "control#2",
-        "arm2-verify-scope#2",
+        "arm2-obligations#2",
       ]);
       expect(r.map((c) => c.resume)).toEqual([false, false, false, false, true, true, true, true]);
-      expect(r.filter((c) => c.part === "arm2-verify-scope").map((c) => c.replay)).toEqual([controlFile, controlFile]);
-      expect(r.filter((c) => c.part !== "arm2-verify-scope").every((c) => c.replay === null)).toBe(true);
+      expect(r.filter((c) => c.part === "arm2-obligations").map((c) => c.replay)).toEqual([controlFile, controlFile]);
+      expect(r.filter((c) => c.part !== "arm2-obligations").every((c) => c.replay === null)).toBe(true);
       expect(r.find((c) => c.part === "control")?.variants).toEqual([]);
       expect(r.find((c) => c.part === "arm4-what-else")?.cases).toBe(1);
       const labels = calls.filter((c) => c.kind === "label").map((c) => c.part);
       expect(labels).toEqual([
         "control",
-        "arm2-verify-scope",
+        "arm2-obligations",
         "arm3-show-unsure",
-        "arm1-lenses3",
+        "arm1-architecture",
         "arm4-what-else",
         "arm4-what-else",
-        "arm1-lenses3",
+        "arm1-architecture",
         "control",
-        "arm2-verify-scope",
+        "arm2-obligations",
         "arm3-show-unsure",
       ]);
       const rescored = read(join(results, "arm3-show-unsure", "rescore.json"));
@@ -561,8 +567,8 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         control: { cases: casesHash(ids), count: 2 },
       });
       expect(plan.arms.map((a) => [a.name, a.class, a.count])).toEqual([
-        ["lenses3@all", "arms", 2],
-        ["verify-scope@all", "replay", 2],
+        ["architecture@all", "arms", 2],
+        ["obligations@all", "replay", 2],
         ["show-unsure@all", "rescore", 2],
         ["what-else@in", "addon", 1],
       ]);
@@ -593,19 +599,19 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const results = folder("limit");
       let cut = true;
       const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 && cut });
-      const first = await capture(() => main(argv(results, "lenses3@all,verify-scope@all"), s1.deps));
+      const first = await capture(() => main(argv(results, "architecture@all,obligations@all"), s1.deps));
       expect(first.code).toBe(3);
       expect(first.text).toContain("The usage limit is reached: control, block 2, step run. The state is saved.");
       expect(steps(results)).toEqual({ control: "running(2)", arm1: "ran(2)", arm2: "next(2)" });
       cut = false;
       const s2 = standIns();
-      const second = await capture(() => main(argv(results, "lenses3@all,verify-scope@all"), s2.deps));
+      const second = await capture(() => main(argv(results, "architecture@all,obligations@all"), s2.deps));
       expect(second.code).toBe(0);
       expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}${c.resume ? " resume" : ""}`)).toEqual([
         "control#2 resume",
-        "arm2-verify-scope#2 resume",
+        "arm2-obligations#2 resume",
       ]);
-      expect(s2.calls.filter((c) => c.kind === "label").map((c) => c.part)).toEqual(["arm1-lenses3", "control", "arm2-verify-scope"]);
+      expect(s2.calls.filter((c) => c.kind === "label").map((c) => c.part)).toEqual(["arm1-architecture", "control", "arm2-obligations"]);
       const control = read(fileIn(join(results, "control")));
       expect(control.runs.every(keptRun)).toBe(true);
       expect(control.runs.length).toBe(4);
@@ -619,15 +625,15 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     "a usage limit of eval:label (exit 3) saves ran(b); the rerun labels again and runs no case",
     async () => {
       const results = folder("label-limit");
-      const s1 = standIns({ labelCode: (part, n) => (part === "arm1-lenses3" && n === 2 ? 3 : 0) });
-      const first = await capture(() => main(argv(results, "lenses3@all"), s1.deps));
+      const s1 = standIns({ labelCode: (part, n) => (part === "arm1-architecture" && n === 2 ? 3 : 0) });
+      const first = await capture(() => main(argv(results, "architecture@all"), s1.deps));
       expect(first.code).toBe(3);
-      expect(first.text).toContain("The usage limit is reached: arm 1 lenses3@all, block 1, step label.");
+      expect(first.text).toContain("The usage limit is reached: arm 1 architecture@all, block 1, step label.");
       expect(steps(results)).toEqual({ control: "labelled(1)", arm1: "ran(1)" });
       const s2 = standIns();
-      expect((await capture(() => main(argv(results, "lenses3@all"), s2.deps))).code).toBe(0);
-      expect(s2.calls.slice(0, 1)).toEqual([{ kind: "label", part: "arm1-lenses3" }]);
-      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual(["arm1-lenses3#2", "control#2"]);
+      expect((await capture(() => main(argv(results, "architecture@all"), s2.deps))).code).toBe(0);
+      expect(s2.calls.slice(0, 1)).toEqual([{ kind: "label", part: "arm1-architecture" }]);
+      expect(runs(s2.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual(["arm1-architecture#2", "control#2"]);
     },
     SLOW,
   );
@@ -643,20 +649,20 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         let n = 0;
         // plan.json and its check take the first two calls. Block 2 sees the change.
         const s = standIns({ checkout: () => (++n <= 2 ? { commit: "abc123", dirty: false } : change) });
-        const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+        const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
         expect(code).toBe(2);
         expect(text).toContain("Refused: the wave runs at commit abc123, but the checkout is at");
         expect(runs(s.calls).map((c) => c.repeat)).toEqual([1, 1]);
         expect(steps(results)).toEqual({ control: "next(2)", arm1: "next(2)" });
         // The rerun at the changed checkout is refused before any run.
         const again = standIns({ checkout: () => change });
-        expect((await capture(() => main(argv(results, "lenses3@all"), again.deps))).code).toBe(2);
+        expect((await capture(() => main(argv(results, "architecture@all"), again.deps))).code).toBe(2);
         expect(again.calls).toEqual([]);
       }
       const results = folder("cli");
       let k = 0;
       const s = standIns({ version: () => (++k > 1 ? "2.1.301" : "2.1.300") });
-      const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+      const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
       expect(code).toBe(0);
       expect(text).toContain("Warning: the wave started with CLI 2.1.300. Block 2 runs CLI 2.1.301.");
     },
@@ -667,7 +673,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     const results = folder("tracked");
     let n = 0;
     const s = standIns({ checkout: () => ({ commit: "abc123", dirty: ++n > 1 }) });
-    const { code, text } = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+    const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
     expect(code).toBe(2);
     expect(text).toContain("Refused: the results folder changes the git state of this checkout.");
     expect(existsSync(join(results, "plan.json"))).toBe(false);
@@ -681,14 +687,14 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("mismatch");
       const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
-      expect((await capture(() => main(argv(results, "lenses3@all"), s.deps))).code).toBe(3);
+      expect((await capture(() => main(argv(results, "architecture@all"), s.deps))).code).toBe(3);
       const host = caseFile("mismatch-host", [nat.host]);
       const variants = [
-        argv(results, "lenses3@all").map((x) => (x === "2" ? "3" : x)),
-        argv(results, "lenses3@all", ["--effort", "high"]),
-        argv(results, "lenses3@all").map((x) => (x === "opus" ? "sonnet" : x)),
+        argv(results, "architecture@all").map((x) => (x === "2" ? "3" : x)),
+        argv(results, "architecture@all", ["--effort", "high"]),
+        argv(results, "architecture@all").map((x) => (x === "opus" ? "sonnet" : x)),
         argv(results, "spec-focus@all"),
-        argv(results, `lenses3@in:${host}`),
+        argv(results, `architecture@in:${host}`),
       ];
       for (const a of variants) {
         const again = standIns();
@@ -706,22 +712,22 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     mkdirSync(results);
     writeFileSync(join(results, "stored.json"), JSON.stringify(synth(ids, [], 1)));
     const s = standIns();
-    const real = await capture(() => main(argv(results, "lenses3@all"), s.deps));
+    const real = await capture(() => main(argv(results, "architecture@all"), s.deps));
     expect(real.code).toBe(2);
     expect(real.text).toContain(
       "Refused: the results folder holds 1 result file that this wave did not make. New runs never pool with stored runs.",
     );
     expect(s.calls).toEqual([]);
-    const dry = await capture(() => main(["--arms", "lenses3@all", "--blocks", "2", "--results", results], s.deps));
+    const dry = await capture(() => main(["--arms", "architecture@all", "--blocks", "2", "--results", results], s.deps));
     expect(dry.code).toBe(2);
     expect(dry.text).toContain("Refused: the results folder holds 1 result file");
     // A stored file copied into the folder of the control after the plan: it is older than plan.json.
     const cut = folder("foreign-cut");
     const s1 = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
-    expect((await capture(() => main(argv(cut, "lenses3@all"), s1.deps))).code).toBe(3);
+    expect((await capture(() => main(argv(cut, "architecture@all"), s1.deps))).code).toBe(3);
     writeFileSync(join(cut, "control", "old.json"), JSON.stringify(synth(ids, [], 1, "2026-01-01T00:00:00.000Z")));
     const s2 = standIns();
-    const again = await capture(() => main(argv(cut, "lenses3@all"), s2.deps));
+    const again = await capture(() => main(argv(cut, "architecture@all"), s2.deps));
     expect(again.code).toBe(2);
     expect(again.text).toContain("Refused: the results folder holds 1 result file");
     expect(s2.calls).toEqual([]);
@@ -732,14 +738,14 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("stop");
       const host = caseFile("stop-host", [nat.host]);
-      // lenses3 costs 3 times the control: fail-cost after block 1 with the real verdict.
-      const s = standIns({ cost: { lenses3: 3 } });
-      const arms = `lenses3@all,spec-focus@in:${host}`;
+      // architecture costs 3 times the control: fail-cost after block 1 with the real verdict.
+      const s = standIns({ cost: { architecture: 3 } });
+      const arms = `architecture@all,spec-focus@in:${host}`;
       const { code, text } = await capture(() => main(argv(results, arms), s.deps));
       expect(code).toBe(0);
       expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}:${c.cases}`)).toEqual([
         "control#1:2",
-        "arm1-lenses3#1:2",
+        "arm1-architecture#1:2",
         "arm2-spec-focus#1:1",
         "arm2-spec-focus#2:1",
         "control#2:2",
@@ -749,7 +755,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         arm1: "stopped(fail-cost, block 1)",
         arm2: "final(not-measured, block 2)",
       });
-      expect(text).toContain("[block 1/2] arm 1 lenses3@all: verdict fail-cost, stopped(fail-cost, block 1)");
+      expect(text).toContain("[block 1/2] arm 1 architecture@all: verdict fail-cost, stopped(fail-cost, block 1)");
       expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
         ["arm1", 1, "fail-cost"],
         ["arm2", 1, "not-measured"],
@@ -758,7 +764,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", results], s.deps));
       expect(dry.code).toBe(2);
       expect(dry.text).toContain(
-        "Saved state: control final(done, block 2); arm 1 lenses3@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
+        "Saved state: control final(done, block 2); arm 1 architecture@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
       );
       expect(dry.text).toContain(
         "Open label work: 0 matcher chunk pairs or more, 0 findings without a judge label, 0 cases without calibration.",
@@ -781,7 +787,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
             : { state: "inconclusive", why: "Not final.", text: "Verdict: inconclusive." };
         },
       });
-      expect((await capture(() => main(argv(results, "lenses3@all"), s.deps))).code).toBe(0);
+      expect((await capture(() => main(argv(results, "architecture@all"), s.deps))).code).toBe(0);
       expect(finals).toEqual([false, true]);
       expect(steps(results).arm1).toBe("final(pass, block 2)");
     },
@@ -814,11 +820,11 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
       const before = snapshot(TMP);
       const repoResults = snapshot(join(ROOT, "eval-results"));
       const deps: Deps = { ...DEPS, checkout: async () => ({ commit: "abc123", dirty: false }) };
-      const { code, text } = await capture(() => main(argv(results, `spec-focus@in:${clean},verify-scope@in:${clean}`), deps));
+      const { code, text } = await capture(() => main(argv(results, `spec-focus@in:${clean},recheck@in:${clean}`), deps));
       expect(text).not.toContain("The usage limit");
       expect(code).toBe(0);
       const control = fileIn(join(results, "control"));
-      const replay = fileIn(join(results, "arm2-verify-scope"));
+      const replay = fileIn(join(results, "arm2-recheck"));
       const spec = fileIn(join(results, "arm1-spec-focus"));
       for (const f of [control, replay, spec]) {
         const r = read(f);
@@ -829,7 +835,7 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
         expect(r.requested?.effort).toBe("medium");
       }
       expect(read(replay).requested?.replayOf).toBe(basename(control));
-      expect(read(replay).profile.variants).toEqual(["verify-scope"]);
+      expect(read(replay).profile.variants).toEqual(["recheck"]);
       expect(read(spec).profile.variants).toEqual(["spec-focus"]);
       expect(read(control).profile.variants).toEqual([]);
       // The replay arm takes its finder calls of repeat 2 from the control recording of repeat 2.

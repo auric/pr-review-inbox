@@ -6,7 +6,7 @@
 // from the stored brief to stored drafts, edits, answers, or a walkthrough. One run at a time.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
@@ -73,15 +73,7 @@ import {
   unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
-import {
-  CHECK_EVENT,
-  LIMIT_HINTS,
-  passEvent,
-  type RunErrorKind,
-  type RunEvent,
-  SALVAGE_EVENT,
-  SECOND_LOOK_EVENT,
-} from "../../shared/run-log";
+import { CHECK_EVENT, LIMIT_HINTS, passEvent, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
 import { implementJsonSchema, runLimitsOf, type TaskRunKind } from "../../shared/task";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { PrRef } from "../../shared/types";
@@ -119,7 +111,6 @@ import {
   fixAgent,
   GIT_SERVER,
   handoff,
-  type Lens,
   type ListTools,
   type McpUse,
   MIN_EDIT_TURNS,
@@ -128,8 +119,6 @@ import {
   moduleNotes,
   obligationCheck,
   type Profile,
-  passLabel,
-  passLenses,
   profileOf,
   profileRevision,
   promptVersion,
@@ -145,8 +134,6 @@ import {
   SALVAGE_MAX_TURNS,
   SALVAGE_TIME_MS,
   salvageAgent,
-  secondLook,
-  secondLookTurns,
   skillLines,
   twice,
   twiceSmall,
@@ -161,7 +148,6 @@ import {
   withExplorer,
   withInstructions,
   withMcp,
-  withSecondLook,
   withSkills,
   withVerifyDelegation,
 } from "./catalog";
@@ -183,10 +169,8 @@ import {
   candidatesFile,
   discussionFile,
   earlierItem,
-  FIRST_FINDINGS,
   findingFile,
   findingsFile,
-  firstFindingsFile,
   fixStateFile,
   historyFile,
   notesFile,
@@ -196,7 +180,6 @@ import {
   questionsFile,
   RECHECK_FILE,
   recheckFile,
-  SALVAGE_NOTES,
   type Stack,
   salvageNotesFile,
 } from "./context-files";
@@ -359,7 +342,7 @@ export function salvageCut(o: RunOutcome): "turns" | "time" | null {
   if (o.kind === "max_turns") return "turns";
   return o.cut === "time" && o.notes?.length ? "time" : null;
 }
-// The first coverage line of a salvaged finder. who: "The review", a pass label, or "The second look". turns: its turn cap. these:
+// The first coverage line of a salvaged finder. who: "The review". turns: its turn cap. these:
 // "These" for the findings of the whole run, else "Its".
 export function salvageLine(cut: "turns" | "time", who: string, turns: number, these: "These" | "Its") {
   return cut === "turns"
@@ -1449,17 +1432,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const findStart = now();
     const own: Arm = { ws, runner: j.runner, mcpServers, used, gaps };
     // One finder process. reviewer: the rl-reviewer agent before its languages, skills, and MCP lines. tag: the event tag of a pass.
-    // a: the arm of a run of the variant "twice". turns: the turn cap of the second run of the variant "second-look". followUp: the
-    // second user message of the variant "what-else" (claude.ts RunSpec followUp).
-    const findRun = (
-      main: AgentSpec,
-      reviewer: AgentSpec,
-      prompt: string,
-      tag = (e: RunEvent) => e,
-      a = own,
-      turns?: number,
-      followUp?: string,
-    ) =>
+    // a: the arm of a run of the variant "twice". followUp: the second user message of the variant "what-else" (claude.ts RunSpec
+    // followUp).
+    const findRun = (main: AgentSpec, reviewer: AgentSpec, prompt: string, tag = (e: RunEvent) => e, a = own, followUp?: string) =>
       a.runner.run(
         {
           cwd: a.ws.work,
@@ -1472,13 +1447,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
             delegate,
             handoff(profile),
           ),
-          maxTurns:
-            turns ??
-            (d
-              ? Math.min(profile.maxTurns, DISCUSS_MAX_TURNS)
-              : reply || fix
-                ? Math.max(profile.maxTurns, MIN_EDIT_TURNS)
-                : profile.maxTurns),
+          maxTurns: d
+            ? Math.min(profile.maxTurns, DISCUSS_MAX_TURNS)
+            : reply || fix
+              ? Math.max(profile.maxTurns, MIN_EDIT_TURNS)
+              : profile.maxTurns,
           model: profile.model,
           effort: profile.effort,
           advisor: profile.advisor,
@@ -1552,129 +1525,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         risks: true,
         obligations: v.obligations,
       });
-    // docs/plans/review-v2/focused-passes.md sections 4.1 to 4.3: lenses3 runs its passes in sequence in this workspace, run
-    // row, and run slot. A re-review, an Explain run, and every other run kind keep one pass.
-    const lenses = finder && !carry ? passLenses(profile) : [];
-    // docs/plans/review-v2/what-else.md: the second turn of the one finder process. It wins over second-look (catalog.ts secondLook).
-    // It is live input, so the live gate of claude.ts SESSION_GATES also turns it off.
+    // docs/plans/review-v2/what-else.md: the second turn of the one finder process. It is live input, so the live gate of claude.ts
+    // SESSION_GATES also turns it off.
     const more = finder && !carry && whatElse(profile) && gates.live;
     if (finder && !carry && profile.variants.includes("what-else") && !more)
-      log(`Review run ${j.id}: the variant what-else is off, because lenses3, twice, or twice-small is on, or the live gate is off.`);
-    if (more && profile.variants.includes("second-look"))
-      log(`Review run ${j.id}: the variant second-look is off, because what-else asks the same finder again.`);
-    if (lenses.length > 1) {
-      for (const v of ["twice", "twice-small"] as const)
-        if (profile.variants.includes(v)) log(`Review run ${j.id}: the variant ${v} is off, because lenses3 runs its passes.`);
-      if (profile.variants.includes("second-look"))
-        log(`Review run ${j.id}: the variant second-look is off, because lenses3 runs its passes.`);
-      const n = lenses.length;
-      const events: RunEvent[] = [];
-      const usable: { k: number; lens: Lens; found: Found }[] = [];
-      const lines: string[] = [];
-      let usage: RunUsage | null = null;
-      let endedAt = findStart;
-      // The ending of pass 1 as a one-pass run gives it. The run ends with it when no pass is usable (row 11).
-      let first: Ending | null = null;
-      let stop: { k: number; kind: RunErrorKind } | null = null;
-      const cancel = (o?: RunOutcome): Ending => ({ ...cancelledEnding(o && { ...o, events }), usage });
-      for (const [i, lens] of lenses.entries()) {
-        const k = i + 1;
-        const label = `Pass ${k} of ${n} (${passLabel(lens)})`;
-        if (stop) {
-          lines.push(`${label} did not run, because pass ${stop.k} hit ${stop.kind}.`);
-          continue;
-        }
-        const pre = passEvent(k);
-        const offset = events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
-        const at = now();
-        const mark: RunEvent = {
-          id: `${pre}start`,
-          seq: offset,
-          parent: null,
-          tool: "Pass",
-          target: "",
-          status: "ok",
-          note: `Pass ${k} of ${n}: ${passLabel(lens)}.`,
-          agent: null,
-          model: null,
-          tokens: null,
-          builtin: false,
-          startedAt: at,
-          endedAt: at,
-        };
-        const tag = (e: RunEvent): RunEvent => ({
-          ...e,
-          id: pre + e.id,
-          parent: e.parent === null ? null : pre + e.parent,
-          seq: e.seq + offset + 1,
-        });
-        j.db.transaction(() => upsertEvents(j.db, j.id, [mark]))();
-        events.push(mark);
-        notify(j.id);
-        // Passes 2 and 3 get no questions.md line and no ANSWERED_RULES, so only pass 1 makes reply drafts.
-        const c = k === 1 ? context : { ...context, questions: false };
-        const prompt = k === 1 ? spec.prompt : buildPrompt({ ...input, questions: false });
-        // No await between this check and run(), so a later Cancel reaches the new process.
-        if (j.cancelled) return cancel();
-        const ran = await findRun(mainAgent(profile, c, lens), reviewerAgent(profile, c, lens), prompt, tag);
-        const o: RunOutcome = { ...ran, events: [mark, ...ran.events.map(tag)] };
-        events.push(...o.events.slice(1));
-        endedAt = now();
-        if (j.cancelled) {
-          usage = addUsage(usage, usageOf(o));
-          return cancel(o);
-        }
-        const cut = salvageCut(o);
-        const line = cut ? salvageLine(cut, label, profile.maxTurns, "Its") : "";
-        const salvage: RunEvent[] = [];
-        const s = cut
-          ? await salvagePhase(j, ws, o, { profile, input, schema: spec.schema, rereview: null, used, mcpServers, cut, line }, pre, salvage)
-          : null;
-        events.push(...salvage);
-        if (s) {
-          // focused-passes.md section 4.2: no later pass reads the notes of this pass.
-          rmSync(join(ws.context, SALVAGE_NOTES), { force: true });
-          endedAt = now();
-        }
-        if (s && "status" in s) {
-          usage = addUsage(usage, s.usage !== undefined ? s.usage : usageOf(o));
-          if (s.status === "cancelled") return cancel(o);
-          if (k === 1) first = s;
-          lines.push(`${label} failed: ${s.kind ?? "max_turns"}. Its findings are missing.`);
-          continue;
-        }
-        usage = addUsage(usage, s ? addUsage(usageOf(o), usageOf(s.o)) : usageOf(o));
-        const judged = await judge(
-          s?.o ?? o,
-          ws,
-          profile,
-          servers,
-          gaps,
-          null,
-          k === 1 ? j.asked : [],
-          instructions.sources,
-          false,
-          subs?.gitlinks,
-        );
-        if (!("candidates" in judged)) {
-          const kind = s ? (o.kind ?? "max_turns") : (judged.kind ?? "process");
-          if (k === 1) first = s ? salvageFailed(o, `The salvage run from its notes failed: ${judged.text}`, s.o) : judged;
-          lines.push(`${label} failed: ${kind}. Its findings are missing.`);
-          if (kind === "usage_limit" || kind === "auth") stop = { k, kind };
-          continue;
-        }
-        usable.push({ k, lens, found: s ? salvaged(judged, o, line) : judged });
-      }
-      const all: RunOutcome = { ...((first?.outcome ?? usable[0]?.found.outcome) as RunOutcome), events };
-      const noted = notedBy(all);
-      if (!usable.length) return noted({ ...(first as Ending), outcome: all, usage });
-      const found = mergeFound(usable, n, { gaps: lines, events });
-      const v = await verifyPhase(j, ws, found.outcome, found, { ...verifyInput, group: true, findUsage: usage });
-      if ("status" in v) return v;
-      return noted(settled(found, { name: "find", startedAt: findStart, endedAt, usage }, v));
-    }
+      log(`Review run ${j.id}: the variant what-else is off, because twice or twice-small is on, or the live gate is off.`);
     if (b || lost !== null) {
-      if (profile.variants.includes("second-look")) log(`Review run ${j.id}: the variant second-look is off, because twice runs two runs.`);
       // thorough-review.md section 3, rows A3 to A11: arm k runs the one-run tail of a full review in its own folder with its own runner.
       // D4: its event IDs start with pass<k>:, and arm 2 numbers its events from ARM_SEQ.
       const arm = async (k: number, a: Arm): Promise<Ending> => {
@@ -1754,15 +1610,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (lost !== null) m.result?.summary.coverage.notChecked.push(`Run 2 of 2 did not start: ${lost}`);
       return gated(m.outcome ? notedBy(m.outcome)(m) : m);
     }
-    const o = await findRun(
-      spec.main,
-      reviewerAgent(profile, context),
-      spec.prompt,
-      undefined,
-      own,
-      undefined,
-      more ? WHAT_ELSE_PROMPT : undefined,
-    );
+    const o = await findRun(spec.main, reviewerAgent(profile, context), spec.prompt, undefined, own, more ? WHAT_ELSE_PROMPT : undefined);
     let find: RunPhase = { name: "find", startedAt: findStart, endedAt: now(), usage: usageOf(o) };
     // The runner ignores a cancel that comes after the process ended.
     if (j.cancelled) return cancelled(o);
@@ -1796,8 +1644,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const found = s ? salvaged(judged, o, line) : judged;
     if (s) find = { ...find, endedAt: s.endedAt, usage: addUsage(find.usage, usageOf(s.o)) };
     if (more && o.followUp) {
-      // what-else.md: the second turn gets the judge of the second look: no re-review items and no asked threads, so only the first turn
-      // makes reply drafts. A failed second turn gets no salvage run. Its findings are missing, and the first findings stay.
+      // what-else.md: the judge of the second turn gets no re-review items and no asked threads, so only the first turn makes reply
+      // drafts. A failed second turn gets no salvage run. Its findings are missing, and the first findings stay.
       const usage2 = followUpUsage(o);
       find = { ...find, usage: addUsage(find.usage, usage2) };
       // The follow-up asks for defects only. The same session can repeat the answered list and the questions of the first turn, and an
@@ -1821,7 +1669,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const second = "candidates" in judged2 ? judged2 : null;
       const failed = "candidates" in judged2 ? null : (judged2.kind ?? judged2.status);
       if (failed) log(`Review run ${j.id}: the what-else turn failed: ${failed}. The first findings stay.`);
-      const merged = mergeFound([{ k: 1, lens: null, found }, ...(second ? [{ k: 2, lens: null, found: second }] : [])], 2, {
+      const merged = mergeFound([{ k: 1, found }, ...(second ? [{ k: 2, found: second }] : [])], 2, {
         gaps: failed ? [`The what-else turn failed: ${failed}. Its findings are missing.`] : [],
         events: o.events,
       });
@@ -1836,84 +1684,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return e;
     }
     if (more) log(`Review run ${j.id}: no what-else turn, because the first turn gave no result with structured output.`);
-    if (finder && !carry && secondLook(profile)) {
-      // review-practice-2026-11-27.md R2: one fresh finder run reads the first findings. It is no resume (BRIEF 3.5). Like passes 2 and
-      // 3 of lenses3, it gets no questions.md line, so only the first run makes reply drafts.
-      const first = s?.o ?? o;
-      rmSync(join(ws.context, SALVAGE_NOTES), { force: true });
-      writeFileSync(join(ws.context, FIRST_FINDINGS), firstFindingsFile(found.candidates).text);
-      log(`Review run ${j.id}: a second look reads ${found.candidates.length} findings of the first run.`);
-      const turns = secondLookTurns(profile);
-      const offset = first.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
-      const at = now();
-      const mark: RunEvent = {
-        id: `${SECOND_LOOK_EVENT}start`,
-        seq: offset,
-        parent: null,
-        tool: "Pass",
-        target: `context/${FIRST_FINDINGS}`,
-        status: "ok",
-        note: "Second look: one more run looks for the problems that the first run missed.",
-        agent: null,
-        model: null,
-        tokens: null,
-        builtin: false,
-        startedAt: at,
-        endedAt: at,
-      };
-      const tag = (e: RunEvent): RunEvent => ({
-        ...e,
-        id: SECOND_LOOK_EVENT + e.id,
-        parent: e.parent === null ? null : SECOND_LOOK_EVENT + e.parent,
-        seq: e.seq + offset + 1,
-      });
-      j.db.transaction(() => upsertEvents(j.db, j.id, [mark]))();
-      notify(j.id);
-      const c = { ...context, questions: false };
-      const quiet = { ...input, questions: false };
-      // No await between this check and run(), so a later Cancel reaches the new process.
-      if (j.cancelled) return { ...cancelledEnding(first), usage: find.usage };
-      const ran = await findRun(withSecondLook(mainAgent(profile, c)), reviewerAgent(profile, c), buildPrompt(quiet), tag, own, turns);
-      const o2: RunOutcome = { ...ran, events: [mark, ...ran.events.map(tag)] };
-      const all = (extra: RunEvent[] = []): RunOutcome => ({ ...first, events: [...first.events, ...o2.events, ...extra] });
-      if (j.cancelled) return { ...cancelledEnding(all()), usage: addUsage(find.usage, usageOf(o2)) };
-      const cut2 = salvageCut(o2);
-      const line2 = cut2 ? salvageLine(cut2, "The second look", turns, "Its") : "";
-      const salvage: RunEvent[] = [];
-      const s2 = cut2
-        ? await salvagePhase(
-            j,
-            ws,
-            o2,
-            { profile, input: quiet, schema: spec.schema, rereview: null, used, mcpServers, cut: cut2, line: line2 },
-            SECOND_LOOK_EVENT,
-            salvage,
-          )
-        : null;
-      const usage2 = s2 && "status" in s2 ? (s2.usage ?? usageOf(o2)) : addUsage(usageOf(o2), s2 ? usageOf(s2.o) : null);
-      find = { ...find, endedAt: now(), usage: addUsage(find.usage, usage2) };
-      if (s2 && "status" in s2 && s2.status === "cancelled") return { ...cancelledEnding(all(salvage)), usage: find.usage };
-      const judged2 =
-        s2 && "status" in s2
-          ? s2
-          : await judge(s2?.o ?? o2, ws, profile, servers, gaps, null, [], instructions.sources, false, subs?.gitlinks);
-      const second = "candidates" in judged2 ? (s2 ? salvaged(judged2, o2, line2) : judged2) : null;
-      const failed = "candidates" in judged2 ? null : s2 ? (o2.kind ?? "max_turns") : (judged2.kind ?? judged2.status);
-      if (failed) log(`Review run ${j.id}: the second look failed: ${failed}. The first findings stay.`);
-      const merged = mergeFound([{ k: 1, lens: null, found }, ...(second ? [{ k: 2, lens: null, found: second }] : [])], 2, {
-        gaps: failed ? [`The second look failed: ${failed}. Its findings are missing.`] : [],
-        events: all(salvage).events,
-      });
-      const v = await verifyPhase(j, ws, merged.outcome, merged, { ...verifyInput, group: true, findUsage: find.usage });
-      if ("status" in v) return v;
-      const e = notedBy(merged.outcome)(settled(merged, find, v));
-      if (e.result)
-        e.result.summary.secondLook = {
-          ...(second ? { found: second.candidates.length } : { found: 0, failed: failed ?? "" }),
-          ...(usage2 && { costUsd: usage2.costUsd }),
-        };
-      return gated(e);
-    }
     const v = await verifyPhase(j, ws, s?.o ?? o, found, verifyInput);
     if ("status" in v) return v;
     const e = gated(noted(settled(found, find, v)));
@@ -1993,8 +1763,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // docs/plans/review-v2/spec.md section 1.6, salvage: one new run after a finder that reached its turn cap or its time limit, in the
   // same workspace, run row, and run slot. It reads only the notes of that finder. It is no resume (BRIEF 3.5). o: the finder outcome.
-  // cut: salvageCut(o). line: the coverage line. An Ending: no notes, a failed salvage run, or Cancel. prefix: the event tag of a finder
-  // pass (focused-passes.md section 4.9). sink: gets the stored events of the salvage run, also when it fails.
+  // cut: salvageCut(o). line: the coverage line. An Ending: no notes, a failed salvage run, or Cancel. prefix: the event tag of an arm
+  // of a Thorough review (thorough-review.md D4). sink: gets the stored events of the salvage run, also when it fails.
   async function salvagePhase(
     j: Job,
     ws: Workspace,

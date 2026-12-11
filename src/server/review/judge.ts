@@ -73,7 +73,7 @@ import {
   verifyResult,
 } from "../../shared/review";
 import { eventPhase, LIMIT_HINTS, type RunErrorKind, type RunEvent, type RunStatus } from "../../shared/run-log";
-import { GIT_SERVER, type Lens, type Profile, passLabel, RECHECKER } from "./catalog";
+import { GIT_SERVER, type Profile, RECHECKER } from "./catalog";
 import type { RunOutcome } from "./claude";
 import { blobBytes } from "./clone";
 import type { Candidate } from "./context-files";
@@ -1344,21 +1344,16 @@ export function salvaged(f: Found, o: RunOutcome, line: string): Found {
   };
 }
 
-// docs/plans/review-v2/focused-passes.md section 4.4: one Found from the usable passes of a multi-pass review, in pass order. list: at
-// least one entry. n: the pass count. gaps: the app lines of the failed and skipped passes. events: the events of all passes. lens null:
-// a pass with no lens (the variant "second-look").
-export function mergeFound(
-  list: { k: number; lens: Lens | null; found: Found }[],
-  n: number,
-  extra: { gaps: string[]; events: RunEvent[] },
-): Found {
+// docs/plans/review-v2/focused-passes.md section 4.4: one Found from the usable finder passes of the variant "what-else", in pass order.
+// list: at least one entry. n: the pass count. gaps: the app lines of the failed passes. events: the events of all passes.
+export function mergeFound(list: { k: number; found: Found }[], n: number, extra: { gaps: string[]; events: RunEvent[] }): Found {
   const uniq = (xs: string[]) => [...new Set(xs)];
   const first = (list[0] as (typeof list)[number]).found;
   const findings = list.flatMap(({ k, found }) => found.candidates.map((c) => ({ ...c.finding, pass: k })));
   const groups = overlapGroups(findings.map((f) => ({ side: f.side, anchor: f.anchor })));
   const cov = list.map((x) => x.found.summary.coverage);
   return {
-    raw: cap(list.map(({ k, lens, found }) => `# Pass ${k} of ${n}${lens ? ` (${passLabel(lens)})` : ""}\n\n${found.raw}`).join("\n")),
+    raw: cap(list.map(({ k, found }) => `# Pass ${k} of ${n}\n\n${found.raw}`).join("\n")),
     outcome: { ...first.outcome, events: extra.events },
     summary: {
       summary: first.summary.summary,

@@ -13,10 +13,10 @@ The command builds the local set from the data folder of the app into `eval-loca
 - Review and re-review cases: the default candidate is the shipped profile. `--candidate-variants` and `--candidate-modules` add switches to it. The verify mode stays as shipped.
 - `obligations` (docs/plans/review-v2/obligations.md): the verify phase lists at most 5 obligations of the change and checks each one. It also starts with zero blocks. A missing obligation with an app-checked cite becomes a finding of category obligation. The variant changes only the verify prompts and the verify schema, so `--candidate-replay` can test it. A replay runs each verify call live, also one with the obligations schema. A run file holds the obligation counts, never the obligation text.
 - `architecture` (docs/plans/review-v2/architecture-bugs.md): rl-main and rl-reviewer compare each new call, state, or handler with the way the repository does it elsewhere. They report a skipped step only with a concrete input and a wrong result. The verify phase refutes a different way that gives the same result. The variant changes the finder, so `--candidate-replay` refuses it.
-- `lenses3` (docs/plans/review-v2/focused-passes.md): a full review runs three finder passes in sequence, then one verify phase over the union. Pass 1 looks at failure paths, pass 2 at contracts and callers, and pass 3 at the whole change, and the verify phase also gets the lines of `architecture`. A re-review keeps one pass. It changes the finder, so `--candidate-replay` refuses it. Its control `runs3` was removed on 2026-11-27, because it never ran. See "Finder passes".
 - `handoff` (docs/plans/review-v2/delegation-gaps.md section 3, fixes 1, 3, and 4): it changes only a delegating run. rl-reviewer gets the trigger search, a question line, a risks line, and the rl-git tool lines, and its issue lines name the context files. rl-main copies the questions and risks of each call and checks each acceptance criterion against the merged findings. Measure it on the large cases only. The variant changes the finder, so `--candidate-replay` refuses it.
 - `git-history` (docs/plans/review-v2/git-history.md): rl-main and rl-reviewer get a history rule. They call git_log since BASE, git_blame at BASE on the lines that the change rewrites, and git_show only for a commit whose subject names a fix, a revert, or a reason. They report a change that brings back a problem that an earlier commit fixed. The variant changes the finder, so `--candidate-replay` refuses it.
 - `style55` (docs/plans/review-v2/research/opus55-prompting.md sections 7 and 8.1): the verify phase gets a nit line without "Give no nits" (B1). rl-main, rl-reviewer, and salvage get the pre-existing lines right after "Report only problems that the change adds" (B2). Seven main finder and verify rules get a one-sentence reason. It changes the finder, so `--candidate-replay` refuses it. See P-55 in that note.
+- The variants `lenses3`, `second-look`, and `verify-scope` were removed on 2026-12-11 (docs/plans/review-v2/experimental-switches.md). None had a measured gain. A saved profile that still lists one loads without it. `--variants`, `--candidate-variants`, and `--arms` refuse them. A stored result with one of them still scores, and an old recording with `verify-scope` still replays.
 - The variants `callers`, `classes`, `parts`, `minor-fold`, and `codegraph`, and the trial module `failures`, were removed on 2026-11-28. None had a measured gain. A saved profile that still lists one loads without it. `--variants`, `--candidate-variants`, and `--modules` refuse them. A resume or a replay of an old result with one of them gives a refusal. A CodeGraph MCP server that the profile picks still works.
 - The variants `signal`, `order`, `rules2`, and `rereview-strict` are removed. The first three lost in U-V1 (docs/eval/results.md). U-V1 gave no decision for `rereview-strict`, and no plan uses it. A saved profile that still lists one loads without it. `--variants` and `--candidate-variants` refuse them. No run reads `REVIEW.md` now.
 - The output names no case. It shows `case 1`, `case 2`, and so on. The result files keep the case IDs.
@@ -284,38 +284,14 @@ The eval runner takes `--reviewer-effort low|medium|high|xhigh|max` for the same
 
 The variant `parts` was removed on 2026-11-28. A result file from before keeps the facts `parts` and `partsRead`, and the tables still show them. A newer result file shows "-".
 
-## Finder passes (variant lenses3)
+## Finder passes
 
-Each finding item of a multi-pass run holds its pass as `pass`, from 1. A one-pass run has no `pass`.
+Each finding item of a run with two finder passes holds its pass as `pass`, from 1: the arm of a Thorough review (`twice`, `twice-small`) or the turn of `what-else`. A stored result of the removed variant `lenses3` has passes 1 to 3. A one-pass run has no `pass`.
 
 - The slice table gets the rows `pass k` and `only pass k`: the counted must-finds that an item of pass k raised, hidden items included, and those that no other pass raised.
 - `eval:compare` prints the same rows for A and B side by side. A file without passes shows "-".
 - `dupShown` (metric row): shown findings whose gold matches another shown finding claimed first, per case run. They count as grounded noise. It needs eval:label labels.
 - The noise block also prints the paired deltas per case of the judge tp part, the judge fp part, and dupShown.
-
-The commands of focused-passes.md section 5. Pilot P-L1 on two seeded pilot hosts:
-
-```
-REVIEW_LOOP_EVAL_LOCAL=eval-seeds/set bun run eval -- --set local --cases <two pilot IDs> --variants lenses3 --repeat 1 --real --out eval-results/seeded/lenses3-pilot
-REVIEW_LOOP_EVAL_LOCAL=eval-seeds/set bun run eval:label -- eval-results/seeded/lenses3-pilot --real
-bun run eval:seed -- leaks <pilot result.json>
-```
-
-Pilot P-L2 on the probe set:
-
-```
-bun run eval -- --set probe --repeat 1 --real --out eval-results/lenses3/probe-base
-bun run eval -- --set probe --variants lenses3 --repeat 1 --real --out eval-results/lenses3/probe-lenses3
-bun run eval:compare -- <probe-base result.json> <probe-lenses3 result.json>
-```
-
-The candidate runs against SG-A. G-L0 failed, so the control runs3 did not run and was removed:
-
-```
-bun run eval:ab -- --seeded --baseline eval-results/seeded/baseline --candidate-variants lenses3 --candidate-repeat 2 --review-only --results eval-results/seeded/lenses3
-REVIEW_LOOP_EVAL_LOCAL=eval-seeds/set bun run eval:label -- eval-results/seeded/lenses3/review-candidate --real
-bun run eval:seed -- leaks <candidate result.json>
-```
 
 ## CodeGraph
 
@@ -413,12 +389,12 @@ Ship decisions use grounded metrics only. Grounded metrics come from the matcher
 `bun run eval:measure` runs a wave of docs/plans/review-v2/measurement.md: the control and each arm in blocks, the labels, and the verdict of each arm after each block. Point `REVIEW_LOOP_EVAL_LOCAL` at the frozen set and `CLAUDE_CONFIG_DIR` at the run account first.
 
 ```
-bun run eval:measure -- --arms what-else@out:<pilot result.json>,verify-scope@all --blocks 2 --model <model ID> --results <folder> --real
+bun run eval:measure -- --arms what-else@out:<pilot result.json>,obligations@all --blocks 2 --model <model ID> --results <folder> --real
 ```
 
 - An arm is `<variant>[+<variant>]@<subset>`. `in:<result.json>` takes the cases of that file, and `out:<result.json>` takes the other cases of the local set. The file must come from the same build of the set. `large` takes the cases whose case field `large` is true (rules 5). `all` takes all cases.
 - `large` here is the case field. It is not the `--large` rule of eval:ab, which takes the cases that give the shipped profile the rl-reviewer agent.
-- The class of an arm comes from its variants. obligations and verify-scope are replay. show-unsure is rescore. what-else, second-look, twice-small, and twice are addon. All other variants are arms. The command refuses an arm with variants of two classes.
+- The class of an arm comes from its variants. obligations, recheck, and recheck-plain are replay. show-unsure is rescore. what-else, twice-small, and twice are addon. All other variants are arms. A stored result with the removed `verify-scope` keeps the class replay, and one with `second-look` keeps addon. The command refuses an arm with variants of two classes.
 - The control is the shipped profile without a variant. It runs the cases of all arms in each block, also after an arm stops. The wave ends when no arm is live.
 - Without `--real`, the command prints the plan: the arms with their classes and case counts, the block order, the runs per block, and the files. For an existing wave folder, it also prints the saved states and the open label work. It starts no CLI, writes nothing, and exits with code 2.
 - `--real` needs `--model`. All runs get the same `--model` and `--effort` (default medium). Before block 1, the command checks `claude auth status` and writes `plan.json`: a hash of the case IDs of each arm, the blocks, the verdict rule, the commit and the dirty state, the model, the effort, the CLI version, and authMethod.

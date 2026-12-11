@@ -748,7 +748,7 @@ export const runCopy = (it: ReviewItemDto) => (it.payload as FindingPayload).ver
 export const runsText = (s: RunSummary | null | undefined) =>
   s?.runs ? `${s.runs.count} runs at once. ${plural(s.runs.copies, "repeated finding")} hidden.` : null;
 
-// review-practice-2026-11-27.md R2: the run setup line of a run of the variant "second-look". null: no second run.
+// review-practice-2026-11-27.md R2: the run setup line of a stored run of the removed variant "second-look". null: no second run.
 export const secondLookText = (s: RunSummary | null | undefined) =>
   s?.secondLook
     ? s.secondLook.failed !== undefined

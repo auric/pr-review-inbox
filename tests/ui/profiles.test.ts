@@ -344,7 +344,7 @@ describe("profile editor model", () => {
   test("ux-review S6: the Advanced fold names the opt-in context and the tools, or a problem in its fields", () => {
     const [plain, rich] = toDrafts([
       p("general", "General"),
-      p("x", "X", { variants: ["twice", "stack", "lenses3"], skills: ["a", "b"], mcp: [{ server: "docs", tools: [] }] }),
+      p("x", "X", { variants: ["twice", "stack", "handoff"], skills: ["a", "b"], mcp: [{ server: "docs", tools: [] }] }),
     ]) as [Draft, Draft];
     expect(advancedSummary(plain)).toBe("no skills, no MCP servers");
     // An Experimental switch has its own fold, so this line leaves it out.
@@ -586,15 +586,12 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the ten unproven variants with one short help line each; style55 has no switch yet", () => {
+  test("the Experimental fold has the seven unproven variants with one short help line each; style55 has no switch yet", () => {
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
-      "lenses3",
       "handoff",
       "architecture",
       "obligations",
-      "second-look",
       "what-else",
-      "verify-scope",
       "spec-focus",
       "show-unsure",
       "blind-spots",
@@ -615,14 +612,14 @@ describe("stack, submodules, twice, and git history switches", () => {
     // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
     const [, label, help] = EXPERIMENTAL.find(([v]) => v === "what-else") ?? [];
     expect(label).toBe("What else?");
-    expect(help).toContain("Replaces Second look.");
-    expect(help).toContain("Three focused passes and Thorough review turn it off.");
-    expect(withVariant(["second-look"], "what-else", true)).toEqual(["second-look", "what-else"]);
+    expect(help).not.toContain("Second look");
+    expect(help).toContain("Thorough review turns it off.");
+    expect(help).not.toContain("Three focused passes");
     // measurement.md B6: the help ends with the recorded verdict (src/shared/verdicts.json), which names its usage.
     expect(help).toContain(verdictText("what-else"));
     expect(help).toContain("The extra step added known problems found");
     expect(help).toContain("times the review without it.");
-    for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "verify-scope" || v === "spec-focus")) {
+    for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "spec-focus")) {
       expect(help.endsWith(verdictText(v)), v).toBe(true);
       expect(withVariant([], v, true)).toEqual([v]);
     }
@@ -637,7 +634,7 @@ describe("stack, submodules, twice, and git history switches", () => {
   });
 
   test("withVariant changes only its own name and keeps the VARIANTS order", () => {
-    expect(withVariant(["lenses3", "style55"], "stack", true)).toEqual(["lenses3", "stack", "style55"]);
+    expect(withVariant(["architecture", "style55"], "stack", true)).toEqual(["architecture", "stack", "style55"]);
     expect(withVariant(["style55", "stack", "submodules"], "stack", false)).toEqual(["style55", "submodules"]);
     expect(withVariant([], "submodules", false)).toEqual([]);
     expect(withVariant(["submodules"], "submodules", true)).toEqual(["submodules"]);
@@ -649,17 +646,17 @@ describe("stack, submodules, twice, and git history switches", () => {
 
   test("an edit of the switch saves the server form, so the saved list compares equal", () => {
     // style55 has no switch in the editor, so a save must keep it.
-    const saved = p("general", "General", { variants: ["lenses3", "style55"] });
+    const saved = p("general", "General", { variants: ["architecture", "style55"] });
     const next = change(toDrafts([saved]), {
       act: "edit",
       i: 0,
-      patch: { variants: withVariant(["lenses3", "style55"], "stack", true) },
+      patch: { variants: withVariant(["architecture", "style55"], "stack", true) },
     });
     const out = toProfiles(next);
     const parsed = profileInput.parse(out[0]);
-    expect(parsed.variants).toEqual(["lenses3", "stack", "style55"]);
+    expect(parsed.variants).toEqual(["architecture", "stack", "style55"]);
     expect(sameProfiles(out, [parsed])).toBe(true);
-    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["lenses3", "stack", "style55"]);
+    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["architecture", "stack", "style55"]);
   });
 });
 
