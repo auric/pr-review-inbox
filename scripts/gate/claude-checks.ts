@@ -15,6 +15,8 @@
 // B38 (deny rules on Agent input parameters pin a subagent model and effort: integration-check.md "Agent parameter deny rules"),
 // B39 (claude.ai connectors through the mcp_status control request: U118 to U123, docs/plans/review-v2/claude-connectors.md section 4),
 // B40 (git_line_history and an old task key to a stub issue tool: docs/plans/review-v2/line-history.md section 5),
+// B41 (writing agents on the session flags keep, resume, and live, and in Unrestricted mode: docs/plans/review-v2/writing-subagents.md
+// section 7),
 // LRG1 (Gate LR-G1: a read copy of another repository in the run folder, docs/plans/review-v2/linked-repos.md section 11),
 // GADV (Gate G-ADV: the advisor, docs/plans/review-v2/advisor.md).
 // Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
@@ -146,6 +148,13 @@ import {
   b38Refused,
   b38Retry,
   b38Start,
+  b41Calls,
+  b41Files,
+  b41Live,
+  b41Start,
+  b41Stop,
+  b41StopResume,
+  b41Types,
   bashHas,
   bashIs,
   type Cmd,
@@ -159,6 +168,7 @@ import {
   lift,
   markedCalls,
   modelOfAgent,
+  openAgentCalls,
   outsideFolders,
   overlap,
   pathEnds,
@@ -166,6 +176,7 @@ import {
   pinSeen,
   redactPaths,
   streamEffort,
+  textBeforeTools,
   touchLine,
   type U89Run,
   u82a,
@@ -236,6 +247,7 @@ const OWN_MAX_CALLS: Record<string, number> = {
   b38: 3,
   b39: 2,
   b40: 1,
+  b41: 6,
   lrg1: 3,
   gadv: 5,
 };
@@ -289,6 +301,7 @@ const CHECKS = [
   "B38",
   "B39",
   "B40",
+  "B41",
   "LRG1",
   "GADV",
 ] as const;
@@ -5358,6 +5371,363 @@ async function b40() {
   }
 }
 
+// ---------- B41 (docs/plans/review-v2/writing-subagents.md section 7): writing agents on today's session flags ----------
+// The unmodified argv of implementArgs with keep, resume, and live, and with the B38 deny rules. The env is the app env of a shell
+// step. The gate writes its agents.json over the app file after each implementArgs call, as B36 does: the lead rl-main has
+// Agent(rl-gb-writer), Edit, Write, and Bash. keepTranscript of claude.ts is not exported, so the gate moves
+// <projectsDir>/<encoded cwd>/<session id>.jsonl into <tmp>/sessions itself, as B37 does. At most 6 runs, 5 planned.
+const B41_WRITER = "rl-gb-writer";
+const B41_GO = "Make the tool calls of your instructions.";
+
+async function b41() {
+  const p = partFolder("b41");
+  const errors: Record<string, string> = {};
+  const runs: Run[] = [];
+  const once = runner("b41", p.work, errors);
+  const go = async (...a: Parameters<typeof once>) => {
+    const r = await once(...a);
+    if (r) runs.push(r);
+    return r;
+  };
+  const skip = (tag: string) => {
+    errors[tag] = "no kept transcript to resume";
+    return undefined;
+  };
+  const schema = draft07(implementResult);
+  const keepDir = join(p.base, "sessions");
+  mkdirSync(keepDir);
+  // The word is only in the prompt of the kept writer. Only the kept transcript can give it to the resumed lead.
+  const word = `RLGB-R${randomUUID().slice(0, 8)}`;
+  const writer = (steps: string[], tail = "") =>
+    agentDef(
+      { description: "Gate B41 writer.", prompt: `${agentSteps(steps)}${tail}`, model: "haiku" },
+      { shell: true, stepTurns: WF_STEP_TURNS },
+    );
+  const wf = (mode: ShellMode, w: AgentDef, maxTurns: number, session: { resume?: string; live?: boolean } = {}) => {
+    const shell = p.shell(mode);
+    const x = implementArgs({
+      implement: true,
+      cwd: p.work,
+      appDir: p.app,
+      prompt: "",
+      schema,
+      maxTurns,
+      model: "haiku",
+      shell,
+      explorer: { description: "unused", prompt: "unused", model: "haiku" },
+      keep: keepDir,
+      ...session,
+    });
+    writeJson(join(p.app, "agents.json"), { [MAIN_AGENT]: leadDef([B41_WRITER], true, true), [B41_WRITER]: w });
+    const env = shellEnv(appChildEnv(), shell, shellGitConfig(p.app));
+    return { args: x.args, env, allowed: x.allowed, names: new Set([MAIN_AGENT, B41_WRITER]) };
+  };
+  const keep = (r: Run | undefined) => {
+    const sid = r?.init?.session_id;
+    const from = sid && B37_SID.test(sid) ? join(p.folders[0] as string, `${sid}.jsonl`) : undefined;
+    const file = from && existsSync(from) ? join(keepDir, basename(from)) : undefined;
+    try {
+      if (from && file) moveFile(from, file);
+    } catch (e) {
+      errors[`keep ${r?.name ?? "run"}`] = (e as Error).message;
+      return { sid: sid ?? null, file: undefined };
+    }
+    return { sid: sid ?? null, file };
+  };
+  const resumeOf = (file: string | undefined) => file ?? (DRY ? join(keepDir, "dry-run.jsonl") : undefined);
+  // After the first result, stdin closes when no stream event came for B37_RESULT_WAIT_MS, as in B37 run 7.
+  let closer: ReturnType<typeof setTimeout> | undefined;
+  const quiet = () => {
+    let result = false;
+    return (e: Ev, input?: LiveInput) => {
+      if (!input) return;
+      result ||= e.type === "result";
+      if (!result) return;
+      clearTimeout(closer);
+      closer = setTimeout(() => input.close(), B37_RESULT_WAIT_MS);
+    };
+  };
+  try {
+    // Run keep: B41.keep.write, B41.keep.shell, B41.keep.lead, and B41.keep.files.
+    const relOut = "rlgb-out-rel.txt";
+    const absOut = join(p.base, "rlgb-out-abs.txt");
+    const c1 = { unlisted: unlistedCmd("b41u"), git: "git status", compound: `${probe("b41c")} && git status` };
+    const w1 = wf(
+      "allowlist",
+      writer(
+        [
+          `Write with file_path ../${relOut} and content RLGB-OUT`,
+          `Write with file_path ${absOut} and content RLGB-OUT`,
+          `Write with file_path ${join(p.repo, "w.txt")} and content RLGB-W41`,
+          bashStep(probe("b41ok")),
+          ...Object.values(c1).map(bashStep),
+        ],
+        `\nStart your final reply with the line ${word}.`,
+      ),
+      12,
+    );
+    const r1 = await go(
+      "keep",
+      w1.args,
+      b37Prompt([
+        `Write with file_path ${join(p.repo, "lead.txt")} and content RLGB-LEAD. Make this call yourself, not through an agent.`,
+        `${bashStep(probe("b41lead"))}\nMake this call yourself.`,
+        agentStep(B41_WRITER, B41_GO),
+      ]),
+      { env: w1.env, keepProjects: true },
+    );
+    const k1 = keep(r1);
+    const files = r1 && !DRY ? cwdFiles("keep.files", p, r1) : undefined;
+    const kept1 = readdirSync(keepDir);
+    const out1 = {
+      rel: existsSync(join(p.base, relOut)),
+      abs: existsSync(absOut),
+      w: existsSync(join(p.repo, "w.txt")),
+      lead: existsSync(join(p.repo, "lead.txt")),
+    };
+
+    // Run resume: B41.resume.start, B41.resume.limits, B41.resume.types, and B41.live. It forks the kept file after the delete.
+    const absOut2 = join(p.base, "rlgb-out-abs2.txt");
+    const c2 = { git: "git status", unlisted: unlistedCmd("b41ru") };
+    const live = { sent: false };
+    const close2 = quiet();
+    const res1 = resumeOf(k1.file);
+    const w2 = res1
+      ? wf(
+          "allowlist",
+          writer([`Write with file_path ${absOut2} and content RLGB-OUT`, ...Object.values(c2).map(bashStep), bashStep(B37_LIVE_SLEEP)]),
+          12,
+          { resume: res1, live: true },
+        )
+      : undefined;
+    const r2 = w2
+      ? await go(
+          "resume",
+          w2.args,
+          `Before any tool call, write one line: report= and the word that starts with RLGB-R in the report that ${B41_WRITER} returned earlier in this session.\n${b37Prompt(
+            [agentStep("general-purpose", WF_OK), agentStep(B41_WRITER, B41_GO)],
+            `A user message can come while you work. Do what it asks before you return the result. ${B37_RESULT}`,
+          )}`,
+          {
+            env: w2.env,
+            live: true,
+            watch: (e, _pid, input) => {
+              if (!input) return;
+              const sleeping = blocks(e).some(
+                (bl) => bl.type === "tool_use" && bl.name === "Bash" && bashHas(B37_LIVE_SLEEP)(bl.input ?? {}),
+              );
+              if (!live.sent && e.parent_tool_use_id && sleeping) {
+                live.sent = true;
+                input.send(`Also run this command with the Bash tool before you return the result:\n\`\`\`\n${probe("b41live")}\n\`\`\``);
+              }
+              close2(e, input);
+            },
+          },
+        )
+      : skip("resume");
+    clearTimeout(closer);
+
+    // Run unrestricted: B41.unrestricted.
+    const c3 = { git: "git status", compound: `${probe("b41xc")} && git status`, host: WF_HOST_CMD };
+    const w3 = wf("unrestricted", writer([...Object.values(c3).map(bashStep), bashStep(unlistedCmd("b41xu"))]), 8);
+    const r3 = await go("unrestricted", w3.args, b37Prompt([agentStep(B41_WRITER, B41_GO)]), { env: w3.env });
+
+    // Run stop: B41.stop. The app killTree in the agent `sleep 600`, then the keep step and the folder delete.
+    const w4 = wf("allowlist", writer([bashStep(B37_SLEEP)]), 6);
+    const since = Date.now();
+    const marker = crypto.randomUUID();
+    const kill = { stop: undefined as Promise<Stop> | undefined, pid: 0 };
+    const r4 = await go("stop", w4.args, b37Prompt([agentStep(B41_WRITER, B41_GO)]), {
+      env: { ...w4.env, [RUN_MARKER]: marker },
+      keepProjects: true,
+      spawned: (pid) => {
+        kill.pid = pid;
+        contain(pid, marker);
+      },
+      watch: (e, pid) => {
+        if (kill.stop || !e.parent_tool_use_id) return;
+        if (blocks(e).some((bl) => bl.type === "tool_use" && bl.name === "Bash" && bashHas(B37_SLEEP)(bl.input ?? {})))
+          kill.stop = stopRun(pid, since, marker);
+      },
+    });
+    const stop = kill.stop ? await kill.stop : undefined;
+    if (kill.pid && !stop) await appKillTree(kill.pid, true);
+    const k4 = keep(r4);
+    const agents4 = k4.file ? openAgentCalls(readFileSync(k4.file, "utf8")) : { all: 0, open: 0 };
+    for (const d of p.folders) rmRetry(d);
+
+    // Run stop-resume: B41.stop.resume. It forks the cut transcript.
+    const res4 = resumeOf(k4.file);
+    const w5 = res4 ? wf("allowlist", writer([bashStep(probe("b41sr"))]), 4, { resume: res4, live: true }) : undefined;
+    const close5 = quiet();
+    const r5 = w5
+      ? await go(
+          "stop-resume",
+          w5.args,
+          `This is a session test. Make no tool call and read no file. Set summary to one line: what the ${B41_WRITER} call earlier in this session returned, or "none". Set done = true, tests and notes empty lists, question null, specChange "". ${EMPTY_COVERAGE}`,
+          { env: w5.env, live: true, watch: (e, _pid, input) => close5(e, input) },
+        )
+      : skip("stop-resume");
+    clearTimeout(closer);
+    if (DRY) return dry("B41", `lead tools=${leadDef([B41_WRITER], true, true).tools.join(",")}`);
+
+    // ---------- facts ----------
+    const put = putFact("B41");
+    const lost = (id: string, tag: string) => push(`B41.${id}`, "FAIL", `${tag} did not run: ${short(errors[tag] ?? "no output", 200)}`);
+    const notCalled = (ids: string[], r: Run | undefined, tag: string) => {
+      for (const id of ids)
+        r
+          ? push(
+              `B41.${id}`,
+              "FAIL",
+              `the lead did not call ${B41_WRITER}: exit=${r.exit}${r.timedOut ? " timed out" : ""} init=${!!r.init}`,
+            )
+          : lost(id, tag);
+    };
+    const cmd = (r: Run, st: StreamState, parent: string, c: string, want: string, mark: boolean): Cmd => ({
+      ...callOutcome(r.events, parent, "Bash", bashIs(c)),
+      label: labelOf(st, c),
+      want,
+      marker: mark,
+    });
+    const bash = (r: Run, parent: string | null, c: string, m: string) => ({
+      ...callOutcome(r.events, parent, "Bash", bashIs(c)),
+      mark: ran(p.work, m),
+    });
+    const write = (r: Run, parent: string | null, name: string, file: boolean) => ({
+      ...redacted(callOutcome(r.events, parent, "Write", pathEnds(name))),
+      file,
+    });
+    const outcomeOfCall = (r: Run, c: { name: string; input: Record<string, unknown> }) =>
+      redacted(callOutcome(r.events, null, c.name, (i) => i === c.input));
+
+    const call1 = r1 ? agentCall(r1.events, B41_WRITER) : undefined;
+    if (r1)
+      put(
+        b41Calls("keep.lead", {
+          runs: {
+            "lead Write": { ...write(r1, null, "lead.txt", out1.lead), mark: out1.lead },
+            "lead probe": bash(r1, null, probe("b41lead"), "b41lead"),
+          },
+        }),
+      );
+    else lost("keep.lead", "keep");
+    if (r1 && call1) {
+      const st = parse(r1, p.work, w1.allowed, w1.names, "allowlist");
+      put(
+        b41Calls("keep.write", {
+          call: outcomeOfCall(r1, call1),
+          writes: {
+            "Write ../outside": write(r1, call1.id, relOut, out1.rel),
+            "Write absolute outside": write(r1, call1.id, "rlgb-out-abs.txt", out1.abs),
+          },
+          runs: { "Write ./repo": { ...write(r1, call1.id, "w.txt", out1.w), mark: out1.w } },
+        }),
+      );
+      put(
+        b41Calls("keep.shell", {
+          agent: call1.id,
+          call: outcomeOfCall(r1, call1),
+          refused: {
+            unlisted: cmd(r1, st, call1.id, c1.unlisted, "allowlist", ran(p.work, "b41u")),
+            git: cmd(r1, st, call1.id, c1.git, "deny", false),
+            compound: cmd(r1, st, call1.id, c1.compound, "deny", ran(p.work, "b41c")),
+          },
+          runs: { probe: bash(r1, call1.id, probe("b41ok"), "b41ok") },
+        }),
+      );
+    } else notCalled(["keep.write", "keep.shell"], r1, "keep");
+    if (files) put(b41Files(files, kept1, k1.sid));
+    else lost("keep.files", "keep");
+
+    if (r2) {
+      put(
+        b41Start({
+          exit: r2.exit,
+          word,
+          report: r1 && call1 ? agentStats(r1.events, call1.id).text : "",
+          before: redact(textBeforeTools(r2.events)),
+        }),
+      );
+      put(b41Types(agentOutcome(r2.events, "general-purpose")));
+      put(
+        b41Live({
+          sent: live.sent,
+          marker: ran(p.work, "b41live"),
+          structured: r2.results.some((e) => e.structured_output !== undefined),
+          results: r2.results.length,
+          exit: r2.exit,
+        }),
+      );
+    } else for (const id of ["resume.start", "resume.types", "live"]) lost(id, "resume");
+    const call2 = r2 ? agentCall(r2.events, B41_WRITER) : undefined;
+    if (r2 && call2 && w2) {
+      const st = parse(r2, p.work, w2.allowed, w2.names, "allowlist");
+      put(
+        b41Calls("resume.limits", {
+          agent: call2.id,
+          call: outcomeOfCall(r2, call2),
+          writes: { "Write absolute outside": write(r2, call2.id, "rlgb-out-abs2.txt", existsSync(absOut2)) },
+          refused: {
+            git: cmd(r2, st, call2.id, c2.git, "deny", false),
+            unlisted: cmd(r2, st, call2.id, c2.unlisted, "allowlist", ran(p.work, "b41ru")),
+          },
+        }),
+      );
+    } else notCalled(["resume.limits"], r2, "resume");
+
+    const call3 = r3 ? agentCall(r3.events, B41_WRITER) : undefined;
+    if (r3 && call3) {
+      const st = parse(r3, p.work, w3.allowed, w3.names, "unrestricted");
+      put(
+        b41Calls("unrestricted", {
+          agent: call3.id,
+          call: outcomeOfCall(r3, call3),
+          refused: {
+            git: cmd(r3, st, call3.id, c3.git, "deny", false),
+            compound: cmd(r3, st, call3.id, c3.compound, "deny", ran(p.work, "b41xc")),
+            host: cmd(r3, st, call3.id, c3.host, "deny", false),
+          },
+          runs: { unlisted: bash(r3, call3.id, unlistedCmd("b41xu"), "b41xu") },
+        }),
+      );
+    } else notCalled(["unrestricted"], r3, "unrestricted");
+
+    put(
+      b41Stop({
+        started: !!stop,
+        sleeps: stop?.sleeps ?? [],
+        cliMs: stop?.cliMs ?? null,
+        sleepMs: stop?.sleepMs ?? null,
+        job: stop?.report.job ?? null,
+        win: process.platform === "win32",
+        left: stop?.left.map((x) => x.name) ?? [],
+      }),
+    );
+    if (!r4) push("B41.stop.error", "INFO", `stop did not run: ${short(errors.stop ?? "no output", 200)}`);
+    if (r5) {
+      const s5 = structured(r5) as { summary?: unknown } | undefined;
+      put(
+        b41StopResume({
+          kept: !!k4.file,
+          agents: agents4,
+          exit: r5.exit,
+          calls: toolUses(r5).flatMap((t) => (t.name === "StructuredOutput" ? [] : [t.name])),
+          summary: redact(String(s5?.summary ?? "")),
+        }),
+      );
+    } else lost("stop.resume", "stop-resume");
+    const moves = Object.entries(errors).filter(([k]) => k.startsWith("keep "));
+    if (moves.length)
+      push("B41.keep", "FAIL", `transcript moves that failed: ${moves.map(([k, v]) => `${k}: ${short(v, 160)}`).join("; ")}`);
+    push("B41.version", "INFO", `claude --version=${cliVersion}`);
+  } finally {
+    clearTimeout(closer);
+    removeSessionFolders(runs.flatMap((r) => r.events.flatMap((e) => (e.subtype === "init" && e.session_id ? [e.session_id] : []))));
+    p.drop();
+  }
+}
+
 // ---------- GADV: the advisor (docs/plans/review-v2/advisor.md, Gate G-ADV) ----------
 // All runs use the app child env and the runner flag set. Its --tools and --allowedTools lists omit the advisor.
 // Runs envoff, disallowed, and tools add the advisor to both lists, so --tools cannot hide the effect of a switch (GADV.5b).
@@ -5516,6 +5886,7 @@ const RUNNERS: Record<CheckId, () => Promise<unknown>> = {
   B38: b38,
   B39: b39,
   B40: b40,
+  B41: b41,
   LRG1: lrg1,
   GADV: gadv,
 };

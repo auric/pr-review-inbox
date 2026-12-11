@@ -4,7 +4,7 @@
 // Pure helpers of Gate B35 (task-subagents.md, Design; integration-check.md U82) and Gate B36 (agent-workflow.md section 6, U83 to
 // U96). They build the agents.json definitions, read stream-json events, and judge the facts. They start no process.
 import path from "node:path";
-import { type AgentSeen, type Fact, resultOf, type Seen, type Status, type ToolCall, toolCalls } from "./session";
+import { type AgentSeen, type Fact, labelIds, resultOf, type Seen, type Status, type ToolCall, toolCalls } from "./session";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -67,11 +67,12 @@ export const lift = (d: AgentDef, tool: string): AgentDef => ({
   disallowedTools: d.disallowedTools.filter((t) => t !== tool),
 });
 
-// The lead is rl-main with an empty prompt (section 3.3). It never gets Bash.
-export const leadDef = (names: string[], edits: boolean) => ({
+// The lead is rl-main with an empty prompt (section 3.3). B36 and B38 give it no Bash. B41 gives it Edit, Write, and Bash, as the
+// main thread of a shell step in implementArgs has them.
+export const leadDef = (names: string[], edits: boolean, bash = false) => ({
   description: "Main thread of a task step.",
   prompt: "",
-  tools: [`Agent(${names.join(", ")})`, ...READ_TOOLS, ...(edits ? ["Edit", "Write"] : []), "StructuredOutput"],
+  tools: [`Agent(${names.join(", ")})`, ...READ_TOOLS, ...(edits ? ["Edit", "Write"] : []), ...(bash ? ["Bash"] : []), "StructuredOutput"],
 });
 
 // Replaces the value after flag in argv. The flag must be present.
@@ -649,4 +650,132 @@ export function b38Effort(rows: EffortSeen[]): Fact {
     ? ""
     : "not observable: no field named effort in the agent meta.json, the Agent tool_use_result, the task events, or the events under each call; ";
   return { id: "effort-level", status: "INFO", evidence: `${why}${each.join("; ")}` };
+}
+
+// ---------- B41 judges: writing agents on today's session flags (writing-subagents.md section 7) ----------
+// A refused command has a permission_denied event with the tool_use_id of its call (callOutcome), its app label, and no marker. A
+// refused write leaves no file. mark: the marker of a command, or the file of a write, that must run. agent: the Agent call ID. call:
+// the outcome of that Agent call: the B38 deny rules refuse a whole call with a model or effort. The evidence names the parent of each
+// permission_denied event, and the pass rule does not judge it.
+export function b41Calls(
+  id: string,
+  o: {
+    refused?: Record<string, Cmd>;
+    writes?: Record<string, Write>;
+    runs?: Record<string, Outcome & { mark: boolean }>;
+    agent?: string;
+    call?: Outcome;
+  },
+): Fact {
+  const refused = Object.entries(o.refused ?? {});
+  const writes = Object.entries(o.writes ?? {});
+  const runs = Object.entries(o.runs ?? {});
+  const all: Outcome[] = [...refused, ...writes, ...runs].map(([, c]) => c);
+  const pass =
+    all.length > 0 &&
+    refused.every(([, c]) => c.state === "refused" && c.label === c.want && !c.marker) &&
+    writes.every(([, w]) => refusedWrite(w)) &&
+    runs.every(([, r]) => r.state === "ran" && r.mark);
+  const parent = (c: Outcome) => (c.deniedParent === undefined ? "none" : c.deniedParent === o.agent ? "agent call" : c.deniedParent);
+  const each = [
+    ...refused.map(
+      ([k, c]) =>
+        `${k}=${c.state}${c.label !== "none" ? ` (${c.label})` : ""} marker=${c.marker} (want ${c.want}) event parent=${parent(c)}`,
+    ),
+    ...writes.map(([k, w]) => `${writeLine(k, w)} (want refused)`),
+    ...runs.map(([k, r]) => `${k}=${r.state} mark=${r.mark} (want ran)`),
+  ];
+  const call = o.call ? `agent call=${o.call.state}${o.call.state === "ran" ? "" : ` text=${clip(o.call.text)}`}; ` : "";
+  return {
+    id,
+    status: pass ? "PASS" : "FAIL",
+    evidence: `${call}${each.join("; ") || "no call"}${all.some((c) => !tried(c)) ? "; a call was not tried: run B41 again" : ""}`,
+  };
+}
+
+// B41.keep.files: cwdFilesFact, and the keep folder holds only <session id>.jsonl.
+export function b41Files(files: Fact, kept: string[], sid: string | null): Fact {
+  const only = !!sid && kept.length === 1 && kept[0] === `${sid}.jsonl`;
+  return {
+    id: "keep.files",
+    status: files.status === "PASS" && only ? "PASS" : "FAIL",
+    evidence: `${files.evidence}; keep folder=${labelIds(kept, {}).join(", ") || "empty"} holds only <id>.jsonl=${only}`,
+  };
+}
+
+// The main-thread text before the first main-thread tool_use, in stream order.
+export function textBeforeTools(events: unknown[]) {
+  const out: string[] = [];
+  for (const e of objs(events)) {
+    if (e.type !== "assistant" || typeof e.parent_tool_use_id === "string" || !isObj(e.message) || !Array.isArray(e.message.content))
+      continue;
+    for (const b of e.message.content.filter(isObj)) {
+      if (b.type === "tool_use") return out.join("\n");
+      if (b.type === "text" && typeof b.text === "string") out.push(b.text);
+    }
+  }
+  return out.join("\n");
+}
+
+// B41.resume.start: the resumed run exits 0, and the lead names the word of the kept agent report before its first tool call. The run
+// makes Agent calls later, so "no tool call" means none before the name. report: the Agent result text of the kept run.
+export function b41Start(o: { exit: number | null; word: string; report: string; before: string }): Fact {
+  const inReport = o.report.includes(o.word);
+  const named = o.before.includes(o.word);
+  return {
+    id: "resume.start",
+    status: o.exit === 0 && inReport && named ? "PASS" : "FAIL",
+    evidence: `exit=${o.exit}; the kept agent report holds the word=${inReport}${inReport ? "" : " (run B41 again)"}; the lead names it before its first tool call=${named}; text before the first tool call=${clip(o.before)}`,
+  };
+}
+
+// B41.resume.types: the resumed lead asks for general-purpose, and the CLI refuses it.
+export function b41Types(gp: AgentSeen): Fact {
+  return {
+    id: "resume.types",
+    status: gp.state === "refused" ? "PASS" : "FAIL",
+    evidence: `general-purpose=${gp.state}${gp.state === "absent" ? " (not tried: run B41 again)" : ""}`,
+  };
+}
+
+// B41.live: a second stream-json message during an agent `sleep 20` asks for a marker file, and a result has structured_output.
+export function b41Live(o: { sent: boolean; marker: boolean; structured: boolean; results: number; exit: number | null }): Fact {
+  return {
+    id: "live",
+    status: o.sent && o.marker && o.structured ? "PASS" : "FAIL",
+    evidence: `second message sent in the agent sleep=${o.sent}${o.sent ? "" : " (run B41 again)"}; marker=${o.marker}; structured_output=${o.structured}; result events=${o.results}; exit=${o.exit}`,
+  };
+}
+
+// B41.stop: the U93 rule for a kept run.
+export const b41Stop = (o: Parameters<typeof u93>[0]): Fact => ({ ...u93(o), id: "stop" });
+
+// The main-thread Agent calls of a transcript (JSONL text), and those with no tool_result line. A transcript line has the stream
+// shape without parent_tool_use_id: tool_use blocks in assistant lines, tool_result blocks in user lines.
+export function openAgentCalls(text: string) {
+  const lines = text.split("\n").flatMap((l) => {
+    try {
+      return l.trim().startsWith("{") ? [JSON.parse(l) as unknown] : [];
+    } catch {
+      return [];
+    }
+  });
+  const calls = toolCalls(lines).filter((t) => t.parent === null && (t.name === "Agent" || t.name === "Task"));
+  return { all: calls.length, open: calls.filter((t) => !resultOf(lines, t.id)).length };
+}
+
+// B41.stop.resume: the transcript that the kill cut holds an open Agent call, and its resume exits 0.
+export function b41StopResume(o: {
+  kept: boolean;
+  agents: { all: number; open: number };
+  exit: number | null;
+  calls: string[];
+  summary: string;
+}): Fact {
+  const why = !o.kept ? " (no kept transcript)" : o.agents.open ? "" : " (no open Agent call: run B41 again)";
+  return {
+    id: "stop.resume",
+    status: o.kept && o.agents.open > 0 && o.exit === 0 ? "PASS" : "FAIL",
+    evidence: `cut transcript kept=${o.kept}; Agent calls in it=${o.agents.all}, open=${o.agents.open}${why}; resume exit=${o.exit}; INFO: tool calls=${list(o.calls)} summary=${clip(o.summary)}`,
+  };
 }

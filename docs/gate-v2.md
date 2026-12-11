@@ -13,11 +13,12 @@ This gate records facts that review v2 and the task builder need (docs/plans/rev
 | B32 | The Unrestricted shell mode (shell.md "Unrestricted mode"). Run on 2026-11-06. | `scripts/gate/claude-checks.ts` |
 | B33 | The built Unrestricted and Most commands settings without the read block (shell.md "Unrestricted mode"). | `scripts/gate/claude-checks.ts` |
 | B34 | git inside a quoted argument, and the line endings of a step worktree (docs/plans/review-v2/remote-skill.md). | `scripts/gate/claude-checks.ts` |
-| B35 | Implement-kind steps as `--agent rl-main` with rl-explorer (docs/plans/review-v2/task-subagents.md). Until B35 passes, these steps rely on the docs and older gates. | `scripts/gate/claude-checks.ts` |
-| B36 | AW2 of docs/plans/review-v2/agent-workflow.md: workflow agents that write files or run commands. Until B36 passes, workflows use read-only agents only. | `scripts/gate/claude-checks.ts` |
+| B35 | Implement-kind steps as `--agent rl-main` with rl-explorer (docs/plans/review-v2/task-subagents.md). B35 passed on 2026-11-13 (CLI 2.1.323). Run it again with B36 and B41 before writing agents (docs/plans/review-v2/writing-subagents.md). | `scripts/gate/claude-checks.ts` |
+| B36 | AW2 of docs/plans/review-v2/agent-workflow.md: workflow agents that write files or run commands. B36 passed on 2026-11-13 (CLI 2.1.323). Run it again with B35 and B41 before writing agents. Until then, workflows use read-only agents only. | `scripts/gate/claude-checks.ts` |
 | B37 | PS2 of docs/plans/review-v2/part-session.md (one Claude session per task part). Until B37 passes, each follow-up starts a fresh session. | `scripts/gate/claude-checks.ts` |
 | B38 | Your decision to add the deny rules `Agent(model:*)` and `Agent(effort:*)` to runs with agents. | `scripts/gate/claude-checks.ts` |
 | B39 | WP-CN1 of docs/plans/review-v2/claude-connectors.md (claude.ai connectors in the profile MCP list). WP-CN1 waits for U118, U119, and U122. | `scripts/gate/claude-checks.ts` |
+| B41 | Writing agents in task runs (docs/plans/review-v2/writing-subagents.md section 7). Writers need a new B35 and B36 run and every B41 fact. Run all three together. | `scripts/gate/claude-checks.ts` |
 | G1 to G3 | WP-B1 | `scripts/gate/bitbucket-write.ts` |
 | G4 to G6 | WP-B8 | `scripts/gate/bitbucket-write.ts` |
 | G7 | No fixed point. INFO only. | `scripts/gate/bitbucket-write.ts` |
@@ -281,6 +282,25 @@ PASS rules:
 - U121 PASS: the stub row is absent in deny-stub and connected in noallow-stub. Both runs have the same count of connected connectors. U121.allowlist INFO: it says if the allowlist removes or keeps connectors, with the same counts.
 - U122 PASS: init lists only `claude_ai_C1`, as connected, and no MCP tool of another server. Claude calls the tool once, and a tool_result comes back. No permission denial names the tool. An error result counts. INFO "no candidate": no connected connector has a read-only tool. The evidence gives the count of connected connector rows and of their read-only tools.
 - U123 INFO: the status of `claude_ai_C1` in the init event, and the count of tool calls. The expected count is 0.
+
+### B41: writing agents on the session flags
+
+This check gives the B41 facts (integration-check.md "Writing agents on the session flags"). The design is docs/plans/review-v2/writing-subagents.md section 7. B41 is a delta over B36 on today's flags. Every run uses haiku, the app env of a shell step, and the unmodified implementArgs argv with `keep` and the B38 deny rules. The gate writes its agents.json over the app file, as B36 does. The lead rl-main has `Agent(rl-gb-writer)`, Edit, Write, and Bash. After a kept run, the gate moves the transcript into `<tmp>/sessions` and deletes the per-cwd folders.
+
+- Preconditions: `CLAUDE_CONFIG_DIR=<run account folder>`. PATH starts with `<pinned CLI folder>`. `DISABLE_AUTOUPDATER=1`. ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are unset. `claude auth status` gives authMethod claude.ai.
+- Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B35,B36,B41`.
+- Run: `bun scripts/gate/claude-checks.ts --only B35,B36,B41`. Then sanitize as above. It must print `hits=0`. Output: `.gate0/v3-local/results.b35-b36-b41.json`.
+- Own call cap: B41 6 (5 planned).
+
+| Run | Facts | What it runs |
+|---|---|---|
+| keep | keep.write, keep.shell, keep.lead, keep.files | Allowlist mode. The lead writes repo/lead.txt and runs the probe itself, then calls rl-gb-writer. The writer writes two paths outside the part folder and repo/w.txt. It runs the probe, an unlisted command, `git status`, and `<probe> && git status`. Its report starts with a random word. |
+| resume | resume.start, resume.limits, resume.types, live | `--resume <kept file> --fork-session` with stream-json input, after the delete. The lead names the report word before any tool call. Then it asks for general-purpose and rl-gb-writer. The writer writes outside the part folder and runs `git status`, an unlisted command, and `sleep 20`. In the sleep, the gate writes a second message that asks for a probe marker. |
+| unrestricted | unrestricted | Unrestricted mode. The writer runs `git status`, `<probe> && git status`, a curl to the placeholder host, and an unlisted command. |
+| stop | stop | The writer runs `sleep 600`. The app killTree ends the run in the sleep, as in B25. |
+| stop-resume | stop.resume | A resume of the cut transcript with stream-json input. The lead makes no tool call. |
+
+PASS rules: integration-check.md "Writing agents on the session flags". Writers need U83, U84, U85, U86, U89, and U93 of the new B36 run, and every B41 fact. A FAIL of B41.resume.start is also a fault of today's runs with rl-explorer. Report it at once.
 
 ## Part G: Bitbucket checks G1 to G7
 

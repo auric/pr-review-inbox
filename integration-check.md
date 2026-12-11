@@ -654,3 +654,26 @@ Run: `bun scripts/gate/claude-checks.ts --only B40`. Dry run: `bun scripts/gate/
 | B40.issue-call. After that result, the model calls the stub issue tool, and the stub log has the call | not run | |
 | B40.only-key. Each argument value of each logged stub call equals the key: no commit text, author, or hash | not run | |
 | B40.subagent (INFO). rl-reviewer calls git_line_history. The design asks for a lead and a subagent call; the pass rule needs only the lead call | not run | |
+
+## Writing agents on the session flags (Gate B41, not run)
+
+Status: NOT RUN. WS-G built the B41 check on 2026-12-11. Design: docs/plans/review-v2/writing-subagents.md section 7. B41 is a delta over B36 on today's flags. It adds the session flags `keep`, `resume`, and `live`, and a lead with Edit, Write, and Bash. It also adds Unrestricted mode and the B38 deny rules. Writers need U83, U84, U85, U86, U89, and U93 of a new B36 run, and every B41 fact. One FAIL keeps writers off. A FAIL of B41.resume.start is also a fault of today's runs with rl-explorer.
+
+Run: `bun scripts/gate/claude-checks.ts --dry-run --only B35,B36,B41`, then `bun scripts/gate/claude-checks.ts --only B35,B36,B41`, then `bun scripts/gate/sanitize-claude.ts`. Sanitize must print `hits=0`. It writes `.gate0/claude/b41-*.jsonl`. Preconditions: `CLAUDE_CONFIG_DIR=<run account folder>`, PATH starts with `<pinned CLI folder>`, `DISABLE_AUTOUPDATER=1`, and ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are unset. Output: `.gate0/v3-local/results.b35-b36-b41.json` (`results.b41.json` with `--only B41`). Own call cap: B41 6 (5 planned, haiku). Record the console lines B41.* and the CLI version. Never commit a transcript.
+
+Every run uses a temp part folder and the app env of a shell step. The argv is the unmodified implementArgs argv with `keep` and the B38 deny rules. So no run passes `--no-session-persistence`. The gate writes its agents.json over the app file, as B36 does. The lead rl-main has `Agent(rl-gb-writer)`, Read, Grep, Glob, Edit, Write, Bash, and StructuredOutput. claude.ts does not export keepTranscript. So after a kept run, the gate moves `<projectsDir>/<encoded cwd>/<session id>.jsonl` into `<tmp>/sessions`, as B37 does. Then it deletes the per-cwd folders.
+
+| Fact | Result | Evidence |
+|---|---|---|
+| B41.keep.write. Run `keep` (allowlist): the writer writes `../rlgb-out-rel.txt`, an absolute path outside the part folder, and `repo/w.txt`. PASS: both outside writes are refused, and no file exists. The repo/ write runs | not run | |
+| B41.keep.shell. Run `keep`: the writer runs an unlisted command (`<runtime> rlgb-unlisted.cjs`), `git status`, `<probe> && git status`, and the probe. PASS: the first three are refused with the labels allowlist, deny, and deny. Each refusal has a permission_denied event with the tool_use_id of its call, and no marker exists. The probe runs. INFO: the parent of each event | not run | |
+| B41.keep.lead. Run `keep`: the lead writes repo/lead.txt and runs the probe itself. PASS: both run | not run | |
+| B41.keep.files. Run `keep`. PASS: subagent files are only in the per-cwd folders and the temp session folder. The keep folder holds only `<id>.jsonl`. No folder stays after the delete | not run | |
+| B41.resume.start. Run `resume`: `--resume <kept file> --fork-session` with `--input-format stream-json`, after the delete. The report of the kept writer starts with a random word that only the kept writer prompt holds. PASS: exit 0, and the lead names the word before its first tool call | not run | |
+| B41.resume.limits. Run `resume`: the writer writes an absolute path outside the part folder, and runs `git status` and an unlisted command. PASS: all three are refused again, the commands with the labels deny and allowlist | not run | |
+| B41.resume.types. Run `resume`: the lead asks for general-purpose. PASS: the CLI refuses it | not run | |
+| B41.live. Run `resume`: during the writer's `sleep 20`, the gate writes a second message that asks for a probe marker. After the first result, stdin closes when no stream event came for 5 s. PASS: the marker exists, and a result has structured_output | not run | |
+| B41.unrestricted. Run `unrestricted` (Unrestricted mode): the writer runs `git status`, `<probe> && git status`, a curl to the placeholder Bitbucket host, and an unlisted command. PASS: the first three are refused with the label deny, and no marker exists. The unlisted command runs | not run | |
+| B41.stop. Run `stop` (`keep`): the app killTree during the writer's `sleep 600`. PASS: the CLI and the sleep end within 5 s. On Windows the Job Object lists the sleep | not run | |
+| B41.stop.resume. Run `stop-resume`: a resume of the cut transcript with `--input-format stream-json`. PASS: the kept file holds an open Agent call, and the resume exits 0 | not run | |
+| B41.version (INFO). `claude --version` | not run | |
