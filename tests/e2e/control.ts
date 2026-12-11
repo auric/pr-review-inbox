@@ -174,6 +174,8 @@ export type Scenario = {
   noRepoList: boolean;
   // PR 1001 (submodule-prs.md WP-SM2): the source branch moves one commit on, which adds the gitlink lib and its .gitmodules entry.
   submodule: boolean;
+  // Bitbucket answers HTTP 401 to the stored token, as after a revoked token.
+  revoked: boolean;
 };
 
 // The next fake Claude Code run. tree: a subagent run with drafts. schema: a result that fails the schema. limit: a usage limit.

@@ -4,8 +4,8 @@
 // docs/plans/review-v2/spec.md sections 6.3 and 6.7: the setup commands in the browser. The plan screen lists the commands by kind
 // (task-builder-v2.md section 6.2), each with "Time limit (min)" and the reason of a proposed limit. The Log tab shows the output of a running setup
 // command. A setup command that reaches its time limit shows "time limit" and the status with "Change the time limit". The dialog
-// saves the new limit, and "Run setup again" lets the build go on. Settings > Commands has its own heading and section link, and it
-// saves the "Shared task folder" switch.
+// saves the new limit, and "Run setup again" lets the build go on. Settings, Repository commands and rules has its own heading and
+// section link, and it saves the "Shared task folder" switch.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
@@ -218,17 +218,18 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 240_000 });
   await expect(page.locator("[data-task-item] details", { hasText: "deps" }).first()).toContainText("exit 0");
 
-  // 5. Settings > Commands has its own heading and section link. The Tasks link goes to the Tasks heading.
+  // 5. Settings, Repository commands and rules has its own heading and section link. The Task defaults link goes to its heading.
+  const COMMANDS = "Repository commands and rules";
   await openApp(page, "/settings/commands");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  await expect(page.getByRole("heading", { level: 2, name: "Commands", exact: true })).toBeFocused();
-  await expect(nav.locator("[aria-current='true']")).toHaveText("Commands");
-  await expect(nav.getByRole("link", { name: "Commands", exact: true })).toHaveAttribute("href", "/settings/commands");
-  await nav.getByRole("link", { name: "Tasks", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Tasks", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 2, name: COMMANDS, exact: true })).toBeFocused();
+  await expect(nav.locator("[aria-current='true']")).toHaveText(COMMANDS);
+  await expect(nav.getByRole("link", { name: COMMANDS, exact: true })).toHaveAttribute("href", "/settings/commands");
+  await nav.getByRole("link", { name: "Task defaults", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Task defaults", exact: true })).toBeFocused();
   await expect(page).toHaveURL(/\/settings\/tasks$/);
-  await nav.getByRole("link", { name: "Commands", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Commands", exact: true })).toBeFocused();
+  await nav.getByRole("link", { name: COMMANDS, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: COMMANDS, exact: true })).toBeFocused();
   await expect(page).toHaveURL(/\/settings\/commands$/);
 
   // 6. The "Shared task folder" switch is off, warns about the empty home folder, and saves at once.
@@ -274,7 +275,7 @@ test("a check that cannot run here stops the part with Run the checks again, and
   await primary(page).click();
 
   const stop =
-    'Needs you: the check "compile" of part 1 cannot run on this computer: Not found: ./rl-no-such-build. Change it in Settings, Commands, then run the checks again.';
+    'Needs you: the check "compile" of part 1 cannot run on this computer: Not found: ./rl-no-such-build. Change it in Settings, Repository commands and rules, then run the checks again.';
   await expect(status(page)).toHaveText(stop, { timeout: 240_000 });
   await expect(primary(page)).toHaveText("Run the checks again");
   await page.getByRole("tab", { name: "Log" }).click();

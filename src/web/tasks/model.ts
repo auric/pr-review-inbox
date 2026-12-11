@@ -347,7 +347,7 @@ export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
 }
 const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
 // The detail line of a reason at REPAIR_MAX.
-export const REPAIR_CAP_LINE = "Change the commands in Settings, Commands.";
+export const REPAIR_CAP_LINE = "Change the commands in Settings, Repository commands and rules.";
 
 // fix-setup-checks.md section 7: the old and the new argument list item by item, by their longest common list. change: an item that
 // the new list drops (on the old line) or adds (on the new line).

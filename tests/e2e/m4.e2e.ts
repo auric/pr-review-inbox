@@ -190,7 +190,7 @@ test("autosave: each change persists without a Save button, also after a reload;
   await connect(page);
   await openSettings(page);
   await expect(page.getByRole("button", { name: "Save profiles" })).toHaveCount(0);
-  await expect(page.locator("section[aria-labelledby='h-profiles']")).toContainText("Changes save as you make them.");
+  await expect(page.getByText("Changes save by themselves.")).toBeVisible();
   // A text field saves about one second after the last key, without a blur.
   await field(page, "Note", 1).fill("Typed note");
   await saved(page);
@@ -1036,7 +1036,7 @@ test("the settings section links mark the section in view: at once on a click, o
       })
       .toBe(true);
   await expect(current).toHaveCount(1);
-  await expect(current).toHaveText("Connection");
+  await expect(current).toHaveText("Review profiles");
 
   // A click marks its link at once. The scroll after it never moves the mark to another link.
   await nav.evaluate((el) => {
@@ -1056,23 +1056,23 @@ test("the settings section links mark the section in view: at once on a click, o
   // Scroll: the end of the pane marks the last section, also when its heading cannot reach the top. The top marks the first.
   await pane.hover({ position: { x: 8, y: 8 } });
   await page.mouse.wheel(0, 50_000);
-  await expect(current).toHaveText("Run limits");
+  await expect(current).toHaveText("Appearance");
   await page.mouse.wheel(0, -50_000);
-  await expect(current).toHaveText("Connection");
+  await expect(current).toHaveText("Review profiles");
   // A heading at the top of the pane marks its section, also when the section is short.
   await pane.evaluate((e) => {
     const h = document.getElementById("h-commands");
     if (h) e.scrollTop += h.getBoundingClientRect().top - e.getBoundingClientRect().top - 20;
   });
-  await expect(current).toHaveText("Commands");
+  await expect(current).toHaveText("Repository commands and rules");
 
   // A narrow pane scrolls the links sideways and keeps the marked link in view.
   await page.setViewportSize({ width: 400, height: 800 });
   await pane.hover({ position: { x: 8, y: 8 } });
   await page.mouse.wheel(0, 50_000);
-  await expect(current).toHaveText("Run limits");
+  await expect(current).toHaveText("Appearance");
   await expect(current).toBeInViewport({ ratio: 1 });
   await page.mouse.wheel(0, -50_000);
-  await expect(current).toHaveText("Connection");
+  await expect(current).toHaveText("Review profiles");
   await expect(current).toBeInViewport({ ratio: 1 });
 });

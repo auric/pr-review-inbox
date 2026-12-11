@@ -508,7 +508,7 @@ export async function importAnswer(s: ConsultSource, prId: number, input: Consul
 
 // ---------- Part C: ask the session directly ----------
 
-export const SESSIONS_OFF = "Ask your session is off. Turn it on in Settings, Clones.";
+export const SESSIONS_OFF = "Ask your session is off. Turn it on in Settings, Clone folders and sessions.";
 export const SESSION_OWN_ONLY = "Ask your session works only on your own pull requests.";
 const SESSION_SQL = {
   pr: `SELECT p.source_branch, p.my_role, c.path AS clone FROM pull_request p

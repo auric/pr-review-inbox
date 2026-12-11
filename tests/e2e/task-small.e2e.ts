@@ -624,14 +624,14 @@ test("the Build form lists the attachments with boxes and asks the policy questi
   expect(await order()).toEqual(["cmd2", "cmd1", "cmd3"]);
 });
 
-test("Settings > Tasks keeps the branch prefixes in order and refuses a repeat", async ({ page }) => {
+test("Settings, Task defaults keeps the branch prefixes in order and refuses a repeat", async ({ page }) => {
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
   await page.getByLabel("Access token").fill(E2E_TOKEN);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByLabel("Access token")).toBeHidden();
   await openApp(page, "/settings/tasks");
-  await expect(page.getByRole("heading", { level: 2, name: "Tasks" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 2, name: "Task defaults" })).toBeFocused();
   const rows = page.getByRole("list", { name: "Branch prefixes" }).getByRole("textbox");
   const values = () => rows.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   await expect.poll(values).toEqual(["feature/", "bugfix/", "hotfix/"]);

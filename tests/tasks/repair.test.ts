@@ -625,7 +625,7 @@ describe("command changes of a repair run (fix-setup-checks.md part C2)", () => 
           ],
         }),
       ).toBe(409);
-      // Settings, Commands changes the test command. The change is stale now: the form says so, and Approve gives 409.
+      // Settings, Repository commands and rules changes the test command. The change is stale now: the form says so, and Approve gives 409.
       const edited = commands(s).map((c) => (c.id === "t" ? { ...c, timeoutSec: 90 } : c));
       s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(edited) });
       expect(dtoOf(s).commandAsk?.proposals.map((p) => p.stale)).toEqual([true, false]);

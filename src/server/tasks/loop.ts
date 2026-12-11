@@ -243,7 +243,7 @@ const NO_POINTS = "No point waits for a fix.";
 // fix-setup-checks.md sections 5.2 and 5.3: the 409 texts of "Let Claude find a fix", and the notes of a repair run.
 const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
 const NO_CHECK_STEP = "The reason names no failed setup or check step.";
-export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Commands.`;
+export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Repository commands and rules.`;
 export const NO_FIX = "Claude found no fix.";
 export const REPAIR_QUOTE_LOST = "Claude named a cause, but the output of the failed commands does not hold its quote.";
 // fix-setup-checks.md sections 5.2 and 6.3: the reason command, and the texts of its form and its route.
@@ -1979,8 +1979,8 @@ export function createLoop(opts: LoopOptions) {
     const late = k.commands.filter((x) => x.timedOut && onBase(x, base)?.timedOut === true);
     if (!lost.length && !late.length) return;
     const text = lost.length
-      ? `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in Settings, Commands, then run the checks again.`
-      : `Needs you: ${checkList(late)} of part ${c.part.ord} reached the time limit here and on the part base. Raise the limit in Settings, Commands, then run the checks again.`;
+      ? `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in Settings, Repository commands and rules, then run the checks again.`
+      : `Needs you: ${checkList(late)} of part ${c.part.ord} reached the time limit here and on the part base. Raise the limit in Settings, Repository commands and rules, then run the checks again.`;
     send(c, { type: "CHECKS_RED" });
     block(c, { kind: "red", cause: "check_env", step: k.step, text });
   }

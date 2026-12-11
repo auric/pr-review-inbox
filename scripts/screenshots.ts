@@ -365,7 +365,7 @@ async function shots(browser: Browser) {
   await repoCommands.locator("summary").click();
   await repoCommands.locator("[data-shell-settings]").waitFor();
   await rest();
-  // The clip shows the Commands section with its heading only. The Clones section below it shows a temp path. The section is taller
+  // The clip shows the Commands section with its heading only. The sections around it can show a temp path. The section is taller
   // than the pane, so a tall viewport holds all of it.
   await page.setViewportSize({ width: WIDE.width, height: 2200 });
   await rest();
@@ -384,7 +384,8 @@ async function shots(browser: Browser) {
   await page.goto(`${BASE}/settings/quality`);
   await page.locator("[data-stats-row]").first().waitFor();
   await toTop(page.locator("#h-quality"));
-  await save(page, "settings-quality");
+  // The clip leaves out the next section, whose help shows the temp path of the global CLAUDE.md.
+  await save(page, "settings-quality", page.locator("section[aria-labelledby='h-quality']"));
   // Linked repositories (docs/plans/review-v2/linked-repos.md sections 7.1 and 8): the list of PROJ2/web-app in Settings, then the
   // lines of PR 210 in its header. The clip leaves out the clone paths and the read time of the row.
   await page.goto(`${BASE}/settings/instructions`);

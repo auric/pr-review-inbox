@@ -440,7 +440,7 @@ describe("session routes and runs", () => {
       const h = await setup({ sessions: false });
       const list = await h.call<ApiError>(`/prs/${h.pr}/consult/sessions`, { via: "spy" });
       expect(list.status).toBe(409);
-      expect(list.body.error).toBe("Ask your session is off. Turn it on in Settings, Clones.");
+      expect(list.body.error).toBe("Ask your session is off. Turn it on in Settings, Clone folders and sessions.");
       const start = await h.call<ApiError>(`/prs/${h.pr}/consult/session`, {
         via: "spy",
         body: { session: "11111111-2222-4333-8444-555555555555", groups: ["reviewers"] },

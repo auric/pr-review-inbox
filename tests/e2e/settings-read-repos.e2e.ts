@@ -52,7 +52,7 @@ async function putList(page: Page, repos: { project: string; repo: string; rule?
 
 async function openRow(page: Page) {
   await page.goto(`${APP}/settings/instructions`);
-  const row = page.getByRole("region", { name: "Project instructions" }).locator(`[data-instructions='${REPO}']`);
+  const row = page.getByRole("region", { name: "Instructions and linked repositories" }).locator(`[data-instructions='${REPO}']`);
   await row.locator("summary").click();
   return row.locator("[data-read-repos]");
 }

@@ -625,7 +625,7 @@ describe("run ends (part-session.md sections 2.2 and 9.3.4)", () => {
       expect(s.blocked()).toMatchObject({
         kind: "stuck",
         cause: "turns",
-        text: "Needs you: the runs of part 1 reached their turn cap twice. Continue gives one more run. Raise Session run turns in Settings, Tasks.",
+        text: "Needs you: the runs of part 1 reached their turn cap twice. Continue gives one more run. Raise Session run turns in Settings, Task defaults.",
       });
       expect(s.t().state).toBe("implementing");
       expect(s.phases.filter((p) => p.event === "RUN_CUT").map((p) => p.to)).toEqual(["building", "idle"]);

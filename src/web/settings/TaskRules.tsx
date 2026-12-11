@@ -158,9 +158,6 @@ export function TaskRules({ settings, prs, selected }: { settings: SettingsDto; 
             onRetry={() => saver.request(0)}
           />
         </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          Changes save as you make them. Text saves when you leave the field or stop typing.
-        </p>
       </div>
       <p className="m-0 max-w-[72ch] text-sm text-ink-2">
         PR Review Inbox looks for task IDs in each pull request. The rules run from top to bottom. When two rules find the same ID, the

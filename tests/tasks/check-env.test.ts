@@ -42,7 +42,7 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
       const reason = {
         kind: "red",
         cause: "check_env",
-        text: 'Needs you: the check "test" of part 1 cannot run on this computer: Not found: rl-no-such-program-tb3. Change it in Settings, Commands, then run the checks again.',
+        text: 'Needs you: the check "test" of part 1 cannot run on this computer: Not found: rl-no-such-program-tb3. Change it in Settings, Repository commands and rules, then run the checks again.',
       } as const;
       expect(s.blocked()).toEqual({ ...reason, step: (gates(s)[0] as Step).id });
       expect(rowStatus(taskDto(s.db, s.t()))).toEqual({ text: "Needs you: a check cannot run on this computer", needsYou: true });
@@ -73,7 +73,7 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
         kind: "red",
         cause: "check_env",
         step: (gates(s)[0] as Step).id,
-        text: 'Needs you: the check "test" of part 1 reached the time limit here and on the part base. Raise the limit in Settings, Commands, then run the checks again.',
+        text: 'Needs you: the check "test" of part 1 reached the time limit here and on the part base. Raise the limit in Settings, Repository commands and rules, then run the checks again.',
       });
     },
     SLOW,

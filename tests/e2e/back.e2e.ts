@@ -129,8 +129,8 @@ test("Settings sections and Edit <profile> push entries; Back walks the sections
   await nav.getByRole("link", { name: "Task IDs" }).click();
   await expect(page).toHaveURL(`${APP}/settings/task-ids`);
   await expect(page.getByRole("heading", { name: "Task IDs" })).toBeFocused();
-  await nav.getByRole("link", { name: "Checks" }).click();
-  await expect(page).toHaveURL(`${APP}/settings/checks`);
+  await nav.getByRole("link", { name: "Inbox updates" }).click();
+  await expect(page).toHaveURL(`${APP}/settings/notifications`);
 
   await page.goBack();
   await expect(page).toHaveURL(`${APP}/settings/task-ids`);

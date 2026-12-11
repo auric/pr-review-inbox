@@ -109,11 +109,7 @@ export function RunLimits({ settings, shared = false }: { settings: SettingsDto;
           onRetry={() => saver.request(0)}
         />
       </div>
-      {shared && (
-        <p className="m-0 -mt-2 text-xs text-muted-foreground">
-          Reviews, Explain, Ask, Fix, and task steps share these limits. Changes save as you make them.
-        </p>
-      )}
+      {shared && <p className="m-0 -mt-2 text-xs text-muted-foreground">Reviews, Explain, Ask, Fix, and task steps share these limits.</p>}
       <FieldGroup role="group" aria-labelledby={titleId} className="gap-4">
         {keys.map((k) => {
           const f = FIELDS[k];

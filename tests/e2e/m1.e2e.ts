@@ -90,7 +90,7 @@ async function connect(page: Page, notify = true) {
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(E2E_TOKEN);
   if (notify) {
     await page.getByRole("button", { name: "Settings" }).click();
-    const toggle = page.getByLabel("Show a desktop notification for new activity");
+    const toggle = page.getByRole("switch", { name: "Show a desktop notification for new activity" });
     await toggle.click();
     await expect(toggle).toBeChecked();
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -408,28 +408,54 @@ test("task rules: a live preview, a syntax error that stays unsaved, and the aut
   await expect(row(page, TITLE.a)).toContainText("sample-3");
 });
 
-test("settings: the section links focus each section, each section says how it saves, and Appearance sets the theme", async ({ page }) => {
+test("settings: five groups with Review first, one save rule under the title, the checks URL lands in Inbox updates, and Appearance sets the theme", async ({
+  page,
+}) => {
   await connect(page, false);
   const settings = page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" });
   await settings.click();
   await expect(settings).toHaveAttribute("aria-current", "page");
   const links = page.getByRole("navigation", { name: "Settings sections" });
-  await expect(links.getByRole("link").first()).toHaveText("Connection");
-  // ux-review S7: four groups, and App ends with Run limits.
-  for (const group of ["Connections", "Review", "Tasks", "App"]) await expect(links.getByRole("list", { name: group })).toBeVisible();
-  await expect(links.getByRole("list", { name: "App" }).getByRole("link")).toHaveText(["Notifications", "Appearance", "Run limits"]);
-  await expect(links.getByRole("link").last()).toHaveText("Run limits");
+  // docs/plans/settings-redesign.md section 2.1: the groups, the titles, and the order. The page shows the sections in nav order.
+  const groups = ["Review", "Repositories", "Tasks", "Connections", "App"];
+  await expect(links.locator("[id^='sec-group-']")).toHaveText(groups);
+  for (const group of groups) await expect(links.getByRole("list", { name: group })).toBeVisible();
+  const titles = [
+    "Review profiles",
+    "Posted comments",
+    "Review quality",
+    "Instructions and linked repositories",
+    "Clone folders and sessions",
+    "Task defaults",
+    "Repository commands and rules",
+    "Bitbucket",
+    "Jira",
+    "Task IDs",
+    "CI server",
+    "Inbox updates",
+    "Run limits",
+    "Appearance",
+  ];
+  await expect(links.getByRole("link")).toHaveText(titles);
+  const pane = page.locator("section[aria-labelledby='h-connection']").locator("xpath=..");
+  await expect(pane.locator("h2")).toHaveText(titles);
 
-  await links.getByRole("link", { name: "Clones" }).click();
-  await expect(page.getByRole("heading", { name: "Clones" })).toBeFocused();
-  await expect(page.locator("section[aria-labelledby='h-clones']")).toContainText("Change saves from its dialog. Remove saves at once.");
-  await expect(page.locator("section[aria-labelledby='h-instructions']")).toContainText("Changes save as you make them.");
-  await expect(page.locator("section[aria-labelledby='h-connection']")).toContainText(
-    "Press Save to keep the changes. Save tests the connection to the server first, so it does not save by itself.",
-  );
-  await expect(page.locator("section[aria-labelledby='checks-title']")).toContainText("Changes save at once.");
-  await expect(page.locator("section[aria-labelledby='h-profiles']")).toContainText("Changes save as you make them.");
-  await expect(page.locator("section[aria-labelledby='h-taskids']")).toContainText("Changes save as you make them.");
+  await links.getByRole("link", { name: "Clone folders and sessions" }).click();
+  await expect(page.getByRole("heading", { name: "Clone folders and sessions" })).toBeFocused();
+  // Section 2.2: the save rule shows once, under the page title. No section repeats a save sentence.
+  await expect(
+    page.getByText("Changes save by themselves. The connection forms have a Save button, because Save tests the connection first."),
+  ).toBeVisible();
+  for (const old of ["Changes save as you make them.", "Changes save at once.", "Press Save", "Remove saves at once."])
+    await expect(pane).not.toContainText(old);
+
+  // Section 2.5: the old Checks URL focuses its sub-heading in Inbox updates, and the nav marks Inbox updates.
+  await page.goto(`${APP}/settings/checks`);
+  await expect(page.getByRole("heading", { level: 3, name: "Check for new activity" })).toBeFocused();
+  await expect(links.locator("[aria-current='true']")).toHaveText("Inbox updates");
+  await expect(
+    page.locator("section[aria-labelledby='notify-title']").getByRole("switch", { name: "Show a desktop notification for new activity" }),
+  ).toBeVisible();
 
   await links.getByRole("link", { name: "Appearance" }).click();
   await expect(page.getByRole("heading", { name: "Appearance" })).toBeFocused();
@@ -446,6 +472,17 @@ test("settings: the section links focus each section, each section says how it s
   await page.getByRole("button", { name: /^Theme: light\./ }).click();
   await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
   await expect(html).toHaveClass(/\bdark\b/);
+});
+
+// settings-redesign.md section 2.5: the connection form is fourth in Settings, so the token banner opens its section.
+test("the banner of a rejected token opens Settings at the connection form", async ({ page }) => {
+  await connect(page, false);
+  await control("state", { revoked: true });
+  const banner = page.getByRole("alert").filter({ hasText: "Bitbucket rejected the token" });
+  await banner.getByRole("button", { name: "Open settings" }).click();
+  await expect(page).toHaveURL(`${APP}/settings/connection`);
+  await expect(page.locator("#h-connection")).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Settings sections" }).locator("[aria-current='true']")).toHaveText("Bitbucket");
 });
 
 test("Ready to post without accepted drafts: the detail pane says so and goes to Review runs", async ({ page }) => {
@@ -465,7 +502,7 @@ test.describe("denied notifications", () => {
     await connect(page, false);
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(page.getByText("This browser blocks notifications for PR Review Inbox.")).toBeVisible();
-    const toggle = page.getByLabel("Show a desktop notification for new activity");
+    const toggle = page.getByRole("switch", { name: "Show a desktop notification for new activity" });
     await toggle.click();
     await expect(toggle).not.toBeChecked();
     await page.getByRole("button", { name: "Cancel" }).click();

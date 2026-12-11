@@ -203,11 +203,11 @@ const SESSION_ID = "aaaaaaaa-0000-4000-8000-000000000001";
 const sessionDialog = (page: Page) => page.getByRole("dialog", { name: "Ask your session" });
 const answerDialog = (page: Page) => page.getByRole("dialog", { name: "Answer of your session" });
 
-// Settings, Clones: the opt-in switch. Escape leaves Settings.
+// Settings, Clone folders and sessions: the opt-in switch. Escape leaves Settings.
 async function optIn(page: Page) {
   await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
   const on = page
-    .getByRole("region", { name: "Clones" })
+    .getByRole("region", { name: "Clone folders and sessions" })
     .getByRole("switch", { name: /^Let PR Review Inbox find and consult your .+ sessions$/ });
   await expect(on).not.toBeChecked();
   await expect(page.locator("#sessions-on-help")).toContainText("It never shows or stores their message text.");

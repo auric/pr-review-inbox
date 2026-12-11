@@ -1,6 +1,6 @@
 # Settings redesign: groups, titles, and the profile editor
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9), not built. It is UI work, plus string edits in two server files and one new meta field.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1 is built (notes in section 5). SR-2 to SR-6 are not built. It is UI work, plus string edits in two server files and one new meta field.
 
 ## 0. Files
 
@@ -311,6 +311,12 @@ One implementer runs at a time, in this order. The packages share files (`Settin
 | SR-4 Field groups, labels, tiers, copy | implementer-xhigh | SR-3 | `ReviewProfiles.tsx`, `profiles.ts`, `verdicts.ts` | Sections 3.2, 3.3, 3.6, 3.7 | `tests/ui/profiles.test.ts`, `tests/ui/verdicts.test.ts`, `m4.e2e.ts` (the Experimental test near line 874), `thorough.e2e.ts`, `stack.e2e.ts`. | Selectors of moved controls. Keep every `profile-N-part` ID. |
 | SR-5 Brief list | implementer | SR-4, the parallel questions package, the answer to question 3 | `Brief.tsx`, `model.ts` (review), `dto.ts`, `meta.ts` | Section 3.8 | `tests/web/review-v2.test.ts`, `m4.e2e.ts` near line 940. | Other in-flight work edits `dto.ts` and `model.ts`. |
 | SR-6 Task defaults and limits | implementer | SR-1 | `RunLimits.tsx`, `BranchPrefixes.tsx` | "Advanced limits" fold, "Run time limit" label | `task-small.e2e.ts`, `task-plan-check.e2e.ts:244`. | README line 258 names the old label. |
+
+SR-1 notes (built 2026-12-10):
+- The sub-heading `checks-title` is "Check for new activity", the label of the interval field. `/settings/checks` focuses it, and the nav marks Inbox updates.
+- A token in memory that is gone shows every section, not only the {forge} form (section 2.1 was wrong). Settings then lands on `connection`.
+- `LIMIT_HINTS.session` names "Settings, Task defaults". A stored message with the old text keeps its text, but it has no link.
+- The e2e scenario `revoked` makes the fake answer HTTP 401, for the banner test.
 
 Screenshot impact:
 - SR-1: `settings-profiles`, `settings-quality`, `settings-tasks`, `settings-commands`. All four show the nav or a title.

@@ -77,23 +77,19 @@ export function BranchPrefixes({ settings }: { settings: SettingsDto }) {
   const shown = problems.some((p) => p !== null) || whole;
   return (
     <section aria-labelledby="h-tasks" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
-      <div className="grid gap-0.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h2 id="h-tasks" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
-            Tasks
-          </h2>
-          <SaveStatus
-            id="tasks-status"
-            state={state}
-            problem={shown ? "A marked prefix is not saved. Fix it to save the list." : null}
-            saved="Saved. New plans offer these prefixes."
-            onRetry={() => saver.request(0)}
-          />
-        </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          Changes save as you make them. Text saves when you leave the field or stop typing.
-        </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="h-tasks" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
+          Task defaults
+        </h2>
+        <SaveStatus
+          id="tasks-status"
+          state={state}
+          problem={shown ? "A marked prefix is not saved. Fix it to save the list." : null}
+          saved="Saved. New plans offer these prefixes."
+          onRetry={() => saver.request(0)}
+        />
       </div>
+      <p className="m-0 text-sm text-ink-2">These values apply to every task: branch prefixes, the plan check, and the task run limits.</p>
       <div className="grid gap-1.5">
         <h3 id="prefixes-title" className="m-0 text-sm font-semibold">
           Branch prefixes

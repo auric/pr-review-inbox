@@ -65,7 +65,7 @@ test("Settings: tick a clone file, see the preview and the warning for a gone fi
   await setClone(page, clone);
 
   await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
-  const section = page.getByRole("region", { name: "Project instructions" });
+  const section = page.getByRole("region", { name: "Instructions and linked repositories" });
   const row = section.locator(`[data-instructions='${REPO}']`);
   await expect(row).toContainText("target branch");
   await row.locator("summary").click();
@@ -131,7 +131,7 @@ test("Settings: the global switch adds the global file to every preview and to t
 }) => {
   await connect(page);
   await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
-  const section = page.getByRole("region", { name: "Project instructions" });
+  const section = page.getByRole("region", { name: "Instructions and linked repositories" });
   const global = section.getByRole("switch", { name: "Use your global CLAUDE.md" });
   await expect(global).not.toBeChecked();
   await expect(section.locator("[data-instructions-global]")).toContainText("CLAUDE.md and its imports before the other sources");
@@ -155,7 +155,7 @@ test("Settings: the global switch adds the global file to every preview and to t
   await page.reload();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(
-    page.getByRole("region", { name: "Project instructions" }).getByRole("switch", { name: "Use your global CLAUDE.md" }),
+    page.getByRole("region", { name: "Instructions and linked repositories" }).getByRole("switch", { name: "Use your global CLAUDE.md" }),
   ).toBeChecked();
 
   // A run lists the global file in its inputs and its log.

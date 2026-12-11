@@ -14,7 +14,7 @@ export type RunCut = "stall" | "loop" | "turns" | "time";
 export const LIMIT_HINTS = {
   time: "Raise Review run time in Settings, Run limits.",
   turns: "Raise the turn cap of the profile in Settings, Review profiles.",
-  session: "Raise Session run turns in Settings, Tasks.",
+  session: "Raise Session run turns in Settings, Task defaults.",
 } as const;
 export type LimitHint = keyof typeof LIMIT_HINTS;
 
@@ -62,7 +62,7 @@ const SANDBOX_TEXTS = [
   "not found. Available agents:",
 ];
 // A failed call whose note is a sandbox refusal. The run log shows it as blocked by design, not as an error. A Bash refusal
-// (REFUSED_NOTES) stays an error: in a task step, the user acts on it in Settings > Commands.
+// (REFUSED_NOTES) stays an error: in a task step, the user acts on it in Settings, Repository commands and rules.
 export const sandboxRefusal = (note: string | null) => note !== null && SANDBOX_TEXTS.some((t) => note.includes(t));
 
 // docs/plans/review-v2/design.md section 5.1: the events of the verify phase share the run with the finder events. Their id and parent

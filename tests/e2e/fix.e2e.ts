@@ -522,7 +522,7 @@ test("Open folder and Copy path of the clone work in the Apply dialog, the fix b
 
   // Settings lists the clone with Open folder, Copy path, Change, and Remove.
   await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
-  const clones = page.getByRole("region", { name: "Clones" });
+  const clones = page.getByRole("region", { name: "Clone folders and sessions" });
   const item = clones.locator("[data-clone='PROJ1/sample-repo-4']");
   await expect(item).toContainText(path);
   await page.evaluate(() => navigator.clipboard.writeText(""));
@@ -538,7 +538,7 @@ test("Open folder and Copy path of the clone work in the Apply dialog, the fix b
   await item.getByRole("button", { name: "Remove the clone folder of PROJ1/sample-repo-4" }).click();
   await expect(item).toHaveCount(0);
   await expect(clones).toContainText("No clone folder is set.");
-  await expect(clones.getByRole("heading", { name: "Clones" })).toBeFocused();
+  await expect(clones.getByRole("heading", { name: "Clone folders and sessions" })).toBeFocused();
 
   // The removed folder leaves the fix bar and the Apply dialog too.
   await page.keyboard.press("Escape");

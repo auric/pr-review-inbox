@@ -50,14 +50,9 @@ export function CiSettings({ settings }: { settings: SettingsDto }) {
 
   return (
     <section aria-labelledby="h-ci" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="h-ci" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
-          CI server
-        </h2>
-        <p className="m-0 text-xs text-muted-foreground">
-          Press Save CI server settings to keep the changes. The save tests the login first. Test checks the login and saves nothing.
-        </p>
-      </div>
+      <h2 id="h-ci" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
+        CI server
+      </h2>
       <p className="m-0 text-sm text-ink-2">
         {baseUrl === null ? "Connect the CI server for later build log reads. No feature reads build logs yet." : "Connected."} PR Review
         Inbox calls the CI server only with GET requests to this URL. AI runs never get this token.

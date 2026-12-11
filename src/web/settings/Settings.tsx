@@ -33,8 +33,7 @@ import { TaskRules } from "./TaskRules";
 
 // The section links focus these headings, so each heading takes focus from script only.
 const sectionTitle = "m-0 scroll-mt-4 text-[15px] font-bold outline-none";
-const saveNote = "m-0 text-xs text-muted-foreground";
-const AT_ONCE = "Changes save at once.";
+const smallNote = "m-0 text-xs text-muted-foreground";
 
 // A section link focuses its heading. The shell pushes the section URL (plan pr-view-v4 section 5).
 // A keyboard activation has detail 0. It scrolls at once, as keyboard actions do not animate.
@@ -70,7 +69,7 @@ const HEADINGS: Record<SettingsSection, string> = {
   limits: "h-limits",
 };
 
-// A heading above this part of the pane height is in view. The line stays near the top, so a short section such as Checks also gets its turn.
+// A heading above this part of the pane height is in view. The line stays near the top, so a short section such as Appearance also gets its turn.
 const SPY_LINE = 0.1;
 const USER_SCROLL = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
@@ -183,45 +182,50 @@ export function Settings({
   const stops = stopNote(settings.baseUrl, url ?? settings.baseUrl ?? "", token, useRunSlots().data?.stops ?? 0);
   const memory = settings.tokenStorage === "memory";
   const missing = settings.baseUrl !== null && !settings.tokenStored;
-  // ux-review S7: four groups of sections. The page shows the sections in this order, and the section spy needs the same order.
-  // The sections below Connection show only after the first connection.
+  // docs/plans/settings-redesign.md section 2.1: five groups of sections. The page shows the sections in this order, and the section spy
+  // needs the same order. The other sections show only after the first connection. The slug checks has no link: it is a sub-heading of
+  // Inbox updates.
   const groups: [string, [SettingsSection, string][]][] =
     settings.baseUrl === null
       ? []
       : [
           [
-            "Connections",
-            [
-              ["connection", "Connection"],
-              ...(tracker ? ([["tracker", tracker.name]] as [SettingsSection, string][]) : []),
-              ["ci", "CI server"],
-              ["task-ids", "Task IDs"],
-            ],
-          ],
-          [
             "Review",
             [
               ["profiles", "Review profiles"],
-              ["checks", "Checks"],
-              ["posts", "Posts"],
-              ["instructions", "Project instructions"],
+              ["posts", "Posted comments"],
               ["quality", "Review quality"],
+            ],
+          ],
+          [
+            "Repositories",
+            [
+              ["instructions", "Instructions and linked repositories"],
+              ["clones", "Clone folders and sessions"],
             ],
           ],
           [
             "Tasks",
             [
-              ["tasks", "Tasks"],
-              ["commands", "Commands"],
-              ["clones", "Clones"],
+              ["tasks", "Task defaults"],
+              ["commands", "Repository commands and rules"],
+            ],
+          ],
+          [
+            "Connections",
+            [
+              ["connection", forge],
+              ...(tracker ? ([["tracker", tracker.name]] as [SettingsSection, string][]) : []),
+              ["task-ids", "Task IDs"],
+              ["ci", "CI server"],
             ],
           ],
           [
             "App",
             [
-              ["notifications", "Notifications"],
-              ["appearance", "Appearance"],
+              ["notifications", "Inbox updates"],
               ["limits", "Run limits"],
+              ["appearance", "Appearance"],
             ],
           ],
         ];
@@ -230,21 +234,23 @@ export function Settings({
   const { hold, pane } = spy;
   // ReviewProfiles scrolls to the profile on each new target, so the target changes only with at.
   const target = useMemo(() => (at.profile ? { id: at.profile, n: at.n } : null), [at.profile, at.n]);
-  // A focus field takes the focus first. The URL names a section: its heading takes the focus. No section: the pane starts at the top.
+  // A focus field takes the focus first. The URL names a section: its heading takes the focus. A lost token names the connection, as
+  // that form is no longer first. Else the pane starts at the top.
   useEffect(() => {
     if (at.profile) return;
     const field = at.focus ? document.getElementById(at.focus) : null;
     if (field) return field.focus();
-    const id = at.section ? HEADINGS[at.section] : null;
+    const section = at.section ?? (missing ? "connection" : null);
+    const id = section ? HEADINGS[section] : null;
     const el = id ? document.getElementById(id) : null;
     if (!id || !el) {
       pane.current?.scrollTo({ top: 0 });
       return;
     }
-    hold(id);
+    hold(section === "checks" ? HEADINGS.notifications : id);
     el.scrollIntoView({ block: "start" });
     el.focus({ preventScroll: true });
-  }, [at, hold, pane]);
+  }, [at, missing, hold, pane]);
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -289,6 +295,11 @@ export function Settings({
           )}
         </div>
         <h1 className="m-0 text-(length:--fs-title) leading-tight font-bold tracking-[-0.015em]">Settings</h1>
+        {sections.length > 0 && (
+          <p className={smallNote}>
+            Changes save by themselves. The connection forms have a Save button, because Save tests the connection first.
+          </p>
+        )}
         {sections.length > 0 && (
           <nav aria-label="Settings sections" className="min-w-0">
             {/* The pill names the section in view, also by its shape. A narrow pane scrolls the links sideways. Its padding keeps the focus ring unclipped. */}
@@ -337,21 +348,29 @@ export function Settings({
           </nav>
         )}
       </header>
-      <div ref={spy.pane} className="@container relative flex-1 overflow-auto px-6 pt-[18px] pb-16 max-[759px]:px-4">
+      {/* The first section has no rule above it. Each section sets its own rule and top margin. */}
+      <div
+        ref={spy.pane}
+        className="@container relative flex-1 overflow-auto px-6 pt-[18px] pb-16 max-[759px]:px-4 [&>section:first-of-type]:mt-0 [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0"
+      >
         {settings.baseUrl !== null && (
-          <div className="mb-4 max-w-[560px] empty:hidden">
-            <RunnerNote meta={meta} what="Reviews and task steps" />
-          </div>
+          <>
+            <div className="mb-4 max-w-[560px] empty:hidden">
+              <RunnerNote meta={meta} what="Reviews and task steps" />
+            </div>
+            <ReviewProfiles settings={settings} target={target} />
+            <AiMark settings={settings} />
+            <ReviewQuality />
+            <ProjectInstructions />
+            <Clones settings={settings} />
+            <BranchPrefixes settings={settings} />
+            <TaskCommands />
+          </>
         )}
-        <section aria-labelledby="h-connection" className="grid max-w-[560px] gap-3">
-          <div className="grid gap-0.5">
-            <h2 id="h-connection" tabIndex={-1} className={sectionTitle}>
-              Connection
-            </h2>
-            <p className={saveNote}>
-              Press Save to keep the changes. Save tests the connection to the server first, so it does not save by itself.
-            </p>
-          </div>
+        <section aria-labelledby="h-connection" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
+          <h2 id="h-connection" tabIndex={-1} className={sectionTitle}>
+            {forge}
+          </h2>
           <form className="grid gap-4" onSubmit={submit} key={settings.baseUrl ?? ""}>
             {settings.baseUrl === null && (
               <p className="m-0">Connect PR Review Inbox to your {forge} server. It checks your pull requests every minute.</p>
@@ -437,19 +456,11 @@ export function Settings({
         {settings.baseUrl !== null && (
           <>
             <JiraSettings settings={settings} />
-            <CiSettings settings={settings} />
             <TaskRules settings={settings} prs={prs} selected={selected} />
-            <ReviewProfiles settings={settings} target={target} />
-            <Checks settings={settings} />
-            <AiMark settings={settings} />
-            <ProjectInstructions />
-            <ReviewQuality />
-            <BranchPrefixes settings={settings} />
-            <TaskCommands />
-            <Clones settings={settings} />
-            <Notifications settings={settings} />
-            <Appearance />
+            <CiSettings settings={settings} />
+            <InboxUpdates settings={settings} />
             <RunLimits settings={settings} shared />
+            <Appearance />
           </>
         )}
         <About />
@@ -459,21 +470,30 @@ export function Settings({
   );
 }
 
+// settings-redesign.md section 2.5: the URL /settings/checks focuses the sub-heading checks-title. The nav has no link for it.
+function InboxUpdates({ settings }: { settings: SettingsDto }) {
+  return (
+    <section aria-labelledby="notify-title" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
+      <h2 id="notify-title" tabIndex={-1} className={sectionTitle}>
+        Inbox updates
+      </h2>
+      <Checks settings={settings} />
+      <Notifications settings={settings} />
+    </section>
+  );
+}
+
 function Checks({ settings }: { settings: SettingsDto }) {
   const save = useSaveSettings();
   const forge = useForge();
   // The select stays enabled, so the arrow keys can step through the choices. Each step saves.
   const value = (save.isPending && save.variables?.checkSeconds) || settings.checkSeconds;
   return (
-    <section aria-labelledby="checks-title" className="mt-6 grid max-w-[560px] gap-2 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="checks-title" tabIndex={-1} className={sectionTitle}>
-          Checks
-        </h2>
-        <p className={saveNote}>{AT_ONCE}</p>
-      </div>
+    <div className="grid gap-2">
       <Field>
-        <FieldLabel htmlFor="check-every">Check for new activity</FieldLabel>
+        <h3 id="checks-title" tabIndex={-1} className="m-0 scroll-mt-4 outline-none">
+          <FieldLabel htmlFor="check-every">Check for new activity</FieldLabel>
+        </h3>
         <select
           id="check-every"
           aria-describedby="check-every-help"
@@ -494,7 +514,7 @@ function Checks({ settings }: { settings: SettingsDto }) {
         </FieldDescription>
       </Field>
       {save.error && !(save.error instanceof TypeError) && <FieldError>{save.error.message}</FieldError>}
-    </section>
+    </div>
   );
 }
 
@@ -523,27 +543,23 @@ function Notifications({ settings }: { settings: SettingsDto }) {
 
   const note = PERMISSION_NOTE[permission];
   return (
-    <section aria-labelledby="notify-title" className="mt-6 grid max-w-[560px] gap-2 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="notify-title" tabIndex={-1} className={sectionTitle}>
-          Notifications
-        </h2>
-        <p className={saveNote}>{AT_ONCE}</p>
-      </div>
-      <label className="flex cursor-pointer items-center gap-2.5">
-        <input
-          type="checkbox"
-          className="size-4 accent-primary"
+    <div className="grid gap-2">
+      <Field orientation="horizontal">
+        <Switch
+          id="notify-on"
+          aria-describedby="notify-on-help"
           checked={on}
           disabled={save.isPending || permission === "unsupported"}
-          onChange={() => void toggle()}
+          onCheckedChange={() => void toggle()}
         />
-        Show a desktop notification for new activity
-      </label>
-      <p className="m-0 text-sm text-muted-foreground">One notification per pull request. Several open tabs never repeat it.</p>
+        <FieldContent>
+          <FieldLabel htmlFor="notify-on">Show a desktop notification for new activity</FieldLabel>
+          <FieldDescription id="notify-on-help">One notification per pull request. Several open tabs never repeat it.</FieldDescription>
+        </FieldContent>
+      </Field>
       {note && <p className="m-0 text-sm text-ink-2">{note}</p>}
       {save.error && !(save.error instanceof TypeError) && <FieldError>{save.error.message}</FieldError>}
-    </section>
+    </div>
   );
 }
 
@@ -552,12 +568,9 @@ function AiMark({ settings }: { settings: SettingsDto }) {
   const runner = useMeta().data?.runner.short ?? "";
   return (
     <section aria-labelledby="mark-title" className="mt-6 grid max-w-[560px] gap-2 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="mark-title" tabIndex={-1} className={sectionTitle}>
-          Posts
-        </h2>
-        <p className={saveNote}>{AT_ONCE}</p>
-      </div>
+      <h2 id="mark-title" tabIndex={-1} className={sectionTitle}>
+        Posted comments
+      </h2>
       <Field orientation="horizontal">
         <Switch
           id="mark-ai"
@@ -609,7 +622,7 @@ function Appearance() {
         <h2 id="h-appearance" tabIndex={-1} className={sectionTitle}>
           Appearance
         </h2>
-        <p className={saveNote}>Changes save at once, in this browser only.</p>
+        <p className={smallNote}>The theme applies in this browser only.</p>
       </div>
       <FieldSet className="gap-1.5">
         <FieldLegend variant="label">Theme</FieldLegend>

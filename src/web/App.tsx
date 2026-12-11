@@ -781,7 +781,7 @@ function Shell({ stale }: { stale: boolean }) {
               tracker={trackerOf(meta.data)?.name ?? "issue"}
               runner={meta.data.runner.short}
               profiles={meta.data.profiles}
-              banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings()} />}
+              banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />}
               onSelect={openTask}
               onOpen={openTask}
               onCreate={onCreateTask}
@@ -820,7 +820,7 @@ function Shell({ stale }: { stale: boolean }) {
             candidate={candidate}
             following={follow.isPending}
             followError={follow.error && !isStale(follow.error) ? follow.error.message : null}
-            banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings()} />}
+            banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />}
             filterRef={filterRef}
             elsewhere={!rows.length && !repo ? otherMatch(all, view, query) : null}
             onElsewhere={(v) => {

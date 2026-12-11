@@ -248,6 +248,7 @@ const INITIAL: Scenario = {
   resolved: false,
   noRepoList: false,
   submodule: false,
+  revoked: false,
 };
 let sc: Scenario = { ...INITIAL };
 
@@ -481,6 +482,9 @@ const postsD = S.commentPosts(D.path, activitiesD, me, 4_300_001);
 
 const fake = startFakeBitbucket({ port: Number(new URL(FAKE_URL).port) });
 fake.token = E2E_TOKEN;
+// Scenario revoked rejects the app only. The control routes stay open.
+fake.authorized = (req) =>
+  req.headers.get("authorization") === `Bearer ${fake.token}` && (!sc.revoked || new URL(req.url).pathname.startsWith("/__control/"));
 const jira = startFakeJira({ port: Number(new URL(JIRA_URL).port) });
 jira.token = E2E_JIRA_TOKEN;
 jira.addIssue(JIRA_ISSUE);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Settings > Commands: per task repository, the approved commands that the app runs (docs/plans/review-v2/spec.md section 6.3,
+// Settings, Repository commands and rules: per task repository, the approved commands that the app runs (docs/plans/review-v2/spec.md section 6.3,
 // repo_task_settings.commands_json) with the editor of the plan screen, "Test files" (section 6.7), and the commands that the runner may
 // run (section 6.21): the mode, the allowlist, and "Longest command". Each change saves by itself (autosave.tsx). The first-use warning of
 // the app commands stays on the plan screen: a saved list here does not accept it. The first pattern, the first switch to "<runner> may
@@ -47,17 +47,13 @@ export function TaskCommands() {
   );
   return (
     <section aria-labelledby="h-commands" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="h-commands" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
-          Commands
-        </h2>
-        <p className="m-0 text-xs text-muted-foreground">
-          Changes save as you make them. Text saves when you leave the field or stop typing.
-        </p>
-      </div>
+      <h2 id="h-commands" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
+        Repository commands and rules
+      </h2>
       <p className="m-0 text-sm text-ink-2">
-        The app runs the approved commands of a repository after each step of a task. {runner} runs only the commands that the repository
-        allows. The plan screen adds the commands that you approve.
+        Per repository: the commands of a task, the commands that {runner} may run, and the plan and pull request rules. The app runs the
+        approved commands of a repository after each step of a task. {runner} runs only the commands that the repository allows. The plan
+        screen adds the commands that you approve.
       </p>
       {tasks.isPending ? (
         <Skeleton className="h-10 w-full" />

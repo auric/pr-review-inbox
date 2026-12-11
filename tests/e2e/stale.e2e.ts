@@ -54,7 +54,7 @@ async function connect(page: Page) {
   await expect(page.getByLabel("Access token")).toBeHidden();
   await control("state", {});
   await page.getByRole("button", { name: "Settings" }).click();
-  const toggle = page.getByLabel("Show a desktop notification for new activity");
+  const toggle = page.getByRole("switch", { name: "Show a desktop notification for new activity" });
   await toggle.click();
   await expect(toggle).toBeChecked();
   await page.getByRole("button", { name: "Cancel" }).click();

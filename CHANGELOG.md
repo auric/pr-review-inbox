@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings: the sections now come in five groups, in this order: Review, Repositories, Tasks, Connections, and App. New titles say what each section holds: "Posted comments" (was Posts), "Instructions and linked repositories" (was Project instructions), "Clone folders and sessions" (was Clones, now in Repositories), "Task defaults" (was Tasks), and "Repository commands and rules" (was Commands). "Inbox updates" holds the check interval and the desktop notification switch. The page says once how changes save. "Open settings" on a rejected token opens the connection form. Messages that name a section use the new titles.
 - Reviews: a review that passes its time limit keeps the findings that it found so far. A short run of at most 5 minutes reads its notes, and the check then checks those findings. The run line says that the review passed its time limit.
 - Reviews and tasks: the messages about the Review run time, the turn cap of a review, and the turn cap of a task build run name the setting that raises the limit, with a link to that setting in Settings.
 - Explain: a risk with a place in the diff has "Add as draft". It becomes a draft in Drafts, marked "From Explain" and "Not checked". It posts only after you accept it and click Post.

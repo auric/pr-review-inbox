@@ -374,13 +374,10 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
             onRetry={() => saver.request(0)}
           />
         </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          Changes save as you make them. Text saves when you leave the field or stop typing.
-        </p>
       </div>
       <p className="m-0 max-w-[72ch] text-sm text-ink-2">
-        Each profile tells {runner} what to check and how to run. The review brief lists the profiles in this order. A run keeps the profile
-        name it started with.
+        Each profile tells {runner} what to check and how to run. Explain, Fix, reply drafts, and task steps also run with a profile. The
+        review brief lists the profiles in this order. A run keeps the profile name it started with.
       </p>
       <fieldset disabled={resetting} className="min-w-0">
         <ol aria-label="Review profiles" className="m-0 list-none p-0">

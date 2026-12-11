@@ -45,19 +45,16 @@ const TARGET_FILES = `${CLONE_INSTRUCTION_FILES[0]} and ${CLONE_INSTRUCTION_FILE
 export function ProjectInstructions() {
   const q = useQuery({ queryKey: reposKey, queryFn: async () => read<InstructionRepoDto[]>(await api.api.instructions.$get()) });
   const list = q.data ?? [];
+  const runner = useMeta().data?.runner.short ?? "";
   return (
     <section aria-labelledby="h-instructions" className="mt-6 grid max-w-[86ch] gap-3 border-t pt-4">
-      <div className="grid gap-0.5">
-        <h2 id="h-instructions" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
-          Project instructions
-        </h2>
-        <p className="m-0 text-xs text-muted-foreground">
-          Changes save as you make them. Text saves when you leave the field or stop typing.
-        </p>
-      </div>
+      <h2 id="h-instructions" tabIndex={-1} className="m-0 scroll-mt-4 text-[15px] font-bold outline-none">
+        Instructions and linked repositories
+      </h2>
       <p className="m-0 max-w-[72ch] text-sm text-ink-2">
-        Each run reads these sources again and gets them in its prompt. They never change the safety rules: runs stay read-only and post
-        nothing. {MAIN} files of the pull request head do not load as instructions.
+        Per repository: the instruction files that each run reads, and the other repositories that {runner} may read. Each run reads these
+        sources again and gets them in its prompt. They never change the safety rules: runs stay read-only and post nothing. {MAIN} files of
+        the pull request head do not load as instructions.
       </p>
       <GlobalSwitch />
       {q.isPending ? (
