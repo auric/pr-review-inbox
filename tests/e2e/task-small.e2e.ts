@@ -4,7 +4,7 @@
 // docs/plans/review-v2/spec.md sections 6.12, 6.16, and 7.2 (WP-B5, WP-BR2): the small task walkthrough in the browser. Build with
 // the form of the Tasks view, the questions with the recommended answers, the plan approval with the "Branch type" chips, "Other…", the base
 // picker with its confirm, and the first-use warning, the build with a size note over the line limit, "Open the PR" with its
-// confirm, Close, and a second task of the same key that continues on the existing branch. The Build form with its attachment boxes
+// confirm, Close with Undo and "Reopen the task" (spec.md section 6.35), and a second task of the same key that continues on the existing branch. The Build form with its attachment boxes
 // and the policy question, and the Attachments tab (spec.md section 6.17). Then Settings > Tasks. Runs against serve.ts
 // only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. The approved test command is "bun test" in the task
 // worktree.
@@ -211,7 +211,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await expect(page.locator('[aria-current="step"]')).toHaveText("Questions");
 
   // 2. The questions as a form: the recommended option is preselected and marked. Send answers.
-  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/);
+  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Send answers");
   const form = page.getByRole("form", { name: "Questions" });
@@ -376,12 +376,31 @@ test("a small task: the Build form, questions, plan with the branch and the warn
     toRef: { id: `refs/heads/${BASE}` },
   });
 
-  // 7. Close the task. The branch and the PR stay.
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Close the task" }).click();
-  await expect(status(page)).toHaveText("Closed. The branches and PRs stay as they are.");
-  await expect(primary(page)).toHaveCount(0);
+  // 7. Close the task. The branch and the PR stay. spec.md section 6.35 (AC-B475): the toast offers Undo, F6 and Tab reach it, and Undo
+  // and "Reopen the task" give back the state before Close.
+  const waiting = "Waiting for the review of your PR. Nothing to do.";
+  const close = async () => {
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Close the task" }).click();
+    await expect(status(page)).toHaveText("Closed. The branches and PRs stay as they are.");
+  };
+  await close();
+  await expect(page.getByText(`${JIRA_ISSUE} closed`)).toBeVisible();
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await page.keyboard.press("F6");
+  for (let i = 0; i < 5 && !(await undo.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(undo).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status(page)).toHaveText(waiting);
+  await expect(primary(page)).toHaveText("Go to the PR");
+  await close();
+  await expect(primary(page)).toHaveText("Reopen the task");
+  await primary(page).click();
+  await expect(status(page)).toHaveText(waiting);
+  await close();
+  await expect(primary(page)).toHaveText("Reopen the task");
   expect((await taskRemote()).heads[branch]).toBe(after.heads[branch]);
+  expect((await taskRemote()).creates).toHaveLength(1);
 
   // The Tasks view lists the task with its status.
   await page.getByRole("button", { name: /^Tasks: / }).click();

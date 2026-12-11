@@ -4885,6 +4885,8 @@ export function createLoop(opts: LoopOptions) {
       for (const { id } of db.query(Q.armed).all() as { id: number }[]) rearm(db, id);
     },
 
+    // spec.md section 6.35: Reopen gives back the reason of the task. An armed usage reason gets its timer again.
+    reopened: (id: number) => changed(id),
     // Resolves when the build of the task waits or ends.
     idle(id: number): Promise<void> {
       return drivers.get(id) ?? Promise.resolve();

@@ -14,6 +14,7 @@ import { type AnyStateMachine, initialTransition, transition } from "xstate";
 import { openDb } from "../../src/server/storage/db";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import {
+  CLOSABLE,
   EXTERNAL_EVENTS,
   externalMachine,
   machineMermaid,
@@ -57,8 +58,9 @@ type PhaseEventType = (typeof PHASE_EVENTS)[number];
 type PhaseGuard = (typeof PHASE_GUARDS)[number];
 
 // The context of the table: every guard that the table rows need passes. The guard cases below vary one fact at a time.
-// Large without self review keeps APPROVE in spec_draft and allows OPEN_SPEC_PR (self-approved-plans.md section 4.5).
-const BASE: TaskContext = { size: "large", gate: true, stoppedFrom: "implementing", selfReview: false };
+// Large without self review keeps APPROVE in spec_draft and allows OPEN_SPEC_PR (self-approved-plans.md section 4.5). spec.md section
+// 6.35: closedFrom ready lets REOPEN go back to ready.
+const BASE: TaskContext = { size: "large", gate: true, stoppedFrom: "implementing", selfReview: false, closedFrom: "ready" };
 
 // spec.md section 6.2, main transitions. A pair that the table leaves out is refused.
 const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> = {
@@ -68,7 +70,7 @@ const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> =
   spec_approved: { START_BUILDING: "implementing", STOP: "stopped", FAIL: "failed" },
   implementing: { PART_READY: "implementing", LAST_PR_OPEN: "ready", STOP: "stopped", FAIL: "failed" },
   ready: { ALL_MERGED: "done", CLOSE: "done", START_BUILDING: "implementing", STOP: "stopped", FAIL: "failed" },
-  done: { CLOSE: "done" },
+  done: { CLOSE: "done", REOPEN: "ready" },
   failed: {},
   stopped: { RESUME: "implementing", CLOSE: "done", FAIL: "failed" },
 };
@@ -223,10 +225,11 @@ function explore(machine: AnyStateMachine, events: readonly string[], contexts: 
   return { seen, leaves };
 }
 
+// closedFrom takes the value of stoppedFrom: each guard reads one of them, so the BFS meets every value of both.
 const TASK_CONTEXTS: TaskContext[] = [null, "small", "medium", "large"].flatMap((size) =>
   [false, true].flatMap((gate) =>
     [false, true].flatMap((selfReview) =>
-      [null, ...TASK_STATES].map((stoppedFrom) => ({ size, gate, stoppedFrom, selfReview }) as TaskContext),
+      [null, ...TASK_STATES].map((stoppedFrom) => ({ size, gate, stoppedFrom, selfReview, closedFrom: stoppedFrom }) as TaskContext),
     ),
   ),
 );
@@ -285,6 +288,24 @@ describe("task machine", () => {
     expectTask("ready", "ALL_MERGED", null, { ...BASE, openChecklist: true });
     expectTask("ready", "ALL_MERGED", "done", { ...BASE, openChecklist: false });
     expectTask("ready", "CLOSE", "done", { ...BASE, openChecklist: true });
+  });
+
+  // spec.md section 6.35, the REOPEN table: only done takes REOPEN, and only with closedFrom spec_pr_open, ready, or stopped.
+  test("AC-B470: REOPEN in every state under every closedFrom value; done goes back to closedFrom, everything else refuses", () => {
+    const closable: (TaskState | null | undefined)[] = [...CLOSABLE];
+    expect(closable.sort()).toEqual(TASK_STATES.filter((s) => s !== "done" && TASK_TABLE[s].CLOSE === "done").sort());
+    for (const state of TASK_STATES)
+      for (const closedFrom of [null, undefined, ...TASK_STATES]) {
+        const back = state === "done" && closable.includes(closedFrom);
+        expectTask(state, "REOPEN", back ? (closedFrom as TaskState) : null, { ...BASE, closedFrom });
+      }
+  });
+
+  test("AC-B470: closedFrom changes no other event: CLOSE of done stays in done, and RESUME still reads stoppedFrom", () => {
+    for (const closedFrom of [null, ...TASK_STATES]) {
+      expectTask("done", "CLOSE", "done", { ...BASE, closedFrom });
+      expectTask("stopped", "RESUME", "spec_draft", { ...BASE, closedFrom, stoppedFrom: "spec_draft" });
+    }
   });
 });
 
@@ -528,7 +549,8 @@ describe("reachability and dead ends (part-session.md section 9.7, invariants 1 
       states: TASK_STATES,
       events: TASK_EVENTS,
       contexts: () => TASK_CONTEXTS,
-      terminals: ["done", "failed"],
+      // spec.md section 6.35: done has REOPEN edges, so only failed is a terminal.
+      terminals: ["failed"],
     },
     {
       name: "part",
@@ -745,6 +767,13 @@ describe("senders (part-session.md section 9.7, invariant 7)", () => {
     for (const owner of Object.values(RESERVED)) expect(owner?.length).toBeGreaterThan(0);
   });
 
+  // The checklist machine has an event REOPEN too, so the task event gets its own check.
+  test("AC-B470: the task REOPEN has its own sender, reopen() of tasks.ts", () => {
+    expect(readFileSync(join(root, "tasks/tasks.ts"), "utf8")).toMatch(
+      /advance\(db, \{ task: id, version: t\.version \}, \{ type: "REOPEN" \}/,
+    );
+  });
+
   test("no RESERVED event has a sender", () => {
     expect(Object.keys(RESERVED).filter(sent)).toEqual([]);
     expect(Object.keys(RESERVED).filter((e) => !(events as string[]).includes(e))).toEqual([]);
@@ -822,6 +851,9 @@ describe("machineMermaid", () => {
   stopped --> done: CLOSE
   stopped --> failed: FAIL
   done --> done: CLOSE
+  done --> spec_pr_open: REOPEN if closedFrom spec_pr_open
+  done --> ready: REOPEN if closedFrom ready
+  done --> stopped: REOPEN if closedFrom stopped
   failed --> [*]`);
   });
 
@@ -1000,6 +1032,40 @@ describe("advance", () => {
     expect(advance(db, { task: id, version: 1 }, { type: "STOP" }).status).toBe(409);
     expect(advance(db, { task: id, version: 1 }, { type: "RESUME" })).toEqual({ status: 200, state: "spec_approved", version: 2 });
     expect(row(id)).toMatchObject({ state: "spec_approved", stopped_from: null });
+  });
+
+  // spec.md section 6.35: what CLOSE and REOPEN write. A held part row stays through both; FAIL and ALL_MERGED still clear it.
+  test("AC-B471: CLOSE stores closed_from and keeps stopped_from and a held part; REOPEN gives all back; CLOSE of done keeps closed_from", () => {
+    const id = newTask("implementing", "small");
+    const held = JSON.stringify({ kind: "held", step: null, text: "On hold." });
+    db.query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, blocked_json, created_at, updated_at)
+      VALUES ($id, 1, 'part', 'One', 'feature/K-1-one', 'main', 'implementing', $held, 1, 1)`).run({ id, held });
+    const closed = () => db.query("SELECT closed_from FROM task WHERE id = $id").get({ id }) as { closed_from: TaskState | null };
+    const partReason = () =>
+      (db.query("SELECT blocked_json FROM task_part WHERE task = $id").get({ id }) as { blocked_json: string | null }).blocked_json;
+    expect(advance(db, { task: id, version: 0 }, { type: "STOP" }).status).toBe(200);
+    expect(advance(db, { task: id, version: 1 }, { type: "CLOSE" })).toEqual({ status: 200, state: "done", version: 2 });
+    expect([row(id).stopped_from, closed().closed_from, partReason()]).toEqual(["implementing", "stopped", held]);
+    expect(advance(db, { task: id, version: 2 }, { type: "CLOSE" })).toEqual({ status: 200, state: "done", version: 3 });
+    expect([row(id).stopped_from, closed().closed_from]).toEqual(["implementing", "stopped"]);
+    expect(advance(db, { task: id, version: 3 }, { type: "REOPEN" })).toEqual({ status: 200, state: "stopped", version: 4 });
+    expect([row(id).stopped_from, closed().closed_from, partReason()]).toEqual(["implementing", null, held]);
+    expect(advance(db, { task: id, version: 4 }, { type: "RESUME" })).toEqual({ status: 200, state: "implementing", version: 5 });
+    expect(advance(db, { task: id, version: 5 }, { type: "LAST_PR_OPEN" })).toEqual({ status: 200, state: "ready", version: 6 });
+    expect(advance(db, { task: id, version: 6 }, { type: "CLOSE" })).toEqual({ status: 200, state: "done", version: 7 });
+    expect([row(id).stopped_from, closed().closed_from, partReason()]).toEqual([null, "ready", held]);
+    expect(advance(db, { task: id, version: 7 }, { type: "REOPEN" })).toEqual({ status: 200, state: "ready", version: 8 });
+    // A done task whose PRs merged has no closed_from: a later CLOSE keeps it null, and REOPEN is refused.
+    expect(advance(db, { task: id, version: 8 }, { type: "ALL_MERGED" })).toEqual({ status: 200, state: "done", version: 9 });
+    expect([closed().closed_from, partReason()]).toEqual([null, null]);
+    expect(advance(db, { task: id, version: 9 }, { type: "CLOSE" }).status).toBe(200);
+    expect(closed().closed_from).toBeNull();
+    expect(advance(db, { task: id, version: 10 }, { type: "REOPEN" })).toEqual({
+      status: 409,
+      error: TASK_STATE_TEXT.done,
+      state: "done",
+      version: 10,
+    });
   });
 
   test("the gate fact of the caller decides SPEC_GATE_PASSED", () => {

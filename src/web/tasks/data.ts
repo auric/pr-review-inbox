@@ -201,7 +201,7 @@ export type TaskAction =
   | { kind: "repo"; taskRepo: number; add: boolean }
   | { kind: "docs"; doc: TaskDoc; text: string }
   | { kind: "size"; size: TaskSize }
-  | { kind: "stop" | "close" }
+  | { kind: "stop" | "close" | "reopen" }
   // ps4-plan.md section 4: leave gives back the reason before a follow-up in ready, disarm cancels an armed usage resume, and part ends
   // the hold of that part. ps5-plan.md D2 and D3: without is "Go on without these fixes", and setup with part is "Run setup again".
   // fix-setup-checks.md section 5.3: repair with part is the repair button "Let <runner> find a fix". The server refuses part together
@@ -276,6 +276,8 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].restart.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "close":
       return read(await tasks.close.$post({ param, json: { version } }));
+    case "reopen":
+      return read(await tasks.reopen.$post({ param, json: { version } }));
     case "limit":
       return read(await tasks.limit.$post({ param, json: { version, lineBudget: a.lineBudget } }));
     case "change":
@@ -360,6 +362,19 @@ export function useTaskAction(t: TaskDto | undefined) {
       if (t) qc.invalidateQueries({ queryKey: ["task", t.id] });
     },
   });
+}
+
+// spec.md section 6.35: Undo of Close in the toast. t: the task from the cache at click time, because the toast outlives the view.
+export async function reopenTask(qc: QueryClient, t: TaskDto): Promise<TaskDto> {
+  try {
+    const dto = await send(t, { kind: "reopen" });
+    qc.setQueryData(["task", dto.id], dto);
+    qc.invalidateQueries({ queryKey: ["tasks"] });
+    return dto;
+  } catch (e) {
+    qc.invalidateQueries({ queryKey: ["task", t.id] });
+    throw e;
+  }
 }
 
 // ---------- PR comments of a task PR (ps6-ps7-plan.md section 1 items 3 and 7) ----------

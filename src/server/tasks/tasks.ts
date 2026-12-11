@@ -208,13 +208,16 @@ export type TaskRef = { task: number; version: number };
 export type Facts = { gate?: boolean; unpushed?: boolean };
 
 export const TASK_CHANGED = "The task changed on another page. Check it again.";
+// spec.md section 6.35: the 409 texts of Reopen.
+export const REOPEN_MERGED = "This task cannot open again. Its PRs merged, or it closed before the app could open a closed task.";
+export const REOPEN_OTHER = (key: string) => `Another task of ${key} is open. Close it first, then open this task again.`;
 // The ref of the needs_you event of a task that the restart recovery stopped, before "@" and the time (notify.ts).
 export const RESTART_REF = "restart";
 
 const SQL = {
-  task: "SELECT state, stopped_from, size, version, settings_json FROM task WHERE id = $id",
+  task: "SELECT state, stopped_from, closed_from, size, version, settings_json FROM task WHERE id = $id",
   part: "SELECT p.state, t.version FROM task_part p JOIN task t ON t.id = p.task WHERE p.id = $part AND p.task = $task",
-  setTask: `UPDATE task SET state = $state, stopped_from = $stopped, version = version + 1, updated_at = $now
+  setTask: `UPDATE task SET state = $state, stopped_from = $stopped, closed_from = $closed, version = version + 1, updated_at = $now
     WHERE id = $id AND version = $version`,
   setPart: "UPDATE task_part SET state = $state, updated_at = $now WHERE id = $id",
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
@@ -276,7 +279,14 @@ export function cancelRepairs(db: Database, task: number, part: number | null, n
   db.query(SQL.cancelRepairs).run({ task, part, now, note: REPAIR_STOPPED });
 }
 
-type StateRow = { state: TaskState; stopped_from: TaskState | null; size: TaskSize | null; version: number; settings_json: string };
+type StateRow = {
+  state: TaskState;
+  stopped_from: TaskState | null;
+  closed_from: TaskState | null;
+  size: TaskSize | null;
+  version: number;
+  settings_json: string;
+};
 
 function write(db: Database, sql: string, params: Record<string, string | number | null>) {
   // The version check of the same statement. The read in the same transaction already saw this version.
@@ -296,14 +306,22 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, facts: Fac
         stoppedFrom: row.stopped_from,
         selfReview: settingsOf(row).planReview === "self",
         openChecklist: openChecklist(db, ref.task),
+        closedFrom: row.closed_from,
       },
     });
     if (!snapshot.can(event)) return { status: 409, error: TASK_STATE_TEXT[row.state], state: row.state, version: row.version };
     const [next] = transition(taskMachine, snapshot, event);
     const state = next.value as TaskState;
-    write(db, SQL.setTask, { id: ref.task, version: ref.version, state, stopped: state === "stopped" ? row.state : null, now });
-    // ps4-plan.md section 2.6: Stop and ready keep a held part row. CLOSE and FAIL clear it.
-    if (state !== "implementing") db.query(SQL.clearWaits).run({ id: ref.task, all: state === "stopped" || state === "ready" ? 0 : 1 });
+    // spec.md section 6.35: CLOSE stores the state before it, and a CLOSE of a done task keeps the stored value. CLOSE and REOPEN keep
+    // stopped_from, so RESUME works after a Reopen.
+    const keep = event.type === "CLOSE" || event.type === "REOPEN";
+    const closed = event.type === "CLOSE" ? (row.state === "done" ? row.closed_from : row.state) : null;
+    const stopped = keep ? row.stopped_from : state === "stopped" ? row.state : null;
+    write(db, SQL.setTask, { id: ref.task, version: ref.version, state, stopped, closed, now });
+    // ps4-plan.md section 2.6: Stop and ready keep a held part row. CLOSE and FAIL clear it. spec.md section 6.35: a CLOSE that REOPEN
+    // can undo keeps it.
+    const all = state === "stopped" || state === "ready" || closed !== null ? 0 : 1;
+    if (state !== "implementing") db.query(SQL.clearWaits).run({ id: ref.task, all });
     if (state === "stopped") stopSends(db, ref.task, null, now);
     // fix-setup-checks.md section 6.3: Close, the last merge, and a failure drop the open command changes too.
     if (state === "done" || state === "failed") dropProposals(db, ref.task, null);
@@ -559,6 +577,8 @@ export type TaskRow = {
   created_at: number;
   updated_at: number;
   closed_at: number | null;
+  // spec.md section 6.35: the state before Close. null: no Reopen.
+  closed_from: TaskState | null;
   profile: string | null;
   // spec.md section 6.20.8: 1 builds the Jira sub-tasks of key, one PR per part.
   subtasks: number;
@@ -1047,6 +1067,7 @@ export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
     version: t.version,
     updatedAt: t.updated_at,
     closedAt: t.closed_at,
+    closedFrom: t.closed_from,
   };
 };
 
@@ -3224,6 +3245,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   }
 
   // POST /api/tasks/:id/close (spec.md section 6.12): a stopped, ready, or done task ends. Its branches and PRs stay as they are.
+  // spec.md section 6.35: a Close that Reopen can undo keeps the reason of the task.
   function close(db: Database, id: number, input: { version: number }): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
@@ -3233,8 +3255,26 @@ export function createTaskService(opts: TaskServiceOptions) {
       const at = now();
       const r = advance(db, { task: id, version: t.version }, { type: "CLOSE" }, {}, at);
       if (r.status !== 200) return "state" in r && r.state === "implementing" ? "Stop the build first, then close the task." : r.error;
-      patch(db, id, r.version, { blocked_json: null }, at);
+      if (t.state === "done" && t.closed_from === null) patch(db, id, r.version, { blocked_json: null }, at);
       db.query("UPDATE task SET closed_at = COALESCE(closed_at, $now) WHERE id = $id").run({ id, now: at });
+      return null;
+    })();
+    if (error) return conflict(db, t, error);
+    changed(id);
+    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
+  // POST /api/tasks/:id/reopen (spec.md section 6.35): Undo of Close, and "Reopen the task". The task goes back to the state before
+  // Close with its reason, its held parts, and stopped_from. The route then syncs the part PRs, because the sync skips a done task.
+  function reopen(db: Database, id: number, input: { version: number }): TaskResult {
+    const t = load(db, id, input.version, "done");
+    if ("status" in t) return t;
+    if (t.closed_from === null) return conflict(db, t, REOPEN_MERGED);
+    if (db.query(Q.open).get({ project: t.project, repo: t.repo, key: t.key })) return conflict(db, t, REOPEN_OTHER(t.key));
+    const error = db.transaction((): string | null => {
+      const r = advance(db, { task: id, version: t.version }, { type: "REOPEN" }, {}, now());
+      if (r.status !== 200) return r.error;
+      db.query("UPDATE task SET closed_at = NULL WHERE id = $id").run({ id });
       return null;
     })();
     if (error) return conflict(db, t, error);
@@ -3488,6 +3528,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     repoChoice,
     resume,
     close,
+    reopen,
     external,
     writableList,
     get(db: Database, id: number): TaskDto | null {

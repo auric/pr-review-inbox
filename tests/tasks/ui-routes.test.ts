@@ -20,8 +20,9 @@ import { createSettings } from "../../src/server/settings";
 import { createSyncEngine } from "../../src/server/sync/engine";
 import { insertStep } from "../../src/server/tasks/implement";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
+import { REOPEN_MERGED, REOPEN_OTHER, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import type { ApiError, RunDetail, TaskConflict, TaskDiffDto, TaskDto } from "../../src/shared/dto";
-import { specResult, type TaskBlocked } from "../../src/shared/task";
+import { specResult, TASK_STATE_TEXT, type TaskBlocked } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
@@ -309,6 +310,93 @@ describe("close (spec.md section 6.12)", () => {
     expect([closed.status, closed.body.state, closed.body.closedAt !== null]).toEqual([200, "done", true]);
     expect((await s.post("/close")).status).toBe(200);
   });
+
+  // spec.md section 6.35: Undo of Close and "Reopen the task" use the same route.
+  test(
+    "AC-B473: Reopen gives back the stopped state, stopped_from, and the reason; Resume works again; an old version gets 409",
+    async () => {
+      const s = await setup();
+      const reason: TaskBlocked = { kind: "error", step: null, text: "The app restarted.", cause: "restart" };
+      s.db.query("UPDATE task SET blocked_json = $b WHERE id = $id").run({ b: JSON.stringify(reason), id: s.task });
+      // A second Close of the closed task keeps the reason and closed_from.
+      expect((await s.post("/close")).status).toBe(200);
+      const closed = await s.post("/close");
+      expect([closed.status, closed.body.state, closed.body.closedFrom, closed.body.stoppedFrom]).toEqual([
+        200,
+        "done",
+        "stopped",
+        "implementing",
+      ]);
+      const old = await s.json<TaskConflict>(`/api/tasks/${s.task}/reopen`, { body: { version: closed.body.version - 1 } });
+      expect([old.status, old.body.error, old.body.task.state]).toEqual([409, TASK_CHANGED, "done"]);
+      const back = await s.post("/reopen");
+      expect([back.status, back.body.state, back.body.stoppedFrom, back.body.closedAt, back.body.closedFrom]).toEqual([
+        200,
+        "stopped",
+        "implementing",
+        null,
+        null,
+      ]);
+      expect(back.body.blocked).toEqual(reason);
+      const again = await s.post<TaskConflict>("/reopen");
+      expect([again.status, again.body.error]).toEqual([409, TASK_STATE_TEXT.stopped]);
+      // Resume of a build: loop.resume takes stopped_from implementing again.
+      expect((await s.build()).state).toBe("implementing");
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B474: Reopen of a closed ready task syncs its part PR: a PR that merged while the task was closed ends the task as done",
+    async () => {
+      const s = await setup();
+      const part = (await s.build()).parts[0] as TaskDto["parts"][number];
+      expect((await s.post(`/parts/${part.id}/pr`, { reviewers: [] })).body.state).toBe("ready");
+      const closed = await s.post("/close");
+      expect([closed.body.state, closed.body.closedFrom]).toEqual(["done", "ready"]);
+      // The sync skips a done task, so only the pull_request row knows of the merge.
+      s.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: closed.body.parts[0]?.pr ?? 0 });
+      const back = await s.post("/reopen");
+      expect([back.status, back.body.state, back.body.parts[0]?.state, back.body.closedAt, back.body.closedFrom]).toEqual([
+        200,
+        "done",
+        "merged",
+        null,
+        null,
+      ]);
+      expect((await s.post<TaskConflict>("/reopen")).body.error).toBe(REOPEN_MERGED);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B473: Reopen refuses a task whose PRs merged, also after a Close of it",
+    async () => {
+      const s = await setup();
+      s.db.query("UPDATE task SET state = 'done', stopped_from = NULL WHERE id = $id").run({ id: s.task });
+      const merged = await s.post<TaskConflict>("/reopen");
+      expect([merged.status, merged.body.error]).toEqual([409, REOPEN_MERGED]);
+      // A Close of a merged task keeps closed_from null.
+      expect((await s.post("/close")).body.closedFrom).toBeNull();
+      expect((await s.post<TaskConflict>("/reopen")).body.error).toBe(REOPEN_MERGED);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B473: Reopen refuses a task whose key has another open task",
+    async () => {
+      const t = await setup();
+      expect((await t.post("/close")).status).toBe(200);
+      t.db
+        .query(`INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+        VALUES ('PROJ', 'repo', $key, 'Again', 'interview', 'main', 'specs/x/', 1, 1)`)
+        .run({ key: KEY });
+      const other = await t.post<TaskConflict>("/reopen");
+      expect([other.status, other.body.error, other.body.task.state]).toEqual([409, REOPEN_OTHER(KEY), "done"]);
+    },
+    SLOW,
+  );
 
   test(
     "a building task refuses Close with the reason",

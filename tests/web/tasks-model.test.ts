@@ -214,6 +214,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     version: 3,
     updatedAt: NOW,
     closedAt: null,
+    closedFrom: null,
     progress: { planReady: false, checking: false, part: 0, parts: 0, ready: false, merged: false, building: [], held: 0, checklist: 0 },
     interview: null,
     plan: null,
@@ -647,6 +648,17 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
   test("done: Close the task, then Closed with no primary", () => {
     expect(shape(view(building({ state: "done" })))).toMatchObject({ status: "Done. The PR merged.", primary: "Close the task" });
     expect(shape(view(building({ state: "done", closedAt: NOW })))).toMatchObject({ primary: null, screen: "end" });
+  });
+
+  test("AC-B472: a task that Close ended before its merge offers Reopen the task; it sends at once", () => {
+    for (const closedFrom of ["spec_pr_open", "ready", "stopped"] as const)
+      expect(shape(view(building({ state: "done", closedAt: NOW, closedFrom })))).toMatchObject({
+        status: "Closed. The branches and PRs stay as they are.",
+        primary: "Reopen the task",
+        more: [],
+        screen: "end",
+      });
+    expect(sendOf("reopen", null)).toEqual({ kind: "reopen" });
   });
 
   test("failed: the reason and no action", () => {

@@ -69,7 +69,7 @@ import { createLoop } from "./loop";
 import { createPrOpener, partDiff } from "./pr";
 import { hostsOf, originsOf } from "./shell";
 import { partComments } from "./task-pr";
-import { createTaskService, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskRow } from "./tasks";
+import { createTaskService, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
 
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
@@ -349,6 +349,22 @@ export function createTaskRoutes(opts: {
       .post("/tasks/:id/close", idParam, body(taskVersionInput, "Give the task version."), (c) => {
         const db = openDb();
         return db ? answer(c, tasks.close(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
+      })
+      // spec.md section 6.35: the sync skips a done task, so a part PR that merged or declined while the task was closed moves its part
+      // now. Nothing goes to the forge or the tracker.
+      .post("/tasks/:id/reopen", idParam, body(taskVersionInput, "Give the task version."), (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id } = c.req.valid("param");
+        const r = tasks.reopen(db, id, c.req.valid("json"));
+        if (!("task" in r) || r.status !== 200) return answer(c, r);
+        syncParts(
+          db,
+          r.task.parts.flatMap((p) => (p.pr === null ? [] : [p.pr])),
+        );
+        loop.reopened(id);
+        const t = taskRow(db, id);
+        return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
       })
       // docs/plans/task-builder-v2.md section 11.4: done, waive, or reopen one checklist step.
       .post("/tasks/:id/external/:item", itemParam, body(taskExternalInput, "Give the task version and done, waive, or reopen."), (c) => {

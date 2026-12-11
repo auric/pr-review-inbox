@@ -9,13 +9,15 @@ import type { TaskSize, TaskState } from "../../shared/task";
 
 // The facts that the guards read. The app passes them; the machine stores nothing. gate: the spec or part PR passed its review rules.
 // selfReview: task.settings_json.planReview is "self" (self-approved-plans.md section 4.1). openChecklist: a task_external row is open
-// (task-builder-v2.md section 11.1, the FINISHED guard). Absent counts as false.
+// (task-builder-v2.md section 11.1, the FINISHED guard). Absent counts as false. closedFrom: task.closed_from (spec.md section 6.35).
+// Absent counts as null.
 export type TaskContext = {
   size: TaskSize | null;
   gate: boolean;
   stoppedFrom: TaskState | null;
   selfReview: boolean;
   openChecklist?: boolean;
+  closedFrom?: TaskState | null;
 };
 // unpushed: task_part.pushed is NULL. A continued branch holds the remote head there, so RESTART never needs a force push. Absent
 // counts as false.
@@ -37,6 +39,8 @@ export const TASK_EVENTS = [
   "RESUME",
   "FAIL",
   "CLOSE",
+  // spec.md section 6.35: Undo of Close, and "Reopen the task".
+  "REOPEN",
 ] as const;
 export type TaskEvent = { type: (typeof TASK_EVENTS)[number] };
 
@@ -63,6 +67,8 @@ export type PartEvent = { type: (typeof PART_EVENTS)[number] };
 // The user's Stop, or an error that no reason covers, stops a task in any of these states. Resume goes back to the state in stopped_from.
 const RESUMABLE = ["interview", "spec_draft", "spec_pr_open", "spec_approved", "implementing", "ready"] as const satisfies TaskState[];
 const halt = { STOP: "stopped", FAIL: "failed" } as const;
+// spec.md section 6.35: the states whose CLOSE goes to done. REOPEN goes back to the state in closed_from.
+export const CLOSABLE = ["spec_pr_open", "ready", "stopped"] as const satisfies TaskState[];
 
 // BUILD creates the task in the initial state (initialTransition). No state takes it: a second click opens the same task.
 export const taskMachine = setup({
@@ -72,6 +78,7 @@ export const taskMachine = setup({
     specPr: ({ context }) => context.size === "large" && !context.selfReview,
     gate: ({ context }) => context.gate,
     stoppedFrom: ({ context }, params: { state: TaskState }) => context.stoppedFrom === params.state,
+    closedFrom: ({ context }, params: { state: TaskState }) => context.closedFrom === params.state,
     checklistDone: ({ context }) => context.openChecklist !== true,
   },
 }).createMachine({
@@ -106,8 +113,13 @@ export const taskMachine = setup({
         FAIL: "failed",
       },
     },
-    // Close sets closed_at only.
-    done: { on: { CLOSE: "done" } },
+    // Close of a done task sets closed_at only. A done task whose PRs merged has no closed_from, so it takes no REOPEN.
+    done: {
+      on: {
+        CLOSE: "done",
+        REOPEN: CLOSABLE.map((state) => ({ guard: { type: "closedFrom" as const, params: { state } }, target: state })),
+      },
+    },
     failed: { type: "final" },
   },
 });

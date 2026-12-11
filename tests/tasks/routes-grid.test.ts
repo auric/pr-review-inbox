@@ -42,6 +42,8 @@ const STATES = [
   "stopped_impl",
   "stopped_ready",
   "done",
+  // spec.md section 6.35: a task that Close ended in ready.
+  "closed",
 ] as const;
 type State = (typeof STATES)[number];
 
@@ -64,6 +66,7 @@ const ROUTES: Route[] = [
   { name: "resume setup", method: "POST", pattern: "resume", body: { option: "setup", part: ":part" } },
   { name: "resume part", method: "POST", pattern: "resume", body: { part: ":part" } },
   { name: "close", method: "POST", pattern: "close", body: {} },
+  { name: "reopen", method: "POST", pattern: "reopen", body: {} },
   { name: "limit", method: "POST", pattern: "limit", body: { lineBudget: 50 } },
   { name: "spec-change", method: "POST", pattern: "spec-change/:step", body: { accept: true } },
   { name: "size", method: "POST", pattern: "size", body: { size: "small" } },
@@ -121,6 +124,7 @@ const NOT_409: Record<State, Record<string, number>> = {
   stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
   stopped_ready: { ...READS, resume: 200, close: 200 },
   done: { ...READS, close: 200, external: 409 },
+  closed: { ...READS, close: 200, reopen: 200, external: 409 },
 };
 
 type S = Awaited<ReturnType<typeof setup>>;
@@ -206,6 +210,7 @@ function seed(s: S, st: State): Ids {
     stopped_impl: "implementing",
     stopped_ready: "pr_open",
     done: "merged",
+    closed: "pr_open",
   };
   const built = ["pr_open", "merged"].includes(partState[st]);
   const part = (
@@ -301,14 +306,16 @@ function seed(s: S, st: State): Ids {
     stopped_impl: "stopped",
     stopped_ready: "stopped",
     done: "done",
+    closed: "done",
   };
   const from = st === "stopped_impl" ? "implementing" : st === "stopped_ready" ? "ready" : null;
+  const closed = st === "closed";
   s.db
     .query(
-      `UPDATE task SET state = $state, stopped_from = $from, blocked_json = $b, closed_at = NULL, settings_json = '{}',
-        version = version + 1 WHERE id = $t`,
+      `UPDATE task SET state = $state, stopped_from = $from, blocked_json = $b, closed_at = $at, closed_from = $closed,
+        settings_json = '{}', version = version + 1 WHERE id = $t`,
     )
-    .run({ t, state: state[st], from, b: reason && JSON.stringify(reason) });
+    .run({ t, state: state[st], from, b: reason && JSON.stringify(reason), at: closed ? 1 : null, closed: closed ? "ready" : null });
   return { part, step, question, item };
 }
 

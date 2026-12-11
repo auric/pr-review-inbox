@@ -2120,6 +2120,8 @@ export type TaskRowDto = {
   version: number;
   updatedAt: number;
   closedAt: number | null;
+  // spec.md section 6.35: the state before Close. null: the task takes no Reopen.
+  closedFrom: TaskState | null;
   // held: the number of parts on hold (ps5-plan.md D6).
   progress: {
     planReady: boolean;

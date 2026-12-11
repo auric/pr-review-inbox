@@ -107,7 +107,8 @@ A `fix` row with item `points` or `pushback` maps to following. A `fix` row with
 | held | RESTART | unpushed | none, part implementing, restart mark written | route |
 | held | STOP of the task | none | held (kept) | route stop |
 | held | app restart | none | held (kept); `SQL.running` skips the part | recover |
-| held | CLOSE | none | cleared | tasks `advance` |
+| held | CLOSE | none | held (kept), so REOPEN gives it back (spec.md section 6.35) | tasks `advance` |
+| held | ALL_MERGED, FAIL | none | cleared | tasks `advance` |
 | held | `nextReason`, `holdBlocked` | none | unchanged; never moves up | tasks |
 
 ### 2.7 Reason machine: usage

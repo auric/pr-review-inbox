@@ -85,6 +85,8 @@ export type ActionKind =
   | "pointer"
   | "pick-base"
   | "close"
+  // spec.md section 6.35: "Reopen the task" of a closed task.
+  | "reopen"
   // spec.md section 6.7: "Run setup again" on the part that the view shows. ps5-plan.md D2: the resume option setup with the part.
   | "setup"
   // spec.md section 6.7: "Change the time limit" of a setup command that reached its time limit.
@@ -133,6 +135,7 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
   switch (kind) {
     case "stop":
     case "close":
+    case "reopen":
     case "resume":
       return { kind };
     case "without":
@@ -182,6 +185,7 @@ export const SIZE_LINE: Record<TaskSize, string> = {
 const STOP: Action = { kind: "stop", label: "Stop" };
 const OPEN_PR = "Push and open the PR…";
 const CLOSE: Action = { kind: "close", label: "Close the task" };
+const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).
 const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);
 
@@ -990,7 +994,14 @@ export function taskView(
 
   if (t.state === "failed") return { ...base, status: b ? `The task failed: ${b.text}` : "The task failed.", primary: null, screen: "end" };
   if (t.state === "done") {
-    if (t.closedAt !== null) return { ...base, status: "Closed. The branches and PRs stay as they are.", primary: null, screen: "end" };
+    // spec.md section 6.35: only a task that Close ended before its merge opens again.
+    if (t.closedAt !== null)
+      return {
+        ...base,
+        status: "Closed. The branches and PRs stay as they are.",
+        primary: t.closedFrom === null ? null : REOPEN,
+        screen: "end",
+      };
     const n = codeParts(t).length;
     return {
       ...base,

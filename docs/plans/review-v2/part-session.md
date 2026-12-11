@@ -946,18 +946,19 @@ Owners: route (routes.ts handler), loop (loop.ts driver), tasks (tasks.ts servic
 | spec_draft | OPEN_SPEC_PR | specPr | spec_pr_open | reserved, WP-B8 | push and PR create (pr) | no sender; SA-1 guard |
 | spec_pr_open | SPEC_GATE_PASSED | gate | spec_approved | reserved, WP-B8 | notification | no sender |
 | spec_pr_open | OVERRIDE | none | spec_approved | reserved, WP-B8 | none | no sender |
-| spec_pr_open | CLOSE | none | done | route close | closed_at (tasks) | none |
+| spec_pr_open | CLOSE | none | done | route close | closed_from, closed_at (tasks) | spec.md 6.35: closed_from |
 | spec_approved | START_BUILDING | none | implementing | reserved, WP-B8 | loop.build | none |
 | implementing | PART_READY | none | implementing | loop, after REVIEWED | base check at the driver end (loop) | none |
 | implementing | LAST_PR_OPEN | none | ready | pr, sync, route drop, tasks | clear the waiting part rows (tasks) | none |
 | ready | ALL_MERGED | none | done | sync, route drop | delete transcripts; end the CI mode (loop) | PS3 side effect |
-| ready | CLOSE | none | done | route close | closed_at; delete transcripts (tasks) | PS3 side effect |
+| ready | CLOSE | none | done | route close | closed_from, closed_at; delete transcripts; the reason and the held part rows stay (tasks) | PS3 side effect; spec.md 6.35: closed_from, keep |
 | ready | START_BUILDING | none | implementing | tasks, sub-task added | loop.build | none |
 | interview to ready | STOP | none | stopped | route stop; loop failed() for an error that no reason covers; tasks for a failed or cut interview or spec run | cancel runs and abort checks (route); clear the first reason and every part row except held (route, tasks) | fewer senders (9.3.4) |
 | non-final | FAIL | none | failed | reserved | clear the part rows (tasks) | no sender |
 | stopped | RESUME | stoppedFrom X | X | route resume | Continue rule, then GO for each building part (loop). For stoppedFrom ready, loop.resume sends RESUME, then the all-merged check (partsDone, gap 18) in the same transaction, and starts no driver | PS5-S2: loop.resume takes stoppedFrom ready |
-| stopped | CLOSE | none | done | route close | closed_at; delete transcripts | PS3 side effect |
-| done | CLOSE | none | done | route close | clear task.blocked_json and the waiting part rows; version + 2; closed_at keeps its first value | none |
+| stopped | CLOSE | none | done | route close | closed_from, closed_at; delete transcripts; stopped_from, the reason, and the held part rows stay | PS3 side effect; spec.md 6.35: closed_from, keep |
+| done | CLOSE | none | done | route close | closed_from stays. Without closed_from: clear task.blocked_json and the waiting part rows, version + 2. closed_at keeps its first value | spec.md 6.35 |
+| done | REOPEN | closedFrom X (spec_pr_open, ready, or stopped) | X | route reopen | closed_from and closed_at become NULL (tasks); syncParts of the part PRs (route); arm an armed usage reason (loop) | spec.md 6.35: new |
 
 - Guard renames (SA-1, before PS9): small becomes noSpecPr, and planReview becomes specPr. TaskContext adds selfReview from task.settings_json.planReview. The README diagram changes in the same package (tests/tasks/readme.test.ts:10-14).
 - machine.ts:51 changes. "Stop, a restart, or a usage limit stops a task" becomes "The user's Stop, or an error that no reason covers, stops a task."

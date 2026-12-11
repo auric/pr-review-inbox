@@ -1132,7 +1132,7 @@ Task states (task.state):
 | spec_approved | no | no | spec-pr only | The spec PR passed its gate, or the user overrode it. |
 | implementing | yes | yes | yes | Parts are built or wait for their gates. |
 | ready | yes | yes | yes | Every PR of the task is open, and the last one waits for review. |
-| done | yes | yes | yes | Every PR merged, or the user closed the task. |
+| done | yes | yes | yes | Every PR merged, or the user closed the task. A closed task can open again (section 6.35). |
 | failed | yes | yes | yes | An error that Resume cannot fix, such as a deleted repository. |
 | stopped | yes | yes | yes | The user stopped it, or a restart or usage limit stopped it. Resume continues. |
 
@@ -1160,11 +1160,13 @@ Main transitions:
 | ready | all task PRs merge | done |
 | any | Stop, a restart, a usage limit | stopped |
 | stopped | Resume | the state before, from the stopped step |
+| spec_pr_open, ready, stopped | "Close the task" | done, closed_from holds the state before (section 6.35) |
+| done (closed_from set) | Undo of Close, or "Reopen the task" | the state in closed_from (section 6.35) |
 
 The machine (src/server/tasks/machine.ts, XState v5 as a pure function; design.md section 5.5, Libraries):
 
-- `taskMachine` and `partMachine` are declared with `setup({ types, guards }).createMachine({...})`. Their states are the task.state and task_part.state values of this section. Their events are the rows of the table above (BUILD, ASKED, ANSWERED, APPROVE, OPEN_SPEC_PR, SPEC_GATE_PASSED, OVERRIDE, START_BUILDING, PART_READY, LAST_PR_OPEN, ALL_MERGED, STOP, RESUME, FAIL, CLOSE, and the part events).
-- Guards read only the context that the app passes: size and selfReview (section 6.32.2: noSpecPr sends APPROVE to implementing; specPr keeps it in spec_draft and allows OPEN_SPEC_PR), the gate result, and stopped_from (RESUME goes back to the state in stopped_from). advance sets selfReview when task.settings_json.planReview is "self".
+- `taskMachine` and `partMachine` are declared with `setup({ types, guards }).createMachine({...})`. Their states are the task.state and task_part.state values of this section. Their events are the rows of the table above (BUILD, ASKED, ANSWERED, APPROVE, OPEN_SPEC_PR, SPEC_GATE_PASSED, OVERRIDE, START_BUILDING, PART_READY, LAST_PR_OPEN, ALL_MERGED, STOP, RESUME, FAIL, CLOSE, REOPEN, and the part events).
+- Guards read only the context that the app passes: size and selfReview (section 6.32.2: noSpecPr sends APPROVE to implementing; specPr keeps it in spec_draft and allows OPEN_SPEC_PR), the gate result, stopped_from (RESUME goes back to the state in stopped_from), and closed_from (REOPEN goes back to the state in closed_from, section 6.35). advance sets selfReview when task.settings_json.planReview is "self".
 - advance(db, task, event) in src/server/tasks/tasks.ts: build the snapshot with `taskMachine.resolveState({ value: row.state, context })`; refuse the event when `snapshot.can(event)` is false (409 with the sentence of the current state); compute `const [next] = transition(taskMachine, snapshot, event)`; write next.value into task.state with the version check, in the same transaction as the step row. The app runs every effect (a run start, a push, a notification) after the commit, from the new state.
 - The machine has no entry, exit, or transition actions and no invoke. No code calls `createActor`. No XState snapshot goes into SQLite.
 - API names (XState docs "Pure transitions", stately.ai/docs/pure-transitions, and the core changelog 5.19.0): `transition(logic, snapshot, event)` returns `[nextSnapshot, actions]` and executes no action; `initialTransition(logic, input?)` returns `[initialSnapshot, actions]`. `machine.resolveState({ value, context? })` builds a snapshot from a stored value (stately.ai/docs/persistence). `snapshot.can(event)` returns true when the event changes the state and runs the guards (stately.ai/docs/states).
@@ -1641,7 +1643,7 @@ Section 6.16.10 adds the reads for the base branch, the branch search, the write
 | POST /api/tasks/:id/size | `{version, size}` | 200 |
 | POST /api/tasks/:id/limit | `{version, lineBudget: 1 to 100,000}` ("Change the limit", section 6.28, PS5) | 200; 400 for another value and for the old form `{version, keep: true}` (gone since PS5-S2); 409 outside implementing, ready, and a spec_draft plan that waits for its approval, or while a driver works |
 | POST /api/tasks/:id/spec-change/:step | `{version, accept: boolean}` | 200 |
-| POST /api/tasks/:id/stop, /close | `{version}` | 200 |
+| POST /api/tasks/:id/stop, /close, /reopen (section 6.35) | `{version}` | 200 |
 | POST /api/tasks/:id/resume | `{version, option?: "leave" \| "disarm" \| "without" \| "setup", part?}` (section 6.7, Continue; section 6.28, PS4 and PS5) | 200; 202 for option setup; 400 for another option (also `start-step-again`, gone since PS5-S2), for setup without part, and for part with another option; section 6.28 PS5 gives the 409 of without and setup |
 | GET /api/tasks/:id/parts/:part/diff | | DiffDto (existing rows) |
 | GET, PUT /api/repos/:project/:repo/task-settings | repo_task_settings fields (no branchPrefix, section 6.16.1) | 200 |
@@ -3387,7 +3389,7 @@ Acceptance criteria (PS4):
 15. AC-B334. The step outcome of a usage-limited run holds resetsAt.
 16. AC-B335. A fix run with review, critic, or point items in failure.md gets the lines of pushback.md section 6.23.8, in a new and in a resumed session. A fix run for red checks does not.
 17. AC-B336. An instruct session run keeps its transcript. An instruct run with no session drops the stored transcript.
-18. AC-B337. A held part row survives Stop, ready, and an app restart. nextReason never moves it up. The waiting count, the notification, and the running check skip it. A task with only held parts keeps its version at recovery. CLOSE clears it.
+18. AC-B337. A held part row survives Stop, ready, and an app restart. nextReason never moves it up. The waiting count, the notification, and the running check skip it. A task with only held parts keeps its version at recovery. CLOSE keeps it, so Reopen gives it back (section 6.35). ALL_MERGED and FAIL clear it.
 19. AC-B338. Migration 054 keeps the question rows and adds task_question.point with NULL. The delete of its review item sets it NULL again.
 20. AC-B339. One arm or disarm sets armed on the first reason and on each waiting usage row, with one version move. A restart keeps it.
 21. AC-B340. openPoints and mustFix skip discarded items. The own review queries read item review only.
@@ -3659,6 +3661,68 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 13. AC-B429 (LR-AC13, stage 2). The stdin, the rl-main and rl-reviewer prompts, and the session prompt name each copy with its branch and commit. Without a copy, the bytes stay as in AC-B420.
 14. AC-B430 (LR-AC14, stage 2). repos.md, the run line, and the gap of a left-out entry name the branch and how the app picked it. The default rule without a fallback keeps the stage 1 texts. Migration 062 keeps the rows of version 58, and a PR delete removes its overrides.
 
+### 6.35 Undo Close and Reopen a closed task (user decision of 2026-12-10)
+
+"Close the task" in the More menu acts at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close. AC-UX6 allows no confirm here, so Close gets no dialog.
+
+#### 6.35.1 Decisions
+
+- Storage: migration 063 adds `task.closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'))`. These are the states whose CLOSE goes to done (`CLOSABLE` in machine.ts). NULL means no Reopen: the task is not closed, its PRs merged, or it closed before migration 063. Old rows need no backfill.
+- Why a new column and not stopped_from: a task closed in stopped needs two facts, the state stopped and its stopped_from. A task whose PRs merged must keep NULL, so the machine can tell the two kinds of done apart. Every reader of stopped_from checks the state stopped first (the resume route, loop.ts resume, stepStrip, and the stopped view of the web model). So a done row can keep stopped_from.
+- REOPEN is a new task event. Only done takes it, with the guard closedFrom, and it goes back to the state in closed_from. Every other state refuses it.
+- Close keeps acting at once. The Task view then shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
+- A closed task with closed_from shows "Reopen the task" as its primary. A closed task without closed_from has no primary, as before.
+- A new build of the same key while a closed task exists still makes a new task. The unique index `task_open` covers only open tasks. The closed task stays in the Done group of the Tasks list, where "Reopen the task" applies. This is the smallest option, because the Build form does not change.
+
+#### 6.35.2 Transitions
+
+The rows of the task machine that this section adds or changes. The other rows of section 6.2 and part-session.md section 9.3.1 stay.
+
+| From | Event | Guard | To | Sender | Side effects (owner) |
+|---|---|---|---|---|---|
+| spec_pr_open | CLOSE | none | done | route close | closed_from = spec_pr_open; closed_at; delete the kept transcripts; drop the open command changes (tasks) |
+| ready | CLOSE | none | done | route close | closed_from = ready; the task reason and the held part rows stay; closed_at; delete the kept transcripts; drop the open command changes (tasks) |
+| stopped | CLOSE | none | done | route close | closed_from = stopped; stopped_from, the task reason, and the held part rows stay; closed_at; delete the kept transcripts (tasks) |
+| done | CLOSE | none | done | route close | closed_from stays; closed_at keeps its first value; a done task without closed_from gets its reason cleared (tasks) |
+| done | REOPEN | closedFrom spec_pr_open | spec_pr_open | route reopen | closed_from and closed_at become NULL (tasks); the route syncs the part PRs; the loop arms the timer of an armed usage reason |
+| done | REOPEN | closedFrom ready | ready | route reopen | as above |
+| done | REOPEN | closedFrom stopped | stopped | route reopen | as above; stopped_from stays, so Continue resumes as before Close |
+| done | REOPEN | closedFrom null | refused | route reopen | 409 with REOPEN_MERGED (tasks) |
+| interview, spec_draft, spec_pr_open, spec_approved, implementing, ready, stopped, failed | REOPEN | none | refused | route reopen | 409 with the sentence of the state |
+| ready | ALL_MERGED | checklistDone | done | sync, route drop | closed_from stays NULL; the held part rows go |
+
+done now has edges to other states, so failed is the only terminal of the task machine.
+
+#### 6.35.3 What Reopen gives back
+
+- Given back: the state, stopped_from, the task reason (task.blocked_json), and the held part rows. Close never removes a worktree, a commit, a branch, or a PR, so the work stays.
+- Not given back: the kept Claude transcripts of the parts and the open command changes. Close deletes the transcripts (part-session.md section 9.3.1). The next build of each part starts a new session, as after "Start this part again" (advancePart RESTART). A Stop already discards the open command changes before a Close from stopped.
+- Running steps: none. Close refuses a task with a waiting or running step (Q.busy), and implementing needs Stop first. A done task starts no step. Reopen checks Q.busy again (load).
+- A part that built before the Stop: Reopen gives back stopped with stopped_from implementing. Continue then resumes the build by the Continue rule (loop.ts resume).
+- Open PRs and branches: Close and Reopen change none. The sync skips a done task (gates.ts linked, task-pr.ts LIVE). So the reopen route runs syncParts for the part PRs after REOPEN. A PR that merged or declined while the task was closed moves its part in the same request. ALL_MERGED can then end the task as done, with closed_from NULL.
+- Jira: Close and Reopen write nothing to Jira. The sub-task status read skips a done task and reads again at the next sync.
+- Notifications: the events of a closed task stay hidden (closed_at). After Reopen, an unchanged wait does not notify again (notify.ts compares the wait with the last one).
+- Another open task of the same key: Reopen refuses, because `task_open` allows one open task per key.
+
+#### 6.35.4 Route
+
+`POST /api/tasks/:id/reopen` with `{ version }` (taskVersionInput). 200 gives the TaskDto. TaskRowDto and TaskDto add `closedFrom`. Each 409 answer holds the current task:
+
+- "The task changed on another page. Check it again." for an old version.
+- The sentence of the state (TASK_STATE_TEXT) for a task that is not done.
+- "Claude is still working on this task. Wait for the step to end." for a waiting or running step.
+- REOPEN_MERGED: "This task cannot open again. Its PRs merged, or it closed before the app could open a closed task."
+- REOPEN_OTHER: "Another task of <KEY> is open. Close it first, then open this task again."
+
+#### 6.35.5 Acceptance criteria
+
+1. AC-B470. The task machine takes REOPEN only in done with closedFrom spec_pr_open, ready, or stopped, and goes to that state. A test covers every state under every closedFrom value, and every other pair refuses. CLOSABLE equals the states whose CLOSE goes to done. failed is the only terminal. The README diagram equals the machine. The task REOPEN has its own sender in tasks.ts.
+2. AC-B471. advance: CLOSE from spec_pr_open, ready, or stopped stores closed_from and keeps stopped_from and the held part rows. CLOSE of done keeps closed_from. REOPEN clears closed_from and keeps stopped_from. ALL_MERGED leaves closed_from NULL and clears the held part rows. Migration 063 keeps the old task rows with NULL and refuses any other value.
+3. AC-B472. The Task view of a closed task with closedFrom shows "Reopen the task" as its primary, and the action sends at once. A closed task without closedFrom has no primary.
+4. AC-B473. Reopen after Close gives back stopped, stopped_from, and the reason, and Continue resumes the build. Reopen gets 409 for an old version, for a task that is not done, for a task whose PRs merged, and for a key with another open task.
+5. AC-B474. Reopen of a closed ready task whose PR merged while the task was closed ends the task as done in the same request, with closedFrom null.
+6. AC-B475. E2E: Close shows the toast "<KEY> closed" with Undo. F6 and Tab reach Undo, and Undo gives back the state before Close. "Reopen the task" of a closed task does the same.
+
 ## 7. UX rules check
 
 ### 7.1 Acceptance criteria per rule
@@ -3765,6 +3829,7 @@ Large task (a feature with an API change, 4 parts):
 | 048_task_part_blocked.sql | `ALTER TABLE task_part ADD COLUMN blocked_json TEXT;` (section 6.25.2). No rebuild and no backfill. |
 | 052_part_session.sql | Create task_part_session, a side table of task_part with ON DELETE CASCADE (section 6.28). No rebuild and no backfill. 050 and 051 stay free for other packages. |
 | 061_read_repos.sql (WP-LR1) | `ALTER TABLE repo_instructions ADD COLUMN read_json TEXT NOT NULL DEFAULT '[]';` (section 6.34.2). No rebuild and no backfill. |
+| 063_task_closed_from.sql | `ALTER TABLE task ADD COLUMN closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'));` (section 6.35). No rebuild and no backfill. |
 | next free number, autopilot (on hold) | Rebuild review_run with kind adding 'autopilot' and the column autopilot_json. Rebuild event with kind adding 'autopilot_draft', 'autopilot_posted', 'dependency_merged'. post gains auto, not_before, deleted_at. Create pr_autopilot, autopilot_queue, autopilot_turn, pr_dependency (section 11.11). pr_note comes from 031. It takes the next free number when part 7 resumes. |
 
 db.test.ts per migration: the version number, a database of the version before with runs, events, items, posts, fix rows, and consult rows keeps every child row; foreign_key_check is empty; the CHECK takes the new kinds and refuses a bogus one; a second open changes nothing.

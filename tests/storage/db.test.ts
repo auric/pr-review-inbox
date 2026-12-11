@@ -14,7 +14,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 59;
+const LATEST = 60;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1832,10 +1832,10 @@ test("AC-B303: migration from a version-49 database keeps the task and part rows
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    // Migration 053 adds task_step.cut_json.
+    // Migration 053 adds task_step.cut_json, and migration 063 adds task.closed_from.
     const after = ["task", "task_part", "task_step"].map((n) => db.query(`SELECT * FROM ${n} ORDER BY id`).all());
-    const [task, part, steps] = before as [unknown[], unknown[], object[]];
-    expect(after).toEqual([task, part, steps.map((r) => ({ ...r, cut_json: null }))]);
+    const [task, part, steps] = before as [object[], unknown[], object[]];
+    expect(after).toEqual([task.map((r) => ({ ...r, closed_from: null })), part, steps.map((r) => ({ ...r, cut_json: null }))]);
     expect(db.query("SELECT COUNT(*) AS n FROM task_part_session").get()).toEqual({ n: 0 });
     db.run(
       "INSERT INTO task_part_session (part, session_id, file, file_sha256, context_tokens, runs, updated_at) VALUES (7, 's', 'f', 'h', 10, 1, 1)",
@@ -1978,7 +1978,7 @@ test("migration from a version-53 database keeps the task rows and adds an empty
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(db.query("SELECT * FROM task").all()).toEqual(before);
+    expect(db.query("SELECT * FROM task").all()).toEqual(before.map((r) => ({ ...r, closed_from: null })));
     expect(db.query("SELECT COUNT(*) AS n FROM task_external").get()).toEqual({ n: 0 });
     const add = (ord: number, state: string, planTask: string | null, by: string | null = null, task = 1) =>
       db
@@ -2115,6 +2115,31 @@ test("migration from a version-58 database keeps the PR and instruction rows; pr
     expect(() => db.exec("INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES (9, 'PROJ', 'app', 'x')")).toThrow();
     db.exec("DELETE FROM pull_request WHERE id = 1");
     expect(db.query("SELECT pr, branch FROM pr_read_ref").all()).toEqual([{ pr: 2, branch: "dev" }]);
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- Reopen a closed task (063_task_closed_from.sql) ----------
+
+test("AC-B471: migration from a version-59 database keeps the task rows with closed_from null; closed_from takes only a state that CLOSE leaves", () => {
+  const path = join(dir, "v59.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "063");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 59");
+  old.exec(`INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at, closed_at)
+    VALUES (1, 'PROJ', 'app', 'ABC-1', 'T', 'done', 'main', 'specs/ABC-1/', 1, 1, 2)`);
+  const tasks = old.query("SELECT * FROM task").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, closed_from: null })));
+    for (const state of ["spec_pr_open", "ready", "stopped"]) db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state });
+    for (const state of ["done", "implementing", "interview"])
+      expect(() => db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state })).toThrow();
   } finally {
     db.close();
   }

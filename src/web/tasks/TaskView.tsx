@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { MetaDto, TaskDto, TaskPartDto } from "../../shared/dto";
 import { taskUrl } from "../../shared/links";
@@ -33,7 +34,17 @@ import { Checklist } from "./Checklist";
 import { COMMAND_FORM, CommandProposalForm } from "./CommandProposal";
 import { CommentGroups } from "./CommentGroups";
 import { DiffTab } from "./DiffTab";
-import { acceptedReplies, checkTracker, sortComments, type TaskAction, useSortRun, useTask, useTaskAction, useTaskRun } from "./data";
+import {
+  acceptedReplies,
+  checkTracker,
+  reopenTask,
+  sortComments,
+  type TaskAction,
+  useSortRun,
+  useTask,
+  useTaskAction,
+  useTaskRun,
+} from "./data";
 import { JiraMoveDialog } from "./JiraMoveDialog";
 import { LogTab, stepId } from "./LogTab";
 import {
@@ -228,14 +239,30 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const focusAfter = useRef<string | null>(null);
   const menuFocus = useRef<HTMLElement | null>(null);
 
-  const send = (a: TaskAction, after?: () => void) => {
+  const send = (a: TaskAction, after?: (dto: TaskDto) => void) => {
     setErrorText(null);
     act.mutate(a, {
-      onSuccess: () => after?.(),
+      onSuccess: (dto) => after?.(dto),
       onError: (e) => setErrorText(e.message),
     });
   };
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus({ preventScroll: false }));
+  // spec.md section 6.35: Close sends at once, so its toast offers Undo (AC-UX6 allows no confirm here). A task whose PRs merged gets no
+  // toast, because it cannot open again. Undo reads the task from the cache at click time, because the toast outlives the view.
+  const closed = (dto: TaskDto) => {
+    if (dto.closedFrom === null) return;
+    const shown = toast.add({
+      title: `${dto.key} closed`,
+      actionProps: {
+        children: "Undo",
+        onClick: () => {
+          toast.close(shown);
+          const cur = qc.getQueryData<TaskDto>(["task", dto.id]) ?? dto;
+          reopenTask(qc, cur).catch((e: Error) => toast.add({ title: "Undo failed", description: e.message }));
+        },
+      },
+    });
+  };
   // spec.md section 6.16.8: "Push and open N PRs" and "Try again" of some rows. The pushes and creates run after the 202, and the rows
   // show their progress from the task.
   const sendRows = (list: PrRowInput[]) => {
@@ -387,7 +414,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       return partAction(kind, target);
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
     const direct = sendOf(kind, target?.id ?? null);
-    if (direct) return send(direct);
+    if (direct) return send(direct, direct.kind === "close" ? closed : undefined);
     switch (kind) {
       case "ask-again":
         setAsking(true);

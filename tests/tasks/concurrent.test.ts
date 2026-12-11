@@ -698,7 +698,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
   );
 
   test(
-    "AC-B337: a held part row never moves up and does not count; ready and Stop keep it; CLOSE clears it",
+    "AC-B337: a held part row never moves up and does not count; ready, Stop, and a Close that Reopen can undo keep it (AC-B471)",
     async () => {
       const s = await setup({ atOnce: 3, third: "base", scenario: HANG });
       const { loop } = s.apps[0] as { jobs: ReviewJobs; loop: TaskLoop };
@@ -726,8 +726,9 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
       // Stop clears the first reason, and the held row does not move up.
       expect(loop.stop(s.db, s.task, { version: s.t().version }).status).toBe(200);
       expect([s.t().state, ...reasons(s)]).toEqual(["stopped", null, held, null, null]);
+      // spec.md section 6.35: Reopen gives the held row back, so Close keeps it.
       expect(advance(s.db, v(), { type: "CLOSE" }).status).toBe(200);
-      expect([s.t().state, ...reasons(s)]).toEqual(["done", null, null, null, null]);
+      expect([s.t().state, ...reasons(s)]).toEqual(["done", null, held, null, null]);
     },
     SLOW,
   );
