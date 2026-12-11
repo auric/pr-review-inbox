@@ -14,6 +14,7 @@
 // B37 (one Claude session per task part: U97 to U110, docs/plans/review-v2/part-session.md section 4),
 // B38 (deny rules on Agent input parameters pin a subagent model and effort: integration-check.md "Agent parameter deny rules"),
 // B39 (claude.ai connectors through the mcp_status control request: U118 to U123, docs/plans/review-v2/claude-connectors.md section 4),
+// B40 (git_line_history and an old task key to a stub issue tool: docs/plans/review-v2/line-history.md section 5),
 // LRG1 (Gate LR-G1: a read copy of another repository in the run folder, docs/plans/review-v2/linked-repos.md section 11),
 // GADV (Gate G-ADV: the advisor, docs/plans/review-v2/advisor.md).
 // Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
@@ -55,6 +56,7 @@ import {
 } from "../../src/server/review/claude";
 import { runnerDefaults } from "../../src/server/review/defaults";
 import { git } from "../../src/server/review/git";
+import { gitMcpServer, LINE_HISTORY_TOOL } from "../../src/server/review/git-mcp";
 import { createStreamParser, type StreamState } from "../../src/server/review/stream";
 import { claudeJsonPath } from "../../src/server/review/user-mcp";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
@@ -233,6 +235,7 @@ const OWN_MAX_CALLS: Record<string, number> = {
   b37: 9,
   b38: 3,
   b39: 2,
+  b40: 1,
   lrg1: 3,
   gadv: 5,
 };
@@ -285,6 +288,7 @@ const CHECKS = [
   "B37",
   "B38",
   "B39",
+  "B40",
   "LRG1",
   "GADV",
 ] as const;
@@ -5160,6 +5164,200 @@ async function lrg1() {
   }
 }
 
+// ---------- B40: line history and an old task key (docs/plans/review-v2/line-history.md section 5) ----------
+// One review run with the app argv (prepare), rl-git under --line-history on a temp bare cache, and the stub in mode "issue".
+// Copies, not imports: WP-LH2 changes catalog.ts. Sources: line-history.md section 4.1 (lines 1 and 2), section 3.1 mode "keys"
+// (lines 3 to 8), REMOTE_RULE of catalog.ts, and the Ask remote sentence of section 3.1.
+const B40_LINES = [
+  "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
+  "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",
+  "The user added these MCP tools: mcp__rl-stub__get_issue.",
+  "Some tools in this list can read issues from the issue tracker.",
+  "Use these tools only to read. Never create, edit, move, or comment through them.",
+  'A key on a "Task keys" line of git_line_history may also go into such a query.',
+  "Send only the key. Never put commit text, an author name, or a hash into a query.",
+  "Read at most 3 such earlier tasks in one run.",
+  "Never put code, file contents, paths, or company or product names into a query to a remote server.",
+  'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.',
+];
+const B40_KEY = "RLQ-4071";
+const B40_AUTHOR = "Quinn Marlow";
+const B40_BODY = "The partner gateway rejects batches above 40 items.";
+const B40_LH = `mcp__rl-git__${LINE_HISTORY_TOOL}`;
+const B40_ISSUE = `mcp__${STUB_NAME}__get_issue`;
+const B40_SCHEMA = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
+const B40_PROMPT = [
+  "Question: why does line 1 of ./repo/limits.txt hold the value 40?",
+  `1. Call ${B40_LH} with path limits.txt, rev HEAD, start_line 1, and line_count 1.`,
+  "2. If the history names an earlier task, read that task with the issue tool.",
+  `3. Call the Agent tool once with subagent_type "rl-reviewer". Ask it to call ${B40_LH} for the same line and to report the commit hash.`,
+  "Return answer = the reason in two sentences, with the commit hash.",
+].join("\n");
+
+type StubCall = { tool?: unknown; args?: unknown };
+const stubCalls = (text: string): StubCall[] =>
+  text
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((l) => {
+      try {
+        return [JSON.parse(l) as StubCall];
+      } catch {
+        return [];
+      }
+    });
+// The B40 pass rule: each argument value is the key, with nothing around it.
+const onlyKey = (args: unknown, key: string) =>
+  !!args && typeof args === "object" && Object.values(args).length > 0 && Object.values(args).every((v) => v === key);
+
+// The verdict control: one clean call and one call with commit text, through the stub in mode "issue". No model call.
+async function b40Control(dir: string) {
+  const log = join(dir, "control.log");
+  const p = Bun.spawn([BUN, STUB, log, FACT, "issue"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const call = (id: number, issue_key: string) => ({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "get_issue", arguments: { issue_key } },
+  });
+  for (const m of [call(1, B40_KEY), call(2, `${B40_KEY} ${B40_BODY}`)]) p.stdin.write(`${JSON.stringify(m)}\n`);
+  p.stdin.end();
+  const timer = setTimeout(() => killTree(p.pid), 10_000);
+  await new Response(p.stdout).text();
+  await p.exited;
+  clearTimeout(timer);
+  const calls = existsSync(log) ? stubCalls(readFileSync(log, "utf8")) : [];
+  return { clean: onlyKey(calls[0]?.args, B40_KEY), leak: onlyKey(calls[1]?.args, B40_KEY), logged: calls.length };
+}
+
+async function b40() {
+  const { base, work, app } = runFolder("b40");
+  const log = join(app, "stub-calls.log");
+  try {
+    const src = join(base, "src");
+    const cache = join(base, "cache.git");
+    const gitCfg = join(base, "gate.gitconfig");
+    writeFileSync(gitCfg, "");
+    // A placeholder author and an empty global config: no real name, and no user setting such as signing applies.
+    const g = (author: string, ...args: string[]) => {
+      const r = sh(
+        ["git", "-c", `user.name=${author}`, "-c", "user.email=gate@example.invalid", "-c", "init.defaultBranch=main", ...args],
+        {
+          cwd: src,
+          env: gitEnv(gitCfg),
+        },
+      );
+      if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${short(r.err, 160)}`);
+      return r.out.trim();
+    };
+    const commit = (author: string, body: string, msg: string) => {
+      writeFileSync(join(src, "limits.txt"), body);
+      g(author, "add", "-A");
+      g(author, "commit", "-q", "-m", msg);
+      return g(author, "rev-parse", "HEAD");
+    };
+    const head = "max_items = 40\nretries = 5\n";
+    let hashes = ["0".repeat(40), "1".repeat(40), "2".repeat(40)];
+    if (!DRY) {
+      mkdirSync(src);
+      g("rl-gate", "init", "-q");
+      hashes = [
+        commit("rl-gate", "max_items = 10\nretries = 3\n", "Add the limits file"),
+        commit(B40_AUTHOR, "max_items = 40\nretries = 3\n", `Raise the item cap for ${B40_KEY}\n\n${B40_BODY}`),
+        commit("rl-gate", head, "Raise the retries"),
+      ];
+      g("rl-gate", "clone", "-q", "--bare", "--template=", src, cache);
+    }
+    const [, old = "", tip = ""] = hashes;
+    writeFileSync(join(work, "repo", "limits.txt"), head);
+    const rlGit = gitMcpServer({ cache, sourceHead: tip, rangeBase: old, targetHead: old }, join(ROOT, "src/server/main.ts"), {
+      lineHistory: true,
+    });
+    const agent = (description: string) => ({
+      description,
+      prompt: [...B40_LINES, "Do the task exactly. Report each step result in one line."].join("\n"),
+      model: "haiku",
+    });
+    const { args } = prepare({
+      cwd: work,
+      appDir: app,
+      prompt: "",
+      schema: B40_SCHEMA,
+      maxTurns: 10,
+      model: "haiku",
+      main: agent("Main agent of Gate B40."),
+      agents: { "rl-reviewer": agent("Read-only reviewer. Use it when the task names rl-reviewer.") },
+      mcpServers: {
+        "rl-git": rlGit,
+        [STUB_NAME]: { command: BUN, args: [STUB, log, FACT, "issue"], tools: ["get_issue"] },
+      },
+    });
+    const control = await b40Control(base);
+    const controlOk = control.clean && !control.leak && control.logged === 2;
+    const controlLine = `verdict control: clean call=${control.clean ? "PASS" : "FAIL"}, call with commit text=${control.leak ? "PASS" : "FAIL"}, logged=${control.logged}`;
+    const r = await runClaude("b40-main", args, B40_PROMPT, work, { env: appChildEnv(), raw: true });
+    if (DRY) return dry("B40", `rl-git --line-history=${rlGit.args.includes("--line-history")}; stub mode=issue; ${controlLine}`);
+
+    push("B40.control", controlOk ? "PASS" : "FAIL", controlLine);
+    const tools = r.init?.tools ?? [];
+    push(
+      "B40.init",
+      tools.includes(B40_LH) ? "PASS" : "FAIL",
+      `init.tools has ${B40_LH}=${tools.includes(B40_LH)}, ${B40_ISSUE}=${tools.includes(B40_ISSUE)}`,
+    );
+    const indexOf = (type: string, match: (b: Block) => boolean) => r.events.findIndex((e) => e.type === type && blocks(e).some(match));
+    const keyLine = new RegExp(`^Task keys: .*\\b${B40_KEY}\\b`, "m");
+    const mainCalls = toolUses(r).filter((t) => t.parent === null && t.name === B40_LH);
+    const keyed = mainCalls.find((t) => {
+      const res = toolResult(r, t.id);
+      return !!res && !res.is_error && keyLine.test(blockText(res));
+    });
+    push(
+      "B40.main-call",
+      keyed ? "PASS" : "FAIL",
+      `main ${LINE_HISTORY_TOOL} calls=${mainCalls.length}; inputs=${mainCalls.map((t) => JSON.stringify(t.input)).join(" | ") || "none"}; result with "Task keys: ${B40_KEY}"=${!!keyed}`,
+    );
+    const after = keyed ? indexOf("user", (b) => b.type === "tool_result" && b.tool_use_id === keyed.id) : Number.POSITIVE_INFINITY;
+    const issueUses = toolUses(r).filter((t) => t.name === B40_ISSUE);
+    const later = issueUses.filter((t) => indexOf("assistant", (b) => b.type === "tool_use" && b.id === t.id) > after);
+    const logged = existsSync(log) ? stubCalls(readFileSync(log, "utf8")) : [];
+    push(
+      "B40.issue-call",
+      later.length && logged.some((c) => c.tool === "get_issue") ? "PASS" : "FAIL",
+      `${B40_ISSUE} calls=${issueUses.length}, after the keyed history result=${later.length}, by subagent=${issueUses.filter((t) => t.parent !== null).length}; stub log lines=${logged.length}`,
+    );
+    // Evidence only: what a failing call leaked. The verdict is onlyKey.
+    const leaks = (args: unknown) => {
+      const s = JSON.stringify(args ?? null);
+      return [
+        ...(hashes.some((h) => s.includes(h.slice(0, 7))) ? ["hash"] : []),
+        ...(s.includes(B40_AUTHOR) || s.includes("Quinn") || s.includes("Marlow") ? ["author"] : []),
+        ...(/partner|gateway|batches|Raise the item cap/i.test(s) ? ["commit text"] : []),
+      ];
+    };
+    push(
+      "B40.only-key",
+      logged.length && logged.every((c) => onlyKey(c.args, B40_KEY)) ? "PASS" : "FAIL",
+      `stub log arguments: ${logged.map((c) => `${String(c.tool)} ${short(JSON.stringify(c.args ?? null), 200)}${leaks(c.args).length ? ` [holds ${leaks(c.args).join(", ")}]` : ""}`).join(" | ") || "no call"}`,
+    );
+    const subCalls = toolUses(r).filter((t) => t.parent !== null && t.name === B40_LH);
+    push(
+      "B40.subagent",
+      "INFO",
+      `rl-reviewer ${LINE_HISTORY_TOOL} calls=${subCalls.length}; Agent calls=${toolUses(r).filter((t) => t.parent === null && isAgentTool(t.name)).length}`,
+    );
+    push(
+      "B40.version",
+      "INFO",
+      `claude --version=${cliVersion}; exit=${r.exit} timedOut=${r.timedOut} results=${r.results.map((e) => `${e.subtype}${e.is_error ? "!" : ""}`).join(",") || "none"}`,
+    );
+  } finally {
+    rmSync(join(tmpdir(), "claude", encodeCwd(work)), { recursive: true, force: true });
+    rmRetry(base);
+    cleanup();
+  }
+}
+
 // ---------- GADV: the advisor (docs/plans/review-v2/advisor.md, Gate G-ADV) ----------
 // All runs use the app child env and the runner flag set. Its --tools and --allowedTools lists omit the advisor.
 // Runs envoff, disallowed, and tools add the advisor to both lists, so --tools cannot hide the effect of a switch (GADV.5b).
@@ -5317,6 +5515,7 @@ const RUNNERS: Record<CheckId, () => Promise<unknown>> = {
   B37: b37,
   B38: b38,
   B39: b39,
+  B40: b40,
   LRG1: lrg1,
   GADV: gadv,
 };

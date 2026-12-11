@@ -639,3 +639,18 @@ Run LR-G1: `bun scripts/gate/claude-checks.ts --only LR-G1`. Dry run: `bun scrip
 | LR-G1. Under `--restricted` and the review argv, rl-main Read, rl-reviewer Grep, and rl-explorer Glob of `work/repos/PROJ/app` return the canary. A Read outside `work/` gets the `--restricted` text, and its canary is nowhere in the stream. A session fork reads the canary | PASS (2026-12-10) | CLI 2.1.340, 3 haiku calls, permissionMode default. rl-main Read of `./repos/PROJ/app/canary.txt` returns the canary. rl-reviewer Grep and rl-explorer Glob find it. A Read outside `work/` gets the `--restricted` text, and its canary never appears. A session fork (resumeArgs) reads the canary. |
 | LR-G2. Time of a first fetch, a second fetch, `git worktree add --detach`, the sanitize walk, and a twin copy of the real repo B on Windows, with the file count and the disk size | PASS (2026-12-10) | The user ran `bun scripts/gate/linked-timing.ts` on the real repo B on Windows. First fetch of one branch 6.95 s, cache 68 MB. Second fetch 1.21 s. Run `worktree add` 1.79 s. Sanitize walk 0.47 s. Copy: 714 files, 19 MB, no links. Twin `worktree add` 1.89 s, twin sanitize 0.48 s. Option A stays. No folder filter and no option C are needed now. |
 | LR-G3 (stage 3 only). `git fetch <clone folder>` under `gitEnv` on a clone on a non-system drive leaves the source clone unchanged (`git status --porcelain`, no new files in its `.git`). Also a partial clone | not run | No script. Manual: `git --git-dir=<temp bare cache> fetch --no-tags --no-write-fetch-head <clone folder> +refs/heads/<branch>:refs/rl/read/<hash>` (`<hash>` as in linked-repos.md section 4) with GIT_CONFIG_GLOBAL set to an empty file and GIT_CONFIG_NOSYSTEM=1, then compare `git -C <clone folder> status --porcelain` and a listing of its `.git` before and after. On hold with WP-LR5. |
+
+## Line history and old task keys (Gate B40, not run)
+
+Status: NOT RUN. WP-LH5 built the B40 check on 2026-12-11. Design: docs/plans/review-v2/line-history.md section 5. Code must not assume B40 before it passes.
+
+Run: `bun scripts/gate/claude-checks.ts --only B40`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only B40`. Output: `.gate0/v3-local/results.b40.json`. Own call cap: B40 1 (haiku). The run uses the review argv of the app (`prepare`) with cwd `work/`, rl-git with `--line-history` on a temp bare cache, and `scripts/gate/stub-mcp-server.ts` in mode "issue". The prompt holds copies of the on-demand lines and the key lines of line-history.md sections 3.1 and 4.1. An earlier commit of the cache has the key RLQ-4071, a placeholder author, and a body sentence.
+
+| Fact | Result | Evidence |
+|---|---|---|
+| B40.control. The verdict passes a stub call whose arguments hold only the key, and fails a call with commit text. No model call | not run | |
+| B40.init. `mcp__rl-git__git_line_history` is in the init tool list | not run | |
+| B40.main-call. rl-main calls git_line_history, and the result has a column-0 "Task keys" line with the key | not run | |
+| B40.issue-call. After that result, the model calls the stub issue tool, and the stub log has the call | not run | |
+| B40.only-key. Each argument value of each logged stub call equals the key: no commit text, author, or hash | not run | |
+| B40.subagent (INFO). rl-reviewer calls git_line_history. The design asks for a lead and a subagent call; the pass rule needs only the lead call | not run | |
