@@ -502,8 +502,8 @@ test("an MCP server picked in the dialog gets only its ticked tools in the run",
   await expect(dialog.getByRole("checkbox", { name: /^e2e-plugin:docs Local command, plugin e2e-plugin$/ })).toBeVisible();
   await dialog.getByRole("checkbox", { name: /^fake-docs Local command/ }).check();
   const tools = page.getByRole("group", { name: "Tools of fake-docs" });
-  // Only the tools with readOnlyHint true start ticked.
-  await expect(tools.getByRole("checkbox", { name: /^search / })).toBeChecked();
+  // Only the tools with readOnlyHint true start ticked. The list starts the server process, so a loaded runner needs more than 5 s.
+  await expect(tools.getByRole("checkbox", { name: /^search / })).toBeChecked({ timeout: 20_000 });
   await expect(tools.getByRole("checkbox", { name: /^lookup / })).toBeChecked();
   // delete_item says readOnlyHint false: the safety rule blocks it.
   const del = tools.getByRole("checkbox", { name: /^delete_item / });

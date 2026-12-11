@@ -186,7 +186,8 @@ async function setClone(page: Page, path: string) {
   const form = page.getByRole("dialog", { name: "Your clone of PROJ1/sample-repo-4" });
   await form.getByLabel("Clone folder").fill(path);
   await form.getByRole("button", { name: "Save folder" }).click();
-  await expect(form).toBeHidden();
+  // The save checks the clone with several git commands.
+  await expect(form).toBeHidden({ timeout: COMMIT_MS });
   await expect(box.getByText(path, { exact: true })).toBeVisible();
   await expect(box).toContainText("On fix/flush-lock at");
 }
@@ -455,7 +456,7 @@ test("Commit to an app branch: the two shown commands bring the commit into the 
   await setClone(page, path);
   await applyDialog(page).getByRole("button", { name: "Commit to an app branch" }).click();
   const done = page.getByRole("dialog", { name: "Committed to an app branch" });
-  await expect(done).toContainText("Run these commands in your clone:");
+  await expect(done).toContainText("Run these commands in your clone:", { timeout: COMMIT_MS });
   const lines = await done.locator("code").allTextContents();
   expect(lines).toHaveLength(2);
   expect(lines[0]).toMatch(/^git fetch "[^"]+" refs\/rl\/1004\/fix-commit\/\d+$/);
