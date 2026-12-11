@@ -1,6 +1,6 @@
 # Subagents in task steps
 
-Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 is open. Point 2 is not started.
+Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 passed on 2026-11-13 with CLI 2.1.323. Point 2 is designed in writing-subagents.md (2026-12-11) and is not built. Its gate is the planned Gate B41.
 
 ## Design (WP-SA1, 2026-11-10)
 
@@ -14,7 +14,7 @@ Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed a
 - The explorer is opt-in. `TaskRunStart.explorer` and `ImplementSpec.explorer` are optional. Only the interview, the spec run, and every implement-kind run set them. The plan check (spec.md section 6.22.5, not built) sets none, so it gets no Agent tool.
 - The agents file is in the run folder `<dataDir>/runs/<run>/app`, outside the cwd, and the run end deletes it. Gate B4: subagent meta and output files go to the per-cwd folders, and the run end deletes them (removeCwdFolders).
 - The run log needs no UI change. The stream parser nests by `parent_tool_use_id`, and the task view uses the same RunLog tree. The parser marks rl-explorer as an app agent, not as a built-in agent.
-- Open: Gate B35 (integration-check.md U82). No gate ran a write run as `--agent rl-main`. Until B35 passes, the implement-kind setup relies on the docs and on Gates B2, B9, B17, and the shell gates.
+- Gate B35 (integration-check.md U82) passed in run 2 on 2026-11-13 with CLI 2.1.323. A write run as `--agent rl-main` keeps the facts of the same run without it.
 
 ## Facts
 
@@ -35,5 +35,5 @@ Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed a
 ## Packages
 
 - WP-SA1 (implementer-xhigh): point 1. A Plan step first decides how an implement step restricts Agent to `rl-explorer` (a main agent definition with `Agent(rl-explorer)`, or another way), and the spec and AC changes. Tests with the fake claude. A step log shows subagent calls nested under their parent.
-- Gate B35 (user, real CLI): the open facts of the WP-SA1 design (integration-check.md U82).
-- The point 2 gate (user, real CLI). The name B30 is taken by the shell gate, so it gets a new number when it is planned.
+- Gate B35 (user, real CLI): the facts of the WP-SA1 design (integration-check.md U82). It passed on 2026-11-13 with CLI 2.1.323.
+- The point 2 gate (user, real CLI) is the planned Gate B41 (writing-subagents.md section 7).
