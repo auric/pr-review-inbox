@@ -94,6 +94,26 @@ async function briefNames(page: Page) {
   return out;
 }
 
+// Saves the variants of one profile through the app API of the open page, then reloads it and opens the PR again.
+async function setVariants(page: Page, id: string, variants: string[]) {
+  const status = await page.evaluate(
+    async ([id, variants]) => {
+      const headers = {
+        "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
+        "Content-Type": "application/json",
+      };
+      const s = (await (await fetch("/api/settings", { headers })).json()) as { baseUrl: string; profiles: { id: string }[] };
+      const profiles = s.profiles.map((p) => (p.id === id ? { ...p, variants } : p));
+      return (await fetch("/api/settings", { method: "PUT", headers, body: JSON.stringify({ baseUrl: s.baseUrl, profiles }) })).status;
+    },
+    [id, variants] as const,
+  );
+  expect(status).toBe(200);
+  await page.reload();
+  await row(page).click();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+}
+
 type SavedProfile = {
   id: string;
   name: string;
@@ -174,7 +194,8 @@ test("a renamed profile shows in the brief and in the run labels; a run keeps th
   await field(page, "Explain only", 1).check();
   await saved(page);
   await closeSettings(page);
-  expect(await briefNames(page)).toEqual(["Logic", "Over-engineering", "Security", "Explain"]);
+  // The brief lists the review profiles, plus the chosen profile, which is now an Explain profile (settings-redesign.md question 3).
+  expect(await briefNames(page)).toEqual(["Logic", "Over-engineering", "Security"]);
   await expect(runRow(page)).toContainText("Correctness profile");
   await page.keyboard.press("3");
   await expect(runLog(page)).toContainText("Correctness profile");
@@ -256,7 +277,8 @@ test("an added profile appears in the brief, and a removed one disappears after 
       ["new-profile", "API review"],
     ]);
   await closeSettings(page);
-  expect(await briefNames(page)).toEqual(["Review", "Security", "Explain", "API review"]);
+  // Explain has its own page, so the brief does not list it.
+  expect(await briefNames(page)).toEqual(["Review", "Security", "API review"]);
 });
 
 test("reset brings back the two shipped profiles", async ({ page, request }) => {
@@ -941,14 +963,25 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants ?? []).toEqual([]);
 });
 
-test("Edit <profile> in the brief opens the settings at the checked profile, through the profile URL", async ({ page }) => {
+test("the brief lists the review profiles and names the switches that are on; Edit <profile> opens the settings at the checked profile, through the profile URL", async ({
+  page,
+}) => {
   await connect(page);
+  // Two opt-in switches, two Experimental switches, and the hidden variant style55.
+  await setVariants(page, "security", ["blind-spots", "handoff", "stack", "style55", "twice"]);
   await page.keyboard.press("Shift+R");
   const brief = page.locator("#brief");
   // The Edit link keeps its own name: the radio group is named "Profile" only.
   await expect(brief.getByRole("group", { name: "Profile", exact: true })).toBeVisible();
   await expect(brief.getByRole("link", { name: "Edit Review" })).toHaveAttribute("href", "/settings/profiles/general");
+  // settings-redesign.md question 3: Explain has its own page, so the brief lists the review profiles only.
+  await expect(brief.getByRole("radio")).toHaveCount(3);
+  await expect(brief.getByRole("radio", { name: /^Explain/ })).toHaveCount(0);
   await brief.getByRole("radio", { name: /^Security/ }).check();
+  // Security sets no effort flag. The hidden variant style55 does not count.
+  await expect(page.locator("#brief-setup")).toHaveText(
+    "Run setup: default model, default effort. Reviewer agents: Auto. No skills or MCP servers. Stacked PRs, Thorough review. 2 experimental switches.",
+  );
   const edit = brief.getByRole("link", { name: "Edit Security" });
   await expect(edit).toHaveAttribute("href", "/settings/profiles/security");
   await edit.click();

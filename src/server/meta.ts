@@ -33,6 +33,7 @@ export const createMeta = (review: ReviewJobs, settings: Settings) =>
         skillCount: p.skills.length,
         alwaysSkills: p.alwaysSkills,
         mcpCount: p.mcp.length,
+        variants: p.variants,
       })),
       context: [{ ...JIRA, configured: settings.config()?.jira !== undefined }],
     } satisfies MetaDto);

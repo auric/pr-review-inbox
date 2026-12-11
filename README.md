@@ -124,7 +124,7 @@ When a full review did not open every changed file, its Run setup shows "Coverag
 
 ![Settings, Review profiles: the prompt, the checks, and the volume](docs/screenshots/settings-profiles.webp)
 
-The review brief holds the task, your note, the checks, and the volume: "Only what matters", "Balanced", or "Show everything". A change of a check or of the volume saves to the profile at once. The profile picker shows when you have two or more review profiles. Explain has its own page. A review starts only from the brief.
+The review brief holds the task, your note, the checks, and the volume: "Only what matters", "Balanced", or "Show everything". A change of a check or of the volume saves to the profile at once. The profile picker shows when you have two or more review profiles. It lists only the review profiles, because Explain has its own page. "Run setup" names the switches of the profile that are on, such as "Thorough review. 2 experimental switches." A review starts only from the brief.
 
 ![The review brief with the checks and the volume](docs/screenshots/brief.webp)
 

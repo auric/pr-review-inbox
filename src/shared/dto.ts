@@ -646,6 +646,7 @@ export type ProfileDto = {
   // The skill IDs that every run of the profile needs.
   alwaysSkills: string[];
   mcpCount: number;
+  variants: Variant[];
 };
 
 // advisor: the advisor models from modelUsage. Absent: the run made no advisor call.

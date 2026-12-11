@@ -5,11 +5,12 @@
 // and lines, the refuted list, the phase line, and the run log groups. Pure rules only.
 import { describe, expect, test } from "bun:test";
 import { MODULES } from "../../src/server/review/catalog";
-import { MODULE_IDS, type ReviewItemDto, type RunDto, type RunSummary, type Volume } from "../../src/shared/dto";
+import { MODULE_IDS, type ProfileDto, type ReviewItemDto, type RunDto, type RunSummary, type Volume } from "../../src/shared/dto";
 import { displayGroup, type FindingPayload, type VerifyMark } from "../../src/shared/review";
 import type { RunEvent } from "../../src/shared/run-log";
 import {
   answeredQuestions,
+  briefProfiles,
   checkChip,
   checkFailedText,
   checkText,
@@ -24,6 +25,7 @@ import {
   MODULE_LABEL,
   MORE_CHECKS,
   phaseParts,
+  profileSetupText,
   restoredNote,
   runCopy,
   runningText,
@@ -429,5 +431,53 @@ describe("checks and volume of a profile (spec.md sections 1.1 to 1.4)", () => {
     expect(
       problems({ ...(d as NonNullable<typeof d>), verifier: { mode: "on", model: "bad name", effort: "", outcome: "hide" } }).verifierModel,
     ).toBeTruthy();
+  });
+});
+
+describe("the profile list and the run setup of the review brief (docs/plans/settings-redesign.md section 3.8)", () => {
+  const profile = (id: string, o: Partial<ProfileDto> = {}): ProfileDto => ({
+    id,
+    name: id,
+    note: "",
+    explain: false,
+    maxTurns: 100,
+    model: null,
+    effort: null,
+    reviewerMode: "auto",
+    skillCount: 0,
+    alwaysSkills: [],
+    mcpCount: 0,
+    variants: [],
+    ...o,
+  });
+  const review = profile("general");
+  const explain = profile("explain", { explain: true });
+  const ids = (l: ProfileDto[]) => l.map((p) => p.id);
+
+  test("the brief lists the review profiles only, plus a chosen Explain profile", () => {
+    const all = [review, profile("over"), explain, profile("security")];
+    expect(ids(briefProfiles(all, review))).toEqual(["general", "over", "security"]);
+    expect(ids(briefProfiles(all, explain))).toEqual(["general", "over", "explain", "security"]);
+    // One review profile: no picker. A chosen Explain profile keeps the picker, so the user can pick the review profile again.
+    expect(briefProfiles([review, explain], review)).toEqual([]);
+    expect(ids(briefProfiles([review, explain], explain))).toEqual(["general", "explain"]);
+    expect(briefProfiles([review, explain], undefined)).toEqual([]);
+  });
+
+  test("the run setup names the opt-in switches that are on and counts the experimental ones", () => {
+    const base = "default model, default effort. Reviewer agents: Auto. No skills or MCP servers.";
+    expect(profileSetupText(review, null)).toBe(base);
+    expect(profileSetupText(profile("p", { variants: ["blind-spots", "handoff", "stack", "style55", "twice"] }), null)).toBe(
+      `${base} Stacked PRs, Thorough review. 2 experimental switches.`,
+    );
+    expect(profileSetupText(profile("p", { variants: ["what-else"] }), null)).toBe(`${base} 1 experimental switch.`);
+    expect(profileSetupText(profile("p", { variants: ["git-history", "submodules"] }), null)).toBe(
+      `${base} Submodule changes, Git history.`,
+    );
+    // A hidden variant has no editor control. An explain run ignores the variants.
+    expect(profileSetupText(profile("p", { variants: ["recheck", "style55", "twice-small"] }), null)).toBe(base);
+    expect(profileSetupText(profile("p", { explain: true, variants: ["twice", "handoff"] }), null)).toBe(
+      "default model, default effort. No reviewer agents. No skills or MCP servers.",
+    );
   });
 });

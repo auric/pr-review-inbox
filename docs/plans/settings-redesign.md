@@ -1,6 +1,6 @@
 # Settings redesign: groups, titles, and the profile editor
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, and SR-6 are built (notes in section 5). SR-3 to SR-5 are not built. It is UI work, plus string edits in two server files and one new meta field.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, SR-5, and SR-6 are built (notes in section 5). SR-3 and SR-4 are not built. It is UI work, plus string edits in two server files and one new meta field.
 
 ## 0. Files
 
@@ -323,6 +323,12 @@ SR-2 and SR-6 notes (built 2026-12-11):
 - "Repository settings" opens `/settings/commands` and the row of the task repository. The row is no URL part: a reload or Back lands on the section heading.
 - The order in a row stays: the group "Plan and pull request rules", the group "Commands that the app runs", the field "Test files", and the group "Commands {runner} may run". The fold of 2.3 for Shared task folder and Test files is not built.
 - `LIMIT_HINTS.time` names "the Run time limit", and `LIMIT_HINTS.session` names the fold: "Settings, Task defaults, Advanced limits". A stored message with an old text keeps its text, but it has no link.
+
+SR-5 notes (built 2026-12-11, before SR-4):
+- `briefProfiles` (`model.ts`, review) gives the radios: the review profiles, plus a chosen Explain profile. One review profile still shows no picker.
+- The brief already had the check grouping and labels that section 3.2 gives the editor (`SHOWN_CHECKS`, `MORE_CHECKS`, `LANGUAGE_LABEL`). SR-5 changed no check label.
+- The new field `ProfileDto.variants` holds the stored variant list. "Run setup" names Stacked PRs, Submodule changes, Thorough review, and Git history, and counts the switches of `EXPERIMENTAL` (`profiles.ts`). A hidden variant does not show. An Explain profile shows no switch, because an explain run ignores the variants.
+- `SETUP_SWITCHES` in `model.ts` copies the four labels of `OPT_INS`. After SR-4, read the names and the tiers from the editor switch table instead.
 
 Screenshot impact:
 - SR-1: `settings-profiles`, `settings-quality`, `settings-tasks`, `settings-commands`. All four show the nav or a title.

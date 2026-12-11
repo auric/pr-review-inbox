@@ -68,6 +68,7 @@ import { loadLastProfile, putBrief, useSaveProfile } from "./data";
 import {
   type BriefState,
   briefProfile,
+  briefProfiles,
   keepModEnter,
   LANGUAGE_LABEL,
   MODULE_LABEL,
@@ -721,9 +722,8 @@ export function BriefComposer(props: {
     void flush();
   };
   const chosen = profileOf(meta.profiles, profile);
-  // docs/plans/review-v2/spec.md section 1.1: the picker shows only for 2 or more review profiles. Explain has its own page. A brief
-  // that holds an Explain profile keeps the picker, so the user can pick a review profile again.
-  const picker = meta.profiles.filter((p) => !p.explain).length >= 2 || !!chosen?.explain;
+  const radios = briefProfiles(meta.profiles, chosen);
+  const picker = radios.length > 0;
   // The checks and the volume come from the full profile of the settings. undefined while they load.
   const setup = useSettings().data?.profiles.find((p) => p.id === chosen?.id);
   const saveProfile = useSaveProfile();
@@ -840,7 +840,7 @@ export function BriefComposer(props: {
             )}
           </FieldLegend>
           {!picker && chosen?.note && <p className="m-0 text-xs text-muted-foreground">{chosen.note}</p>}
-          {(picker ? meta.profiles : []).map((p) => (
+          {radios.map((p) => (
             <label
               key={p.id}
               className="-mx-1.5 grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)] gap-x-2 rounded-[5px] px-1.5 py-[5px] hover:bg-hover"

@@ -1812,6 +1812,7 @@ describe("editable profiles (M4)", () => {
           skillCount: 0,
           alwaysSkills: [],
           mcpCount: 0,
+          variants: [],
         },
         {
           id: "general",
@@ -1825,6 +1826,7 @@ describe("editable profiles (M4)", () => {
           skillCount: general.skills.length,
           alwaysSkills: general.alwaysSkills,
           mcpCount: general.mcp.length,
+          variants: general.variants,
         },
       ]);
       const d = await h.finish((await h.start()).body.id);

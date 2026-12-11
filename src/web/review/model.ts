@@ -23,6 +23,7 @@ import {
   type RunSummary,
   type RunUsage,
   sharesPr,
+  type Variant,
   type Volume,
 } from "../../shared/dto";
 import { plural, shortHash, touchedDraft } from "../../shared/outcome";
@@ -43,6 +44,7 @@ import {
 } from "../../shared/review";
 import { eventPhase, type RunEvent } from "../../shared/run-log";
 import type { Turn } from "../../shared/turn";
+import { EXPERIMENTAL } from "../settings/profiles";
 import { matches } from "../shell/model";
 import { sizeText } from "./tasks";
 
@@ -596,7 +598,24 @@ export function briefProfile(brief: BriefDto, last: string | null, profiles: Pro
   return { profile: brief.profile, tag: null };
 }
 
+// docs/plans/review-v2/spec.md section 1.1 and docs/plans/settings-redesign.md question 3: the profile radios of the brief. The brief
+// lists the review profiles only, because Explain has its own page. A chosen Explain profile stays in the list, so the user can pick a
+// review profile again. Empty: one review profile, so the brief shows no picker.
+export function briefProfiles(profiles: ProfileDto[], chosen: ProfileDto | undefined): ProfileDto[] {
+  const list = profiles.filter((p) => !p.explain || p.id === chosen?.id);
+  return chosen?.explain || list.length >= 2 ? list : [];
+}
+
 const MODE_NAME: Record<ReviewerMode, string> = { auto: "Auto", always: "Always", off: "Off" };
+
+// settings-redesign.md section 3.8: the opt-in switches that the Run setup line names, with the labels of the profile editor
+// (src/web/settings/profiles.ts OPT_INS). shortcut: a copy of the editor labels; read the editor switch table after SR-4 adds it.
+const SETUP_SWITCHES: readonly (readonly [Variant, string])[] = [
+  ["stack", "Stacked PRs"],
+  ["submodules", "Submodule changes"],
+  ["twice", "Thorough review"],
+  ["git-history", "Git history"],
+];
 
 // The run setup of a profile before a run, as the brief shows it. A model or effort without a flag names the runner default.
 export function profileSetupText(p: ProfileDto, defaults: RunnerDefaults | null): string {
@@ -607,7 +626,19 @@ export function profileSetupText(p: ProfileDto, defaults: RunnerDefaults | null)
   );
   const agents = p.explain ? "No reviewer agents" : `Reviewer agents: ${MODE_NAME[p.reviewerMode]}`;
   const tools = [p.skillCount ? plural(p.skillCount, "skill") : "", p.mcpCount ? plural(p.mcpCount, "MCP server") : ""].filter(Boolean);
-  return `${flags}. ${agents}. ${tools.length ? tools.join(", ") : "No skills or MCP servers"}.`;
+  const line = `${flags}. ${agents}. ${tools.length ? tools.join(", ") : "No skills or MCP servers"}.`;
+  // An explain run ignores the variants (jobs.ts finder and stack, catalog.ts explainAgent). A hidden variant has no editor control,
+  // so the line counts only the switches of the Experimental fold.
+  if (p.explain) return line;
+  const named = SETUP_SWITCHES.filter(([v]) => p.variants.includes(v)).map(([, label]) => label);
+  const trial = EXPERIMENTAL.filter(([v]) => p.variants.includes(v)).length;
+  return [
+    line,
+    named.length ? `${named.join(", ")}.` : "",
+    trial ? `${plural(trial, "experimental switch", "experimental switches")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 // ---------- Drafts and summary ----------
