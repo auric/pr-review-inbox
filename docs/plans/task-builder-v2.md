@@ -54,7 +54,7 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 |---|---|---|---|
 | 1. Build ABC-123 | The form with the key, the repository, and "Earlier work on ABC-123" when a task existed | Reads Jira. Reopens the open task for the key. Loads earlier answers for the key | Nothing |
 | 2. Plan | Asks that are real decisions; assumptions with "Change"; the plan with an owner on each step, "What Claude can do here", and the checks marked "Runs here" or "Not found on this computer" | Builds the manifest. Runs the interview and spec runs. Checks the plan (checkPlan plus section 5.3) | Reads the task and the code, asks, assumes, and writes the plan |
-| 3. Approve | Size; "I approve it myself" or "Colleagues review the plan and design in a spec PR" (medium and large); the PR tick (D1); the shell mode when it gives no Bash | Writes the parts, the checklist rows, and the commands in one transaction. With the spec PR, it commits the plan files, pushes, and opens the spec PR on the same click | Nothing |
+| 3. Approve | Size; "I approve it myself" or "Colleagues review the plan and design in a spec PR" (medium and large); the PR tick (D1); the shell mode when it gives no Bash | Writes the parts, the checklist rows, and the commands in one transaction. With the spec PR, it commits the plan files, pushes, and opens the spec PR on the same click. Replaced on 2026-12-11 by two clicks (section 8 note) | Nothing |
 | 4. Build | One row per part, the checklist, and an ask card only for a real decision | Setup, baseline, checks in kind order, own review, commit. Turns an env failure into an ask. Moves tasks Claude cannot do to the checklist | Builds the Claude tasks, runs commands as the manifest allows, ticks the tasks |
 | 5. PRs | "Open N PRs", or nothing under the D1 grant; CI state per PR | Push with an explicit lease; PRs with submodules first; stacks; CI read; red-build fixes within the budget; "Point at merged commit" | Fixes red builds and PR comments in the part session |
 | 6. Review | Comment groups, update offers | Sync; gate from reviewers and builds; update from the base | Works on the comments |
@@ -239,11 +239,12 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 | large | Stacked part PRs (SA-2, SA-3) | Spec PR, then stacked part PRs on top |
 
 - The spec PR is a part. Kind `spec` exists (PART_KINDS, shared/task.ts:44), and the branch is `<prefix><KEY>-spec` (branchName, shared/task.ts:315).
-- The approval click with `planReview: "spec-pr"` writes the spec part. After the commit, the same request commits the plan files with an app commit, pushes with pushTaskBranch, and opens the spec PR. The click is the user's action.
+- The approval click with `planReview: "spec-pr"` writes the spec part. After the commit, the same request commits the plan files with an app commit, pushes with pushTaskBranch, and opens the spec PR. The click is the user's action. Replaced on 2026-12-11, see the note below.
 - Code parts have `after` = the spec part and start mode `stack`. The scheduler starts them when the spec part gate passes (startOf, schedule.ts:39). "Start now" is the override.
 - Comments on the spec PR go to one plan-edit run on the spec part: instruct purpose comments, with the allow list `specs/<KEY>/**`. A code part that started earlier gets "Update from <spec branch>".
 - When the spec PR merges, the stack moves as in spec.md 6.20.10.
 - This replaces OPEN_SPEC_PR, SPEC_GATE_PASSED, OVERRIDE, START_BUILDING, spec_pr_open, and spec_approved. It takes over WP-B6 (without Fix on task branches) and WP-B7. WP-B8 is done by SA-2; its "replan after merges" is dropped. WP-B9 is done by SA-3.
+- Note of 2026-12-11 (docs/plans/review-v2/spec-pr-path.md, user answers Q1 to Q10): SP-1 to SP-3 replace TB-8 and TB-8W. The approval writes the spec part and the code parts, and commits and pushes nothing. The spec part takes the normal part path: runPart commits the plan files, and the part goes to self_reviewed. The user then clicks "Open the spec PR" in the normal PR dialog (Q2; AC-SP6 replaces AC-TB20). Code part 1 starts by itself when the spec gate passes (Q3). The spec gate reads no build (Q7). A plan edit that changes the part list is refused (Q5). The task machine keeps STOP, RESUME, CLOSE, and START_BUILDING (ready, a part added) until TB-6.
 
 ## 9. CI and Jenkins
 
@@ -282,7 +283,7 @@ Context: `sized` (size is not null), `finished` (every part is merged or abandon
 | (none) | BUILD | none | interview | route POST /tasks | interview run (tasks) |
 | interview | ASKED | none | interview | tasks, interview finish | RAISE decision asks |
 | interview | ANSWERED | none | spec_draft | route asks; tasks, interview done | spec run |
-| spec_draft | APPROVE | sized | implementing | route plan | One transaction: settings, part rows (stack; spec part with spec-pr), external rows, commands. After the commit: spec PR (pr), loop.build |
+| spec_draft | APPROVE | sized | implementing | route plan | One transaction: settings, part rows (stack; spec part with spec-pr), external rows, commands. After the commit: spec PR (pr), loop.build. Since 2026-12-11: loop.build only; the spec PR opens on its own click (section 8 note) |
 | implementing | FINISHED | finished | done | sync (syncParts), route drop, route external | delete transcripts; end the CI mode |
 | implementing | FINISH | nothingBuilds | done | route finish (confirm: "N PRs stay open. The app stops following them.") | closed_at; withdraw asks |
 | interview, spec_draft, implementing | ABANDON | none | abandoned | route abandon (confirm) | cancel runs; abort checks; withdraw asks; closed_at; no Bitbucket or Jira call |
@@ -316,6 +317,7 @@ Context: `unpushed` (task_part.pushed is NULL), `declined` (pull_request.state i
 | merged | none | none | final | none | none |
 | abandoned | none | none | final | none | none |
 
+- Note of 2026-12-11 (spec-pr-path.md section 3.3): the spec PR path does not need the row `planned PR_OPENED [spec]` or the guard `spec`. The spec part goes planned, implementing, self_reviewed, pr_open, as a code part. TB-6 drops that row and the guard.
 - Removed states: changes_requested and approved. The gate comes from partGate (gates.ts:45-59) and the reviewers. declined comes from pull_request.state.
 - Removed events: CHANGES_REQUESTED, GATE_PASSED, GATE_FAILED, DECLINED, REOPENED.
 - The scheduler reads the gate from partGate and declined from the PR row (schedule.ts:28-40).
@@ -456,8 +458,8 @@ One implementer at a time. The packages share loop.ts, tasks.ts, and shared/task
 | TB-6 Machines and migration | implementer-xhigh | machine.ts (11.1 to 11.4); migration (rebuild task and task_part, map rows); tasks.ts (advance, finish, abandon, Stop as an ask, recoverTasks); gates.ts; schedule.ts; loop.ts (critic removal if D6); README diagram | tests/tasks/machine.test.ts (tables, reachability, no dead end, senders, purity, Mermaid); tests/storage migration test with each mapping row; readme.test.ts | AC-TB16 to AC-TB18 | TB-5 | none |
 | TB-7W Web | implementer | src/web/tasks (ask cards, checklist, owner chips, "What Claude can do", check markers, files, Finish, Abandon); task-status.ts; tests/web; tests/e2e/task-v2.e2e.ts; screenshots; README; CHANGELOG | model tests per cause; e2e: approve, an outside task moves, a PR opens on the fake server | AC-TB19 | TB-6 | none |
 | Gate U2 | user | docs/smoke-task.md part V2 | asks by cause; reuse of an earlier answer | all pass | TB-7W | none |
-| TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21 | Gate U2 | WP-B6 |
-| TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22 | TB-8 | WP-B7 |
+| TB-8 Spec part | implementer-xhigh | tasks.ts (spec part at the approval); pr.ts (plan commit, push, PR on the click); loop.ts (plan-edit run from comments); schedule.ts (after the spec part) | tests/tasks/spec-part.test.ts (one push and one PR on the click; code parts wait; Start now; comment edit run touches only specs/; merge moves the stack); control mutation: count NEEDS_WORK as approval | AC-TB20, AC-TB21. Replaced by SP-1 and SP-2 (section 8 note) | Gate U2 | WP-B6 |
+| TB-8W Spec part web | implementer | PlanTab review choice for medium and large; spec part row; e2e | e2e spec PR flow | AC-TB22. Replaced by SP-3 (section 8 note) | TB-8 | WP-B7 |
 | TB-9 PR grant (D1) | implementer | tasks.ts (grant in settings); loop.ts (after REVIEWED, call the pr open path); PlanTab tick; notify.ts | push argv has the lease and no `+`; no push without the grant; control mutation: ignore the grant flag | AC-TB23 | TB-8W | none |
 | PS7a-A, PS7a-B | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B400 to AC-B405 | TB-9 | kept |
 | PS7b-0, P, A, B, C | as ps6-ps7-plan.md | as ps6-ps7-plan.md | as ps6-ps7-plan.md | AC-B406 to AC-B416 | PS7a-B | kept |
@@ -494,7 +496,7 @@ Other packages:
 17. AC-TB17. The migration maps each row of 11.6 and keeps the row IDs.
 18. AC-TB18. Stop raises `stopped`. Continue resumes. ABANDON calls no Bitbucket or Jira route.
 19. AC-TB19. The e2e test runs from a key to an open PR on the fake server, with one moved outside task.
-20. AC-TB20. The spec-pr approval gives one push and one PR create on that click. The code parts wait for the spec gate.
+20. AC-TB20. The spec-pr approval gives one push and one PR create on that click. The code parts wait for the spec gate. Replaced by AC-SP6 of spec.md section 6.36 (user answer Q2 of 2026-12-11).
 21. AC-TB21. A comment run on the spec part changes only `specs/<KEY>/` files.
 22. AC-TB22. The review choice shows for medium and large only.
 23. AC-TB23. With the grant, a self_reviewed part opens its PR without a click. Without it, nothing pushes.

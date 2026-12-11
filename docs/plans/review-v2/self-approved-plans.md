@@ -1,6 +1,6 @@
 # Self-approved plans: build a large task with no spec PR
 
-Status: design of 2026-11-18 against main a789260. User decision of 2026-11-18: build a large Jira task that only the user approves, with no spec PR review by colleagues. It is designed together with PS9 (spec size levels). The user approved D1 to D7 on 2026-11-19. SA-D (docs), SA-1 (machine and medium), SA-2 (large self build), and SA-3 (web, e2e, docs) are built. Gate UL-S is open.
+Status: design of 2026-11-18 against main a789260. User decision of 2026-11-18: build a large Jira task that only the user approves, with no spec PR review by colleagues. It is designed together with PS9 (spec size levels). The user approved D1 to D7 on 2026-11-19. SA-D (docs), SA-1 (machine and medium), SA-2 (large self build), and SA-3 (web, e2e, docs) are built. Gate UL-S is open. The spec PR path (spec-pr-path.md, approved on 2026-12-11) builds the spec PR as a spec part for medium and large (SP-1 to SP-3). It replaces D2 (the disabled radio), the guards noSpecPr and specPr, OPEN_SPEC_PR, SPEC_GATE_PASSED, OVERRIDE, and the states spec_pr_open and spec_approved. Sections 3 and 4 describe the code before SP-1.
 
 ## Summary
 

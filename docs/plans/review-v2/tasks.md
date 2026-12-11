@@ -8,7 +8,7 @@ Update (2026-10-23): the user decided Q42 to Q46 (design.md section 10.4): a glo
 
 Update (2026-10-26): the user decided Q52 and Q53 (design.md section 10.6): the "Tell Claude" box and "Update from <base>" (spec.md section 6.18). They add WP-TU1 and WP-TU2 (wave W9c) and Gate G18. "Update from <base>" replaces the moved-base rebase of WP-MR2.
 
-Update (2026-10-29): the user approved Q64 to Q76 (design.md section 10.8): build a Jira task with sub-tasks, one branch and one PR per sub-task (spec.md section 6.20). They add WP-ST-D, WP-ST-G, WP-ST1 to WP-ST7 (wave W9d), Gates G19 and J1 to J4, and the user smoke UT. WP-B8 shrinks to the large-task wiring of the sub-task engine. The prerequisites exist: WP-CA1 of docs/plans/ci-builds.md (pr_build, 2734de5) and Jira Cloud auth (698b7aa, de32843).
+Update (2026-10-29): the user approved Q64 to Q76 (design.md section 10.8): build a Jira task with sub-tasks, one branch and one PR per sub-task (spec.md section 6.20). They add WP-ST-D, WP-ST-G, WP-ST1 to WP-ST7 (wave W9d), Gates G19 and J1 to J4, and the user smoke UT. WP-B8 shrinks to the large-task wiring of the sub-task engine. Since 2026-12-11, WSA and SP-1 to SP-3 replace WP-B6 to WP-B8. The prerequisites exist: WP-CA1 of docs/plans/ci-builds.md (pr_build, 2734de5) and Jira Cloud auth (698b7aa, de32843).
 
 Update (2026-11-03): the user queued plan quality (spec.md section 6.22). It adds WP-PQ-D and WP-PQ1 to WP-PQ5 (wave WPQ) and the user smoke UP. Its open questions and their recommended defaults are in spec.md section 6.22.14. WP-PQ-D and WP-PQ1 to WP-PQ5 are built. Gate UP (docs/smoke-task.md part PQ) is open.
 
@@ -67,10 +67,12 @@ Update (2026-12-10): the user approved linked repositories (linked-repos.md, spe
 | UL-S | User smoke docs/smoke-task.md part LS (a self-approved large task) | WSA |
 | WLR | WP-LR-D, then WP-LR0, then WP-LR1, WP-LR2, WP-LR4, WP-LR3 (one branch, one after another; shared files). Stage 2 (WP-LR4) joins the first release (user, 2026-12-10). | the user answers of 2026-12-10 (linked-repos.md section 16); Gate LR-G2 recorded before WP-LR2 starts |
 | UL-R | User gate LR-P (linked-repos.md section 11): three real QA PRs with a linked product repository | WP-LR3 |
+| WSP | SP-D, then SP-1, SP-2, SP-3 (one branch, one after another; shared files). They replace WP-B6, WP-B7, the spec branch of WP-B8, TB-8, and TB-8W. | the user answers of 2026-12-11 (spec-pr-path.md section 10); SP-1 starts after PS7a and PS9 land and Gate U1 passes, before TB-5 (Q9) |
+| US-P | User smoke docs/smoke-task.md part SP (a medium task with a spec PR, a large run with 2 parts) | WSP |
 | WLR2 | WP-LR5 (stage 3) is on hold | UL-R |
-| W10 | WP-B6 ∥ WP-B7 | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
-| UM | User smoke part M (medium task) | W10 |
-| W11 | WP-B8, then WP-B9 ∥ WP-B10 | UM |
+| W10 | WP-B6 ∥ WP-B7: replaced by WSP (2026-12-11) | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
+| UM | User smoke part M (medium task): replaced by US-P | W10 |
+| W11 | WP-B8, then WP-B9 ∥ WP-B10 (WP-B8 and WP-B9 are built by WP-ST3 to WP-ST5 and WSA; their spec part goes to WSP) | UM |
 | UL | User smoke part L (large task with a stack) | W11 |
 | W12 | WP-CLOSE | UL |
 
@@ -104,8 +106,8 @@ What each task size needs:
 | Tell Claude and Update from the base branch (small and medium) | WP-TU1, WP-TU2 |
 | Sub-tasks (one small PR per Jira sub-task) | Small, Tell Claude, plus WP-ST-D, WP-ST-G, WP-ST1 to WP-ST7 |
 | Plan quality (every size) | WP-PQ-D, WP-PQ1 to WP-PQ5 |
-| Medium | Small, plus WP-B6 (spec PR, gate, Fix on task branches) and WP-B7 (UI) |
-| Large | Medium and the sub-task engine (WP-ST3 to WP-ST5), plus WP-B8 (large-task wiring, replan), WP-B9 (UI), WP-B10 (notifications and inbox rows) |
+| Medium | Small, plus WP-SA-1 (one PR), and SP-1 to SP-3 for a spec PR (WP-B6 and WP-B7 replaced) |
+| Large | Medium and the sub-task engine (WP-ST3 to WP-ST5), plus WP-SA-2 and WP-SA-3 (stack), SP-1 to SP-3 for a spec PR, WP-B10 (notifications and inbox rows) |
 
 Shared-file ownership (merge order):
 
@@ -124,8 +126,8 @@ Shared-file ownership (merge order):
 | src/server/bitbucket/* | WP-PN (listOpenPullRequests, buildStats; reads only) → WP-B1 → WP-BR1 (defaultBranch, listBranches) → WP-MR1 (writableRepos, restrictions, repository by key) → WP-MR2 (mergeCommit) → WP-TU1 (properties.mergeResult in the PR schema) |
 | scripts/eval/* | WP-M1 → WP-PN (`--replies` mode, adds only) |
 | the task migration (next free number, 033 unless WP-D2 takes it), src/shared/task.ts, src/server/tasks/machine.ts, the xstate dependency | WP-B0 (later owners add events and guards only, with the table test) |
-| src/server/tasks/* | WP-B2 → WP-B3 → WP-B4 → WP-BR1 → WP-MR1 → WP-MR2 → WP-TU1 → WP-ST2 → WP-ST3 → WP-ST4 → WP-ST5 → WP-ST7 → WP-B6 → WP-B8 |
-| src/web/tasks/* | WP-B5 → WP-BR2 → WP-MR3 → WP-TU2 → WP-ST6 → WP-ST7 → WP-B7 → WP-B9 → WP-B10 |
+| src/server/tasks/* | WP-B2 → WP-B3 → WP-B4 → WP-BR1 → WP-MR1 → WP-MR2 → WP-TU1 → WP-ST2 → WP-ST3 → WP-ST4 → WP-ST5 → WP-ST7 → WP-SA-1 → WP-SA-2 → SP-1 → SP-2 (WP-B6 and WP-B8 replaced) |
+| src/web/tasks/* | WP-B5 → WP-BR2 → WP-MR3 → WP-TU2 → WP-ST6 → WP-ST7 → WP-SA-3 → SP-3 → WP-B10 (WP-B7 replaced; WP-B9 built by WP-SA-3) |
 | src/server/context/jira.ts, tests/support/fake-jira.ts, scripts/gate/jira.ts (new) | WP-ST-G (gate script) → WP-ST1 → WP-ST5 (status read callers only) |
 | src/web/settings/Settings.tsx (section "Tasks"), src/web/settings/BranchPrefixes.tsx (new) | WP-BR2 |
 | the task repositories migration (next free number: task_repo, task_pr, repo_task_settings.last_base) | WP-BR1 (last_base only) → WP-MR1 (adds the tables in its own migration) |
@@ -135,12 +137,12 @@ Shared-file ownership (merge order):
 | src/web/autopilot/* (on hold) | WP-A3 → WP-A6 |
 | src/server/review/jobs.ts, catalog.ts, prompt.ts, src/server/publish/outbox.ts, src/server/sync/engine.ts (part 7 additions, on hold) | WP-A2 → WP-A5 → WP-A7, additive only. The later merger of part 6 and part 7 rebases. |
 | scripts/gate/bitbucket-write.ts | WP-G0 → WP-PG → WP-GB → WP-GA (on hold) (adds only) |
-| src/shared/task.ts, src/server/tasks/plan.ts, tasks.ts, src/server/review/catalog.ts, prompt.ts (plan quality) | WP-ST7 → WP-PQ1 → WP-PQ2 → WP-PQ3 → WP-PQ4 (additive), before WP-B6 |
+| src/shared/task.ts, src/server/tasks/plan.ts, tasks.ts, src/server/review/catalog.ts, prompt.ts (plan quality) | WP-ST7 → WP-PQ1 → WP-PQ2 → WP-PQ3 → WP-PQ4 (additive), before SP-1 (was WP-B6) |
 | src/server/review/jobs.ts, workspace.ts (`commit` only) | WP-PQ3 |
 | src/server/tasks/related.ts (new) | WP-PQ2 |
 | src/server/tasks/plan-check.ts (new) | WP-PQ3 → WP-PQ4 |
 | tests/support/fake-claude.ts (plan quality) | WP-PQ3 (adds `planCheck` only) |
-| src/web/tasks/*, src/web/settings/BranchPrefixes.tsx (plan quality) | WP-ST7 → WP-PQ5, before WP-B7 |
+| src/web/tasks/*, src/web/settings/BranchPrefixes.tsx (plan quality) | WP-ST7 → WP-PQ5, before SP-3 (was WP-B7) |
 
 ## 2. Work packages: parts 1 to 4
 
@@ -527,13 +529,23 @@ Integration first. They change the spec run (tasks.ts `specRun`), the plan model
 
 ### Self-approved plans (wave WSA, spec.md section 6.32, self-approved-plans.md)
 
-A large plan that the user approves alone builds as stacked part PRs on the part engine of section 6.20. Medium has no spec PR. Section 11 of the design holds the files of each package.
+A large plan that the user approves alone builds as stacked part PRs on the part engine of section 6.20. Medium has no spec PR until wave WSP (spec.md section 6.36). Section 11 of the design holds the files of each package.
 
 - WP-SA-D. Docs (implementer): BRIEF.md, spec.md (6.1, 6.2, 6.20 preface, 6.32), part-session.md (2.19, 9.3.1), tasks.md, ps6-ps7-plan.md section 7, CLAUDE.md, docs/smoke-task.md part LS. Built.
 - WP-SA-1. Machine and medium (implementer): TaskContext.selfReview, the guards noSpecPr and specPr, PLAN_REVIEWS, the medium build with one part, "Approve the plan" again for an approved plan, the README diagram. AC-SA1 to AC-SA3. Control mutation: remove medium from noSpecPr; the medium build test fails. Built.
 - WP-SA-2. Large self build (implementer-xhigh): taskPlanInput.review, partsPlan, stackParts, the engine sites, the Skip and Drop re-point. AC-SA5 to AC-SA12. Built (61c91b1).
 - WP-SA-3. Web, e2e, docs (implementer): the plan review radios, the stack build view, tests/e2e/task-large.e2e.ts, screenshots, README, CHANGELOG. AC-SA4, AC-SA13, AC-SA14. Built (33d2c5d).
 - Gate UL-S (user): docs/smoke-task.md part LS. Open.
+
+### Spec PR path (wave WSP, spec.md section 6.36, spec-pr-path.md)
+
+A medium or large plan can go to colleagues first as a spec PR. The spec PR is a spec part (ord 0) on the part engine. The task machine loses spec_pr_open and spec_approved. Run the packages one at a time: SP-1 and SP-2 share loop.ts and tasks.ts, and SP-1 and SP-3 share shared/task.ts and model.ts. Section 5 of the design holds the files, tests, and control mutations. Each package ends green on `bun run check`.
+
+- SP-D. Docs (implementer): BRIEF.md, spec.md (6.1, 6.2, 6.10 to 6.15, 6.18.1, 6.30, 6.32, 6.33.2, 6.35, 6.36, 7.2), these rows, task-builder-v2.md sections 8 and 11.2, self-approved-plans.md status, CLAUDE.md status, docs/smoke-task.md part SP. Built.
+- SP-1. Machine, approval, spec part (implementer-xhigh): the task machine without spec states, specParts, the spec gate, the scheduler count, the names, the notices. AC-SP1, AC-SP3 to AC-SP10. Control mutations: count NEEDS_WORK as approval (spec gate test fails); count the spec part in `open` (maxOpen test fails); put back the specPr row of APPROVE (machine table test fails). After PS7a and PS9 land. Open.
+- SP-2. Plan edits (implementer-xhigh): the checkGate spec branch, no Bash, CheckOptions.only, the docs sync. AC-SP11. Control mutations: drop the `only` rule; skip the docs sync. Open.
+- SP-3. Web, e2e, docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines): the radios for medium and large, the spec part row and primaries, the step strip, tests/e2e/task-spec-pr.e2e.ts, screenshots, README, CHANGELOG. AC-SP2, AC-SP12. Control mutation: show the radios for small. Open.
+- Gate US-P (user): docs/smoke-task.md part SP. Open.
 
 ### Task builder v2 (spec.md section 6.33, docs/plans/task-builder-v2.md)
 
@@ -549,8 +561,7 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-6. Machines and migration (implementer-xhigh): design sections 11.1 to 11.4 and 11.6. AC-TB16 to AC-TB18. Open.
 - TB-7W. Web (implementer): ask cards, checklist, owner chips, "What Claude can do in this task", check markers, files, Finish, Abandon. AC-TB19. Open.
 - Gate U2 (user): docs/smoke-task.md part V2. Open.
-- TB-8. Spec part (implementer-xhigh): the spec PR on the approval click, the plan-edit run from comments. AC-TB20, AC-TB21. Takes over WP-B6. Open.
-- TB-8W. Spec part web (implementer): the review choice for medium and large. AC-TB22. Takes over WP-B7. Open.
+- TB-8 and TB-8W. Replaced by SP-1 to SP-3 (wave WSP, user answers of 2026-12-11). The spec PR opens on a second click, not on the approval click (Q2; AC-SP6 replaces AC-TB20).
 - TB-9. PR grant, D1 (implementer): AC-TB23. Open.
 - PS7a and PS7b: as ps6-ps7-plan.md, after TB-9.
 - TB-10. Rebuild, D3 (implementer-xhigh): AC-TB24. Deferred with no date (user answer of 2026-11-19). A rebuild stays a user step.
@@ -575,23 +586,25 @@ A PR run reads other repositories of the same server through sanitized, detached
 
 ### WP-B6. Spec PR flow (implementer-xhigh, W10)
 
+- Status (2026-12-11): replaced by SP-1 and SP-2 (spec-pr-path.md). Build stats of task PR heads: built (ci-builds.md Layer A). Fix on task branches: dropped (task-builder-v2.md section 12). specpr.ts and the spec-pr route are not built. The scope below is history.
 - Files: src/server/tasks/{specpr.ts (branch, commit of the plan files, push, create PR, link task_part to the PR row, follow), gates.ts (spec gate from the synced reviewers_json, tasks, and builds)} (new); src/server/sync/* (read build stats for task PR heads during the normal PR sync); src/server/review/fix-routes.ts and clone.ts (Apply mode "task": commit into the part worktree; push stays a click); tests/tasks/specpr.test.ts (new); tests/review/fix-task.test.ts (new).
 - Behavior: spec.md sections 6.2 (spec states), 6.10 (spec gate), 6.11 (spec-pr, build, push). AC-B6, AC-B7. The spec PR stays in the main repository. The medium code PRs use the rows of WP-MR2: the main code PR stacks on the spec branch, and the other repositories target their base branches (spec.md section 6.16.8).
 - Control mutation: count a NEEDS_WORK reviewer as approval. The spec gate test must fail.
 
 ### WP-B7. Medium task UI (frontend-implementer, W10, ports 7587/7588/7589)
 
+- Status (2026-12-11): replaced by SP-3. No Spec PR tab (Q10) and no Apply task mode. The scope below is history.
 - Files: src/web/tasks/{SpecPrTab.tsx (new), TaskView.tsx, model.ts}; src/web/fix/ApplyDialog.tsx (task mode and "Push to <branch>"); tests/e2e/task-medium.e2e.ts (new).
 - Behavior: spec.md section 6.12 (spec rows), the medium walkthrough of section 7.2.
 - Gates: screenshots, README update.
 
 ### Gate UM: medium task smoke (user)
 
-- docs/smoke-task.md part M: a task with one migration. The spec PR with one colleague comment, Draft replies and Fix on the spec, the approval, the code PR.
+- Replaced by Gate US-P (docs/smoke-task.md part SP, 2026-12-11).
 
 ### WP-B8. Large-task wiring of the part engine (implementer-xhigh, W11)
 
-- Note of 2026-11-19: WSA builds a self-approved large plan on the engine first (spec.md section 6.32). WP-B8 keeps the spec PR branch of a large plan (plan review spec-pr): it enables the disabled "spec PR" radio, gives OPEN_SPEC_PR a sender, and stacks part 1 on the spec branch.
+- Status (2026-12-11): the engine is built (WP-ST3 to WP-ST5, WP-SA-2). Replan after merges: dropped (task-builder-v2.md section 8). The spec branch of a large plan goes to SP-1: a spec part, not a task state. OPEN_SPEC_PR gets no sender, and SP-1 removes it. The scope below is history.
 
 - Files: src/server/tasks/{loop.ts, tasks.ts (large plans on the engine of WP-ST3 to WP-ST5: stacked parts on the spec branch, max open from repo_task_settings, replan after merges)}; tests/tasks/large.test.ts (new). schedule.ts, gates.ts, the push and move routes, and the three-step merge come from WP-ST3 to WP-ST5.
 - Behavior: design.md section 5.5 (stack rules); spec.md sections 6.10 (part gate), 6.11, and 6.20.10 (updates and the move after a merge). AC-B14, AC-B15.
@@ -602,6 +615,7 @@ A PR run reads other repositories of the same server through sanitized, detached
 
 ### WP-B9. Large task UI (frontend-implementer, W11 after WP-B8, ports 7597/7598/7599)
 
+- Status (2026-12-11): built by WP-SA-3. The spec part row goes to SP-3.
 - Files: src/web/tasks/{PlanTab.tsx (parts list with plain states and lines), TaskView.tsx, model.ts (large rows), ForceDialog.tsx (new)}; tests/e2e/task-large.e2e.ts (new).
 - Behavior: spec.md section 6.12 (large rows), the large walkthrough of section 7.2.
 - Gates: screenshots, README update.
