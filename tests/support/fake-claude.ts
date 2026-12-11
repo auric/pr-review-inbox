@@ -53,6 +53,8 @@ export type FakeScenario = {
   verify?: unknown;
   explain?: unknown;
   discuss?: unknown;
+  // docs/plans/review-v2/recheck-findings.md section 6.6: the result of the re-check phase (properties.rechecked). Absent: the echo.
+  recheck?: unknown;
   // Write description (properties.title and properties.description). Absent: the echo.
   describe?: unknown;
   // Part 6 (spec.md section 6.5): interview (properties.done and properties.questions) and spec (properties.map) results. Absent: the
@@ -144,7 +146,8 @@ export type SchemaKind =
   | "implement"
   | "review"
   | "matcher"
-  | "judge";
+  | "judge"
+  | "recheck";
 // The review v2 run kind that a --json-schema shape names, else null. A re-review has its own key (earlier), so it is no review.
 export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
   props.verdicts !== undefined
@@ -167,7 +170,9 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
                     ? "judge"
                     : props.problems !== undefined
                       ? "planCheck"
-                      : null;
+                      : props.rechecked !== undefined
+                        ? "recheck"
+                        : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -254,6 +259,13 @@ export function echoRereview(stdin: string, fixture: unknown) {
       return { id, status, reason: `The echo marks finding ${id} ${status}.`, path: null, line: null };
     }),
   };
+}
+
+// A re-check result: one open verdict per ID of the stdin "Posted findings:" line.
+export function echoRecheck(stdin: string) {
+  const line = /^Posted findings: (.*)$/m.exec(stdin)?.[1] ?? "";
+  const ids = [...line.matchAll(/\d+/g)].map((m) => Number(m[0]));
+  return { rechecked: ids.map((id) => ({ id, verdict: "open", reason: `The echo keeps finding ${id} open.`, reply: "" })) };
 }
 
 // A prompt proposal: the fenced current prompt of the stdin with one added line, or a new prompt when the stdin has none.
@@ -765,6 +777,7 @@ async function main() {
       const file = join(process.cwd(), "context", "candidates.md");
       return s.verify ?? echoVerify(existsSync(file) ? readFileSync(file, "utf8") : "");
     }
+    if (kind === "recheck") return s.recheck ?? echoRecheck(stdin);
     if (kind === "explain") return s.explain ?? echoExplain();
     if (kind === "discuss") return s.discuss ?? echoDiscuss(stdin);
     if (kind === "interview") return s.interview ?? echoInterview(stdin);

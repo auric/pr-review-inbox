@@ -302,7 +302,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 ### 1.8 Storage
 
 - Finding payload: verify {verdict, reason, evidence, severity, duplicateOf (item ID), by} when a verdict exists; finderSeverity; title, trigger, cause, rule, module from the finder; discardedBy "verify" for refuted and duplicate items.
-- summary_json: volume; verify {candidates, confirmed, refuted, unsure, questions, duplicates, unchecked}; phases [{name "find" or "check", startedAt, endedAt, usage}]. Old summaries parse without them.
+- summary_json: volume; verify {candidates, confirmed, refuted, unsure, questions, duplicates, unchecked}; phases [{name "recheck", "find", or "check", startedAt, endedAt, usage}]. "recheck" comes first, and only when the re-check phase started (recheck-findings.md section 6.10). Old summaries parse without them.
 - review_run.prompt_version: REVIEW_PROMPT_VERSION at the start (migration 030). NULL reads as "1".
 - history.md (context-files.ts:79) names the state of each finding with its writer: "discarded by the user", "refuted by the check", "withdrawn in a talk", "accepted", "posted", "new". The history rule of section 1.5 covers only "discarded by the user".
 - Restore of a refuted item: status new, discardedBy removed, payload.verify stays, and the card says "You restored it".
@@ -310,7 +310,7 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 
 ### 1.9 States, keys, and edges
 
-- Running: phase "finding", "checking", or "indexing" (existing). Cancel stops the current process and the run ends cancelled.
+- Running: phase "rechecking", "finding", "checking", or "indexing" (existing). Cancel stops the current process and the run ends cancelled.
 - Incomplete: only a gap that the app finds makes a run incomplete. App gaps: a value that the app cut to a cap, a dropped verdict, reply, note, edit, or link, a candidate or a thread without an answer, a failed check, and an MCP server of the spec that is down or absent. The skipped, unavailable, and notChecked notes of the model stay in the coverage and show, but they do not change the status (user decision of 2026-11-15).
 - Verify phase failed: status incomplete, items with check "unchecked", the run line "The check did not finish: 9 findings are not checked." with "Show log". In a Thorough run, each failed half has its own line "Run k of 2: the check did not finish: …", and `verify.failed.text` starts each text with "Run k of 2: " (recheck-unsure.md D-CB3).
 - No candidates: the verify phase does not start. A complete finder run with no candidates and full coverage says "No problems found in the checked areas." An incomplete one says what it did not check, never "no issues" (G6).
@@ -319,6 +319,8 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 - Edge: a verdict for an unknown candidate number or a second verdict for one candidate goes to coverage.skipped. A missing verdict leaves the candidate unchecked and makes the run incomplete.
 - Edge: duplicateOf that points outside the group or to itself reads as unsure.
 - Edge: a re-review (since_head) runs the same two phases. Carried findings join as candidates with their stored text and get a verdict as well.
+- Edge: a posted finding is no carried finding (REVIEW_PROMPT_VERSION "2.10"). The finder of a re-review gets no posted ID, and findings.md holds no posted finding. A verdict for one goes to coverage.skipped as an unknown ID.
+- Edge: the re-check phase (recheck-findings.md) runs before the finder in a review or re-review run with posted findings in unanswered threads. It is one process with the verifier model, effort, and turn cap. It has no Agent tool, and BASE is the merge base. Its events have the ID prefix "recheck:" and a seq below 0. Its proposals are reply items with origin resolve and recheck {verdict}. Its lines go to coverage.notChecked and never change the run status. The phase is off until Gates U-RK1 and G-RK3 pass (RECHECK_POSTED in jobs.ts).
 
 ### 1.10 Acceptance criteria (part 1)
 

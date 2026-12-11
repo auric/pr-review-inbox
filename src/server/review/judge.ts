@@ -283,7 +283,7 @@ export type Gitlinks = ReadonlyMap<string, { old: string | null; new: string | n
 
 // Reads the finding files from the cache clone, never from the sanitized worktree. The lookup matches validate().
 // gitlinks: a gitlink path has no blob. Its text is the line of git diff, so a cause on line 1 of that path validates.
-async function readBlobs(ws: Workspace, findings: Placed[], gitlinks?: Gitlinks) {
+export async function readBlobs(ws: Workspace, findings: Placed[], gitlinks?: Gitlinks) {
   const byNew = new Map<string, DiffFile>();
   const byOld = new Map<string, DiffFile>();
   for (const f of parseDiff(ws.diff)) {
@@ -418,7 +418,7 @@ export async function judge(
     notChecked: [...v.coverage.notChecked, ...base],
   };
   // spec.md section 1.9: the open carried findings of the base run with code at the head join after the new ones. A posted finding
-  // has its thread, so it gets no verdict.
+  // is no carried finding: the re-check phase checks it (docs/plans/review-v2/recheck-findings.md).
   const own = new Set(rereview?.carry.items.filter((r) => r.kind === "finding").map((r) => r.id));
   const list = [
     ...v.findings.map((finding) => ({ finding, from: null })),

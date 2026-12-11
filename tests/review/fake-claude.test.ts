@@ -16,6 +16,8 @@ import {
   explainResult,
   fixJsonSchema,
   fixResult,
+  recheckJsonSchema,
+  recheckResult,
   replyJsonSchema,
   replyResult,
   rereviewJsonSchema,
@@ -120,6 +122,28 @@ describe("fake CLI", () => {
 
     const fixed = { ...REVIEW_RESULT, findings: [], earlier: [] };
     expect((await run(rereviewJsonSchema(), "Read", { rereview: fixed })).output).toEqual(fixed);
+  });
+
+  // docs/plans/review-v2/recheck-findings.md section 6.6.
+  test("a re-check schema echoes one open verdict per posted finding; a scenario recheck result replaces it", async () => {
+    const stdin = STDIN.replace("Earlier findings: 5, 9, 12, 14", "Posted findings: 12, 7");
+    const r = await run(recheckJsonSchema(), "Read,Grep,Glob", {}, 0, [], stdin);
+    expect(recheckResult.safeParse(r.output).success).toBe(true);
+    const rechecked = r.output.rechecked as { id: number; verdict: string; reply: string }[];
+    expect(rechecked.map((v) => [v.id, v.verdict, v.reply])).toEqual([
+      [12, "open", ""],
+      [7, "open", ""],
+    ]);
+    expect(r.tools).not.toContain("Task");
+
+    const own = { rechecked: [{ id: 12, verdict: "invalid", reason: "R.", reply: "Wrong. Thanks." }] };
+    expect((await run(recheckJsonSchema(), "Read", { recheck: own }, 0, [], stdin)).output).toEqual(own);
+    // The phase has its own key for bySchema and seq.
+    expect(callKey(["-p", "--json-schema", JSON.stringify(recheckJsonSchema())], stdin)).toBe("recheck");
+    const none = { rechecked: [] };
+    expect(
+      (await run(recheckJsonSchema(), "Read", { recheck: own, bySchema: { recheck: { recheck: none } } }, 0, [], stdin)).output,
+    ).toEqual(none);
   });
 
   test("a scenario answered list replaces the answered key of a review or re-review result; an Explain schema gets none", async () => {

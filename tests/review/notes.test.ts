@@ -554,7 +554,7 @@ describe("run kinds (spec.md section 2.7)", () => {
       expect(ctx).toContain(`## Stacked pull requests\n\n### Parent #${parent.id} "Add the quota parser" by User jdoe (the user), open`);
       expect(h.db.query("SELECT related_json AS r, prompt_version AS v FROM review_run WHERE id = $id").get({ id: review.run })).toEqual({
         r: JSON.stringify([{ label: "Stack", text: `parent #${parent.id}, 0 children`, warn: false }]),
-        v: "2.9+stack",
+        v: "2.10+stack",
       });
       await h.cancel(review.run);
       expect(h.fake.requests.filter((r) => r.includes("/default-branch"))).toHaveLength(1);

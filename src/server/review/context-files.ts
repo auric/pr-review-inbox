@@ -303,13 +303,24 @@ function findingState(r: ItemRow): string {
   return p.withdrawn ? "withdrawn in a talk" : "discarded by the user";
 }
 
+// An item with the heads of its run (SQL.fixFinding, SQL.posted).
+type HeadedRow = ItemRow & Pick<FindingRow, "run_head" | "run_base">;
+
+// docs/plans/review-v2/recheck-findings.md section 6.3: context/posted.md of the re-check phase. One findingFile block per posted
+// finding with its thread, in the order of rows.
+export const POSTED_FILE = "posted.md";
+export const postedFile = (rows: readonly (HeadedRow & { root: number })[]): ContextFile => ({
+  name: POSTED_FILE,
+  text: rows.map((r) => findingFile(r, r.root).text).join("\n"),
+});
+
 // docs/plans/review-v2/spec.md section 2.4: context/finding.md of a discuss run. The block of findingsFile, as a fix run sees the
 // finding, then its state, its check, its title, trigger, and rule, the text of the review run when the user edited it, and the diff
 // lines at the anchor. thread: the thread of a posted finding that has a live message, else null. shared: that comment holds other
 // items too (spec.md section 2.21).
-export function findingFile(r: FindingRow, thread: number | null, shared = false): ContextFile {
+export function findingFile(r: HeadedRow, thread: number | null, shared = false): ContextFile {
   const p = JSON.parse(r.payload_json) as FindingPayload;
-  const at = (row: FindingRow, side: Finding["side"]) =>
+  const at = (row: HeadedRow, side: Finding["side"]) =>
     side === "new" ? row.run_head : (row.run_base ?? `the merge base of run ${row.run}`);
   const block = (label: string, s: string | undefined) => [`${label}:`, "", indentBlock(s?.trim() || "(none)"), ""];
   const v = p.verify;

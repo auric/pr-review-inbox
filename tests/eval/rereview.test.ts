@@ -545,11 +545,9 @@ describe("eval:local re-review cases", () => {
       // 2: the new posted finding. 24: a re-raise of the Intended discard (22 at A). 32: line 30 of A, which B changed: no re-raise.
       // judge.ts capOf: an unchecked finding without a trigger becomes a question.
       const findings = [2, 24, 32].map((l) => finding(B_TEXT, l, { trigger: `Input ${l} gives a wrong sum.` }));
-      // The seeded earlier run is the first run of the temp database, so its items have IDs 1 to 5 in case order.
-      const earlier = [
-        { id: 4, status: "open", reason: "Still there.", path: null, line: 15 },
-        { id: 1, status: "fixed", reason: "The new commits fix it.", path: null, line: null },
-      ];
+      // The seeded earlier run is the first run of the temp database, so its items have IDs 1 to 5 in case order. Item 1 is the posted
+      // finding. Since prompt 2.10 it is no earlier finding of the finder (docs/plans/review-v2/recheck-findings.md section 6.1).
+      const earlier = [{ id: 4, status: "open", reason: "Still there.", path: null, line: 15 }];
       writeFileSync(
         scenario,
         JSON.stringify({
@@ -576,8 +574,8 @@ describe("eval:local re-review cases", () => {
       expect(r.stdout).toContain("[1/1] pr1-rr2 #1: completed");
       const stdin = readRecords<{ argv: string[]; stdin: string }>(record).find((x) => x.argv.includes("-p"))?.stdin ?? "";
       expect(stdin).toContain(`An earlier run reviewed this change at ${heads.a}.`);
-      expect(stdin).toContain("Earlier findings: 4, 1");
-      expect(stdin).toContain("Posted findings: 1.");
+      expect(stdin).toContain("Earlier findings: 4\n");
+      expect(stdin).not.toContain("Posted findings");
       // The thread IDs follow the seeded earlier roots, so thread 2 of the case is comment 7 of the run. Local ID 1 is the root of the
       // posted finding, which seedEarlier seeds as comment 1.
       expect(rrCase().threads).toEqual([
@@ -601,7 +599,8 @@ describe("eval:local re-review cases", () => {
         ["open", [15, 15]],
         ["discarded", null],
       ]);
-      expect(result.runs[0]?.resolves).toEqual([`item-${ids.posted}`]);
+      // The eval starts no re-check phase before WP-RK3, so no run proposes a resolve. The resolved thread counts against verdictOk.
+      expect(result.runs[0]?.resolves).toEqual([]);
       expect(result.runs[0]?.items.map((i) => [i.line, i.carried ?? false])).toEqual([
         [2, false],
         [24, false],
@@ -612,7 +611,7 @@ describe("eval:local re-review cases", () => {
       expect(s.recall?.mean).toBe(1);
       expect(s.reRaises?.mean).toBe(1);
       expect(s.noise?.mean).toBe(2);
-      expect(s.verdictOk?.mean).toBe(1);
+      expect(s.verdictOk?.mean).toBe(0);
     },
     SLOW,
   );

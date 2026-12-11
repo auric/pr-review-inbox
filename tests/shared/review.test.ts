@@ -101,8 +101,8 @@ describe("finding v2 (AC-R14)", () => {
     expect(reviewResult.safeParse({ ...V1_RESULT, findings: [{ ...V1_FINDING, cause: { path: "a" } }] }).success).toBe(false);
   });
 
-  test("the review prompts ship as prompt version 2.9 (2.9: the pre-existing lines are a default)", () => {
-    expect(REVIEW_PROMPT_VERSION).toBe("2.9");
+  test("the review prompts ship as prompt version 2.10 (2.10: the re-review finder gets no posted findings)", () => {
+    expect(REVIEW_PROMPT_VERSION).toBe("2.10");
   });
 });
 

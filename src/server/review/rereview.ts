@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Re-reviews (plan r2 S-RR): the carried items of the base run, their copies at the run end, and the resolve proposals.
+// Re-reviews (plan r2 S-RR): the carried items of the base run and their copies at the run end. Also the proposals of the re-check of
+// posted findings (docs/plans/review-v2/recheck-findings.md), which a plain review run makes too.
 import type { Database } from "bun:sqlite";
 import { isMe } from "../../shared/me";
+import { shortHash } from "../../shared/outcome";
 import type { Carried, ReplyPayload } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
-import { currentDrafts } from "./drafts";
+import { currentDrafts, keptText, touched, userDraft } from "./drafts";
 import { type ItemRow, type NewItem, NO_ANCHOR, SQL } from "./run-rows";
-import type { CheckedEarlier } from "./validate";
+import type { CheckedEarlier, CheckedRecheck } from "./validate";
 
 // A re-review (plan r2 S-RR). since: the source head of the base run. sinceBase: its merge base.
 // items: the findings and questions of the base run with status new or accepted at the start, and the accepted ones of the earlier
 // review runs (docs/plans/review-v2/stale-drafts.md F2).
-// posted: the posted inline findings of the PR with an open thread. root: the thread. run_head, run_base: the heads of their run.
-export type PostedFinding = ItemRow & { root: number; run_head: string; run_base: string | null };
 export type Carry = {
   base: number;
   since: string;
   sinceBase: string | null;
   incomplete: boolean;
   items: ItemRow[];
-  posted: PostedFinding[];
 };
+// A posted inline finding of the PR with an open thread (SQL.posted). root: the thread. run_head, run_base: the heads of its run.
+export type PostedFinding = ItemRow & { root: number; run_head: string; run_base: string | null };
 
 export const current = (db: Database, rows: ItemRow[]) =>
   rows.flatMap((r) => (db.query(SQL.itemById).get({ id: r.id }) as ItemRow | null) ?? []);
@@ -69,43 +70,72 @@ export function carryOver(db: Database, carry: Carry, checked: CheckedEarlier[])
   return out;
 }
 
-// A fixed verdict on a posted finding proposes to resolve its thread: a ticked draft without a reply.
-// A thread with an open or a declined reply draft keeps that draft, so no proposal replaces the user's text or choice.
-// threads: the messages by root ID.
-export function resolveProposals(
+// docs/plans/review-v2/recheck-findings.md sections 4.3 and 6.9: the writes of the re-check phase at the run end.
+// items: the new proposals. placeReplies replaces an untouched re-check proposal of the thread with them. discard: the untouched
+// re-check proposals that an open verdict ends. notes: the coverage lines.
+export type RecheckPlan = { items: NewItem[]; discard: number[]; notes: string[] };
+
+export const stillOpenText = (thread: number) => `Thread ${thread}: the re-check says the point is still open. Your draft stays.`;
+// discardedBy ai: drafts.ts userDraft reads any other discard as the user's decline, which blocks every later proposal.
+export const DISCARD_PROPOSAL = `UPDATE review_item SET status = 'discarded', payload_json = json_set(payload_json, '$.discardedBy', 'ai'),
+    revision = revision + 1 WHERE id = $id AND status = 'new' AND edited = 0`;
+
+// Reads only. posted: the findings of the phase. head: the PR head that the phase checked. threads: the messages by root ID, as they
+// are at the run end. A thread that no longer meets section 4.1 gets nothing: it is resolved, its root is gone or not the user's, or
+// another person wrote its newest live message.
+export function recheckProposals(
   db: Database,
   pr: number,
-  carry: Carry,
-  checked: CheckedEarlier[],
+  posted: readonly PostedFinding[],
+  checked: readonly CheckedRecheck[],
+  head: string,
   me: string | null,
   threads: Map<number, TurnMsg[]>,
-): NewItem[] {
-  const roots = new Map(carry.posted.map((r) => [r.id, r.root]));
+): RecheckPlan {
+  const roots = new Map(posted.map((r) => [r.id, r.root]));
   const drafts = currentDrafts(db, pr);
-  const out: NewItem[] = [];
+  const mine = (m: TurnMsg) => isMe({ slug: m.authorSlug, login: m.authorLogin }, me);
+  const out: RecheckPlan = { items: [], discard: [], notes: [] };
   for (const c of checked) {
     const thread = roots.get(c.id);
-    const draft = thread === undefined ? undefined : drafts.get(thread);
-    if (thread === undefined || c.verdict !== "fixed" || (draft && draft.status !== "posted")) continue;
+    if (thread === undefined) continue;
     const msgs = threads.get(thread) ?? [];
     const root = msgs.find((m) => m.id === thread);
     const last = newestLive(msgs);
-    if (!root || !last || msgs.some((m) => m.threadResolved) || !isMe({ slug: root.authorSlug, login: root.authorLogin }, me)) continue;
+    if (!root || root.deleted || !last || msgs.some((m) => m.threadResolved) || !mine(root) || !mine(last)) continue;
+    const open = c.verdict === "open";
+    const cur = drafts.get(thread);
+    if (touched(cur)) {
+      out.notes.push(open ? stillOpenText(thread) : keptText(thread));
+      continue;
+    }
+    if (cur?.status === "new") {
+      const own = (JSON.parse(cur.payload_json) as ReplyPayload).origin === "resolve";
+      if (own && open) out.discard.push(cur.id);
+      // drafts.ts writerRank: every other writer is higher than the re-check.
+      if (!own && !open) out.notes.push(keptText(thread));
+      if (!own || open) continue;
+    }
+    // The user chose Keep open.
+    if (open || userDraft(cur, true)) continue;
+    const outdated = c.verdict === "outdated";
+    const body = c.verdict === "fixed" ? `Fixed at ${shortHash(head)}. Thanks.` : c.reply;
     const payload: ReplyPayload = {
       thread,
-      action: "none",
-      body: "",
+      action: outdated ? "none" : "reply",
+      body,
       reason: c.reason,
       evidenceStatus: "code",
-      judgement: null,
+      judgement: outdated ? null : "settled",
       replyTo: last.id,
       resolve: true,
       resolveEvidence: c.reason,
-      resolveTick: true,
+      resolveTick: !outdated,
       threadOpen: true,
       origin: "resolve",
+      recheck: { verdict: c.verdict },
     };
-    out.push({ kind: "reply", payload_json: JSON.stringify(payload), body: "", ...NO_ANCHOR, status: "new", thread, edited: 0 });
+    out.items.push({ kind: "reply", payload_json: JSON.stringify(payload), body, ...NO_ANCHOR, status: "new", thread, edited: 0 });
   }
   return out;
 }

@@ -685,6 +685,22 @@ describe("reply drafts", () => {
     expect(rereviewCount([only, answer, question(5)])).toBe(
       "0 new, 0 carried, 0 fixed or outdated, 1 posted thread to resolve, 1 question, 1 answered thread",
     );
+    // docs/plans/review-v2/recheck-findings.md section 6.11: the proposals of the re-check phase, also in a plain review.
+    const rk = (id: number, verdict: "fixed" | "invalid" | "outdated") =>
+      reply(id, 100 + id, id * 100 + 5, verdict === "outdated" ? { body: "" } : {}, {
+        origin: "resolve",
+        resolve: true,
+        recheck: { verdict },
+      });
+    const [fixed, invalid, outdated] = [rk(11, "fixed"), rk(12, "invalid"), rk(13, "outdated")];
+    expect(countText([finding(6), fixed, invalid, outdated, answer], false)).toBe(
+      "1 finding, 2 posted threads to resolve, 1 to withdraw, 1 answered thread",
+    );
+    expect(countText([invalid], false, "review", true)).toBe("1 posted thread to withdraw");
+    expect(countText([outdated], true)).toBe("No findings in what it read, 1 posted thread to resolve");
+    expect(rereviewCount([fixed, invalid, only, question(5)])).toBe(
+      "0 new, 0 carried, 0 fixed or outdated, 2 posted threads to resolve, 1 to withdraw, 1 question",
+    );
     expect(triageText(both, only, "resolve")).toBe("The thread resolves after the post.");
     expect(triageText(only, unticked, "resolve")).toBe("The thread stays open after the post.");
   });

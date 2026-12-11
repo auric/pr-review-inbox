@@ -142,7 +142,7 @@ describe("variant style55 (opus55-prompting.md section 8.1)", () => {
     expect(mainAgent(withV(explain, "style55")).prompt).toBe(mainAgent(explain).prompt);
     expect(style55(withV(general, "style55"))).toBe(true);
     expect(promptVersion(withV(general, "style55"))).toBe(`${REVIEW_PROMPT_VERSION}+style55`);
-    expect(promptVersion(withV(general, "style55"))).toBe("2.9+style55");
+    expect(promptVersion(withV(general, "style55"))).toBe("2.10+style55");
     expect(profileInput.parse(withV(general, "style55")).variants).toEqual(["style55"]);
   });
 });

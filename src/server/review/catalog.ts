@@ -1093,6 +1093,20 @@ export const RECHECK_RULES = [
   "The notes in ./context/notes.md are the user's decisions.",
 ];
 
+// recheck-findings.md sections 6.2 and 6.5: the one agent of the re-check phase. The caller adds skills and MCP tools, and gives no Agent
+// tool. The notes rule shows only with notes.md. The result has no coverage key, so the agent has no coverage rule.
+export function postedRecheckAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentSpec {
+  return {
+    description: "Read-only re-check of the posted findings of one pull request.",
+    prompt: [
+      "You check findings again that the user posted on one pull request. You cannot change files, and you post nothing.",
+      ...contextBlock(c),
+      ...RECHECK_RULES.filter((l) => c.notes || l !== RECHECK_RULES.at(-1)),
+      ...docsRule(p),
+    ].join("\n"),
+  };
+}
+
 // spec.md section 1.5: the agent prompt order of rl-main. The caller adds languages, skills, MCP tools, and the delegation lines.
 // An Explain profile gets the Explain agent: it gives no findings and judges no answer.
 export function mainAgent(p: Profile, c: ReviewContext = NO_CONTEXT): AgentSpec {

@@ -24,7 +24,8 @@ const lineNo = z.number().int().min(1);
 // "2.8": each lead with the Agent tool passes no model and no effort on an Agent call (Gate B38).
 // "2.9": the lines of the former variant "preexisting" are always on, and the CLI schemas ask for the mark (docs/plans/review-v3.md WP-V6).
 // The check of the former variant "risk-check" is always on, without risk question items (docs/plans/review-v2/risk-check.md WP-RC3).
-export const REVIEW_PROMPT_VERSION = "2.9";
+// "2.10": the re-review finder gets no posted findings. The re-check phase has its own prompt (docs/plans/review-v2/recheck-findings.md).
+export const REVIEW_PROMPT_VERSION = "2.10";
 
 const place = {
   path: z.string().describe("File path relative to the repository root, with / separators."),
@@ -568,7 +569,8 @@ export const replyResult = z.object({
 export type ReplyDraft = z.infer<typeof replyDraft>;
 export type ReplyResult = z.infer<typeof replyResult>;
 // review: a review run, such as the reply to an answered question. reply: a reply run. fix: a "Fixed in" draft. nofix: the reply of a fix note without a fix. session: an import of
-// your session. resolve: a resolve proposal without a reply. user: a draft that the user wrote. A "Won't fix" draft of a user decline
+// your session. resolve: a proposal of the re-check of posted findings, with or without a reply (docs/plans/review-v2/recheck-findings.md
+// section 6.9). user: a draft that the user wrote. A "Won't fix" draft of a user decline
 // has origin nofix and declined set. discuss: a talk about a posted finding (docs/plans/review-v2/spec.md section 2.5).
 export const replyOrigins = ["review", "reply", "fix", "nofix", "session", "resolve", "user", "discuss"] as const;
 export type ReplyOrigin = (typeof replyOrigins)[number];

@@ -85,7 +85,8 @@ function temp() {
   return d;
 }
 
-async function setup() {
+// recheck: the re-check phase of docs/plans/review-v2/recheck-findings.md is on.
+async function setup(recheck = false) {
   const root = temp();
   const remote = await reviewRemote(root, { 2: "source" });
   const runner = fakeRunner(root);
@@ -107,6 +108,7 @@ async function setup() {
     runnerCommand: runner.command,
     gitRemote: remote.gitRemote,
     listTools: stubListTools,
+    ...(recheck && { recheck }),
   });
   const app = createApp({ port: PORT, token: SESSION, live, settings, review });
   cleanup.unshift(async () => {
@@ -377,9 +379,10 @@ describe("answered questions in a review run", () => {
   );
 
   test(
-    "a re-review judges the answers too; every question settled resolves the general comment; a settled answer replaces the resolve proposal",
+    "a re-review judges the answers too; every question settled resolves the general comment; an answered posted finding gets the answer draft only",
     async () => {
-      const h = await setup();
+      // The re-check phase is on. recheck-findings.md section 4.1: it takes no answered thread and no general comment.
+      const h = await setup(true);
       await h.brief("general");
       const base = await h.finish(`/api/prs/${h.pr}/review`);
       const byBody = (prefix: string) => base.items.find((i) => i.body.startsWith(prefix)) as ReviewItemDto;
@@ -390,9 +393,13 @@ describe("answered questions in a review run", () => {
       const f3 = byBody("FINDING-3 ");
       h.post(run, "inline", 9200, [f3]);
       h.comment(9201, 9200, "asmith", 20, "ANSWER-9201 Fixed in the next commit.");
+      // A general comment with an outside finding and no answer.
+      const f4 = byBody("FINDING-4 ");
+      h.post(run, "general", 9300, [f4]);
 
       await h.push();
-      const earlier = base.items.filter((i) => i.kind === "finding").map((i) => i.id);
+      // Since prompt 2.10, a posted finding is no earlier finding of the finder.
+      const earlier = base.items.filter((i) => i.kind === "finding" && i.id !== f3.id && i.id !== f4.id).map((i) => i.id);
       h.runner.write({
         fixture: h.stream(BASE_RESULT),
         rereview: {
@@ -401,7 +408,7 @@ describe("answered questions in a review run", () => {
           questions: [],
           coverage: NONE,
           findings: [],
-          earlier: earlier.map((id) => ({ id, status: id === f3.id ? "fixed" : "open", reason: `Verdict ${id}.`, path: null, line: null })),
+          earlier: earlier.map((id) => ({ id, status: "open", reason: `Verdict ${id}.`, path: null, line: null })),
           answered: [
             { thread: 9100, question: 2, outcome: "settled", evidence: "Message 9102: only the worker.", reply: "", finding: null },
             { thread: 9100, question: 1, outcome: "settled", evidence: "Message 9101: yes.", reply: "Thanks, both clear.", finding: null },
@@ -414,10 +421,12 @@ describe("answered questions in a review run", () => {
       const schema = JSON.parse(flag(call.argv, "--json-schema")).properties;
       expect([schema.earlier !== undefined, schema.answered !== undefined]).toEqual([true, true]);
       expect(call.stdin).toContain(`\n${TOOL_LINE}\n`);
+      expect(call.stdin).toContain(`Earlier findings: ${earlier.join(", ")}\n`);
+      expect(h.runCalls().some((c) => flag(c.argv, "--json-schema").includes('"rechecked"'))).toBe(false);
       expect(d.run).toMatchObject({ status: "completed", since: { head: base.run.sourceHead } });
       expect(d.run.summary?.coverage.skipped).toEqual([]);
 
-      // One draft per thread. Thread 9200 gets the answer draft, not a second resolve-only proposal.
+      // One draft per thread. Thread 9200 gets the answer draft, and no proposal of the re-check phase.
       const replies = d.items.filter((i) => i.kind === "reply");
       expect(replies.map((i) => [payload(i).thread, payload(i).origin, i.body])).toEqual([
         [9100, "review", "Thanks, both clear."],

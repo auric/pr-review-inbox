@@ -859,9 +859,10 @@ describe("stale accepted drafts", () => {
   );
 });
 
-describe("resolve proposals", () => {
+// docs/plans/review-v2/recheck-findings.md section 6.1. tests/review/recheck.test.ts covers the re-check phase and its proposals.
+describe("posted findings in a re-review", () => {
   test(
-    "a fixed verdict on my posted finding proposes to resolve its thread; an open draft, a resolved thread, or another person's thread gets none",
+    "prompt 2.10: the finder gets no posted finding, a verdict for one drops, and the run proposes no resolve",
     async () => {
       const h = await setup();
       await h.brief("general");
@@ -920,35 +921,20 @@ describe("resolve proposals", () => {
         },
       });
       const d = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/rereview`)).body.id);
-      const stdin = h.runCalls()[1]?.stdin ?? "";
-      expect(stdin).toContain(`Earlier findings: ${[35, 30, 10, 3].map((l) => at(l).id).join(", ")}\n`);
-      expect(stdin).toContain(
-        `Posted findings: ${[30, 10, 3].map((l) => at(l).id).join(", ")}. The user posted each one as a review thread.`,
+      const call = h.runCalls()[1] as Call & { context: Record<string, string> };
+      expect(call.stdin).toContain(`Earlier findings: ${at(35).id}\n`);
+      expect(call.stdin).not.toContain("Posted findings");
+      expect(call.context["findings.md"]?.match(/^## Finding \d+$/gm)).toEqual([`## Finding ${at(35).id}`]);
+      // A posted finding is no earlier finding of the run, so the app drops its verdict.
+      expect(d.run.summary?.coverage.skipped).toEqual(
+        [3, 10, 30].map((l) => `Verdict for finding ${at(l).id} dropped: the ID is not an earlier finding.`),
       );
-      expect(d.run.summary?.coverage.skipped).toEqual([]);
-
-      const replies = d.items.filter((i) => i.kind === "reply");
-      expect(replies.map((i) => [i.status, i.body, (i.payload as ReplyPayload).thread])).toEqual([["new", "", 9001]]);
-      expect(replies[0]?.payload).toMatchObject({
-        action: "none",
-        replyTo: 9001,
-        resolve: true,
-        resolveEvidence: "Line 3 is fixed at src/app.ts:5.",
-        resolveTick: true,
-      });
+      expect(d.items.filter((i) => i.kind === "reply")).toEqual([]);
       // The posted findings keep their status. Only the carried one gets a copy.
       expect(d.items.filter((i) => i.kind === "finding").map((i) => carriedOf(i)?.from)).toEqual([at(35).id]);
       const drafts = (await h.json<ReviewItemDto[]>(`/api/prs/${h.pr}/reply-drafts`)).body;
-      expect(drafts.map((i) => [(i.payload as ReplyPayload).thread, i.body])).toEqual([
-        [9001, ""],
-        [9002, "Mine."],
-      ]);
-
-      // Accept: the plan resolves thread 9001 without a reply.
-      const proposal = replies[0] as ReviewItemDto;
-      expect((await h.post(`/api/items/${proposal.id}`, { action: "accept", revision: 0 })).status).toBe(200);
-      const plan = (await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.posts;
-      expect(plan.map((p) => [p.destination, p.body, p.resolve])).toEqual([[{ kind: "reply", parentId: 9001 }, "", 9001]]);
+      expect(drafts.map((i) => [(i.payload as ReplyPayload).thread, i.body])).toEqual([[9002, "Mine."]]);
+      expect((await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.posts).toEqual([]);
     },
     SLOW,
   );

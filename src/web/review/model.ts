@@ -175,6 +175,17 @@ export const tokenText = (n: number) => (n < 1000 ? `${n} tokens` : `${Math.roun
 const answers = (items: ReviewItemDto[]) =>
   items.filter((i) => i.kind === "reply" && (i.payload as ReplyPayload).origin === "review").length;
 
+// docs/plans/review-v2/recheck-findings.md section 6.11: the proposals of the re-check phase in the run line. A fixed finding (a reply
+// and a resolve) and an outdated one (a resolve only) are threads to resolve. An invalid finding is a thread to withdraw.
+function proposalParts(own: ReviewItemDto[]): string[] {
+  const withdraw = own.filter((i) => (i.payload as ReplyPayload).recheck?.verdict === "invalid").length;
+  const resolve = own.length - withdraw;
+  return [
+    resolve ? `${plural(resolve, "posted thread")} to resolve` : "",
+    withdraw ? (resolve ? `${withdraw} to withdraw` : `${plural(withdraw, "posted thread")} to withdraw`) : "",
+  ];
+}
+
 // Plan v3 section 7: an incomplete run says "No findings in what it read", never "No issues".
 // A reply run counts its drafts and the threads where it found no reply needed.
 // checked: a review v2 run (summary.verify). A complete one without findings names the checked areas (spec.md section 1.9).
@@ -195,18 +206,19 @@ export function countText(items: ReviewItemDto[], incomplete: boolean, kind: Run
       .filter(Boolean)
       .join(", ");
   }
-  // A re-review can add reply drafts that resolve the threads of posted findings. They show under their threads.
+  // The re-check phase can add proposals for the threads of posted findings. They show under their threads.
   const f = items.filter((i) => i.kind === "finding" && !isHidden(i)).length;
   const q = items.filter((i) => i.kind === "question").length;
   const a = answers(items);
+  const proposals = proposalParts(items.filter((i) => i.kind === "reply" && !!(i.payload as ReplyPayload).recheck));
   const none = incomplete
     ? "No findings in what it read"
-    : q || a
+    : q || a || proposals.some(Boolean)
       ? ""
       : checked
         ? "No problems found in the checked areas"
         : "No findings";
-  return [f ? plural(f, "finding") : none, q ? plural(q, "question") : "", a ? plural(a, "answered thread") : ""]
+  return [f ? plural(f, "finding") : none, ...proposals, q ? plural(q, "question") : "", a ? plural(a, "answered thread") : ""]
     .filter(Boolean)
     .join(", ");
 }
@@ -217,21 +229,19 @@ export function rereviewCount(items: ReviewItemDto[]): string {
   let open = 0;
   let closed = 0;
   let q = 0;
-  // Reply items: the resolve proposals for the threads of posted findings that the new commits fix, and the answer drafts.
-  let resolve = 0;
   const a = answers(items);
   for (const i of items) {
-    if (isHidden(i)) continue;
+    if (isHidden(i) || i.kind === "reply") continue;
     if (i.kind === "question") q++;
-    else if (i.kind === "reply") resolve++;
     else if (!i.payload.carried) fresh++;
     else if (i.payload.carried.verdict === "open") open++;
     else closed++;
   }
-  resolve -= a;
   return [
     `${fresh} new, ${open} carried, ${closed} fixed or outdated`,
-    resolve ? `${plural(resolve, "posted thread")} to resolve` : "",
+    // Reply items: the answer drafts, and the proposals for the threads of posted findings. A proposal stored before the re-check
+    // phase existed has no recheck mark. It counts as a thread to resolve.
+    ...proposalParts(items.filter((i) => i.kind === "reply" && (i.payload as ReplyPayload).origin !== "review")),
     q ? plural(q, "question") : "",
     a ? plural(a, "answered thread") : "",
   ]

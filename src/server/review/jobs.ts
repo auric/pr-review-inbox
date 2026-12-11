@@ -65,6 +65,8 @@ import {
   type QuestionPayload,
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
+  recheckJsonSchema,
+  recheckResult,
   replyJsonSchema,
   rereviewJsonSchema,
   reviewJsonSchema,
@@ -73,7 +75,7 @@ import {
   unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
-import { CHECK_EVENT, LIMIT_HINTS, passEvent, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
+import { CHECK_EVENT, LIMIT_HINTS, passEvent, RECHECK_EVENT, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
 import { implementJsonSchema, runLimitsOf, type TaskRunKind } from "../../shared/task";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { PrRef } from "../../shared/types";
@@ -120,6 +122,7 @@ import {
   moduleNotes,
   obligationCheck,
   type Profile,
+  postedRecheckAgent,
   profileOf,
   profileRevision,
   promptVersion,
@@ -176,6 +179,7 @@ import {
   historyFile,
   notesFile,
   planSection,
+  postedFile,
   prContextFile,
   questionFile,
   questionsFile,
@@ -204,6 +208,7 @@ import {
   failure,
   followUpUsage,
   type Gitlinks,
+  issuesText,
   judge,
   judgeAsk,
   judgeDescribe,
@@ -220,6 +225,7 @@ import {
   type PlacedObligations,
   placeAnswers,
   placeObligations,
+  readBlobs,
   recheckTargets,
   type StoredRisk,
   salvaged,
@@ -240,6 +246,7 @@ import {
   buildDiscussPrompt,
   buildExplainPrompt,
   buildFixPrompt,
+  buildPostedRecheckPrompt,
   buildPrompt,
   buildRecheckPrompt,
   buildReplyPrompt,
@@ -251,7 +258,7 @@ import {
   type ReplyThread,
 } from "./prompt";
 import { copyList, type ReadCopy, readCopies, readGaps, readRelated, reposFile } from "./read-repos";
-import { type Carry, carryOver, current, type PostedFinding, resolveProposals } from "./rereview";
+import { type Carry, carryOver, current, DISCARD_PROPOSAL, type PostedFinding, recheckProposals } from "./rereview";
 import {
   commentsOf,
   effortsNow,
@@ -280,7 +287,7 @@ import {
   submoduleRun,
 } from "./submodules";
 import { claudeJsonPath, McpListError, takenIds, userServers } from "./user-mcp";
-import type { AskedThread } from "./validate";
+import { type AskedThread, type CheckedRecheck, validateRechecked } from "./validate";
 import {
   type AttachmentFile,
   type BranchRemote,
@@ -359,6 +366,11 @@ export function checkSalvageLine(cut: "turns" | "time", turns: number) {
     ? `The check reached its turn cap (${turns}). These verdicts come from its notes so far.`
     : `The check passed its time limit. A short salvage run read its notes after the limit. These verdicts come from these notes. ${LIMIT_HINTS.time}`;
 }
+// docs/plans/review-v2/recheck-findings.md, answer Q4 (a): the re-check phase becomes a default after Gate U-RK1 and Gate G-RK3. False:
+// no run checks the posted findings again. ReviewJobsOptions.recheck replaces it.
+export const RECHECK_POSTED = false;
+// The seq of a re-check event is its seq minus RECHECK_SEQ. So these events sort before the finder events of every arm.
+const RECHECK_SEQ = 1_000_000;
 
 // The source item ID of a carried copy (rereview.ts carryOver).
 const carriedFrom = (it: NewItem) => (JSON.parse(it.payload_json) as { carried?: Carried }).carried?.from;
@@ -393,6 +405,8 @@ export type ReviewJobsOptions = {
   // The stack of the variant "stack" (docs/plans/review-v2/stacked-prs.md section 6), in place of the Bitbucket reads. Absent: the
   // forge provider. The eval passes the stack of a case. It must hold a parent or a child (K3).
   stackReader?: (pr: Heads) => Promise<Stack>;
+  // Absent: RECHECK_POSTED. The tests and the eval turn the re-check phase on.
+  recheck?: boolean;
 };
 
 export type Runner = ReturnType<typeof createClaudeRunner>;
@@ -417,6 +431,12 @@ type Job = {
   // A fix run for one target that the user wants fixed despite a decision or risk note ("Fix anyway").
   anyway?: boolean;
   carry: Carry | null;
+  // A review or re-review run only (docs/plans/review-v2/recheck-findings.md section 6.1): the user's posted findings whose thread has
+  // no answer, newest first, at most MAX_EARLIER. postedLeft: the older ones over that cap. recheck: the result of the re-check phase,
+  // which end() applies. head: the PR head that the phase checked.
+  posted: PostedFinding[];
+  postedLeft: number;
+  recheck?: { checked: CheckedRecheck[]; notChecked: string[]; phase: RunPhase; head: string };
   // A review run only: the threads of context/questions.md, set when the workspace starts (docs/plans/thread-outcome.md section 9).
   asked: AskedThread[];
   question: string | null;
@@ -850,7 +870,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   // One transaction for the run, its log, and its items. Returns false when restart recovery ended the run first.
   function end(j: Job, e: Ending): boolean {
     const o = e.outcome;
-    const usage = e.usage !== undefined ? e.usage : o ? usageOf(o) : null;
+    const rk = j.recheck;
+    // docs/plans/review-v2/recheck-findings.md section 6.10: the usage of the re-check phase joins every ending.
+    const usage = addUsage(e.usage !== undefined ? e.usage : o ? usageOf(o) : null, rk?.phase.usage ?? null);
     // A session run has no --effort flag.
     const flagged = j.session ? null : j.profile.effort;
     const ok = j.db.transaction(() => {
@@ -862,12 +884,25 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const replies = replyOutcome(j.db, j.pr, made, j.threads ?? j.asked, j.picked);
       // docs/plans/review-v2/spec.md section 2.9: the note proposals of a reply run go in with its drafts, in this transaction.
       const proposed = e.result?.notes && proposals(j, e.result.notes);
-      const notes = [...replies.notes, ...(proposed?.skipped ?? []), ...(disc?.skipped ?? [])];
+      const me = settings.config()?.userSlug ?? null;
+      // recheck-findings.md sections 6.2 and 6.9: a failed or cancelled run stores no proposal. The threads of j.posted and j.asked do
+      // not overlap. So the plan does not depend on the answer drafts of this run.
+      const plan = rk && e.result ? recheckProposals(j.db, j.pr, j.posted, rk.checked, rk.head, me, turnThreads(j.db, { id: j.pr })) : null;
+      const notes = [...replies.notes, ...(proposed?.skipped ?? []), ...(disc?.skipped ?? []), ...(plan?.notes ?? [])];
       const summary = e.result?.summary;
-      const coverage = summary && notes.length ? { ...summary.coverage, skipped: [...summary.coverage.skipped, ...notes] } : null;
+      const coverage =
+        summary && (notes.length || rk)
+          ? {
+              ...summary.coverage,
+              skipped: [...summary.coverage.skipped, ...notes],
+              notChecked: [...summary.coverage.notChecked, ...(rk?.notChecked ?? [])],
+            }
+          : null;
       const done = j.db.query(SQL.end).run({
         ...endParams(j.id, e, usage, flagged),
-        summary: summary ? JSON.stringify(coverage ? { ...summary, coverage } : summary) : null,
+        summary: summary
+          ? JSON.stringify(coverage ? { ...summary, coverage, ...(rk && { phases: [rk.phase, ...(summary.phases ?? [])] }) } : summary)
+          : null,
         fix: e.result?.fix ? JSON.stringify(e.result.fix.threads) : null,
         explain: e.result?.explain ? JSON.stringify(e.result.explain) : null,
         describe: e.result?.describe ? JSON.stringify(e.result.describe) : null,
@@ -913,8 +948,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           if (target !== undefined) dup.run({ id, target });
         }
       };
+      const applyRecheck = () => {
+        if (!plan) return;
+        const discard = j.db.query(DISCARD_PROPOSAL);
+        for (const id of plan.discard) discard.run({ id });
+        add(placeReplies(j.db, j.pr, plan.items, { kept: new Set(), revised: new Map() }));
+      };
       if (!j.carry || !e.result) {
         add(items);
+        applyRecheck();
         linkDuplicates();
         const ids = proposed ? storeProposals(j.db, j.pr, j.id, proposed.add, now()) : [];
         if (disc && j.discuss) applyDiscuss(j.db, j.id, j.discuss, disc, ids);
@@ -935,8 +977,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       add(items.filter((it) => it.kind !== "finding"));
       add(c.questions);
       add(c.closed);
-      const me = settings.config()?.userSlug ?? null;
-      add(resolveProposals(j.db, j.pr, j.carry, e.result.checked ?? [], me, turnThreads(j.db, { id: j.pr })));
+      applyRecheck();
       linkDuplicates();
       return true;
     })();
@@ -1191,8 +1232,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const { files, attachments } = taskContext(j.db, j.pr, dataDir, texts.parents);
     const carry = j.carry;
     const earlier = carry?.items.filter((r) => r.kind === "finding") ?? [];
-    const posted = new Set(carry?.posted.map((r) => r.id));
-    const heads = new Map([...earlier, ...(carry?.posted ?? [])].map((r) => [r.id, r as Partial<PostedFinding>]));
+    const heads = new Map(earlier.map((r) => [r.id, r as Partial<PostedFinding>]));
     // A re-review gets findings.md instead. An explain run gets no history (docs/plans/review-v2/spec.md section 3.2). A discuss run gets
     // finding.md and discussion.md instead (spec.md section 2.4).
     const history =
@@ -1221,18 +1261,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const talked = d ? (j.db.query(SQL.fixFinding).get({ id: d.item }) as FindingRow | null) : null;
     if (d && !talked) return failure("process", `${d.kind === "question" ? "Question" : "Finding"} ${d.item} no longer exists.`);
     const extra = [
-      ...(carry && (earlier.length || carry.posted.length)
+      ...(carry && earlier.length
         ? [
-            // docs/plans/review-v2/stale-drafts.md F2: the lines of an item count on the heads of its own run (SQL.carry, SQL.posted).
+            // docs/plans/review-v2/stale-drafts.md F2: the lines of an item count on the heads of its own run (SQL.carry).
             // current() reads only the item columns.
-            findingsFile<ItemRow & Partial<PostedFinding>>([...current(j.db, earlier), ...carry.posted], (r, side) => {
+            findingsFile(current(j.db, earlier), (r, side) => {
               const own = heads.get(r.id);
               if (side === "new") return own?.run_head ?? carry.since;
               return (
-                own?.run_base ??
-                (posted.has(r.id) || r.run !== carry.base
-                  ? `the merge base of run ${r.run}`
-                  : (carry.sinceBase ?? "the earlier merge base"))
+                own?.run_base ?? (r.run !== carry.base ? `the merge base of run ${r.run}` : (carry.sinceBase ?? "the earlier merge base"))
               );
             }),
           ]
@@ -1387,8 +1424,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                   ...input,
                   since: carry.since,
                   rangeBase: ws.rangeBase,
-                  earlier: [...earlier, ...carry.posted].map((r) => r.id),
-                  posted: carry.posted.map((r) => r.id),
+                  earlier: earlier.map((r) => r.id),
                 }),
                 schema: rereviewJsonSchema(),
                 main: mainAgent(profile, context),
@@ -1410,6 +1446,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                     };
     // docs/plans/review-v2/spec.md section 1.9: a review run shows phase finding, then checking.
     const finder = j.kind === "review" && !profile.explain;
+    // docs/plans/review-v2/recheck-findings.md section 6.2: the re-check runs once, before the folder of arm 2 exists, so no finder
+    // gets posted.md.
+    if (finder && j.posted.length) {
+      const cut = await recheckPhase(j, ws, { profile, context, input, folders, always, used, mcpServers, gitlinks: subs?.gitlinks });
+      if (cut) return cut;
+    }
     // docs/plans/review-v2/thorough-review.md D1: arm 2 gets its snapshot and servers before either finder starts. An index sets the
     // phase, so this runs before the phase finding. lost: why arm 2 did not start (section 3, row A2).
     let b: Arm | null = null;
@@ -1635,7 +1677,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (question !== null) return noted(await judgeAsk(o, servers, gaps, ws));
     if (explain) return noted(await judgeExplain(o, ws, servers, gaps));
     if (describe) return noted(judgeDescribe(o, servers, gaps));
-    const rereview = carry && { carry, items: [...current(j.db, earlier), ...carry.posted].map(earlierItem) };
+    const rereview = carry && { carry, items: current(j.db, earlier).map(earlierItem) };
     // docs/plans/review-v2/spec.md section 1.6, salvage. A cancel returned above.
     const cut = finder ? salvageCut(o) : null;
     const line = cut ? salvageLine(cut, "The review", profile.maxTurns, "These") : "";
@@ -1644,7 +1686,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           profile,
           input,
           schema: spec.schema,
-          rereview: carry && { rangeBase: ws.rangeBase, earlier: [...earlier, ...carry.posted].map((r) => r.id) },
+          rereview: carry && { rangeBase: ws.rangeBase, earlier: earlier.map((r) => r.id) },
           used,
           mcpServers,
           cut,
@@ -1857,6 +1899,108 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelledCheck(o, s, "Salvage phase");
     if (s.status !== "completed") return salvageFailed(o, `The salvage run from its notes failed: ${s.text ?? s.kind}`, s);
     return { o: { ...s, init: o.init ?? s.init, events: [...o.events, mark, ...s.events.map(tag)] }, endedAt: now() };
+  }
+
+  // docs/plans/review-v2/recheck-findings.md sections 6.2 and 6.8: the re-check of j.posted in the same workspace, run row, and run slot,
+  // before the finder. One agent, no Agent tool. It sets j.recheck, which end() applies. A failure leaves one coverage line, and the
+  // review goes on. An Ending: Cancel came.
+  async function recheckPhase(
+    j: Job,
+    ws: Workspace,
+    r: {
+      profile: Profile;
+      context: ReviewContext;
+      input: PromptInput;
+      folders: string[];
+      always: string[];
+      used: McpUse[];
+      mcpServers: Record<string, McpServerSpec>;
+      gitlinks?: Gitlinks;
+    },
+  ): Promise<Ending | null> {
+    const { profile } = r;
+    const posted = j.posted;
+    const head = ws.sourceHead;
+    const file = postedFile(posted);
+    const path = join(ws.context, file.name);
+    writeFileSync(path, UNTRUSTED + file.text);
+    log(`Review run ${j.id}: re-checks ${plural(posted.length, "posted finding")}.`);
+    j.phase = "rechecking";
+    notify(j.id);
+    const tag = (e: RunEvent): RunEvent => ({
+      ...e,
+      id: RECHECK_EVENT + e.id,
+      parent: e.parent === null ? null : RECHECK_EVENT + e.parent,
+      seq: e.seq - RECHECK_SEQ,
+    });
+    const left = j.postedLeft
+      ? [`${plural(j.postedLeft, "older posted finding")} got no re-check. One run checks at most ${MAX_EARLIER}.`]
+      : [];
+    const startedAt = now();
+    let o: RunOutcome | null = null;
+    const set = (checked: CheckedRecheck[], notChecked: string[]) => {
+      const phase: RunPhase = { name: "recheck", startedAt, endedAt: now(), usage: o && usageOf(o) };
+      j.recheck = { checked, notChecked: [...notChecked, ...left], phase, head };
+      return null;
+    };
+    const failed = (kind: string) => {
+      log(`Review run ${j.id}: the re-check did not finish: ${kind}.`);
+      return set([], [`The re-check of ${plural(posted.length, "posted finding")} did not finish: ${kind}. It made no proposal.`]);
+    };
+    try {
+      // The finder context names BASE of a re-review and the history and questions files. The re-check reads from the merge base.
+      const context = { ...r.context, history: false, questions: false, rereview: false };
+      // No await between this check and run(), so a later Cancel reaches the new process.
+      if (j.cancelled) return cancelledEnding();
+      o = await j.runner.run(
+        {
+          cwd: ws.work,
+          appDir: ws.app,
+          prompt: buildPostedRecheckPrompt(
+            { ...r.input, history: false, fixState: false, questions: false },
+            posted.map((p) => p.id),
+          ),
+          schema: recheckJsonSchema(),
+          main: withMcp(withSkills(postedRecheckAgent(profile, context), r.folders, r.always), r.used, true),
+          maxTurns: verifyMaxTurns(profile, posted.length),
+          model: profile.verifier.model ?? profile.model,
+          effort: verifierEffort(profile),
+          advisor: profile.advisor,
+          // With agents {}, the CLI gets no Agent tool.
+          agents: {},
+          mcpServers: { ...r.mcpServers, [GIT_SERVER]: gitMcpServer({ ...ws, rangeBase: ws.mergeBase }, MAIN_ENTRY) },
+        },
+        (events) => {
+          j.db.transaction(() => upsertEvents(j.db, j.id, events.map(tag)))();
+          notify(j.id);
+        },
+      );
+      const events = o.events.map(tag);
+      j.db.transaction(() => upsertEvents(j.db, j.id, events))();
+      if (j.cancelled) return cancelledEnding({ ...o, events });
+      if (o.status !== "completed") return failed(o.kind ?? o.status);
+      const parsed = recheckResult.safeParse(o.result?.structured_output);
+      if (!parsed.success) {
+        log(`Review run ${j.id}: the re-check result does not match its schema. ${issuesText(parsed.error.issues)}`);
+        return failed("schema");
+      }
+      const items = posted.map((p) => ({ id: p.id, finding: earlierItem(p).finding, runHead: p.run_head }));
+      const blobs = await readBlobs(
+        ws,
+        items.map((i) => i.finding),
+        r.gitlinks,
+      );
+      const v = validateRechecked({ rechecked: parsed.data.rechecked, items, head, diff: ws.diff, ...blobs });
+      return set(v.checked, v.notChecked);
+    } catch (e) {
+      if (j.cancelled) return cancelledEnding();
+      log(`Review run ${j.id}: the re-check failed: ${noUrl((e as Error).message)}`);
+      return failed("process");
+    } finally {
+      rmSync(path, { force: true });
+      j.phase = undefined;
+      notify(j.id);
+    }
   }
 
   // docs/plans/review-v2/spec.md section 1.6: the verify phase in the same workspace, run row, and run slot. An Ending: Cancel came.
@@ -2754,6 +2898,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       findings?: number[];
       anyway?: boolean;
       carry?: Carry;
+      // The start of a review or re-review run passes unanswered(). Each other run kind checks no posted finding.
+      posted?: ReturnType<typeof unanswered>;
       question?: string;
       parent?: number;
       discuss?: DiscussStart;
@@ -2765,6 +2911,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const missing = alwaysProblems(profile.alwaysSkills, opts.claudeConfigDir ?? claudeConfigDir());
     if (missing.length) return { status: 409, error: missing.join(" ") };
     const { threads = null, picked = false, findings = [], anyway = false, carry = null, question = null, parent = null, discuss } = o;
+    const { posted = [], left: postedLeft = 0 } = o.posted ?? {};
     const { id: runId } = db.query(SQL.insert).get({
       pr: pr.id,
       kind,
@@ -2802,6 +2949,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         findings,
         anyway,
         carry,
+        posted,
+        postedLeft,
         asked: [],
         question,
         session: null,
@@ -2820,6 +2969,24 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
     const rows = db.query(SQL.turns).all({ pr: pr.id }) as Row[];
     return byThread(rows.map((m) => ({ ...m, deleted: m.deleted === 1, threadResolved: m.threadResolved === 1 })));
+  }
+
+  // docs/plans/review-v2/recheck-findings.md sections 4.1 and 6.1: the user's posted inline findings in an open thread. The user wrote
+  // the live root and the newest live message. Newest first. left: the older ones over MAX_EARLIER.
+  // shortcut: the findings over MAX_EARLIER get no re-check, only a coverage line. Page the phase if this happens.
+  function unanswered(db: Database, pr: Pick<PrRow, "id">): { posted: PostedFinding[]; left: number } {
+    if (!(opts.recheck ?? RECHECK_POSTED)) return { posted: [], left: 0 };
+    const me = settings.config()?.userSlug ?? null;
+    const threads = turnThreads(db, pr);
+    const rows = (db.query(SQL.posted).all({ pr: pr.id, limit: -1 }) as PostedFinding[]).filter((r) => {
+      const msgs = threads.get(r.root) ?? [];
+      const root = msgs.find((m) => m.id === r.root);
+      // prAuthor false: a newest live message of the user is also a live message of the user in the thread.
+      return (
+        !!root && !root.deleted && isMe({ slug: root.authorSlug, login: root.authorLogin }, me) && threadTurn(msgs, me, false) === "wait"
+      );
+    });
+    return { posted: rows.slice(0, MAX_EARLIER), left: Math.max(0, rows.length - MAX_EARLIER) };
   }
 
   // The threads of a reply run, by thread ID. Absent list: every thread where it is my turn (D12, D13). cap: MAX_FIX_ITEMS for a fix run.
@@ -3064,7 +3231,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       // docs/plans/review-v2/spec.md section 3.2: an Explain profile makes an explain run, never a review run.
       if (profile.explain) return startExplain(db, id, profile.id);
       const key = [id, source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note)].join(":");
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review");
+      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", { posted: unanswered(db, pr) });
     },
 
     // Plan r2 S-RR: reviews the commits after the base run and checks its open findings. It shares the run slot.
@@ -3087,17 +3254,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       // The others stay on their run, so the post plan shows them as older-commit.
       let earlier = MAX_EARLIER - rows.filter((r) => r.kind === "finding" && r.run === base.id).length;
       const items = rows.filter((r) => r.kind !== "finding" || r.run === base.id || earlier-- > 0);
-      const room = MAX_EARLIER - items.filter((r) => r.kind === "finding").length;
       const carry: Carry = {
         base: base.id,
         since: base.source_head,
         sinceBase: base.merge_base,
         incomplete: base.status === "incomplete",
         items,
-        // shortcut: above MAX_EARLIER earlier findings, the oldest posted findings get no verdict. Page the verdicts if this happens.
-        posted: room > 0 ? (db.query(SQL.posted).all({ pr: id, limit: room }) as PostedFinding[]) : [],
       };
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", { carry });
+      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "review", { carry, posted: unanswered(db, pr) });
     },
 
     // Plan r2 S-ASK: answers one question with the brief profile, or the given one, and an empty note. It shares the run slot.
@@ -3428,6 +3592,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         picked: false,
         findings: [],
         carry: null,
+        posted: [],
+        postedLeft: 0,
         asked: [],
         question: null,
         session: s,

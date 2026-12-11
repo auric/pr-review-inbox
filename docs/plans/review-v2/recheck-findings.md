@@ -1,6 +1,6 @@
 # Re-check posted findings
 
-Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D and WP-RK1 are built. WP-RK2 to WP-RK4 and the optional WP-RK5 are not started.
+Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D, WP-RK1, and WP-RK2 are built. WP-RK3, WP-RK4, and the optional WP-RK5 are not started. The phase is off until Gates U-RK1 and G-RK3 pass: RECHECK_POSTED in src/server/review/jobs.ts is false (section 6.14).
 
 ## 1. Request
 
@@ -58,7 +58,7 @@ General comments stay out of scope. One general comment holds many items, and qu
 |---|---|---|---|---|---|
 | open | The problem is still in the code at the head. | None. | None. | None. | Nothing new. The thread stays as it is. |
 | unsure | The agent cannot decide. It gives open. | None. | None. | None. | Nothing new. |
-| fixed | The code changed after the post, and the problem is gone. | Reply draft with resolve. | The app text "Fixed at <short hash>. Thanks." (Q2 (b)). Proposed: the hash is the head commit of the run. WP-RK2 confirms it. | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
+| fixed | The code changed after the post, and the problem is gone. | Reply draft with resolve. | The app text "Fixed at <short hash>. Thanks." (Q2 (b)). The hash is the head commit of the run: the phase checks ./repo at that commit (confirmed in WP-RK2). | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | invalid | The finding was wrong when the user posted it. | Reply draft with resolve. | AI text in the user's voice, at most three sentences, for example: "I checked this again. `path:line` already handles X. My earlier point was wrong. Thanks." | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | outdated | The code that the finding names is gone. | Resolve proposal (Q3). | None. | Off. | "Resolve proposal · from the re-check" with the box unticked. |
 
@@ -135,7 +135,7 @@ context/posted.md joins, in order, the text of findingFile (context-files.ts:309
 
 pr-context.md and notes.md come as in a review run.
 
-### 6.4 Prompt (prompt.ts buildRecheckPrompt)
+### 6.4 Prompt (prompt.ts buildPostedRecheckPrompt)
 
 Task: "The user posted these findings as review threads. Nobody answered them yet. Check each one again against ./repo at HEAD <head>." Then:
 - "Posted findings: <ids>".
@@ -190,7 +190,7 @@ They are written in the run-end transaction, after the answer drafts, by table 4
 
 | Verdict | action | body | judgement | resolveTick |
 |---|---|---|---|---|
-| fixed | reply | "Fixed at <short hash>. Thanks.", written by the app (Q2 (b)) | settled (proposed, as invalid; WP-RK2 confirms) | on the user's own thread |
+| fixed | reply | "Fixed at <short hash>. Thanks.", written by the app (Q2 (b)) | settled (confirmed in WP-RK2: a draft with text reads Settled only with this judgement, src/shared/outcome.ts fromDraft) | on the user's own thread |
 | invalid | reply | the reply | settled (as discuss.ts:134-137) | on the user's own thread |
 | outdated | none | empty | null | off |
 
@@ -202,7 +202,7 @@ RunPhase gains "recheck" (dto.ts:656). RunDto.phase gains "rechecking" (dto.ts:7
 
 ### 6.11 Run line
 
-Plain review and re-review show: "N posted threads to resolve" (fixed and outdated) and "M to withdraw" (invalid). The text goes into model.ts:207 and 229-237.
+Plain review and re-review show: "N posted threads to resolve" and "M to withdraw". After Q2 (b), "to resolve" counts a fixed finding (a reply and a resolve) and an outdated one (a resolve only). "to withdraw" counts an invalid finding. With no thread to resolve, the text is "M posted threads to withdraw". The text is in countText and rereviewCount of src/web/review/model.ts (built in WP-RK2). A re-review also counts a proposal that was stored before the phase existed as a thread to resolve.
 
 ### 6.12 Stats
 
@@ -217,6 +217,20 @@ Withdrawn findings leave "addressed" and the Y of AC-R28. scripts/eval/local.ts 
 - REVIEW_PROMPT_VERSION becomes 2.10 (review.ts:27), because the re-review finder loses the posted line.
 - BRIEF.md:65 and BRIEF.md:488 change.
 - A new "Re-check posted findings" bullet goes after BRIEF.md:471.
+
+### 6.14 As built (WP-RK2)
+
+- Gate (Q4 (a)): `RECHECK_POSTED` in jobs.ts is false. `ReviewJobsOptions.recheck` replaces it for the tests and, in WP-RK3, for the eval. With the gate off, `Job.posted` is empty, so no phase starts and no proposal is written. The re-review finder has no posted findings (6.1), and the prompt is 2.10 (6.13). Neither depends on the gate. So until the gate is on, "Review changes since" proposes no resolve for a fixed posted finding.
+- Input (6.1): `unanswered()` reads SQL.posted with no limit, keeps the rows of 4.1, and then cuts to MAX_EARLIER. The older rows over the cap give one coverage.notChecked line: "N older posted findings got no re-check. One run checks at most MAX_EARLIER."
+- Phase (6.2): it runs before the folder of the second run of the variant "twice" exists. The app writes context/posted.md with the untrusted-data banner before the phase and removes it after the phase. So no finder sees the file, and "twice" runs one phase. The phase gets its own rl-git server entry with BASE at the merge base, also in a re-review. Its context block has no history, questions, or re-review line.
+- Events (6.2): the IDs start with "recheck:" (RECHECK_EVENT in src/shared/run-log.ts). Their seq counts from -1,000,000, so they sort before the finder events of every arm. They are never part of a finder outcome, so the unread-file count ignores them. `eventPhase` still reads them as finder events: the Log group "Re-check" is WP-RK4.
+- Validation (6.7): the phase validates in steps(), because the blobs need the workspace. judge.ts exports `readBlobs` for it. The result with the phase usage stays on `Job.recheck`.
+- Failure (6.8): the kind in the line is the CLI error kind, for example usage_limit or max_turns. A result that does not parse gives "schema". A thrown error gives "process". A cancel before or during the phase ends the run as cancelled.
+- Run end (6.9, 6.10): end() adds the phase usage to every ending. With a result, it puts the phase first in summary.phases, adds the lines to coverage.notChecked, and applies table 4.3. `recheckProposals` plans the writes from the threads as they are at the run end. A thread that no longer meets 4.1 gets nothing: this includes a thread that another person answered during the run. The lines of table 4.3 go to coverage.skipped, as keptText of the other writers does.
+- Table 4.3: an open verdict discards an untouched proposal with discardedBy ai. A later closing verdict can then make a new proposal. drafts.ts userDraft reads only another discard as the user's decline. A closing verdict replaces an untouched proposal through placeReplies (SUPERSEDE).
+- Outdated (Q3 (a)): the proposal has no text and no tick. items.ts refuses to accept it until the user ticks the box ("Write the reply first, or tick Resolve after posting."). An accepted proposal without text and without a tick posts nothing (publish/plan.ts).
+- Fake CLI: the schema kind "recheck" (properties.rechecked) and the scenario field `recheck`. The echo gives open for each ID of the "Posted findings:" line.
+- Not done here: the eval (WP-RK3). scripts/eval/run.ts replays calls by their order, and the phase adds a call before the finder. Its `resolves` list counts origin resolve proposals, which no eval run makes while the eval leaves the phase off. tests/eval/rereview.test.ts records that state: `resolves` is empty and verdictOk is 0 for its resolved thread.
 
 ## 7. UI
 
@@ -281,7 +295,7 @@ Run them in order, one implementer at a time. Each package ends green on `bun ru
 
 - G-RK1: `bun run check` after each package, and `bun run test:e2e` after WP-RK4.
 - Bitbucket: no new gate. U62, U64, U65, and U67 are recorded. U66 and U56 stay unverified, and the design does not depend on them.
-- U-RK1 (new, real CLI): the CLI accepts recheckJsonSchema with `--json-schema`, and it fills reply for invalid (like U68, integration-check.md:399). Record it before WP-RK2 ships as a default.
+- U-RK1 (new, real CLI): the CLI accepts recheckJsonSchema with `--json-schema`, and it fills reply for invalid (like U68, integration-check.md:399). Record it before WP-RK2 ships as a default. Run: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only U-RK1`. Output: `.gate0/v3-local/results.urk1.json`. Own call cap: URK1 1 (haiku). Not run yet.
 - Smoke (user): post a wrong finding on a test PR. Press r on the same head. Expect a reply draft with "Resolve after posting". Accept and Post. Check the reply and the resolve on the PR.
 - G-RK3 (paid, needs the user's go): the 17 re-review cases, A = current main, B = this design. Proposed pass:
   - B makes no close on the 4 unanswered threads.
@@ -302,4 +316,5 @@ Answers (the user, 2026-12-10): Q1 (a), a re-check phase in every review run wit
 
 - A wrong "invalid" posts a public withdrawal of a true finding after the user's two clicks. Only the user's reading guards this in v1.
 - The prompt-version bump to 2.10 splits the Review quality rows.
+- Found in WP-RK2: the finder of a re-review no longer gets the posted findings, and a re-review has no history.md. Only pr-context.md shows their threads. So the finder can raise a posted point again, also while the gate is off. Watch reRaises in G-RK3.
 - Under "unanswered only", the local set gives 4 threads, all left open. That is a false-close guard only. No truth for "invalid" exists without WP-RK5.

@@ -159,8 +159,9 @@ const V = (candidate: number, verdict: string, o: Record<string, unknown> = {}) 
 });
 const VERIFY = (verdicts: unknown[]) => ({ verdicts, coverage: { read: [], skipped: [], unavailable: [], notChecked: [] } });
 
-// reviewTimeMs: the Run time limit of each run without its own time.
-async function setup(o: { reviewTimeMs?: number } = {}) {
+// reviewTimeMs: the Run time limit of each run without its own time. recheck: the re-check phase of
+// docs/plans/review-v2/recheck-findings.md is on.
+async function setup(o: { reviewTimeMs?: number; recheck?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "rl-verify-"));
   dirs.push(root);
   const repo = await remote(join(root, "remote"));
@@ -234,6 +235,54 @@ async function setup(o: { reviewTimeMs?: number } = {}) {
 }
 
 describe("verify phase in a review run", () => {
+  test(
+    "recheck-findings.md sections 6.2 and 6.10: the re-check phase runs first with the verifier model, effort, and turn cap; the run has three phases",
+    async () => {
+      const h = await setup({ recheck: true });
+      h.runner.write({ fixture: h.stream(RESULT([F(0)])) });
+      const base = await h.done(h.start("tuned"));
+      // The user posted the finding as thread 9001, and nobody answered.
+      const posted = h.findings(base)[0] as ReviewItemDto;
+      h.db.query("UPDATE review_item SET status = 'posted' WHERE id = $id").run({ id: posted.id });
+      h.db
+        .query(
+          `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, remote_id, remote_version, created_at, updated_at)
+          VALUES ($pr, $run, 'inline', 'k9001', 'Posted.', '{}', $items, 'confirmed', 9001, 0, 1, 1)`,
+        )
+        .run({ pr: h.pr, run: base.run.id, items: JSON.stringify([{ id: posted.id, revision: 0 }]) });
+      h.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
+          VALUES ($pr, 9001, 0, NULL, 9001, 'me', 'me', 'Posted.', 0, 5, 5)`,
+        )
+        .run({ pr: h.pr });
+      const before = h.calls().length;
+
+      h.runner.write({ fixture: h.stream(RESULT([F(1)])) });
+      const d = await h.done(h.start("tuned"));
+      const mine = h.calls().slice(before);
+      expect(mine.map((c) => h.schemaOf(c)[0])).toEqual(["rechecked", "summary", "verdicts"]);
+      const [recheck, find] = mine as [Call, Call];
+      expect(recheck.cwd).toBe(find.cwd);
+      expect([flag(recheck.argv, "--model"), flag(recheck.argv, "--effort")]).toEqual(["haiku", "high"]);
+      expect(flag(recheck.argv, "--max-turns")).toBe(String(verifyMaxTurns({ maxTurns: 30 }, 1)));
+      expect(flag(recheck.argv, "--tools")).toBe("Read,Grep,Glob");
+      expect(recheck.stdin).toContain(`Posted findings: ${posted.id}\n`);
+      // The echo keeps the finding open, so the phase writes nothing but its usage and its events.
+      expect(d.run).toMatchObject({ status: "completed", findings: 1 });
+      expect(d.items.filter((i) => i.kind === "reply")).toEqual([]);
+      const phases = d.run.summary?.phases ?? [];
+      expect(phases.map((p) => p.name)).toEqual(["recheck", "find", "check"]);
+      expect(phases.every((p) => (p.usage?.turns ?? 0) > 0)).toBe(true);
+      expect(d.run.usage?.turns).toBe(phases.reduce((n, p) => n + (p.usage?.turns ?? 0), 0));
+      // One log: the re-check events, then the finder events, then the check events. Each ID is unique.
+      const tags = d.events.map((e) => (e.id.startsWith("recheck:") ? "recheck" : eventPhase(e)));
+      expect([tags.lastIndexOf("recheck") < tags.indexOf("find"), tags.lastIndexOf("find") < tags.indexOf("check")]).toEqual([true, true]);
+      expect(new Set(d.events.map((e) => e.id)).size).toBe(d.events.length);
+    },
+    SLOW,
+  );
+
   test(
     "AC-R1, AC-R3: two CLI processes in one job and one run row; the second uses verifyJsonSchema, medium effort, and the turn cap",
     async () => {

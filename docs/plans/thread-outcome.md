@@ -128,7 +128,7 @@ Writers:
 | Fix run, no-fix draft | Kept, as before. The note reply does not revise the user's text. |
 | Session Apply | Unchanged: the user's own click replaces open drafts and its Undo brings them back (consult.ts). |
 | Don't fix | Unchanged: the user's own click with Undo. |
-| Re-review resolve proposal | Unchanged: it skips every thread with an unposted draft. An answer draft of the same run goes in first (section 9). |
+| Re-check proposal (origin resolve) | docs/plans/review-v2/recheck-findings.md table 4.3: a closing verdict replaces only an untouched re-check proposal, and an open verdict discards it as the AI. A draft that the user edited, accepted, or discarded stays, and so does an untouched draft of a higher writer. |
 | Review run answer draft | As Draft replies: revision of an out-of-date touched draft. A current touched draft and a declined draft stay kept (section 9). |
 
 ## 9. Answered questions in a review run

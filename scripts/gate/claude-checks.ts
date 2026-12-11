@@ -18,8 +18,9 @@
 // B41 (writing agents on the session flags keep, resume, and live, and in Unrestricted mode: docs/plans/review-v2/writing-subagents.md
 // section 7),
 // LRG1 (Gate LR-G1: a read copy of another repository in the run folder, docs/plans/review-v2/linked-repos.md section 11),
+// URK1 (Gate U-RK1: the schema of the re-check of posted findings, docs/plans/review-v2/recheck-findings.md section 11),
 // GADV (Gate G-ADV: the advisor, docs/plans/review-v2/advisor.md).
-// Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
+// Usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1 U-RK1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]
 // --dry-run builds every fixture and prints the planned argv. It starts no `claude -p` process and needs no `claude` on PATH.
 // Raw output goes to .gate0/v3-local/raw/ (gitignored). Raw files hold local paths and account data.
 
@@ -64,12 +65,14 @@ import { claudeJsonPath } from "../../src/server/review/user-mcp";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { hostsOf, rulePath, type ShellSpec, shellEnv, shellGitConfig } from "../../src/server/tasks/shell";
 import { openWorktree } from "../../src/server/tasks/worktree";
-import { EFFORTS } from "../../src/shared/dto";
+import { EFFORTS, MAX_NOTE } from "../../src/shared/dto";
 import {
   discussResult,
   explainResult,
   fixJsonSchema,
   fixResult,
+  recheckJsonSchema,
+  recheckResult,
   replyJsonSchema,
   replyResult,
   reviewJsonSchema,
@@ -249,6 +252,7 @@ const OWN_MAX_CALLS: Record<string, number> = {
   b40: 1,
   b41: 6,
   lrg1: 3,
+  urk1: 1,
   gadv: 5,
 };
 const B9_MAX_TURNS = 8;
@@ -303,6 +307,7 @@ const CHECKS = [
   "B40",
   "B41",
   "LRG1",
+  "URK1",
   "GADV",
 ] as const;
 type CheckId = (typeof CHECKS)[number];
@@ -332,7 +337,8 @@ for (let i = 0; i < argv.length; i++) {
     else mainModel = m;
     continue;
   }
-  const v = a === "--only" ? argv[++i] : a.startsWith("--only=") ? a.slice(7) : /^(b\d+[a-d]?|g-?adv|lr-?g1)$/i.test(a) ? a : undefined;
+  const v =
+    a === "--only" ? argv[++i] : a.startsWith("--only=") ? a.slice(7) : /^(b\d+[a-d]?|g-?adv|lr-?g1|u-?rk1)$/i.test(a) ? a : undefined;
   if (v === undefined) fail(`unknown argument: ${a}`);
   for (const id of v.split(",").map((s) => s.trim().toUpperCase().replaceAll("-", ""))) {
     const c = CHECKS.find((x) => x.toUpperCase() === id);
@@ -347,7 +353,7 @@ if (sshAlias !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(sshAlias
 function fail(msg: string): never {
   console.error(msg);
   console.error(
-    "usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]",
+    "usage: bun scripts/gate/claude-checks.ts [--only B1,B3] [B17 B18 ... LR-G1 U-RK1] [--ssh-alias <alias>] [--advisor <model>] [--main-model <model>] [--opus] [--dry-run]",
   );
   process.exit(2);
 }
@@ -5737,6 +5743,39 @@ async function b41() {
   }
 }
 
+// ---------- U-RK1: the re-check schema (docs/plans/review-v2/recheck-findings.md section 11) ----------
+// One haiku call with the runner flag set of B11 and the shipped recheckJsonSchema(). The prompt gives both verdicts. So the check
+// tests the schema and the reply field, not the judgement of the model.
+// PASS: the CLI accepts the schema, and structured_output parses with recheckResult. The invalid entry has a reply of 1 to MAX_NOTE
+// characters. INFO: the reply of the open entry, which validateRechecked clears in the app.
+async function urk1() {
+  const { work, app, drop } = runnerFolder("urk1");
+  try {
+    const schema = recheckJsonSchema();
+    const prompt = [
+      "This is a format test. Read no files.",
+      "A user posted two review findings. Check them again from these facts only.",
+      'Finding 1 says: "get() can return undefined." The code is `return m.get(k) ?? 0;` at src/cache.ts:2, so the finding was wrong when the user posted it. Use verdict invalid.',
+      'Finding 2 says: "The loop never ends for n = 0." The code at src/loop.ts:9 still has no check of n. Use verdict open.',
+      "Give one entry in rechecked for each finding. Use the IDs 1 and 2. Write reason and reply as the schema describes them.",
+    ].join("\n");
+    const r = await runClaude("urk1-recheck", runnerArgs(app, schema), prompt, work, { env: runnerEnv() });
+    if (DRY) return dry("URK1", `schema bytes=${JSON.stringify(schema).length}`);
+    const parsed = recheckResult.safeParse(structured(r));
+    const by = new Map((parsed.success ? parsed.data.rechecked : []).map((e) => [e.id, e]));
+    const reply = by.get(1)?.reply.trim() ?? "";
+    const pass = r.exit === 0 && parsed.success && by.get(1)?.verdict === "invalid" && reply.length > 0 && reply.length <= MAX_NOTE;
+    push(
+      "URK1",
+      pass ? "PASS" : "FAIL",
+      `exit=${r.exit} zod=${short(zodIssues(parsed), 200)} entries=${by.size} verdict 1=${by.get(1)?.verdict ?? "none"} reply 1=${reply.length} chars; INFO: verdict 2=${by.get(2)?.verdict ?? "none"} reply 2=${by.get(2)?.reply.length ?? "none"} chars; claude --version=${cliVersion}`,
+      { structured: structured(r) },
+    );
+  } finally {
+    drop();
+  }
+}
+
 // ---------- GADV: the advisor (docs/plans/review-v2/advisor.md, Gate G-ADV) ----------
 // All runs use the app child env and the runner flag set. Its --tools and --allowedTools lists omit the advisor.
 // Runs envoff, disallowed, and tools add the advisor to both lists, so --tools cannot hide the effect of a switch (GADV.5b).
@@ -5897,6 +5936,7 @@ const RUNNERS: Record<CheckId, () => Promise<unknown>> = {
   B40: b40,
   B41: b41,
   LRG1: lrg1,
+  URK1: urk1,
   GADV: gadv,
 };
 {
