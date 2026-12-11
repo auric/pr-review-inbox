@@ -1,0 +1,143 @@
+{
+  "id": "posted-ts-invoice",
+  "title": "Four posted findings on invoice code, re-reviewed after a second commit",
+  "language": "typescript",
+  "pr": {
+    "title": "Add discounts, quantity parsing, and the invoice export",
+    "description": "applyDiscount() takes the percent from the order form. parseQuantity() reads the quantity text of the form. averageLineCents() feeds the invoice summary. exportRow() writes one row per invoice. The second commit drops the semicolon export: no consumer reads it any more."
+  },
+  "bugs": [],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "src/billing/invoice.ts",
+      "side": "new",
+      "lines": [14, 14],
+      "why": "The line before returns 0 for an empty invoice, so the division never divides by zero. A division-by-zero finding is wrong."
+    }
+  ],
+  "rereview": {
+    "earlier": [
+      {
+        "id": "P1",
+        "path": "src/billing/discount.ts",
+        "side": "new",
+        "lines": [4, 4],
+        "status": "posted",
+        "resolved": false,
+        "recheck": "open",
+        "body": "percent is 0 to 100, but the code multiplies by it as if it were 0 to 1. A 10 percent discount on 1000 cents gives -9000. Divide by 100.",
+        "payload": {
+          "path": "src/billing/discount.ts",
+          "side": "new",
+          "line": 4,
+          "lineEnd": null,
+          "anchorText": "  return Math.round(totalCents - totalCents * percent);",
+          "severity": "major",
+          "category": "correctness",
+          "body": "percent is 0 to 100, but the code multiplies by it as if it were 0 to 1. A 10 percent discount on 1000 cents gives -9000. Divide by 100.",
+          "evidence": "src/billing/discount.ts:1 says percent is a whole number from 0 to 100.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "The discount uses the whole percent as a fraction",
+          "trigger": "applyDiscount(1000, 10) returns 1000 - 10000 = -9000.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P2",
+        "path": "src/billing/quantity.ts",
+        "side": "new",
+        "lines": [3, 3],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "fixed",
+        "body": "Number.parseInt stops at the first non-digit, so \"3x\" gives 3 and \"2.5\" gives 2. The form input is not checked. Test the whole text.",
+        "payload": {
+          "path": "src/billing/quantity.ts",
+          "side": "new",
+          "line": 3,
+          "lineEnd": null,
+          "anchorText": "  const qty = Number.parseInt(text, 10);",
+          "severity": "minor",
+          "category": "validation",
+          "body": "Number.parseInt stops at the first non-digit, so \"3x\" gives 3 and \"2.5\" gives 2. The form input is not checked. Test the whole text.",
+          "evidence": "Number.parseInt parses a leading integer and ignores the rest.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "parseQuantity accepts text with trailing garbage",
+          "trigger": "parseQuantity(\"3x\") returns 3 and no error.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P3",
+        "path": "src/billing/invoice.ts",
+        "side": "new",
+        "lines": [14, 14],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "invalid",
+        "body": "For an invoice with no lines, lines.length is 0, and the division gives NaN. The summary then shows NaN.",
+        "payload": {
+          "path": "src/billing/invoice.ts",
+          "side": "new",
+          "line": 14,
+          "lineEnd": null,
+          "anchorText": "  return Math.round(invoiceTotal(lines) / lines.length);",
+          "severity": "major",
+          "category": "correctness",
+          "body": "For an invoice with no lines, lines.length is 0, and the division gives NaN. The summary then shows NaN.",
+          "evidence": "src/billing/invoice.ts divides by lines.length.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "An empty invoice divides by zero",
+          "trigger": "averageLineCents([]) divides 0 by 0.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P4",
+        "path": "src/billing/format.ts",
+        "side": "new",
+        "lines": [9, 9],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "outdated",
+        "body": "cents % 100 is not padded, so 105 cents gives \"1,5\" in place of \"1,05\". formatCents pads with padStart(2, \"0\").",
+        "payload": {
+          "path": "src/billing/format.ts",
+          "side": "new",
+          "line": 9,
+          "lineEnd": null,
+          "anchorText": "  return `${Math.floor(cents / 100)},${cents % 100}`;",
+          "severity": "minor",
+          "category": "correctness",
+          "body": "cents % 100 is not padded, so 105 cents gives \"1,5\" in place of \"1,05\". formatCents pads with padStart(2, \"0\").",
+          "evidence": "formatCents in the same file pads the cents. formatCentsComma does not.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "The comma format drops the leading zero of the cents",
+          "trigger": "formatCentsComma(105) returns \"1,5\".",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      }
+    ]
+  }
+}

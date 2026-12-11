@@ -1,0 +1,42 @@
+diff --git a/app/sessions.py b/app/sessions.py
+index 4dec628..c8ef1d2 100644
+--- a/app/sessions.py
++++ b/app/sessions.py
+@@ -1,6 +1,16 @@
++import secrets
+ import time
+ 
+ 
++def new_token() -> str:
++    # 16 random bytes as 32 hex digits.
++    return secrets.token_hex(16)
++
++
++def is_expired(created_ms: int, ttl_seconds: int) -> bool:
++    return time.time() - created_ms > ttl_seconds
++
++
+ class SessionStore:
+     def __init__(self, ttl_seconds: int) -> None:
+         self._ttl = ttl_seconds
+@@ -8,3 +18,13 @@ class SessionStore:
+ 
+     def get(self, token: str) -> dict | None:
+         return self._items.get(token)
++
++    def add(self, user: str) -> str:
++        token = new_token()
++        self._items[token] = {"user": user, "created_ms": int(time.time() * 1000)}
++        return token
++
++    def cleanup(self) -> None:
++        for token in list(self._items):
++            if is_expired(self._items[token]["created_ms"], self._ttl):
++                del self._items[token]
+diff --git a/app/settings.py b/app/settings.py
+new file mode 100644
+index 0000000..f25558b
+--- /dev/null
++++ b/app/settings.py
+@@ -0,0 +1 @@
++SESSION_TTL_SECONDS = 1800

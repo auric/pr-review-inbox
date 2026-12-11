@@ -1,0 +1,143 @@
+{
+  "id": "posted-py-sessions",
+  "title": "Four posted findings on session code, re-reviewed after a second commit",
+  "language": "python",
+  "pr": {
+    "title": "Add session tokens, expiry, and cleanup",
+    "description": "SessionStore.add() makes a random token for each login. cleanup() removes the expired sessions. The second commit removes the v1 import: all clients use v2 now. It also adds a settings file with the session lifetime for the next change."
+  },
+  "bugs": [],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "app/sessions.py",
+      "side": "new",
+      "lines": [7, 7],
+      "why": "secrets.token_hex(16) uses 16 random bytes, which is 128 bits. A finding about weak token randomness is wrong."
+    }
+  ],
+  "rereview": {
+    "earlier": [
+      {
+        "id": "P1",
+        "path": "app/sessions.py",
+        "side": "new",
+        "lines": [11, 11],
+        "status": "posted",
+        "resolved": false,
+        "recheck": "open",
+        "body": "time.time() is in seconds, but created_ms is in milliseconds. The difference is a large negative number, so no session ever expires.",
+        "payload": {
+          "path": "app/sessions.py",
+          "side": "new",
+          "line": 11,
+          "lineEnd": null,
+          "anchorText": "    return time.time() - created_ms > ttl_seconds",
+          "severity": "major",
+          "category": "correctness",
+          "body": "time.time() is in seconds, but created_ms is in milliseconds. The difference is a large negative number, so no session ever expires.",
+          "evidence": "add() stores int(time.time() * 1000) as created_ms.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "Expiry subtracts milliseconds from seconds",
+          "trigger": "A session made an hour ago: time.time() - created_ms is about -1.7e12, which is never above ttl_seconds.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P2",
+        "path": "app/sessions.py",
+        "side": "new",
+        "lines": [28, 28],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "fixed",
+        "body": "del self._items[token] inside the loop over self._items raises RuntimeError: dictionary changed size during iteration. Iterate over a copy of the keys.",
+        "payload": {
+          "path": "app/sessions.py",
+          "side": "new",
+          "line": 28,
+          "lineEnd": null,
+          "anchorText": "        for token in self._items:",
+          "severity": "major",
+          "category": "correctness",
+          "body": "del self._items[token] inside the loop over self._items raises RuntimeError: dictionary changed size during iteration. Iterate over a copy of the keys.",
+          "evidence": "Python raises RuntimeError when a dict changes size during iteration.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "cleanup deletes from the dict while it iterates over it",
+          "trigger": "Two sessions, the first one expired: the second loop step raises RuntimeError.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P3",
+        "path": "app/sessions.py",
+        "side": "new",
+        "lines": [7, 7],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "invalid",
+        "body": "secrets.token_hex(16) gives a token with 16 bits of entropy, so an attacker can guess a session. Use at least 128 bits.",
+        "payload": {
+          "path": "app/sessions.py",
+          "side": "new",
+          "line": 7,
+          "lineEnd": null,
+          "anchorText": "    return secrets.token_hex(16)",
+          "severity": "major",
+          "category": "security",
+          "body": "secrets.token_hex(16) gives a token with 16 bits of entropy, so an attacker can guess a session. Use at least 128 bits.",
+          "evidence": "new_token() calls secrets.token_hex(16).",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "The session token has only 16 bits of randomness",
+          "trigger": "An attacker tries all 65536 tokens.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      },
+      {
+        "id": "P4",
+        "path": "app/legacy.py",
+        "side": "new",
+        "lines": [6, 6],
+        "status": "posted",
+        "resolved": true,
+        "recheck": "outdated",
+        "body": "line.split(\":\") gives three parts for a user name with a colon, and the unpack raises ValueError. Use split(\":\", 1).",
+        "payload": {
+          "path": "app/legacy.py",
+          "side": "new",
+          "line": 6,
+          "lineEnd": null,
+          "anchorText": "    token, user = line.split(\":\")",
+          "severity": "minor",
+          "category": "correctness",
+          "body": "line.split(\":\") gives three parts for a user name with a colon, and the unpack raises ValueError. Use split(\":\", 1).",
+          "evidence": "The v1 line format is \"<token>:<user>\", and the user name is free text.",
+          "evidenceStatus": "code",
+          "confidence": "high",
+          "agent": null,
+          "title": "A user name with a colon breaks the v1 import",
+          "trigger": "import_v1(store, \"abc:team:lead\") raises ValueError: too many values to unpack.",
+          "cause": null,
+          "rule": "",
+          "module": "core",
+          "preexisting": false
+        }
+      }
+    ]
+  }
+}

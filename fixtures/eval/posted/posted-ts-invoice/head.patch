@@ -1,0 +1,50 @@
+diff --git a/src/billing/discount.ts b/src/billing/discount.ts
+new file mode 100644
+index 0000000..a23769e
+--- /dev/null
++++ b/src/billing/discount.ts
+@@ -0,0 +1,5 @@
++// percent is a whole number from 0 to 100, as the order form sends it.
++export function applyDiscount(totalCents: number, percent: number): number {
++  if (percent < 0 || percent > 100) throw new RangeError("percent must be 0 to 100");
++  return Math.round(totalCents - totalCents * percent);
++}
+diff --git a/src/billing/export.ts b/src/billing/export.ts
+new file mode 100644
+index 0000000..fb34ab8
+--- /dev/null
++++ b/src/billing/export.ts
+@@ -0,0 +1,7 @@
++import { formatCents } from "./format";
++import { invoiceTotal, type Line } from "./invoice";
++
++// One row per invoice.
++export function exportRow(id: string, lines: Line[]): string {
++  return `${id},${formatCents(invoiceTotal(lines))}`;
++}
+diff --git a/src/billing/invoice.ts b/src/billing/invoice.ts
+index 575ce20..511cf6b 100644
+--- a/src/billing/invoice.ts
++++ b/src/billing/invoice.ts
+@@ -7,3 +7,9 @@ export function lineTotal(line: Line): number {
+ export function invoiceTotal(lines: Line[]): number {
+   return lines.reduce((sum, line) => sum + lineTotal(line), 0);
+ }
++
++// The mean line amount for the invoice summary. An empty invoice has no lines to average.
++export function averageLineCents(lines: Line[]): number {
++  if (lines.length === 0) return 0;
++  return Math.round(invoiceTotal(lines) / lines.length);
++}
+diff --git a/src/billing/quantity.ts b/src/billing/quantity.ts
+new file mode 100644
+index 0000000..cc0634d
+--- /dev/null
++++ b/src/billing/quantity.ts
+@@ -0,0 +1,6 @@
++// The order form sends the quantity as text.
++export function parseQuantity(text: string): number {
++  const digits = text.trim();
++  if (!/^[1-9][0-9]*$/.test(digits)) throw new Error(`bad quantity: ${text}`);
++  return Number(digits);
++}

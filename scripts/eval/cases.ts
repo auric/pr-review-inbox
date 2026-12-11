@@ -8,13 +8,19 @@ import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
-import { finding, severities } from "../../src/shared/review";
+import { finding, recheckVerdicts, severities } from "../../src/shared/review";
 
 const REPO = resolve(import.meta.dir, "../..");
 const EVAL_DIR = join(REPO, "fixtures/eval");
 // v1: the 12 cases of the first baseline. hard: bugs that need unchanged code, bigger diffs, more traps, and cases with no bug.
 // probe: small cases for thread claims, task criteria, invented requirements, and a clean PR (review-quality-2026.md E1).
-export const SETS = { v1: join(EVAL_DIR, "cases"), hard: join(EVAL_DIR, "hard"), probe: join(EVAL_DIR, "probe") } as const;
+// posted: re-review cases whose posted findings have a known re-check verdict (docs/plans/review-v2/recheck-findings.md WP-RK5).
+export const SETS = {
+  v1: join(EVAL_DIR, "cases"),
+  hard: join(EVAL_DIR, "hard"),
+  probe: join(EVAL_DIR, "probe"),
+  posted: join(EVAL_DIR, "posted"),
+} as const;
 export type FixtureSet = keyof typeof SETS;
 // local: the set from your own decisions (docs/eval/local.md). It holds company code, so it never enters git.
 export type EvalSet = FixtureSet | "local";
@@ -97,14 +103,18 @@ export const evalExtra = z.object({ ...spot, note: z.string().min(1), ...gold, c
 // you (the check refuted it, or a fix commit closed it). resolved: posted only, the later state of its thread, or null when no thread
 // exists. payload: the stored finding as review_item.payload_json holds it.
 export const earlierStatuses = ["open", "posted", "discarded", "dropped"] as const;
-export const evalEarlier = z.object({
-  id: z.string().min(1),
-  ...spot,
-  status: z.enum(earlierStatuses),
-  resolved: z.boolean().nullable(),
-  body: z.string(),
-  payload: finding.loose(),
-});
+// recheck: set posted only. The right verdict of the re-check phase for a posted finding (recheck-findings.md section 6.5).
+export const evalEarlier = z
+  .object({
+    id: z.string().min(1),
+    ...spot,
+    status: z.enum(earlierStatuses),
+    resolved: z.boolean().nullable(),
+    body: z.string(),
+    payload: finding.loose(),
+    recheck: z.enum(recheckVerdicts).optional(),
+  })
+  .refine((e) => e.recheck === undefined || e.status === "posted", { message: "recheck needs status posted.", path: ["recheck"] });
 const rereviewBlock = z.object({ earlier: z.array(evalEarlier).min(1) });
 // The user and the PR author of the PR row that run.ts seeds. local.ts gives the people of a thread placeholders that differ from both.
 export const EVAL_USER = "eval-reviewer";
