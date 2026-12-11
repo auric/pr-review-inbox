@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Explain: when the shown result is for an older commit, "Add as draft" on a risk is off, and a line above the risks says to run Explain again.
 - Review profiles: one profile is open at a time. A click on its header opens it. A closed profile shows its kind, "Shipped", "Shipped, N edits", or "Yours", and one summary line. It also names a field that is not saved and a missing skill or MCP server. "Kind" (Review or Explain) replaces the check box "Explain only". An Explain profile hides Checks, Show, Reviewer agents, and the check step, and keeps their values. A line at the top of the open profile names your edits of a shipped profile. When a shipped value of an edited field changes, the header shows "1 update". "See the changes" replaces "View". Add and Duplicate open the new profile.
 - Review profiles: "Show unsure findings" is now a check box under "Show", with the same setting. The Experimental fold lists its six switches with the measured ones first, and a first line says that none has a proven gain. The helps of "Stacked PRs", "Submodule changes", and "Thorough review" show the measured result.
 - Review brief: the profile picker lists only the review profiles, because Explain has its own page. "Run setup" names the switches of the profile that are on, such as "Thorough review. 2 experimental switches."

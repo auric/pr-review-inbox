@@ -44,7 +44,7 @@ import { failText, prKey } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
 import { useAddRisk, useExplain, useStartExplain } from "./data";
 import { linesText, parseDiffLink, placeText, riskLink } from "./links";
-import { type ExplainView, explainMarkdown, explainProfiles, explainView, headText, ROLE_LABEL, soFar } from "./model";
+import { type ExplainView, explainMarkdown, explainProfiles, explainView, headText, ROLE_LABEL, riskAddBlock, soFar } from "./model";
 
 const icon = "size-[15px] shrink-0";
 const linkish =
@@ -113,6 +113,7 @@ export function ExplainPage(props: {
   const risks: RiskDrafts = {
     added: (k) => runItems?.find((x) => x.kind === "finding" && (x.payload as FindingPayload).fromExplain === k),
     busy: addRisk.isPending ? (addRisk.variables?.risk ?? null) : null,
+    blocked: v.shown ? riskAddBlock(v.shown.run) : null,
     add: (k) => {
       if (shownRun === null || addRisk.isPending) return;
       addRisk.mutate(
@@ -412,7 +413,13 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 // spec.md AC-B480 to AC-B482. added: the finding item that risk k made, else undefined. busy: the risk of the add that is out.
-type RiskDrafts = { added: (k: number) => ReviewItemDto | undefined; busy: number | null; add: (k: number) => void };
+// blocked: the reason that a new add cannot succeed, else null.
+type RiskDrafts = {
+  added: (k: number) => ReviewItemDto | undefined;
+  busy: number | null;
+  blocked: string | null;
+  add: (k: number) => void;
+};
 
 // One button for both states, so the focus stays on it after the add. The draft posts only after Accept and the Post click.
 function RiskDraftButton({ k, drafts, onDrafts }: { k: number; drafts: RiskDrafts; onDrafts: () => void }) {
@@ -421,8 +428,10 @@ function RiskDraftButton({ k, drafts, onDrafts }: { k: number; drafts: RiskDraft
     <button
       type="button"
       data-risk-draft={it ? "added" : "add"}
-      className={cn(linkish, "font-normal")}
-      // aria-disabled, not disabled: a disabled button drops the focus while the add is out.
+      className={cn(linkish, "font-normal disabled:no-underline")}
+      disabled={!it && drafts.blocked !== null}
+      aria-describedby={!it && drafts.blocked !== null ? "ex-risks-old" : undefined}
+      // A busy add uses aria-disabled, not disabled: a disabled button drops the focus while the add is out.
       aria-disabled={drafts.busy === k || undefined}
       aria-label={
         it ? "In Drafts, marked From Explain. Go to the drafts." : "Add as draft. Nothing posts until you accept it and click Post."
@@ -478,6 +487,11 @@ function Walk(props: {
       )}
       {r.risks.length > 0 && (
         <Section id="ex-risks" title="Risks">
+          {drafts.blocked && r.risks.some((x, i) => x.draft && riskLink(x) && !drafts.added(i)) && (
+            <p id="ex-risks-old" data-risk-draft-blocked className="m-0 text-sm text-ink-2">
+              {drafts.blocked}
+            </p>
+          )}
           <ul className="m-0 grid list-none gap-2.5 p-0">
             {r.risks.map((x, i) => {
               const l = riskLink(x);

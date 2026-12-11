@@ -10,7 +10,16 @@ import { diffLinkOk } from "../../src/server/review/judge";
 import type { ExplainDto, ProfileDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
 import type { ExplainResult } from "../../src/shared/review";
 import { linesText, parseDiffLink, placeText, riskLink } from "../../src/web/explain/links";
-import { AGAIN, explainMarkdown, explainProfiles, explainView, START, soFar } from "../../src/web/explain/model";
+import {
+  AGAIN,
+  explainMarkdown,
+  explainProfiles,
+  explainView,
+  OLD_HEAD_RISKS,
+  riskAddBlock,
+  START,
+  soFar,
+} from "../../src/web/explain/model";
 import { Markdown } from "../../src/web/pr/Markdown";
 import { latestExplain, runLine, withQuestions } from "../../src/web/review/model";
 
@@ -187,6 +196,18 @@ describe("the status of the page (spec.md sections 3.1 and 7.1)", () => {
     const v = explainView({ run: run({ stale: { source: true, target: false } }), result: RESULT }, "Claude");
     expect([v.kind, v.sentence, v.primary]).toEqual(["stale", "The PR changed after this walkthrough.", AGAIN]);
     expect(v.shown?.result).toBe(RESULT);
+  });
+
+  test("a result for an older source head blocks a new risk draft, as the server does; a moved target alone does not", () => {
+    expect(riskAddBlock(run({ stale: { source: true, target: false } }))).toBe(OLD_HEAD_RISKS);
+    expect(riskAddBlock(run({ stale: { source: false, target: true } }))).toBeNull();
+    expect(riskAddBlock(run())).toBeNull();
+    // A running run shows the earlier result, so its source head decides.
+    const v = explainView(
+      { run: run({ status: "running" }), result: null, previous: { run: run({ stale: { source: true, target: true } }), result: RESULT } },
+      "Claude",
+    );
+    expect(v.shown && riskAddBlock(v.shown.run)).toBe(OLD_HEAD_RISKS);
   });
 
   test("a running run names the actor and shows the earlier walkthrough meanwhile", () => {

@@ -63,6 +63,10 @@ export function soFar(startedAt: number, now: number): string {
 
 export const headText = (run: RunDto) => `Head ${shortHash(run.sourceHead)}`;
 
+// The server refuses a risk draft of a run at an older source head with 409 (explain-draft.ts), so the page offers no add.
+export const OLD_HEAD_RISKS = "This Explain result is for an older commit. Run Explain again to add its risks as drafts.";
+export const riskAddBlock = (run: RunDto): string | null => (run.stale?.source ? OLD_HEAD_RISKS : null);
+
 // The Explain profiles and the one that a start uses. Order: the profile of the shown run, the brief profile, the first one.
 // The server picks the brief profile or the first one when the start names none (jobs.ts startExplain).
 export function explainProfiles(
