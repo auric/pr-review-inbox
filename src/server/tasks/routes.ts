@@ -190,6 +190,11 @@ export function createTaskRoutes(opts: {
   const kick = (db: NonNullable<ReturnType<typeof openDb>>, id: number) => {
     if (startable(db, id)) loop.build(db, id);
   };
+  // spec.md section 6.20.10: the base check after the merge of a lower part tells how it merged (TaskPartDto.lower).
+  const checkLower = (db: NonNullable<ReturnType<typeof openDb>>, id: number) => {
+    if (lowerUnread(db, id))
+      void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check after a merge failed: ${noUrl((e as Error).message)}`));
+  };
   opts.sync?.onTaskPrs?.(async (prs) => {
     const db = openDb();
     if (!db) return;
@@ -197,9 +202,7 @@ export function createTaskRoutes(opts: {
     if (moved.length) opts.live.broadcast("changed", { tasks: moved });
     for (const id of moved) {
       kick(db, id);
-      // spec.md section 6.20.10: the base check after the merge of a lower part tells how it merged (TaskPartDto.lower).
-      if (lowerUnread(db, id))
-        void loop.checkBases(db, id).catch((e) => log(`Task ${id}: the base check after a merge failed: ${noUrl((e as Error).message)}`));
+      checkLower(db, id);
     }
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });
@@ -358,11 +361,12 @@ export function createTaskRoutes(opts: {
         const { id } = c.req.valid("param");
         const r = tasks.reopen(db, id, c.req.valid("json"));
         if (!("task" in r) || r.status !== 200) return answer(c, r);
-        syncParts(
+        const moved = syncParts(
           db,
           r.task.parts.flatMap((p) => (p.pr === null ? [] : [p.pr])),
         );
         loop.reopened(id);
+        for (const m of moved) checkLower(db, m);
         const t = taskRow(db, id);
         return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
       })

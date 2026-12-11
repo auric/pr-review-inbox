@@ -15,7 +15,8 @@ export type RiskDraftResult =
   | { status: 409; error: string };
 
 const SQL = {
-  run: "SELECT id, explain_json FROM review_run WHERE id = $run AND pr = $pr AND kind = 'explain'",
+  run: `SELECT r.id, r.explain_json, r.source_head, p.source_head AS pr_head FROM review_run r JOIN pull_request p ON p.id = r.pr
+    WHERE r.id = $run AND r.pr = $pr AND r.kind = 'explain'`,
   // The run whose questions the Drafts list shows (web/review/model.ts latestExplain).
   newest: `SELECT id FROM review_run WHERE pr = $pr AND kind = 'explain' AND status IN ('completed', 'incomplete')
     ORDER BY id DESC LIMIT 1`,
@@ -26,7 +27,12 @@ const SQL = {
 
 // risk: the index in explain_json risks. A second call returns the item of the first call.
 export function riskDraft(db: Database, pr: number, run: number, risk: number): RiskDraftResult {
-  const row = db.query(SQL.run).get({ pr, run }) as { id: number; explain_json: string | null } | null;
+  const row = db.query(SQL.run).get({ pr, run }) as {
+    id: number;
+    explain_json: string | null;
+    source_head: string | null;
+    pr_head: string | null;
+  } | null;
   if (!row) return { status: 404, error: "Explain run not found." };
   const newest = db.query(SQL.newest).get({ pr }) as { id: number } | null;
   if (newest?.id !== row.id) return { status: 409, error: "A newer Explain result exists. Open it first." };
@@ -44,6 +50,9 @@ export function riskDraft(db: Database, pr: number, run: number, risk: number): 
   const add = db.transaction((): RiskDraftResult => {
     const had = db.query(SQL.draft).get({ run, risk }) as ItemRow | null;
     if (had) return { status: 200, item: toItemDto(had), pr };
+    // A draft at an older head could never post (outbox.ts blockedDrafts), so the user runs Explain again first.
+    if (row.source_head !== row.pr_head)
+      return { status: 409, error: "The head changed since this Explain result. Run Explain again, then add the new risk." };
     // Explain gives no severity, confidence, or evidence. minor and medium add no Nit or "Can you check this?" lead to the post.
     const f: FindingPayload = {
       path: r.path as string,

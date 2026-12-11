@@ -676,4 +676,20 @@ describe("Add as draft of a risk (spec.md AC-B480 to AC-B482)", () => {
     },
     SLOW,
   );
+
+  test(
+    "an Explain run at an older head adds no draft: a draft there could never post",
+    async () => {
+      const h = await setup();
+      const d = await h.finish((await h.start()).body.id);
+      await h.push();
+      const r = await h.json<ApiError>(`/api/prs/${h.pr}/explain/risks/0/draft`, { body: { run: d.run.id } });
+      expect(r).toEqual({
+        status: 409,
+        body: { error: "The head changed since this Explain result. Run Explain again, then add the new risk." },
+      });
+      expect((await h.finish(d.run.id)).items.map((i) => i.kind)).toEqual(["question"]);
+    },
+    SLOW,
+  );
 });

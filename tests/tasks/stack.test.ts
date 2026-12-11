@@ -776,4 +776,31 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
     },
     SLOW,
   );
+
+  // spec.md sections 6.20.10 and 6.35: the sync skips a done task, so Reopen runs the base check that the sync would run after the merge.
+  test(
+    "Reopen of a closed ready task whose lower part merged meanwhile runs the base check, so the upper part tells how the lower part merged",
+    async () => {
+      const s = await setup();
+      const app = createApp({ port: PORT, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+      const post = async (path: string) => {
+        const res = await app.request(`${ORIGIN}/api/tasks/${s.task}${path}`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ version: s.t().version }),
+        });
+        return { status: res.status, body: (await res.json()) as { state: string } };
+      };
+      s.db.query("UPDATE task SET state = 'ready' WHERE id = $id").run({ id: s.task });
+      expect((await post("/close")).body.state).toBe("done");
+      await s.mergeA({ squash: false });
+      s.merged("pr");
+      expect(s.lowerOfPart(s.pB)).toBeNull();
+      expect((await post("/reopen")).status).toBe(200);
+      const end = Date.now() + 60_000;
+      while (s.lowerOfPart(s.pB) === null && Date.now() < end) await Bun.sleep(50);
+      expect(s.lowerOfPart(s.pB)).toEqual({ key: "ABC-11", how: "merge" });
+    },
+    SLOW,
+  );
 });
