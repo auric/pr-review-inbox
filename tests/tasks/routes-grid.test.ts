@@ -92,6 +92,7 @@ const ROUTES: Route[] = [
   { name: "fix", method: "POST", pattern: "parts/:part/fix", body: {} },
   // ps6-ps7-plan.md section 3: no seeded part has a PR of the app, so each state answers 409.
   { name: "comments", method: "POST", pattern: "parts/:part/comments", body: { threads: [101] } },
+  { name: "ci", method: "POST", pattern: "parts/:part/ci", body: { log: "Build failed." } },
   { name: "base", method: "PUT", pattern: "base", body: { branch: "main" } },
   { name: "file", method: "PUT", pattern: "files/:att", body: { include: true }, versioned: false },
   // task-builder-v2.md section 11.4: the seeded checklist row is done, so Reopen is a valid event in each state that is not final.

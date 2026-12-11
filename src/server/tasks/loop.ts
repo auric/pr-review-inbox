@@ -13,7 +13,14 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { initialTransition, transition } from "xstate";
 import { indentBlock, oneLine } from "../../shared/consult";
-import type { TaskAllowInput, TaskAnswersInput, TaskCommandsInput, TaskCommentsInput, TaskResumeInput } from "../../shared/dto";
+import type {
+  TaskAllowInput,
+  TaskAnswersInput,
+  TaskCiInput,
+  TaskCommandsInput,
+  TaskCommentsInput,
+  TaskResumeInput,
+} from "../../shared/dto";
 import { shortHash } from "../../shared/outcome";
 import type { FindingPayload } from "../../shared/review";
 import { LIMIT_HINTS, type RunCut } from "../../shared/run-log";
@@ -27,10 +34,12 @@ import {
   DEFAULT_TEST_GLOBS,
   FAILURE_TAIL,
   type ImplementResult,
+  type InstructCi,
   type InstructComments,
   type InstructDetail,
   LARGE_REPOS_TEXT,
   limitText,
+  OUTPUT_TAIL,
   PART_STATE_TEXT,
   type PartState,
   REPAIR_MAX,
@@ -54,6 +63,7 @@ import {
   updateDetail,
 } from "../../shared/task";
 import { foundOf } from "../context/task-file";
+import { buildOf } from "../inbox/builds";
 import type { Live } from "../live";
 import { log } from "../log";
 import { removePathSync } from "../remove";
@@ -530,6 +540,45 @@ export function quoteFound(quote: string, commands: readonly { tail: string }[])
   const norm = (s: string) => Bun.stripANSI(s.replaceAll("\r\n", "\n"));
   const q = norm(quote).trim();
   return q !== "" && commands.some((c) => norm(c.tail).includes(q));
+}
+
+// ps6-ps7-plan.md section 5, PS7a: the notes of a ci run, and the refusals of the ci route (section 3).
+export const CI_QUOTE_LOST = "The app did not find this line in the log.";
+export const CI_NO_CAUSE = "Claude gave no cause.";
+export const CI_PUSH_FIRST = "Push the new commits first.";
+export const CI_NOT_FAILED = "The build of the newest commit did not fail.";
+export const CI_STOPPED = "Stopped. The app undid the work on the red build.";
+
+// The last max bytes of text. The cut skips UTF-8 continuation bytes, so no character breaks.
+export function tailText(text: string, max: number): string {
+  const b = Buffer.from(text);
+  if (b.length <= max) return text;
+  let at = b.length - max;
+  while (at < b.length && ((b[at] as number) & 0xc0) === 0x80) at++;
+  return b.subarray(at).toString();
+}
+
+// The log as context/ci-log.md shows it, without the indent. indentBlock breaks lines at a bare CR and drops control characters, so
+// the quote check must use this text and not the stored log.
+export function ciLogBody(text: string | null): string {
+  return indentBlock(Bun.stripANSI((text ?? "").replaceAll("\r\n", "\n")).trimEnd()).replaceAll(/^ {4}/gm, "");
+}
+
+// AC-B401: context/ci-log.md of a ci run.
+export function ciLogFile(ci: InstructCi): ContextFile {
+  const log = ciLogBody(ci.text);
+  const build = ci.build ? ` "${oneLine(ci.build.name)}"` : "";
+  return {
+    name: "ci-log.md",
+    text: [
+      "# Build log",
+      "",
+      `The build${build} of commit ${shortHash(ci.head)} failed. This is the end of its log, at most the last ${OUTPUT_TAIL / 1024} KB. Each line has a 4-space indent.`,
+      "",
+      indentBlock(log || "(no log)"),
+      "",
+    ].join("\n"),
+  };
 }
 
 type Point = { id: number; payload: FindingPayload };
@@ -1965,6 +2014,17 @@ export function createLoop(opts: LoopOptions) {
     })();
   }
 
+  // AC-B401 and AC-B404: Claude's cause of the red build, kept in the run row. The quote counts only when ci-log.md holds it.
+  function judgeCi(c: Ctx, r: { step: number; result: ImplementResult }, ci: InstructCi) {
+    const got = r.result.ci;
+    const found = got !== null && quoteFound(got.quote, [{ tail: ciLogBody(ci.text) }]);
+    const d = stepDetailOf(c.db, r.step);
+    patchStep(c.db, r.step, {
+      instruct: { ...(d.instruct as InstructDetail), ci: { ...ci, result: got && { cause: got.cause, quote: got.quote, found } } },
+      notes: [...d.notes, ...(got === null ? [CI_NO_CAUSE] : found ? [] : [CI_QUOTE_LOST])],
+    });
+  }
+
   // The checks on the part base (spec.md section 6.7, Baseline), or null before they ran.
   function baselineOf(c: Ctx): BaseRun[] | null {
     const r = c.db.query(Q.baseline).get({ part: c.part.id }) as { detail_json: string } | null;
@@ -2765,7 +2825,8 @@ export function createLoop(opts: LoopOptions) {
   // item pushback runs "Fix it anyway" with the points in its findings (pushback.md section 6.23.6). A run that changes no file gives
   // back the reason before the follow-up and returns false. Else the gate and one commit follow. The push-backs of a fix row get their
   // questions at the end (AC-B363). An instruct row with purpose comments runs the sent PR threads in context/comments.md (ps6-ps7-plan.md
-  // section 4, PS6-B). The phase is following at the start and idle at the end.
+  // section 4, PS6-B). An instruct row with purpose ci runs the build log in context/ci-log.md (section 5, PS7a). The phase is following
+  // at the start and idle at the end.
   async function followRun(c: Ctx): Promise<boolean> {
     const q = c.db.query(Q.follow).get({ part: c.part.id }) as { id: number; kind: StepMode; item: string };
     const moved = c.db.query(Q.renew).get({ id: q.id, part: c.part.id, task: c.id, now: now() }) as { id: number } | null;
@@ -2773,8 +2834,9 @@ export function createLoop(opts: LoopOptions) {
     c.follow ??= f.id;
     const info = stepDetailOf(c.db, f.id).instruct;
     const k = info?.purpose === "comments" ? info.comments : null;
+    const ci = info?.purpose === "ci" ? info.ci : null;
     const allow = allFiles(c);
-    const step = (a: number) => partStepFile(c.plan, c.plan.parts, k ? "comments" : info ? "instruct" : "review", a);
+    const step = (a: number) => partStepFile(c.plan, c.plan.parts, k ? "comments" : ci ? "ci" : info ? "instruct" : "review", a);
     const forced = f.item === "pushback";
     const points: Point[] = info
       ? []
@@ -2795,12 +2857,15 @@ export function createLoop(opts: LoopOptions) {
       f.item,
       k
         ? { allow, step, row: f.id, failure: commentsOf(c, k), purpose: "comments" }
-        : info
-          ? { allow, step, row: f.id, instructions: info.text, purpose: "message" }
-          : { allow, step, row: f.id, failure: reviewFailure(points), purpose: forced ? "review" : "points", points: true },
+        : ci
+          ? { allow, step, row: f.id, failure: ciLogFile(ci), purpose: "ci" }
+          : info
+            ? { allow, step, row: f.id, instructions: info.text, purpose: "message" }
+            : { allow, step, row: f.id, failure: reviewFailure(points), purpose: forced ? "review" : "points", points: true },
     );
     const back = info ? [] : judgePoints(c, r, points, forced);
     if (k) judgeComments(c, r, k);
+    if (ci) judgeCi(c, r, ci);
     // The run row holds the verdicts now, so each patch reads it again.
     const ran = () => stepDetailOf(c.db, r.step).instruct ?? (info as InstructDetail);
     if (!r.changed.length || r.unchanged) {
@@ -2819,11 +2884,13 @@ export function createLoop(opts: LoopOptions) {
     send(c, { type: "RUN_DONE" });
     const subject = k
       ? `Address the PR comments of part ${c.part.ord}`
-      : info
-        ? firstLine(info.text)
-        : forced
-          ? `Fix the chosen review points of part ${c.part.ord}`
-          : `Fix the small review points of part ${c.part.ord}`;
+      : ci
+        ? `Fix the build of part ${c.part.ord}`
+        : info
+          ? firstLine(info.text)
+          : forced
+            ? `Fix the chosen review points of part ${c.part.ord}`
+            : `Fix the small review points of part ${c.part.ord}`;
     // ps4-plan.md section 2.5: a fix row of the gate maps to fixing, so its item is no follow-up item.
     const done = await checkGate(c, { check: info ? f.item : "checks", commit: f.item, subject: `${c.label}: ${subject}`, step });
     if (info) patchStep(c.db, r.step, { instruct: { ...ran(), result: "done", committed: true } });
@@ -3220,6 +3287,7 @@ export function createLoop(opts: LoopOptions) {
           result: null,
           committed: false,
           comments: info.comments && { ...info.comments, verdicts: null, drafted: false },
+          ci: info.ci && { ...info.ci, result: null },
         },
       });
     // pushback.md section 6.23.6: the points of "Fix it anyway".
@@ -3400,9 +3468,11 @@ export function createLoop(opts: LoopOptions) {
       ? "Stopped after the commit. The own review did not run."
       : info?.comments
         ? "Stopped. The app undid the work on the PR comments, so it wrote no Fixed-in draft."
-        : info
-          ? "Stopped. Your instructions changed nothing. The text is back in the box."
-          : "Stopped. The fix changed nothing.";
+        : info?.ci
+          ? CI_STOPPED
+          : info
+            ? "Stopped. Your instructions changed nothing. The text is back in the box."
+            : "Stopped. The fix changed nothing.";
     db.transaction(() => {
       if (isOpen(db, f.id)) endStep(db, f.id, "cancelled", {}, now());
       const d = stepDetailOf(db, f.id);
@@ -4720,6 +4790,52 @@ export function createLoop(opts: LoopOptions) {
             committed: false,
             purpose: "comments",
             comments: { pr, run: sorted.run, threads, verdicts: null, drafted: false },
+          },
+        });
+        setBlocked(db, { task: id, version: t.version }, null, now());
+      })();
+      goPart(db, id, partId);
+      changed(id);
+      return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3, AC-B400): the pasted end of the log of a failed build goes to the
+    // part session as one waiting instruct row with purpose ci. The build must be the build of the pushed head. The log goes only into
+    // context/ci-log.md, never into the prompt.
+    ci(db: Database, id: number, partId: number, input: TaskCiInput): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const part = parts(db, id).find((p) => p.id === partId);
+      const pr = (db.query(Q.partPr).get({ id: partId }) as { pr: number | null } | null)?.pr ?? null;
+      const live = pr === null ? null : liveTaskPart(db, pr);
+      if (!part || pr === null || !live?.main || live.part !== partId) return conflict(db, id, NO_TASK_PR);
+      if (part.head !== part.pushed) return conflict(db, id, CI_PUSH_FIRST);
+      const build = buildOf(db, pr);
+      if (!build || build.head !== part.pushed || build.counts.failed === 0) return conflict(db, id, CI_NOT_FAILED);
+      const target = instructTarget(db, t, partId);
+      if ("error" in target) return conflict(db, id, target.error);
+      if (drivers.has(id)) return conflict(db, id, WORKING);
+      const failed = build.builds?.find((b) => b.state === "FAILED") ?? null;
+      db.transaction(() => {
+        const n = (db.query(Q.sends).get({ task: id, kind: "instruct" }) as { n: number }).n + 1;
+        const r = insertStep(db, { task: id, part: partId, kind: "instruct", item: `B${n}`, state: "waiting" }, now());
+        patchStep(db, r, {
+          instruct: {
+            text: `Fix the build of part ${part.ord}`,
+            part: partId,
+            blockedBefore: blockedOf(t),
+            result: null,
+            committed: false,
+            purpose: "ci",
+            comments: null,
+            ci: {
+              pr,
+              head: build.head,
+              build: failed && { name: failed.name, url: failed.url },
+              source: "paste",
+              text: tailText(input.log, OUTPUT_TAIL),
+              result: null,
+            },
           },
         });
         setBlocked(db, { task: id, version: t.version }, null, now());

@@ -46,6 +46,8 @@ import {
   allowProposal,
   BASH_TIMEOUT_MAX_SEC,
   BUILDS_AT_ONCE_CAP,
+  CI_PASTE_MAX,
+  type CiCause,
   COMMAND_CHANGES_MAX,
   type CommandProposal,
   commandId,
@@ -1889,6 +1891,9 @@ export const taskCommentsInput = z.object({
     .refine((t) => new Set(t).size === t.length, { message: "Give each thread once." }),
 });
 export type TaskCommentsInput = z.infer<typeof taskCommentsInput>;
+// POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3): the end of the log of the failed build, as the user pasted it.
+export const taskCiInput = z.object({ version, log: z.string().trim().min(1).max(CI_PASTE_MAX) });
+export type TaskCiInput = z.infer<typeof taskCiInput>;
 // POST /api/tasks/:id/allow (spec.md section 6.21): one choice for each pattern that the step asks for. shellWarning: the first-use
 // warning of the commands that Claude runs is accepted.
 export const taskAllowInput = z.object({
@@ -2040,6 +2045,11 @@ export type TaskPartDto = {
     } | null;
     accepted: number;
   } | null;
+  // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
+  // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the
+  // log holds the quote. changed: true when the run committed its change, false when it changed no file, null otherwise (waiting,
+  // running, stopped, failed, or red checks).
+  ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null;
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a

@@ -403,6 +403,13 @@ export const echoImplement = () => ({
   coverage: NO_COVERAGE,
 });
 
+// The implement result of a ci run (ps6-ps7-plan.md section 5, PS7a): cause code, and the last indented log line of ./context/ci-log.md
+// as the quote, within the 500 characters of the schema.
+export function echoCi(file: string) {
+  const last = file.split("\n").findLast((l) => l.startsWith("    ") && l.trim()) ?? "";
+  return { ...echoImplement(), ci: { cause: "code", quote: last.trim().slice(0, 500) } };
+}
+
 // A critic result with no findings.
 export const echoCritic = () => ({
   summary: "Echo: no critic points.",
@@ -764,7 +771,7 @@ async function main() {
     if (kind === "spec") return s.spec ?? echoSpec();
     if (kind === "planCheck") return s.planCheck ?? { summary: "Echo: the plan fits the code.", problems: [], coverage: NO_COVERAGE };
     if (kind === "implement") {
-      const r = (s.implement ?? echoImplement()) as { points?: unknown[] };
+      const r = (s.implement ?? (key === "implement:ci" ? echoCi(context["ci-log.md"] ?? "") : echoImplement())) as { points?: unknown[] };
       const judge = s.pointVerdicts ?? [];
       if (!judge.length) return r;
       const ids = [...(context["failure.md"] ?? "").matchAll(/^## Point (\d+):/gm)].map((m) => Number(m[1]));

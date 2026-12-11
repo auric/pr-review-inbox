@@ -806,8 +806,28 @@ export const taskSettings = z.object({
 export type TaskSettings = z.infer<typeof taskSettings>;
 
 // docs/plans/review-v2/ps6-ps7-plan.md section 1 item 1: why an instruct step runs. message: the text of "Tell Claude". comments: the
-// sorted PR comments of a task PR.
-export const INSTRUCT_PURPOSES = ["message", "comments"] as const;
+// sorted PR comments of a task PR. ci: the log of a failed build of a task PR.
+export const INSTRUCT_PURPOSES = ["message", "comments", "ci"] as const;
+// part-session.md section 2.3: the causes of a red build in implementResult.ci.
+export const CI_CAUSES = ["code", "test", "infra", "unknown"] as const;
+export type CiCause = (typeof CI_CAUSES)[number];
+// ps6-ps7-plan.md section 3: the characters of one pasted build log. The run keeps only its last OUTPUT_TAIL bytes.
+export const CI_PASTE_MAX = 1_000_000;
+// ps6-ps7-plan.md section 5, PS7a: the red build of a ci run. head: the pushed commit whose build failed. build: the first failed status
+// of that commit. text: the end of the log, at most OUTPUT_TAIL bytes; null until a server read (PS7b). result: Claude's cause and quote,
+// and whether the log holds the quote; null before the run ended, or when Claude gave no cause.
+export const instructCi = z.object({
+  pr: z.number().int(),
+  head: z.string(),
+  build: z.object({ name: z.string(), url: z.string().nullable() }).nullable(),
+  source: z.enum(["paste", "server"]),
+  text: z.string().nullable(),
+  result: z
+    .object({ cause: z.enum(CI_CAUSES), quote: z.string(), found: z.boolean() })
+    .nullable()
+    .default(null),
+});
+export type InstructCi = z.infer<typeof instructCi>;
 // The comments of a comment run. run: the reply run that sorted them; it owns the drafts. group: the group of the sort, null for none.
 // verdicts: Claude's verdict per thread, null before the run ended. drafted: the run wrote its "Fixed in" drafts, or never will.
 export const instructComments = z.object({
@@ -832,6 +852,7 @@ export const instructDetail = z.object({
   committed: z.boolean().default(false),
   purpose: z.enum(INSTRUCT_PURPOSES).default("message"),
   comments: instructComments.nullable().default(null),
+  ci: instructCi.nullable().default(null),
 });
 export type InstructDetail = z.infer<typeof instructDetail>;
 
@@ -1326,7 +1347,7 @@ export const implementResult = z.object({
     .max(MAX_FINDINGS)
     .default([]),
   ci: z
-    .object({ cause: z.enum(["code", "test", "infra", "unknown"]), quote: z.string().max(500) })
+    .object({ cause: z.enum(CI_CAUSES), quote: z.string().max(500) })
     .nullable()
     .default(null),
   // task-builder-v2.md section 6.3: a fix run of red checks says that the fault is outside the code. quote: a line of the check output.

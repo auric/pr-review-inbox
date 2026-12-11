@@ -623,6 +623,8 @@ const Q = {
     ON CONFLICT (pr, key) DO UPDATE SET source = excluded.source, json = excluded.json, fetched_at = excluded.fetched_at`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   partPr: "SELECT state, reviewers_json FROM pull_request WHERE id = $id",
+  ciRow: `SELECT id, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
+    AND json_extract(detail_json, '$.instruct.purpose') = 'ci' ORDER BY id DESC LIMIT 1`,
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
   codeParts: `SELECT p.ord, p.state, pr.state AS pr_state FROM task_part p LEFT JOIN pull_request pr ON pr.id = p.pr
     WHERE p.task = $id AND p.kind <> 'spec' ORDER BY p.ord`,
@@ -1582,6 +1584,16 @@ function needsBaseOf(steps: { kind: string; state: string; detail: StepDetail }[
   return null;
 }
 
+// TaskPartDto.ci (ps6-ps7-plan.md section 5, PS7a): the newest ci follow-up row of the part.
+function partCi(db: Database, part: number): TaskPartDto["ci"] {
+  const row = db.query(Q.ciRow).get({ part }) as { id: number; detail_json: string } | null;
+  const info = row && stepDetail.parse(JSON.parse(row.detail_json)).instruct;
+  if (!row || !info?.ci) return null;
+  const r = info.ci.result;
+  const changed = info.result === "done" ? true : info.result === "no_change" ? false : null;
+  return { step: row.id, head: info.ci.head, cause: r?.cause ?? null, quote: r?.quote ?? null, found: r?.found ?? false, changed };
+}
+
 export function taskDto(db: Database, t: TaskRow): TaskDto {
   const partRows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
   const schedule = scheduleOf(db, t, partRows);
@@ -1622,6 +1634,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       // The routes set both: instructRun from the loop, comments with the user slug.
       instructRun: null,
       comments: null,
+      ci: partCi(db, p.id),
     };
   });
   const docs = docsOf(t);

@@ -31,6 +31,7 @@ import {
   taskAllowInput,
   taskAnswersInput,
   taskBaseInput,
+  taskCiInput,
   taskCommandsInput,
   taskCommentsInput,
   taskCreateInput,
@@ -56,7 +57,7 @@ import {
   taskVersionInput,
 } from "../../shared/dto";
 import { MAX_REPLY_THREADS } from "../../shared/review";
-import { MAX_INSTRUCTION } from "../../shared/task";
+import { CI_PASTE_MAX, MAX_INSTRUCTION } from "../../shared/task";
 import { disposition, FILE_HEADERS } from "../context/routes";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -591,6 +592,19 @@ export function createTaskRoutes(opts: {
           const { id, part } = c.req.valid("param");
           await loop.settle(id);
           return answer(c, loop.comments(db, id, part, c.req.valid("json")));
+        },
+      )
+      // ps6-ps7-plan.md section 3 (PS7a): "Let Claude fix the build" with the pasted end of the build log.
+      .post(
+        "/tasks/:id/parts/:part/ci",
+        partParam,
+        body(taskCiInput, `Give the task version and the end of the build log, at most ${CI_PASTE_MAX} characters.`),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, loop.ci(db, id, part, c.req.valid("json")));
         },
       )
       .get("/tasks/:id/parts/:part/diff", partParam, async (c) => {

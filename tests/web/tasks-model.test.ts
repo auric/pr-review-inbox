@@ -176,6 +176,7 @@ const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
   blocked: null,
   instructRun: null,
   comments: null,
+  ci: null,
   ...o,
 });
 
