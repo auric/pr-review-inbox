@@ -342,6 +342,19 @@ describe("post plan", () => {
     expect(generalText([{ ref: "a.ts:1", body: "T." }], [])).toBe("a.ts:1: T.");
   });
 
+  test("AC-B498: an empty why adds nothing, and a question of several lines stays one list item", () => {
+    expect(generalText([], [{ body: "Q?", why: "" }])).toBe("Q?");
+    expect(
+      generalText(
+        [],
+        [
+          { body: "Does the order matter?\n\nThe reader expects one batch.", why: "" },
+          { body: "Q2?", why: "W." },
+        ],
+      ),
+    ).toBe("Questions:\n\n- Does the order matter?\n  \n  The reader expects one batch.\n- Q2? W.");
+  });
+
   test("duplicate warning: a live root comment by another user on the same path and line", async () => {
     const s = await setup();
     const f = s.finding();

@@ -10,6 +10,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
+  ASK_DRAFTED,
   ASK_WAITS,
   type AskDto,
   alwaysSkillError,
@@ -23,6 +24,7 @@ import {
   type ExplainDto,
   type FixDto,
   type InstructionFileDto,
+  MAX_NOTE,
   MAX_UNREAD_PATHS,
   MOVED_ON,
   type MovedConflict,
@@ -35,6 +37,7 @@ import {
   type RunnerCheckDto,
   type RunPhase,
   type RunSlotsDto,
+  type RunSummary,
   type RunUsage,
   sharesPr,
 } from "../../shared/dto";
@@ -59,11 +62,13 @@ import {
   MAX_OBLIGATIONS,
   MAX_REPLY_THREADS,
   type NoteProposal,
+  type QuestionPayload,
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
   replyJsonSchema,
   rereviewJsonSchema,
   reviewJsonSchema,
+  type Severity,
   type ShownExplain,
   unsureRecheckJsonSchema,
   verifyJsonSchema,
@@ -226,6 +231,8 @@ import {
   markCopy,
   mergeFound,
   mergeRuns,
+  findingItem as newFindingItem,
+  questionItem as newQuestionItem,
   type PlacedObligations,
   placeAnswers,
   placeObligations,
@@ -1241,7 +1248,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(questions?.file ? [questions.file] : []),
       ...(d && talked
         ? [
-            d.kind === "question" ? questionFile(talked) : findingFile(talked, d.thread?.thread ?? null),
+            d.kind === "question" ? questionFile(talked) : findingFile(talked, d.thread?.thread ?? null, d.thread?.shared === true),
             discussionFile(earlierTurns(j.db, d.item, j.id), d.item, d.kind),
           ]
         : []),
@@ -1763,7 +1770,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
     if (reply) return noted(judgeReplies(o, reply, servers, gaps, new Set(liveThreads(j.db, j.pr, null).keys())));
     if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps));
-    if (question !== null) return noted(judgeAsk(o, servers, gaps));
+    if (question !== null) return noted(await judgeAsk(o, servers, gaps, ws));
     if (explain) return noted(await judgeExplain(o, ws, servers, gaps));
     if (describe) return noted(judgeDescribe(o, servers, gaps));
     const rereview = carry && { carry, items: [...current(j.db, earlier), ...carry.posted].map(earlierItem) };
@@ -3284,7 +3291,63 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         run: toRunDto(r, now),
         answer: r.answer,
         parent: r.parent_run,
+        draft: (db.query(SQL.askDraft).get({ run: r.id }) as ItemRow | null)?.id ?? null,
       }));
+    },
+
+    // GET /api/prs/:id/ask-drafts (spec.md section 2.21). null for an unknown PR.
+    askItems(db: Database, pr: number): ReviewItemDto[] | null {
+      if (!prRow(db, pr)) return null;
+      const revs = revisions(db, pr);
+      return (db.query(SQL.askItems).all({ pr }) as ItemRow[]).map((x) => withRevision(x, revs));
+    },
+
+    // docs/plans/review-v2/spec.md section 2.21: "Add as draft" on an answer. The click of the user makes one item with status new in the
+    // ask run: a finding at the anchored place of the answer, else a question. Nothing posts until the user accepts and posts it.
+    askDraft(
+      db: Database,
+      run: number,
+      severity?: Severity,
+    ): { status: 201; item: ReviewItemDto } | { status: 400 | 404 | 409; error: string; item?: ReviewItemDto } {
+      const r = runRow(db, run);
+      if (r?.kind !== "ask" || r.pr === null) return { status: 404, error: "Answer not found." };
+      const answer = r.answer?.trim() ?? "";
+      if (!answer || (r.status !== "completed" && r.status !== "incomplete"))
+        return { status: 409, error: "This question has no answer to add as a draft." };
+      const had = db.query(SQL.askDraft).get({ run }) as ItemRow | null;
+      if (had) return { status: 409, error: ASK_DRAFTED, item: toItemDto(had) };
+      // A draft at an older head could never post (outbox.ts blockedDrafts), so the user asks again first.
+      if (prRow(db, r.pr)?.source_head !== r.source_head)
+        return { status: 409, error: "The head changed since this answer. Ask again, then add the new answer." };
+      // MAX_ANSWER and MAX_NOTE are both 20,000 today. The check keeps a draft within the cap of an edit if one of them changes.
+      if (answer.length > MAX_NOTE) return { status: 409, error: "The answer is longer than a draft can be. Copy the part that you need." };
+      const place = r.summary_json ? (JSON.parse(r.summary_json) as RunSummary).askPlace : undefined;
+      if (place && !severity) return { status: 400, error: "Pick the severity of the finding." };
+      let item: NewItem;
+      if (place && severity) {
+        // The fields that the answer cannot give: the text is unchecked, so the evidence is unverified with medium confidence.
+        const f: FindingPayload = {
+          ...place,
+          severity,
+          category: "Ask",
+          body: answer,
+          evidence: "",
+          evidenceStatus: "unverified",
+          confidence: "medium",
+          agent: null,
+          title: "",
+          trigger: "",
+          rule: "",
+          module: "core",
+          fromAsk: run,
+        };
+        item = newFindingItem(f);
+      } else {
+        const q: QuestionPayload = { text: answer, why: "", fromAsk: run };
+        item = newQuestionItem(q);
+      }
+      const { id } = db.query(`${SQL.item} RETURNING id`).get({ run, ...item }) as { id: number };
+      return { status: 201, item: toItemDto(db.query("SELECT * FROM review_item WHERE id = $id").get({ id }) as ItemRow) };
     },
 
     explain: startExplain,
@@ -3376,9 +3439,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         return { status: 409, error: "Only a finding or a question takes a talk with Claude." };
       const p = JSON.parse(it.payload_json) as Partial<Pick<FindingPayload, "revises" | "path" | "anchor">>;
       if (p.revises !== undefined) return { status: 409, error: `This is a new text for a ${kind}. Use it or keep yours first.` };
-      // Questions post together in one general comment, so a talk cannot draft into its thread.
+      // A talk can keep, reword, or withdraw a question. A posted question can do none of these.
       if (kind === "question" && it.status === "posted")
-        return { status: 409, error: "A posted question takes no talk. Reply in its thread." };
+        return { status: 409, error: "A posted question cannot change. Reply in its thread." };
       const pr = prRow(db, it.pr);
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
@@ -3392,7 +3455,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const thread = it.status === "posted" ? postedThread(db, pr.id, id, settings.config()?.userSlug ?? null) : null;
       // docs/plans/thread-outcome.md section 8: a reply for a draft that the user edited or accepted waits as its revision.
       const cur = thread ? currentDrafts(db, pr.id).get(thread.thread) : undefined;
-      const threads = thread ? [cur && touched(cur) ? { ...thread, revise: cur.id } : thread] : undefined;
+      // spec.md section 2.21: in a shared comment, the draft of the thread can be about another item, so the run never revises it.
+      const threads = thread ? [cur && touched(cur) && !thread.shared ? { ...thread, revise: cur.id } : thread] : undefined;
       const paths = [...new Set([it.path ?? p.path, p.anchor?.oldPath].filter((x): x is string => !!x))];
       const brief = briefOf(db, pr.id);
       const profile = profileOf(settings.profiles(), brief.profile);

@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from "../../shared/dto";
+import { useAskDrafts } from "../ask/data";
 import { type ConsultUi, useConsult } from "../consult/Consult";
 import type { Card } from "../diff/model";
 import { type FixUi, useFix } from "../fix/FixBar";
@@ -19,7 +20,7 @@ import { usePosts } from "../publish/data";
 import type { Hints } from "../shell/Hint";
 import { failText, prKey } from "../shell/model";
 import { BriefComposer, ReviewButton } from "./Brief";
-import { Talk, type TalkCtx, ThreadTalk } from "./Discuss";
+import { Talk, type TalkCtx, TalkMenu, ThreadTalk } from "./Discuss";
 import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
@@ -161,7 +162,8 @@ export function useReview(
   const detail = detailOf(latest, run.data);
   const reviewItems = detail?.items ?? NO_ITEMS;
   const explainItems = explained.data?.run.id === explainRun?.id ? explained.data?.items : undefined;
-  const items = useMemo(() => withQuestions(reviewItems, explainItems), [reviewItems, explainItems]);
+  const askItems = useAskDrafts(pr.id).data;
+  const items = useMemo(() => withQuestions(reviewItems, explainItems, askItems), [reviewItems, explainItems, askItems]);
   const replyItems = replies.data ?? NO_ITEMS;
   const summary = detail?.run.summary;
   const tr = useTriage(pr, { meta, items, summary, replyItems, threads: o.threads, announce: o.announce, focusAfter });
@@ -242,7 +244,8 @@ export function useReview(
   // ---------- Talks about findings (docs/plans/review-v2/spec.md section 2.1) ----------
   // items: the findings with an open talk under their card. threads: the threads of posted findings with an open talk under them.
   const [talkItems, setTalkItems] = useState<ReadonlySet<number>>(() => new Set());
-  const [talkThreadIds, setTalkThreadIds] = useState<ReadonlySet<number>>(() => new Set());
+  // The posted findings with an open talk under their thread (spec.md section 2.21: a general comment can have several).
+  const [talkPosted, setTalkPosted] = useState<ReadonlySet<number>>(() => new Set());
   const posts = usePosts(pr.id).data;
   const talkable = useMemo(() => talkThreads(posts), [posts]);
   const onBrief = useRef(st.openBrief);
@@ -289,33 +292,35 @@ export function useReview(
     }
     return out;
   }, [talkItems, ds, qs, talkCtx, focusAfter]);
-  const openThreadTalk = (thread: number) => {
-    const t = talkable.get(thread);
-    if (!t) return;
+  const openThreadTalk = (thread: number, item: number) => {
+    if (!talkable.get(thread)?.items.includes(item)) return;
     o.show([thread]);
-    setTalkThreadIds((s) => (s.has(thread) ? s : new Set(s).add(thread)));
-    focusAfter({ id: boxOf(t.item), block: "nearest", flash: false });
+    setTalkPosted((s) => (s.has(item) ? s : new Set(s).add(item)));
+    focusAfter({ id: boxOf(item), block: "nearest", flash: false });
   };
   const onThreadTalk = useRef(openThreadTalk);
   onThreadTalk.current = openThreadTalk;
   // The More button of the thread stays mounted, so it takes the focus back at once.
-  const closeThreadTalk = useCallback((thread: number) => {
-    setTalkThreadIds((s) => without(s, thread));
+  const closeThreadTalk = useCallback((thread: number, item: number) => {
+    setTalkPosted((s) => without(s, item));
     document.querySelector<HTMLElement>(`#t-${thread} [data-thread-more]`)?.focus({ preventScroll: true });
   }, []);
   const short = meta.runner.short;
   const talks = useMemo(() => {
     const out = new Map<number, ThreadTalkEntry>();
-    for (const [thread, t] of talkable)
+    for (const [thread, t] of talkable) {
+      const open = t.items.filter((item) => talkPosted.has(item));
       out.set(thread, {
-        label: `Ask ${short} about this comment`,
-        open: () => onThreadTalk.current(thread),
-        chat: talkThreadIds.has(thread) ? (
-          <ThreadTalk item={t.item} run={t.run} onClose={() => closeThreadTalk(thread)} ctx={talkCtx} />
-        ) : null,
+        menu: <TalkMenu t={t} runner={short} onOpen={(item) => onThreadTalk.current(thread, item)} />,
+        chat: open.length
+          ? open.map((item) => (
+              <ThreadTalk key={item} item={item} run={t.run} onClose={() => closeThreadTalk(thread, item)} ctx={talkCtx} />
+            ))
+          : null,
       });
+    }
     return out;
-  }, [talkable, talkThreadIds, short, closeThreadTalk, talkCtx]);
+  }, [talkable, talkPosted, short, closeThreadTalk, talkCtx]);
 
   const draftCtx = useMemo<DraftCtx>(
     () => ({
@@ -402,7 +407,12 @@ export function useReview(
       const d = Number(card?.getAttribute("data-draft") ?? card?.getAttribute("data-draft-question"));
       if (d) return openTalk(d);
       const t = Number(at?.closest("[data-thread]")?.getAttribute("data-thread"));
-      if (t && talkable.has(t)) return openThreadTalk(t);
+      const posted = t ? talkable.get(t) : undefined;
+      if (posted && !posted.shared) return openThreadTalk(t, posted.items[0] as number);
+      if (posted) {
+        toast.add({ title: `This general comment holds several drafts. Open More to pick the finding that ${short} talks about.` });
+        return;
+      }
       toast.add({ title: `Move to a finding or a question first. Then t asks ${short} about it.` });
     },
     layer(target) {

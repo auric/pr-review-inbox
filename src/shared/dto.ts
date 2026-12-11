@@ -30,6 +30,7 @@ import {
   type Severity,
   type ShownExplain,
   type Side,
+  severities,
   type ValidatedResult,
   type WithdrawnMark,
 } from "./review";
@@ -689,7 +690,11 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   unreadFiles?: number;
   // The first MAX_UNREAD_PATHS paths of unreadFiles, in diff order. Absent in runs from before 2026-12-10.
   unreadPaths?: string[];
+  // docs/plans/review-v2/spec.md section 2.21: an ask run only. The place of the answer, anchored on a line that the diff shows as a
+  // finding is. Absent: the answer names no place, the validator dropped it, or the run is from before 2026-12-11.
+  askPlace?: AskPlace;
 };
+export type AskPlace = Pick<AnchoredFinding, "path" | "side" | "line" | "lineEnd" | "anchorText" | "anchor">;
 // The cap of RunSummary.unreadPaths. unreadFiles minus the list length gives the paths that the list leaves out.
 export const MAX_UNREAD_PATHS = 20;
 // docs/plans/review-v2/review-questions.md: the finder questions of a review run. asked = answered + findings + kept. answered: the
@@ -821,6 +826,7 @@ export type ReviewItemDto = {
   // withdrawn: findings only, a discuss run withdrew the finding (spec.md section 2.2).
   // fromRisk: the index of the summary.finderRisks.list entry that made the item (postable-risks.md section 4.1).
   // fromExplain: findings only, the index of the Explain risk that Add as draft made the item from (spec.md AC-B480).
+  // fromAsk: the ask run whose answer the user added as this draft (spec.md section 2.21).
   payload: (AnchoredFinding | Question | ReplyPayload) & {
     carried?: Carried;
     fixed?: FixedMark;
@@ -829,6 +835,7 @@ export type ReviewItemDto = {
     withdrawn?: WithdrawnMark;
     fromRisk?: number;
     fromExplain?: number;
+    fromAsk?: number;
   };
   // Findings only: the current anchor.
   anchor: (Anchor & { side: Side }) | null;
@@ -1051,7 +1058,13 @@ export const askInput = z.object({
 });
 export type AskInput = z.infer<typeof askInput>;
 // answer: null until the run ends with a valid result. parent: the parent_run of the ask run.
-export type AskDto = { run: RunDto; answer: string | null; parent: number | null };
+// draft: the item that "Add as draft" made from the answer, else null (docs/plans/review-v2/spec.md section 2.21).
+export type AskDto = { run: RunDto; answer: string | null; parent: number | null; draft: number | null };
+// POST /api/runs/:id/draft: "Add as draft" on an ask answer. severity: needed when the answer has a place, so the draft is a finding.
+// 201 with the item. 409 with the item when the answer has a draft already.
+export const askDraftInput = z.object({ severity: z.enum(severities).optional() });
+export type AskDraftInput = z.infer<typeof askDraftInput>;
+export const ASK_DRAFTED = "This answer is a draft already.";
 // The 409 of an ask whose parent already has a follow-up. run: that follow-up.
 export const MOVED_ON = "This conversation moved on in another tab. The newest turn is shown now.";
 export type MovedConflict = ApiError & { moved: { run: number } };

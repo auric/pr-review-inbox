@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Plan r2 UI-ASK and pr-view-v4 2.4 in the browser: q opens Ask in the panel slot, Ctrl+Enter asks, and the answer shows as safe
-// Markdown. The slot holds the brief or Ask, one at a time.
-// The answer is text only: no draft, no post, and no write request to the forge.
+// Markdown. The slot holds the brief or Ask, one at a time. Ask again, Follow up on an earlier conversation, and Add as draft
+// (docs/plans/review-v2/spec.md section 2.21). A draft from an answer waits in Drafts: no post, and no write request to the forge.
 // Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake Claude Code CLI.
 import { test as base, expect, type Page } from "@playwright/test";
 import { APP_PORT, control, E2E_TOKEN, FAKE_URL, openApp, posts, writes } from "./control";
@@ -16,6 +16,8 @@ const QUESTION = "Which callers of flush() are not updated?";
 const SECOND = "Does the worker drop writes on shutdown?";
 const WAITS = "Claude is still answering. Follow up when the answer comes, or ask a new question.";
 const COVERAGE = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
+// spec.md section 2.21: an answer about one changed line.
+const PLACED = "The lock moves into the loop. A writer can run between two entries.";
 // Raw HTML and a remote image must not render. The fixture check fails on any request outside the app.
 const ANSWER =
   "## Callers\n\nBoth callers of `flush()` take the lock in **src/cache/worker.ts**.\n\n<b>raw</b> HTML stays out.\n\n![diagram](https://x.test/d.png)";
@@ -235,6 +237,78 @@ test("AC-B450: a new question runs beside a running answer; Follow up waits for 
   await expect(slot(page).getByRole("button", { name: "Cancel" })).toHaveCount(0, { timeout: RUN_MS });
   await expect(runRow(page, "ask")).toHaveCount(1);
   await expect(slot(page).locator("#ask-foot")).toHaveText("Ctrl+Enter asks. Esc closes Ask.");
+});
+
+test("AC-B490, AC-B494: Ask again sends a cancelled question once more; Follow up picks up an earlier conversation", async ({ page }) => {
+  await control("claude", { stream: "tree", hang: true });
+  await connect(page);
+  await page.keyboard.press("q");
+  await box(page).fill(QUESTION);
+  await box(page).press("Control+Enter");
+  const first = answers(page).first();
+  await expect(first.getByRole("status")).toContainText("Answering…", { timeout: RUN_MS });
+  await first.getByRole("button", { name: "Cancel" }).click();
+  await expect(first.getByRole("status")).toContainText("You cancelled the question.", { timeout: RUN_MS });
+  const cancelled = Number(await first.getAttribute("data-ask"));
+
+  // AC-B490: Ask again sends the stored question as a follow-up of that turn. The box that the refill filled empties.
+  await control("claude", { stream: "tree", answer: { answer: ANSWER, coverage: COVERAGE } });
+  const sent = asked(page);
+  await first.getByRole("button", { name: "Ask again" }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ question: QUESTION, parent: cancelled });
+  await expect(conversations(page)).toHaveCount(1);
+  await expect(answers(page)).toHaveCount(2);
+  await expect(answers(page).nth(1)).toContainText("Both callers of", { timeout: RUN_MS });
+  await expect(box(page)).toHaveValue("");
+  await expect(slot(page).locator("[data-ask-again]")).toHaveCount(0);
+  const answered = Number(await answers(page).nth(1).getAttribute("data-ask"));
+
+  // AC-B494: after a new question, Follow up makes the earlier conversation the current one.
+  await slot(page).getByRole("button", { name: "New question" }).click();
+  await box(page).fill(SECOND);
+  await box(page).press("Control+Enter");
+  await expect(conversations(page)).toHaveCount(2);
+  await expect(conversations(page).first()).toContainText(SECOND);
+  await expect(answers(page).first()).toContainText("Both callers of", { timeout: RUN_MS });
+  await slot(page).locator("[data-follow]").click();
+  await expect(box(page)).toBeFocused();
+  await expect(page.getByLabel("Follow up")).toBeFocused();
+  await expect(conversations(page).first()).toContainText(QUESTION);
+  await expect(slot(page).locator("[data-follow]")).toHaveCount(1);
+  const followed = asked(page);
+  await box(page).fill("And the second caller?");
+  await box(page).press("Control+Enter");
+  expect((await followed).postDataJSON()).toMatchObject({ question: "And the second caller?", parent: answered });
+  await expect(conversations(page).first().locator("[data-ask]")).toHaveCount(3);
+  await expect(conversations(page).first()).toContainText("And the second caller?");
+});
+
+test("AC-B497: Add as draft makes a finding at the place of the answer; it waits new in Drafts, marked From Ask, and nothing posts", async ({
+  page,
+}) => {
+  const place = { path: "src/cache/flush.ts", side: "new", line: 3, lineEnd: null, anchorText: "const lock = cache.lock();" };
+  await control("claude", { stream: "tree", answer: { answer: PLACED, place, coverage: COVERAGE } });
+  await connect(page);
+  await page.keyboard.press("q");
+  await box(page).fill(QUESTION);
+  await box(page).press("Control+Enter");
+  const a = answers(page).first();
+  const add = a.getByRole("button", { name: "Add as draft" });
+  await expect(add).toBeVisible({ timeout: RUN_MS });
+  await add.click();
+  const pick = a.locator("[data-ask-draft-pick]");
+  await expect(pick).toContainText("src/cache/flush.ts:3");
+  await expect(pick.getByRole("button", { name: "Add finding" })).toBeDisabled();
+  await pick.getByRole("button", { name: "Major" }).click();
+  await pick.getByRole("button", { name: "Add finding" }).click();
+  await expect(a.getByRole("button", { name: "Show draft" })).toBeVisible();
+  await expect(pick).toHaveCount(0);
+  const card = page.locator("[data-draft]").filter({ hasText: "A writer can run between two entries" });
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("[data-from-ask]")).toHaveText("From Ask");
+  await expect(card).toHaveAccessibleName(/^Draft from Claude\. Major\. flush\.ts:3\. From Ask\. .*Not checked\./);
+  await a.getByRole("button", { name: "Show draft" }).click();
+  await expect(card).toBeFocused();
 });
 
 // The live stream holds its messages while window.rlHold is set. release() sends them in their order.

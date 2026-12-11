@@ -4,7 +4,20 @@
 // Plan r2 UI-ASK: the pure Ask rules. The state of each answer, the busy note, the conversations, and the box texts.
 import { describe, expect, test } from "bun:test";
 import type { AskDto, RunDto } from "../../src/shared/dto";
-import { askBox, askConversations, askView, askWaitsText, busyText, fullText, refusedText, slotNote } from "../../src/web/ask/model";
+import {
+  askAgainOffered,
+  askBox,
+  askConversations,
+  askView,
+  askWaitsText,
+  busyText,
+  CUT_NOTE,
+  countText,
+  fullText,
+  pasteCut,
+  refusedText,
+  slotNote,
+} from "../../src/web/ask/model";
 import type { SlotRun } from "../../src/web/review/model";
 
 const run = (o: Partial<RunDto> = {}): RunDto => ({
@@ -48,6 +61,7 @@ const ask = (o: Partial<RunDto> = {}, answer: string | null = "flush() has two c
   run: run(o),
   answer,
   parent: null,
+  draft: null,
 });
 
 describe("ask", () => {
@@ -110,6 +124,29 @@ describe("ask", () => {
     expect(busyText("Claude", "review", "this pull request")).toBe("Claude is reviewing this pull request.");
     expect(busyText("Claude", "reply", "this pull request")).toBe("Claude is drafting replies for this pull request.");
     expect(busyText("Claude", "discuss", "this pull request")).toBe("Claude is answering about a draft on this pull request.");
+  });
+
+  test("AC-B490: a failed, cancelled, or outdated answer offers Ask again; a fresh or running one does not", () => {
+    expect(askAgainOffered(ask({ status: "failed" }, null))).toBe(true);
+    expect(askAgainOffered(ask({ status: "cancelled" }, null))).toBe(true);
+    expect(askAgainOffered(ask({ stale: { source: true, target: false } }))).toBe(true);
+    expect(askAgainOffered(ask())).toBe(false);
+    expect(askAgainOffered(ask({ status: "running", stale: { source: true, target: false } }, null))).toBe(false);
+  });
+
+  test("AC-B493: the counter shows from 90 percent of the cap, and a paste over the cap gives the cut note", () => {
+    expect(countText(3599, 4000)).toBe(null);
+    expect(countText(3600, 4000)).toBe("3,600 of 4,000 characters");
+    expect(countText(4000, 4000)).toBe("4,000 of 4,000 characters");
+    // value, selection start and end, pasted text, cap.
+    expect(pasteCut("abc", 3, 3, "d", 4)).toBe(false);
+    expect(pasteCut("abc", 3, 3, "de", 4)).toBe(true);
+    // A paste over a selection replaces it.
+    expect(pasteCut("abcd", 1, 3, "xy", 4)).toBe(false);
+    // The box keeps a line break as LF, so a CRLF paste counts one character per break.
+    expect(pasteCut("ab", 2, 2, "\r\n\r\n", 4)).toBe(false);
+    expect(pasteCut("ab", 2, 2, "\r\n\r\nx", 4)).toBe(true);
+    expect(CUT_NOTE).toBe("The paste was too long. The box kept the first 4,000 characters. Check the end of your text.");
   });
 
   test("AC-B450: a follow-up waits for the answer above it; a new question does not", () => {

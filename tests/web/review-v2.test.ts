@@ -178,6 +178,14 @@ describe("display groups per volume (spec.md section 1.4)", () => {
     expect(displayGroup({ severity: "blocker", verify: { verdict: "unsure" } }, "thorough")).toBe("main");
   });
 
+  test("AC-B497: a draft from an Ask answer stays in the main list at every volume", () => {
+    for (const volume of ["quiet", "balanced", "thorough", undefined] as const) {
+      expect(displayGroup({ severity: "nit", fromAsk: 4 }, volume)).toBe("main");
+      expect(displayGroup({ severity: "minor", fromAsk: 4 }, volume)).toBe("main");
+    }
+    expect(displayGroup({ severity: "nit" }, "balanced")).toBe("fold");
+  });
+
   test("AC-R25: bug classes come first in class order; each class keeps the run order; no finding drops", () => {
     const list = [
       finding(1, { category: "delete" }),

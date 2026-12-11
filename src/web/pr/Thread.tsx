@@ -20,7 +20,6 @@ import {
   Link,
   LoaderCircle,
   MessageSquare,
-  MessagesSquare,
   Reply,
   RotateCcw,
   SquareCheckBig,
@@ -147,9 +146,9 @@ export type ThreadCtx = {
   replyDraft: (thread: number) => ReviewItemDto | undefined;
 };
 
-// docs/plans/review-v2/spec.md section 2.1: a thread that a posted finding started. label and open: the More item that opens the talk
-// about the finding. chat: the open talk under the thread, null when it is closed.
-export type ThreadTalkEntry = { label: string; open: () => void; chat: ReactNode };
+// docs/plans/review-v2/spec.md sections 2.1 and 2.21: a thread that posted findings started. menu: the More items that open a talk
+// about a finding. chat: the open talks under the thread, null when none is open.
+export type ThreadTalkEntry = { menu: ReactNode; chat: ReactNode };
 
 // False until one frame after `key` changes. Put data-mounting on a container while it is false: the motion classes of
 // index.css then skip the content that mounts with that container.
@@ -456,12 +455,7 @@ function Footer(props: { t: ThreadModel; drafted: boolean; target?: ReplyTarget;
                     <Clock aria-hidden />
                     {history ? "Hide history" : "Show history"}
                   </DropdownMenuItem>
-                  {talk && (
-                    <DropdownMenuItem onClick={talk.open}>
-                      <MessagesSquare aria-hidden />
-                      {talk.label}
-                    </DropdownMenuItem>
-                  )}
+                  {talk?.menu}
                   {prompt && (
                     <DropdownMenuItem onClick={() => void ctx.copyPrompt(t.id).then((r) => r && setNext(r))}>
                       <ClipboardCopy aria-hidden />

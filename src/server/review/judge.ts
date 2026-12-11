@@ -186,7 +186,7 @@ export const findingItem = (f: AnchoredFinding, status: "new" | "discarded" = "n
   edited: 0,
 });
 
-const questionItem = (q: Question): NewItem => ({
+export const questionItem = (q: Question): NewItem => ({
   kind: "question",
   payload_json: JSON.stringify(q),
   body: q.text,
@@ -1685,13 +1685,18 @@ export async function judgeTask<T extends { summary?: string; title?: string; co
   );
 }
 
-// Plan r2 S-ASK: an ask run makes no items, so nothing of it can post.
-export function judgeAsk(o: RunOutcome, servers: string[], gaps: string[]): Ending {
+// Plan r2 S-ASK: an ask run makes no items. spec.md section 2.21: its place gets the anchor of a finding, so "Add as draft" can make a
+// finding there. ws: the workspace of the run. Without it, the place is dropped.
+export async function judgeAsk(o: RunOutcome, servers: string[], gaps: string[], ws?: Workspace): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
   const parsed = parseCut(askResult, o.result?.structured_output);
   if (!parsed.success) return schemaFailure(parsed.error.issues, "ask", raw, o);
-  const { answer, coverage } = parsed.data;
+  const { answer, coverage, place } = parsed.data;
+  const anchored = place && ws ? anchorer({ diff: ws.diff, ...(await readBlobs(ws, [place])) }).anchor(place) : null;
+  // A finding from Ask posts inline, so its lines must be lines that the diff shows.
+  const askPlace =
+    place && anchored !== null && typeof anchored !== "string" && anchored.state !== "outside" ? { ...place, anchor: anchored } : null;
   const summary = firstLine(answer);
   const down = unavailable(o, servers, gaps);
   return ended(
@@ -1707,6 +1712,7 @@ export function judgeAsk(o: RunOutcome, servers: string[], gaps: string[]): Endi
           unavailable: [...coverage.unavailable, ...down],
         },
         dropped: [],
+        ...(askPlace && { askPlace }),
       },
       items: [],
       answer,

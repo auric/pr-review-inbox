@@ -95,12 +95,13 @@ function duplicate(
   return null;
 }
 
-// One general comment: each outside or old-side finding with its file line, then the questions (prototype 1698-1701).
+// One general comment: each outside or old-side finding with its file line, then the questions (prototype 1698-1701). An empty why
+// adds nothing. A list item indents its next lines, so a question of several lines (spec.md section 2.21) stays one item.
 export function generalText(findings: { ref: string; body: string }[], questions: { body: string; why: string }[]): string {
-  const qs = questions.map((q) => `${q.body} ${q.why}`);
+  const qs = questions.map((q) => (q.why.trim() ? `${q.body} ${q.why}` : q.body));
   return [
     ...findings.map((f) => `${f.ref}: ${f.body}`),
-    ...(qs.length === 1 ? qs : qs.length ? [`Questions:\n\n${qs.map((q) => `- ${q}`).join("\n")}`] : []),
+    ...(qs.length === 1 ? qs : qs.length ? [`Questions:\n\n${qs.map((q) => `- ${q.replaceAll("\n", "\n  ")}`).join("\n")}`] : []),
   ].join("\n\n");
 }
 

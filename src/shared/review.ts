@@ -263,6 +263,7 @@ export type WithdrawnMark = { run: number; reason: string; was: "new" | "accepte
 // skipFix (ps5-plan.md D3): the user chose "Go on without these fixes". The loop fixes the point no more, and "Fix these too" lists it.
 // fromRisk (postable-risks.md section 4.1): the index in summary.finderRisks.list of the same run. Only a found risk sets it.
 // fromExplain (spec.md AC-B480): the index of the risk in explain_json of the same explain run. Add as draft sets it, so no check judged it.
+// fromAsk (spec.md section 2.21): the ask run whose answer the user added as this draft. No check judged it either.
 // postAnyway (AC-B483): the finding had the pre-existing mark, and Post anyway removed it.
 // recheckRevision (spec.md section 1.11): the new text that a recheck gave with its confirmed verdict. It waits for the user's choice.
 // No code applies it to title or body.
@@ -271,6 +272,7 @@ export type FindingPayload = AnchoredFinding & {
   skipFix?: boolean;
   fromRisk?: number;
   fromExplain?: number;
+  fromAsk?: number;
   postAnyway?: true;
   pushback?: {
     step: number;
@@ -304,7 +306,7 @@ export const checkOf = (p: { verify?: Pick<VerifyMark, "verdict"> }): Check =>
 
 // main: the Drafts list. fold: "More" (quiet and balanced). hidden: refuted and duplicates, in the run record only. preexisting: a
 // problem in unchanged code (docs/plans/review-v3.md WP-V6) in its own fold. It posts only after Post anyway. A finding that the user
-// added from Explain stays in main at every volume (spec.md AC-B481). A polish point
+// added from Explain or from Ask stays in main at every volume (spec.md AC-B481 and section 2.21). A polish point
 // of a finding stored before 2026-11-28 (docs/plans/review-v2/minor-fold.md D3) goes to fold at quiet and balanced, whatever its severity.
 export type DisplayGroup = "main" | "fold" | "preexisting" | "hidden";
 
@@ -313,14 +315,14 @@ export type DisplayGroup = "main" | "fold" | "preexisting" | "hidden";
 // on a copy that a later check confirmed, so the verdict must also be refuted. showUnsure at balanced: an unsure finding above nit goes to
 // main. The check caps an unsure finding at minor (judge.ts capOf), so it shows as minor.
 export function displayGroup(
-  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish" | "showUnsure" | "fromExplain"> & {
+  p: Pick<FindingPayload, "severity" | "discardedBy" | "demoted" | "preexisting" | "polish" | "showUnsure" | "fromExplain" | "fromAsk"> & {
     verify?: Pick<VerifyMark, "verdict">;
   },
   volume: Volume | undefined,
 ): DisplayGroup {
   if (p.discardedBy === "verify") return "hidden";
   if (p.preexisting === true) return "preexisting";
-  if (p.fromExplain !== undefined) return "main";
+  if (p.fromExplain !== undefined || p.fromAsk !== undefined) return "main";
   if (p.polish === true && (volume === "quiet" || volume === "balanced")) return "fold";
   if (p.demoted && p.verify?.verdict === "refuted" && (volume === "quiet" || volume === "balanced")) return "fold";
   const check = checkOf(p);
@@ -466,6 +468,8 @@ export type QuestionPayload = Question & {
   discussedIn?: number;
   dropped?: true;
   revisedBy?: number;
+  // spec.md section 2.21: the ask run whose answer the user added as this draft.
+  fromAsk?: number;
 };
 
 // ---------- Explain this PR (docs/plans/review-v2/spec.md section 3) ----------
@@ -789,6 +793,14 @@ export const MAX_ANSWER = 20_000;
 
 export const askResult = z.object({
   answer: z.string().max(MAX_ANSWER).describe("The answer as Markdown."),
+  // docs/plans/review-v2/spec.md section 2.21: "Add as draft" makes a finding at this place. The default keeps older results valid, and
+  // a place that fails the schema becomes null, so it never fails the answer.
+  place: z
+    .object(place)
+    .nullable()
+    .default(null)
+    .catch(null)
+    .describe("The one place in the change that the answer is about. null when the answer is not about one place."),
   coverage,
 });
 

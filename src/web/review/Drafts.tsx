@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { MetaDto, ReviewItemDto, RunDto } from "../../shared/dto";
-import type { AnchoredFinding, Question } from "../../shared/review";
+import type { AnchoredFinding, QuestionPayload } from "../../shared/review";
 import { Text } from "../pr/Thread";
 import { mdSnippet, snippet } from "../pr/threads";
 import { FindingRevision, TalkLink } from "./Discuss";
@@ -151,19 +151,21 @@ export const Draft = memo(function Draft({
   const accepted = it.status === "accepted";
   const carried = carriedNote(it);
   const restored = fixedNote(it) ?? restoredNote(it);
-  // spec.md AC-B481: a risk added from Explain had no check, so its row says Not checked also without a review run.
+  // spec.md AC-B481 and section 2.21: a draft that the user added from Explain or from an Ask answer had no check, so its row says Not
+  // checked also without a review run.
   const explained = it.run === ctx.explainRun;
-  const chip = f ? (explained ? CHECK_LABEL.unchecked : checkChip(it, ctx.checked)) : null;
+  const fromAsk = it.payload.fromAsk !== undefined;
+  const chip = f ? (explained || fromAsk ? CHECK_LABEL.unchecked : checkChip(it, ctx.checked)) : null;
   const demoted = isDemoted(it);
   const label = !f
     ? closed
-      ? `Discarded question${explained ? ", from Explain" : ""}`
-      : `Question from ${short}${explained ? ", from Explain" : ""}${accepted ? ", accepted" : ""}${it.revised ? ". A new text waits." : ""}`
+      ? `Discarded question${explained ? ", from Explain" : fromAsk ? ", from Ask" : ""}`
+      : `Question from ${short}${explained ? ", from Explain" : fromAsk ? ", from Ask" : ""}${accepted ? ", accepted" : ""}${it.revised ? ". A new text waits." : ""}`
     : closed
       ? closed === "Discarded"
         ? `Discarded draft. ${where}.`
         : `Draft, ${closed.toLowerCase()}. ${where}.`
-      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${explained ? " From Explain." : ""}${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
+      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${explained ? " From Explain." : fromAsk ? " From Ask." : ""}${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
   const cut = path ? path.lastIndexOf("/") + 1 : 0;
   return (
     <article
@@ -197,13 +199,13 @@ export const Draft = memo(function Draft({
           )}
         </span>
         <span className="grid min-w-0">
-          {explained ? (
+          {explained || fromAsk ? (
             <span className="flex min-w-0 items-center gap-2">
               <span className={cn("truncate", demoted && "text-muted-foreground", closed && "text-muted-foreground line-through")}>
                 {mdSnippet(draftTitle(it), 160)}
               </span>
-              <Badge variant="quiet" data-from-explain className="shrink-0">
-                From Explain
+              <Badge variant="quiet" data-from-explain={explained || undefined} data-from-ask={fromAsk || undefined} className="shrink-0">
+                {explained ? "From Explain" : "From Ask"}
               </Badge>
             </span>
           ) : (
@@ -394,7 +396,7 @@ function FindingBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean
 // publish/plan.ts generalText puts the questions into one general comment. talk: the open talk under the card (spec.md section 2.20).
 function QuestionBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean; talk: ReactNode; ctx: DraftCtx }) {
   const { it, mode, busy, ctx } = props;
-  const p = it.payload as Question;
+  const p = it.payload as QuestionPayload;
   const short = ctx.meta.runner.short;
   const withdrawn = withdrawnNote(it);
   const rev = it.revised;
@@ -404,12 +406,21 @@ function QuestionBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolea
         <Editor it={it} busy={busy} flush ctx={ctx.triage} />
       ) : (
         <>
-          <p className="m-0 max-w-[72ch] [overflow-wrap:anywhere]">
-            <Inline text={it.body} />
-          </p>
-          <p className="m-0 mt-1 max-w-[72ch] text-ink-2 [overflow-wrap:anywhere]">
-            <Inline text={p.why} />
-          </p>
+          {/* spec.md section 2.21: a question from an Ask answer can hold Markdown blocks. It posts as Markdown. */}
+          {p.fromAsk !== undefined ? (
+            <div className="max-w-[72ch] [overflow-wrap:anywhere]">
+              <Text text={it.body} />
+            </div>
+          ) : (
+            <p className="m-0 max-w-[72ch] [overflow-wrap:anywhere]">
+              <Inline text={it.body} />
+            </p>
+          )}
+          {p.why.trim() && (
+            <p className="m-0 mt-1 max-w-[72ch] text-ink-2 [overflow-wrap:anywhere]">
+              <Inline text={p.why} />
+            </p>
+          )}
           <p className={note}>A question for {ctx.asker}. It posts as a general comment.</p>
           {withdrawn && (
             <p className={note} data-withdrawn>

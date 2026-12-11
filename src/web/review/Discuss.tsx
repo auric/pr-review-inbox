@@ -21,6 +21,7 @@ import {
 import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -28,7 +29,10 @@ import { cn } from "@/lib/utils";
 import { DISCUSS_FULL, type DiscussTurnDto, type ItemConflict, type MetaDto, type ReviewItemDto } from "../../shared/dto";
 import { type DiscussVerdict, MAX_QUESTION } from "../../shared/review";
 import { api } from "../api";
+import { BoxCap, useBoxCap } from "../ask/BoxCap";
+import { loadDraft, saveDraft, talkDraftKey } from "../ask/data";
 import { Text } from "../pr/Thread";
+import { mdSnippet } from "../pr/threads";
 import { ApiError, read } from "../shell/data";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
@@ -41,11 +45,14 @@ import {
   refusedLine,
   revisionParts,
   startedText,
+  type TalkThread,
   talkHint,
   talkLeft,
+  turnAgain,
   turnView,
   turnWaitsText,
 } from "./discuss-model";
+import { draftTitle } from "./model";
 import { Cites, DiffText, type ReplyCtx, Suggestions } from "./ReplyDraft";
 import { RunStatus } from "./RunLine";
 import { useSlots } from "./useSlots";
@@ -98,9 +105,6 @@ function useStartTalk(pr: number, item: number) {
     return r;
   });
 }
-
-// The unsent text of each talk while the page lives. A closed talk keeps it for the next open.
-const unsent = new Map<number, string>();
 
 // onLog: the run log sheet of one run. onBrief: opens the review brief. toDraft: focuses the reply draft card of a thread.
 // notes and cite: the note suggestion rows and the cites line, as on the reply draft cards.
@@ -160,7 +164,10 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
   const list = turns.data ?? [];
   const start = useStartTalk(ctx.pr, it.id);
   const cancel = useCancelRun();
-  const [text, setText] = useState(() => unsent.get(it.id) ?? "");
+  // spec.md section 2.21: the unsent text stays in this browser, also after a reload.
+  const draftKey = talkDraftKey(it.id);
+  const [text, setText] = useState(() => loadDraft(draftKey));
+  const cap = useBoxCap(text);
   // A start that the server refused. run: the run of the PR, or the oldest run of a full pool.
   const [refused, setRefused] = useState<{ text: string; run: number | null } | null>(null);
   const id = `talk-${it.id}`;
@@ -181,8 +188,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
 
   const change = (v: string) => {
     setText(v);
-    if (v) unsent.set(it.id, v);
-    else unsent.delete(it.id);
+    saveDraft(draftKey, v);
   };
   const send = (message: string) => {
     document.getElementById(box)?.focus();
@@ -208,9 +214,10 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
           // Text typed while the request was out stays in the box.
           setText((t) => {
             const next = t.trim() === m ? "" : t;
-            if (!next) unsent.delete(it.id);
+            if (!next) saveDraft(draftKey, "");
             return next;
           });
+          cap.clear();
           ctx.announce(askedText(runner));
         },
         onError: (e) => {
@@ -299,6 +306,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
             placeholder={`${PLACEHOLDER}…`}
             className="field-sizing-fixed resize-y bg-pane leading-normal"
             onChange={(e) => change(e.target.value)}
+            onPaste={cap.onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
@@ -306,6 +314,7 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
               }
             }}
           />
+          <BoxCap count={cap.count} cut={cap.cut} />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
             <Button
               type="submit"
@@ -401,7 +410,15 @@ function Turn(props: {
       ) : (
         <span className="text-foreground">{runner} answered.</span>
       );
-      actions = log;
+      // spec.md section 2.21: the item changed during the run, so the answer applied nothing. Ask again sends the message once more.
+      actions = turnAgain(t) ? (
+        <>
+          {again}
+          {log}
+        </>
+      ) : (
+        log
+      );
       break;
     }
     case "failed":
@@ -473,6 +490,31 @@ function Turn(props: {
       )}
     </li>
   );
+}
+
+// spec.md section 2.21: the More items of a thread that posted findings started. An inline comment holds one finding. A general
+// comment holds many items, and each of its findings gets an item with its name. The run detail gives the kinds, so a question gets no
+// item: a posted question takes no talk.
+export function TalkMenu({ t, runner, onOpen }: { t: TalkThread; runner: string; onOpen: (item: number) => void }) {
+  const d = useRun(t.shared ? t.run : null);
+  const first = t.items[0];
+  if (!t.shared)
+    return first === undefined ? null : (
+      <DropdownMenuItem onClick={() => onOpen(first)}>
+        <MessagesSquare aria-hidden />
+        Ask {runner} about this comment
+      </DropdownMenuItem>
+    );
+  return (d.data?.items ?? [])
+    .filter((x) => x.kind === "finding" && t.items.includes(x.id))
+    .map((x) => (
+      <DropdownMenuItem key={x.id} data-talk-item={x.id} onClick={() => onOpen(x.id)}>
+        <MessagesSquare aria-hidden />
+        <span className="truncate">
+          Ask {runner} about “{mdSnippet(draftTitle(x), 60)}”
+        </span>
+      </DropdownMenuItem>
+    ));
 }
 
 // The talk of a posted finding under its thread. The run detail of the finding gives its revision for the start.

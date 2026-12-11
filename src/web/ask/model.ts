@@ -4,6 +4,7 @@
 // Pure Ask rules (plan r2 UI-ASK). No DOM access, so bun test runs them directly.
 import type { AskDto, RunConflict, RunKind } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
+import { MAX_QUESTION } from "../../shared/review";
 import { coverageRows, KIND_LABEL, limitText, RUN_TEXT, type SlotBusy, tokenTotal } from "../review/model";
 import { listText } from "../tasks/model";
 
@@ -41,8 +42,26 @@ export function askView(a: AskDto, runner: string): AskView {
 // W1: a run holds the PR of the start control (docs/plans/review-v2/spec.md section 6.26.1).
 export const busyText = (runner: string, kind: RunKind, where: string) => `${runner} is ${RUN_TEXT[kind].doing} ${where}.`;
 
+// docs/plans/review-v2/spec.md section 2.21: the newest turn of a conversation offers Ask again when it failed, was cancelled, or was
+// answered at a head that changed since.
+export const askAgainOffered = (a: AskDto) =>
+  a.run.status === "failed" || a.run.status === "cancelled" || (a.run.status !== "running" && !!a.run.stale?.source);
+
 // spec.md section 2.14: the newest turn runs, and the box is in Follow up mode.
 export const askWaitsText = (runner: string) => `${runner} is still answering. Follow up when the answer comes, or ask a new question.`;
+
+// docs/plans/review-v2/spec.md section 2.21: a paste that makes the box longer than max. value, start, end: the box and its selection
+// before the paste. The box stores a line break as LF, and a clipboard on Windows holds CRLF, so CRLF counts as one character.
+export function pasteCut(value: string, start: number, end: number, pasted: string, max: number): boolean {
+  return value.length - (end - start) + pasted.replace(/\r\n?/g, "\n").length > max;
+}
+
+// The counter shows from 90 percent of the cap.
+export function countText(length: number, max: number): string | null {
+  return length >= Math.floor(max * 0.9) ? `${length.toLocaleString("en-US")} of ${max.toLocaleString("en-US")} characters` : null;
+}
+
+export const CUT_NOTE = `The paste was too long. The box kept the first ${MAX_QUESTION.toLocaleString("en-US")} characters. Check the end of your text.`;
 
 // W3: every run slot is in use.
 export const fullText = (runner: string, limit: number) => `${runner} runs ${plural(limit, "run")} at once, your limit.`;

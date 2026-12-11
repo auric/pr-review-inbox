@@ -2,32 +2,34 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Ask in the panel slot of the detail (plan r2 UI-ASK, pr-view-v4 2.4): questions about the PR and their answers as conversations
-// (docs/plans/review-v2/spec.md section 2.14). The newest conversation comes first, oldest turn first, with one box under its newest
-// turn. Earlier conversations are read only. An answer is text only. It never becomes a draft, so nothing of it can post (BRIEF section 2).
+// (docs/plans/review-v2/spec.md sections 2.14 and 2.21). The box follows the newest conversation, or the earlier one that the user
+// picked with Follow up. Nothing posts from Ask itself.
 import { useQueryClient } from "@tanstack/react-query";
-import { Braces, CircleAlert, CircleStop, Copy, LoaderCircle, ScrollText, User } from "lucide-react";
+import { Braces, CircleAlert, CircleStop, Copy, CornerDownRight, FilePlus2, LoaderCircle, RotateCcw, ScrollText, User } from "lucide-react";
 import { Fragment, type KeyboardEvent, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { type AskDto, type MetaDto, MOVED_ON, type PrRow } from "../../shared/dto";
-import { MAX_QUESTION } from "../../shared/review";
+import { MAX_QUESTION, type Severity, severities } from "../../shared/review";
 import { fullTime, Text, useSettled } from "../pr/Thread";
 import { agoLong } from "../pr/threads";
 import { AiAvatar } from "../review/Drafts";
 import { useBrief, useCancelRun } from "../review/data";
-import { clockDur, profileOf, shortHash, tokenText } from "../review/model";
+import { clockDur, profileOf, SEVERITY, shortHash, tokenText } from "../review/model";
 import { RunStatus } from "../review/RunLine";
 import { TaskChips } from "../review/TaskChips";
 import { useSlots } from "../review/useSlots";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
-import { askKey, loadDraft, MovedOn, saveDraft, useAsks, useStartAsk } from "./data";
-import { askBox, askConversations, askView, askWaitsText, type BoxMode } from "./model";
+import { BoxCap, useBoxCap } from "./BoxCap";
+import { askDraftKey, askKey, loadDraft, MovedOn, saveDraft, useAddAskDraft, useAsks, useStartAsk } from "./data";
+import { askAgainOffered, askBox, askConversations, askView, askWaitsText, type BoxMode } from "./model";
 
 const icon = "size-[15px] shrink-0";
 const linkish =
@@ -76,6 +78,8 @@ export function AskPanel(props: {
   // The run log sheet of one run. raw: show its raw output.
   onLog: (run: number, raw?: boolean) => void;
   announce: (text: string) => void;
+  // spec.md section 2.21: opens a draft in the Drafts list.
+  onDraft: (id: number) => void;
 }) {
   const { pr, meta } = props;
   const runner = meta.runner.short;
@@ -84,10 +88,17 @@ export function AskPanel(props: {
   const brief = useBrief(pr.id).data;
   const start = useStartAsk(pr.id);
   const cancel = useCancelRun();
-  const [text, setText] = useState(() => loadDraft(pr.id));
+  const addDraft = useAddAskDraft(pr.id);
+  const [text, setText] = useState(() => loadDraft(askDraftKey(pr.id)));
+  const cap = useBoxCap(text);
   // true: "New question" switched the box to a fresh question.
   const [fresh, setFresh] = useState(false);
-  const [current, ...earlier] = askConversations(asks.data ?? []);
+  // spec.md section 2.21: the first run of the earlier conversation that the box follows. null, or a conversation that left the list:
+  // the newest conversation.
+  const [target, setTarget] = useState<number | null>(null);
+  const all = askConversations(asks.data ?? []);
+  const current = all.find((g) => g[0]?.run.id === target) ?? all[0];
+  const earlier = all.filter((g) => g !== current);
   const newest = current?.at(-1) ?? null;
   const mode: BoxMode = !newest ? "first" : fresh ? "new" : "follow";
   // The answers that show when the slot opens stay in [data-mounting] for one frame, so only a new answer plays its entry.
@@ -117,21 +128,10 @@ export function AskPanel(props: {
 
   const change = (v: string) => {
     setText(v);
-    saveDraft(pr.id, v);
+    saveDraft(askDraftKey(pr.id), v);
   };
-  const ask = () => {
-    focusBox();
-    const question = text.trim();
-    if (!question) {
-      toast.add({ title: "Type a question first." });
-      return;
-    }
-    if (start.isPending) return;
-    if (busy) {
-      toast.add({ title: "The question was not sent", description: busy });
-      return;
-    }
-    const parent = mode === "follow" ? newest?.run.id : undefined;
+  // spoken: the first words of the live region text. parent: the newest turn of the conversation that the question follows.
+  const send = (question: string, parent: number | undefined, spoken: string) =>
     start.mutate(
       { question, parent },
       {
@@ -142,8 +142,10 @@ export function AskPanel(props: {
           }
           // Text typed while the request was out stays in the box.
           setText((t) => (t.trim() === question ? "" : t));
+          cap.clear();
           setFresh(false);
-          props.announce(`${mode === "new" ? "New question asked" : "Asked"}. ${runner} is answering.`);
+          setTarget(null);
+          props.announce(`${spoken}. ${runner} is answering.`);
           requestAnimationFrame(() => document.getElementById(`ask-${r.run.id}`)?.scrollIntoView({ block: "nearest" }));
         },
         onError: (e) => {
@@ -156,6 +158,47 @@ export function AskPanel(props: {
         },
       },
     );
+  const ask = () => {
+    focusBox();
+    const question = text.trim();
+    if (!question) {
+      toast.add({ title: "Type a question first." });
+      return;
+    }
+    if (start.isPending) return;
+    if (busy) {
+      toast.add({ title: "The question was not sent", description: busy });
+      return;
+    }
+    send(question, mode === "follow" ? newest?.run.id : undefined, mode === "new" ? "New question asked" : "Asked");
+  };
+  // spec.md section 2.21: Ask again on the newest turn of a conversation sends its question once more as a follow-up of that turn, so
+  // the server keeps its profile and the chain stays one line.
+  const askAgain = (a: AskDto) => {
+    if (start.isPending || !a.run.question) return;
+    if (slot) {
+      toast.add({ title: "The question was not sent", description: slot });
+      return;
+    }
+    send(a.run.question, a.run.id, "Asked again");
+  };
+  // spec.md section 2.21: "Add as draft". The click makes the draft. It stays new until the user accepts it in Drafts.
+  const draft = (a: AskDto, severity?: Severity) =>
+    addDraft.mutate(
+      { run: a.run.id, severity },
+      {
+        onSuccess: (it) => {
+          props.announce(`Added a ${it.kind} to the drafts. Accept it there to post it.`);
+          toast.add({ title: `Added a ${it.kind} to the drafts.`, description: "Nothing posts until you accept and post it." });
+        },
+        onError: (e) => toast.add({ title: "The draft was not added", description: failText(e) }),
+      },
+    );
+  const follow = (g: AskDto[]) => {
+    setTarget(g[0]?.run.id ?? null);
+    setFresh(false);
+    focusBox();
+    props.announce("The box follows this conversation now.");
   };
   const switchBox = () => {
     setFresh((f) => !f);
@@ -168,7 +211,7 @@ export function AskPanel(props: {
       data-conversation={list[0]?.run.id}
       className="m-0 list-none p-0"
     >
-      {list.map((a) => (
+      {list.map((a, i) => (
         <Answer
           key={a.run.id}
           a={a}
@@ -177,6 +220,10 @@ export function AskPanel(props: {
           cancelling={cancel.isPending && cancel.variables === a.run.id}
           onLog={props.onLog}
           onCancel={() => cancel.mutate(a.run.id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
+          onAgain={i === list.length - 1 && askAgainOffered(a) ? () => askAgain(a) : undefined}
+          drafting={addDraft.isPending && addDraft.variables?.run === a.run.id}
+          onAddDraft={(severity) => draft(a, severity)}
+          onShowDraft={props.onDraft}
         />
       ))}
     </ol>
@@ -221,8 +268,10 @@ export function AskPanel(props: {
             placeholder={box.placeholder}
             className="field-sizing-fixed resize-y bg-pane leading-normal"
             onChange={(e) => change(e.target.value)}
+            onPaste={cap.onPaste}
             onKeyDown={onKeyDown}
           />
+          <BoxCap count={cap.count} cut={cap.cut} />
           <FieldDescription id="ask-help" className="text-xs">
             {box.hint}
           </FieldDescription>
@@ -266,7 +315,15 @@ export function AskPanel(props: {
             Earlier questions
           </h3>
           {earlier.map((g) => (
-            <Fragment key={g[0]?.run.id}>{turns(g)}</Fragment>
+            <Fragment key={g[0]?.run.id}>
+              {turns(g)}
+              <p className="m-0 -mt-2">
+                <button type="button" className={linkish} aria-describedby={`ask-${g[0]?.run.id}-q`} data-follow onClick={() => follow(g)}>
+                  <CornerDownRight aria-hidden className={icon} />
+                  Follow up
+                </button>
+              </p>
+            </Fragment>
           ))}
         </section>
       )}
@@ -281,8 +338,17 @@ function Answer(props: {
   cancelling: boolean;
   onLog: (run: number, raw?: boolean) => void;
   onCancel: () => void;
+  // spec.md section 2.21: sends the question again. Absent: the turn offers no Ask again.
+  onAgain?: () => void;
+  // spec.md section 2.21: "Add as draft". severity: the pick for an answer with a place. drafting: the request is out.
+  drafting: boolean;
+  onAddDraft: (severity?: Severity) => void;
+  onShowDraft: (id: number) => void;
 }) {
   const { a, meta } = props;
+  const place = a.run.summary?.askPlace;
+  // The severity pick of a finding draft. null: the pick is closed.
+  const [pick, setPick] = useState<Severity | "" | null>(null);
   const id = a.run.id;
   const v = askView(a, meta.runner.name);
   // The buttons of each answer name their question for screen readers.
@@ -291,6 +357,12 @@ function Answer(props: {
     <button type="button" className={linkish} aria-describedby={about} onClick={() => props.onLog(id)}>
       <ScrollText aria-hidden className={icon} />
       Log
+    </button>
+  );
+  const again = props.onAgain && (
+    <button type="button" className={linkish} aria-describedby={about} data-ask-again onClick={props.onAgain}>
+      <RotateCcw aria-hidden className={icon} />
+      Ask again
     </button>
   );
   let status: ReactNode;
@@ -342,6 +414,35 @@ function Answer(props: {
               Copy
             </button>
           )}
+          {/* spec.md section 2.21: a draft at an older head could never post, so an outdated answer offers Ask again instead. */}
+          {v.answer?.trim() &&
+            (a.draft !== null || !a.run.stale?.source) &&
+            (a.draft !== null ? (
+              <button
+                type="button"
+                className={linkish}
+                aria-describedby={about}
+                data-ask-show-draft
+                onClick={() => props.onShowDraft(a.draft as number)}
+              >
+                <FilePlus2 aria-hidden className={icon} />
+                Show draft
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={linkish}
+                aria-describedby={about}
+                aria-expanded={place ? pick !== null : undefined}
+                data-ask-add-draft
+                disabled={props.drafting}
+                onClick={() => (place ? setPick((p) => (p === null ? "" : null)) : props.onAddDraft())}
+              >
+                <FilePlus2 aria-hidden className={icon} />
+                {props.drafting ? "Adding…" : "Add as draft"}
+              </button>
+            ))}
+          {again}
           {log}
         </>
       );
@@ -356,6 +457,7 @@ function Answer(props: {
               Show raw output
             </button>
           )}
+          {again}
           {log}
         </>
       );
@@ -367,7 +469,12 @@ function Answer(props: {
           You cancelled the question.
         </span>
       );
-      actions = log;
+      actions = (
+        <>
+          {again}
+          {log}
+        </>
+      );
   }
   return (
     <li id={`ask-${id}`} data-ask={id} className="rl-enter grid grid-cols-[minmax(0,1fr)] gap-2 border-t py-3">
@@ -387,6 +494,45 @@ function Answer(props: {
       {v.kind === "answered" && v.answer !== null && (
         <div id={`ask-${id}-a`} className="rl-fade max-w-[72ch] pl-7 [overflow-wrap:anywhere]">
           <Text text={v.answer} diagrams />
+        </div>
+      )}
+      {place && pick !== null && a.draft === null && (
+        <div data-ask-draft-pick className="grid max-w-[72ch] gap-2 pl-7">
+          <p id={`ask-${id}-pick`} className="m-0 text-sm">
+            The answer names{" "}
+            <code translate="no" className="font-mono text-[0.95em]">
+              {place.anchor.path}:{place.anchor.line}
+            </code>
+            . The draft becomes a finding there, with the answer as its text. Pick its severity.
+          </p>
+          <ToggleGroup
+            aria-label="Severity"
+            aria-describedby={`ask-${id}-pick`}
+            variant="outline"
+            size="sm"
+            spacing={0}
+            className="flex-wrap"
+            value={pick ? [pick] : []}
+            onValueChange={(v) => setPick((v[0] as Severity | undefined) ?? "")}
+          >
+            {severities.map((s) => (
+              <ToggleGroupItem
+                key={s}
+                value={s}
+                className="aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background"
+              >
+                {SEVERITY[s]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" disabled={!pick || props.drafting} onClick={() => pick && props.onAddDraft(pick)}>
+              Add finding
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setPick(null)}>
+              Cancel
+            </Button>
+          </div>
         </div>
       )}
       {v.kind === "answered" && v.gaps.length > 0 && (

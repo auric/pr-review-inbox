@@ -735,7 +735,15 @@ export function PrDetail({
           slot={
             askOpen && meta ? (
               <Suspense fallback={<Skeleton className="h-24 w-full" />}>
-                <AskPanel pr={pr} meta={meta} now={now} onClose={closeAsk} onLog={review.api.openRunLog} announce={announce} />
+                <AskPanel
+                  pr={pr}
+                  meta={meta}
+                  now={now}
+                  onClose={closeAsk}
+                  onLog={review.api.openRunLog}
+                  announce={announce}
+                  onDraft={review.api.openDraft}
+                />
               </Suspense>
             ) : (
               review.brief

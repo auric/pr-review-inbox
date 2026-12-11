@@ -24,6 +24,7 @@ import {
   talkHint,
   talkLeft,
   talkThreads,
+  turnAgain,
   turnView,
   turnWaitsText,
   verdictChip,
@@ -139,6 +140,14 @@ describe("turns", () => {
     expect(startedText(5_000, 1_000)).toBe("Started 0 s ago.");
   });
 
+  test("AC-B491: a turn whose item changed during the run offers Ask again, as a failed or cancelled turn does", () => {
+    expect(turnAgain(turn({ changed: true }))).toBe(true);
+    expect(turnAgain(turn({ status: "failed" }))).toBe(true);
+    expect(turnAgain(turn({ status: "cancelled" }))).toBe(true);
+    expect(turnAgain(turn())).toBe(false);
+    expect(turnAgain(turn({ status: "running", changed: true }))).toBe(false);
+  });
+
   test("a start gives a running turn with the message until the next fetch", () => {
     const run = { id: 41, status: "running", startedAt: 9_000 } as RunDto;
     expect(pendingTurn(run, "Why?")).toEqual(
@@ -244,21 +253,33 @@ describe("posted findings", () => {
     ...o,
   });
 
-  test("only a confirmed inline post with one finding starts a talk from its thread", () => {
+  test("AC-B495: a confirmed inline post with one finding and a confirmed general post start talks from their thread", () => {
     const m = talkThreads([
       post(),
-      post({ id: 2, remoteId: 5001, destination: { kind: "general" }, items: [{ id: 8, revision: 1 }] }),
+      post({
+        id: 2,
+        remoteId: 5001,
+        destination: { kind: "general" },
+        items: [
+          { id: 8, revision: 1 },
+          { id: 12, revision: 0 },
+        ],
+      }),
       post({ id: 3, remoteId: 5002, state: "pending", items: [{ id: 9, revision: 1 }] }),
       post({ id: 4, remoteId: null, state: "failed" }),
       post({ id: 5, remoteId: 5003, destination: { kind: "reply", parentId: 5000 }, items: [{ id: 10, revision: 1 }] }),
+      post({ id: 6, remoteId: 5004, destination: { kind: "general" }, items: [] }),
     ]);
-    expect([...m]).toEqual([[5000, { item: 7, run: 3 }]]);
+    expect([...m]).toEqual([
+      [5000, { items: [7], run: 3, shared: false }],
+      [5001, { items: [8, 12], run: 3, shared: true }],
+    ]);
     expect(talkThreads(undefined).size).toBe(0);
   });
 
   test("two confirmed posts with one comment keep the newer finding", () => {
     const m = talkThreads([post({ items: [{ id: 11, revision: 1 }] }), post({ id: 2, items: [{ id: 7, revision: 1 }], run: 2 })]);
-    expect(m.get(5000)).toEqual({ item: 11, run: 3 });
+    expect(m.get(5000)).toEqual({ items: [11], run: 3, shared: false });
   });
 });
 

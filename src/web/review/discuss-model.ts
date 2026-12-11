@@ -48,6 +48,10 @@ export function turnView(t: DiscussTurnDto, runner: string, question = false): T
   }
 }
 
+// The turns that offer Ask again: a failed or cancelled one, and one whose item changed during the run, so its answer applied nothing
+// (spec.md section 2.21).
+export const turnAgain = (t: DiscussTurnDto) => t.status === "failed" || t.status === "cancelled" || (t.status !== "running" && t.changed);
+
 // "Started 20 s ago." while the run works.
 export function startedText(startedAt: number, now: number): string {
   const s = Math.max(0, Math.round((now - startedAt) / 1000));
@@ -109,16 +113,19 @@ export const pendingTurn = (run: RunDto, message: string): DiscussTurnDto => ({
   changed: false,
 });
 
-// The posted findings that a talk can start from, by thread. discuss.ts postedThread takes the newest confirmed post that holds the
-// finding. Only an inline post holds exactly one finding (run-rows.ts SQL.posted). A general post groups many items.
-export function talkThreads(posts: readonly PostDto[] | undefined): Map<number, { item: number; run: number }> {
-  const out = new Map<number, { item: number; run: number }>();
+// The posted items that a talk can start from, by thread. discuss.ts postedThread takes the newest confirmed post that holds the
+// finding. An inline post holds exactly one finding (run-rows.ts SQL.posted). A general post groups many items, and each finding of it
+// takes a talk (spec.md section 2.21). items: the item IDs of the post. shared: the comment holds other items too.
+export type TalkThread = { items: number[]; run: number; shared: boolean };
+export function talkThreads(posts: readonly PostDto[] | undefined): Map<number, TalkThread> {
+  const out = new Map<number, TalkThread>();
   for (const p of posts ?? []) {
-    const it = p.items[0];
-    if (p.state !== "confirmed" || p.remoteId === null || p.run === null || p.destination.kind !== "inline" || p.items.length !== 1 || !it)
-      continue;
+    const kind = p.destination.kind;
+    if (p.state !== "confirmed" || p.remoteId === null || p.run === null || !p.items.length) continue;
+    if (!(kind === "general" || (kind === "inline" && p.items.length === 1))) continue;
+    const items = p.items.map((i) => i.id);
     const was = out.get(p.remoteId);
-    if (!was || was.item < it.id) out.set(p.remoteId, { item: it.id, run: p.run });
+    if (!was || Math.max(...was.items) < Math.max(...items)) out.set(p.remoteId, { items, run: p.run, shared: kind === "general" });
   }
   return out;
 }

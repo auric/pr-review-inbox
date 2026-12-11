@@ -207,6 +207,16 @@ async function setup() {
     comment(root, FAKE_USER, 10, { text: "FINDING-BODY posted." });
     comment(root + 1, ALEX, 11, { root, text: `${COMMENT_CANARY} intended` });
   };
+  // spec.md section 2.21: a confirmed general post of several items. The user wrote its root comment, and ALEX answered.
+  const postGeneral = (items: number[], root: number) => {
+    for (const id of items) db.query("UPDATE review_item SET status = 'posted' WHERE id = $id").run({ id });
+    db.query(
+      `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, remote_id, remote_version, created_at, updated_at)
+      VALUES ($pr, $run, 'general', $key, 'Posted.', '{"kind":"general"}', $items, 'confirmed', $root, 0, 1, 1)`,
+    ).run({ pr, run, key: `g${root}`, items: JSON.stringify(items.map((id) => ({ id, revision: 0 }))), root });
+    comment(root, FAKE_USER, 10, { text: "GENERAL-BODY posted." });
+    comment(root + 1, ALEX, 11, { root, text: `${COMMENT_CANARY} general` });
+  };
   // A stored discuss turn of a finding.
   const stored = (item: number, o: { status?: string; question?: string; answer?: string | null; discuss?: DiscussRecord } = {}) =>
     (
@@ -275,6 +285,7 @@ async function setup() {
     finding,
     question,
     post,
+    postGeneral,
     stored,
     json,
     item,
@@ -552,7 +563,7 @@ describe("discuss runs", () => {
       const posted = h.question({ status: "posted" });
       expect(await h.discuss(posted, "Why?")).toMatchObject({
         status: 409,
-        body: { error: "A posted question takes no talk. Reply in its thread." },
+        body: { error: "A posted question cannot change. Reply in its thread." },
       });
       const rev = h.finding({ status: "discarded", payload: { revises: id, discussedIn: 1 } });
       expect((await h.discuss(rev, "Why?")).status).toBe(409);
@@ -825,6 +836,81 @@ describe("discuss runs", () => {
       expect(restored.status).toBe(200);
       expect(h.item(id).status).toBe("accepted");
       expect((JSON.parse(h.item(id).payload_json) as QuestionPayload).withdrawn?.restored).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B495: a talk on a finding of a general comment names the finding in its reply draft and never proposes to resolve the comment",
+    async () => {
+      const h = await setup();
+      const a = h.finding({ status: "accepted" });
+      const b = h.finding({ status: "accepted", payload: { title: "Second point" } });
+      h.postGeneral([a, b], 601);
+      const { run, call } = await h.hang(a, "Is it intended?");
+      expect(h.file(call, "finding.md")).toContain(
+        "- State: posted\n- Thread: 601. The user posted the finding with other items in this general comment.",
+      );
+      expect(h.file(call, "finding.md")).toContain("Write a reply only about this finding.");
+      expect(h.file(call, "pr-context.md")).toContain("## Threads that this run works on\n\n### Thread 601 ");
+      await h.cancel(run);
+
+      h.scenario({
+        discuss: result({ verdict: "withdrawn", reason: "The comment shows it is intended.", reply: "You are right. I withdraw it." }),
+      });
+      const r = await h.discuss(a, "Alex says it is intended.");
+      const d = await h.finish(r.body.id);
+      expect(d.run.status).toBe("completed");
+      expect(d.items).toHaveLength(1);
+      const draft = d.items[0] as ReviewItemDto;
+      expect(draft).toMatchObject({
+        kind: "reply",
+        status: "new",
+        body: 'About the finding "Lock per entry":\n\nYou are right. I withdraw it.',
+      });
+      expect(draft.payload as ReplyPayload).toMatchObject({
+        thread: 601,
+        replyTo: 602,
+        origin: "discuss",
+        resolve: false,
+        resolveTick: false,
+      });
+      expect(h.item(a).status).toBe("posted");
+      expect(h.fake.requests.filter((q) => !q.startsWith("GET "))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B495: two talks in one general comment run at once; the second makes no draft while the first draft is open, and says so",
+    async () => {
+      const h = await setup();
+      const a = h.finding({ status: "accepted" });
+      const b = h.finding({ status: "accepted", payload: { title: "Second point" } });
+      h.postGeneral([a, b], 601);
+      h.scenario({ waitFile: "go", discuss: result({ reply: "Thanks, I keep the point." }) });
+      const ra = await h.discuss(a, "Keep it?");
+      const rb = await h.discuss(b, "And this one?");
+      expect([ra.status, rb.status]).toEqual([202, 202]);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      writeFileSync(join(h.root, "go"), "");
+      await h.review.wait();
+      const drafts = h.db
+        .query("SELECT id, body, run FROM review_item WHERE kind = 'reply' AND thread = 601 AND status IN ('new', 'accepted')")
+        .all() as { id: number; body: string; run: number }[];
+      expect(drafts).toHaveLength(1);
+      const skipped = (id: number) =>
+        (
+          JSON.parse(
+            (h.db.query("SELECT summary_json FROM review_run WHERE id = $id").get({ id }) as { summary_json: string }).summary_json,
+          ) as {
+            coverage: { skipped: string[] };
+          }
+        ).coverage.skipped;
+      const later = drafts[0]?.run === ra.body.id ? rb.body.id : ra.body.id;
+      expect(skipped(later)).toContain(
+        "No reply draft: the general comment of the finding has an open reply draft. Post or discard it, then ask again.",
+      );
     },
     SLOW,
   );

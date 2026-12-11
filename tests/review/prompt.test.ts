@@ -524,7 +524,7 @@ describe("review v2 finder prompt", () => {
     expect(p.startsWith("You are a read-only code reviewer. You cannot change files, and you post nothing.\n")).toBe(true);
   });
 
-  test("S2: no review agent tells the finder to report less; the ask and reply agents keep their text (hash of 67b3b84); the fix agent text is of prompt version 2.5", () => {
+  test("S2: no review agent tells the finder to report less; the ask agent text is of spec.md section 2.21 and the reply agent text of 67b3b84; the fix agent text is of prompt version 2.5", () => {
     const gone = [
       "Give no finding to fill the list",
       "An empty findings list is a valid result.",
@@ -536,7 +536,7 @@ describe("review v2 finder prompt", () => {
           const p = { ...general, volume, modules };
           for (const a of [mainAgent(p, c), reviewerAgent(p, c)]) for (const g of gone) expect(a.prompt).not.toContain(g);
         }
-    expect(sha(askAgent(general).prompt)).toBe("a34e7fff56681df0ad4cfdf704b2a4195f6a8c80e78915847a6767e008235047");
+    expect(sha(askAgent(general).prompt)).toBe("bd0fb21bb58b59ad434c7d5ff90d711468e1e3aed0bbd2f2f2db206a11bff42c");
     expect(sha(replyAgent(general).prompt)).toBe("3b35024920c4b0a414cf8fd7d08240aeacaac9d7404a9bd66572caddb8e3b08f");
     expect(sha(fixAgent(general).prompt)).toBe("c1960a70d998f535bcda1f2742d0f9bde6ce0b5febded7d2fe79b84268999b02");
     // WP-X1: an Explain profile gets the agent of its own run kind (tests/review/explain.test.ts).
@@ -785,7 +785,7 @@ describe("review v3 prompt switches", () => {
       rereview: "b95e866a8ae2dae81b94f2ba02390f0db6a4a3937556483476c329882453cec0",
       verify: "eb9f822da699a4157f72e72bb7fd8aa0bd0293bb3493734cc85724eb2b0cd32d",
       explain: "6d99202f076575ac91b833a8993e43d5834fdd7046dd93af10179dbe0432a73a",
-      ask: "65e099f1000e6883cf1961cc02b33bef2864530efc61821d835f6667c6cb0f58",
+      ask: "5d14197990009f94e82f7a579557accb9c48c82c5a402e3692b97b6380679860",
       reply: "cd085ab743e2fe4908fcf1207db6cf3d061fdd5152161fc51ae9a9dfdea08de5",
       fix: "e3431b38c46d6e2c1d231c7604adca4463033a570580485c47f2d0f94ab4a799",
       discuss: "1f8484da378fa9c68d8c1738e16e719ca970d43657734853de5f879824c8422d",
@@ -1122,8 +1122,15 @@ describe("ask follow-ups", () => {
   test("AC-F7: askAgent has the follow-up line only for a run with a parent; without it the prompt is unchanged", () => {
     const plain = askAgent(general).prompt;
     const follow = askAgent(general, {}, true).prompt;
-    expect(sha(plain)).toBe("a34e7fff56681df0ad4cfdf704b2a4195f6a8c80e78915847a6767e008235047");
+    expect(sha(plain)).toBe("bd0fb21bb58b59ad434c7d5ff90d711468e1e3aed0bbd2f2f2db206a11bff42c");
     expect(askAgent(general, {}, false).prompt).toBe(plain);
+    // AC-B496: the place lines of spec.md section 2.21.
+    const placeLines = [
+      "Set place when the answer is about one place in the change. Else set place to null.",
+      "In place, copy the code of those lines verbatim into anchorText.",
+    ];
+    for (const l of placeLines) expect(plain).toContain(`${l}\n`);
+    expect(longSentences(placeLines)).toEqual([]);
     expect(follow).toBe(
       plain.replace(
         "Answer only the question in the user message. Write the answer as short Markdown.\n",

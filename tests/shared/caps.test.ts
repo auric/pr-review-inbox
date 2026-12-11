@@ -266,8 +266,8 @@ describe("over-cap results complete with the cut and a note", () => {
     expect(parseCut(fixResult, fix([edit(0, "o".repeat(20_001))])).success).toBe(false);
   });
 
-  test("ask: a long answer", () => {
-    const e = judgeAsk(outcome({ answer: "a ".repeat(10_500), coverage: NONE }), [], []);
+  test("ask: a long answer", async () => {
+    const e = await judgeAsk(outcome({ answer: "a ".repeat(10_500), coverage: NONE }), [], []);
     expect(e.status).toBe("incomplete");
     expect(e.result?.answer?.length).toBeLessThanOrEqual(20_000);
     expect(e.result?.summary.coverage.skipped).toEqual(["The app cut answer from 21,000 to 20,000 characters."]);

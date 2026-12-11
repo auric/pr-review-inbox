@@ -247,6 +247,11 @@ export const SQL = {
   historyItems: `SELECT * FROM review_item i WHERE run = $run AND kind = 'finding' AND ${NOT_REVISION} ORDER BY id`,
   // docs/plans/review-v2/spec.md section 2.15: the parent of a follow-up, and the follow-up that a run already has.
   askParent: "SELECT id, pr, kind, profile, status FROM review_run WHERE id = $id",
+  // docs/plans/review-v2/spec.md section 2.21: the draft that the user made from an ask answer, and the drafts of all ask runs of a PR.
+  // A revision of such a draft rides on its item (drafts.ts withRevision).
+  askDraft: "SELECT * FROM review_item WHERE run = $run AND json_extract(payload_json, '$.fromAsk') = $run ORDER BY id LIMIT 1",
+  askItems: `SELECT i.*, r.pr FROM review_item i JOIN review_run r ON r.id = i.run
+    WHERE r.pr = $pr AND r.kind = 'ask' AND json_extract(i.payload_json, '$.fromAsk') = r.id AND ${NOT_REVISION} ORDER BY i.id`,
   followUp: "SELECT id FROM review_run WHERE parent_run = $id",
   // The earlier turns of an ask run, newest first. UNION drops a repeated ID, so a parent loop ends the walk.
   chain: `WITH RECURSIVE up(id) AS (

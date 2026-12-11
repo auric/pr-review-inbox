@@ -7,6 +7,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import type { DiscardReason, ItemActionInput, MetaDto, PrRow, ReviewItemDto, RunDetail, RunSummary } from "../../shared/dto";
 import { displayGroup, type FindingPayload } from "../../shared/review";
+import { askDraftsKey } from "../ask/data";
 import type { ThreadModel } from "../pr/threads";
 import { planKey } from "../publish/data";
 import { failText } from "../shell/model";
@@ -102,6 +103,8 @@ export function useTriage(
     });
   const putItem = (it: ReviewItemDto) => {
     qc.setQueryData<RunDetail>(["run", it.run], (old) => old && { ...old, items: old.items.map((x) => (x.id === it.id ? it : x)) });
+    // spec.md section 2.21: a draft from an ask answer lives in the list of the ask drafts.
+    qc.setQueryData<ReviewItemDto[]>(askDraftsKey(pr.id), (old) => old?.map((x) => (x.id === it.id ? it : x)));
     // Use revision returns the used revision: it takes the place of the draft that held it. A waiting revision is no draft of its own.
     const used = !replyOf(it).revises;
     if (it.kind === "reply")
@@ -141,7 +144,10 @@ export function useTriage(
         putItem(r.conflict.item);
         // A conflict of a revision changes the draft or the finding that holds it, so the list loads again.
         if (it.kind === "reply") void qc.invalidateQueries({ queryKey: replyKey(pr.id) });
-        else if ((it.payload as FindingPayload).revises !== undefined) void qc.invalidateQueries({ queryKey: ["run", it.run] });
+        else if ((it.payload as FindingPayload).revises !== undefined) {
+          void qc.invalidateQueries({ queryKey: ["run", it.run] });
+          void qc.invalidateQueries({ queryKey: askDraftsKey(pr.id) });
+        }
         toast.add({ title: r.conflict.error });
         return false;
       }

@@ -436,12 +436,12 @@ export function slotBusy(slots: RunSlotsDto | undefined, prRuns: RunDto[] | unde
 export const latestExplain = (runs: RunDto[] | undefined) =>
   runs?.find((r) => r.kind === "explain" && (r.status === "completed" || r.status === "incomplete")) ?? null;
 
-// The items of the Drafts: the items of the newest review run, then the questions and added risks of the newest explain run. The
-// same array while the explain run has no item.
-export function withQuestions(review: ReviewItemDto[], explain: ReviewItemDto[] | undefined): ReviewItemDto[] {
+// The items of the Drafts: the items of the newest review run, then the questions and added risks of the newest explain run, then the
+// drafts that the user made from ask answers (docs/plans/review-v2/spec.md section 2.21). The same array while neither exists.
+export function withQuestions(review: ReviewItemDto[], explain: ReviewItemDto[] | undefined, asks?: ReviewItemDto[]): ReviewItemDto[] {
   // spec.md AC-B481: the risks that the user added as drafts are finding items of the explain run.
   const qs = explain?.filter((i) => i.kind === "question" || i.kind === "finding") ?? [];
-  return qs.length ? [...review, ...qs] : review;
+  return qs.length || asks?.length ? [...review, ...qs, ...(asks ?? [])] : review;
 }
 
 // ---------- One row per run kind ----------

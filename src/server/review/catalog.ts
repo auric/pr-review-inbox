@@ -1320,6 +1320,9 @@ export function askAgent(p: Profile, c: RunFiles = {}, followUp = false): AgentS
       "Answer only the question in the user message. Write the answer as short Markdown.",
       ...(followUp ? [FOLLOW_UP_RULE] : []),
       "Base each claim about the code on code that you read. Say so when you did not check a claim.",
+      // docs/plans/review-v2/spec.md section 2.21: "Add as draft" makes a finding at the place.
+      "Set place when the answer is about one place in the change. Else set place to null.",
+      "In place, copy the code of those lines verbatim into anchorText.",
       ...prContextRules(c),
       ...TRUST,
       "In coverage, list what you read, what you skipped, and what was not available.",

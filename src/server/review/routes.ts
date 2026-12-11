@@ -11,6 +11,7 @@ import { validator } from "hono/validator";
 import { z } from "zod";
 import {
   type ApiError,
+  askDraftInput,
   askInput,
   briefInput,
   type DescriptionConflict,
@@ -239,6 +240,34 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       const asks = review.asks(db, c.req.valid("param").id);
       return asks ? c.json(asks, 200) : c.json(notFound("Pull request"), 404);
     })
+    .get("/prs/:id/ask-drafts", prParam, (c) => {
+      // docs/plans/review-v2/spec.md section 2.21: the drafts that the user made from ask answers. The Drafts list shows them.
+      const db = review.open();
+      if (!db) return c.json([], 200);
+      const items = review.askItems(db, c.req.valid("param").id);
+      return items ? c.json(items, 200) : c.json(notFound("Pull request"), 404);
+    })
+    .post(
+      "/runs/:id/draft",
+      runParam,
+      validator("json", (v, c) => {
+        const r = askDraftInput.safeParse(v);
+        return r.success ? r.data : c.json<ApiError>({ error: "Invalid severity." }, 400);
+      }),
+      // spec.md section 2.21: "Add as draft". The click makes one new draft. Nothing posts until the user accepts and posts it.
+      (c) => {
+        const db = review.open();
+        if (!db) return c.json(unconfigured, 409);
+        const r = review.askDraft(db, c.req.valid("param").id, c.req.valid("json").severity);
+        if (r.status === 201) return c.json(r.item, 201);
+        if (r.status === 409 && r.item) return c.json<ItemConflict>({ error: r.error, item: r.item }, 409);
+        return r.status === 404
+          ? c.json({ error: r.error }, 404)
+          : r.status === 400
+            ? c.json({ error: r.error }, 400)
+            : c.json({ error: r.error }, 409);
+      },
+    )
     .post(
       "/prs/:id/reply-run",
       prParam,

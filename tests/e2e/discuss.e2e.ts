@@ -396,6 +396,24 @@ test("a posted finding: More opens the talk under its thread; the answer makes a
   await expect(more).toBeFocused();
 });
 
+test("AC-B492: the unsent text of a talk stays after a reload and leaves the storage after a send", async ({ page }) => {
+  await control("claude", { stream: "tree" });
+  await connect(page);
+  const id = await reviewed(page);
+  await talkOf(page, id).link.click();
+  await talkOf(page, id).box.fill("Half a thought about the timer");
+  await page.reload();
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  await expect(blocker(page)).toHaveCount(1, { timeout: RUN_MS });
+  await talkOf(page, id).link.click();
+  const { box, turns } = talkOf(page, id);
+  await expect(box).toHaveValue("Half a thought about the timer");
+  await box.press("Control+Enter");
+  await expect(turns.first().locator("[data-verdict='upheld']")).toBeVisible({ timeout: RUN_MS });
+  await expect(box).toHaveValue("");
+  expect(await page.evaluate((k) => localStorage.getItem(k), `rl:talk:${id}`)).toBeNull();
+});
+
 test("the cap: after 100 messages the box gives way to one sentence, and the server refuses the 101st", async ({ page }) => {
   test.setTimeout(1_200_000);
   await control("claude", { stream: "tree" });

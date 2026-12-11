@@ -14,13 +14,24 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ApiError, AskDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import {
+  type ApiError,
+  ASK_DRAFTED,
+  type AskDto,
+  type ItemConflict,
+  type PostPlanDto,
+  type ReviewItemDto,
+  type RunConflict,
+  type RunDetail,
+  type RunDto,
+} from "../../src/shared/dto";
 import { askJsonSchema, MAX_QUESTION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
+console.log(`ask.test.ts imported from ${Bun.resolveSync("../../src/server/review/jobs", import.meta.dir)}`);
 const SLOW = 120_000;
 const PORT = 7317;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -327,6 +338,136 @@ describe("ask runs", () => {
       await h.review.start();
       const asks = (await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body;
       expect(asks).toMatchObject([{ run: { id, kind: "ask", status: "failed", errorKind: "restart", question: "Why?" }, answer: null }]);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/spec.md section 2.21: the place of an answer and "Add as draft".
+describe("Add as draft", () => {
+  const coverage = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
+  const place = { path: "src/cache/flush.ts", side: "new", line: 3, lineEnd: null, anchorText: "const lock = cache.lock();" };
+  const ANSWER = "The lock moves into the loop at `flush()`. A writer can run between two entries.";
+
+  test(
+    "AC-B496: an answer with a place on a changed line keeps the anchored place; a place outside the diff gives none",
+    async () => {
+      const h = await setup();
+      h.scenario({ answer: { answer: ANSWER, place, coverage } });
+      const a = await h.ask("Where does the lock move?");
+      const d = await h.finish(a.body.id);
+      expect(d.run.status).toBe("completed");
+      expect(d.run.summary?.askPlace).toMatchObject({
+        ...place,
+        anchor: { state: "exact", path: "src/cache/flush.ts", line: 3, lineEnd: 3 },
+      });
+      expect(d.items).toEqual([]);
+      // The run folder with agents.json is gone after the run. tests/review/prompt.test.ts AC-F7 pins the place lines.
+      expect(Object.keys(JSON.parse(flag((h.runCalls()[0] as Call).argv, "--json-schema")).properties)).toContain("place");
+
+      h.scenario({
+        answer: { answer: "The README names it.", place: { ...place, path: "README.md", line: 1, anchorText: "# Sample" }, coverage },
+      });
+      const b = await h.ask("Where is it documented?");
+      expect((await h.finish(b.body.id)).run.summary?.askPlace).toBeUndefined();
+
+      // A place that fails the schema, quotes no code, or names a missing file never fails the answer.
+      for (const [n, bad] of [
+        { ...place, side: "middle" },
+        { ...place, anchorText: "" },
+        { ...place, path: "src/missing.ts" },
+      ].entries()) {
+        h.scenario({ answer: { answer: `Answer ${n}.`, place: bad, coverage } });
+        const c = await h.ask(`Bad place ${n}?`);
+        const e = await h.finish(c.body.id);
+        expect([e.run.status, e.run.summary?.askPlace]).toEqual(["completed", undefined]);
+        expect((await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body[0]?.answer).toBe(`Answer ${n}.`);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B497: Add as draft makes one new finding at the place with the picked severity; the post plan takes it only after accept",
+    async () => {
+      const h = await setup();
+      h.scenario({ answer: { answer: ANSWER, place, coverage } });
+      const a = await h.ask("Where does the lock move?");
+      await h.finish(a.body.id);
+      const run = a.body.id;
+      const draft = (body: Record<string, unknown>) => h.json<ReviewItemDto & ItemConflict>(`/api/runs/${run}/draft`, { body });
+      expect(await draft({})).toMatchObject({ status: 400, body: { error: "Pick the severity of the finding." } });
+      expect((await draft({ severity: "huge" })).status).toBe(400);
+      const made = await draft({ severity: "major" });
+      expect(made.status).toBe(201);
+      expect(made.body).toMatchObject({
+        kind: "finding",
+        status: "new",
+        body: ANSWER,
+        anchor: { path: "src/cache/flush.ts", line: 3, side: "new" },
+        payload: { severity: "major", category: "Ask", evidenceStatus: "unverified", confidence: "medium", fromAsk: run },
+      });
+      // One draft per answer. The second click gets the first draft.
+      const again = await draft({ severity: "minor" });
+      expect([again.status, again.body.error, again.body.item.id]).toEqual([409, ASK_DRAFTED, made.body.id]);
+      expect((await h.json<AskDto[]>(`/api/prs/${h.pr}/asks`)).body[0]?.draft).toBe(made.body.id);
+      expect((await h.json<ReviewItemDto[]>(`/api/prs/${h.pr}/ask-drafts`)).body.map((i) => i.id)).toEqual([made.body.id]);
+
+      // The draft is new, so it waits for the user. Accept puts it into the post plan.
+      const planned = async () => (await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body;
+      expect((await planned()).posts.flatMap((p) => p.items.map((i) => i.id))).not.toContain(made.body.id);
+      expect((await h.json(`/api/items/${made.body.id}`, { body: { action: "accept", revision: made.body.revision } })).status).toBe(200);
+      expect((await planned()).posts.flatMap((p) => p.items.map((i) => i.id))).toContain(made.body.id);
+      // An answer at an older head cannot post at moved lines.
+      h.db.query("UPDATE pull_request SET source_head = $head WHERE id = $id").run({ head: "f".repeat(40), id: h.pr });
+      expect((await planned()).blocked?.map((b) => [b.item, b.reason])).toContainEqual([made.body.id, "older-commit"]);
+      expect(h.fake.requests.filter((q) => !q.startsWith("GET "))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B498: an answer without a place becomes a question draft; a running answer, an unknown run, and a review run take none",
+    async () => {
+      const h = await setup();
+      h.scenario({ answer: { answer: "Ask the author if the order of a batch matters.", place: null, coverage } });
+      const a = await h.ask("Does the order matter?");
+      await h.finish(a.body.id);
+      const made = await h.json<ReviewItemDto>(`/api/runs/${a.body.id}/draft`, { body: { severity: "nit" } });
+      expect(made.status).toBe(201);
+      expect(made.body).toMatchObject({
+        kind: "question",
+        status: "new",
+        body: "Ask the author if the order of a batch matters.",
+        payload: { text: "Ask the author if the order of a batch matters.", why: "", fromAsk: a.body.id },
+      });
+
+      h.scenario({ hang: true });
+      const running = await h.ask("Still there?");
+      expect(await waitFor(() => h.calls().some((c) => c.childPid))).toBe(true);
+      expect(await h.json<ApiError>(`/api/runs/${running.body.id}/draft`, { body: {} })).toMatchObject({
+        status: 409,
+        body: { error: "This question has no answer to add as a draft." },
+      });
+      expect((await h.json(`/api/runs/${running.body.id}/cancel`, { method: "POST" })).status).toBe(202);
+      await h.finish(running.body.id);
+      expect((await h.json<ApiError>("/api/runs/999999/draft", { body: {} })).status).toBe(404);
+      // A draft at an older head could never post, so the answer takes none.
+      h.scenario({ answer: { answer: "Old answer.", place: null, coverage } });
+      const old = await h.ask("Before the push?");
+      await h.finish(old.body.id);
+      h.db.query("UPDATE pull_request SET source_head = $head WHERE id = $id").run({ head: "f".repeat(40), id: h.pr });
+      expect(await h.json<ApiError>(`/api/runs/${old.body.id}/draft`, { body: {} })).toMatchObject({
+        status: 409,
+        body: { error: "The head changed since this answer. Ask again, then add the new answer." },
+      });
+      const { id: review } = h.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at, answer)
+          VALUES ($pr, 'review', 'general', '', 'r-1', 'a', 'b', 'completed', 1, 2, 'X') RETURNING id`,
+        )
+        .get({ pr: h.pr }) as { id: number };
+      expect((await h.json<ApiError>(`/api/runs/${review}/draft`, { body: {} })).status).toBe(404);
     },
     SLOW,
   );

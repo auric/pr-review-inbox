@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Ask server state (plan r2 UI-ASK). Key ['pr', pr, 'asks']: live.ts invalidates it with the PR when a run starts or ends.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AskDto, MovedConflict } from "../../shared/dto";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AskDto, ItemConflict, MovedConflict, ReviewItemDto } from "../../shared/dto";
+import type { Severity } from "../../shared/review";
 import { api } from "../api";
 import { started, useStart } from "../review/data";
 import { read } from "../shell/data";
@@ -11,20 +12,52 @@ import { read } from "../shell/data";
 const param = (id: number) => ({ param: { id: String(id) } });
 
 export const askKey = (pr: number) => ["pr", pr, "asks"] as const;
+// docs/plans/review-v2/spec.md section 2.21: the drafts that the user made from ask answers. The Drafts list shows them.
+export const askDraftsKey = (pr: number) => ["pr", pr, "ask-drafts"] as const;
 
-// The unsent question of a PR. Storage can be absent or blocked. Then the box starts empty and keeps nothing.
-const draftKey = (pr: number) => `rl:ask:${pr}`;
-export function loadDraft(pr: number): string {
+export const useAskDrafts = (pr: number) =>
+  useQuery({
+    queryKey: askDraftsKey(pr),
+    queryFn: async () => read<ReviewItemDto[]>(await api.api.prs[":id"]["ask-drafts"].$get(param(pr))),
+  });
+
+// POST /api/runs/:id/draft: "Add as draft" on an answer. A 409 with an item: the answer has a draft already, so the panel shows it.
+export function useAddAskDraft(pr: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ run, severity }: { run: number; severity?: Severity }): Promise<ReviewItemDto> => {
+      const res = await api.api.runs[":id"].draft.$post({ param: { id: String(run) }, json: severity ? { severity } : {} });
+      if (res.status === 409) {
+        const body = (await res
+          .clone()
+          .json()
+          .catch(() => null)) as Partial<ItemConflict> | null;
+        if (body?.item) return body.item;
+      }
+      return read<ReviewItemDto>(res);
+    },
+    onSuccess: (item, { run }) => {
+      qc.setQueryData<AskDto[]>(askKey(pr), (old) => old?.map((a) => (a.run.id === run ? { ...a, draft: item.id } : a)));
+      void qc.invalidateQueries({ queryKey: askDraftsKey(pr) });
+    },
+  });
+}
+
+// The unsent text of a box by its key: the question of a PR, or the message of a talk (docs/plans/review-v2/spec.md section 2.21).
+// Storage can be absent or blocked. Then the box starts empty and keeps nothing.
+export const askDraftKey = (pr: number) => `rl:ask:${pr}`;
+export const talkDraftKey = (item: number) => `rl:talk:${item}`;
+export function loadDraft(key: string): string {
   try {
-    return localStorage.getItem(draftKey(pr)) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
-export function saveDraft(pr: number, text: string) {
+export function saveDraft(key: string, text: string) {
   try {
-    if (text) localStorage.setItem(draftKey(pr), text);
-    else localStorage.removeItem(draftKey(pr));
+    if (text) localStorage.setItem(key, text);
+    else localStorage.removeItem(key);
   } catch {}
 }
 
@@ -56,10 +89,10 @@ export function useStartAsk(pr: number) {
     const r = await started(res);
     if (!("run" in r)) return r;
     qc.setQueryData<AskDto[]>(askKey(pr), (old) => [
-      { run: r.run, answer: null, parent: parent ?? null },
+      { run: r.run, answer: null, parent: parent ?? null, draft: null },
       ...(old ?? []).filter((a) => a.run.id !== r.run.id),
     ]);
-    if (loadDraft(pr).trim() === question) saveDraft(pr, "");
+    if (loadDraft(askDraftKey(pr)).trim() === question) saveDraft(askDraftKey(pr), "");
     return r;
   });
 }

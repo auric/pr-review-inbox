@@ -18,6 +18,7 @@ import type {
 } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
 import type { DiscussTurnRow } from "./context-files";
+import { currentDrafts } from "./drafts";
 import { checkCites, liveThreads, type NoteRow, toNoteDto } from "./notes";
 import type { ReplyThread } from "./prompt";
 import { type ItemRow, type NewItem, NO_ANCHOR } from "./run-rows";
@@ -29,7 +30,7 @@ const SQL = {
   // A finding of a task run (pr NULL) takes no talk.
   item: "SELECT i.*, r.pr FROM review_item i JOIN review_run r ON r.id = i.run WHERE i.id = $id AND r.pr IS NOT NULL",
   // The newest confirmed post that holds the finding. Its remote comment starts the thread. A general post holds many items.
-  post: `SELECT p.remote_id AS root FROM post p, json_each(p.items_json) j
+  post: `SELECT p.remote_id AS root, p.kind = 'general' OR json_array_length(p.items_json) > 1 AS shared FROM post p, json_each(p.items_json) j
     WHERE p.pr = $pr AND p.state = 'confirmed' AND p.remote_id IS NOT NULL AND p.kind IN ('inline', 'general')
       AND json_extract(j.value, '$.id') = $item ORDER BY p.id DESC LIMIT 1`,
   thread: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
@@ -56,6 +57,9 @@ export const turnCount = (db: Database, item: number) => (db.query(SQL.count).ge
 export const earlierTurns = (db: Database, item: number, run: number) =>
   (db.query(SQL.turns).all({ item }) as TurnRow[]).filter((t) => t.id < run);
 
+// The thread of a posted finding. shared: the comment holds other items too, as a general comment does (spec.md section 2.21).
+export type TalkThread = ReplyThread & { shared: boolean };
+
 // item: the finding or question. run: the run of the item. revision, status: the item at the start. thread: the thread of a posted
 // finding with a live message, else null. paths: the path and the old path of the finding, for the sort of ./context/pr-context.md.
 export type DiscussStart = {
@@ -65,13 +69,13 @@ export type DiscussStart = {
   revision: number;
   status: ItemStatus;
   message: string;
-  thread: ReplyThread | null;
+  thread: TalkThread | null;
   paths: string[];
 };
 
 // The thread of a posted finding. null: no confirmed post holds it, or the thread has no live message.
-export function postedThread(db: Database, pr: number, item: number, me: string | null): ReplyThread | null {
-  const post = db.query(SQL.post).get({ pr, item }) as { root: number } | null;
+export function postedThread(db: Database, pr: number, item: number, me: string | null): TalkThread | null {
+  const post = db.query(SQL.post).get({ pr, item }) as { root: number; shared: number } | null;
   if (!post) return null;
   type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
   const msgs = (db.query(SQL.thread).all({ pr, root: post.root }) as Row[]).map((m) => ({
@@ -83,7 +87,13 @@ export function postedThread(db: Database, pr: number, item: number, me: string 
   if (!last) return null;
   const mine = (m: TurnMsg) => isMe({ slug: m.authorSlug, login: m.authorLogin }, me);
   const root = msgs.find((m) => m.id === post.root);
-  return { thread: post.root, replyTo: last.id, mine: !!root && mine(root), joined: msgs.some((m) => !m.deleted && mine(m)) };
+  return {
+    thread: post.root,
+    replyTo: last.id,
+    mine: !!root && mine(root),
+    joined: msgs.some((m) => !m.deleted && mine(m)),
+    shared: post.shared === 1,
+  };
 }
 
 // GET /api/items/:id/discuss.
@@ -119,6 +129,11 @@ export type DiscussPlan = {
 };
 
 const sameText = (a: string | undefined, b: string | undefined) => (a ?? "").trim() === (b ?? "").trim();
+// The name of a finding in a reply: its title, else the first line of its text, at most 80 characters.
+const findingName = (p: FindingPayload, body: string) => {
+  const s = (p.title?.trim() || body.trim().split("\n")[0] || "").replaceAll('"', "'");
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s;
+};
 
 // spec.md sections 2.5 and 2.20. Reads only. An item that changed during the run (an edit, an accept, a discard, a post) gets nothing.
 export function planDiscuss(db: Database, run: { id: number; pr: number }, s: DiscussStart, r: DiscussResult): DiscussPlan {
@@ -130,21 +145,34 @@ export function planDiscuss(db: Database, run: { id: number; pr: number }, s: Di
   const p = JSON.parse(cur.payload_json) as FindingPayload;
   const withdrawn = r.verdict === "withdrawn";
   if (s.status === "posted") {
-    const body = r.reply.trim();
-    if (!body) return plan;
+    const said = r.reply.trim();
+    if (!said) return plan;
     const t = s.thread;
     if (!t) return { ...plan, skipped: [...plan.skipped, "No reply draft: the thread of the posted finding has no live message."] };
+    // spec.md section 2.21: a shared comment has one draft slot for all its items. A draft about another item never changes.
+    const open = t.shared ? currentDrafts(db, run.pr).get(t.thread) : undefined;
+    if (open && (open.status === "new" || open.status === "accepted"))
+      return {
+        ...plan,
+        skipped: [
+          ...plan.skipped,
+          "No reply draft: the general comment of the finding has an open reply draft. Post or discard it, then ask again.",
+        ],
+      };
+    // A reply in a shared comment names the finding. It never resolves the comment, because the comment holds other items.
+    const named = t.shared ? `About the finding "${findingName(p, cur.body)}":\n\n${said}` : said;
+    const resolve = withdrawn && !t.shared;
     // validate.ts validateReplies: a resolve proposal has the settled judgement, and only a thread that the user started is ticked.
     const payload: ReplyPayload = {
       thread: t.thread,
       action: "reply",
-      body,
+      body: named,
       reason: r.reason,
       evidenceStatus: "unverified",
       judgement: withdrawn ? "settled" : null,
-      resolve: withdrawn,
-      resolveEvidence: withdrawn ? r.reason.trim() : "",
-      resolveTick: withdrawn && t.mine === true,
+      resolve,
+      resolveEvidence: resolve ? r.reason.trim() : "",
+      resolveTick: resolve && t.mine === true,
       cites: cited.cites,
       replyTo: t.replyTo,
       origin: "discuss",
@@ -152,7 +180,7 @@ export function planDiscuss(db: Database, run: { id: number; pr: number }, s: Di
     plan.items.push({
       kind: "reply",
       payload_json: JSON.stringify(payload),
-      body,
+      body: named,
       ...NO_ANCHOR,
       status: "new",
       thread: t.thread,

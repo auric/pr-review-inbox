@@ -333,8 +333,9 @@ function findingState(r: ItemRow): string {
 
 // docs/plans/review-v2/spec.md section 2.4: context/finding.md of a discuss run. The block of findingsFile, as a fix run sees the
 // finding, then its state, its check, its title, trigger, and rule, the text of the review run when the user edited it, and the diff
-// lines at the anchor. thread: the thread of a posted finding that has a live message, else null.
-export function findingFile(r: FindingRow, thread: number | null): ContextFile {
+// lines at the anchor. thread: the thread of a posted finding that has a live message, else null. shared: that comment holds other
+// items too (spec.md section 2.21).
+export function findingFile(r: FindingRow, thread: number | null, shared = false): ContextFile {
   const p = JSON.parse(r.payload_json) as FindingPayload;
   const at = (row: FindingRow, side: Finding["side"]) =>
     side === "new" ? row.run_head : (row.run_base ?? `the merge base of run ${row.run}`);
@@ -346,9 +347,13 @@ export function findingFile(r: FindingRow, thread: number | null): ContextFile {
     text: [
       findingsFile([r], at).text,
       `- State: ${findingState(r)}`,
-      ...(thread !== null
-        ? [`- Thread: ${thread}. The user posted the finding as this thread. ./context/pr-context.md holds its messages.`]
-        : []),
+      ...(thread === null
+        ? []
+        : shared
+          ? [
+              `- Thread: ${thread}. The user posted the finding with other items in this general comment. ./context/pr-context.md holds its messages. Write a reply only about this finding.`,
+            ]
+          : [`- Thread: ${thread}. The user posted the finding as this thread. ./context/pr-context.md holds its messages.`]),
       `- Check: ${v ? `${v.verdict} by ${oneLine(v.by)}. Severity after the check: ${v.severity}.` : "not checked."}`,
       "",
       ...block("Title", p.title),

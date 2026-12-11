@@ -158,7 +158,9 @@ The run log shows each tool call of the review and of its subagents. The calls o
 
 Each finding card and each question card has "Ask Claude about this". The key `t` opens the same talk under the card, with the focus in its box. Ask why, push back, or add context, then press "Ask" or `Ctrl+Enter`. Each message is one run, and Claude reads the code again before it answers. The answer starts with "Claude keeps this point", "Claude changed this point", or "Claude withdrew this point", and gives the reason.
 
-A changed point shows the new text on the card as a word diff against your text. "Use the new text" makes it the finding, not accepted. "Keep mine" drops it. A withdrawn point moves to the discarded drafts with its reason, and Restore brings it back. On a posted finding, the More menu of its thread has "Ask Claude about this comment". The answer can draft a reply in the thread, marked "from your talk with Claude". Nothing posts until you accept and post it. A talk takes up to 100 messages. When the finding changes while Claude works, the answer applies nothing and says so. `Esc` closes the talk. The talk stays for the next open.
+A changed point shows the new text on the card as a word diff against your text. "Use the new text" makes it the finding, not accepted. "Keep mine" drops it. A withdrawn point moves to the discarded drafts with its reason, and Restore brings it back. On a posted finding, the More menu of its thread has "Ask Claude about this comment". The answer can draft a reply in the thread, marked "from your talk with Claude". Nothing posts until you accept and post it. A talk takes up to 100 messages. When the finding changes while Claude works, the answer applies nothing and says so, and "Ask again" sends the message once more. `Esc` closes the talk. The talk stays for the next open, and the text that you did not send stays in the box, also after a reload.
+
+A finding that you posted in a general comment has a talk too. The More menu of that comment has one "Ask Claude about" item for each finding in it. A reply draft from such a talk names the finding. It never resolves the comment, because the comment holds other drafts. While the comment has an open reply draft, the talk makes no new draft and says so.
 
 You can talk about several findings and questions at the same time. Each talk runs one message at a time: while Claude answers, the talk keeps your next message in the box until the answer comes.
 
@@ -208,9 +210,13 @@ When the run gives no fix, the card says why: Already done, Not valid, Out of sc
 
 ### Ask
 
-Press `q` to ask a question about the pull request. The answer stays in PR Review Inbox. Nothing posts.
+Press `q` to ask a question about the pull request. The answer stays in PR Review Inbox. Nothing posts from Ask itself.
 
-After an answer, the box is "Follow up". Claude then sees the last three questions and answers of the conversation, so a question such as "and its callers?" works. A follow-up uses the profile of the answer that it follows. "New question" starts a new conversation that does not see the earlier answers. Earlier conversations stay below under "Earlier questions". While Claude answers, a follow-up waits for that answer, but "New question" asks at once: several questions run at the same time. An answer from an older head says "The head changed since this answer."
+After an answer, the box is "Follow up". Claude then sees the last three questions and answers of the conversation, so a question such as "and its callers?" works. A follow-up uses the profile of the answer that it follows. "New question" starts a new conversation that does not see the earlier answers. Earlier conversations stay below under "Earlier questions". While Claude answers, a follow-up waits for that answer, but "New question" asks at once: several questions run at the same time. An answer from an older head says "The head changed since this answer." Each earlier conversation has "Follow up", which makes it the current conversation again.
+
+A failed, cancelled, or outdated answer has "Ask again". It sends the same question once more, with the same profile, as the next turn of its conversation. Near the limit of 4,000 characters, the box counts the characters. When a paste is longer than the limit, the box keeps the first 4,000 characters and says so.
+
+"Add as draft" makes a draft from an answer. When the answer is about one place in the change, Claude names that place, and the draft becomes a finding there: pick its severity, then "Add finding". Else the draft becomes a question for the author. The draft shows in Drafts with "From Ask" and waits for you. It posts only after you accept it and post it, as every draft. An answer from an older head offers "Ask again" instead, because its draft could not post.
 
 ### Explain this PR
 
