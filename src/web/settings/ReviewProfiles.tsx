@@ -10,7 +10,7 @@ import { flushSync } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FieldError } from "@/components/ui/field";
+import { FieldError, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -35,10 +35,11 @@ import {
   VOLUMES,
   type Volume,
 } from "../../shared/dto";
+import { verdictChip } from "../../shared/verdicts";
 import { api } from "../api";
 import { dialogKeys } from "../fix/CloneDialog";
 import { useMeta, useSkills } from "../meta";
-import { MODULE_LABEL, setupText, VOLUME_LINE, VOLUME_NAME } from "../review/model";
+import { LANGUAGE_LABEL, MODULE_LABEL, MORE_CHECKS, SHOWN_CHECKS, setupText, VOLUME_LINE, VOLUME_NAME } from "../review/model";
 import { trackerOf } from "../review/tasks";
 import { read, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
@@ -47,10 +48,10 @@ import { ImproveDialog } from "./ImproveDialog";
 import {
   ADD_ID,
   ADVANCED_FIELDS,
-  ADVANCED_SWITCHES,
   addSkills,
   advancedSummary,
   type Change,
+  COPY_WORDS,
   change,
   copiedText,
   copyTargets,
@@ -77,8 +78,8 @@ import {
   profileLabel,
   resetHint,
   rowSummary,
-  SHOW_UNSURE,
   type ShippedField,
+  type Switch,
   sameAsMain,
   sameProfiles,
   selectAll,
@@ -87,6 +88,7 @@ import {
   shippedBadge,
   shippedStatus,
   skillsPatch,
+  switchesOf,
   tickAction,
   toDrafts,
   toggleServer,
@@ -113,13 +115,16 @@ const setupLabel = "text-sm leading-[30px] text-ink-2 @max-[559px]:leading-norma
 const labelRow = "flex min-w-0 items-center gap-1";
 // The pressed item of a ToggleGroup.
 const pressed = "aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background";
+// One choice of a segmented radio group.
+const segment =
+  "flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring";
 // The reset of an edited field, tinted like the Edited badge. It takes no height in a label line. after: a 24 px wide hit area.
 const resetBtn =
   "relative -my-0.5 inline-grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-sel p-0 text-foreground after:absolute after:-inset-x-1 after:-inset-y-0.5 hover:bg-foreground hover:text-background disabled:cursor-default disabled:opacity-50 disabled:hover:bg-sel disabled:hover:text-foreground";
 
 const RESET_ID = "profiles-reset";
 const STATUS_ID = "profiles-status";
-const FIELD_ORDER: Field[] = ["name", "note", "prompt", "maxTurns", "model", "advisor", "reviewerModel", "verifierModel"];
+const FIELD_ORDER: Field[] = ["name", "note", "prompt", "model", "reviewerModel", "advisor", "verifierModel", "maxTurns"];
 const EFFORT_NAME: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const MODES: [ReviewerMode, string, (runner: string) => string][] = [
   ["auto", "Auto", (r) => `${r} uses reviewer agents only for a change of 1,200+ changed lines or 30+ files.`],
@@ -493,13 +498,12 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
             <>
               <DialogHeader>
                 <DialogTitle>
-                  Copy the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of{" "}
-                  {profileLabel(source, copying)}?
+                  Copy {COPY_WORDS} of {profileLabel(source, copying)}?
                 </DialogTitle>
                 <DialogDescription>
                   {targets.length
-                    ? `${setupSummary(source, profileLabel(source, copying))} Each profile in the list gets the same skills, Always use marks, MCP servers, tools, refuted and unsure findings choices, and Blind-spot checks. This replaces its current choices.`
-                    : "The other profiles have the same skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks."}
+                    ? `${setupSummary(source, profileLabel(source, copying))} Each profile in the list gets the same choices, with the Always use marks and the tools. This replaces its current choices.`
+                    : `The other profiles already have ${COPY_WORDS} of this profile.`}
                 </DialogDescription>
               </DialogHeader>
               {targets.length > 0 && (
@@ -834,6 +838,55 @@ function ClosedLine(props: RowProps) {
   );
 }
 
+// settings-redesign.md 3.2: one group of the open profile. The hidden suffix keeps each accessible name unique.
+function Group(props: { i: number; id?: string; title: string; help?: ReactNode; children: ReactNode }) {
+  return (
+    <FieldSet className="col-span-full min-w-0 gap-2.5 pt-1">
+      <FieldLegend id={props.id} variant="label" className="mb-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        {props.title}
+        <span className="sr-only"> of profile {props.i + 1}</span>
+      </FieldLegend>
+      {props.help && <p className="m-0 -mt-1.5 text-xs text-muted-foreground">{props.help}</p>}
+      {props.children}
+    </FieldSet>
+  );
+}
+
+// settings-redesign.md 3.6: a row of the SWITCHES table. The row shows the verdict chip. The full help is in a tooltip and in the
+// accessible description.
+function SwitchToggle({ s, p }: { s: Switch; p: RowProps }) {
+  const [v, label, help] = s;
+  const { d, i, onChange } = p;
+  const id = profileId(i, v);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      <Hint label={help}>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+          <input
+            type="checkbox"
+            id={id}
+            aria-describedby={`${id}-help`}
+            className="size-4 shrink-0 accent-primary"
+            checked={d.variants.includes(v)}
+            onChange={(e) => onChange({ act: "edit", i, patch: { variants: withVariant(d.variants, v, e.target.checked) } })}
+          />
+          <span>
+            {label}
+            <span className="sr-only"> of profile {i + 1}</span>
+          </span>
+        </label>
+      </Hint>
+      {/* The help below holds the same words, so the chip stays out of the accessibility tree. */}
+      <Badge variant="outline" aria-hidden>
+        {verdictChip(v)}
+      </Badge>
+      <span id={`${id}-help`} className="sr-only">
+        {help}
+      </span>
+    </div>
+  );
+}
+
 function ProfileEditor(props: RowProps) {
   const { d, i, onChange, onBlur } = props;
   const reset = (f: ShippedField, part: Part) => <FieldReset p={props} fields={[f]} focus={`#${profileId(i, part)}`} />;
@@ -912,106 +965,69 @@ function ProfileEditor(props: RowProps) {
           <span id={`${kind}-help`}>Review gives findings. Explain gives a walkthrough and no findings.</span>
         </div>
       </div>
-      <div className={cn(field, "col-span-full")}>
-        <span className={labelRow}>
-          <label htmlFor={profileId(i, "prompt")}>Prompt{of}</label>
-          {reset("prompt", "prompt")}
-        </span>
-        <textarea
-          id={profileId(i, "prompt")}
-          className={cn(control, "h-auto max-h-72 min-h-[4.5rem] resize-y py-1.5 leading-normal field-sizing-content")}
-          value={d.prompt}
-          placeholder="What this profile checks, in plain words…"
-          onChange={(e) => type({ prompt: e.target.value })}
-          onBlur={onBlur}
-          {...invalid("prompt")}
-        />
-      </div>
-      <div className="col-span-full -mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <Button
-          id={profileId(i, "improve")}
-          variant="outline"
-          size="sm"
-          aria-haspopup="dialog"
-          aria-describedby={`${profileId(i, "improve")}-help`}
-          onClick={() => {
-            onBlur();
-            props.onImprove(i);
-          }}
-        >
-          <Sparkles data-icon="inline-start" />
-          Improve prompt…<span className="sr-only"> of profile {i + 1}</span>
-        </Button>
-        <span id={`${profileId(i, "improve")}-help`} className="text-xs text-muted-foreground">
-          Proposes a clearer prompt. You see the changes before you apply them.
-        </span>
-      </div>
-      <div className="col-span-full flex flex-wrap gap-x-8 gap-y-2">
-        <Toggle
-          id={profileId(i, "docs")}
-          label={<>Documentation{of}</>}
-          help="Checks library and API facts in public documentation."
-          checked={d.docs}
-          onChange={(docs) => edit({ docs })}
-          reset={reset("docs", "docs")}
-        />
-        <Toggle
-          id={profileId(i, "lang")}
-          label={<>Language checks{of}</>}
-          help="Adds checklists for the languages in the change. Review runs only."
-          checked={d.languageChecks}
-          onChange={(languageChecks) => edit({ languageChecks })}
-          reset={reset("languageChecks", "lang")}
-        />
-        <Toggle
-          id={profileId(i, "family")}
-          label={
-            <>
-              Include the {tracker} parent and sub-tasks{of}
-            </>
-          }
-          help="Adds the parent and the sub-tasks of the fetched issue to the task text."
-          checked={d.jiraFamily}
-          onChange={(jiraFamily) => edit({ jiraFamily })}
-          reset={reset("jiraFamily", "family")}
-        />
-      </div>
-      {!d.explain && <ChecksField {...props} />}
-      <Advanced {...props} found={found}>
-        <div className={cn(field, "w-24")}>
+      <Group i={i} title="What to check">
+        <div className={field}>
           <span className={labelRow}>
-            <label htmlFor={profileId(i, "turns")}>Turn cap{of}</label>
-            {reset("maxTurns", "turns")}
+            <label htmlFor={profileId(i, "prompt")}>Prompt{of}</label>
+            {reset("prompt", "prompt")}
           </span>
-          <input
-            type="number"
-            id={profileId(i, "turns")}
-            inputMode="numeric"
-            min={LIMITS.minTurns}
-            max={LIMITS.maxTurns}
-            step={1}
-            className={cn(control, "tabular-nums")}
-            value={d.maxTurns}
-            onChange={(e) => type({ maxTurns: e.target.value })}
+          <textarea
+            id={profileId(i, "prompt")}
+            className={cn(control, "h-auto max-h-72 min-h-[4.5rem] resize-y py-1.5 leading-normal field-sizing-content")}
+            value={d.prompt}
+            placeholder="What this profile checks, in plain words…"
+            onChange={(e) => type({ prompt: e.target.value })}
             onBlur={onBlur}
-            {...invalid("maxTurns")}
+            {...invalid("prompt")}
+          />
+        </div>
+        <div className="-mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Button
+            id={profileId(i, "improve")}
+            variant="outline"
+            size="sm"
+            aria-haspopup="dialog"
+            aria-describedby={`${profileId(i, "improve")}-help`}
+            onClick={() => {
+              onBlur();
+              props.onImprove(i);
+            }}
+          >
+            <Sparkles data-icon="inline-start" />
+            Improve prompt…<span className="sr-only"> of profile {i + 1}</span>
+          </Button>
+          <span id={`${profileId(i, "improve")}-help`} className="text-xs text-muted-foreground">
+            Proposes a clearer prompt. You see the changes before you apply them.
+          </span>
+        </div>
+        {!d.explain && <ChecksField {...props} />}
+      </Group>
+      <Group i={i} id={profileId(i, "reads")} title="What the review reads">
+        <div className="flex flex-wrap gap-x-8 gap-y-2">
+          <Toggle
+            id={profileId(i, "docs")}
+            label={<>Public documentation{of}</>}
+            help="Checks library and API facts in public documentation."
+            checked={d.docs}
+            onChange={(docs) => edit({ docs })}
+            reset={reset("docs", "docs")}
+          />
+          <Toggle
+            id={profileId(i, "family")}
+            label={
+              <>
+                Include the {tracker} parent and sub-tasks{of}
+              </>
+            }
+            help="Adds the parent and the sub-tasks of the fetched issue to the task text."
+            checked={d.jiraFamily}
+            onChange={(jiraFamily) => edit({ jiraFamily })}
+            reset={reset("jiraFamily", "family")}
           />
         </div>
         <div className="flex flex-wrap gap-x-8 gap-y-2">
-          {ADVANCED_SWITCHES.map(([v, label, help]) => (
-            <Toggle
-              key={v}
-              id={profileId(i, v)}
-              label={
-                <>
-                  {label}
-                  {of}
-                </>
-              }
-              help={help}
-              checked={d.variants.includes(v)}
-              onChange={(on) => edit({ variants: withVariant(d.variants, v, on) })}
-            />
+          {switchesOf("context").map((s) => (
+            <SwitchToggle key={s[0]} s={s} p={props} />
           ))}
           <Toggle
             id={profileId(i, "history")}
@@ -1021,8 +1037,27 @@ function ProfileEditor(props: RowProps) {
             onChange={(on) => edit({ variants: withVariant(d.variants, "git-history", on) })}
           />
         </div>
-      </Advanced>
-      <Experimental {...props} />
+        <SkillsField {...props} />
+        <McpField {...props} />
+      </Group>
+      <RunSetup {...props} found={found} />
+      <div className="col-span-full flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <Button
+          id={profileId(i, "copy")}
+          variant="outline"
+          size="sm"
+          aria-haspopup="dialog"
+          aria-describedby={`${profileId(i, "copy")}-help`}
+          disabled={props.count <= 1}
+          onClick={() => props.onCopy(i)}
+        >
+          <Copy data-icon="inline-start" />
+          Copy tools and switches to other profiles…<span className="sr-only"> from profile {i + 1}</span>
+        </Button>
+        <span id={`${profileId(i, "copy")}-help`} className="text-xs text-muted-foreground">
+          Copies {COPY_WORDS} of this profile.
+        </span>
+      </div>
       {errors.length > 0 && (
         <div className="col-span-full grid gap-1">
           {errors.map((f) => (
@@ -1042,75 +1077,67 @@ function ProfileEditor(props: RowProps) {
 function Advanced(props: RowProps & { found: ReturnType<typeof problems>; children: ReactNode }) {
   const { d, i, found } = props;
   const broken = ADVANCED_FIELDS.some((f) => found[f]);
-  const { notFound, gaps } = missingOf(d, props.lists);
   return (
-    <details id={profileId(i, "advanced")} className="group col-span-full">
+    <details id={profileId(i, "advanced")} className="group">
       <summary className="rl-hit inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
         <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0 self-center" />
         Advanced<span className="sr-only"> of profile {i + 1}</span>
-        <span
-          className={cn(
-            "min-w-0 truncate text-xs font-normal",
-            broken || notFound.length || gaps.length ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
-          : {broken ? "a marked field is not saved" : advancedSummary(d, notFound, gaps)}
+        <span className={cn("min-w-0 truncate text-xs font-normal", broken ? "text-destructive" : "text-muted-foreground")}>
+          : {broken ? "a marked field is not saved" : advancedSummary(d)}
         </span>
       </summary>
-      <div className="mt-2 grid min-w-0 gap-3 pl-5">
-        {props.children}
-        <RunSetup {...props} />
-      </div>
+      <div className="mt-2 grid min-w-0 gap-3 pl-5">{props.children}</div>
     </details>
   );
 }
 
 // The opt-in variants without a proven gain. The fold starts closed, and its summary counts the switches that are on.
 function Experimental(props: RowProps) {
-  const { d, i, onChange } = props;
-  const of = <span className="sr-only"> of profile {i + 1}</span>;
+  const { d, i } = props;
   const on = EXPERIMENTAL.filter(([v]) => d.variants.includes(v)).length;
   return (
-    <details id={profileId(i, "experimental")} className="group col-span-full">
+    <details id={profileId(i, "experimental")} className="group">
       <summary className="rl-hit inline-flex cursor-pointer items-center gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
         <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0" />
         Experimental{on ? ` (${on} on)` : ""}
-        {of}
+        <span className="sr-only"> of profile {i + 1}</span>
       </summary>
-      <p className="m-0 mt-1 pl-5 text-xs text-muted-foreground">No switch here has a proven gain. Each help shows the measured result.</p>
-      <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2 pl-5">
-        {EXPERIMENTAL.map(([v, label, help]) => (
-          <Toggle
-            key={v}
-            id={profileId(i, v)}
-            label={
-              <>
-                {label}
-                {of}
-              </>
-            }
-            help={help}
-            checked={d.variants.includes(v)}
-            onChange={(x) => onChange({ act: "edit", i, patch: { variants: withVariant(d.variants, v, x) } })}
-          />
+      <p className="m-0 mt-1 pl-5 text-xs text-muted-foreground">No switch here has a proven gain. Each chip shows the measured result.</p>
+      <div className="mt-2 grid gap-1.5 pl-5">
+        {EXPERIMENTAL.map((s) => (
+          <SwitchToggle key={s[0]} s={s} p={props} />
         ))}
       </div>
     </details>
   );
 }
 
-const [unsureVariant, unsureLabel, unsureHelp] = SHOW_UNSURE;
-
 // docs/plans/review-v2/spec.md sections 1.2 to 1.4: the check sections of the review prompt and the volume of the Drafts list. The
-// review brief shows the same choices.
+// review brief shows the same choices, in the same groups (settings-redesign.md 3.2).
 function ChecksField(props: RowProps) {
   const { d, i, onChange } = props;
   const edit = (patch: Edit) => onChange({ act: "edit", i, patch });
   const of = <span className="sr-only"> of profile {i + 1}</span>;
   const head = profileId(i, "checks");
   const toggle = (id: ModuleId, on: boolean) => edit({ modules: MODULE_IDS.filter((m) => (m === id ? on : d.modules.includes(m))) });
+  const box = (m: ModuleId) => (
+    <label key={m} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-foreground">
+      <input
+        type="checkbox"
+        id={`${head}-${m}`}
+        className="size-4 shrink-0 accent-primary"
+        checked={d.modules.includes(m)}
+        onChange={(e) => toggle(m, e.target.checked)}
+      />
+      <span>
+        {MODULE_LABEL[m]}
+        {of}
+      </span>
+    </label>
+  );
+  const more = MORE_CHECKS.filter((m) => d.modules.includes(m)).length + (d.languageChecks ? 1 : 0);
   return (
-    <fieldset aria-labelledby={head} className="col-span-full grid min-w-0 gap-2">
+    <fieldset aria-labelledby={head} className="grid min-w-0 gap-2">
       <div className="grid gap-px">
         <div className={labelRow}>
           <p id={head} className="m-0 text-sm font-semibold">
@@ -1120,23 +1147,33 @@ function ChecksField(props: RowProps) {
         </div>
         <p className="m-0 text-xs text-muted-foreground">Each check adds a checklist to review runs of this profile.</p>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-1">
-        {MODULE_IDS.map((m) => (
-          <label key={m} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-foreground">
-            <input
-              type="checkbox"
-              id={`${head}-${m}`}
-              className="size-4 shrink-0 accent-primary"
-              checked={d.modules.includes(m)}
-              onChange={(e) => toggle(m, e.target.checked)}
-            />
-            <span>
-              {MODULE_LABEL[m]}
-              {of}
-            </span>
-          </label>
-        ))}
-      </div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-1">{SHOWN_CHECKS.map(box)}</div>
+      <details id={profileId(i, "more-checks")} className="group">
+        <summary className="rl-hit inline-flex cursor-pointer items-center gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
+          <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0" />
+          More checks{more ? ` (${more} on)` : ""}
+          {of}
+        </summary>
+        <div className="mt-1 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-1 pl-5">
+          {MORE_CHECKS.map(box)}
+          <div className={labelRow}>
+            <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                id={profileId(i, "lang")}
+                className="size-4 shrink-0 accent-primary"
+                checked={d.languageChecks}
+                onChange={(e) => edit({ languageChecks: e.target.checked })}
+              />
+              <span>
+                {LANGUAGE_LABEL}
+                {of}
+              </span>
+            </label>
+            <FieldReset p={props} fields={["languageChecks"]} focus={`#${profileId(i, "lang")}`} />
+          </div>
+        </div>
+      </details>
       <div className={setupRow}>
         <div className={labelRow}>
           <span id={profileId(i, "volume")} className={setupLabel}>
@@ -1164,18 +1201,6 @@ function ChecksField(props: RowProps) {
           <p id={`${profileId(i, "volume")}-help`} className="m-0 text-xs text-muted-foreground">
             {VOLUME_LINE[d.volume]}
           </p>
-          <Toggle
-            id={profileId(i, unsureVariant)}
-            label={
-              <>
-                {unsureLabel}
-                {of}
-              </>
-            }
-            help={unsureHelp}
-            checked={d.variants.includes(unsureVariant)}
-            onChange={(on) => edit({ variants: withVariant(d.variants, unsureVariant, on) })}
-          />
         </div>
       </div>
     </fieldset>
@@ -1188,11 +1213,11 @@ const OUTCOME_HELP: Record<VerifierOutcome, string> = {
 };
 
 const VERIFIER_MODES: [Draft["verifier"]["mode"], string, (runner: string) => string][] = [
-  ["on", "On", (r) => `${r} checks each finding in a second step. Unsure points go to a fold, and refuted points leave the list.`],
+  ["on", "On", (r) => `${r} checks each finding in a second step. Low-confidence points go to a fold, and refuted points leave the list.`],
   ["off", "Off", () => "No second step. Each finding shows as Not checked."],
 ];
 
-// The flags and the agents, skills, and MCP servers of each run of the profile. Always open, so each choice stays in view.
+// settings-redesign.md 3.2: "How the review runs". Model, effort, and reviewer agents stay in view, because the review brief names them.
 function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
   const { d, i, onChange, onBlur, found } = props;
   const meta = useMeta().data?.runner;
@@ -1204,7 +1229,6 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
   const verifier = (patch: Partial<Draft["verifier"]>, delay = 0) =>
     onChange({ act: "edit", i, patch: { verifier: { ...d.verifier, ...patch } } }, delay);
   const of = <span className="sr-only"> of profile {i + 1}</span>;
-  const head = profileId(i, "setup");
   const mode = MODES.find(([m]) => m === d.reviewer.mode);
   const check = VERIFIER_MODES.find(([m]) => m === d.verifier.mode);
   const defaults = meta?.defaults;
@@ -1213,15 +1237,16 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
   const mainEffort = d.effort || defaults?.effort[d.model.trim()];
   const help = "m-0 text-xs text-muted-foreground";
   return (
-    <fieldset aria-labelledby={head} className="col-span-full grid min-w-0 gap-2 rounded-lg bg-pane-2 px-3 pt-2.5 pb-3">
-      <div className="grid gap-px">
-        <p id={head} className="m-0 text-sm font-semibold">
-          Run setup<span className="sr-only"> of profile {i + 1}</span>
-        </p>
-        <p className="m-0 text-xs text-muted-foreground">
+    <Group
+      i={i}
+      id={profileId(i, "setup")}
+      title="How the review runs"
+      help={
+        <>
           Applies to every run of this profile. Default leaves the choice to {runner}. Runs ignore your {runner} settings file.
-        </p>
-      </div>
+        </>
+      }
+    >
       <div className={setupRow}>
         <div className={labelRow}>
           <label htmlFor={profileId(i, "model")} className={setupLabel}>
@@ -1258,96 +1283,103 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
           <p className={help}>Model and effort of the lead agent that writes the findings.</p>
         </div>
       </div>
-      <div className={setupRow}>
-        <div className={labelRow}>
-          <label htmlFor={profileId(i, "advisor")} className={setupLabel}>
-            Advisor{of}
-          </label>
-          <FieldReset p={props} fields={["advisor"]} focus={`#${profileId(i, "advisor")}`} />
-        </div>
-        <div className="grid min-w-0 gap-1">
-          <ModelPick
-            id={profileId(i, "advisor")}
-            textId={profileId(i, "advisor-id")}
-            label={`Advisor model ID of profile ${i + 1}`}
-            value={d.advisor}
-            fallback="Off"
-            aliases={meta?.advisors}
-            error={found.advisor ? profileId(i, "advisor-error") : undefined}
-            onPick={(advisor) => edit({ advisor })}
-            onText={(advisor) => type({ advisor })}
-            onBlur={onBlur}
-          />
-          <p className={help}>A stronger model gives {meta?.short} advice at hard points. It uses more of your plan.</p>
-        </div>
-      </div>
       {/* settings-redesign.md 3.4: Explain runs use no reviewer agents and no check step. The stored values stay. */}
       {!d.explain && (
-        <>
-          <div className={setupRow}>
-            <div className={labelRow}>
-              <span id={profileId(i, "reviewer")} className={setupLabel}>
-                Reviewer agents{of}
-              </span>
-              <FieldReset p={props} fields={["reviewer"]} focus={`input[name="reviewer-mode-${d.key}"]:checked`} />
-            </div>
-            <div className="grid min-w-0 gap-1.5">
-              <div
-                role="radiogroup"
-                aria-labelledby={profileId(i, "reviewer")}
-                aria-describedby={`${profileId(i, "reviewer")}-help`}
-                className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
-              >
-                {MODES.map(([m, name]) => (
-                  <label
-                    key={m}
-                    className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
-                  >
-                    <input
-                      type="radio"
-                      name={`reviewer-mode-${d.key}`}
-                      value={m}
-                      className="sr-only"
-                      checked={d.reviewer.mode === m}
-                      onChange={() => reviewer({ mode: m })}
-                    />
-                    {name}
-                  </label>
-                ))}
-              </div>
-              <p id={`${profileId(i, "reviewer")}-help`} className="m-0 text-xs text-muted-foreground">
-                {mode?.[2](meta?.short ?? "")}
-              </p>
-              <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-                <div className={field}>
-                  <label htmlFor={profileId(i, "reviewer-model")}>Agent model{of}</label>
-                  <ModelPick
-                    id={profileId(i, "reviewer-model")}
-                    textId={profileId(i, "reviewer-model-id")}
-                    label={`Agent model ID of profile ${i + 1}`}
-                    value={d.reviewer.model}
-                    fallback={sameAsMain(mainModel)}
-                    disabled={d.reviewer.mode === "off"}
-                    error={found.reviewerModel ? profileId(i, "reviewerModel-error") : undefined}
-                    onPick={(model) => reviewer({ model })}
-                    onText={(model) => reviewer({ model }, TYPING_MS)}
-                    onBlur={onBlur}
-                  />
-                </div>
-                <div className={field}>
-                  <label htmlFor={profileId(i, "reviewer-effort")}>Agent effort{of}</label>
-                  <EffortPick
-                    id={profileId(i, "reviewer-effort")}
-                    value={d.reviewer.effort}
-                    fallback={sameAsMain(mainEffort && ((EFFORT_NAME as Record<string, string>)[mainEffort] ?? mainEffort))}
-                    disabled={d.reviewer.mode === "off"}
-                    onPick={(effort) => reviewer({ effort })}
-                  />
-                </div>
-              </div>
-              <p className={help}>Agent model and agent effort apply to the reviewer agents that split a big change.</p>
-            </div>
+        <div className={setupRow}>
+          <div className={labelRow}>
+            <span id={profileId(i, "reviewer")} className={setupLabel}>
+              Reviewer agents{of}
+            </span>
+            <FieldReset p={props} fields={["reviewer"]} focus={`input[name="reviewer-mode-${d.key}"]:checked`} />
           </div>
+          <div className="grid min-w-0 gap-1.5">
+            <div
+              role="radiogroup"
+              aria-labelledby={profileId(i, "reviewer")}
+              aria-describedby={`${profileId(i, "reviewer")}-help`}
+              className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
+            >
+              {MODES.map(([m, name]) => (
+                <label key={m} className={segment}>
+                  <input
+                    type="radio"
+                    name={`reviewer-mode-${d.key}`}
+                    value={m}
+                    className="sr-only"
+                    checked={d.reviewer.mode === m}
+                    onChange={() => reviewer({ mode: m })}
+                  />
+                  {name}
+                </label>
+              ))}
+            </div>
+            <p id={`${profileId(i, "reviewer")}-help`} className="m-0 text-xs text-muted-foreground">
+              {mode?.[2](meta?.short ?? "")}
+            </p>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+              <div className={field}>
+                <label htmlFor={profileId(i, "reviewer-model")}>Agent model{of}</label>
+                <ModelPick
+                  id={profileId(i, "reviewer-model")}
+                  textId={profileId(i, "reviewer-model-id")}
+                  label={`Agent model ID of profile ${i + 1}`}
+                  value={d.reviewer.model}
+                  fallback={sameAsMain(mainModel)}
+                  disabled={d.reviewer.mode === "off"}
+                  error={found.reviewerModel ? profileId(i, "reviewerModel-error") : undefined}
+                  onPick={(model) => reviewer({ model })}
+                  onText={(model) => reviewer({ model }, TYPING_MS)}
+                  onBlur={onBlur}
+                />
+              </div>
+              <div className={field}>
+                <label htmlFor={profileId(i, "reviewer-effort")}>Agent effort{of}</label>
+                <EffortPick
+                  id={profileId(i, "reviewer-effort")}
+                  value={d.reviewer.effort}
+                  fallback={sameAsMain(mainEffort && ((EFFORT_NAME as Record<string, string>)[mainEffort] ?? mainEffort))}
+                  disabled={d.reviewer.mode === "off"}
+                  onPick={(effort) => reviewer({ effort })}
+                />
+              </div>
+            </div>
+            <p className={help}>Agent model and agent effort apply to the reviewer agents that split a big change.</p>
+          </div>
+        </div>
+      )}
+      <FieldSet className="min-w-0 gap-1.5">
+        <FieldLegend id={profileId(i, "usage")} variant="label" className="mb-0 text-sm text-ink-2">
+          Uses more of your {runner} usage{of}
+        </FieldLegend>
+        {switchesOf("more-usage").map((s) => (
+          <SwitchToggle key={s[0]} s={s} p={props} />
+        ))}
+      </FieldSet>
+      <Advanced {...props}>
+        <div className={setupRow}>
+          <div className={labelRow}>
+            <label htmlFor={profileId(i, "advisor")} className={setupLabel}>
+              Advisor{of}
+            </label>
+            <FieldReset p={props} fields={["advisor"]} focus={`#${profileId(i, "advisor")}`} />
+          </div>
+          <div className="grid min-w-0 gap-1">
+            <ModelPick
+              id={profileId(i, "advisor")}
+              textId={profileId(i, "advisor-id")}
+              label={`Advisor model ID of profile ${i + 1}`}
+              value={d.advisor}
+              fallback="Off"
+              aliases={meta?.advisors}
+              error={found.advisor ? profileId(i, "advisor-error") : undefined}
+              onPick={(advisor) => edit({ advisor })}
+              onText={(advisor) => type({ advisor })}
+              onBlur={onBlur}
+            />
+            <p className={help}>A stronger model gives {meta?.short} advice at hard points. It uses more of your plan.</p>
+          </div>
+        </div>
+        {!d.explain && (
           <div className={setupRow}>
             <div className={labelRow}>
               <span id={profileId(i, "verifier")} className={setupLabel}>
@@ -1363,10 +1395,7 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
                 className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
               >
                 {VERIFIER_MODES.map(([m, name]) => (
-                  <label
-                    key={m}
-                    className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
-                  >
+                  <label key={m} className={segment}>
                     <input
                       type="radio"
                       name={`verifier-mode-${d.key}`}
@@ -1421,10 +1450,7 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
                   className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
                 >
                   {VERIFIER_OUTCOMES.map((o) => (
-                    <label
-                      key={o}
-                      className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
-                    >
+                    <label key={o} className={segment}>
                       <input
                         type="radio"
                         name={`verifier-outcome-${d.key}`}
@@ -1442,32 +1468,35 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
                   {OUTCOME_HELP[d.verifier.outcome]} Security, concurrency, resource, and behavior findings always stay in the list.
                 </p>
               </div>
+              {switchesOf("check").map((s) => (
+                <SwitchToggle key={s[0]} s={s} p={props} />
+              ))}
             </div>
           </div>
-        </>
-      )}
-      <SkillsField {...props} />
-      <McpField {...props} />
-      <div className={setupRow}>
-        <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @max-[559px]:col-start-1">
-          <Button
-            id={profileId(i, "copy")}
-            variant="outline"
-            size="sm"
-            aria-haspopup="dialog"
-            aria-describedby={`${profileId(i, "copy")}-help`}
-            disabled={props.count <= 1}
-            onClick={() => props.onCopy(i)}
-          >
-            <Copy data-icon="inline-start" />
-            Copy to all profiles<span className="sr-only"> from profile {i + 1}</span>
-          </Button>
-          <span id={`${profileId(i, "copy")}-help`} className="text-xs text-muted-foreground">
-            Gives the other profiles these skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks.
+        )}
+        <div className={cn(field, "w-24")}>
+          <span className={labelRow}>
+            <label htmlFor={profileId(i, "turns")}>Turn cap{of}</label>
+            <FieldReset p={props} fields={["maxTurns"]} focus={`#${profileId(i, "turns")}`} />
           </span>
+          <input
+            type="number"
+            id={profileId(i, "turns")}
+            inputMode="numeric"
+            min={LIMITS.minTurns}
+            max={LIMITS.maxTurns}
+            step={1}
+            className={cn(control, "tabular-nums")}
+            value={d.maxTurns}
+            onChange={(e) => type({ maxTurns: e.target.value })}
+            onBlur={onBlur}
+            aria-invalid={!!found.maxTurns}
+            aria-describedby={found.maxTurns ? profileId(i, "maxTurns-error") : undefined}
+          />
         </div>
-      </div>
-    </fieldset>
+      </Advanced>
+      <Experimental {...props} />
+    </Group>
   );
 }
 
@@ -1803,6 +1832,7 @@ function SkillsDialog(props: {
 function McpField(props: RowProps) {
   const { d, i, lists, onChange } = props;
   const [open, setOpen] = useState(false);
+  const service = useMeta().data?.runner.connectors.name;
   const servers = lists.servers;
   const items = d.mcp.map((m) => {
     const { label, gap } = pickView(m.server, servers, lists.connectors, lists.prefix);
@@ -1822,7 +1852,8 @@ function McpField(props: RowProps) {
     <div className={setupRow}>
       <div className={labelRow}>
         <span id={profileId(i, "mcp-label")} className={setupLabel}>
-          MCP servers<span className="sr-only"> of profile {i + 1}</span>
+          MCP servers{service && ` and ${service} connectors`}
+          <span className="sr-only"> of profile {i + 1}</span>
         </span>
         <FieldReset p={props} fields={["mcp"]} focus={`#${profileId(i, "mcp")}`} />
       </div>

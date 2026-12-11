@@ -62,7 +62,7 @@ export function buildImprovePrompt(i: ImproveInput): string {
     "",
     `- Name: ${i.name || "(none)"}`,
     `- Note: ${i.note || "(none)"}`,
-    `- Kind: ${i.explain ? `Explain only. ${EXPLAIN_KIND}` : REVIEW_KIND}`,
+    `- Kind: ${i.explain ? `Explain. ${EXPLAIN_KIND}` : REVIEW_KIND}`,
     `- Documentation tools: ${i.docs ? "on" : "off"}`,
     `- Language checks: ${i.languageChecks ? "on" : "off"}`,
     "",

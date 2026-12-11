@@ -393,7 +393,9 @@ describe("checks and volume of a profile (spec.md sections 1.1 to 1.4)", () => {
   test("the labels are the module labels of the review prompt", () => {
     expect(MODULE_LABEL).toEqual(Object.fromEntries(MODULE_IDS.map((m) => [m, MODULES[m].label])) as typeof MODULE_LABEL);
     expect([...SHOWN_CHECKS, ...MORE_CHECKS].sort()).toEqual([...MODULE_IDS].sort());
-    expect(VOLUME_LINE.balanced).toBe("Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.");
+    expect(VOLUME_LINE.balanced).toBe(
+      "Balanced: blockers, majors, and minors. Nits, low-confidence points, and refuted points wait in a fold.",
+    );
   });
 
   test("the editor keeps the check step: an empty model or effort saves as null, and a bad model name is a problem", () => {

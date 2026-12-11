@@ -132,7 +132,7 @@ describe("buildImprovePrompt", () => {
   test("an Explain profile stays explain-only and gets no severity rules or language lists", () => {
     const p = buildImprovePrompt({ ...INPUT, explain: true });
     expect(section(p, "Rules")).toContain("This is an Explain profile. Keep the new prompt explain-only");
-    expect(section(p, "Profile")).toContain("Explain only.");
+    expect(section(p, "Profile")).toContain("- Kind: Explain. ");
     // spec.md section 3.3: the walkthrough lines of an Explain prompt stay. The old text named only a summary, risks, and questions.
     expect(section(p, "Rules")).toContain(
       "Keep each line about the walkthrough, the reading order, the risks, the diagrams, and the questions.",

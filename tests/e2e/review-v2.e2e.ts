@@ -105,11 +105,11 @@ test("the brief: checks and the volume save to the profile at once, and Start re
   const volume = brief(page).getByRole("group", { name: "Show" });
   await expect(volume.getByRole("button", { name: "Balanced" })).toHaveAttribute("aria-pressed", "true");
   await expect(brief(page).locator("#brief-volume-line")).toHaveText(
-    "Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.",
+    "Balanced: blockers, majors, and minors. Nits, low-confidence points, and refuted points wait in a fold.",
   );
   await volume.getByRole("button", { name: "Show everything" }).click();
   await expect(volume.getByRole("button", { name: "Show everything" })).toHaveAttribute("aria-pressed", "true");
-  await expect(brief(page).locator("#brief-volume-line")).toHaveText("Show everything: also nits and unsure points.");
+  await expect(brief(page).locator("#brief-volume-line")).toHaveText("Show everything: also nits and low-confidence points.");
   await expect.poll(async () => (await review(page))?.volume).toBe("thorough");
   await expect(brief(page).locator("[data-brief-scope]")).toHaveText(
     "Applies to every review with this setup. A change here saves to the Review profile at once.",

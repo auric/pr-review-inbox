@@ -117,7 +117,7 @@ export async function addOwnProfiles(page: Page): Promise<void> {
 export async function openAdvanced(page: Page, n: number): Promise<void> {
   const fold = page.locator(`#profile-${n - 1}-advanced`);
   if (!(await fold.evaluate((d) => (d as HTMLDetailsElement).open))) await fold.locator("> summary").click();
-  await page.locator(`#profile-${n - 1}-setup`).waitFor({ state: "visible" });
+  await page.locator(`#profile-${n - 1}-advisor`).waitFor({ state: "visible" });
 }
 
 // Apply and commit does real git work in a temp clone. A loaded runner can take much longer than 5 s.

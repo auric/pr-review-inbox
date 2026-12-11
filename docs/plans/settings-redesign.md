@@ -1,6 +1,6 @@
 # Settings redesign: groups, titles, and the profile editor
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, SR-3, SR-5, and SR-6 are built (notes in section 5). SR-4 is not built. It is UI work, plus string edits in two server files and one new meta field.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1 to SR-6 are built (notes in section 5).
 
 ## 0. Files
 
@@ -341,6 +341,15 @@ SR-3 notes (built 2026-12-11):
 - Under Kind Explain, an edited hidden field shows no reset. The status line still names it.
 - An invalid Agent model or Check model stays an error when Kind Explain hides its field. The error line under the editor names it. Kind Review shows the field again.
 - The server text "No profile has Explain only on…" still names the old check box. It is outside SR-3.
+
+SR-4 notes (built 2026-12-11):
+- `SWITCHES` (`profiles.ts`) is the one switch table: variant, label, help, tier, copy. `EXPERIMENTAL`, `SHOW_UNSURE`, `COPIED`, and `OPT_INS` come from it. `SETUP_SWITCHES` of the brief is gone; the brief reads `OPT_INS`.
+- Tiers add a fifth value, `check`: "Show low-confidence findings" sits in the Check step block (section 3.6, "place by meaning"). The Experimental count does not include it. Hidden variants have no row.
+- "Git history" stays a hand-written switch with no chip, outside the table, because the line history package removes it. `OPT_INS` adds it in one line.
+- The Advanced summary names Advisor, Check step, and Turn cap. A missing skill or MCP server shows in its chip and in the closed row, not in the fold summary.
+- `turn-cap.md` has no help sentence for the profile field, so Turn cap has no help.
+- "How the review runs" keeps the sentence "Runs ignore your {runner} settings file."
+- No new meta field: SR-5 added `ProfileDto.variants`, and `meta.runner.connectors.name` gives the connector words.
 
 Screenshot impact:
 - SR-1: `settings-profiles`, `settings-quality`, `settings-tasks`, `settings-commands`. All four show the nav or a title.

@@ -2941,7 +2941,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       profileId !== undefined
         ? profileOf(list, profileId)
         : (list.find((p) => p.id === brief.profile && p.explain) ?? list.find((p) => p.explain));
-    if (!profile) return { status: 409, error: "No profile has Explain only on. Turn it on for a profile in Settings first." };
+    if (!profile) return { status: 409, error: "No profile has the kind Explain. Set Kind to Explain for a profile in Settings first." };
     if (!profile.explain) return { status: 409, error: `The ${profile.name} profile gives findings. Pick an Explain profile.` };
     const key = [id, "explain", source_head, target_head, profile.id, profileRevision(profile)].join(":");
     const done = db.query(`${SQL.run} ${SQL.explainDone}`).get({ pr: id, key }) as RunRow | null;

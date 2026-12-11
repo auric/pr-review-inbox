@@ -6,8 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { VARIANTS } from "../../src/shared/dto";
-import { entryText, ledgerBlock, VERDICTS, type VerdictEntry, verdictsFile, verdictText } from "../../src/shared/verdicts";
-import { ADVANCED_SWITCHES, EXPERIMENTAL, SHOW_UNSURE } from "../../src/web/settings/profiles";
+import { entryText, ledgerBlock, VERDICTS, type VerdictEntry, verdictChip, verdictsFile, verdictText } from "../../src/shared/verdicts";
+import { EXPERIMENTAL, SWITCHES } from "../../src/web/settings/profiles";
 
 const ROOT = resolve(import.meta.dir, "../..");
 // The hand-written status words of the help texts before MS1. A description may hold none of them.
@@ -56,12 +56,12 @@ describe("the Experimental help texts", () => {
 
   test("no switch anywhere has a fail state, and no fold switch has the state pass (experimental-switches.md section 4)", () => {
     const fold = EXPERIMENTAL.map(([v]) => v);
-    const all = [...fold, SHOW_UNSURE[0], ...ADVANCED_SWITCHES.map(([v]) => v)];
+    const all = SWITCHES.map(([v]) => v);
     expect(new Set(all).size).toBe(all.length);
     for (const v of all) expect(VERDICTS[v]?.state ?? "not-measured", v).not.toStartWith("fail");
     for (const v of fold) expect(VERDICTS[v]?.state, v).not.toBe("pass");
-    // Each help of the Show check box and of Advanced ends with the verdict sentence, as in the fold.
-    for (const [v, , help] of [SHOW_UNSURE, ...ADVANCED_SWITCHES]) expect(help.endsWith(` ${verdictText(v)}`), v).toBe(true);
+    // Each help of every switch ends with the verdict sentence, as in the fold.
+    for (const [v, , help] of SWITCHES) expect(help.endsWith(` ${verdictText(v)}`), v).toBe(true);
   });
 
   test("each verdict sentence has at most 20 words, gives the case count with each number, and never says Claude", () => {
@@ -124,6 +124,12 @@ describe("the Experimental help texts", () => {
     expect(entryText({ ...base, d: flat })).toBe(
       "Measured on 41 cases: gain not proven yet. Compared with the review without it: known problems found +0.0 points, the same in every run, usage 12.34 times.",
     );
+    // settings-redesign.md 3.6: the chip has the state words and the usage factor only.
+    const one = (e: VerdictEntry) => verdictChip("twice", { twice: e });
+    expect(one(base)).toBe("Gain not proven yet. Usage 12.34 times.");
+    expect(one({ ...base, state: "fail-cost", c: null })).toBe("Too much usage.");
+    expect(one({ ...base, state: "not-measured", reason: "No run yet." })).toBe("Not measured.");
+    expect(verdictChip("twice", {})).toBe("Not measured.");
     // A probe sentence follows the status.
     const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
     expect(entryText({ ...base, probe })).toEndWith(` ${probe}`);

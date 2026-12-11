@@ -23,7 +23,6 @@ import {
   type RunSummary,
   type RunUsage,
   sharesPr,
-  type Variant,
   type Volume,
 } from "../../shared/dto";
 import { plural, shortHash, touchedDraft } from "../../shared/outcome";
@@ -44,7 +43,7 @@ import {
 } from "../../shared/review";
 import { eventPhase, type RunEvent } from "../../shared/run-log";
 import type { Turn } from "../../shared/turn";
-import { EXPERIMENTAL } from "../settings/profiles";
+import { EXPERIMENTAL, OPT_INS } from "../settings/profiles";
 import { matches } from "../shell/model";
 import { sizeText } from "./tasks";
 
@@ -608,15 +607,6 @@ export function briefProfiles(profiles: ProfileDto[], chosen: ProfileDto | undef
 
 const MODE_NAME: Record<ReviewerMode, string> = { auto: "Auto", always: "Always", off: "Off" };
 
-// settings-redesign.md section 3.8: the opt-in switches that the Run setup line names, with the labels of the profile editor
-// (src/web/settings/profiles.ts OPT_INS). shortcut: a copy of the editor labels; read the editor switch table after SR-4 adds it.
-const SETUP_SWITCHES: readonly (readonly [Variant, string])[] = [
-  ["stack", "Stacked PRs"],
-  ["submodules", "Submodule changes"],
-  ["twice", "Thorough review"],
-  ["git-history", "Git history"],
-];
-
 // The run setup of a profile before a run, as the brief shows it. A model or effort without a flag names the runner default.
 export function profileSetupText(p: ProfileDto, defaults: RunnerDefaults | null): string {
   // A profile reads the defaults of now, as a running run does.
@@ -630,7 +620,7 @@ export function profileSetupText(p: ProfileDto, defaults: RunnerDefaults | null)
   // An explain run ignores the variants (jobs.ts finder and stack, catalog.ts explainAgent). A hidden variant has no editor control,
   // so the line counts only the switches of the Experimental fold.
   if (p.explain) return line;
-  const named = SETUP_SWITCHES.filter(([v]) => p.variants.includes(v)).map(([, label]) => label);
+  const named = OPT_INS.filter(([v]) => p.variants.includes(v)).map(([, label]) => label);
   const trial = EXPERIMENTAL.filter(([v]) => p.variants.includes(v)).length;
   return [
     line,
@@ -694,8 +684,8 @@ export const LANGUAGE_LABEL = "Language checklists (C++, C, Python, C#)";
 export const VOLUME_NAME: Record<Volume, string> = { quiet: "Only what matters", balanced: "Balanced", thorough: "Show everything" };
 export const VOLUME_LINE: Record<Volume, string> = {
   quiet: "Only what matters: blockers and majors. Everything else waits in a fold.",
-  balanced: "Balanced: blockers, majors, and minors. Nits, unsure, and refuted points wait in a fold.",
-  thorough: "Show everything: also nits and unsure points.",
+  balanced: "Balanced: blockers, majors, and minors. Nits, low-confidence points, and refuted points wait in a fold.",
+  thorough: "Show everything: also nits and low-confidence points.",
 };
 const FOLD_NAME: Record<Volume, string | null> = { quiet: "More", balanced: "More", thorough: null };
 

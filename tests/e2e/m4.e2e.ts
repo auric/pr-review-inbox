@@ -53,6 +53,14 @@ const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run
 const runLog = (page: Page) => page.getByRole("dialog", { name: "Review run log" });
 const field = (page: Page, label: string, n: number) => page.getByLabel(`${label} of profile ${n}`, { exact: true });
 const status = (page: Page) => page.locator("#profiles-status");
+// COPY_WORDS of src/web/settings/profiles.ts.
+const LANG = "Language checklists (C++, C, Python, C#)";
+// Opens the closed "More checks" fold of profile n (from 1).
+async function openMoreChecks(page: Page, n: number) {
+  const fold = page.locator(`#profile-${n - 1}-more-checks`);
+  if (!(await fold.evaluate((d) => (d as HTMLDetailsElement).open))) await fold.locator("> summary").click();
+}
+const COPY_WORDS = 'the skills, the MCP servers, the refuted findings choice, "Show low-confidence findings", and "Blind-spot checks"';
 // The names in the profile headers. A closed profile mounts no name field.
 const names = (page: Page) =>
   page
@@ -480,11 +488,7 @@ test("an Always use skill shows on its chip, goes first, and blocks the review w
   await expect(brief.getByRole("button", { name: "Start review" })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await openSettings(page);
-  // ux-review S6: the closed Advanced fold names the missing skill.
-  await expect(page.locator("#profile-0-advanced > summary")).toHaveText(
-    "Advanced of profile 1: Not found: test-check. 2 skills, no MCP servers",
-  );
-  await openAdvanced(page, 1);
+  // settings-redesign.md 3.2: Skills stay in view, and the chip names the missing skill.
   await expect(chips.getByRole("listitem")).toHaveText(["test-check · Always, not found", "style"]);
 });
 
@@ -645,18 +649,17 @@ test("a claude.ai connector picked in the dialog gets only its ticked tools in t
   await control("claude", { stream: "tree", mcpStatus: [{ mcpServers: [signedOut] }] });
   await openSettings(page);
   await reloadSettings(page);
-  const summary = page.locator("#profile-0-advanced > summary");
-  await expect(summary).toHaveText("Advanced of profile 1: claude.ai Example Docs (needs sign-in). no skills, 1 MCP server", {
-    timeout: 20_000,
-  });
+  // settings-redesign.md 3.2: the MCP field stays in view, and its chip names the gap.
+  const picks = page.getByRole("list", { name: "MCP servers of profile 1" });
+  await expect(picks).toContainText("claude.ai Example Docs (", { timeout: 20_000 });
+  await expect(picks).toContainText(", needs sign-in)", { timeout: 20_000 });
   await control("claude", { stream: "tree", mcpStatus: [{ mcpServers: [] }] });
   await reloadSettings(page);
-  await expect(summary).toHaveText("Advanced of profile 1: Not found: claude_ai_Example_Docs. no skills, 1 MCP server", {
-    timeout: 20_000,
-  });
+  await expect(picks).toContainText("claude_ai_Example_Docs (", { timeout: 20_000 });
+  await expect(picks).toContainText(", not found", { timeout: 20_000 });
 });
 
-test("Copy to all profiles asks first, then gives every profile the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks in one save that a reload keeps", async ({
+test("Copy tools and switches asks first, then gives every profile the skills, MCP servers, refuted findings choice, and copied switches in one save that a reload keeps", async ({
   page,
   request,
 }) => {
@@ -694,16 +697,12 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.verifier.outcome).toBe("demote");
 
   // The dialog names each profile that changes. Cancel changes nothing and gives the focus back.
-  const copy = page.getByRole("button", { name: "Copy to all profiles from profile 1" });
-  await expect(copy).toHaveAccessibleDescription(
-    "Gives the other profiles these skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks.",
-  );
+  const copy = page.getByRole("button", { name: "Copy tools and switches to other profiles… from profile 1" });
+  await expect(copy).toHaveAccessibleDescription(`Copies ${COPY_WORDS} of this profile.`);
   await copy.click();
-  const ask = page.getByRole("dialog", {
-    name: "Copy the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of Review?",
-  });
+  const ask = page.getByRole("dialog", { name: `Copy ${COPY_WORDS} of Review?` });
   await expect(ask).toContainText(
-    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Each profile in the list gets the same skills, Always use marks, MCP servers, tools, refuted and unsure findings choices, and Blind-spot checks. This replaces its current choices.",
+    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Each profile in the list gets the same choices, with the Always use marks and the tools. This replaces its current choices.",
   );
   await expect(ask.getByRole("list", { name: "Profiles that change" }).getByRole("listitem")).toHaveText([
     "Over-engineering",
@@ -723,9 +722,7 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   await copy.click();
   await ask.getByRole("button", { name: "Copy to 3 profiles" }).click();
   await expect(ask).toHaveCount(0);
-  await expect(status(page)).toHaveText(
-    "Saved. 3 profiles got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of Review.",
-  );
+  await expect(status(page)).toHaveText(`Saved. 3 profiles got ${COPY_WORDS} of Review.`);
   expect(puts.length - before).toBe(1);
   expect((await settingsApi(request)).profiles.map((p) => p.verifier.outcome)).toEqual(["demote", "demote", "demote", "demote"]);
   expect((await settingsApi(request)).profiles.map((p) => ({ skills: p.skills, alwaysSkills: p.alwaysSkills, mcp: p.mcp }))).toEqual([
@@ -752,13 +749,9 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   // Nothing left to copy: the dialog says so and changes nothing.
   await openProfile(page, 2);
   await openAdvanced(page, 2);
-  await page.getByRole("button", { name: "Copy to all profiles from profile 2" }).click();
-  const same = page.getByRole("dialog", {
-    name: "Copy the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of Over-engineering?",
-  });
-  await expect(same).toContainText(
-    "The other profiles have the same skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks.",
-  );
+  await page.getByRole("button", { name: "Copy tools and switches to other profiles… from profile 2" }).click();
+  const same = page.getByRole("dialog", { name: `Copy ${COPY_WORDS} of Over-engineering?` });
+  await expect(same).toContainText(`The other profiles already have ${COPY_WORDS} of this profile.`);
   await same.getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(same).toHaveCount(0);
 });
@@ -910,17 +903,22 @@ test("Language checks: on for Review and Security, saved at once, and a review r
   await connect(page);
   await control("state", { native: true });
   await openSettings(page);
-  const lang = field(page, "Language checks", 1);
+  // settings-redesign.md 3.2: the language checklists wait in the closed fold "More checks", as in the review brief.
+  const lang = field(page, LANG, 1);
+  await expect(lang).toBeHidden();
+  await openMoreChecks(page, 1);
   await expect(lang).toBeChecked();
-  await expect(page.locator("#profile-0-lang-help")).toHaveText("Adds checklists for the languages in the change. Review runs only.");
   for (const [n, on] of [
     [2, false],
     [3, true],
-    [4, false],
   ] as const) {
     await openProfile(page, n);
-    await expect(field(page, "Language checks", n)).toBeChecked({ checked: on });
+    await openMoreChecks(page, n);
+    await expect(field(page, LANG, n)).toBeChecked({ checked: on });
   }
+  // settings-redesign.md 3.4: an Explain profile hides the checks, and so the language checklists too.
+  await openProfile(page, 4);
+  await expect(field(page, LANG, 4)).toHaveCount(0);
   await closeSettings(page);
 
   // The agents file exists only while the run runs, so the run hangs until the cancel.
@@ -945,11 +943,12 @@ test("Language checks: on for Review and Security, saved at once, and a review r
   }
 
   await openSettings(page);
+  await openMoreChecks(page, 1);
   await lang.uncheck();
   await saved(page);
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.languageChecks).toBe(false);
   await reloadSettings(page);
-  await expect(field(page, "Language checks", 1)).not.toBeChecked();
+  await expect(field(page, LANG, 1)).not.toBeChecked();
   await closeSettings(page);
   await row(page).click();
   const off = await review();
@@ -988,20 +987,32 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   const fold = page.locator("#profile-0-advanced");
   const summary = fold.locator("summary");
   await expect(fold).not.toHaveAttribute("open");
-  await expect(summary).toHaveText("Advanced of profile 1: no skills, no MCP servers");
+  // settings-redesign.md 3.2: the fold holds Advisor, Check step, and Turn cap, and its summary names their values.
+  await expect(summary).toHaveText("Advanced of profile 1: Advisor on, Check step on, Turn cap 100");
   await expect(field(page, "Turn cap", 1)).toBeHidden();
-  await expect(page.getByRole("button", { name: "Choose… skills of profile 1" })).toBeHidden();
+  await expect(page.getByRole("radiogroup", { name: "Check step of profile 1" })).toBeHidden();
+  // Model, Effort, Reviewer agents, Skills, MCP servers, and the context and cost switches stay in view.
+  await expect(page.getByRole("button", { name: "Choose… skills of profile 1" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose… MCP servers of profile 1" })).toBeVisible();
+  await expect(field(page, "Model", 1)).toBeVisible();
+  await expect(page.getByRole("radiogroup", { name: "Reviewer agents of profile 1" })).toBeVisible();
+  await expect(field(page, "Stacked PRs", 1)).toBeVisible();
   await expect(page.getByRole("group", { name: "Kind of profile 1" })).toBeVisible();
-  await expect(field(page, "Language checks", 1)).toBeVisible();
+  await expect(page.getByRole("group", { name: "What the review reads of profile 1" })).toContainText("Public documentation");
+  await expect(page.getByRole("group", { name: "What to check of profile 1" })).toBeVisible();
+  // settings-redesign.md 3.6: a switch row shows a short chip. The full verdict sentence is its accessible description.
+  const twice = page.getByRole("group", { name: /^Uses more of your .+ usage of profile 1$/ });
+  await expect(twice).toContainText("Thorough review");
+  await expect(twice).toContainText("Not measured.");
+  await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(/Full reviews only\. Not measured\./);
+  // The tooltip of the switch row shows the full help on hover.
+  await field(page, "Thorough review", 1).hover();
+  await expect(page.locator("[data-slot='tooltip-content']")).toContainText("Full reviews only. Not measured.");
+  await page.mouse.move(0, 0);
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("open");
   await expect(field(page, "Turn cap", 1)).toBeVisible();
-  // experimental-switches.md section 4: each Advanced help ends with the recorded verdict.
-  await expect(page.locator("#profile-0-twice-help")).toContainText("Full reviews only. Not measured.");
-  await field(page, "Thorough review", 1).check();
-  await expect(summary).toHaveText("Advanced of profile 1: Thorough review, no skills, no MCP servers");
-  await field(page, "Thorough review", 1).uncheck();
   await field(page, "Turn cap", 1).fill("0");
   await summary.focus();
   await page.keyboard.press("Space");
@@ -1019,14 +1030,18 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   const fold = page.locator("#profile-0-experimental");
   await expect(fold).not.toHaveAttribute("open");
   await expect(page.locator("#profile-0-handoff")).toBeHidden();
-  // experimental-switches.md Q1 B: "Show unsure findings" is a check box under "Show", in view while the fold is closed.
-  await expect(field(page, "Show unsure findings", 1)).toBeVisible();
-  await expect(field(page, "Show unsure findings", 1)).not.toBeChecked();
+  // settings-redesign.md 3.6: "Show low-confidence findings" sits next to "Refuted findings" in the Check step, in the Advanced fold.
+  const unsure = field(page, "Show low-confidence findings", 1);
+  await expect(unsure).toBeHidden();
+  await openAdvanced(page, 1);
+  await expect(unsure).toBeVisible();
+  await expect(unsure).not.toBeChecked();
   await expect(page.locator("#profile-0-show-unsure-help")).toContainText("Measured on 41 cases: gain not proven yet.");
   await fold.locator("summary").focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("open");
-  await expect(fold).toContainText("No switch here has a proven gain. Each help shows the measured result.");
+  await expect(fold).toContainText("No switch here has a proven gain. Each chip shows the measured result.");
+  await expect(fold).toContainText("Gain not proven yet.");
   expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
     ["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff"].map((v) => `profile-0-${v}`),
   );

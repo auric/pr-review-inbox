@@ -309,68 +309,90 @@ export type Change =
 export const withVariant = (list: readonly Variant[], v: Variant, on: boolean): Variant[] =>
   VARIANTS.filter((x) => (x === v ? on : list.includes(x)));
 
-// A profile switch: variant, label, help. Each help is a description plus the recorded verdict (src/shared/verdicts.json). A
-// description in the Experimental fold never states a measured result.
-type Switch = readonly [Extract<Variant, Part>, string, string];
-const withVerdict = ([v, label, description]: Switch): Switch => [v, label, `${description} ${verdictText(v)}`] as const;
+// settings-redesign.md 3.6: where the editor draws a switch. context: "What the review reads". more-usage: the group "Uses more of
+// your {runner} usage". check: the Check step block, next to "Refuted findings". experimental: the closed "Experimental" fold. A
+// variant without a row has no control, and a save keeps its stored value. A tier is set by hand. It never comes from the verdict.
+export type Tier = "context" | "more-usage" | "check" | "experimental";
+// A profile switch: variant, label, help, tier, copy. Each help is a description plus the recorded verdict
+// (src/shared/verdicts.json). A description never states a measured result. copy: "Copy tools and switches" copies it.
+export type Switch = readonly [Extract<Variant, Part>, string, string, Tier, boolean];
+const withVerdict = ([v, label, description, tier, copy]: Switch): Switch => [v, label, `${description} ${verdictText(v)}`, tier, copy];
 
-// The switches of the closed "Experimental" fold of each profile, measured first, then not measured
+// Every switch of the editor, in form order. The Experimental switches come measured first, then not measured
 // (docs/plans/review-v2/experimental-switches.md section 4).
-export const EXPERIMENTAL: readonly Switch[] = (
+export const SWITCHES: readonly Switch[] = (
   [
+    ["stack", "Stacked PRs", "Adds the parent and child PRs of a stacked PR. Review runs only.", "context", false],
+    ["submodules", "Submodule changes", "Adds the commits of each moved submodule. Review runs only.", "context", false],
+    [
+      "twice",
+      "Thorough review",
+      "Runs the review twice at once and merges the findings. About twice the usage. Full reviews only.",
+      "more-usage",
+      false,
+    ],
+    [
+      "show-unsure",
+      "Show low-confidence findings",
+      'At Balanced, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
+      "check",
+      true,
+    ],
     [
       "blind-spots",
       "Blind-spot checks",
       "A risk that the code proves becomes a finding. The review also checks changed tests for hangs and compares the documents of a spec PR. It checks the functions behind a stated property. It costs more.",
+      "experimental",
+      true,
     ],
     [
       "what-else",
       "What else?",
       "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off.",
+      "experimental",
+      false,
     ],
-    ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria."],
-    ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
-    ["architecture", "Design rules", "Adds rules for design problems."],
-    ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run."],
+    ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria.", "experimental", false],
+    [
+      "spec-focus",
+      "Spec checks",
+      "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals.",
+      "experimental",
+      false,
+    ],
+    ["architecture", "Design rules", "Adds rules for design problems.", "experimental", false],
+    ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run.", "experimental", false],
   ] as const satisfies readonly Switch[]
 ).map(withVerdict);
 
-// The check box under "Show" of the Checks field.
-export const SHOW_UNSURE: Switch = withVerdict([
-  "show-unsure",
-  "Show unsure findings",
-  'At Balanced, an unsure finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
-]);
-
-// The variant switches of the Advanced fold, in form order.
-export const ADVANCED_SWITCHES: readonly Switch[] = (
-  [
-    ["stack", "Stacked PRs", "Adds the parent and child PRs of a stacked PR. Review runs only."],
-    ["submodules", "Submodule changes", "Adds the commits of each moved submodule. Review runs only."],
-    ["twice", "Thorough review", "Runs the review twice at once and merges the findings. About twice the usage. Full reviews only."],
-  ] as const satisfies readonly Switch[]
-).map(withVerdict);
+export const switchesOf = (tier: Tier) => SWITCHES.filter((s) => s[3] === tier);
+// The switches of the closed "Experimental" fold of each profile.
+export const EXPERIMENTAL: readonly Switch[] = switchesOf("experimental");
+// The check box next to "Refuted findings" of the Check step.
+export const SHOW_UNSURE = SWITCHES.find(([v]) => v === "show-unsure") as Switch;
+// The switches that "Copy tools and switches" copies.
+export const COPIED: readonly Switch[] = SWITCHES.filter((s) => s[4]);
 
 // The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
 export const SHIPPED_FIELDS = [
   ["name", "Name"],
   ["note", "Note"],
-  ["maxTurns", "Turn cap"],
-  ["prompt", "Prompt"],
   ["explain", "Kind"],
-  ["docs", "Documentation"],
-  ["languageChecks", "Language checks"],
-  ["jiraFamily", "Parent and sub-tasks"],
+  ["prompt", "Prompt"],
   ["modules", "Checks"],
+  ["languageChecks", "Language checklists"],
   ["volume", "Show"],
-  ["model", "Model"],
-  ["effort", "Effort"],
-  ["advisor", "Advisor"],
-  ["reviewer", "Reviewer agents"],
-  ["verifier", "Check step"],
+  ["docs", "Public documentation"],
+  ["jiraFamily", "Parent and sub-tasks"],
   ["skills", "Skills"],
   ["alwaysSkills", "Always use"],
   ["mcp", "MCP servers"],
+  ["model", "Model"],
+  ["effort", "Effort"],
+  ["reviewer", "Reviewer agents"],
+  ["advisor", "Advisor"],
+  ["verifier", "Check step"],
+  ["maxTurns", "Turn cap"],
 ] as const satisfies readonly (readonly [keyof Edit, string])[];
 export type ShippedField = (typeof SHIPPED_FIELDS)[number][0];
 
@@ -432,16 +454,15 @@ export function valueText(field: ShippedField, v: ProfileInput, names: { module:
 // The text of the "no flag" choice of an agent picker. An agent inherits the model and the effort of the main run.
 export const sameAsMain = (v: string | null | undefined) => (v ? `Same as the main run (${v})` : "Same as the main run");
 
-const SETUP_KEYS = ["skills", "alwaysSkills", "mcp", "server", "tools", "outcome", "unsure", "blind"];
-// The skills, the Always use marks, the MCP picks, the refuted and unsure findings choices, and the Blind-spot checks switch of a
-// profile. A mark needs its skill (profileInput).
+const SETUP_KEYS = ["skills", "alwaysSkills", "mcp", "server", "tools", "outcome", "switches"];
+// The skills, the Always use marks, the MCP picks, the refuted findings choice, and the COPIED switches that are on. A mark needs its
+// skill (profileInput).
 const setupOf = (d: Draft) => ({
   skills: [...d.skills],
   alwaysSkills: d.alwaysSkills.filter((id) => d.skills.includes(id)),
   mcp: d.mcp.map((m) => ({ server: m.server, tools: [...m.tools] })),
   outcome: d.verifier.outcome,
-  unsure: d.variants.includes("show-unsure"),
-  blind: d.variants.includes("blind-spots"),
+  switches: COPIED.filter(([v]) => d.variants.includes(v)).map(([v]) => v),
 });
 const setupText = (d: Draft) => JSON.stringify(setupOf(d), SETUP_KEYS);
 
@@ -481,8 +502,8 @@ export function change(list: Draft[], c: Change): Draft[] {
       if (!from || !targets.length) return list;
       return list.map((d, j) => {
         if (!targets.includes(j)) return d;
-        const { outcome, unsure, blind, ...setup } = setupOf(from);
-        const variants = withVariant(withVariant(d.variants, "show-unsure", unsure), "blind-spots", blind);
+        const { outcome, switches, ...setup } = setupOf(from);
+        const variants = COPIED.reduce<Variant[]>((list, [v]) => withVariant(list, v, switches.includes(v)), d.variants);
         return { ...d, ...setup, verifier: { ...d.verifier, outcome }, variants };
       });
     }
@@ -548,6 +569,9 @@ export type Part =
   | "reviewer-model-id"
   | "reviewer-effort"
   | "checks"
+  | "more-checks"
+  | "reads"
+  | "usage"
   | "volume"
   | "verifier"
   | "verifier-model"
@@ -670,13 +694,16 @@ export const profileLabel = (d: Draft, i: number) => d.name.trim() || `profile $
 
 const count = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : `no ${word}s`);
 export const setupSummary = (d: Draft, label: string) =>
-  `${label} has ${count(d.skills.length, "skill")} and ${count(d.mcp.length, "MCP server")}. Refuted findings: ${OUTCOME_NAME[d.verifier.outcome]}.${d.variants.includes("show-unsure") ? " Show unsure findings: on." : ""}${d.variants.includes("blind-spots") ? " Blind-spot checks: on." : ""}`;
+  `${label} has ${count(d.skills.length, "skill")} and ${count(d.mcp.length, "MCP server")}. Refuted findings: ${OUTCOME_NAME[d.verifier.outcome]}.${COPIED.filter(
+    ([v]) => d.variants.includes(v),
+  )
+    .map(([, l]) => ` ${l}: on.`)
+    .join("")}`;
 // ux-review S6: the fields in the Advanced fold of a profile. The fold summary names a problem in one of them.
-export const ADVANCED_FIELDS: readonly Field[] = ["maxTurns", "model", "advisor", "reviewerModel", "verifierModel"];
-const OPT_INS: readonly (readonly [Variant, string])[] = [
-  ["stack", "Stacked PRs"],
-  ["submodules", "Submodule changes"],
-  ["twice", "Thorough review"],
+export const ADVANCED_FIELDS: readonly Field[] = ["advisor", "verifierModel", "maxTurns"];
+// The opt-in context and cost switches, by name, for the closed row and the Run setup line of the review brief.
+export const OPT_INS: readonly (readonly [Variant, string])[] = [
+  ...SWITCHES.filter((s) => s[3] === "context" || s[3] === "more-usage").map(([v, l]) => [v, l] as const),
   ["git-history", "Git history"],
 ];
 const optIns = (d: Draft) => OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w);
@@ -684,11 +711,16 @@ const optIns = (d: Draft) => OPT_INS.filter(([v]) => d.variants.includes(v)).map
 // found blocks a review. gaps: the other picked servers that runs go on without, each with its reason.
 export const missingText = (notFound: readonly string[], gaps: readonly string[]) =>
   [...(notFound.length ? [`Not found: ${notFound.join(", ")}.`] : []), ...gaps.map((g) => `${g}.`)].join(" ");
-// The line of the closed Advanced fold: the missing items, the opt-in context that is on, and the tool counts.
-export const advancedSummary = (d: Draft, notFound: readonly string[] = [], gaps: readonly string[] = []) =>
-  [missingText(notFound, gaps), [...optIns(d), count(d.skills.length, "skill"), count(d.mcp.length, "MCP server")].join(", ")]
+// settings-redesign.md 3.2: the line of the closed Advanced fold names the value of each field in it. An Explain profile hides the
+// check step.
+export const advancedSummary = (d: Draft) =>
+  [
+    `Advisor ${d.advisor.trim() ? "on" : "off"}`,
+    d.explain ? "" : `Check step ${d.verifier.mode}`,
+    `Turn cap ${d.maxTurns.trim() || "not set"}`,
+  ]
     .filter(Boolean)
-    .join(" ");
+    .join(", ");
 // settings-redesign.md 3.1: the line of a closed profile row. setup: the model and the effort, as the review brief names them. The
 // missing items show apart, in the destructive color.
 export function rowSummary(d: Draft, setup: string): string {
@@ -718,8 +750,9 @@ export function shippedStatus(edited: readonly ShippedField[] | null, newer: rea
   const changed = `Shipped profile. You changed: ${edited.map(fieldLabel).join(", ")}.`;
   return newer.length ? `${changed} A newer shipped version exists for ${andList(newer.map(fieldLabel))}.` : changed;
 }
-export const copiedText = (label: string, n: number) =>
-  `Saved. ${count(n, "profile")} got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of ${label}.`;
+// settings-redesign.md 3.7: what "Copy tools and switches" copies, with the labels of the COPIED switches.
+export const COPY_WORDS = andList(["the skills", "the MCP servers", "the refuted findings choice", ...COPIED.map(([, l]) => `"${l}"`)]);
+export const copiedText = (label: string, n: number) => `Saved. ${count(n, "profile")} got ${COPY_WORDS} of ${label}.`;
 // spec.md section 1.8: the names of the verifier outcomes in the editor.
 export const OUTCOME_NAME: Record<VerifierOutcome, string> = { hide: "Hide", demote: "Show last" };
 

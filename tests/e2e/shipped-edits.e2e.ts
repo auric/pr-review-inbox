@@ -79,7 +79,7 @@ test("an edited field of the shipped Review profile shows Edited, resets to ship
   await field(page, "Turn cap", 1).fill("120");
   await field(page, "Turn cap", 1).blur();
   await saved(page);
-  await expect(status(page)).toHaveText("Shipped profile. You changed: Turn cap, Prompt.");
+  await expect(status(page)).toHaveText("Shipped profile. You changed: Prompt, Turn cap.");
   await expect(badges(page)).toHaveText("Review Shipped, 2 edits");
   await expect.poll(async () => (await settingsApi(page)).profileEdits.general?.fields).toEqual(["prompt", "maxTurns"]);
 

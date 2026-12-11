@@ -603,7 +603,7 @@ describe("explain runs (spec.md section 3.2)", () => {
       const h = await setup({ profiles: [general] });
       expect(await h.start()).toEqual({
         status: 409,
-        body: { error: "No profile has Explain only on. Turn it on for a profile in Settings first." } as Start,
+        body: { error: "No profile has the kind Explain. Set Kind to Explain for a profile in Settings first." } as Start,
       });
       expect(await h.start("?profile=general")).toEqual({
         status: 409,

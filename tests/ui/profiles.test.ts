@@ -15,11 +15,12 @@ import { verdictText } from "../../src/shared/verdicts";
 import {
   ADD_ID,
   ADVANCED_FIELDS,
-  ADVANCED_SWITCHES,
   addSkills,
   advancedSummary,
   allValid,
   type Change,
+  COPIED,
+  COPY_WORDS,
   change,
   copiedText,
   copyTargets,
@@ -43,6 +44,7 @@ import {
   rowSummary,
   SHIPPED_FIELDS,
   SHOW_UNSURE,
+  SWITCHES,
   sameAsMain,
   sameProfiles,
   selectAll,
@@ -52,6 +54,7 @@ import {
   shippedStatus,
   skillsPatch,
   slug,
+  switchesOf,
   tickAction,
   toDrafts,
   toggleServer,
@@ -344,30 +347,27 @@ describe("profile editor model", () => {
     expect(setupSummary(toDrafts([p("x", "X", { skills: ["a"] })])[0] as Draft, "X")).toBe(
       "X has 1 skill and no MCP servers. Refuted findings: Hide.",
     );
-    expect(copiedText("General", 1)).toBe(
-      "Saved. 1 profile got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of General.",
+    // settings-redesign.md 3.7: the copied switches come from the copy column of the switch table.
+    expect(COPIED.map(([v]) => v)).toEqual(["show-unsure", "blind-spots"]);
+    expect(COPY_WORDS).toBe(
+      'the skills, the MCP servers, the refuted findings choice, "Show low-confidence findings", and "Blind-spot checks"',
     );
-    expect(copiedText("General", 3)).toBe(
-      "Saved. 3 profiles got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of General.",
-    );
+    expect(copiedText("General", 1)).toBe(`Saved. 1 profile got ${COPY_WORDS} of General.`);
+    expect(copiedText("General", 3)).toBe(`Saved. 3 profiles got ${COPY_WORDS} of General.`);
   });
 
-  test("ux-review S6: the Advanced fold names the opt-in context and the tools, or a problem in its fields", () => {
+  test("settings-redesign.md 3.2: the Advanced fold names the value of each of its fields, or a problem in them", () => {
     const [plain, rich] = toDrafts([
       p("general", "General"),
-      p("x", "X", { variants: ["twice", "stack", "handoff"], skills: ["a", "b"], mcp: [{ server: "docs", tools: [] }] }),
+      p("x", "X", { advisor: "opus", maxTurns: 300, verifier: { mode: "off", model: null, effort: null }, variants: ["twice"] }),
     ]) as [Draft, Draft];
-    expect(advancedSummary(plain)).toBe("no skills, no MCP servers");
-    // An Experimental switch has its own fold, so this line leaves it out.
-    expect(advancedSummary(rich)).toBe("Stacked PRs, Thorough review, 2 skills, 1 MCP server");
-    // A picked skill or MCP server that the setup lacks comes first, because an Always use skill that is missing blocks a review.
-    expect(advancedSummary(rich, ["b", "docs"])).toBe("Not found: b, docs. Stacked PRs, Thorough review, 2 skills, 1 MCP server");
-    // claude-connectors.md D6: a connector that runs go on without names its reason after the missing items.
-    expect(advancedSummary(rich, ["b"], ["claude.ai Example Tracker (needs sign-in)"])).toBe(
-      "Not found: b. claude.ai Example Tracker (needs sign-in). Stacked PRs, Thorough review, 2 skills, 1 MCP server",
-    );
-    const found = problems({ ...plain, maxTurns: "0", model: "bad model" });
-    expect(ADVANCED_FIELDS.filter((f) => found[f])).toEqual(["maxTurns", "model"]);
+    expect(advancedSummary(plain)).toBe(`Advisor off, Check step on, Turn cap ${plain.maxTurns}`);
+    expect(advancedSummary(rich)).toBe("Advisor on, Check step off, Turn cap 300");
+    // Kind Explain hides the check step, so the line leaves it out.
+    expect(advancedSummary({ ...rich, explain: true })).toBe("Advisor on, Turn cap 300");
+    const found = problems({ ...plain, maxTurns: "0", model: "bad model", advisor: "bad model" });
+    // Model stays in view, so only the fields of the fold count.
+    expect(ADVANCED_FIELDS.filter((f) => found[f])).toEqual(["advisor", "maxTurns"]);
     // Name, note, and prompt stay outside the fold.
     expect(ADVANCED_FIELDS.some((f) => problems({ ...plain, name: "" })[f])).toBe(false);
   });
@@ -402,7 +402,7 @@ describe("profile editor model", () => {
     ]);
     expect(copyTargets(d, 0)).toEqual([1]);
     expect(setupSummary(d[0] as Draft, "General")).toBe(
-      "General has no skills and no MCP servers. Refuted findings: Hide. Show unsure findings: on.",
+      "General has no skills and no MCP servers. Refuted findings: Hide. Show low-confidence findings: on.",
     );
     const on = change(d, { act: "copy", i: 0 });
     expect(toProfiles(on).map((x) => x.variants)).toEqual([["show-unsure"], ["show-unsure", "what-else"], ["show-unsure", "stack"]]);
@@ -419,7 +419,7 @@ describe("profile editor model", () => {
     ]);
     expect(copyTargets(d, 0)).toEqual([1]);
     expect(setupSummary(d[0] as Draft, "General")).toBe(
-      "General has no skills and no MCP servers. Refuted findings: Hide. Show unsure findings: on. Blind-spot checks: on.",
+      "General has no skills and no MCP servers. Refuted findings: Hide. Show low-confidence findings: on. Blind-spot checks: on.",
     );
     const on = change(d, { act: "copy", i: 0 });
     expect(toProfiles(on).map((x) => x.variants)).toEqual([
@@ -607,11 +607,11 @@ describe("stack, submodules, twice, and git history switches", () => {
     expect(blindHelp).toContain("It costs more.");
     expect(blindHelp?.endsWith(verdictText("blind-spots"))).toBe(true);
     expect(verdictText("blind-spots")).toStartWith("Measured on 41 cases: gain not proven yet.");
-    // experimental-switches.md Q1 B: "Show unsure findings" leaves the fold for a check box under "Show". Its help keeps its verdict.
+    // settings-redesign.md 3.3 and 3.6: "Show low-confidence findings" sits in the Check step block. Its help keeps its verdict.
     const [unsureVariant, unsureLabel, unsureHelp] = SHOW_UNSURE;
     expect(unsureVariant).toBe("show-unsure");
-    expect(unsureLabel).toBe("Show unsure findings");
-    expect(unsureHelp?.startsWith("At Balanced, an unsure finding above nit shows in Drafts at minor")).toBe(true);
+    expect(unsureLabel).toBe("Show low-confidence findings");
+    expect(unsureHelp?.startsWith("At Balanced, a low-confidence finding above nit shows in Drafts at minor")).toBe(true);
     expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
     expect(withVariant(["what-else"], "show-unsure", true)).toEqual(["show-unsure", "what-else"]);
     // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.
@@ -631,11 +631,32 @@ describe("stack, submodules, twice, and git history switches", () => {
     // The user decision of 2026-12-02: the help of handoff and architecture says that the current sets cannot measure them.
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "handoff" || v === "architecture"))
       expect(help.endsWith("Not measured. The current eval sets cannot measure it."), v).toBe(true);
-    for (const [, label, help] of [...EXPERIMENTAL, SHOW_UNSURE, ...ADVANCED_SWITCHES]) {
+    for (const [, label, help] of SWITCHES) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
     }
     expect(EXPERIMENTAL.some(([v]) => (v as string) === "style55")).toBe(false);
+  });
+
+  test("settings-redesign.md 3.6: one table gives each switch a hand-set tier; the tiers keep the Experimental count", () => {
+    expect(SWITCHES.map(([v, , , tier]) => `${v}:${tier}`)).toEqual([
+      "stack:context",
+      "submodules:context",
+      "twice:more-usage",
+      "show-unsure:check",
+      "blind-spots:experimental",
+      "what-else:experimental",
+      "obligations:experimental",
+      "spec-focus:experimental",
+      "architecture:experimental",
+      "handoff:experimental",
+    ]);
+    expect(switchesOf("check")).toEqual([SHOW_UNSURE]);
+    // Show low-confidence findings is no Experimental switch, so the fold, the closed row, and the brief do not count it.
+    const [d] = toDrafts([p("x", "X", { variants: ["show-unsure", "handoff"] })]) as [Draft];
+    expect(rowSummary(d, "default model, default effort")).toBe("Runs with default model, default effort. Experimental: 1 on.");
+    // A hidden variant has no row, so a save keeps it untouched.
+    expect(SWITCHES.some(([v]) => (v as string) === "twice-small" || (v as string) === "recheck")).toBe(false);
   });
 
   test("withVariant changes only its own name and keeps the VARIANTS order", () => {
@@ -673,7 +694,7 @@ describe("shipped profile edits and Duplicate", () => {
     const [d] = toDrafts([shipped]) as [Draft];
     expect(editedOf(d, shipped)).toEqual([]);
     const e = { ...d, prompt: "Mine.", maxTurns: "60", reviewer: { ...d.reviewer, mode: "off" as const } };
-    expect(editedOf(e, shipped)).toEqual(["maxTurns", "prompt", "reviewer"]);
+    expect(editedOf(e, shipped)).toEqual(["prompt", "reviewer", "maxTurns"]);
     expect(SHIPPED_FIELDS.map(([k]) => k)).not.toContain("variants");
   });
 
@@ -687,13 +708,13 @@ describe("shipped profile edits and Duplicate", () => {
     expect(editedOf({ ...d, name: "", maxTurns: "x" }, shipped)).toEqual(["name", "maxTurns"]);
     expect(editedOf({ ...d, docs: false, effort: "max", skills: ["a"], alwaysSkills: ["a"] }, shipped)).toEqual([
       "docs",
-      "effort",
       "skills",
       "alwaysSkills",
+      "effort",
     ]);
     expect(editedOf({ ...d, verifier: { ...d.verifier, effort: "low" }, mcp: [{ server: "s", tools: [] }] }, shipped)).toEqual([
-      "verifier",
       "mcp",
+      "verifier",
     ]);
   });
 

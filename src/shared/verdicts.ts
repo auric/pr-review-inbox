@@ -76,6 +76,14 @@ export function verdictText(variant: Variant, from: Verdicts = VERDICTS): string
   return v ? entryText(v) : "Not measured. No result is recorded.";
 }
 
+// settings-redesign.md 3.6: the short chip next to a profile switch. It has the state words and the usage factor only.
+export function verdictChip(variant: Variant, from: Verdicts = VERDICTS): string {
+  const v = from[variant];
+  if (!v || v.state === "not-measured") return "Not measured.";
+  const state = STATE_TEXT[v.state];
+  return `${state.charAt(0).toUpperCase()}${state.slice(1)}.${v.c ? ` Usage ${v.c.value.toFixed(2)} times.` : ""}`;
+}
+
 const ci = (x: Interval | null, f: (n: number) => string) => (x ? `${f(x.value)} (${f(x.low)} to ${f(x.high)})` : "not computable");
 const signed = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(3)}`;
 
