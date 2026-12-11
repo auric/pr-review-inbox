@@ -40,6 +40,7 @@ import { type EvalResult, score } from "../../scripts/eval/score";
 import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, SHIPPED_PROFILES, shippedProfileAt } from "../../src/server/review/catalog";
 import { git } from "../../src/server/review/git";
+import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { createStreamParser } from "../../src/server/review/stream";
 import { movedGitlinks } from "../../src/server/review/submodules";
 import { DEFAULT_VERIFIER } from "../../src/shared/dto";
@@ -376,6 +377,15 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("Pass --real or --runner, not both.");
   });
+
+  test("--recheck and --no-recheck set the re-check phase; without either the app default applies; both together refuse", () => {
+    const of = (more: string[]) => {
+      const o = parseOptions(more);
+      return "error" in o ? o.error : o.recheck;
+    };
+    expect([of([]), of(["--recheck"]), of(["--no-recheck"])]).toEqual([RECHECK_POSTED, true, false]);
+    expect(of(["--recheck", "--no-recheck"])).toBe("Pass --recheck or --no-recheck, not both.");
+  });
 });
 
 // The bug, trap, and changed-line limits of each set (fixtures/eval/README.md).
@@ -548,6 +558,7 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
         verifier: "on",
         verifierEffort: "medium",
         reviewerMode: "auto",
+        recheck: true,
       });
       expect(result.profileVersion).toBe(PROFILES_VERSION);
       expect(r.stdout).toContain(DEFAULT_MODEL_WARNING);
@@ -872,7 +883,14 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
 
       const files = readdirSync(out).filter((f) => f.endsWith(".json"));
       const a = JSON.parse(readFileSync(join(out, files[0] as string), "utf8")) as EvalResult;
-      expect(a.requested).toEqual({ model: "haiku", effort: "low", verifier: "off", verifierEffort: "medium", reviewerMode: "auto" });
+      expect(a.requested).toEqual({
+        model: "haiku",
+        effort: "low",
+        verifier: "off",
+        verifierEffort: "medium",
+        reviewerMode: "auto",
+        recheck: true,
+      });
       expect(a.profile).toMatchObject({ model: "haiku", effort: "low", verifier: { mode: "off" }, variants: ["architecture", "handoff"] });
       expect(a.promptVersion).toBe(version);
       const [run] = a.runs;

@@ -249,6 +249,8 @@ export type EvalResult = {
     notes?: true;
     // run.ts --tasks-overlay: the first 12 hex characters of the SHA-256 of the file.
     tasksOverlay?: string;
+    // The re-check phase of posted findings was on or off. Absent in files made before Gate G-RK3: off, or on with --recheck.
+    recheck?: boolean;
   };
   // The case set. Absent in files made before this field existed: v1.
   set?: EvalSet;

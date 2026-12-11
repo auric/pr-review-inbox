@@ -921,7 +921,8 @@ describe("posted findings in a re-review", () => {
         },
       });
       const d = await h.finish((await h.post<RunDto>(`/api/prs/${h.pr}/rereview`)).body.id);
-      const call = h.runCalls()[1] as Call & { context: Record<string, string> };
+      // The re-check phase runs first (RECHECK_POSTED). The fake gives open for each posted finding, so it proposes nothing.
+      const call = h.runCalls().at(-1) as Call & { context: Record<string, string> };
       expect(call.stdin).toContain(`Earlier findings: ${at(35).id}\n`);
       expect(call.stdin).not.toContain("Posted findings");
       expect(call.context["findings.md"]?.match(/^## Finding \d+$/gm)).toEqual([`## Finding ${at(35).id}`]);

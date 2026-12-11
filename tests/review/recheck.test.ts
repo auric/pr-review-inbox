@@ -309,16 +309,30 @@ const replies = (d: RunDetail) => d.items.filter((i) => i.kind === "reply");
 
 describe("the gate of the re-check phase", () => {
   test(
-    "RECHECK_POSTED is off until Gate U-RK1 and Gate G-RK3: a run without the option starts no re-check and makes no proposal",
+    "RECHECK_POSTED is on after Gate U-RK1 and Gate G-RK3: a run without the option runs the re-check and makes a proposal",
     async () => {
-      expect(RECHECK_POSTED).toBe(false);
+      expect(RECHECK_POSTED).toBe(true);
       const h = await setup({});
       const base = await h.run("review");
-      h.post(base.run.id, (base.items[0] as ReviewItemDto).id, 9001);
-      h.runner.write({
-        fixture: h.stream(EMPTY),
-        recheck: { rechecked: [R((base.items[0] as ReviewItemDto).id, "invalid", "R.", WITHDRAW)] },
-      });
+      const first = base.items[0] as ReviewItemDto;
+      h.post(base.run.id, first.id, 9001);
+      h.runner.write({ fixture: h.stream(EMPTY), recheck: { rechecked: [R(first.id, "invalid", "R.", WITHDRAW)] } });
+      const d = await h.run("review");
+      expect(h.calls().map(kindOf)).toContain("recheck");
+      expect(d.run.status).toBe("completed");
+      expect(replies(d).map((i) => [payload(i).thread, payload(i).recheck?.verdict])).toEqual([[9001, "invalid"]]);
+      expect(d.run.summary?.phases?.map((p) => p.name)).toEqual(["recheck", "find"]);
+    },
+    SLOW,
+  );
+  test(
+    "recheck: false turns the phase off: the run starts no re-check and makes no proposal",
+    async () => {
+      const h = await setup({ recheck: false });
+      const base = await h.run("review");
+      const first = base.items[0] as ReviewItemDto;
+      h.post(base.run.id, first.id, 9001);
+      h.runner.write({ fixture: h.stream(EMPTY), recheck: { rechecked: [R(first.id, "invalid", "R.", WITHDRAW)] } });
       const d = await h.run("review");
       expect(h.calls().map(kindOf)).not.toContain("recheck");
       expect([d.run.status, replies(d)]).toEqual(["completed", []]);

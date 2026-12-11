@@ -743,14 +743,21 @@ describe("eval:local re-review cases", () => {
       expect(kinds().slice(before)).toEqual(["rechecked"]);
       expect(callFiles(replay.file)).toEqual(["pr1-rr2-1-1.json", "pr1-rr2-1-recheck.json"]);
       expect(replay.result.runs[0]).toMatchObject({ status: "completed", resolves: [posted] });
-      // A replay without the phase reads the same finder call and starts no process.
+      // A replay without --recheck gets the default of the app (RECHECK_POSTED, on): the re-check call runs live, and no finder runs.
       const plain = await run(join(dir, "plain"), ["--replay-find", first.file]);
-      expect(kinds()).toHaveLength(before + 1);
-      expect(callFiles(plain.file)).toEqual(["pr1-rr2-1-1.json"]);
-      expect(plain.result.runs[0]).toMatchObject({ status: "completed", resolves: [] });
+      expect(kinds().slice(before)).toEqual(["rechecked", "rechecked"]);
+      expect(callFiles(plain.file)).toEqual(["pr1-rr2-1-1.json", "pr1-rr2-1-recheck.json"]);
+      expect(plain.result.runs[0]).toMatchObject({ status: "completed", resolves: [posted] });
+      expect([first.result.requested?.recheck, plain.result.requested?.recheck]).toEqual([true, true]);
+      expect(score(plain.result).suite.recheckDone?.mean).toBe(1);
+      // --no-recheck: the replay reads the same finder call and starts no process.
+      const off = await run(join(dir, "off"), ["--no-recheck", "--replay-find", first.file]);
+      expect(kinds()).toHaveLength(before + 2);
+      expect(callFiles(off.file)).toEqual(["pr1-rr2-1-1.json"]);
+      expect(off.result.runs[0]).toMatchObject({ status: "completed", resolves: [] });
+      expect(off.result.requested?.recheck).toBe(false);
       // No phase ran, so 0 closes shows nothing: the validity row says so.
-      const off = score(plain.result).suite;
-      expect([off.unansweredCloses?.mean, off.recheckDone?.mean]).toEqual([0, 0]);
+      expect([score(off.result).suite.unansweredCloses?.mean, score(off.result).suite.recheckDone?.mean]).toEqual([0, 0]);
     },
     SLOW * 2,
   );

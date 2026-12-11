@@ -33,7 +33,7 @@ import type { Stack, StackPr } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
 import { saveInstructionSettings } from "../../src/server/review/instructions";
-import { createReviewJobs, type ReviewJobs, type ReviewJobsOptions, type Runner } from "../../src/server/review/jobs";
+import { createReviewJobs, RECHECK_POSTED, type ReviewJobs, type ReviewJobsOptions, type Runner } from "../../src/server/review/jobs";
 import { openedFiles } from "../../src/server/review/judge";
 import { SQL as RUN_SQL } from "../../src/server/review/run-rows";
 import { diffArgs, type GitRemote, syncCache } from "../../src/server/review/workspace";
@@ -121,12 +121,12 @@ const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
 export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_NAMES.join("|")}] [--cases all|id,id] [--rereview] [--profile general] [--profile-version ${PROFILES_VERSION}] [--modules security,api]
   [--volume balanced] [--model opus] [--effort ${EFFORTS.join("|")}] [--reviewer-effort ${EFFORTS.join("|")}] [--reviewer-mode ${REVIEWER_MODES.join("|")}] [--verifier ${VERIFIER_MODES.join("|")}] [--verifier-effort ${EFFORTS.join("|")}]
-  [--verifier-model sonnet] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
+  [--verifier-model sonnet] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
 --jira-family turns on the profile option "Include the Jira parent and sub-tasks". --tasks-overlay seeds the task rows of eval:refetch-tasks in place of the stored rows of the local cases (Gate JC-A). It refuses --replay-find.
 --real runs the claude CLI on PATH. --runner runs the given CLI instead and must come last. Without both, the plan prints and the exit code is 2.
 --rereview runs the re-review cases of the set: each case seeds its earlier run, then runs a re-review as the app does.
 --notes gives each local case the PR note of its source run, as the app did. Without it, each run has an empty note.
---recheck turns on the re-check of your posted findings without an answer (docs/plans/review-v2/recheck-findings.md). Without it, the default of the app applies.
+--recheck turns on the re-check of your posted findings without an answer (docs/plans/review-v2/recheck-findings.md). --no-recheck turns it off. Without either flag, the default of the app applies: on since Gate G-RK3.
 --ordinals prints "case 1", "case 2" in place of the case IDs, and no error or coverage text of a run. The result file keeps them.
 Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls and the re-check call. It refuses a change of the finder setup and the variant twice.
 --resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.`;
@@ -167,7 +167,8 @@ export type Options = {
   // jira-context.md Gate JC-A: the profile option jiraFamily, and the tasks-overlay.json file. null: the stored task rows.
   jiraFamily: boolean;
   tasksOverlay: string | null;
-  // docs/plans/review-v2/recheck-findings.md: turn the re-check phase on (ReviewJobsOptions.recheck). false: the default of the app.
+  // docs/plans/review-v2/recheck-findings.md: the re-check phase on or off (ReviewJobsOptions.recheck). --recheck, --no-recheck, or
+  // RECHECK_POSTED.
   recheck: boolean;
   // eval:ab: the output names no case. Case IDs, run errors, and coverage text can hold names from the user's own repositories.
   ordinals: boolean;
@@ -208,6 +209,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
         rereview: { type: "boolean", default: false },
         notes: { type: "boolean", default: false },
         recheck: { type: "boolean", default: false },
+        "no-recheck": { type: "boolean", default: false },
         ordinals: { type: "boolean", default: false },
         repeat: { type: "string", default: "1" },
         out: { type: "string" },
@@ -221,6 +223,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
     return { error: (e as Error).message };
   }
   if (v.real && runner) return { error: "Pass --real or --runner, not both." };
+  if (v.recheck && v["no-recheck"]) return { error: "Pass --recheck or --no-recheck, not both." };
   const set = v.set ?? "v1";
   if (!(SET_NAMES as readonly string[]).includes(set)) return { error: `--set must be one of ${SET_NAMES.join(", ")}.` };
   const repeat = Number(v.repeat);
@@ -284,7 +287,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
     notes: v.notes ?? false,
     jiraFamily: v["jira-family"] ?? false,
     tasksOverlay: v["tasks-overlay"] === undefined ? null : resolve(v["tasks-overlay"]),
-    recheck: v.recheck ?? false,
+    recheck: v.recheck ? true : v["no-recheck"] ? false : RECHECK_POSTED,
     ordinals: v.ordinals ?? false,
     repeat,
     out: resolve(v.out ?? join(REPO, "eval-results")),
@@ -384,7 +387,7 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
 // updates itself almost daily, and a baseline can take more than a day.
 export function resumeRefusal(saved: EvalResult, now: EvalResult, ids: string[]): string | null {
   const it = "Refused: --resume";
-  const asked = (r: EvalResult) => (r.requested ?? {}) as Record<string, unknown>;
+  const asked = (r: EvalResult) => ({ recheck: false, ...r.requested }) as Record<string, unknown>;
   const fields: [string, unknown, unknown][] = [
     ["prompt version", saved.promptVersion, now.promptVersion],
     ["profile version", saved.profileVersion, now.profileVersion],
@@ -864,7 +867,7 @@ async function runCase(
       listTools: ctx.listTools,
       gitRemote: async () => remote,
       runnerWrap: recorder(c, repeat, ctx, missing),
-      ...(ctx.recheck && { recheck: true }),
+      recheck: ctx.recheck,
     });
     ctx.onJobs(jobs);
     try {
@@ -1141,8 +1144,8 @@ export async function main(argv: string[]): Promise<number> {
       ...(o.replayFind && { replayOf: basename(o.replayFind) }),
       ...(o.notes && { notes: true as const }),
       ...(overlayHash && { tasksOverlay: overlayHash }),
-      // Only a set flag, so a result made before this field still resumes.
-      ...(o.recheck && { recheck: true as const }),
+      // resumeRefusal reads an absent value as false: the phase was off by default before Gate G-RK3.
+      recheck: o.recheck,
     };
     let result: EvalResult = {
       format: 1,

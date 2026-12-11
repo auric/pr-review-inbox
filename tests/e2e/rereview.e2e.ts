@@ -178,6 +178,8 @@ test("stale drafts: drafts accepted before a push and a full review are on an ol
   // A full review of the new head does not carry them. The Drafts list shows the new run.
   await page.keyboard.press("Shift+R");
   await page.getByLabel("Your note").press("Control+Enter");
+  // The row of the first run is done already. Wait for the row of the new run before its state.
+  await expect(runRow(page).locator("code").first()).not.toHaveText(head, { timeout: RUN_MS });
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const [to = "?"] = await range(page);
   expect(to).not.toBe(head);

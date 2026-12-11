@@ -366,9 +366,9 @@ export function checkSalvageLine(cut: "turns" | "time", turns: number) {
     ? `The check reached its turn cap (${turns}). These verdicts come from its notes so far.`
     : `The check passed its time limit. A short salvage run read its notes after the limit. These verdicts come from these notes. ${LIMIT_HINTS.time}`;
 }
-// docs/plans/review-v2/recheck-findings.md, answer Q4 (a): the re-check phase becomes a default after Gate U-RK1 and Gate G-RK3. False:
-// no run checks the posted findings again. ReviewJobsOptions.recheck replaces it.
-export const RECHECK_POSTED = false;
+// docs/plans/review-v2/recheck-findings.md, answer Q4 (a): the re-check phase is a default after Gate U-RK1 and Gate G-RK3 passed
+// (section 11). ReviewJobsOptions.recheck replaces it.
+export const RECHECK_POSTED = true;
 // The seq of a re-check event is its seq minus RECHECK_SEQ. So these events sort before the finder events of every arm.
 const RECHECK_SEQ = 1_000_000;
 
@@ -405,7 +405,7 @@ export type ReviewJobsOptions = {
   // The stack of the variant "stack" (docs/plans/review-v2/stacked-prs.md section 6), in place of the Bitbucket reads. Absent: the
   // forge provider. The eval passes the stack of a case. It must hold a parent or a child (K3).
   stackReader?: (pr: Heads) => Promise<Stack>;
-  // Absent: RECHECK_POSTED. The tests and the eval turn the re-check phase on.
+  // Absent: RECHECK_POSTED (on). false turns the re-check phase off.
   recheck?: boolean;
 };
 

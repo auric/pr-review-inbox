@@ -254,6 +254,9 @@ describe("resumeRefusal", () => {
     expect(refused({ volume: "thorough" })).toContain(`${it} volume balanced`);
     expect(refused({ tolerance: 0 })).toContain(`${it} tolerance 3`);
     const asked = saved().requested as NonNullable<EvalResult["requested"]>;
+    // A result made before Gate G-RK3 has no requested.recheck: the phase was off.
+    expect(refused({ requested: { ...asked, recheck: false } })).toBeNull();
+    expect(refused({ requested: { ...asked, recheck: true } })).toBe(`${it} requested recheck false, but this run has true.`);
     expect(refused({ requested: { ...asked, effort: "low" } })).toBe(`${it} requested effort high, but this run has low.`);
     expect(refused({ requested: { ...asked, replayOf: "x.json" } })).toBe(`${it} requested replayOf none, but this run has x.json.`);
     expect(refused({ requested: { ...asked, notes: true } })).toBe(`${it} requested notes none, but this run has true.`);

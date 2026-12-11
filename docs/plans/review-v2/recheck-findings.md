@@ -1,6 +1,6 @@
 # Re-check posted findings
 
-Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D and WP-RK1 to WP-RK3 are built. WP-RK4 and the optional WP-RK5 are not started. Gate U-RK1 passed on 2026-12-11. The phase is off until Gate G-RK3 passes: RECHECK_POSTED in src/server/review/jobs.ts is false (section 6.14). The branch ships only with the gate on (decision of 2026-12-11).
+Status: designed and approved 2026-12-10 (answers in section 12). WP-RK-D and WP-RK1 to WP-RK5 are built. Gates U-RK1 and G-RK3 passed on 2026-12-11 (section 11.2). The phase is on by default: RECHECK_POSTED in src/server/review/jobs.ts is true (Q4 (a)).
 
 ## 1. Request
 
@@ -227,7 +227,7 @@ As built (WP-RK3):
 
 ### 6.14 As built (WP-RK2)
 
-- Gate (Q4 (a)): `RECHECK_POSTED` in jobs.ts is false. `ReviewJobsOptions.recheck` replaces it for the tests and, in WP-RK3, for the eval. With the gate off, `Job.posted` is empty, so no phase starts and no proposal is written. The re-review finder has no posted findings (6.1), and the prompt is 2.10 (6.13). Neither depends on the gate. So until the gate is on, "Review changes since" proposes no resolve for a fixed posted finding.
+- Gate (Q4 (a)): `RECHECK_POSTED` in jobs.ts is true since Gate G-RK3 passed. `ReviewJobsOptions.recheck` replaces it for the tests and the eval. With it false, `Job.posted` is empty, so no phase starts and no proposal is written. The re-review finder has no posted findings (6.1), and the prompt is 2.10 (6.13). Neither depends on the gate. So with the phase off, "Review changes since" proposes no resolve for a fixed posted finding.
 - Input (6.1): `unanswered()` reads SQL.posted with no limit, keeps the rows of 4.1, and then cuts to MAX_EARLIER. The older rows over the cap give one coverage.notChecked line: "N older posted findings got no re-check. One run checks at most MAX_EARLIER."
 - Phase (6.2): it runs before the folder of the second run of the variant "twice" exists. The app writes context/posted.md with the untrusted-data banner before the phase and removes it after the phase. So no finder sees the file, and "twice" runs one phase. The phase gets its own rl-git server entry with BASE at the merge base, also in a re-review. Its context block has no history, questions, or re-review line.
 - Events (6.2): the IDs start with "recheck:" (RECHECK_EVENT in src/shared/run-log.ts). Their seq counts from -1,000,000, so they sort before the finder events of every arm. They are never part of a finder outcome, so the unread-file count ignores them. `eventPhase` still reads them as finder events: the Log group "Re-check" is WP-RK4.
@@ -241,7 +241,7 @@ As built (WP-RK3):
 
 ### 6.15 As built (WP-RK3, eval)
 
-- `bun run eval -- --recheck` passes `recheck: true` to the review jobs and records `requested.recheck`. Without the flag, the default of the app applies.
+- `bun run eval -- --recheck` passes `recheck: true` to the review jobs, and `--no-recheck` passes `recheck: false`. Without either flag, the default of the app applies (on). Each result records `requested.recheck`. A result without it ran before Gate G-RK3, so `--resume` reads it as off.
 - Recording: the re-check call has its own kind and its own file, `<case>-<repeat>-recheck.json`. The finder calls keep their numbers. So one recording replays with and without the phase. `--replay-find` runs the re-check call live, as it runs the verify calls.
 - Closes: a run records `resolves` (proposals with origin resolve) and `answerCloses` (answer drafts that propose the resolve). verdictOk counts a close of either kind. A result file without `answerCloses` scores as before.
 - Thread turn: the run gives each posted earlier finding `unanswered`, from the seeded comment rows and the rule of 4.1 (`threadTurn`). The stored cases need no rebuild and keep their fingerprint.
@@ -315,7 +315,7 @@ Run them in order, one implementer at a time. Each package ends green on `bun ru
 - Bitbucket: no new gate. U62, U64, U65, and U67 are recorded. U66 and U56 stay unverified, and the design does not depend on them.
 - U-RK1 (new, real CLI): the CLI accepts recheckJsonSchema with `--json-schema`, and it fills reply for invalid (like U68, integration-check.md:399). Run: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scripts/gate/claude-checks.ts --dry-run --only U-RK1`. Output: `.gate0/v3-local/results.urk1.json`. Own call cap: URK1 1 (haiku). PASS on 2026-12-11 (CLI 2.1.341): integration-check.md, section "Re-check of posted findings".
 - Smoke (user): post a wrong finding on a test PR. Press r on the same head. Expect a reply draft with "Resolve after posting". Accept and Post. Check the reply and the resolve on the PR.
-- G-RK3 (paid, needs the user's go): the 17 re-review cases, A = the code before the phase, B = this design with the phase on. Proposed pass:
+- G-RK3 (paid): passed on 2026-12-11 under the rescore of section 11.2. The planned set was the 17 re-review cases, A = the code before the phase, B = this design with the phase on. Proposed pass:
   - B makes no close on the 4 unanswered threads.
   - The closes of the answered path on the 30 threads do not fall.
   - The phase cost per case is reported.
@@ -323,7 +323,7 @@ Run them in order, one implementer at a time. Each package ends green on `bun ru
 
 ### 11.1 Gate G-RK3: the run plan (WP-RK3)
 
-Not run. Each command below with `--real` uses the plan quota and needs the user's go.
+Ran on 2026-12-11 (section 11.2). Each command below with `--real` uses the plan quota and needs the user's go.
 
 Arms:
 - X is the commit of main that the branch sits on. `git merge-base origin/main <B commit>` prints it.
@@ -372,6 +372,21 @@ Cost and time:
 - No doc records the cost of a re-review case run. A re-review reads only the new commits, so the real cost can be lower. This is not measured.
 - The cost of the phase is not measured (section 5). It adds one process with the verifier model for each B case run with an unanswered thread: at most 4 cases x repeats. Its turn cap for one finding is 13.
 
+### 11.2 Gate G-RK3: the result (2026-12-11)
+
+Result: PASS under the rescore of rule 1 (user decision, 2026-12-11). The phase ships on by default (Q4 (a)).
+
+Run: set r6, the 17 re-review cases of the local set (fingerprint 26e0e9d00682), CLI 2.1.339, `--model claude-opus-5-5 --effort medium --repeat 2`. Arm A ran prompt 2.9 without the phase, and arm B ran prompt 2.10 with `--recheck`. Results: `eval-results/g-rk3/a` and `eval-results/g-rk3/b` (not in git).
+
+- Validity: "re-check done" reads 0% for A and 100% for B, and "failed runs" is 0 in both arms.
+- Rule 1 as written failed: B closed 10 of 10 unanswered posted findings (5 findings, 2 repeats). The truth was wrong. Set r6 labels a posted finding "open" from the Bitbucket thread-resolved flag. Later commits fixed all 5 findings: an investigator checked the diffs, and arm A without the phase also proposed to resolve them ("unanswered closes" 5.0 per repeat in both arms).
+- Rescore (user decision): rule 1 reads the later state of the code, not the thread flag. B gives 10 of 10 correct verdicts and 0 false closes.
+- Rule 2 passes: answered closes 83.3% (A) to 85.0% (B).
+- Rule 3, reported: the re-check costs $0.143 per case run with the phase. The cost per case is $0.882 (A) and $0.871 (B).
+- Watch row: must-find union recall 80% (A) to 60% (B) at k=2 is noise. The 5 must-find cases ran no re-check, and the difference is 1 bug of 5 per repeat.
+- Synthetic posted set (WP-RK5, `eval-results/g-rk3/synthetic/r1` and `r2`): 8 posted findings, 2 per verdict open, fixed, invalid, and outdated, 2 repeats, same CLI, model, and effort. 16 of 16 verdicts match the known verdict, and both open findings stay open in 4 of 4 runs. Cost $1.60.
+- Truth rule: the thread-resolved flag is no truth for "still open" (docs/eval/local.md).
+
 ## 12. Questions for the user
 
 1. Where does the check run? (a) A re-check phase in every review run with unanswered posted threads, plain and "Review changes since". This adds one more Claude process, with unmeasured cost (recommended). (b) Inside the finder of both entries. No extra process, but it changes the finder prompt and five variant paths. (c) Only "Review changes since", inside the finder, as today. (d) Only a button "Re-check posted findings".
@@ -385,5 +400,5 @@ Answers (the user, 2026-12-10): Q1 (a), a re-check phase in every review run wit
 
 - A wrong "invalid" posts a public withdrawal of a true finding after the user's two clicks. Only the user's reading guards this in v1.
 - The prompt-version bump to 2.10 splits the Review quality rows.
-- Found in WP-RK2: the finder of a re-review no longer gets the posted findings, and a re-review has no history.md. Only pr-context.md shows their threads. So the finder can raise a posted point again, also while the gate is off. Watch reRaises in G-RK3.
+- Found in WP-RK2: the finder of a re-review no longer gets the posted findings, and a re-review has no history.md. Only pr-context.md shows their threads. So the finder can raise a posted point again, also with the phase off. Watch reRaises in G-RK3.
 - Under "unanswered only", the local set gives 4 threads, all left open. That is a false-close guard only. No truth for "invalid" exists without WP-RK5.
