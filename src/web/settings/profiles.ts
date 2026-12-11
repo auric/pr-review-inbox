@@ -357,7 +357,7 @@ export const SHIPPED_FIELDS = [
   ["note", "Note"],
   ["maxTurns", "Turn cap"],
   ["prompt", "Prompt"],
-  ["explain", "Explain only"],
+  ["explain", "Kind"],
   ["docs", "Documentation"],
   ["languageChecks", "Language checks"],
   ["jiraFamily", "Parent and sub-tasks"],
@@ -399,6 +399,7 @@ export function valueText(field: ShippedField, v: ProfileInput, names: { module:
   const mode = (m: string) => m.charAt(0).toUpperCase() + m.slice(1);
   switch (field) {
     case "explain":
+      return v.explain ? "Explain" : "Review";
     case "docs":
     case "languageChecks":
     case "jiraFamily":
@@ -510,6 +511,12 @@ export function change(list: Draft[], c: Change): Draft[] {
 // DOM ids of the editor controls.
 export type Part =
   | "row"
+  | "open"
+  | "badges"
+  | "about"
+  | "editor"
+  | "status"
+  | "kind"
   | "name"
   | "note"
   | "prompt"
@@ -558,7 +565,6 @@ export type Part =
   | "down"
   | "remove"
   | "duplicate"
-  | "edits"
   | `${Field}-error`;
 export const profileId = (i: number, part: Part) => `profile-${i}-${part}`;
 export const ADD_ID = "profile-add";
@@ -582,6 +588,18 @@ export function focusAfter(c: Change, n: number): string | null {
     default:
       return null;
   }
+}
+
+// settings-redesign.md 3.1: one profile is open at a time, by its draft key. null: every profile is closed.
+// The first open profile: the profile of the URL, else the first one.
+export const firstOpen = (list: Draft[], id: string | null | undefined): number | null =>
+  ((id ? list.find((d) => d.id === id) : undefined) ?? list[0])?.key ?? null;
+
+// The open profile after a change. Add and Duplicate open the new profile, so the control of focusAfter is there.
+export function openAfter(c: Change, next: Draft[], open: number | null): number | null {
+  if (c.act === "add") return next.at(-1)?.key ?? open;
+  if (c.act === "duplicate") return next[c.i + 1]?.key ?? open;
+  return open;
 }
 
 // Adds or removes one skill ID. A new skill goes to the end.
@@ -661,17 +679,45 @@ const OPT_INS: readonly (readonly [Variant, string])[] = [
   ["twice", "Thorough review"],
   ["git-history", "Git history"],
 ];
-// The line of the closed Advanced fold: the opt-in context that is on, and the skills and MCP servers. notFound: the picked skills
-// and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not found blocks a review.
-// gaps: the other picked servers that runs go on without, each with its reason.
+const optIns = (d: Draft) => OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w);
+// notFound: the picked skills and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not
+// found blocks a review. gaps: the other picked servers that runs go on without, each with its reason.
+export const missingText = (notFound: readonly string[], gaps: readonly string[]) =>
+  [...(notFound.length ? [`Not found: ${notFound.join(", ")}.`] : []), ...gaps.map((g) => `${g}.`)].join(" ");
+// The line of the closed Advanced fold: the missing items, the opt-in context that is on, and the tool counts.
 export const advancedSummary = (d: Draft, notFound: readonly string[] = [], gaps: readonly string[] = []) =>
-  (notFound.length ? `Not found: ${notFound.join(", ")}. ` : "") +
-  gaps.map((g) => `${g}. `).join("") +
-  [
-    ...OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w),
-    count(d.skills.length, "skill"),
-    count(d.mcp.length, "MCP server"),
-  ].join(", ");
+  [missingText(notFound, gaps), [...optIns(d), count(d.skills.length, "skill"), count(d.mcp.length, "MCP server")].join(", ")]
+    .filter(Boolean)
+    .join(" ");
+// settings-redesign.md 3.1: the line of a closed profile row. setup: the model and the effort, as the review brief names them. The
+// missing items show apart, in the destructive color.
+export function rowSummary(d: Draft, setup: string): string {
+  const on = EXPERIMENTAL.filter(([v]) => d.variants.includes(v)).length;
+  const tools = [d.skills.length ? count(d.skills.length, "skill") : "", d.mcp.length ? count(d.mcp.length, "MCP server") : ""];
+  return [`Runs with ${setup}`, optIns(d).join(", "), tools.filter(Boolean).join(", "), on ? `Experimental: ${on} on` : ""]
+    .filter(Boolean)
+    .map((s) => `${s}.`)
+    .join(" ");
+}
+
+// settings-redesign.md 3.5: the shipped badge of a profile row. edited: the edited fields, null for a user profile.
+export const shippedBadge = (edited: readonly ShippedField[] | null) =>
+  !edited ? "Yours" : edited.length ? `Shipped, ${count(edited.length, "edit")}` : "Shipped";
+// The edited fields whose shipped value changed after the saved edit. newer: the fields of profileEdits. An edit that the user reset
+// leaves the list at once.
+export const newerOf = (edited: readonly ShippedField[] | null, newer: readonly string[]) =>
+  (edited ?? []).filter((f) => newer.includes(f));
+export const updatesBadge = (newer: readonly ShippedField[]) => (newer.length ? count(newer.length, "update") : null);
+
+const fieldLabel = (f: ShippedField): string => SHIPPED_FIELDS.find(([k]) => k === f)?.[1] ?? f;
+const andList = (l: string[]) => (l.length < 3 ? l.join(" and ") : `${l.slice(0, -1).join(", ")}, and ${l.at(-1)}`);
+// The status line at the top of an open profile. newer: the result of newerOf.
+export function shippedStatus(edited: readonly ShippedField[] | null, newer: readonly ShippedField[]): string {
+  if (!edited) return "Your own profile. It gets no shipped updates.";
+  if (!edited.length) return "Shipped profile. It gets each shipped update.";
+  const changed = `Shipped profile. You changed: ${edited.map(fieldLabel).join(", ")}.`;
+  return newer.length ? `${changed} A newer shipped version exists for ${andList(newer.map(fieldLabel))}.` : changed;
+}
 export const copiedText = (label: string, n: number) =>
   `Saved. ${count(n, "profile")} got the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of ${label}.`;
 // spec.md section 1.8: the names of the verifier outcomes in the editor.

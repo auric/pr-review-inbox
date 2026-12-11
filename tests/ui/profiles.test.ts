@@ -19,6 +19,7 @@ import {
   addSkills,
   advancedSummary,
   allValid,
+  type Change,
   change,
   copiedText,
   copyTargets,
@@ -27,14 +28,19 @@ import {
   EXPERIMENTAL,
   editedOf,
   fieldWords,
+  firstOpen,
   focusAfter,
   LIMITS,
+  missingText,
   modelChoice,
   NEW_PROMPT,
+  newerOf,
+  openAfter,
   pickView,
   problems,
   profileId,
   resetHint,
+  rowSummary,
   SHIPPED_FIELDS,
   SHOW_UNSURE,
   sameAsMain,
@@ -42,6 +48,8 @@ import {
   selectAll,
   setTools,
   setupSummary,
+  shippedBadge,
+  shippedStatus,
   skillsPatch,
   slug,
   tickAction,
@@ -52,6 +60,7 @@ import {
   toProfiles,
   unmarkedListQuestion,
   unmarkedQuestion,
+  updatesBadge,
   valueText,
   withVariant,
 } from "../../src/web/settings/profiles";
@@ -757,6 +766,108 @@ describe("shipped profile edits and Duplicate", () => {
     expect(valueText("verifier", shipped, names)).toBe("On, model same as the main run, effort medium, refuted findings hide");
     expect(valueText("mcp", { ...shipped, mcp: [{ server: "docs", tools: ["a", "b"] }] }, names)).toBe("docs (a, b)");
     expect(valueText("skills", shipped, names)).toBe("None");
+  });
+});
+
+// docs/plans/settings-redesign.md sections 3.1, 3.4, and 3.5: one open profile, the closed row, the Kind control, and the shipped status.
+describe("profile list, Kind, and shipped status", () => {
+  test("one profile is open: the profile of the URL, else the first; Add and Duplicate open the new profile, where focusAfter points", () => {
+    const d = toDrafts(SAVED);
+    const [a, b, c] = d.map((x) => x.key) as [number, number, number];
+    expect(firstOpen(d, null)).toBe(a);
+    expect(firstOpen(d, "explain")).toBe(c);
+    // An unknown or removed profile ID opens the first profile.
+    expect(firstOpen(d, "gone")).toBe(a);
+    expect(firstOpen([], "general")).toBeNull();
+
+    const add: Change = { act: "add" };
+    const added = change(d, add);
+    expect(openAfter(add, added, b)).toBe(added.at(-1)?.key as number);
+    expect(focusAfter(add, added.length)).toBe(profileId(added.length - 1, "name"));
+    const dup: Change = { act: "duplicate", i: 0 };
+    const copied = change(d, dup);
+    expect(openAfter(dup, copied, c)).toBe(copied[1]?.key as number);
+    expect(focusAfter(dup, copied.length)).toBe(profileId(1, "name"));
+    // The other changes keep the open profile. A move keeps the key, so the moved profile stays open.
+    for (const other of [
+      { act: "move", i: 0, d: 1 },
+      { act: "remove", i: 1 },
+      { act: "edit", i: 0, patch: { name: "X" } },
+    ] satisfies Change[])
+      expect(openAfter(other, change(d, other), a)).toBe(a);
+    expect(openAfter({ act: "remove", i: 0 }, change(d, { act: "remove", i: 0 }), null)).toBeNull();
+  });
+
+  test("Kind writes the stored explain flag; Explain to Review gives back the checks, the volume, the agents, and the check step", () => {
+    const rich = p("general", "General", {
+      modules: ["security", "tests"],
+      volume: "thorough",
+      reviewer: { model: "haiku", effort: "low", mode: "always" },
+      verifier: { mode: "off", model: "opus", effort: "high", outcome: "demote" },
+      variants: ["blind-spots", "show-unsure"],
+    });
+    const start = toDrafts([rich]);
+    const explain = change(start, { act: "edit", i: 0, patch: { explain: true } });
+    expect(toProfiles(explain)[0]).toEqual({ ...rich, explain: true });
+    expect(profileInput.parse(toProfiles(explain)[0])).toEqual({ ...rich, explain: true });
+    const back = change(explain, { act: "edit", i: 0, patch: { explain: false } });
+    expect(toProfiles(back)).toEqual([rich]);
+    expect(sameProfiles(toProfiles(back), [rich])).toBe(true);
+    // The shipped value dialog and the reset name the kind.
+    expect(SHIPPED_FIELDS.find(([k]) => k === "explain")?.[1]).toBe("Kind");
+    expect(fieldWords("explain")).toBe("kind");
+    const names = { module: String, volume: String };
+    expect(valueText("explain", rich, names)).toBe("Review");
+    expect(valueText("explain", { ...rich, explain: true }, names)).toBe("Explain");
+  });
+
+  test("the shipped badge counts the edits and the updates; a user profile is Yours", () => {
+    expect(shippedBadge(null)).toBe("Yours");
+    expect(shippedBadge([])).toBe("Shipped");
+    expect(shippedBadge(["prompt"])).toBe("Shipped, 1 edit");
+    expect(shippedBadge(["prompt", "modules"])).toBe("Shipped, 2 edits");
+    // A field that the user reset leaves the update count at once, before the server reads the save.
+    expect(newerOf(["prompt"], ["prompt", "maxTurns"])).toEqual(["prompt"]);
+    expect(newerOf(null, ["prompt"])).toEqual([]);
+    expect(updatesBadge([])).toBeNull();
+    expect(updatesBadge(["prompt"])).toBe("1 update");
+    expect(updatesBadge(["prompt", "modules"])).toBe("2 updates");
+  });
+
+  test("the status line names the profile kind, the edited fields in form order, and the fields with a newer shipped version", () => {
+    expect(shippedStatus(null, [])).toBe("Your own profile. It gets no shipped updates.");
+    expect(shippedStatus([], [])).toBe("Shipped profile. It gets each shipped update.");
+    expect(shippedStatus(["prompt", "modules"], [])).toBe("Shipped profile. You changed: Prompt, Checks.");
+    expect(shippedStatus(["prompt", "modules"], ["prompt"])).toBe(
+      "Shipped profile. You changed: Prompt, Checks. A newer shipped version exists for Prompt.",
+    );
+    expect(shippedStatus(["explain", "prompt", "modules"], ["explain", "prompt", "modules"])).toBe(
+      "Shipped profile. You changed: Kind, Prompt, Checks. A newer shipped version exists for Kind, Prompt, and Checks.",
+    );
+    expect(shippedStatus(["prompt", "mcp"], ["prompt", "mcp"])).toEndWith("exists for Prompt and MCP servers.");
+  });
+
+  test("the closed row names the setup, the opt-in context, the tools, and the Experimental switches that are on", () => {
+    const [plain, rich] = toDrafts([
+      p("general", "General"),
+      p("x", "X", {
+        variants: ["twice", "stack", "handoff", "blind-spots", "show-unsure"],
+        skills: ["a", "b"],
+        mcp: [{ server: "docs", tools: [] }],
+      }),
+    ]) as [Draft, Draft];
+    expect(rowSummary(plain, "default model, default effort")).toBe("Runs with default model, default effort.");
+    // show-unsure is a check box under Show, not an Experimental switch.
+    expect(rowSummary(rich, "opus, high effort")).toBe(
+      "Runs with opus, high effort. Stacked PRs, Thorough review. 2 skills, 1 MCP server. Experimental: 2 on.",
+    );
+    expect(rowSummary({ ...plain, mcp: [{ server: "docs", tools: [] }] }, "opus, high effort")).toBe(
+      "Runs with opus, high effort. 1 MCP server.",
+    );
+    expect(missingText([], [])).toBe("");
+    expect(missingText(["b"], ["claude.ai Example Tracker (needs sign-in)"])).toBe(
+      "Not found: b. claude.ai Example Tracker (needs sign-in).",
+    );
   });
 });
 

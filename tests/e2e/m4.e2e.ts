@@ -53,11 +53,23 @@ const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run
 const runLog = (page: Page) => page.getByRole("dialog", { name: "Review run log" });
 const field = (page: Page, label: string, n: number) => page.getByLabel(`${label} of profile ${n}`, { exact: true });
 const status = (page: Page) => page.locator("#profiles-status");
+// The names in the profile headers. A closed profile mounts no name field.
 const names = (page: Page) =>
   page
     .getByRole("list", { name: "Review profiles" })
-    .getByRole("textbox", { name: /^Name of profile \d+$/ })
-    .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    .locator("button[aria-expanded] > span:not(.sr-only)")
+    .evaluateAll((els) => els.map((e) => e.textContent ?? ""));
+const head = (page: Page, n: number) => page.locator(`#profile-${n - 1}-open`);
+// settings-redesign.md 3.1: one profile is open at a time. Its header opens profile n (from 1) and closes the open one.
+async function openProfile(page: Page, n: number) {
+  if ((await head(page, n).getAttribute("aria-expanded")) !== "true") await head(page, n).click();
+  await expect(head(page, n)).toHaveAttribute("aria-expanded", "true");
+}
+const kind = (page: Page, n: number, k: "Review" | "Explain") =>
+  page
+    .getByRole("group", { name: `Kind of profile ${n}` })
+    .getByRole("button", { name: k, exact: true })
+    .click();
 
 async function connect(page: Page) {
   await openApp(page);
@@ -191,7 +203,7 @@ test("a renamed profile shows in the brief and in the run labels; a run keeps th
   // The brief follows a second rename at once. The finished run keeps its first name and its explain flag.
   await openSettings(page);
   await field(page, "Name", 1).fill("Logic");
-  await field(page, "Explain only", 1).check();
+  await kind(page, 1, "Explain");
   await saved(page);
   await closeSettings(page);
   // The brief lists the review profiles, plus the chosen profile, which is now an Explain profile (settings-redesign.md question 3).
@@ -218,6 +230,7 @@ test("autosave: each change persists without a Save button, also after a reload;
   expect((await settingsApi(request)).profiles[0]?.note).toBe("Typed note");
 
   // An empty name shows its error and stays unsaved. The note of the same profile still saves.
+  await openProfile(page, 2);
   await field(page, "Name", 2).fill("");
   await expect(page.getByText("Enter a name.")).toBeVisible();
   await expect(field(page, "Name", 2)).toHaveAttribute("aria-invalid", "true");
@@ -226,6 +239,12 @@ test("autosave: each change persists without a Save button, also after a reload;
   await field(page, "Note", 2).blur();
   await expect.poll(async () => (await settingsApi(request)).profiles[1]?.note).toBe("Kept while the name is empty");
   expect((await settingsApi(request)).profiles[1]?.name).toBe("Over-engineering");
+  // The closed row names the unsaved field.
+  await openProfile(page, 1);
+  await expect(page.locator("#profile-1-about")).toContainText("A marked field is not saved.");
+  await expect(status(page)).toHaveText("A marked field is not saved. Fix it to save it.");
+  await openProfile(page, 2);
+  await expect(field(page, "Name", 2)).toHaveValue("");
 
   // Closing the settings sends a waiting change at once.
   await field(page, "Name", 2).fill("Simplify");
@@ -235,6 +254,7 @@ test("autosave: each change persists without a Save button, also after a reload;
   await page.reload();
   await openSettings(page);
   await expect(field(page, "Note", 1)).toHaveValue("Typed note");
+  await openProfile(page, 2);
   await expect(field(page, "Name", 2)).toHaveValue("Simplify");
   await expect(field(page, "Note", 2)).toHaveValue("Kept while the name is empty");
 });
@@ -307,6 +327,49 @@ test("reset brings back the two shipped profiles", async ({ page, request }) => 
   await closeSettings(page);
   // One review profile: the brief has no profile picker (docs/plans/review-v2/spec.md section 1.1). Explain has its own page.
   expect(await briefNames(page)).toEqual([]);
+});
+
+// docs/plans/settings-redesign.md 3.1: a closed profile shows its header, its badges, and one summary line, and mounts no editor.
+test("one profile is open at a time; the header opens and closes a profile by keyboard, and a closed row shows its kind and summary", async ({
+  page,
+}) => {
+  await connect(page);
+  await openSettings(page);
+  await expect(head(page, 1)).toHaveAttribute("aria-expanded", "true");
+  for (const n of [2, 3, 4]) await expect(head(page, n)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("[id^='profile-'][id$='-editor']")).toHaveCount(1);
+  await expect(field(page, "Name", 2)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Duplicate Over-engineering" })).toBeVisible();
+  // Over-engineering is a profile of the user. Explain is a shipped Explain profile.
+  await expect(page.locator("#profile-1-badges")).toHaveText("Review Yours");
+  await expect(page.locator("#profile-3-badges")).toHaveText("Explain Shipped");
+  await expect(page.locator("#profile-1-about")).toContainText("What to delete or simplify Runs with ");
+  await expect(head(page, 2)).toHaveAccessibleDescription(/^Review Yours What to delete or simplify Runs with /);
+  await expect(page.locator("#profile-0-status")).toHaveText("Shipped profile. It gets each shipped update.");
+
+  // The open editor above closes, and the header stays in view with the focus.
+  await head(page, 4).focus();
+  await page.keyboard.press("Enter");
+  await expect(head(page, 4)).toHaveAttribute("aria-expanded", "true");
+  await expect(head(page, 1)).toHaveAttribute("aria-expanded", "false");
+  await expect(head(page, 4)).toBeFocused();
+  await expect(head(page, 4)).toBeInViewport();
+  await expect(field(page, "Name", 4)).toHaveValue("Explain");
+  await expect(page.getByRole("group", { name: "Kind of profile 4" }).getByRole("button", { name: "Explain" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("group", { name: "Checks of profile 4" })).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(head(page, 4)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("[id^='profile-'][id$='-editor']")).toHaveCount(0);
+
+  // Duplicate opens the copy, so its name takes the focus.
+  await page.getByRole("button", { name: "Duplicate Security" }).click();
+  await expect(field(page, "Name", 4)).toBeFocused();
+  await expect(field(page, "Name", 4)).toHaveValue("Security copy");
+  await expect(head(page, 4)).toHaveAttribute("aria-expanded", "true");
+  await saved(page);
 });
 
 // serve.ts gives the app a synthetic Claude Code config folder with the user skill test-check and the plugin skill e2e-plugin:style.
@@ -650,8 +713,11 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
   await ask.getByRole("button", { name: "Cancel" }).click();
   await expect(ask).toHaveCount(0);
   await expect(copy).toBeFocused();
+  await openProfile(page, 4);
   await openAdvanced(page, 4);
   await expect(page.getByRole("list", { name: "Skills of profile 4" })).toHaveCount(0);
+  await openProfile(page, 1);
+  await openAdvanced(page, 1);
 
   const before = puts.length;
   await copy.click();
@@ -669,11 +735,13 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
     SETUP,
   ]);
   // The next change gives the plain save text again.
+  await openProfile(page, 4);
   await field(page, "Note", 4).fill("Explain note");
   await saved(page);
 
   await reloadSettings(page);
   for (const n of [2, 3, 4]) {
+    await openProfile(page, n);
     await openAdvanced(page, n);
     await expect(page.getByRole("list", { name: `Skills of profile ${n}` }).getByRole("listitem")).toHaveText([
       "test-check · Always",
@@ -682,6 +750,8 @@ test("Copy to all profiles asks first, then gives every profile the skills, MCP 
     await expect(page.getByRole("list", { name: `MCP servers of profile ${n}` })).toHaveText("fake-docs (2 tools)");
   }
   // Nothing left to copy: the dialog says so and changes nothing.
+  await openProfile(page, 2);
+  await openAdvanced(page, 2);
   await page.getByRole("button", { name: "Copy to all profiles from profile 2" }).click();
   const same = page.getByRole("dialog", {
     name: "Copy the skills, MCP servers, refuted and unsure findings choices, and Blind-spot checks of Over-engineering?",
@@ -716,7 +786,7 @@ test("Improve prompt shows a line diff of the proposal; Apply saves it for good,
   await goal.fill("C++ lifetime bugs in engine code");
   await dialog.getByRole("button", { name: "Start" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Claude is writing a proposal…");
-  await expect.poll(async () => (await runMcp())?.tools).toBe("");
+  await expect.poll(async () => (await runMcp())?.tools, { timeout: RUN_MS }).toBe("");
   expect((await runMcp())?.allowed).toBeNull();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
@@ -727,7 +797,7 @@ test("Improve prompt shows a line diff of the proposal; Apply saves it for good,
   await improve.click();
   await goal.fill("C++ lifetime bugs in engine code");
   await goal.press("Enter");
-  await expect(changes.locator("[data-k='add']")).toHaveCount(1);
+  await expect(changes.locator("[data-k='add']")).toHaveCount(1, { timeout: RUN_MS });
   await expect(changes.locator("[data-k='add']")).toContainText(ADDED);
   await expect(changes.locator("[data-k='del']")).toHaveCount(0);
   await expect(changes.locator("[data-k='same']")).toHaveCount(before.split("\n").length);
@@ -741,13 +811,15 @@ test("Improve prompt shows a line diff of the proposal; Apply saves it for good,
   await control("claude", { stream: "tree", improve: { prompt: "", reasons: [] } });
   await improve.click();
   await dialog.getByRole("button", { name: "Start" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("The proposal failed. The result does not match the proposal schema.");
+  await expect(dialog.getByRole("alert")).toContainText("The proposal failed. The result does not match the proposal schema.", {
+    timeout: RUN_MS,
+  });
   await expect(dialog.getByRole("button", { name: "Apply" })).toHaveCount(0);
 
   // Try again gives a good proposal. Apply saves it at once, and a reload keeps it.
   await control("claude", { stream: "tree" });
   await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(changes.locator("[data-k='add']")).toContainText(ADDED);
+  await expect(changes.locator("[data-k='add']")).toContainText(ADDED, { timeout: RUN_MS });
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Apply" }).click();
   await expect(dialog).toHaveCount(0);
@@ -798,11 +870,19 @@ test("the run setup saves model, effort, and reviewer agents; the run row and th
       return [p?.model, p?.effort, p?.reviewer];
     })
     .toEqual(["claude-opus-5-5", "xhigh", { model: "haiku", effort: "low", mode: "always" }]);
-  // Explain only turns the reviewer agents off for the profile.
-  await field(page, "Explain only", 1).check();
-  await expect(page.locator("#profile-0-reviewer-help")).toHaveText("Explain only runs use no reviewer agents.");
-  await expect(field(page, "Agent effort", 1)).toBeDisabled();
-  await field(page, "Explain only", 1).uncheck();
+  // settings-redesign.md 3.4: the kind Explain hides the checks, the reviewer agents, and the check step. The stored values stay.
+  await kind(page, 1, "Explain");
+  await saved(page);
+  await expect(page.getByRole("radiogroup", { name: "Reviewer agents of profile 1" })).toHaveCount(0);
+  await expect(field(page, "Agent effort", 1)).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: "Check step of profile 1" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Checks of profile 1" })).toHaveCount(0);
+  await expect(head(page, 1)).toHaveAccessibleDescription(/^Explain/);
+  const stored = (await settingsApi(request)).profiles[0] as SavedProfile & { explain: boolean };
+  expect([stored.explain, stored.reviewer]).toEqual([true, { model: "haiku", effort: "low", mode: "always" }]);
+  await kind(page, 1, "Review");
+  await expect(field(page, "Agent effort", 1)).toHaveValue("low");
+  await expect(page.getByRole("radiogroup", { name: "Reviewer agents of profile 1" }).getByRole("radio", { name: "Always" })).toBeChecked();
   await saved(page);
   await closeSettings(page);
 
@@ -833,9 +913,14 @@ test("Language checks: on for Review and Security, saved at once, and a review r
   const lang = field(page, "Language checks", 1);
   await expect(lang).toBeChecked();
   await expect(page.locator("#profile-0-lang-help")).toHaveText("Adds checklists for the languages in the change. Review runs only.");
-  await expect(field(page, "Language checks", 2)).not.toBeChecked();
-  await expect(field(page, "Language checks", 3)).toBeChecked();
-  await expect(field(page, "Language checks", 4)).not.toBeChecked();
+  for (const [n, on] of [
+    [2, false],
+    [3, true],
+    [4, false],
+  ] as const) {
+    await openProfile(page, n);
+    await expect(field(page, "Language checks", n)).toBeChecked({ checked: on });
+  }
   await closeSettings(page);
 
   // The agents file exists only while the run runs, so the run hangs until the cancel.
@@ -887,10 +972,12 @@ test("Git history: off by default, saved at once as the variant, and still on af
   await reloadSettings(page);
   await openAdvanced(page, 1);
   await expect(field(page, "Git history", 1)).toBeChecked();
-  await expect(field(page, "Git history", 2)).not.toBeChecked();
   await field(page, "Git history", 1).uncheck();
   await saved(page);
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants ?? []).toEqual([]);
+  await openProfile(page, 2);
+  await openAdvanced(page, 2);
+  await expect(field(page, "Git history", 2)).not.toBeChecked();
 });
 
 // The closed "Experimental" fold of each profile (src/web/settings/profiles.ts EXPERIMENTAL).
@@ -904,7 +991,7 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   await expect(summary).toHaveText("Advanced of profile 1: no skills, no MCP servers");
   await expect(field(page, "Turn cap", 1)).toBeHidden();
   await expect(page.getByRole("button", { name: "Choose… skills of profile 1" })).toBeHidden();
-  await expect(field(page, "Explain only", 1)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Kind of profile 1" })).toBeVisible();
   await expect(field(page, "Language checks", 1)).toBeVisible();
   await summary.focus();
   await page.keyboard.press("Enter");
@@ -990,10 +1077,13 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   await expect(field(page, "Name", 3)).toBeFocused();
   await expect(field(page, "Name", 3)).toHaveValue("Security");
   await expect(field(page, "Name", 3)).toBeInViewport();
-  // The settings opened another way start at the top.
+  await expect(head(page, 3)).toHaveAttribute("aria-expanded", "true");
+  await expect(head(page, 1)).toHaveAttribute("aria-expanded", "false");
+  // The settings opened another way start at the top, with the first profile open.
   await closeSettings(page);
   await openSettings(page);
-  await expect(field(page, "Name", 3)).not.toBeFocused();
+  await expect(head(page, 1)).toHaveAttribute("aria-expanded", "true");
+  await expect(field(page, "Name", 3)).toHaveCount(0);
 });
 
 test("every review start opens the brief first; Cancel and Esc start nothing; the brief preselects the last used profile (decision D2)", async ({

@@ -1,6 +1,6 @@
 # Settings redesign: groups, titles, and the profile editor
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, SR-5, and SR-6 are built (notes in section 5). SR-3 and SR-4 are not built. It is UI work, plus string edits in two server files and one new meta field.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). SR-1, SR-2, SR-3, SR-5, and SR-6 are built (notes in section 5). SR-4 is not built. It is UI work, plus string edits in two server files and one new meta field.
 
 ## 0. Files
 
@@ -329,6 +329,18 @@ SR-5 notes (built 2026-12-11, before SR-4):
 - The brief already had the check grouping and labels that section 3.2 gives the editor (`SHOWN_CHECKS`, `MORE_CHECKS`, `LANGUAGE_LABEL`). SR-5 changed no check label.
 - The new field `ProfileDto.variants` holds the stored variant list. "Run setup" names Stacked PRs, Submodule changes, Thorough review, and Git history, and counts the switches of `EXPERIMENTAL` (`profiles.ts`). A hidden variant does not show. An Explain profile shows no switch, because an explain run ignores the variants.
 - `SETUP_SWITCHES` in `model.ts` copies the four labels of `OPT_INS`. After SR-4, read the names and the tiers from the editor switch table instead.
+
+SR-3 notes (built 2026-12-11):
+- The open profile is local state, by draft key. The URL opens its profile. A click on the open header closes it, so all profiles can be closed.
+- A removed open profile leaves every profile closed. "Reset to shipped profiles" opens the first profile.
+- The open header shows no note line, because the Note field is right below it.
+- The closed line starts with "Runs with <model>, <effort>.", in the words of the brief run setup. Then it names the opt-in context, the tool counts, and "Experimental: N on".
+- The status line says "A newer shipped version exists for Prompt." The design text "The shipped Prompt has a newer version." reads wrong with plural labels, such as "MCP servers". Each newer field has its own "See the changes" button. With two or more, each button names its field.
+- The badges sit before the row buttons, so they align in one column. The design puts them after the name.
+- The header button has the hidden suffix "(profile N)", so each accessible name stays unique.
+- Under Kind Explain, an edited hidden field shows no reset. The status line still names it.
+- An invalid Agent model or Check model stays an error when Kind Explain hides its field. The error line under the editor names it. Kind Review shows the field again.
+- The server text "No profile has Explain only on…" still names the old check box. It is outside SR-3.
 
 Screenshot impact:
 - SR-1: `settings-profiles`, `settings-quality`, `settings-tasks`, `settings-commands`. All four show the nav or a title.

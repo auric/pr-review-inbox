@@ -6,6 +6,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, CircleAlert, Copy, CopyPlus, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,7 +38,7 @@ import {
 import { api } from "../api";
 import { dialogKeys } from "../fix/CloneDialog";
 import { useMeta, useSkills } from "../meta";
-import { MODULE_LABEL, VOLUME_LINE, VOLUME_NAME } from "../review/model";
+import { MODULE_LABEL, setupText, VOLUME_LINE, VOLUME_NAME } from "../review/model";
 import { trackerOf } from "../review/tasks";
 import { read, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
@@ -61,17 +62,21 @@ import {
   editedOf,
   type Field,
   fieldWords,
+  firstOpen,
   focusAfter,
   LIMITS,
+  missingText,
   modelChoice,
+  newerOf,
   OUTCOME_NAME,
+  openAfter,
   type Part,
   pickView,
   problems,
   profileId,
   profileLabel,
   resetHint,
-  SHIPPED_FIELDS,
+  rowSummary,
   SHOW_UNSURE,
   type ShippedField,
   sameAsMain,
@@ -79,6 +84,8 @@ import {
   selectAll,
   setTools,
   setupSummary,
+  shippedBadge,
+  shippedStatus,
   skillsPatch,
   tickAction,
   toDrafts,
@@ -88,6 +95,7 @@ import {
   toProfiles,
   unmarkedListQuestion,
   unmarkedQuestion,
+  updatesBadge,
   valueText,
   withVariant,
 } from "./profiles";
@@ -103,6 +111,8 @@ const setupRow = "grid min-w-0 grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-
 const setupLabel = "text-sm leading-[30px] text-ink-2 @max-[559px]:leading-normal";
 // A label with the reset of its field after it.
 const labelRow = "flex min-w-0 items-center gap-1";
+// The pressed item of a ToggleGroup.
+const pressed = "aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background";
 // The reset of an edited field, tinted like the Edited badge. It takes no height in a label line. after: a 24 px wide hit area.
 const resetBtn =
   "relative -my-0.5 inline-grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-sel p-0 text-foreground after:absolute after:-inset-x-1 after:-inset-y-0.5 hover:bg-foreground hover:text-background disabled:cursor-default disabled:opacity-50 disabled:hover:bg-sel disabled:hover:text-foreground";
@@ -216,6 +226,15 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
   };
   // The newest drafts. Event handlers set it before the render, so a save in the same handler sends the change.
   const list = useRef(drafts);
+  // The key of the one open profile. A closed profile mounts no editor.
+  const [open, setOpen] = useState(() => firstOpen(drafts, target?.id));
+  // A new target opens its profile in the same render, so the layout effect below finds its name field.
+  const [shown, setShown] = useState(target);
+  if (target !== shown) {
+    setShown(target);
+    const d = target && drafts.find((x) => x.id === target.id);
+    if (d) setOpen(d.key);
+  }
   const [focus, setFocus] = useState<{ id: string; select?: boolean } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -288,6 +307,7 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
     if (next === list.current) return;
     list.current = next;
     setDrafts(next);
+    setOpen((o) => openAfter(c, next, o));
     setCopied(null);
     if (c.act === "add" || c.act === "duplicate") setFocus({ id: focusAfter(c, next.length) as string, select: true });
     else if (c.act === "move") setFocus({ id: focusAfter(c, next.length) as string });
@@ -333,6 +353,7 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
       onSaved(dto);
       list.current = toDrafts(dto.profiles);
       setDrafts(list.current);
+      setOpen(firstOpen(list.current, null));
       setConfirm(false);
       setFocus({ id: RESET_ID });
     } catch (e) {
@@ -345,6 +366,12 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
   const cancelReset = () => {
     setConfirm(false);
     setFocus({ id: RESET_ID });
+  };
+
+  // An open editor above the header closes too, so the header can leave the view.
+  const toggle = (key: number, i: number) => {
+    flushSync(() => setOpen((o) => (o === key ? null : key)));
+    document.getElementById(profileId(i, "open"))?.scrollIntoView({ block: "nearest" });
   };
 
   const invalid = drafts.some((d) => Object.keys(problems(d)).length > 0);
@@ -389,6 +416,8 @@ export function ReviewProfiles({ settings, target }: { settings: SettingsDto; ta
               d={d}
               i={i}
               count={drafts.length}
+              open={d.key === open}
+              onToggle={() => toggle(d.key, i)}
               lists={lists}
               onChange={apply}
               onBlur={() => void saver.flush()}
@@ -577,42 +606,24 @@ function ValueBlock({ title, text }: { title: string; text: string }) {
   );
 }
 
-// The edited fields of a profile with a shipped ID. The reset of each field is next to its control (FieldReset).
-function ShippedEdits(props: RowProps & { shipped: ProfileInput }) {
-  const { d, i, shipped, newer } = props;
-  const edited = editedOf(d, shipped);
-  if (!edited.length) return null;
-  const head = profileId(i, "edits");
+// settings-redesign.md 3.5: the shipped status at the top of an open profile. The reset of each edited field is next to its control
+// (FieldReset). newer: the edited fields with a newer shipped value. Each one opens the shipped value dialog.
+function StatusLine({ p, newer }: { p: RowProps; newer: ShippedField[] }) {
+  const { i, edited = null } = p;
   return (
-    <fieldset aria-labelledby={head} className="col-span-full grid min-w-0 gap-1.5 rounded-lg border px-3 py-2">
-      <p id={head} className="m-0 text-xs text-muted-foreground">
-        Your edits to the shipped {shipped.name} profile<span className="sr-only"> (profile {i + 1})</span>. The other fields get each
-        shipped update.
-      </p>
-      <ul className="m-0 grid list-none gap-1 p-0">
-        {edited.map((f) => {
-          const label = SHIPPED_FIELDS.find(([k]) => k === f)?.[1] ?? f;
-          return (
-            <li key={f} data-field={f} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-              <span className="font-medium">{label}</span>
-              <Badge variant="secondary">Edited</Badge>
-              {newer.includes(f) && (
-                <>
-                  <span className="text-xs text-muted-foreground">A newer shipped version exists.</span>
-                  <Button variant="link" size="sm" className="h-auto px-0" aria-haspopup="dialog" onClick={() => props.onView(f)}>
-                    View
-                    <span className="sr-only">
-                      {" "}
-                      the shipped {fieldWords(f)} of profile {i + 1}
-                    </span>
-                  </Button>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </fieldset>
+    <p
+      id={profileId(i, "status")}
+      className="col-span-full m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground"
+    >
+      <span>{shippedStatus(edited, newer)}</span>
+      {newer.map((f) => (
+        <Button key={f} variant="link" size="sm" className="h-auto px-0 text-xs" aria-haspopup="dialog" onClick={() => p.onView(f)}>
+          See the changes
+          {newer.length > 1 ? ` to the ${fieldWords(f)}` : <span className="sr-only"> to the {fieldWords(f)}</span>}
+          <span className="sr-only"> of profile {i + 1}</span>
+        </Button>
+      ))}
+    </p>
   );
 }
 
@@ -679,6 +690,8 @@ type RowProps = {
   d: Draft;
   i: number;
   count: number;
+  open: boolean;
+  onToggle: () => void;
   lists: Lists;
   onChange: (c: Change, delay?: number) => void;
   onBlur: () => void;
@@ -694,13 +707,137 @@ type RowProps = {
   edited?: ShippedField[] | null;
 };
 
+// notFound: the picked skills and MCP servers that the runner setup lacks. gaps: the other picked servers that runs go on without.
+function missingOf(d: Draft, { skills, servers, connectors, prefix }: Lists) {
+  const views = d.mcp.map((m) => pickView(m.server, servers, connectors, prefix));
+  return {
+    notFound: [
+      ...(skills ? d.skills.filter((id) => !skills.has(id)) : []),
+      ...views.filter((v) => v.gap === "not found").map((v) => v.label),
+    ],
+    gaps: views.filter((v) => v.gap && v.gap !== "not found").map((v) => `${v.label} (${v.gap})`),
+  };
+}
+
+// settings-redesign.md 3.1: the header stays for every profile. Only the open profile mounts its editor. The header is a button, not
+// a summary, because the row buttons sit next to it.
 function ProfileRow(rowProps: RowProps) {
-  const { d, shipped } = rowProps;
-  const props: RowProps = { ...rowProps, edited: shipped ? editedOf(d, shipped) : null };
-  const { i, count, onChange, onBlur } = props;
+  const { d, i, count, open, shipped, onChange } = rowProps;
+  const edited = shipped ? editedOf(d, shipped) : null;
+  const props: RowProps = { ...rowProps, edited };
+  const updates = updatesBadge(newerOf(edited, rowProps.newer));
+  const label = profileLabel(d, i);
+  const badges = profileId(i, "badges");
+  const about = profileId(i, "about");
+  return (
+    <li id={profileId(i, "row")} className="scroll-mt-16 border-b">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2">
+        <button
+          type="button"
+          id={profileId(i, "open")}
+          aria-expanded={open}
+          aria-controls={open ? profileId(i, "editor") : undefined}
+          aria-describedby={open ? badges : `${badges} ${about}`}
+          className="flex min-h-8 min-w-0 flex-1 cursor-pointer scroll-mt-16 items-center gap-1.5 rounded-md border-0 bg-transparent px-1 text-left text-sm font-semibold text-foreground hover:bg-hover"
+          onClick={rowProps.onToggle}
+        >
+          <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0 text-ink-2" />
+          <span className="truncate">{label}</span>
+          <span className="sr-only"> (profile {i + 1})</span>
+        </button>
+        <span id={badges} className="flex shrink-0 items-center gap-1">
+          {/* The spaces separate the words in the accessible description. A flex box does not show them. */}
+          <Badge variant="outline">{d.explain ? "Explain" : "Review"}</Badge> <Badge variant="secondary">{shippedBadge(edited)}</Badge>
+          {updates && (
+            <>
+              {" "}
+              <Badge>{updates}</Badge>
+            </>
+          )}
+        </span>
+        <span className="flex shrink-0 gap-0.5">
+          <Hint label="Move up">
+            <button
+              type="button"
+              id={profileId(i, "up")}
+              className={iconBtn}
+              aria-label={`Move ${label} up`}
+              disabled={i === 0}
+              onClick={() => onChange({ act: "move", i, d: -1 })}
+            >
+              <ArrowUp aria-hidden className="size-[15px]" />
+            </button>
+          </Hint>
+          <Hint label="Move down">
+            <button
+              type="button"
+              id={profileId(i, "down")}
+              className={iconBtn}
+              aria-label={`Move ${label} down`}
+              disabled={i === count - 1}
+              onClick={() => onChange({ act: "move", i, d: 1 })}
+            >
+              <ArrowDown aria-hidden className="size-[15px]" />
+            </button>
+          </Hint>
+          <Hint label="Duplicate">
+            <button
+              type="button"
+              id={profileId(i, "duplicate")}
+              className={iconBtn}
+              aria-label={`Duplicate ${label}`}
+              disabled={count >= LIMITS.profiles}
+              onClick={() => onChange({ act: "duplicate", i })}
+            >
+              <CopyPlus aria-hidden className="size-[15px]" />
+            </button>
+          </Hint>
+          <Hint label="Remove">
+            <button
+              type="button"
+              id={profileId(i, "remove")}
+              className={iconBtn}
+              aria-label={`Remove ${label}`}
+              aria-haspopup="dialog"
+              disabled={count <= 1}
+              onClick={() => props.onRemove(i)}
+            >
+              <X aria-hidden className="size-[15px]" />
+            </button>
+          </Hint>
+        </span>
+      </div>
+      {open ? <ProfileEditor {...props} /> : <ClosedLine {...props} />}
+    </li>
+  );
+}
+
+// The line of a closed profile: the note, the summary, and each problem that the closed editor hides.
+function ClosedLine(props: RowProps) {
+  const { d, i } = props;
+  const defaults = useMeta().data?.runner.defaults ?? null;
+  const model = d.model.trim();
+  const setup = setupText(
+    { model: model || null, effort: d.effort || null, effortDefault: defaults?.effort[model] ?? null, effortNow: false, status: "running" },
+    defaults,
+  );
+  const { notFound, gaps } = missingOf(d, props.lists);
+  const missing = missingText(notFound, gaps);
+  const note = d.note.trim();
+  return (
+    <div id={profileId(i, "about")} className="-mt-1 grid min-w-0 gap-0.5 pb-2.5 pl-[25px] text-xs text-muted-foreground">
+      {/* The space separates the note and the summary in the accessible description. A grid does not show it. */}
+      {note && <p className="m-0 text-ink-2">{note}</p>} <p className="m-0">{rowSummary(d, setup)}</p>
+      {Object.keys(problems(d)).length > 0 && warn("A marked field is not saved.")}
+      {missing && warn(missing)}
+    </div>
+  );
+}
+
+function ProfileEditor(props: RowProps) {
+  const { d, i, onChange, onBlur } = props;
   const reset = (f: ShippedField, part: Part) => <FieldReset p={props} fields={[f]} focus={`#${profileId(i, part)}`} />;
   const found = problems(d);
-  const label = profileLabel(d, i);
   const of = <span className="sr-only"> of profile {i + 1}</span>;
   const edit = (patch: Edit) => onChange({ act: "edit", i, patch });
   const type = (patch: Edit) => onChange({ act: "edit", i, patch }, TYPING_MS);
@@ -711,11 +848,13 @@ function ProfileRow(rowProps: RowProps) {
     "aria-describedby": found[f] ? profileId(i, `${f}-error`) : undefined,
   });
   const errors = FIELD_ORDER.filter((f) => found[f]);
+  const kind = profileId(i, "kind");
   return (
-    <li
-      id={profileId(i, "row")}
-      className="grid scroll-mt-16 grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] items-end gap-x-3 gap-y-2.5 border-b py-3.5 @max-[559px]:grid-cols-[minmax(0,1fr)_auto]"
+    <div
+      id={profileId(i, "editor")}
+      className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] items-end gap-x-3 gap-y-2.5 pb-3.5 pl-[25px] @max-[559px]:grid-cols-1 @max-[559px]:pl-0"
     >
+      <StatusLine p={props} newer={newerOf(props.edited ?? null, props.newer)} />
       <div className={field}>
         <span className={labelRow}>
           <label htmlFor={profileId(i, "name")}>Name{of}</label>
@@ -731,7 +870,7 @@ function ProfileRow(rowProps: RowProps) {
           {...invalid("name")}
         />
       </div>
-      <div className={cn(field, "@max-[559px]:col-span-full @max-[559px]:row-start-2")}>
+      <div className={field}>
         <span className={labelRow}>
           <label htmlFor={profileId(i, "note")}>Note{of}</label>
           {reset("note", "note")}
@@ -747,57 +886,32 @@ function ProfileRow(rowProps: RowProps) {
           {...invalid("note")}
         />
       </div>
-      <span className="flex gap-0.5">
-        <Hint label="Move up">
-          <button
-            type="button"
-            id={profileId(i, "up")}
-            className={iconBtn}
-            aria-label={`Move ${label} up`}
-            disabled={i === 0}
-            onClick={() => onChange({ act: "move", i, d: -1 })}
+      <div className={cn(field, "col-span-full")}>
+        <span className={labelRow}>
+          <span id={kind}>Kind{of}</span>
+          <FieldReset p={props} fields={["explain"]} focus={`#${profileId(i, "explain")} [aria-pressed="true"]`} />
+        </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <ToggleGroup
+            id={profileId(i, "explain")}
+            aria-labelledby={kind}
+            aria-describedby={`${kind}-help`}
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={[d.explain ? "explain" : "review"]}
+            onValueChange={(v) => v[0] && edit({ explain: v[0] === "explain" })}
           >
-            <ArrowUp aria-hidden className="size-[15px]" />
-          </button>
-        </Hint>
-        <Hint label="Move down">
-          <button
-            type="button"
-            id={profileId(i, "down")}
-            className={iconBtn}
-            aria-label={`Move ${label} down`}
-            disabled={i === count - 1}
-            onClick={() => onChange({ act: "move", i, d: 1 })}
-          >
-            <ArrowDown aria-hidden className="size-[15px]" />
-          </button>
-        </Hint>
-        <Hint label="Duplicate">
-          <button
-            type="button"
-            id={profileId(i, "duplicate")}
-            className={iconBtn}
-            aria-label={`Duplicate ${label}`}
-            disabled={count >= LIMITS.profiles}
-            onClick={() => onChange({ act: "duplicate", i })}
-          >
-            <CopyPlus aria-hidden className="size-[15px]" />
-          </button>
-        </Hint>
-        <Hint label="Remove">
-          <button
-            type="button"
-            id={profileId(i, "remove")}
-            className={iconBtn}
-            aria-label={`Remove ${label}`}
-            aria-haspopup="dialog"
-            disabled={count <= 1}
-            onClick={() => props.onRemove(i)}
-          >
-            <X aria-hidden className="size-[15px]" />
-          </button>
-        </Hint>
-      </span>
+            <ToggleGroupItem value="review" className={pressed}>
+              Review
+            </ToggleGroupItem>
+            <ToggleGroupItem value="explain" className={pressed}>
+              Explain
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <span id={`${kind}-help`}>Review gives findings. Explain gives a walkthrough and no findings.</span>
+        </div>
+      </div>
       <div className={cn(field, "col-span-full")}>
         <span className={labelRow}>
           <label htmlFor={profileId(i, "prompt")}>Prompt{of}</label>
@@ -834,14 +948,6 @@ function ProfileRow(rowProps: RowProps) {
       </div>
       <div className="col-span-full flex flex-wrap gap-x-8 gap-y-2">
         <Toggle
-          id={profileId(i, "explain")}
-          label={<>Explain only{of}</>}
-          help="Summary, risks, and questions. No findings."
-          checked={d.explain}
-          onChange={(explain) => edit({ explain })}
-          reset={reset("explain", "explain")}
-        />
-        <Toggle
           id={profileId(i, "docs")}
           label={<>Documentation{of}</>}
           help="Checks library and API facts in public documentation."
@@ -870,7 +976,7 @@ function ProfileRow(rowProps: RowProps) {
           reset={reset("jiraFamily", "family")}
         />
       </div>
-      <ChecksField {...props} />
+      {!d.explain && <ChecksField {...props} />}
       <Advanced {...props} found={found}>
         <div className={cn(field, "w-24")}>
           <span className={labelRow}>
@@ -916,7 +1022,6 @@ function ProfileRow(rowProps: RowProps) {
           />
         </div>
       </Advanced>
-      {props.shipped && <ShippedEdits {...props} shipped={props.shipped} />}
       <Experimental {...props} />
       {errors.length > 0 && (
         <div className="col-span-full grid gap-1">
@@ -928,7 +1033,7 @@ function ProfileRow(rowProps: RowProps) {
           ))}
         </div>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -937,13 +1042,7 @@ function ProfileRow(rowProps: RowProps) {
 function Advanced(props: RowProps & { found: ReturnType<typeof problems>; children: ReactNode }) {
   const { d, i, found } = props;
   const broken = ADVANCED_FIELDS.some((f) => found[f]);
-  const { skills, servers, connectors, prefix } = props.lists;
-  const views = d.mcp.map((m) => pickView(m.server, servers, connectors, prefix));
-  const notFound = [
-    ...(skills ? d.skills.filter((id) => !skills.has(id)) : []),
-    ...views.filter((v) => v.gap === "not found").map((v) => v.label),
-  ];
-  const gaps = views.filter((v) => v.gap && v.gap !== "not found").map((v) => `${v.label} (${v.gap})`);
+  const { notFound, gaps } = missingOf(d, props.lists);
   return (
     <details id={profileId(i, "advanced")} className="group col-span-full">
       <summary className="rl-hit inline-flex max-w-full cursor-pointer items-baseline gap-1 rounded text-sm font-medium text-ink-2 hover:text-foreground">
@@ -1009,10 +1108,9 @@ function ChecksField(props: RowProps) {
   const edit = (patch: Edit) => onChange({ act: "edit", i, patch });
   const of = <span className="sr-only"> of profile {i + 1}</span>;
   const head = profileId(i, "checks");
-  const off = d.explain ? "Explain only runs give no findings, so they use no checks." : null;
   const toggle = (id: ModuleId, on: boolean) => edit({ modules: MODULE_IDS.filter((m) => (m === id ? on : d.modules.includes(m))) });
   return (
-    <fieldset aria-labelledby={head} disabled={!!off} className="col-span-full grid min-w-0 gap-2">
+    <fieldset aria-labelledby={head} className="col-span-full grid min-w-0 gap-2">
       <div className="grid gap-px">
         <div className={labelRow}>
           <p id={head} className="m-0 text-sm font-semibold">
@@ -1020,11 +1118,11 @@ function ChecksField(props: RowProps) {
           </p>
           <FieldReset p={props} fields={["modules"]} focus={`[aria-labelledby="${head}"] input`} />
         </div>
-        <p className="m-0 text-xs text-muted-foreground">{off ?? "Each check adds a checklist to review runs of this profile."}</p>
+        <p className="m-0 text-xs text-muted-foreground">Each check adds a checklist to review runs of this profile.</p>
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-1">
         {MODULE_IDS.map((m) => (
-          <label key={m} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-foreground has-disabled:cursor-default">
+          <label key={m} className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-foreground">
             <input
               type="checkbox"
               id={`${head}-${m}`}
@@ -1054,16 +1152,11 @@ function ChecksField(props: RowProps) {
             size="sm"
             spacing={0}
             className="flex-wrap"
-            disabled={!!off}
             value={[d.volume]}
             onValueChange={(v) => v[0] && edit({ volume: v[0] as Volume })}
           >
             {VOLUMES.map((v) => (
-              <ToggleGroupItem
-                key={v}
-                value={v}
-                className="aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background"
-              >
+              <ToggleGroupItem key={v} value={v} className={pressed}>
                 {VOLUME_NAME[v]}
               </ToggleGroupItem>
             ))}
@@ -1112,8 +1205,6 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
     onChange({ act: "edit", i, patch: { verifier: { ...d.verifier, ...patch } } }, delay);
   const of = <span className="sr-only"> of profile {i + 1}</span>;
   const head = profileId(i, "setup");
-  const noAgents = d.explain ? "Explain only runs use no reviewer agents." : null;
-  const noCheck = d.explain ? "Explain only runs give no findings to check." : null;
   const mode = MODES.find(([m]) => m === d.reviewer.mode);
   const check = VERIFIER_MODES.find(([m]) => m === d.verifier.mode);
   const defaults = meta?.defaults;
@@ -1190,168 +1281,171 @@ function RunSetup(props: RowProps & { found: ReturnType<typeof problems> }) {
           <p className={help}>A stronger model gives {meta?.short} advice at hard points. It uses more of your plan.</p>
         </div>
       </div>
-      <div className={setupRow}>
-        <div className={labelRow}>
-          <span id={profileId(i, "reviewer")} className={setupLabel}>
-            Reviewer agents{of}
-          </span>
-          <FieldReset p={props} fields={["reviewer"]} focus={`input[name="reviewer-mode-${d.key}"]:checked`} />
-        </div>
-        <div className="grid min-w-0 gap-1.5">
-          <div
-            role="radiogroup"
-            aria-labelledby={profileId(i, "reviewer")}
-            aria-describedby={`${profileId(i, "reviewer")}-help`}
-            className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
-          >
-            {MODES.map(([m, name]) => (
-              <label
-                key={m}
-                className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+      {/* settings-redesign.md 3.4: Explain runs use no reviewer agents and no check step. The stored values stay. */}
+      {!d.explain && (
+        <>
+          <div className={setupRow}>
+            <div className={labelRow}>
+              <span id={profileId(i, "reviewer")} className={setupLabel}>
+                Reviewer agents{of}
+              </span>
+              <FieldReset p={props} fields={["reviewer"]} focus={`input[name="reviewer-mode-${d.key}"]:checked`} />
+            </div>
+            <div className="grid min-w-0 gap-1.5">
+              <div
+                role="radiogroup"
+                aria-labelledby={profileId(i, "reviewer")}
+                aria-describedby={`${profileId(i, "reviewer")}-help`}
+                className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
               >
-                <input
-                  type="radio"
-                  name={`reviewer-mode-${d.key}`}
-                  value={m}
-                  className="sr-only"
-                  checked={d.reviewer.mode === m}
-                  disabled={!!noAgents}
-                  onChange={() => reviewer({ mode: m })}
-                />
-                {name}
-              </label>
-            ))}
-          </div>
-          <p id={`${profileId(i, "reviewer")}-help`} className="m-0 text-xs text-muted-foreground">
-            {noAgents ?? mode?.[2](meta?.short ?? "")}
-          </p>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-            <div className={field}>
-              <label htmlFor={profileId(i, "reviewer-model")}>Agent model{of}</label>
-              <ModelPick
-                id={profileId(i, "reviewer-model")}
-                textId={profileId(i, "reviewer-model-id")}
-                label={`Agent model ID of profile ${i + 1}`}
-                value={d.reviewer.model}
-                fallback={sameAsMain(mainModel)}
-                disabled={!!noAgents || d.reviewer.mode === "off"}
-                error={found.reviewerModel ? profileId(i, "reviewerModel-error") : undefined}
-                onPick={(model) => reviewer({ model })}
-                onText={(model) => reviewer({ model }, TYPING_MS)}
-                onBlur={onBlur}
-              />
-            </div>
-            <div className={field}>
-              <label htmlFor={profileId(i, "reviewer-effort")}>Agent effort{of}</label>
-              <EffortPick
-                id={profileId(i, "reviewer-effort")}
-                value={d.reviewer.effort}
-                fallback={sameAsMain(mainEffort && ((EFFORT_NAME as Record<string, string>)[mainEffort] ?? mainEffort))}
-                disabled={!!noAgents || d.reviewer.mode === "off"}
-                onPick={(effort) => reviewer({ effort })}
-              />
-            </div>
-          </div>
-          <p className={help}>Agent model and agent effort apply to the reviewer agents that split a big change.</p>
-        </div>
-      </div>
-      <div className={setupRow}>
-        <div className={labelRow}>
-          <span id={profileId(i, "verifier")} className={setupLabel}>
-            Check step{of}
-          </span>
-          <FieldReset p={props} fields={["verifier"]} focus={`input[name="verifier-mode-${d.key}"]:checked`} />
-        </div>
-        <div className="grid min-w-0 gap-1.5">
-          <div
-            role="radiogroup"
-            aria-labelledby={profileId(i, "verifier")}
-            aria-describedby={`${profileId(i, "verifier")}-help`}
-            className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
-          >
-            {VERIFIER_MODES.map(([m, name]) => (
-              <label
-                key={m}
-                className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
-              >
-                <input
-                  type="radio"
-                  name={`verifier-mode-${d.key}`}
-                  value={m}
-                  className="sr-only"
-                  checked={d.verifier.mode === m}
-                  disabled={!!noCheck}
-                  onChange={() => verifier({ mode: m })}
-                />
-                {name}
-              </label>
-            ))}
-          </div>
-          <p id={`${profileId(i, "verifier")}-help`} className="m-0 text-xs text-muted-foreground">
-            {noCheck ?? check?.[2](meta?.short ?? "")}
-          </p>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-            <div className={field}>
-              <label htmlFor={profileId(i, "verifier-model")}>Check model{of}</label>
-              <ModelPick
-                id={profileId(i, "verifier-model")}
-                textId={profileId(i, "verifier-model-id")}
-                label={`Check model ID of profile ${i + 1}`}
-                value={d.verifier.model}
-                fallback={sameAsMain(mainModel)}
-                disabled={!!noCheck || d.verifier.mode === "off"}
-                error={found.verifierModel ? profileId(i, "verifierModel-error") : undefined}
-                onPick={(model) => verifier({ model })}
-                onText={(model) => verifier({ model }, TYPING_MS)}
-                onBlur={onBlur}
-              />
-            </div>
-            <div className={field}>
-              <label htmlFor={profileId(i, "verifier-effort")}>Check effort{of}</label>
-              <EffortPick
-                id={profileId(i, "verifier-effort")}
-                value={d.verifier.effort}
-                fallback="Medium (default)"
-                disabled={!!noCheck || d.verifier.mode === "off"}
-                onPick={(effort) => verifier({ effort })}
-              />
-            </div>
-          </div>
-          <p className={help}>Check model and check effort apply to the agent of the check step.</p>
-          <div className="grid min-w-0 gap-1">
-            <span id={profileId(i, "verifier-outcome")} className="text-sm">
-              Refuted findings{of}
-            </span>
-            <div
-              role="radiogroup"
-              aria-labelledby={profileId(i, "verifier-outcome")}
-              aria-describedby={`${profileId(i, "verifier-outcome")}-help`}
-              className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
-            >
-              {VERIFIER_OUTCOMES.map((o) => (
-                <label
-                  key={o}
-                  className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
-                >
-                  <input
-                    type="radio"
-                    name={`verifier-outcome-${d.key}`}
-                    value={o}
-                    className="sr-only"
-                    checked={d.verifier.outcome === o}
-                    disabled={!!noCheck || d.verifier.mode === "off"}
-                    onChange={() => verifier({ outcome: o })}
+                {MODES.map(([m, name]) => (
+                  <label
+                    key={m}
+                    className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+                  >
+                    <input
+                      type="radio"
+                      name={`reviewer-mode-${d.key}`}
+                      value={m}
+                      className="sr-only"
+                      checked={d.reviewer.mode === m}
+                      onChange={() => reviewer({ mode: m })}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+              <p id={`${profileId(i, "reviewer")}-help`} className="m-0 text-xs text-muted-foreground">
+                {mode?.[2](meta?.short ?? "")}
+              </p>
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                <div className={field}>
+                  <label htmlFor={profileId(i, "reviewer-model")}>Agent model{of}</label>
+                  <ModelPick
+                    id={profileId(i, "reviewer-model")}
+                    textId={profileId(i, "reviewer-model-id")}
+                    label={`Agent model ID of profile ${i + 1}`}
+                    value={d.reviewer.model}
+                    fallback={sameAsMain(mainModel)}
+                    disabled={d.reviewer.mode === "off"}
+                    error={found.reviewerModel ? profileId(i, "reviewerModel-error") : undefined}
+                    onPick={(model) => reviewer({ model })}
+                    onText={(model) => reviewer({ model }, TYPING_MS)}
+                    onBlur={onBlur}
                   />
-                  {OUTCOME_NAME[o]}
-                </label>
-              ))}
+                </div>
+                <div className={field}>
+                  <label htmlFor={profileId(i, "reviewer-effort")}>Agent effort{of}</label>
+                  <EffortPick
+                    id={profileId(i, "reviewer-effort")}
+                    value={d.reviewer.effort}
+                    fallback={sameAsMain(mainEffort && ((EFFORT_NAME as Record<string, string>)[mainEffort] ?? mainEffort))}
+                    disabled={d.reviewer.mode === "off"}
+                    onPick={(effort) => reviewer({ effort })}
+                  />
+                </div>
+              </div>
+              <p className={help}>Agent model and agent effort apply to the reviewer agents that split a big change.</p>
             </div>
-            <p id={`${profileId(i, "verifier-outcome")}-help`} className={help}>
-              {OUTCOME_HELP[d.verifier.outcome]} Security, concurrency, resource, and behavior findings always stay in the list.
-            </p>
           </div>
-        </div>
-      </div>
+          <div className={setupRow}>
+            <div className={labelRow}>
+              <span id={profileId(i, "verifier")} className={setupLabel}>
+                Check step{of}
+              </span>
+              <FieldReset p={props} fields={["verifier"]} focus={`input[name="verifier-mode-${d.key}"]:checked`} />
+            </div>
+            <div className="grid min-w-0 gap-1.5">
+              <div
+                role="radiogroup"
+                aria-labelledby={profileId(i, "verifier")}
+                aria-describedby={`${profileId(i, "verifier")}-help`}
+                className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
+              >
+                {VERIFIER_MODES.map(([m, name]) => (
+                  <label
+                    key={m}
+                    className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+                  >
+                    <input
+                      type="radio"
+                      name={`verifier-mode-${d.key}`}
+                      value={m}
+                      className="sr-only"
+                      checked={d.verifier.mode === m}
+                      onChange={() => verifier({ mode: m })}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+              <p id={`${profileId(i, "verifier")}-help`} className="m-0 text-xs text-muted-foreground">
+                {check?.[2](meta?.short ?? "")}
+              </p>
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                <div className={field}>
+                  <label htmlFor={profileId(i, "verifier-model")}>Check model{of}</label>
+                  <ModelPick
+                    id={profileId(i, "verifier-model")}
+                    textId={profileId(i, "verifier-model-id")}
+                    label={`Check model ID of profile ${i + 1}`}
+                    value={d.verifier.model}
+                    fallback={sameAsMain(mainModel)}
+                    disabled={d.verifier.mode === "off"}
+                    error={found.verifierModel ? profileId(i, "verifierModel-error") : undefined}
+                    onPick={(model) => verifier({ model })}
+                    onText={(model) => verifier({ model }, TYPING_MS)}
+                    onBlur={onBlur}
+                  />
+                </div>
+                <div className={field}>
+                  <label htmlFor={profileId(i, "verifier-effort")}>Check effort{of}</label>
+                  <EffortPick
+                    id={profileId(i, "verifier-effort")}
+                    value={d.verifier.effort}
+                    fallback="Medium (default)"
+                    disabled={d.verifier.mode === "off"}
+                    onPick={(effort) => verifier({ effort })}
+                  />
+                </div>
+              </div>
+              <p className={help}>Check model and check effort apply to the agent of the check step.</p>
+              <div className="grid min-w-0 gap-1">
+                <span id={profileId(i, "verifier-outcome")} className="text-sm">
+                  Refuted findings{of}
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={profileId(i, "verifier-outcome")}
+                  aria-describedby={`${profileId(i, "verifier-outcome")}-help`}
+                  className="flex w-fit flex-wrap gap-0.5 rounded-lg border bg-pane p-0.5"
+                >
+                  {VERIFIER_OUTCOMES.map((o) => (
+                    <label
+                      key={o}
+                      className="flex cursor-pointer items-center rounded-md px-2.5 py-0.5 text-sm text-ink-2 hover:text-foreground has-checked:bg-sel has-checked:font-semibold has-checked:text-foreground has-disabled:cursor-default has-disabled:opacity-50 has-focus-visible:outline-2 has-focus-visible:outline-ring"
+                    >
+                      <input
+                        type="radio"
+                        name={`verifier-outcome-${d.key}`}
+                        value={o}
+                        className="sr-only"
+                        checked={d.verifier.outcome === o}
+                        disabled={d.verifier.mode === "off"}
+                        onChange={() => verifier({ outcome: o })}
+                      />
+                      {OUTCOME_NAME[o]}
+                    </label>
+                  ))}
+                </div>
+                <p id={`${profileId(i, "verifier-outcome")}-help`} className={help}>
+                  {OUTCOME_HELP[d.verifier.outcome]} Security, concurrency, resource, and behavior findings always stay in the list.
+                </p>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
       <SkillsField {...props} />
       <McpField {...props} />
       <div className={setupRow}>
