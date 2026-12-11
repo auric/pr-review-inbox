@@ -2702,6 +2702,12 @@ describe("task context (plan r2 WP0)", () => {
       // jira-context.md section 4.1: the pr_task key ABC-1 has no text, so the first run reads it once. The fake has no ABC-1, and
       // not_found is sticky, so the second run does not read it again.
       const own = () => jira.count("GET", "/rest/api/2/issue/ABC-1");
+      // PROFILES_VERSION 10 ships the option on, so the off run sets it off.
+      const putOff = await h.json("/api/settings", {
+        method: "PUT",
+        body: { baseUrl: h.fake.url, profiles: [{ ...GENERAL, jiraFamily: false }] },
+      });
+      expect(putOff.status).toBe(200);
       const off = await hung();
       expect(own()).toBe(1);
       expect(reads()).toEqual(before);

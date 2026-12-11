@@ -70,7 +70,9 @@ export type Config = Omit<z.infer<typeof config>, "profiles"> & { profiles?: Pro
 // of version 6 or lower stores every field, so FORMER[7] marks "high" as unedited there.
 // Version 9: Review runs with a Fable advisor (user decision of 2026-11-17, docs/plans/review-v2/advisor.md). A file of version 6 or
 // lower stores every field, so FORMER[8] marks the advisor null as unedited there.
-export const PROFILES_VERSION = 9;
+// Version 10: Review and Explain add the Jira parent and sub-tasks to task.md (docs/plans/review-v2/jira-context.md WP-JC6). A file
+// of version 6 or lower stores every field, so FORMER[9] marks false as unedited there.
+export const PROFILES_VERSION = 10;
 
 export function dataDir(): string {
   const env = process.env;

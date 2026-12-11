@@ -536,9 +536,9 @@ Gate JC-A (docs/plans/review-v2/jira-context.md section 5) compares reviews with
 - The refetch reads each key once, with its parent or epic text, as the app reads at a run start. It drops each comment that Jira dates after the head commit of the case, and each comment without a date. It prints counts only: the cases, the keys read and failed, the dropped comments, and the cases where the overlay adds text.
 - A set rebuild keeps `tasks-overlay.json`. An overlay entry applies only to a case with the same ID and head. So a rebuilt case with a new head runs with its stored rows. Run the refetch again after a rebuild.
 - The overlay replaces the stored text of each key that it holds. The pr_task rows and the set fingerprint stay. So `--baseline` can reuse a stored baseline of the same set fingerprint and prompt version. A set of rules 5 or older has another fingerprint, so eval:ab refuses its baseline (for example the Gate A baseline).
-- `--candidate-jira-family` turns on "Include the Jira parent and sub-tasks". The stored parent text in each overlay row gives the Parent section. The eval never reads Jira: run.ts stops a case run when its harness settings give a Jira source.
+- `--candidate-jira-family` turns on "Include the Jira parent and sub-tasks". From PROFILES_VERSION 10 the shipped profiles have it on, so the flag changes nothing. The stored parent text in each overlay row gives the Parent section. The eval never reads Jira: run.ts stops a case run when its harness settings give a Jira source.
 - `--candidate-tasks-overlay` refuses `--candidate-replay`, because the task text is finder input. The result file records the overlay hash in `requested.tasksOverlay`. `--resume` refuses another overlay.
-- eval:label gives the judge the stored task rows on both sides.
+- eval:label gives the judge the stored task rows on both sides. With `REVIEW_LOOP_EVAL_TASKS_OVERLAY=<tasks-overlay.json>`, the judge gets the overlay text of each case with the same ID and head. Use it for both arms in a fair re-judge. `REVIEW_LOOP_EVAL_LABELS=<folder>` writes the labels to that folder, so the re-judge keeps the first labels.
 
 ## Bisect when the result is mixed
 

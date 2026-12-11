@@ -20,6 +20,7 @@ import {
   JUDGE_HASH,
   judgeAnswer,
   labelKey,
+  labelsRoot,
   loadPrText,
   loadScope,
   MATCHER,
@@ -77,6 +78,60 @@ describe("judge workspace", () => {
         const j = await caseWorkspace(fx, repo, { tmp: root, workspaces: 0 });
         expect({ id, mergeBase: j.ws.mergeBase }).toEqual({ id, mergeBase: repo.base });
       }
+    },
+    SLOW,
+  );
+
+  test("REVIEW_LOOP_EVAL_LABELS moves the labels folder", () => {
+    const old = process.env.REVIEW_LOOP_EVAL_LABELS;
+    try {
+      delete process.env.REVIEW_LOOP_EVAL_LABELS;
+      expect(labelsRoot()).toMatch(/labels$/);
+      process.env.REVIEW_LOOP_EVAL_LABELS = join(TMP, "labels-rejudge");
+      expect(labelsRoot()).toBe(join(TMP, "labels-rejudge"));
+    } finally {
+      if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_LABELS;
+      else process.env.REVIEW_LOOP_EVAL_LABELS = old;
+    }
+  });
+
+  // jira-context.md Gate JC-A bias 2: the judge reads the overlay task text that the finder read.
+  test(
+    "REVIEW_LOOP_EVAL_TASKS_OVERLAY replaces the task text of the judge only for the case ID and head",
+    async () => {
+      const base = findCase("probe-stack-relies");
+      if (!base) throw new Error("The case probe-stack-relies is missing.");
+      const issue = (description: string) =>
+        JSON.stringify({
+          key: "ABC-12",
+          summary: "Add the calc helpers",
+          status: "Open",
+          description,
+          comments: [],
+          commentsTotal: 0,
+          truncated: false,
+        });
+      const fx = { ...base, tasks: [{ key: "ABC-12", source: "jira", json: issue("Stored task text.") }] };
+      const root = mkdtempSync(join(TMP, "ws-"));
+      const repo = await buildRepo(fx, root);
+      const ctx = { tmp: root, workspaces: 0 };
+      const taskText = async (head: string) => {
+        const file = join(root, `overlay-${head.slice(0, 7)}.json`);
+        writeFileSync(file, JSON.stringify({ format: 1, cases: [{ id: fx.id, head, tasks: { "ABC-12": issue("Overlay task text.") } }] }));
+        const old = process.env.REVIEW_LOOP_EVAL_TASKS_OVERLAY;
+        process.env.REVIEW_LOOP_EVAL_TASKS_OVERLAY = file;
+        try {
+          const j = await caseWorkspace(fx, repo, ctx);
+          return readFileSync(join(j.ws.context, "task.md"), "utf8");
+        } finally {
+          if (old === undefined) delete process.env.REVIEW_LOOP_EVAL_TASKS_OVERLAY;
+          else process.env.REVIEW_LOOP_EVAL_TASKS_OVERLAY = old;
+        }
+      };
+      const hit = await taskText(repo.head);
+      expect(hit).toContain("Overlay task text.");
+      expect(hit).not.toContain("Stored task text.");
+      expect(await taskText(repo.base)).toContain("Stored task text.");
     },
     SLOW,
   );

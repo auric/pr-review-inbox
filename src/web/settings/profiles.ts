@@ -230,7 +230,7 @@ const newProfile = (id: string): ProfileInput => ({
   explain: false,
   docs: true,
   languageChecks: true,
-  jiraFamily: false,
+  jiraFamily: true,
   maxTurns: NEW_TURNS,
   skills: [],
   alwaysSkills: [],

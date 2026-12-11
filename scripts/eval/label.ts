@@ -40,6 +40,7 @@ import {
   rereviewDir,
   setDir,
   targetBranch,
+  tasksOverlay,
 } from "./cases";
 import { evidenceText, readResult, summaryText } from "./compare";
 import { localRefusal } from "./rescore";
@@ -196,7 +197,20 @@ type LabelFile = { format: 1; cases: Record<string, Record<string, LabelEntry>>;
 type Store = { dir: string; matches: MatchFile; labels: LabelFile; save: () => void };
 
 // The labels folder is in the git-ignored folder of the local set, because the labels hold finding text.
-export const labelsRoot = () => join(localDir(), "labels");
+export const labelsRoot = () => process.env.REVIEW_LOOP_EVAL_LABELS || join(localDir(), "labels");
+// Gate JC-A bias 2: REVIEW_LOOP_EVAL_TASKS_OVERLAY gives the judge the task text that run.ts --tasks-overlay gave the finder.
+// Key: case ID and head. Read once per file name.
+let judgeOverlay: { file: string; map: Map<string, Record<string, string>> } | undefined;
+function overlayOf(id: string, head: string): Record<string, string> {
+  const file = process.env.REVIEW_LOOP_EVAL_TASKS_OVERLAY;
+  if (!file) return {};
+  if (judgeOverlay?.file !== file) {
+    const map = new Map<string, Record<string, string>>();
+    for (const e of tasksOverlay.parse(JSON.parse(readFileSync(file, "utf8"))).cases) map.set(`${e.id} ${e.head}`, e.tasks);
+    judgeOverlay = { file, map };
+  }
+  return judgeOverlay.map.get(`${id} ${head}`) ?? {};
+}
 
 // The folder of the labels of a result: the set fingerprint of a local result. A fixture set has no fingerprint, so its key is the set
 // name and a hash of the case truth. The scope mark (score.ts applyScope) is no truth.
@@ -573,7 +587,7 @@ export async function matchCase(
 export type CaseText = Pick<EvalCase, "id" | "title" | "pr" | "task" | "tasks" | "stack">;
 
 // The task rows of a case as the app renders task.md (task-file.ts), from a temp database seeded as run.ts seeds it.
-function taskMd(fx: CaseText): ContextFile[] {
+function taskMd(fx: CaseText, head: string): ContextFile[] {
   if (fx.task === undefined && !fx.tasks?.some((t) => t.json !== null)) return [];
   const db = openDb(":memory:");
   try {
@@ -596,7 +610,8 @@ function taskMd(fx: CaseText): ContextFile[] {
       };
       add("EVAL-1", JSON.stringify(issue));
     }
-    for (const t of fx.tasks ?? []) if (t.json !== null) add(t.key, t.json);
+    const over = overlayOf(fx.id, head);
+    for (const t of fx.tasks ?? []) if (t.json !== null) add(t.key, over[t.key] ?? t.json);
     return taskFiles(db, id);
   } finally {
     db.close();
@@ -679,7 +694,7 @@ export async function caseWorkspace(
     pr,
     comments: [],
     remote,
-    files: [...taskMd(fx), ...files],
+    files: [...taskMd(fx, repo.head), ...files],
   });
   return { ws, git: gitMcpServer(ws, MAIN_ENTRY) };
 }

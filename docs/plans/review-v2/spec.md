@@ -58,7 +58,7 @@ New fields of profileInput (dto.ts:118-150), each with a parse default:
 
 profileRevision (catalog.ts:145) adds each new field only when it differs from its default, as for the older fields.
 
-Shipped values (PROFILES_VERSION 5, with the general efforts of version 8 and the general advisor of version 9):
+Shipped values (PROFILES_VERSION 5, with the general efforts of version 8, the general advisor of version 9, and jiraFamily true in both profiles from version 10):
 
 | ID | name | note | effort | advisor | reviewer | modules | volume | verifier | languageChecks | maxTurns |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -67,7 +67,7 @@ Shipped values (PROFILES_VERSION 5, with the general efforts of version 8 and th
 
 The shipped prompt of general is the "Review lens" of section 1.5. The shipped prompt of explain is the "Explain lens" of section 3.4.
 
-FORMER[4] holds the version 4 values that differ: general {name "General", note "Correctness, concurrency, effects outside the diff", prompt <v4 prompt>, effort null, reviewer {null, null, "auto"}, modules [], verifier default}, explain {note "Summary and questions only, at lower cost", prompt <v4 explain prompt>, effort null, maxTurns 50}. FORMER[7] holds the general efforts of versions 5 to 7: effort "high", reviewer {null, "high", "auto"}. Version 8 changed both to "medium" (review-quality-2026.md item 2). upgradeProfile compares arrays and objects by JSON text. FORMER[8] holds the general advisor of versions 1 to 8: null. Version 9 changed it to "fable" (user decision of 2026-11-17).
+FORMER[4] holds the version 4 values that differ: general {name "General", note "Correctness, concurrency, effects outside the diff", prompt <v4 prompt>, effort null, reviewer {null, null, "auto"}, modules [], verifier default}, explain {note "Summary and questions only, at lower cost", prompt <v4 explain prompt>, effort null, maxTurns 50}. FORMER[7] holds the general efforts of versions 5 to 7: effort "high", reviewer {null, "high", "auto"}. Version 8 changed both to "medium" (review-quality-2026.md item 2). upgradeProfile compares arrays and objects by JSON text. FORMER[8] holds the general advisor of versions 1 to 8: null. Version 9 changed it to "fable" (user decision of 2026-11-17). FORMER[9] holds jiraFamily false for general and explain. Version 10 changed both to true (jira-context.md WP-JC6, user decision of 2026-12-11). The retired version 4 profiles keep false.
 
 Retire rule (settings.ts upgradeConfig) for a saved PROFILES_VERSION of 4 or lower: a profile with id security or over leaves the list when each field equals its version 4 shipped value. This includes skills, mcp, model, effort, and reviewer. Else the profile stays with all its fields and gets no later shipped upgrade. When security leaves, general gets "security" in modules. When over leaves, general gets "simplify". Both additions apply only while general.modules is unedited.
 
@@ -898,6 +898,7 @@ Eval: no eval case. The harness scores findings and reply judgements, and an ans
 16. AC-JC16. No agent prompt text changes. REVIEW_PROMPT_VERSION stays. The hash test stays green.
 17. AC-JC17. The chips show the states of jira-context.md section 4.8. No new panel or setting.
 18. AC-JC18. No token, email, or people field reaches task.md, a log, a row, or a DTO.
+19. AC-JC19. The shipped Review and Explain profiles and a new profile have jiraFamily true (PROFILES_VERSION 10). An unedited false upgrades to true. An edited value stays.
 
 ### 2.20 Talk about a question (user decisions of 2026-12-10)
 

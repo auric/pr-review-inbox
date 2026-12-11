@@ -124,7 +124,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     maxTurns: 100,
     docs: true,
     languageChecks: true,
-    jiraFamily: false,
+    jiraFamily: true,
     skills: [],
     alwaysSkills: [],
     mcp: [],
@@ -144,7 +144,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     explain: true,
     docs: false,
     languageChecks: false,
-    jiraFamily: false,
+    jiraFamily: true,
     skills: [],
     alwaysSkills: [],
     mcp: [],
@@ -272,7 +272,18 @@ export const MIN_EDIT_TURNS = 100;
 type Former = Partial<
   Pick<
     Profile,
-    "name" | "note" | "prompt" | "maxTurns" | "languageChecks" | "effort" | "advisor" | "reviewer" | "modules" | "volume" | "verifier"
+    | "name"
+    | "note"
+    | "prompt"
+    | "maxTurns"
+    | "languageChecks"
+    | "jiraFamily"
+    | "effort"
+    | "advisor"
+    | "reviewer"
+    | "modules"
+    | "volume"
+    | "verifier"
   >
 >;
 const FORMER: Record<number, Record<string, Former>> = {
@@ -298,6 +309,7 @@ const FORMER: Record<number, Record<string, Former>> = {
   5: { explain: { note: "Summary and questions only, at lower cost", prompt: V4_EXPLAIN, maxTurns: 50, effort: null } },
   7: { general: { effort: "high", reviewer: { model: null, effort: "high", mode: "auto" } } },
   8: { general: { advisor: null } },
+  9: { general: { jiraFamily: false }, explain: { jiraFamily: false } },
 };
 const FORMER_VERSIONS = Object.keys(FORMER)
   .map(Number)

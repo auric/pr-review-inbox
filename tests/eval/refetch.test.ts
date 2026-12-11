@@ -115,7 +115,8 @@ describe("run.ts --jira-family and --tasks-overlay", () => {
     if ("error" in on || "error" in off) throw new Error("parse");
     const [a, b] = [evalProfile(on), evalProfile(off)];
     if ("error" in a || "error" in b) throw new Error("profile");
-    expect([a.profile.jiraFamily, b.profile.jiraFamily]).toEqual([true, false]);
+    // PROFILES_VERSION 10 ships the option on.
+    expect([a.profile.jiraFamily, b.profile.jiraFamily]).toEqual([true, true]);
   });
 
   test("--tasks-overlay keeps an absolute path and refuses --replay-find", () => {

@@ -626,7 +626,7 @@ describe("settings API", () => {
     "Explain the change for a reviewer: what it does, why, and which parts need attention. Ask a question where the intent is not clear. Report no findings.";
   // A profile as a config stored it before version 5: without modules, volume, and verifier.
   const v4stored = (p: Profile, o: Partial<Profile> = {}) => {
-    const { modules: _m, volume: _v, verifier: _r, ...rest } = { ...p, ...o };
+    const { modules: _m, volume: _v, verifier: _r, jiraFamily: _j, ...rest } = { ...p, ...o };
     return rest;
   };
   const v4 = {
@@ -772,6 +772,7 @@ describe("settings API", () => {
     const parsed: Profile = {
       ...lookalike,
       languageChecks: false,
+      jiraFamily: false,
       modules: [],
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
@@ -806,7 +807,7 @@ describe("settings API", () => {
   // ---------- PROFILES_VERSION 5 (docs/plans/review-v2/spec.md section 1.2) ----------
 
   test("AC-R11: a version 4 config with unedited Security and Over-engineering profiles upgrades to two profiles; an edited one stays", async () => {
-    expect(PROFILES_VERSION).toBe(9);
+    expect(PROFILES_VERSION).toBe(10);
     const { write, load } = await oldConfig();
     write(4, [v4.general, v4.over, v4.security, v4.explain]);
     const two = await load();
@@ -985,13 +986,71 @@ describe("settings API", () => {
     s.settings.close();
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
       profiles: [{ id: "general", advisor: null }, { id: "explain" }],
-      profilesVersion: 9,
+      profilesVersion: PROFILES_VERSION,
     });
     s = setup();
     got = await s.get();
     s.settings.close();
     expect(got.profiles[0]).toEqual({ ...general, advisor: null });
     expect(got.profileEdits.general).toEqual({ fields: ["advisor"], newer: [] });
+  });
+
+  // ---------- PROFILES_VERSION 10: Review and Explain add the Jira parent and sub-tasks (jira-context.md WP-JC6) ----------
+
+  test("a version 6 Review and Explain without the Jira family get it, also with other edits", async () => {
+    expect([general.jiraFamily, explain.jiraFamily]).toEqual([true, true]);
+    const { write } = await oldConfig();
+    const { jiraFamily: _g, ...oldGeneral } = general;
+    const { jiraFamily: _e, ...oldExplain } = explain;
+    // Files from before the field have no jiraFamily. A false is the same value.
+    for (const old of [
+      [oldGeneral, oldExplain],
+      [
+        { ...general, jiraFamily: false },
+        { ...explain, jiraFamily: false },
+      ],
+    ]) {
+      write(6, old);
+      const s = setup();
+      const got = await s.get();
+      s.settings.close();
+      expect(got.profiles).toEqual([general, explain]);
+      expect(got.profileEdits.general).toEqual({ fields: [], newer: [] });
+    }
+    // An Explain profile with another edit still follows the new value.
+    write(6, [
+      { ...general, jiraFamily: false, note: "Mine" },
+      { ...explain, jiraFamily: false, maxTurns: 70 },
+    ]);
+    const s = setup();
+    const got = await s.get();
+    s.settings.close();
+    expect(got.profiles).toEqual([
+      { ...general, note: "Mine" },
+      { ...explain, maxTurns: 70 },
+    ]);
+  });
+
+  test("a version 9 Review follows the new Jira family default; off saved at version 10 stays off", async () => {
+    const { file } = await oldConfig();
+    const base = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...base, profilesVersion: 9, profiles: [{ id: "general" }, { id: "explain" }] }));
+    let s = setup();
+    let got = await s.get();
+    s.settings.close();
+    expect(got.profiles.map((p) => p.jiraFamily)).toEqual([true, true]);
+    s = setup();
+    expect((await s.put({ baseUrl: fake.url, profiles: [{ ...general, jiraFamily: false }, explain] })).status).toBe(200);
+    s.settings.close();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      profiles: [{ id: "general", jiraFamily: false, edited: { jiraFamily: shippedHash(true) } }, { id: "explain" }],
+      profilesVersion: 10,
+    });
+    s = setup();
+    got = await s.get();
+    s.settings.close();
+    expect(got.profiles[0]).toEqual({ ...general, jiraFamily: false });
+    expect(got.profileEdits.general).toEqual({ fields: ["jiraFamily"], newer: [] });
   });
 
   // ---------- PROFILES_VERSION 7: a shipped profile stores only its edits ----------

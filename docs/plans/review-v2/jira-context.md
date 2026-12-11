@@ -1,13 +1,13 @@
 # Jira context before a review
 
-Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5 and WP-JC-E are built. They wait for Gates JC-A and JC-B. WP-JC6 is not started. REVIEW_PROMPT_VERSION does not change.
+Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5, WP-JC-E, and WP-JC6 are built. Gate JC-A ran on 2026-12-11 and failed rule 1 by one bug. The user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11 (section 10). Gate JC-B is open. REVIEW_PROMPT_VERSION does not change.
 
 ## 1. Request and verdict
 
 - Request: "Add auto-fetching of Jira tasks before a review. High-quality code review is our priority."
 - Verdict: the app fetches the task text at the start of each PR run. It reads more fields: custom text fields (acceptance criteria), the issue type, versions, components, labels, all issue links, and the parent or epic text. task.md also lists other stored PRs that name the same task.
 - The design reuses the Jira client, the task_context row, the Fetch route, and task.md. It adds one table, one state machine, and one fetch module. No agent prompt text changes.
-- Two gates decide the ship: Gate JC-G (Jira shapes) before the client change, and Gate JC-A (eval) with Gate JC-B (manual) before the new task.md sections ship.
+- Two gates decide the ship: Gate JC-G (Jira shapes) before the client change, and Gate JC-A (eval) with Gate JC-B (manual) before the new task.md sections ship. On 2026-12-11 the user shipped the sections and the family default after Gate JC-A, before Gate JC-B (section 10).
 
 ## 2. Facts
 
@@ -17,7 +17,7 @@ Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). W
 - The fetched text is stored once in task_context and never refreshed (migration 013). Every PR run reads the rows as they are (src/server/review/jobs.ts:852, src/server/context/task-file.ts:240-266).
 - One issue read is one GET plus up to 5 comment pages, each with a 30 s timeout (src/server/context/jira.ts:17-19, 336-413). The client takes no outside signal.
 - The read asks for summary, description, status, attachment, parent, subtasks, and issuelinks (jira.ts:340). It keeps only links to other sub-tasks (jira.ts:201-207, 346). The sub-task code reads that `links` field (src/server/tasks/tasks.ts:2600, 2934; task-file.ts:387).
-- The profile switch jiraFamily adds the parent and the sub-tasks to task.md. The run reads each parent with one GET at its start, with no time limit (jobs.ts:850, task-file.ts:188-208). The shipped profiles set it to false (src/server/review/catalog.ts:116, 136).
+- The profile switch jiraFamily adds the parent and the sub-tasks to task.md. The run reads each parent with one GET at its start, with no time limit (jobs.ts:850, task-file.ts:188-208). The shipped profiles set it to false (src/server/review/catalog.ts:116, 136). WP-JC6 sets it to true (PROFILES_VERSION 10).
 - A Build task with an origin PR reads its issue from task_context of that PR (task-file.ts:281-291). "Read Jira again" writes the same row (tasks.ts:2901-2905).
 - The run row stores the fetched tasks at insert time, before steps() runs (jobs.ts:2040, src/server/review/run-rows.ts:167). The run line shows them (src/web/review/tasks.ts:76-83).
 - steps() serves every PR run kind: review, re-review, Explain, Ask, reply, Fix, and discuss (jobs.ts:842-1107). The Build-task own review runs elsewhere with its own task.md (src/server/tasks/loop.ts:1890-1910).
@@ -85,8 +85,8 @@ Caps (jira.ts CAPS):
 ### 3.5 Prompt and profiles
 
 - No prompt text changes. The intent module and the verify rule already read task.md first. REVIEW_PROMPT_VERSION does not change. The hash test proves it.
-- jiraFamily becomes true in the shipped Review and Explain profiles after Gate JC-A (question 4). PROFILES_VERSION becomes the next number (10 today).
-- That package adds "jiraFamily" to the Former Pick, FORMER[9] = { general: { jiraFamily: false }, explain: { jiraFamily: false } }, and true in the new-profile default (src/web/settings/profiles.ts:227).
+- jiraFamily is true in the shipped Review and Explain profiles from PROFILES_VERSION 10 (question 4, WP-JC6, user decision of 2026-12-11).
+- That package adds "jiraFamily" to the Former Pick, FORMER[9] = { general: { jiraFamily: false }, explain: { jiraFamily: false } }, and true in the new-profile default (src/web/settings/profiles.ts:233). The retired version 4 profiles (catalog.ts v4Profile) keep false, because the retire rule compares every field with its version 4 value.
 
 ### 3.6 UI
 
@@ -246,7 +246,7 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
 - Commands: `bun run eval:refetch-tasks`, then `bun run eval:ab -- --effort medium --candidate-tasks-overlay <set folder>/tasks-overlay.json --candidate-jira-family`. docs/eval/local.md gives the details.
 - The overlay applies to a case only when its ID and head match the case. It replaces the text of the keys that it holds. The pr_task rows and the set fingerprint stay.
 - run.ts refuses `--tasks-overlay` with `--replay-find`. The result file records the overlay hash in `requested.tasksOverlay`, and `--resume` refuses another overlay.
-- Known bias 2: eval:label gives the judge the stored task rows on both sides. A candidate finding that rests only on overlay text can count as judge fp. This bias works against the candidate, so a pass stays valid.
+- Known bias 2: eval:label gives the judge the stored task rows on both sides. `REVIEW_LOOP_EVAL_TASKS_OVERLAY` gives the judge the overlay text instead (docs/eval/local.md). A candidate finding that rests only on overlay text can count as judge fp. This bias works against the candidate, so a pass stays valid.
 - run.ts refuses a case run when the harness settings give a Jira source (settings.jira() is not null), so eval runs never call Jira.
 - Ship rule, candidate against control, on cases with at least one task key:
   1. Grounded recall: the mean is at least the control mean minus S_R (as in risk-check.md section 7).
@@ -255,6 +255,16 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
   4. Cost per case rises by 25% or less. Above that, the user decides.
   5. The overlay adds text to at least half of the task cases. Else the result is INFO, and Gate JC-B decides. eval:refetch-tasks prints this count: a case counts when the overlay JSON of its first 3 keys is longer than their stored JSON.
 - If rules 1 to 3 fail, run a second candidate without `--candidate-jira-family`.
+
+#### Gate JC-A result (2026-12-11)
+
+- Candidate: the overlay and jiraFamily on. Control: the natural-r6 baseline. Cost about $106.
+- Rule 1 fails by one bug: the candidate found 22 of 60 must-finds, the control 23. S_R is 0. The 90% interval of the delta is -6.1 to +3.4 points.
+- Rule 2: the grounded noise passes, 1.5366 for the candidate against 1.5488 for the control. The first judge gave judge fp 0.34 against 0.16, a fail. A fair re-judge gave both arms the fetched Jira text: judge fp per case run is 0.293 for the control and 0.122 for the candidate (delta -0.171, limit 0.07), so rule 2 passes. The re-judge cost $5.58.
+- Rule 3: not reported.
+- Rule 4 passes: cost per case $2.53 against $2.63.
+- Rule 5 passes: the overlay adds text to 58 of 58 task cases.
+- Decision: the user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11, with no switch for the sections. Claude must always know what the task is about, and the eval set cannot show that value. Gate JC-B stays open.
 
 ### Gate JC-B: the 5 comparison PRs (user, manual)
 
@@ -306,10 +316,10 @@ Tests never call a live Jira. Unit tests use tests/support/fake-jira.ts. e2e use
 | 5 | WP-JC2: state and fetch | implementer-xhigh | new src/server/context/fetch-machine.ts, new src/server/context/task-fetch.ts, new migration, src/server/context/routes.ts, new tests/context/fetch-machine.test.ts and task-fetch.test.ts, tests/context/routes.test.ts | AC-JC4, 5, 8, 9, 10, 12 in unit tests. | Races between late writes, Clear, and a database change. |
 | 6 | WP-JC3: run wiring | implementer-xhigh | src/server/review/jobs.ts, src/server/review/run-rows.ts, tests/review/jobs.test.ts, the affected tests/e2e/*.e2e.ts | AC-JC1 to 3, 6, 7, 11. `bun run check` and `bun run test:e2e` are green. | jobs.ts conflict. Run after WP-RC1, never at the same time as WP-RC3 or an obligations package. |
 | 7 | WP-JC4: UI and user docs | implementer | src/web/review/TaskChips.tsx, src/web/review/tasks.ts, its web test, new tests/e2e/task-fetch.e2e.ts, README.md, CHANGELOG.md, docs/screenshots (`bun run screenshots`), docs/smoke-r3.md | AC-JC17. The screenshots hold no real names. The shadcn and web-design-guidelines skills ran. First ship point. | The chip text gets too long on narrow panes. |
-| 8 | WP-JC5: task.md sections | implementer | src/server/context/task-file.ts, tests/context/task-file.test.ts | AC-JC14, AC-JC15. On a branch. No push before Gates JC-A and JC-B. Built. | More text dilutes the review. The gates measure it. |
+| 8 | WP-JC5: task.md sections | implementer | src/server/context/task-file.ts, tests/context/task-file.test.ts | AC-JC14, AC-JC15. Built. Shipped after Gate JC-A by user decision of 2026-12-11. | More text dilutes the review. The gates measure it. |
 | 9 | WP-JC-E: eval | implementer | scripts/eval/run.ts, ab.ts, cases.ts, new scripts/eval/refetch-tasks.ts, tests/eval/*.test.ts, docs/eval/local.md | A fake replay applies the overlay and the flag. The no-Jira check exists. Built before WP-RC3, on the user's request, then merged on top of it. | run.ts conflict. Resolved in the merge. |
-| 10 | Gates JC-A and JC-B | user | none | Section 5. | Overlay bias. JC-B decides the value. |
-| 11 | WP-JC6: family on by default | implementer | src/server/config.ts, src/server/review/catalog.ts, src/web/settings/profiles.ts, the profile upgrade tests, BRIEF.md line 454, CHANGELOG.md | An unedited profile upgrades to true. An edited true stays. Second ship point. | catalog.ts conflict. Start after WP-RC3 is committed. |
+| 10 | Gates JC-A and JC-B | user | none | Section 5. Gate JC-A ran on 2026-12-11. Gate JC-B is open. | Overlay bias. JC-B decides the value. |
+| 11 | WP-JC6: family on by default | implementer | src/server/config.ts, src/server/review/catalog.ts, src/web/settings/profiles.ts, the profile upgrade tests, BRIEF.md line 454, CHANGELOG.md | An unedited profile upgrades to true. An edited value stays. Second ship point. Built. | catalog.ts conflict. Start after WP-RC3 is committed. |
 
 Order rules:
 
@@ -355,12 +365,16 @@ The user took the recommended answers ("let's do as recommended").
 - Question 1: yes. BRIEF says "automatically at the start of each PR run, and on a click".
 - Question 2: yes. Review, re-review, and Explain refresh a text that is 5 min old or older.
 - Question 3: the cap is 3 keys per run.
-- Question 4: yes. jiraFamily becomes true in the shipped Review and Explain profiles after Gate JC-A (WP-JC6).
+- Question 4: yes. jiraFamily becomes true in the shipped Review and Explain profiles after Gate JC-A (WP-JC6). Done on 2026-12-11.
 - Question 5: yes. Build-task task.md gets the new fields too.
 - Question 6: no off switch. The Jira setup is the consent, and Clear works per key.
 - Question 7: a setting for extra criteria fields comes only if Gate JC-G shows criteria outside textarea fields.
 - Question 8: not now.
 - Question 9: no read when the Brief opens.
+
+### User decision of 2026-12-11
+
+- WP-JC5 and WP-JC6 ship as defaults after Gate JC-A, although rule 1 failed by one bug. Claude must always know what the task is about, and the eval set cannot show that value. Gate JC-B stays open.
 
 Gate JC-G run 1 (2026-11-18, Jira Server): the full read returns names and schema, links have summary, status with statusCategory, and issuetype, and the reads take 292 ms. The user's team writes acceptance criteria in the description or in the comments, not in a custom field. Both are read today. So question 7 needs no setting, and the custom text field read stays only for teams that use such a field.
 

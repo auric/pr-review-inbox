@@ -353,7 +353,8 @@ describe("eval:ab --baseline checks", () => {
     expect(parseAb(["--candidate-tasks-overlay", file, "--candidate-replay"])).toEqual({
       error: "--candidate-replay replays the finder of the baseline, but --candidate-tasks-overlay changes the finder input.",
     });
-    expect(parseAb(["--candidate-jira-family", "--candidate-replay"])).toMatchObject({ error: expect.stringContaining("jiraFamily") });
+    // PROFILES_VERSION 10 ships jiraFamily on, so the flag no longer changes the finder.
+    expect(parseAb(["--candidate-jira-family", "--candidate-replay"])).not.toHaveProperty("error");
     // A cut run of an earlier version recorded neither flag: off and none.
     const old = runFlags(opts());
     delete old["--candidate-jira-family"];
