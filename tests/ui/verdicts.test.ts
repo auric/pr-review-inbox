@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { VARIANTS } from "../../src/shared/dto";
 import { entryText, ledgerBlock, VERDICTS, type VerdictEntry, verdictsFile, verdictText } from "../../src/shared/verdicts";
-import { EXPERIMENTAL } from "../../src/web/settings/profiles";
+import { ADVANCED_SWITCHES, EXPERIMENTAL, SHOW_UNSURE } from "../../src/web/settings/profiles";
 
 const ROOT = resolve(import.meta.dir, "../..");
 // The hand-written status words of the help texts before MS1. A description may hold none of them.
@@ -52,6 +52,16 @@ describe("the Experimental help texts", () => {
       expect(verdictText(v), v).not.toMatch(/\bpass\b/i);
       expect(help, v).not.toMatch(/\bproven gain\b(?<!no proven gain)/i);
     }
+  });
+
+  test("no switch anywhere has a fail state, and no fold switch has the state pass (experimental-switches.md section 4)", () => {
+    const fold = EXPERIMENTAL.map(([v]) => v);
+    const all = [...fold, SHOW_UNSURE[0], ...ADVANCED_SWITCHES.map(([v]) => v)];
+    expect(new Set(all).size).toBe(all.length);
+    for (const v of all) expect(VERDICTS[v]?.state ?? "not-measured", v).not.toStartWith("fail");
+    for (const v of fold) expect(VERDICTS[v]?.state, v).not.toBe("pass");
+    // Each help of the Show check box and of Advanced ends with the verdict sentence, as in the fold.
+    for (const [v, , help] of [SHOW_UNSURE, ...ADVANCED_SWITCHES]) expect(help.endsWith(` ${verdictText(v)}`), v).toBe(true);
   });
 
   test("each verdict sentence has at most 20 words, gives the case count with each number, and never says Claude", () => {

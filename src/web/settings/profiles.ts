@@ -309,32 +309,47 @@ export type Change =
 export const withVariant = (list: readonly Variant[], v: Variant, on: boolean): Variant[] =>
   VARIANTS.filter((x) => (x === v ? on : list.includes(x)));
 
-// The switches of the closed "Experimental" fold of each profile: variant, label, description. The help adds the recorded verdict
-// (src/shared/verdicts.json). A description never states a measured result.
-const FOLD: readonly (readonly [Extract<Variant, Part>, string, string])[] = [
-  ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run."],
-  ["architecture", "Design rules", "Adds rules for design problems."],
-  ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria."],
+// A profile switch: variant, label, help. Each help is a description plus the recorded verdict (src/shared/verdicts.json). A
+// description in the Experimental fold never states a measured result.
+type Switch = readonly [Extract<Variant, Part>, string, string];
+const withVerdict = ([v, label, description]: Switch): Switch => [v, label, `${description} ${verdictText(v)}`] as const;
+
+// The switches of the closed "Experimental" fold of each profile, measured first, then not measured
+// (docs/plans/review-v2/experimental-switches.md section 4).
+export const EXPERIMENTAL: readonly Switch[] = (
   [
-    "what-else",
-    "What else?",
-    "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off.",
-  ],
-  ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
+    [
+      "blind-spots",
+      "Blind-spot checks",
+      "A risk that the code proves becomes a finding. The review also checks changed tests for hangs and compares the documents of a spec PR. It checks the functions behind a stated property. It costs more.",
+    ],
+    [
+      "what-else",
+      "What else?",
+      "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off.",
+    ],
+    ["obligations", "Companion edits and criteria", "Checks companion edits and the task's acceptance criteria."],
+    ["spec-focus", "Spec checks", "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals."],
+    ["architecture", "Design rules", "Adds rules for design problems."],
+    ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run."],
+  ] as const satisfies readonly Switch[]
+).map(withVerdict);
+
+// The check box under "Show" of the Checks field.
+export const SHOW_UNSURE: Switch = withVerdict([
+  "show-unsure",
+  "Show unsure findings",
+  'At Balanced, an unsure finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
+]);
+
+// The variant switches of the Advanced fold, in form order.
+export const ADVANCED_SWITCHES: readonly Switch[] = (
   [
-    "show-unsure",
-    "Show unsure findings",
-    'At Balanced, an unsure finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
-  ],
-  [
-    "blind-spots",
-    "Blind-spot checks",
-    "A risk that the code proves becomes a finding. The review also checks changed tests for hangs and compares the documents of a spec PR. It checks the functions behind a stated property. It costs more.",
-  ],
-];
-export const EXPERIMENTAL: readonly (readonly [Extract<Variant, Part>, string, string])[] = FOLD.map(
-  ([v, label, description]) => [v, label, `${description} ${verdictText(v)}`] as const,
-);
+    ["stack", "Stacked PRs", "Adds the parent and child PRs of a stacked PR. Review runs only."],
+    ["submodules", "Submodule changes", "Adds the commits of each moved submodule. Review runs only."],
+    ["twice", "Thorough review", "Runs the review twice at once and merges the findings. About twice the usage. Full reviews only."],
+  ] as const satisfies readonly Switch[]
+).map(withVerdict);
 
 // The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
 export const SHIPPED_FIELDS = [

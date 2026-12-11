@@ -15,6 +15,7 @@ import { verdictText } from "../../src/shared/verdicts";
 import {
   ADD_ID,
   ADVANCED_FIELDS,
+  ADVANCED_SWITCHES,
   addSkills,
   advancedSummary,
   allValid,
@@ -35,6 +36,7 @@ import {
   profileId,
   resetHint,
   SHIPPED_FIELDS,
+  SHOW_UNSURE,
   sameAsMain,
   sameProfiles,
   selectAll,
@@ -586,16 +588,9 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the seven unproven variants with one short help line each; style55 has no switch yet", () => {
-    expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
-      "handoff",
-      "architecture",
-      "obligations",
-      "what-else",
-      "spec-focus",
-      "show-unsure",
-      "blind-spots",
-    ]);
+  test("the Experimental fold has the six unproven variants in evidence order with one short help line each; style55 has no switch yet", () => {
+    // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
+    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff"]);
     // The user decision of 2026-12-10: "Blind-spot checks" is an opt-in switch, and its help ends with its recorded verdict.
     const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
     expect(blindLabel).toBe("Blind-spot checks");
@@ -603,8 +598,9 @@ describe("stack, submodules, twice, and git history switches", () => {
     expect(blindHelp).toContain("It costs more.");
     expect(blindHelp?.endsWith(verdictText("blind-spots"))).toBe(true);
     expect(verdictText("blind-spots")).toStartWith("Measured on 41 cases: gain not proven yet.");
-    // The user decision of 2026-12-05: "Show unsure findings" is an opt-in switch, and its help ends with its recorded verdict.
-    const [, unsureLabel, unsureHelp] = EXPERIMENTAL.find(([v]) => v === "show-unsure") ?? [];
+    // experimental-switches.md Q1 B: "Show unsure findings" leaves the fold for a check box under "Show". Its help keeps its verdict.
+    const [unsureVariant, unsureLabel, unsureHelp] = SHOW_UNSURE;
+    expect(unsureVariant).toBe("show-unsure");
     expect(unsureLabel).toBe("Show unsure findings");
     expect(unsureHelp?.startsWith("At Balanced, an unsure finding above nit shows in Drafts at minor")).toBe(true);
     expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
@@ -626,7 +622,7 @@ describe("stack, submodules, twice, and git history switches", () => {
     // The user decision of 2026-12-02: the help of handoff and architecture says that the current sets cannot measure them.
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "handoff" || v === "architecture"))
       expect(help.endsWith("Not measured. The current eval sets cannot measure it."), v).toBe(true);
-    for (const [, label, help] of EXPERIMENTAL) {
+    for (const [, label, help] of [...EXPERIMENTAL, SHOW_UNSURE, ...ADVANCED_SWITCHES]) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
     }

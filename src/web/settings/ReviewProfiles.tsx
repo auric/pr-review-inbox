@@ -46,6 +46,7 @@ import { ImproveDialog } from "./ImproveDialog";
 import {
   ADD_ID,
   ADVANCED_FIELDS,
+  ADVANCED_SWITCHES,
   addSkills,
   advancedSummary,
   type Change,
@@ -71,6 +72,7 @@ import {
   profileLabel,
   resetHint,
   SHIPPED_FIELDS,
+  SHOW_UNSURE,
   type ShippedField,
   sameAsMain,
   sameProfiles,
@@ -890,27 +892,21 @@ function ProfileRow(rowProps: RowProps) {
           />
         </div>
         <div className="flex flex-wrap gap-x-8 gap-y-2">
-          <Toggle
-            id={profileId(i, "stack")}
-            label={<>Stacked PRs{of}</>}
-            help="Adds the parent and child PRs of a stacked PR. Review runs only."
-            checked={d.variants.includes("stack")}
-            onChange={(on) => edit({ variants: withVariant(d.variants, "stack", on) })}
-          />
-          <Toggle
-            id={profileId(i, "submodules")}
-            label={<>Submodule changes{of}</>}
-            help="Adds the commits of each moved submodule. Review runs only."
-            checked={d.variants.includes("submodules")}
-            onChange={(on) => edit({ variants: withVariant(d.variants, "submodules", on) })}
-          />
-          <Toggle
-            id={profileId(i, "twice")}
-            label={<>Thorough review{of}</>}
-            help="Runs the review twice at once and merges the findings. About twice the usage. Full reviews only."
-            checked={d.variants.includes("twice")}
-            onChange={(on) => edit({ variants: withVariant(d.variants, "twice", on) })}
-          />
+          {ADVANCED_SWITCHES.map(([v, label, help]) => (
+            <Toggle
+              key={v}
+              id={profileId(i, v)}
+              label={
+                <>
+                  {label}
+                  {of}
+                </>
+              }
+              help={help}
+              checked={d.variants.includes(v)}
+              onChange={(on) => edit({ variants: withVariant(d.variants, v, on) })}
+            />
+          ))}
           <Toggle
             id={profileId(i, "history")}
             label={<>Git history{of}</>}
@@ -982,6 +978,7 @@ function Experimental(props: RowProps) {
         Experimental{on ? ` (${on} on)` : ""}
         {of}
       </summary>
+      <p className="m-0 mt-1 pl-5 text-xs text-muted-foreground">No switch here has a proven gain. Each help shows the measured result.</p>
       <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2 pl-5">
         {EXPERIMENTAL.map(([v, label, help]) => (
           <Toggle
@@ -1002,6 +999,8 @@ function Experimental(props: RowProps) {
     </details>
   );
 }
+
+const [unsureVariant, unsureLabel, unsureHelp] = SHOW_UNSURE;
 
 // docs/plans/review-v2/spec.md sections 1.2 to 1.4: the check sections of the review prompt and the volume of the Drafts list. The
 // review brief shows the same choices.
@@ -1072,6 +1071,18 @@ function ChecksField(props: RowProps) {
           <p id={`${profileId(i, "volume")}-help`} className="m-0 text-xs text-muted-foreground">
             {VOLUME_LINE[d.volume]}
           </p>
+          <Toggle
+            id={profileId(i, unsureVariant)}
+            label={
+              <>
+                {unsureLabel}
+                {of}
+              </>
+            }
+            help={unsureHelp}
+            checked={d.variants.includes(unsureVariant)}
+            onChange={(on) => edit({ variants: withVariant(d.variants, unsureVariant, on) })}
+          />
         </div>
       </div>
     </fieldset>

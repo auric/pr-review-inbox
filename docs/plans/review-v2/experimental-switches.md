@@ -168,6 +168,8 @@ Strict order, one implementer at a time. The packages are not file-disjoint. The
 | ES3 | implementer | Only after Q2: remove verify-scope: `verifyScope` in catalog.ts, the FOLD entry, verdicts.json and ledger. Keep the name as a plain string in `VERIFY_ONLY` (scripts/eval/run.ts:309). Keep the spec-focus tests of tests/review/verify-scope.test.ts. | The check prompts go back to their default bytes for such a profile. | An old recording with the name still replays. Mutation: drop the name from `VERIFY_ONLY`. | The shared test file. |
 | ES4 | implementer | UI: the check box under "Show", the fold order and intro line, the verdict line on the four Advanced helps, the fail-state test. Then tests/e2e/m4.e2e.ts:874-927, README, CHANGELOG, CLAUDE.md, `bun run screenshots`. | Section 4. Stored profiles do not change. "Copy to all profiles" still copies show-unsure and blind-spots. | profiles.test.ts:589-636 gets the six-entry list. Mutation: put a fail-cost variant back, and the new test turns red. | e2e locators move. Each help sentence must stay within 20 words. |
 
+Status (2026-12-11): ES1 to ES3 are built. ES4 is built: the Git history help gets no verdict line here, because another package removes that switch.
+
 Each removal keeps the read side, so stored runs still render: `RunSummary.secondLook` (dto.ts:672), `secondLookText` (src/web/review/model.ts:747), `SECOND_LOOK_EVENT` and `passEvent` (src/shared/run-log.ts:67-70).
 
 ## 6. Invariants

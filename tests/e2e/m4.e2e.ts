@@ -888,6 +888,8 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("open");
   await expect(field(page, "Turn cap", 1)).toBeVisible();
+  // experimental-switches.md section 4: each Advanced help ends with the recorded verdict.
+  await expect(page.locator("#profile-0-twice-help")).toContainText("Full reviews only. Not measured.");
   await field(page, "Thorough review", 1).check();
   await expect(summary).toHaveText("Advanced of profile 1: Thorough review, no skills, no MCP servers");
   await field(page, "Thorough review", 1).uncheck();
@@ -908,9 +910,17 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   const fold = page.locator("#profile-0-experimental");
   await expect(fold).not.toHaveAttribute("open");
   await expect(page.locator("#profile-0-handoff")).toBeHidden();
+  // experimental-switches.md Q1 B: "Show unsure findings" is a check box under "Show", in view while the fold is closed.
+  await expect(field(page, "Show unsure findings", 1)).toBeVisible();
+  await expect(field(page, "Show unsure findings", 1)).not.toBeChecked();
+  await expect(page.locator("#profile-0-show-unsure-help")).toContainText("Measured on 41 cases: gain not proven yet.");
   await fold.locator("summary").focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("open");
+  await expect(fold).toContainText("No switch here has a proven gain. Each help shows the measured result.");
+  expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
+    ["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff"].map((v) => `profile-0-${v}`),
+  );
   const handoff = field(page, "Helper handoff", 1);
   await expect(handoff).not.toBeChecked();
   await expect(page.locator("#profile-0-handoff-help")).toHaveText(
