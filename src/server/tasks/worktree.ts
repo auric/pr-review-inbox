@@ -344,6 +344,8 @@ async function linkGitFolder(wt: Worktree) {
   const common = `${wt.cache.replaceAll("\\", "/")}\n`;
   if (!existsSync(commondir) || readFileSync(commondir, "utf8") !== common) writeFileSync(commondir, common);
   mkdirSync(hooksDir(wt), { recursive: true });
+  // GitPython is_git_dir accepts repo/.git only with an objects folder. git ignores it, because objects is a common path.
+  mkdirSync(join(wt.admin, "objects"), { recursive: true });
   // The link comes last, so a right link means that an open wrote the config before it. A Claude step cannot keep a change of
   // config.worktree: gitstate.ts puts the file back. This skips one git spawn per open.
   if (gitLinkOk(wt) && existsSync(join(wt.admin, "config.worktree"))) return;

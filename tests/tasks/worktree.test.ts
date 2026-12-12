@@ -229,6 +229,36 @@ describe("task worktree", () => {
     },
     SLOW,
   );
+
+  test(
+    "the git folder has an empty objects folder, and an open adds it to an old layout",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const objects = join(wt.admin, "objects");
+      expect(lstatSync(objects).isDirectory()).toBe(true);
+      rmSync(objects, { recursive: true });
+      const again = await s.open();
+      expect(lstatSync(objects).isDirectory()).toBe(true);
+      expect(readdirSync(objects)).toEqual([]);
+      expect(await headOf(again)).toBe(s.base);
+      expect((await git(["-C", wt.repo, "rev-parse", "HEAD"], { env: s.r.env })).trim()).toBe(s.base);
+      expect(await status(again)).toEqual([]);
+      // Plain git reads no config.worktree, so it shows the hidden files as deleted, and nothing else.
+      const plain = (await git(["-C", wt.repo, "status", "--porcelain"], { env: s.r.env })).trimEnd().split("\n");
+      expect(plain.sort()).toEqual(HIDDEN.map((p) => ` D ${p}`).sort());
+      // GitPython is optional. The test installs nothing.
+      const py = Bun.which("python") ?? Bun.which("python3");
+      const probe = py && Bun.spawnSync([py, "-c", "import git"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+      if (!py || !probe) return console.log("GitPython check skipped: no python with the git module");
+      const r = Bun.spawnSync([py, "-c", "import git,sys; print(git.Repo(sys.argv[1]).head.commit.hexsha)", wt.repo], {
+        env: { ...process.env, ...s.r.env },
+      });
+      expect(r.stderr.toString()).toBe("");
+      expect(r.stdout.toString().trim()).toBe(s.base);
+    },
+    SLOW,
+  );
 });
 
 describe("commit and setup mark (spec.md section 6.7)", () => {
