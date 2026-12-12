@@ -1160,7 +1160,7 @@ design.md section 8 lists each idea with now, later, or reject. The "now" items 
 | medium | "Medium: one PR with the plan and the code." | 1 code PR (design.md, spec.md, tasks.md, and code); with plan review spec-pr, a spec PR first and the code PR on the spec branch |
 | large | "Large: the code comes in small PRs, one after another." | 2 or more stacked part PRs; with plan review spec-pr, a spec PR first and part 1 on the spec branch |
 
-- Plan review (sections 6.32 and 6.36): before a medium or large build, the user picks "I approve the plan myself" (self) or a spec PR (spec-pr). Small and a task with sub-tasks take no choice. With spec-pr, the approval writes a spec part (ord 0) under the code parts. The code parts start after colleagues approve the spec PR. Current state until SP-1 lands: medium has no spec PR, and a large plan with spec-pr waits in spec_draft.
+- Plan review (sections 6.32 and 6.36): before a medium or large build, the user picks "I approve the plan myself" (self) or a spec PR (spec-pr). Small and a task with sub-tasks take no choice. With spec-pr, the approval writes a spec part (ord 0) under the code parts. The code parts start after colleagues approve the spec PR.
 
 - A large plan starts with a contract part (types, interfaces, API schemas, migrations) only when estimate.db or estimate.api is true. A cleanup part exists when the plan has a feature flag or temporary code. Medium puts its contract tasks into the one code PR.
 - Claude proposes the size in the spec result. The app raises it: estimate.db or estimate.api true gives at least medium; estimate.lines above the line budget gives large. The plan screen shows "Claude proposes: small" and, when a rule raised it, "Set to large: the estimate is over 400 changed lines."
@@ -1184,7 +1184,7 @@ Task states (task.state):
 | failed | yes | yes | yes | An error that Resume cannot fix, such as a deleted repository. |
 | stopped | yes | yes | yes | The user stopped it, or a restart or usage limit stopped it. Resume continues. |
 
-The task has no spec PR state. The spec PR is a part of kind spec (section 6.36). Current state until SP-1 lands: TASK_STATES and the machine still hold spec_pr_open and spec_approved, but no event reaches them. The CHECK lists of the task table keep both values after SP-1, and no row holds them.
+The task has no spec PR state. The spec PR is a part of kind spec (section 6.36). The CHECK lists of the task table keep spec_pr_open and spec_approved, and no row holds them.
 
 task.blocked holds the reason when the loop waits for the user: {kind: "question" | "red" | "blocker" | "budget" | "size" | "spec_change" | "denied_path" | "push" | "slot" | "preflight" | "update" | "error", step, text}. preflight comes from section 6.16.7. update comes from section 6.18.4. It is null while Claude or the app works, and while the app waits for colleagues. In a task with sub-tasks, it holds the first reason, and the reasons of other parts wait in task_part.blocked_json (section 6.25).
 
@@ -1211,7 +1211,7 @@ Main transitions:
 The machine (src/server/tasks/machine.ts, XState v5 as a pure function; design.md section 5.5, Libraries):
 
 - `taskMachine` and `partMachine` are declared with `setup({ types, guards }).createMachine({...})`. Their states are the task.state and task_part.state values of this section. Their events are the rows of the table above (BUILD, ASKED, ANSWERED, APPROVE, START_BUILDING, PART_READY, LAST_PR_OPEN, ALL_MERGED, STOP, RESUME, FAIL, CLOSE, REOPEN, and the part events).
-- Guards read only the context that the app passes. sized: APPROVE needs a size and always goes to implementing (section 6.32.2). stoppedFrom: RESUME goes back to the state in stopped_from. closedFrom: REOPEN goes back to the state in closed_from (section 6.35). checklistDone: no checklist row is open. The plan review choice is no machine fact. Current state until SP-1 lands: the machine also holds OPEN_SPEC_PR, SPEC_GATE_PASSED, and OVERRIDE with no sender. The guards noSpecPr and specPr keep a large spec-pr plan in spec_draft.
+- Guards read only the context that the app passes. sized: APPROVE needs a size and always goes to implementing (section 6.32.2). stoppedFrom: RESUME goes back to the state in stopped_from. closedFrom: REOPEN goes back to the state in closed_from (section 6.35). checklistDone: no checklist row is open. The plan review choice is no machine fact.
 - advance(db, task, event) in src/server/tasks/tasks.ts: build the snapshot with `taskMachine.resolveState({ value: row.state, context })`; refuse the event when `snapshot.can(event)` is false (409 with the sentence of the current state); compute `const [next] = transition(taskMachine, snapshot, event)`; write next.value into task.state with the version check, in the same transaction as the step row. The app runs every effect (a run start, a push, a notification) after the commit, from the new state.
 - The machine has no entry, exit, or transition actions and no invoke. No code calls `createActor`. No XState snapshot goes into SQLite.
 - API names (XState docs "Pure transitions", stately.ai/docs/pure-transitions, and the core changelog 5.19.0): `transition(logic, snapshot, event)` returns `[nextSnapshot, actions]` and executes no action; `initialTransition(logic, input?)` returns `[initialSnapshot, actions]`. `machine.resolveState({ value, context? })` builds a snapshot from a stored value (stately.ai/docs/persistence). `snapshot.can(event)` returns true when the event changes the state and runs the guards (stately.ai/docs/states).
@@ -1250,7 +1250,7 @@ CREATE TABLE task (
   project TEXT NOT NULL, repo TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
   origin_pr INTEGER REFERENCES pull_request (id) ON DELETE SET NULL,
   state TEXT NOT NULL CHECK (state IN ('interview','spec_draft','spec_pr_open','spec_approved','implementing','ready','done','failed','stopped')),
-  -- No row holds spec_pr_open or spec_approved. The machine drops both in SP-1 (section 6.36), and the CHECK keeps them.
+  -- No row holds spec_pr_open or spec_approved. The machine has neither (section 6.36), and the CHECK keeps them.
   stopped_from TEXT,
   size TEXT CHECK (size IN ('small','medium','large')),
   size_by TEXT CHECK (size_by IN ('claude','rule','user')),
@@ -1705,7 +1705,7 @@ Section 6.17.4 adds POST /api/tasks/issue and PUT /api/tasks/:id/files/:att. Sec
 
 - Start: the sidebar view "Tasks" with "Build a Jira task" (key, "Main repository", and "Profile" (section 6.19.1), then "Read the task" with the attachment boxes of section 6.17.1, then "Build this task"). The base branch comes from section 6.16.3, and the plan screen shows the branch type, the base picker, the existing-branch choice, and the proposed repositories (section 6.16). The Jira chips of a PR have no Build button (section 6.30).
 - Route `/tasks/:id`. Layout: a header (key, title, size line, repository line, profile name), the step strip, one status sentence, one primary button, a More menu, then the content of the current step. Tabs under the content, all secondary: Questions, Attachments (section 6.17.1), Spec, Plan, Log, Diff. There is no Spec PR tab: the spec part row of the parts list links to the spec PR (section 6.36).
-- Step strip per size: small "Questions › Plan › Build › Done"; medium "Questions › Plan › Build › Done"; large "Questions › Plan › Build parts (2 of 4) › Done". Medium and large with plan review spec-pr add "Spec review" after "Plan". It is the current step while the spec part is not approved, merged, or abandoned, and no code part has started. Current state until SP-1 lands: only large shows "Spec review". The current step is bold with aria-current="step".
+- Step strip per size: small "Questions › Plan › Build › Done"; medium "Questions › Plan › Build › Done"; large "Questions › Plan › Build parts (2 of 4) › Done". Medium and large with plan review spec-pr add "Spec review" after "Plan". It is the current step while the spec part is not approved, merged, or abandoned, and no code part has started. The current step is bold with aria-current="step".
 
 Primary button per state:
 
@@ -1772,7 +1772,7 @@ Build status rows (docs/plans/ci-builds.md, Layer A). They come after the "not p
 ### 6.13 Notifications
 
 - task_event kinds: needs_you (ref: step ID), part_ready (ref: part ID and head), spec_approved (ref: spec PR head, sent once when the spec part enters approved, section 6.36). One tab claims each event (as draft_stale). The notifications setting applies.
-- Texts: "<KEY> needs you: the tests stay red." / "<KEY>: part 2 of 4 is ready for its PR." / "Colleagues approved the plan of <KEY>. Part 1 starts." Current state until SP-1 lands: notify.ts sends "The spec is approved. You can start building." for the task state spec_approved. No flow reaches that state.
+- Texts: "<KEY> needs you: the tests stay red." / "<KEY>: part 2 of 4 is ready for its PR." / "Colleagues approved the plan of <KEY>. Part 1 starts."
 - No notification for a running step, a green check of the app, a commit, or a wait.
 - Section 6.30 (user decision of 2026-11-03): part_ready fires when a code part is self_reviewed and no step of it waits or runs. It replaces the needs_you wait "Needs you: push and open the PR". The restart recovery adds one needs_you event (ref `restart@<time>`) for each task that it stops, with the text "The app restarted and stopped this task. Continue goes on from there.". A task that builds or follows up does not stop at a restart (part-session.md section 9.5). Each part that worked waits with its restart reason, and that new wait gives a needs_you event.
 - Build status (docs/plans/ci-builds.md, Layer A): the PR events build_failed and build_passed (ref: the source head) notify only for the user's own PRs, task PRs included. Texts: "build failed" and "build passed". They never fire on the first build read of a PR or while a build runs. Each kind fires at most once per head.
@@ -2138,7 +2138,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 
 - Place: the box sits under the status sentence and the primary button, above the content of the current step. It has the label "Tell Claude", a text area with the placeholder "What should Claude change? For example: rename the flag to useNewParser.", and the secondary button "Send to Claude". The hint under it says "Claude makes one change step. The app then runs the checks and its own review, and waits for you. Pushes and other git actions stay buttons." Ctrl+Enter sends, as in the Ask panel (AskPanel.tsx:186).
 - States with the box (a part worktree exists): implementing ready, implementing waiting, implementing lower merged, implementing base moved, implementing PRs partly open, implementing not pushed, ready, ready submodule merged, the update rows of section 6.18.5 that wait for the user, blocked red, blocked size, blocked blocker, and blocked denied_path.
-- States without the box: interview and spec_draft (no worktree yet; Q54); the focused spec part until SP-2 lands (a send gives 409, section 6.36); blocked question (its form takes the text: "Add a note (optional)"); blocked spec_change ("Review the change" first); blocked budget, slot, and preflight; stopped and failed (Q55); done.
+- States without the box: interview and spec_draft (no worktree yet; Q54); blocked question (its form takes the text: "Add a note (optional)"); blocked spec_change ("Review the change" first); blocked budget, slot, and preflight; stopped and failed (Q55); done.
 - The box adds no primary button (AC-UX1).
 - Empty: "Send to Claude" is disabled while the trimmed text is empty. Over MAX_INSTRUCTION, the counter says "4,120 of 4,000 characters", and the button stays disabled.
 - Box rule (PS5, model.ts tellBox): the box shows for each implementing or ready part with a worktree, also in its first build. It shows nothing for a held part, an adopted part, or a waiting reason (section 6.25.5). With a first reason, only the reasons red, size, blocker, denied_path, and update show the box (tasks.ts BOX_REASONS).
@@ -3539,7 +3539,7 @@ Acceptance criteria:
 ### 6.30 UI cleanup (user decision of 2026-11-03)
 
 - Tasks row: `TaskRowDto.progress.building` lists the ordinals of the code parts in state implementing. The meta line says "Building part 3 of 4", or "Building parts 2 and 3 of 4" while parts build at the same time. Without a part in its build, it names the first open part as before.
-- Task notifications (section 6.13): part_ready (ref: part ID and head) fires for each code part in state self_reviewed while no step of it waits or runs. The text is "Part 2 of 4 is ready for its PR.". No part_ready event fires while the part or the task holds a reason (task_part.blocked_json or task.blocked_json is set). The needs_you wait of "Needs you: push and open the PR" gives no event. spec_approved fires once per spec PR head when the spec part enters approved, with "Colleagues approved the plan of <KEY>. Part 1 starts." (section 6.36). Current state until SP-1 lands: notify.ts reads task.state spec_approved, which no flow reaches. recoverTasks adds one needs_you event (ref `restart@<time>`) for each task that it stops. Its text is "The app restarted and stopped this task. Continue goes on from there.". Known limit: a clean stop (SIGINT, SIGTERM, or SIGHUP, src/server/main.ts stopOnSignals) cancels the runs first. A task that its cancelled run stops gets "The run was cancelled." and no event. A build that the clean stop leaves in implementing gets the event at the next start. A claim drops an event whose fact no longer holds: the part opened its PR or got a new head, the part or the task got a reason, the spec part left approved, or the task left stopped. The digest counts each task once. This amends AC-B21 and AC-UX8: the kinds stay the three of section 6.13.
+- Task notifications (section 6.13): part_ready (ref: part ID and head) fires for each code part in state self_reviewed while no step of it waits or runs. The text is "Part 2 of 4 is ready for its PR.". No part_ready event fires while the part or the task holds a reason (task_part.blocked_json or task.blocked_json is set). The needs_you wait of "Needs you: push and open the PR" gives no event. spec_approved fires once per spec PR head when the spec part enters approved, with "Colleagues approved the plan of <KEY>. Part 1 starts." (section 6.36). recoverTasks adds one needs_you event (ref `restart@<time>`) for each task that it stops. Its text is "The app restarted and stopped this task. Continue goes on from there.". Known limit: a clean stop (SIGINT, SIGTERM, or SIGHUP, src/server/main.ts stopOnSignals) cancels the runs first. A task that its cancelled run stops gets "The run was cancelled." and no event. A build that the clean stop leaves in implementing gets the event at the next start. A claim drops an event whose fact no longer holds: the part opened its PR or got a new head, the part or the task got a reason, the spec part left approved, or the task left stopped. The digest counts each task once. This amends AC-B21 and AC-UX8: the kinds stay the three of section 6.13.
 - Jira chips of a PR: no "Build" button. POST /api/tasks keeps `originPr` for API callers. A chip with fetched text has the text button "Clear text" (accessible name "Clear text of <KEY>"). Its confirm is "Clear the <KEY> text?" with "Clear text", and the live region says "Cleared the <KEY> text.".
 - Settings, Review profiles: "Your edits to the shipped <name> profile" lists each edited field with "Edited" and, for a newer shipped value, View. It has no reset button. The small reset next to each control and "Reset to shipped" in the View dialog stay.
 - The skills index (INDEX.md) uses the shared plural: "1 file left out" and "1 key file left out".
@@ -3547,7 +3547,7 @@ Acceptance criteria:
 Acceptance criteria:
 1. AC-B241. With parts 2 and 3 in their build, the Tasks row says "Building parts 2 and 3 of 4". With part 2 in review and part 3 in its build, it says "Building part 3 of 4" (tests/web/tasks-model.test.ts, tests/tasks/tasks.test.ts).
 2. AC-B242. Each code part that waits for its PR gives one part_ready event per head, also when two parts build at the same time, and no needs_you event. A step of the part that runs holds the event until it ends. A reason of the part or the task holds the event until the reason ends. The browser shows "Part 1 of 1 is ready for its PR." once and no "Needs you: push and open the PR" (tests/tasks/notify.test.ts, tests/web/notify.test.ts, tests/e2e/task-small.e2e.ts).
-3. AC-B243. A spec part that enters approved gives one spec_approved event per spec PR head with its text (tests/tasks/notify.test.ts; AC-SP8). Until SP-1 lands, the test drives the task state spec_approved.
+3. AC-B243. A spec part that enters approved gives one spec_approved event per spec PR head with its text (tests/tasks/notify.test.ts; AC-SP8).
 4. AC-B244. A task that the restart recovery stops gets one needs_you event with the restart text. A second recovery and the next wait check add none. A task that left stopped before the claim gives no notification (tests/tasks/notify.test.ts).
 5. AC-B245. The Jira chips of a PR have no Build button. "Clear text" asks first, Cancel and Escape keep the text, and the confirm deletes it (tests/e2e/jira.e2e.ts).
 6. AC-B246. The list of edits of a shipped profile has no reset button. The reset next to the field sets it back, and the other edits stay (tests/e2e/shipped-edits.e2e.ts).
@@ -3583,21 +3583,20 @@ The design file holds the full transition table, the engine sites, the edge case
 
 #### 6.32.1 The choice
 
-- The Size fieldset of the plan screen shows "Plan review" under the large radio, only for a large pick without sub-tasks. Radios: "I approve the plan myself. Colleagues review only the code PRs." and "Colleagues review the plan first, in a spec PR." Default: the stored planReview, else self. After SP-3 (section 6.36), the radios show under the medium and large radios, and spec-pr is enabled with no note. Current state until SP-3 lands: the radios show for large only, and the second radio is disabled with "This version cannot open a spec PR yet."
+- The Size fieldset of the plan screen shows "Plan review" under the medium and large radios. A task with sub-tasks has no choice (section 6.36). Radios: "I approve the plan myself. Colleagues review only the code PRs." and "Colleagues review the plan first, in a spec PR." Default: the stored planReview, else self. The approval sends the picked value.
 - shared/task.ts: `PLAN_REVIEWS = ["self", "spec-pr"]` and `taskSettings.planReview`. settings_json is zod data, so no migration.
-- POST /api/tasks/:id/plan takes `review`. Review with a sub-task task, or with small, gives 400: "Only a medium or large plan takes a plan review choice." Large stores `planReview = review ?? "spec-pr"`. Medium stores `planReview = review ?? "self"`. Small removes planReview. Current state until SP-1 lands: review with medium also gives 400, and medium removes planReview. Large with self also stores maxOpen = the repository max_open. One transaction holds the patch, APPROVE, and the part rows.
+- POST /api/tasks/:id/plan takes `review`. Review with a sub-task task, or with small, gives 400: "Only a medium or large plan takes a plan review choice." Large stores `planReview = review ?? "spec-pr"`. Medium stores `planReview = review ?? "self"`. Small removes planReview. Large with self also stores maxOpen = the repository max_open. One transaction holds the patch, APPROVE, and the part rows.
 
 #### 6.32.2 Machine
 
 - spec_draft APPROVE needs the guard sized and always goes to implementing. The plan review choice is no machine fact. With spec-pr, the spec part waits in the part engine (section 6.36).
 - The task machine has no spec PR state. RESERVED keeps FAIL only.
 - The part machine and the phase machine do not change. The scheduler leaves the spec part out of the max_open count (section 6.36).
-- Current state until SP-1 lands: `TaskContext.selfReview` is true when planReview is "self". noSpecPr (small, medium, or large with selfReview) sends APPROVE to implementing. specPr (large without selfReview) keeps APPROVE in spec_draft with docs approved. OPEN_SPEC_PR needs specPr and has no sender.
 
 #### 6.32.3 Medium
 
 - A medium approval goes to implementing. ensureParts makes one part on `<prefix><KEY>-<slug>`. Until PS9, the part commits design.md, spec.md, and tasks.md, and ticks tasks.md. The PR text names tasks.md. GET /branch names the one branch.
-- An approved plan in spec_draft (an old medium plan, or a large plan with spec-pr) shows "The plan waits for a spec PR, which this version cannot open. Approve it again to build it now." with the primary "Approve the plan". The second approval applies the machine row. SP-3 removes this status line. After SP-1, the second approval of a spec-pr plan writes the spec part (section 6.36).
+- An approved plan in spec_draft can be an old medium plan or a large plan with spec-pr. It shows the plan sentence with the primary "Approve the plan" and the stored plan review picked. The second approval applies the machine row, and with spec-pr it writes the spec part (section 6.36).
 
 #### 6.32.4 Large with self review
 
@@ -3610,7 +3609,7 @@ The design file holds the full transition table, the engine sites, the edge case
 
 #### 6.32.5 Acceptance criteria
 
-Section 6.36 replaces AC-SA1, AC-SA4, AC-SA6, and AC-SA7 when SP-1 and SP-3 land (AC-SP1 to AC-SP4). Until then they describe the code.
+Section 6.36 replaces AC-SA1, AC-SA4, AC-SA6, and AC-SA7 (AC-SP1 to AC-SP4).
 
 1. AC-SA1. The task machine follows the table of self-approved-plans.md section 4.2 under each size and selfReview value. The README diagram equals machineMermaid(taskMachine).
 2. AC-SA2. A medium approval builds one part with one PR, as section 6.32.3 describes.
@@ -3733,7 +3732,7 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 #### 6.35.1 Decisions
 
-- Storage: migration 063 adds `task.closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'))`. These are the states whose CLOSE goes to done (`CLOSABLE` in machine.ts). SP-1 (section 6.36) removes spec_pr_open from CLOSABLE. The CHECK keeps it, and no row holds it. NULL means no Reopen: the task is not closed, its PRs merged, or it closed before migration 063. Old rows need no backfill.
+- Storage: migration 063 adds `task.closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'))`. These are the states whose CLOSE goes to done (`CLOSABLE` in machine.ts). CLOSABLE has no spec_pr_open (section 6.36). The CHECK keeps it, and no row holds it. NULL means no Reopen: the task is not closed, its PRs merged, or it closed before migration 063. Old rows need no backfill.
 - Why a new column and not stopped_from: a task closed in stopped needs two facts, the state stopped and its stopped_from. A task whose PRs merged must keep NULL, so the machine can tell the two kinds of done apart. Every reader of stopped_from checks the state stopped first (the resume route, loop.ts resume, stepStrip, and the stopped view of the web model). So a done row can keep stopped_from.
 - REOPEN is a new task event. Only done takes it, with the guard closedFrom, and it goes back to the state in closed_from. Every other state refuses it.
 - Close keeps acting at once. The Task view then shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
@@ -3742,7 +3741,7 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 #### 6.35.2 Transitions
 
-The rows of the task machine that this section adds or changes. The other rows of section 6.2 and part-session.md section 9.3.1 stay. Current state until SP-1 lands: the machine also has spec_pr_open CLOSE (closed_from = spec_pr_open) and done REOPEN closedFrom spec_pr_open. No row can reach spec_pr_open, and SP-1 removes both rows (section 6.36).
+The rows of the task machine that this section adds or changes. The other rows of section 6.2 and part-session.md section 9.3.1 stay.
 
 | From | Event | Guard | To | Sender | Side effects (owner) |
 |---|---|---|---|---|---|
@@ -3780,8 +3779,8 @@ done now has edges to other states, so failed is the only terminal of the task m
 
 #### 6.35.5 Acceptance criteria
 
-1. AC-B470. The task machine takes REOPEN only in done with closedFrom ready or stopped, and goes to that state. Until SP-1 lands, closedFrom spec_pr_open also applies. A test covers every state under every closedFrom value, and every other pair refuses. CLOSABLE equals the states whose CLOSE goes to done. failed is the only terminal. The README diagram equals the machine. The task REOPEN has its own sender in tasks.ts.
-2. AC-B471. advance: CLOSE from ready or stopped (until SP-1 lands, also spec_pr_open) stores closed_from and keeps stopped_from and the held part rows. CLOSE of done keeps closed_from. REOPEN clears closed_from and keeps stopped_from. ALL_MERGED leaves closed_from NULL and clears the held part rows. Migration 063 keeps the old task rows with NULL and refuses any other value.
+1. AC-B470. The task machine takes REOPEN only in done with closedFrom ready or stopped, and goes to that state. A test covers every state under every closedFrom value, and every other pair refuses. CLOSABLE equals the states whose CLOSE goes to done. failed is the only terminal. The README diagram equals the machine. The task REOPEN has its own sender in tasks.ts.
+2. AC-B471. advance: CLOSE from ready or stopped stores closed_from and keeps stopped_from and the held part rows. CLOSE of done keeps closed_from. REOPEN clears closed_from and keeps stopped_from. ALL_MERGED leaves closed_from NULL and clears the held part rows. Migration 063 keeps the old task rows with NULL and refuses any other value.
 3. AC-B472. The Task view of a closed task with closedFrom shows "Reopen the task" as its primary, and the action sends at once. A closed task without closedFrom has no primary.
 4. AC-B473. Reopen after Close gives back stopped, stopped_from, and the reason, and Continue resumes the build. Reopen gets 409 for an old version, for a task that is not done, for a task whose PRs merged, and for a key with another open task.
 5. AC-B474. Reopen of a closed ready task whose PR merged while the task was closed ends the task as done in the same request, with closedFrom null.
@@ -3789,7 +3788,7 @@ done now has edges to other states, so failed is the only terminal of the task m
 
 ### 6.36 Spec PR path: a plan review as a spec part (docs/plans/review-v2/spec-pr-path.md, user answers of 2026-12-11)
 
-The design file holds the full transition tables, the build details, the evidence, and the work packages SP-D to SP-3. This section holds the decisions and the acceptance criteria. SP-1 to SP-3 are not started. Until each lands, the sections that it changes keep the current behavior of the code, marked "Current state".
+The design file holds the full transition tables, the build details, the evidence, and the work packages SP-D to SP-3. This section holds the decisions and the acceptance criteria. SP-1 to SP-3 are built. Gate US-P is open.
 
 #### 6.36.1 Decisions
 
@@ -3802,6 +3801,19 @@ The design file holds the full transition tables, the build details, the evidenc
 - A comment on the spec PR becomes a plan-edit run (SP-2). It has no Bash and changes only files in spec_dir. A change of the part list or the Outside Claude list is refused (Q5).
 - No Spec PR tab (Q10). The spec part row of the parts list links to the PR. A task that waits for its spec PR closes with Stop, then Close (Q8).
 - Texts: "The plan is ready for colleagues." with "Open the spec PR". "Colleagues review the plan as a PR. Waiting for 1 approval." with "Go to the spec PR". The confirm of "Build without a spec PR": "Colleagues will not review the plan. Build without the spec PR?" The notification: "Colleagues approved the plan of <KEY>. Part 1 starts."
+- Texts as built in SP-1 to SP-3. Two differ from the line above: the button is "Open the spec PR…", because it opens the PR dialog, and the review line ends with the gate sentence in place of "Waiting for 1 approval.".
+  - Plan screen: "I approve the plan myself. Colleagues review only the code PRs." and "Colleagues review the plan first, in a spec PR.".
+  - Names: the spec part is "<KEY> (plan)". Its PR title is "<KEY> (plan): <task title>". The one code part of a medium plan is "<KEY>". The commits are "<KEY> (plan): Add the plan", "<KEY> (plan): <first line of the message>", and "<KEY> (plan): Address the PR comments".
+  - Ready: "The plan is ready for colleagues." with "Open the spec PR…". The notification: "The plan of <KEY> is ready for its spec PR.".
+  - Review: "Colleagues review the plan as a PR. <gate sentence>" with "Go to the spec PR". The gate sentence is, for example, "Waits for approvals: 0 of 1.". Without a gate sentence it is "Waiting for <name>'s review.".
+  - Code part 1 waits with "Waits for a review of <KEY> (plan)." or "Waits for <KEY> (plan), which is declined.". "Start without approval" asks "Start <KEY> without approval?" with "Colleagues have not approved the spec yet. Start building anyway?".
+  - "Build without a spec PR" asks "Build without the spec PR?" with "Colleagues will not review the plan.". It drops a planned or declined spec part and skips an implementing or ready one. It is the primary of a declined spec PR.
+  - Tasks row: "Working on the plan", "Waiting for a review of the plan", and "Needs you: the spec PR is declined".
+  - Plan edit reasons: "Needs you: the plan edit changes the parts of the plan. A spec PR keeps the approved parts.", "Needs you: the plan edit breaks the plan. <parse error>", "Needs you: the plan edit deletes <file>. A spec PR keeps every plan file.", and "Needs you: Claude changed <path>. A plan edit may change only files in <spec_dir>/. The app undid the run and saved a patch.".
+  - Empty plan: "Needs you: <target> already holds the plan files of <KEY> (plan), so a spec PR has no change. Build without a spec PR, or stop the task.". Continue stays the primary, and "Build without a spec PR" is in More.
+  - The spec PR has no "Let Claude fix the build". The route answers 409 "Claude changes only the plan of a spec PR, so it does not fix its build.".
+  - The notification of the approval: "Colleagues approved the plan of <KEY>. Part 1 starts.".
+- An update of the spec part from the target syncs docs_json with the merged plan files. It syncs only when the parts and the Outside Claude list stay. A merge that changes them leaves docs_json as it is.
 
 #### 6.36.2 Acceptance criteria
 

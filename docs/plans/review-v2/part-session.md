@@ -463,11 +463,11 @@ Settings > Tasks > Run limits:
 | Size | Plan | Tasks file that Claude ticks | Spec PR | PR description |
 |---|---|---|---|---|
 | Small | A task card: goal, acceptance, tests, and tasks | ./card.md in the part folder. It is outside repo/ and never committed. The path check skips it. | no | The card (prText, pr.ts:134-144) |
-| Medium | One short brief | repo/<spec dir>/brief.md, committed with the code | no (question Q9) | Goal and acceptance from the brief |
-| Large | The full spec: design.md, spec.md, tasks.md | repo/<spec dir>/tasks.md | yes | As today |
+| Medium | One short brief | repo/<spec dir>/brief.md, committed with the code | with plan review spec-pr (spec-pr-path.md) | Goal and acceptance from the brief |
+| Large | The full spec: design.md, spec.md, tasks.md | repo/<spec dir>/tasks.md | with plan review spec-pr (spec-pr-path.md) | As today |
 
 - docNames (plan.ts:642) and the spec run prompt change per size.
-- Medium leaves the spec PR states of the task machine (machine.ts:72-81).
+- The task machine has no spec PR states. A plan for a spec PR (medium or large) gets a spec part of kind spec (spec-pr-path.md, SP-1 to SP-3).
 - Note of 2026-11-19 (self-approved-plans.md, SA-1): the machine part is built before PS9. Medium and a large plan with plan review self take noSpecPr. A part of a part plan (sub-tasks or a self-approved stack) takes the small level after PS9 (self-approved-plans.md section 7).
 
 ## 3. Hard rules: wording for approval
@@ -729,8 +729,7 @@ Tests per package:
   - One notification per push.
 - **PS9:**
   - A small task commits no card, and its PR description is the card.
-  - A medium task has one brief and no spec PR.
-  - A large task keeps the spec PR.
+  - A medium task has one brief. A medium or large task with plan review spec-pr gets a spec part (spec-pr-path.md).
   - Old medium tasks keep their flow.
 - **PS8:** no real names, sentences of 20 words or fewer, and no hard wraps.
 

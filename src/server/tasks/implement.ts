@@ -31,6 +31,7 @@ import {
   OUT_FILES_MAX,
   type OutDetail,
   PATCH_LOST,
+  type PartKind,
   RUN_CANCELLED,
   RUN_LIMITS,
   RUN_TIME_MAX_MS,
@@ -1112,13 +1113,13 @@ export function implementPrompt(
 // ---------- Budgets (spec.md section 6.7) ----------
 
 // part-session.md section 2.10: no time limit. costUsd: null when no run of the part reported a cost (Gate B19). over: the blocked text
-// when the cost limit of the task is used up (Q-SM5).
+// when the cost limit of the task is used up (Q-SM5). The plan edits of the spec part count too (spec-pr-path.md section 4.5).
 export type PartBudget = { turns: number; costUsd: number | null; costLimit: number | null; over: string | null };
 
 const BUDGET_SQL = `SELECT r.usage_json FROM task_step s LEFT JOIN review_run r ON r.id = s.run
   WHERE s.part = $part AND s.kind IN (${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")})`;
 
-export function partBudget(db: Database, task: number, part: { id: number; ord: number }): PartBudget {
+export function partBudget(db: Database, task: number, part: { id: number; ord: number; kind?: PartKind }): PartBudget {
   const t = taskRow(db, task);
   const s = t ? taskSettings.safeParse(JSON.parse(t.settings_json)) : null;
   const costLimit = (s?.success && s.data.partCost) || null;
@@ -1132,7 +1133,7 @@ export function partBudget(db: Database, task: number, part: { id: number; ord: 
   }
   const over =
     costLimit !== null && cost !== null && cost >= costLimit
-      ? `Needs you: part ${part.ord} used its cost limit of ${costLimit} USD.`
+      ? `Needs you: ${part.kind === "spec" && t ? `${t.key} (plan)` : `part ${part.ord}`} used its cost limit of ${costLimit} USD.`
       : null;
   return { turns, costUsd: cost, costLimit, over };
 }
@@ -1426,7 +1427,7 @@ export type StepInput = {
   db: Database;
   review: ReviewJobs;
   task: number;
-  part: { id: number; ord: number };
+  part: { id: number; ord: number; kind?: PartKind };
   wt: Worktree;
   mode: StepMode;
   // The task ID of the plan, such as T2.3.

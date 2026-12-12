@@ -82,6 +82,7 @@ import {
   rowStatus,
   type SubRow,
   sendOf,
+  startNowConfirm,
   stoppedSend,
   stripSteps,
   subtaskRows,
@@ -90,6 +91,7 @@ import {
   tellBox,
   ticks,
   timedOutSetup,
+  WITHOUT_SPEC_CONFIRM,
   withSetup,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
@@ -175,7 +177,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   // A stack plan has no sub-tasks, so it reads and moves nothing in the tracker (self-approved-plans.md section 5.1).
   const fromTracker = t.subtasks !== null;
   const [focusId, setFocusId] = useState<number | null>(null);
-  const focused = subs ? (codeParts(t).find((p) => p.id === focusId) ?? defaultFocus(t)) : null;
+  const focused = subs ? (t.parts.find((p) => p.id === focusId) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   // The choices in the sorted comment groups, for one sorted run only.
   const sorted = part?.comments?.sorted ?? null;
@@ -204,7 +206,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const [picks, setPicks] = useState<Record<number, string[]>>({});
   const [sent, setSent] = useState<Record<number, number>>({});
   // A tracked PR gets no Tell box: the app never changes its branch.
-  const box = subs ? (part && !part.adopted ? tellBox({ ...t, parts: [part], bases: part.bases }) : "none") : tellBox(t);
+  const box = subs ? (part && !part.adopted ? tellBox({ ...t, parts: [part], bases: part.bases }, part) : "none") : tellBox(t);
   const tabs: Tab[] = [
     ...(t.questions.length ? ["questions" as const] : []),
     // spec.md section 6.17: the files of the task, when its issue lists any.
@@ -293,26 +295,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const partAction = (kind: ActionKind, p: NonNullable<typeof part>) => {
     const name = partName(t, p);
     const base = t.targetBranch;
-    const lower = p.after === null ? null : t.parts.find((x) => x.id === p.after);
     const moveFail = (e: Error) => {
       setErrorText(e.message);
       if (e instanceof ApiError && e.status === 502) setRetry(p.id);
     };
     switch (kind) {
       case "start-now":
-        return setConfirm({
-          title: `Start ${name} now?`,
-          text: `Colleagues have not approved ${lower ? partName(t, lower) : `the ${fromTracker ? "sub-task" : "part"} below`} yet. Start ${name} anyway?`,
-          confirm: "Start now",
-          run: () => send({ kind: "start", part: p.id }),
-        });
+        return setConfirm({ ...startNowConfirm(t, p), run: () => send({ kind: "start", part: p.id }) });
       case "wait-merge":
         return send({ kind: "wait-merge", part: p.id });
       case "drop":
         return setConfirm({
-          title: `Drop ${name}?`,
-          text: "The app builds no PR for it. An open PR stays open.",
-          confirm: "Drop",
+          ...(p.kind === "spec"
+            ? WITHOUT_SPEC_CONFIRM
+            : { title: `Drop ${name}?`, text: "The app builds no PR for it. An open PR stays open.", confirm: "Drop" }),
           run: () => send({ kind: "drop", part: p.id }),
         });
       case "push":
@@ -359,7 +355,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       });
     if (!r.part) return;
     setFocusId(r.part.id);
-    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update") return run(a.kind, r.part);
+    if (a.kind === "open-pr" || a.kind === "go-pr" || a.kind === "update" || a.kind === "skip") return run(a.kind, r.part);
     return partAction(a.kind, r.part);
   };
 
@@ -466,10 +462,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         if (!target) return;
         const { id } = target;
         const name = partName(t, target);
+        // spec-pr-path.md section 4.4: the Skip of the spec part is "Build without a spec PR".
         return setConfirm({
-          title: `Skip ${name}?`,
-          text: `The app saves the work of ${name} as a patch and removes its worktree. It opens no PR for it. Nothing goes to ${meta.forge.name}.`,
-          confirm: "Skip this part",
+          ...(target.kind === "spec"
+            ? WITHOUT_SPEC_CONFIRM
+            : {
+                title: `Skip ${name}?`,
+                text: `The app saves the work of ${name} as a patch and removes its worktree. It opens no PR for it. Nothing goes to ${meta.forge.name}.`,
+                confirm: "Skip this part",
+              }),
           run: () => send({ kind: "skip", part: id }),
         });
       }
@@ -477,9 +478,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         if (!target) return;
         const { id } = target;
         const ref = partRef(t, target);
+        // spec-pr-path.md section 3.3: the restart of the spec part writes the plan files again. No run of the runner starts.
+        const again =
+          target.kind === "spec" ? `The app writes the plan files of ${ref} again.` : `${runner} starts ${ref} again from the plan.`;
         return setConfirm({
           title: `Start ${ref} again?`,
-          text: `${runner} starts ${ref} again from the plan. The app keeps the old work as a patch and as a backup branch in the app cache. Nothing goes to ${meta.forge.name}.`,
+          text: `${again} The app keeps the old work as a patch and as a backup branch in the app cache. Nothing goes to ${meta.forge.name}.`,
           confirm: "Start again",
           run: () => send({ kind: "restart", part: id }),
         });
@@ -1236,12 +1240,14 @@ function Content(props: {
     );
 
   if (screen === "build" || screen === "ready") {
-    const tasks = plannedTasks(t, part);
+    // spec-pr-path.md section 4.2: the spec part holds the plan files only. It has no tasks of its own and no line limit.
+    const spec = part?.kind === "spec";
+    const tasks = spec ? [] : plannedTasks(t, part);
     const done = tasks.filter((k) => k.done).length;
     const parts = t.parts.filter((p) => p.kind !== "spec").length;
-    const budget = t.settings.lineBudget ?? t.plan?.budget ?? null;
+    const budget = spec ? null : (t.settings.lineBudget ?? t.plan?.budget ?? null);
     const notes = readyNotes(t, part);
-    const over = overLimit(t, part);
+    const over = !spec && overLimit(t, part);
     const patch = step?.detail.patch ? patchText(step.detail.patch, true) : null;
     return box(
       <>

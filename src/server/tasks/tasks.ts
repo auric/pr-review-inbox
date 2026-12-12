@@ -250,11 +250,13 @@ const SQL = {
   // spec.md section 6.18.4, Restart: an update that ran at the last stop. The loop aborts its rebase or merge and resets every repository
   // to the heads before it (loop.ts recoverUpdates).
   // part-session.md section 9.5: the open step rows of the parts, oldest first, before failSteps ends them.
-  open: `SELECT s.id, s.task, s.part, s.kind, s.state, s.run, p.ord, t.state AS task_state, p.state AS part_state
+  open: `SELECT s.id, s.task, s.part, s.kind, s.state, s.run, p.ord, t.state AS task_state, p.state AS part_state,
+      CASE p.kind WHEN 'spec' THEN t.key || ' (plan)' END AS spec
     FROM task_step s JOIN task t ON t.id = s.task LEFT JOIN task_part p ON p.id = s.part
     WHERE s.state IN ('waiting', 'running') ORDER BY s.id`,
-  building: `SELECT id, ord FROM task_part WHERE task = $task AND state = 'implementing'
-    AND json_extract(blocked_json, '$.kind') IS NOT 'held' ORDER BY ord`,
+  building: `SELECT p.id, p.ord, CASE p.kind WHEN 'spec' THEN t.key || ' (plan)' END AS spec FROM task_part p JOIN task t ON t.id = p.task
+    WHERE p.task = $task AND p.state = 'implementing'
+    AND json_extract(p.blocked_json, '$.kind') IS NOT 'held' ORDER BY p.ord`,
   restartUpdates: `UPDATE task_step SET detail_json = json_insert(json_set(detail_json, '$.update.result', 'restart'), '$.notes[#]',
       'The app stopped during the update.')
     WHERE kind = 'update' AND state IN ('waiting', 'running') AND json_type(detail_json, '$.update') = 'object'`,
@@ -392,8 +394,9 @@ export function moveCheck(
 
 export const CHECK_RESTART_TEXT = "The app stopped during the plan check.";
 
-export const RESTART_TEXT = (ord: number | null) =>
-  `Needs you: the app stopped during the work on ${ord === null ? "the task" : `part ${ord}`}. Continue goes on from there.`;
+// part: the ord of a code part, or the name of the spec part (spec-pr-path.md section 4.7).
+export const RESTART_TEXT = (part: number | string | null) =>
+  `Needs you: the app stopped during the work on ${part === null ? "the task" : typeof part === "string" ? part : `part ${part}`}. Continue goes on from there.`;
 export const UPDATE_RESTART = "The update stopped: the app stopped during the update. The branch is as it was.";
 export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
   db.transaction(() => {
@@ -410,6 +413,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
       ord: number | null;
       task_state: string;
       part_state: string | null;
+      spec: string | null;
     }[];
     // ps4-plan.md WP-7: a message that never ran on a part in its build stays waiting for the next GO of that part. The reason of the part
     // can come from another row, and Continue puts only the step of a reason in the queue again. A built part keeps the WP-3 rule. A
@@ -447,13 +451,13 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
         const last = rows.at(-1) as (typeof rows)[number];
         const b: TaskBlocked = update
           ? { kind: "update", step: update.id, text: UPDATE_RESTART }
-          : { kind: "error", cause: "restart", step: last.id, text: RESTART_TEXT(last.ord) };
+          : { kind: "error", cause: "restart", step: last.id, text: RESTART_TEXT(last.spec ?? last.ord) };
         holdBlocked(db, taskRow(db, id) as TaskRow, b, now);
       }
       if (t.state !== "implementing") continue;
-      for (const p of db.query(SQL.building).all({ task: id }) as { id: number; ord: number }[])
+      for (const p of db.query(SQL.building).all({ task: id }) as { id: number; ord: number; spec: string | null }[])
         if (!cutParts.has(p.id)) {
-          const b: TaskBlocked = { kind: "error", cause: "restart", step: null, part: p.id, text: RESTART_TEXT(p.ord) };
+          const b: TaskBlocked = { kind: "error", cause: "restart", step: null, part: p.id, text: RESTART_TEXT(p.spec ?? p.ord) };
           holdBlocked(db, taskRow(db, id) as TaskRow, b, now);
         }
     }
@@ -632,6 +636,7 @@ const Q = {
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
   codeParts: `SELECT p.ord, p.state, pr.state AS pr_state FROM task_part p LEFT JOIN pull_request pr ON pr.id = p.pr
     WHERE p.task = $id AND p.kind <> 'spec' ORDER BY p.ord`,
+  specPart: "SELECT state FROM task_part WHERE task = $id AND kind = 'spec'",
   questions: "SELECT * FROM task_question WHERE task = $id ORDER BY round, ord, id",
   // cut_json can hold a large snapshot while a step runs, and no view needs it.
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
@@ -1075,17 +1080,19 @@ export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
   const open = code.find((p) => !merged(p) && p.state !== "abandoned");
   const docs = docsOf(t);
   const checking = t.state === "spec_draft" && checkWaits(docs?.check);
+  const spec = (db.query(Q.specPart).get({ id: t.id }) as { state: PartState } | null)?.state ?? null;
   return {
     progress: {
       planReady: t.state === "spec_draft" && docs !== null && !docs.approved && !checking,
       checking,
       part: open?.ord ?? 0,
       parts: code.length,
-      ready: open?.state === "self_reviewed",
+      ready: open?.state === "self_reviewed" || spec === "self_reviewed",
       merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
       building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
       held: (db.query(WAIT.held).get({ task: t.id }) as { n: number }).n,
       checklist: externalDtos(db, t.id).filter((x) => x.state === "open").length,
+      spec,
     },
     id: t.id,
     project: t.project,

@@ -67,6 +67,7 @@ import {
   overLimit,
   parentHint,
   partLabel,
+  partRef,
   partRows,
   partsHeader,
   partsPlan,
@@ -110,6 +111,7 @@ import {
   showRepos,
   stageBadge,
   startCycle,
+  startNowConfirm,
   stepLook,
   stoppedAt,
   stoppedSend,
@@ -123,6 +125,7 @@ import {
   ticks,
   timedOutSetup,
   verdictText,
+  WITHOUT_SPEC_CONFIRM,
   withSetup,
 } from "../../src/web/tasks/model";
 import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
@@ -216,7 +219,18 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     updatedAt: NOW,
     closedAt: null,
     closedFrom: null,
-    progress: { planReady: false, checking: false, part: 0, parts: 0, ready: false, merged: false, building: [], held: 0, checklist: 0 },
+    progress: {
+      planReady: false,
+      checking: false,
+      part: 0,
+      parts: 0,
+      ready: false,
+      merged: false,
+      building: [],
+      held: 0,
+      checklist: 0,
+      spec: null,
+    },
     interview: null,
     plan: null,
     strip: { steps: ["Questions", "Plan", "Build", "Done"], current: 0 },
@@ -349,11 +363,12 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(view(sub)).more).toEqual(["Edit", "Stop"]);
   });
 
-  test("self-approved-plans.md section 6: an approved plan in spec_draft offers Approve the plan again", () => {
+  test("spec-pr-path.md section 4.8: an old plan approved for a spec PR waits in spec_draft and offers Approve the plan again", () => {
     for (const size of ["medium", "large"] as const) {
       const v = view(task({ state: "spec_draft", size, plan: { ...PLAN, approved: true }, estimate: ESTIMATE }));
       expect(v.primary).toEqual({ kind: "approve", label: "Approve the plan" });
-      expect(v.status).toBe("The plan waits for a spec PR, which this version cannot open. Approve it again to build it now.");
+      expect(v.status).toBe(`The plan is ready: ${size}, ${size === "medium" ? "1 code PR" : "1 part"}, about 80 changed lines.`);
+      expect(v.status).not.toContain("cannot open");
       expect(v.needsYou).toBe(true);
     }
   });
@@ -1347,7 +1362,7 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     const { interview: _i, plan: _p, ...r } = task();
     return { ...r, ...o } as TaskRowDto;
   };
-  const progress = (o: Partial<TaskRowDto["progress"]>) => ({
+  const progress = (o: Partial<TaskRowDto["progress"]>): TaskRowDto["progress"] => ({
     planReady: false,
     checking: false,
     part: 0,
@@ -1357,6 +1372,7 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     building: [],
     held: 0,
     checklist: 0,
+    spec: null,
     ...o,
   });
 
@@ -3873,9 +3889,9 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
       ...o,
     });
 
-  test("AC-SA4: the plan review choice shows only for a large plan of a task without sub-tasks", () => {
+  test("AC-SA4, spec-pr-path.md section 2: the plan review choice shows only for a medium or large plan of a task without sub-tasks", () => {
     expect(reviewChoice(task(), "large")).toBe(true);
-    expect(reviewChoice(task(), "medium")).toBe(false);
+    expect(reviewChoice(task(), "medium")).toBe(true);
     expect(reviewChoice(task(), "small")).toBe(false);
     expect(reviewChoice(subTask([]), "large")).toBe(false);
   });
@@ -3942,5 +3958,252 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
     const one = building({ settings: {}, size: "large" });
     expect(prTarget(one, part({ baseBranch: "other" }))).toBe("main");
     expect(prTitle(one, part())).toBe("ABC-12: Trim spaces in user names");
+  });
+});
+
+// docs/plans/review-v2/spec-pr-path.md sections 3.3, 4.3, and 4.7 (SP-3, AC-SP12): the spec part (ord 0) is a part of the task. Its
+// row, its view per state, and its names. Each action is one that the server takes in that state (loop.ts drop, skip, start).
+describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", () => {
+  const spec = (o: Partial<TaskPartDto> = {}) =>
+    part({
+      id: 30,
+      ord: 0,
+      kind: "spec",
+      title: "Split the cache work",
+      branch: "task/ABC-10-spec",
+      baseBranch: "main",
+      start: "base",
+      state: "planned",
+      head: null,
+      ...o,
+    });
+  const code = (o: Partial<TaskPartDto> = {}) =>
+    part({
+      id: 31,
+      ord: 1,
+      title: "Split the cache work",
+      branch: "task/ABC-10-split-the-cache-work",
+      baseBranch: "task/ABC-10-spec",
+      start: "stack",
+      after: 30,
+      state: "planned",
+      head: null,
+      ...o,
+    });
+  const specTask = (parts: TaskPartDto[], o: Partial<TaskDto> = {}) =>
+    task({
+      key: "ABC-10",
+      title: "Split the cache work",
+      state: "implementing",
+      size: "medium",
+      settings: { planReview: "spec-pr" },
+      plan: { ...PLAN, approved: true },
+      estimate: ESTIMATE,
+      parts,
+      ...o,
+    });
+  const open = (o: Partial<TaskPartDto> = {}) =>
+    spec({ state: "pr_open", remotePr: 40, prState: "OPEN", head: "b".repeat(40), pushed: "b".repeat(40), waiting: ["Anna Lee"], ...o });
+  const waits = code({ wait: "Waits for a review of ABC-10 (plan)." });
+  const focus = (t: TaskDto) => subtaskView(t, null, SUB_OPTS);
+  const labels = (v: TaskView) => [v.primary?.label ?? null, ...v.more.map((a) => a.label)];
+
+  test("the names: ABC-10 (plan) in the label, the PR title, the confirm texts, and the session title; never part 0", () => {
+    const t = specTask([open(), waits]);
+    expect(partLabel(t, spec())).toBe("ABC-10 (plan)");
+    expect(prTitle(t, spec())).toBe("ABC-10 (plan): Split the cache work");
+    expect(partRef(t, spec())).toBe("ABC-10 (plan)");
+    expect(sessionTitle(t, { part: 30 } as Parameters<typeof sessionTitle>[1], R)).toBe(`${R} session of ABC-10 (plan)`);
+    expect(startNowConfirm(t, waits)).toEqual({
+      title: "Start ABC-10 without approval?",
+      text: "Colleagues have not approved the spec yet. Start building anyway?",
+      confirm: "Start without approval",
+    });
+    expect(WITHOUT_SPEC_CONFIRM).toEqual({
+      title: "Build without the spec PR?",
+      text: "Colleagues will not review the plan.",
+      confirm: "Build without a spec PR",
+    });
+    // A code part on a code part keeps the Start now confirm.
+    const two = specTask([open(), code({ state: "pr_open", remotePr: 41 }), code({ id: 32, ord: 2, after: 31 })], { size: "large" });
+    expect(startNowConfirm(two, code({ id: 32, ord: 2, after: 31 })).confirm).toBe("Start now");
+  });
+
+  test("the rows: the spec part comes first, and code part 1 starts without approval", () => {
+    const rows = subtaskRows(specTask([open(), waits]), SUB_OPTS);
+    expect(rows.map((r) => [r.label, r.text, r.actor, r.action?.kind ?? null, r.action?.label ?? null])).toEqual([
+      ["ABC-10 (plan)", "In review by Anna Lee.", "Anna Lee", "go-pr", "Go to the spec PR"],
+      ["ABC-10", "Waits for a review of ABC-10 (plan).", "Anna Lee", "start-now", "Start without approval"],
+    ]);
+    const declined = subtaskRows(specTask([spec({ state: "declined", remotePr: 40 }), waits]), SUB_OPTS)[0];
+    expect([declined?.text, declined?.action?.kind, declined?.action?.label]).toEqual(["Declined.", "drop", "Build without a spec PR"]);
+    const ready = subtaskRows(specTask([spec({ state: "self_reviewed", head: "b".repeat(40) }), waits]), SUB_OPTS)[0];
+    expect([ready?.text, ready?.action?.kind, ready?.action?.label]).toEqual([
+      "The plan is ready for colleagues.",
+      "open-pr",
+      "Open the spec PR…",
+    ]);
+  });
+
+  test("planned and implementing: the app adds the plan files, and Build without a spec PR drops the planned part", () => {
+    const planned = focus(specTask([spec(), code()]));
+    expect([planned.status, labels(planned)]).toEqual([
+      "ABC-10 (plan): The app adds the plan files next.",
+      [null, "Build without a spec PR"],
+    ]);
+    expect(planned.more[0]).toMatchObject({ kind: "drop" });
+    const busy = focus(specTask([spec({ state: "implementing" }), code()]));
+    expect([busy.status, busy.running, labels(busy)]).toEqual(["The app adds the plan files of ABC-10 (plan).", true, [null, "Stop"]]);
+  });
+
+  test("the empty plan reason: Continue stays first, and Build without a spec PR skips the part", () => {
+    const text = "Needs you: the target already holds the plan files.";
+    const t = specTask([spec({ state: "implementing" }), code()], { blocked: { kind: "error", cause: "app", step: null, part: 30, text } });
+    const v = focus(t);
+    expect(v.status).toBe(text);
+    expect([v.primary?.kind, v.primary?.label]).toEqual(["resume", "Continue"]);
+    expect(v.more.map((a) => [a.kind, a.label])).toContainEqual(["skip", "Build without a spec PR"]);
+    expect(v.more.at(-1)?.kind).toBe("stop");
+  });
+
+  test("self_reviewed: Open the spec PR first, with Build without a spec PR", () => {
+    const v = focus(specTask([spec({ state: "self_reviewed", head: "b".repeat(40) }), code()]));
+    expect([v.status, v.primary?.kind, v.primary?.label, v.needsYou]).toEqual([
+      "The plan is ready for colleagues.",
+      "open-pr",
+      "Open the spec PR…",
+      true,
+    ]);
+    expect(v.more.map((a) => [a.kind, a.label])).toContainEqual(["skip", "Build without a spec PR"]);
+    expect(v.more.some((a) => a.kind === "fix-points")).toBe(false);
+    expect(tellBox(specTask([spec({ state: "self_reviewed", head: "b".repeat(40) }), code()]), spec({ state: "self_reviewed" }))).not.toBe(
+      "none",
+    );
+  });
+
+  test("pr_open: colleagues review the plan; Start without approval starts code part 1, and the approved gate hides it", () => {
+    const gate = { pass: false, why: "Waits for approvals: 0 of 2." };
+    const v = focus(specTask([open({ gate }), waits]));
+    expect([v.status, v.primary?.label]).toEqual(["Colleagues review the plan as a PR. Waits for approvals: 0 of 2.", "Go to the spec PR"]);
+    expect(v.more.map((a) => [a.kind, a.label, a.part ?? null])).toEqual([
+      ["start-now", "Start without approval", 31],
+      ["stop", "Stop", null],
+    ]);
+    const plain = focus(specTask([open(), waits]));
+    expect(plain.status).toBe("Colleagues review the plan as a PR. Waiting for Anna Lee's review.");
+    const approved = focus(specTask([open({ state: "approved", gate: { pass: true, why: "Approved." } }), waits]));
+    expect(approved.more.some((a) => a.kind === "start-now")).toBe(false);
+    expect(approved.primary?.label).toBe("Go to the spec PR");
+  });
+
+  test("pr_open with a failed build: the spec PR reads no build, so no Let Claude fix the build", () => {
+    const failed: BuildDto = {
+      head: "b".repeat(40),
+      state: "failed",
+      counts: { successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 },
+      builds: [{ name: "app build", state: "FAILED", url: null }],
+      readAt: NOW,
+    };
+    const v = focus(specTask([open({ build: failed }), waits]));
+    expect([v.primary, ...v.more].some((a) => a?.kind === "fix-build")).toBe(false);
+    // The same build on code part 1 offers the fix.
+    const red = focus(
+      specTask([open({ state: "merged" }), code({ ...PR_PART, head: "a".repeat(40), build: { ...failed, head: "a".repeat(40) } })]),
+    );
+    expect(red.primary?.kind).toBe("fix-build");
+  });
+
+  test("declined: Build without a spec PR drops the part, and Stop stays", () => {
+    const v = focus(specTask([spec({ state: "declined", remotePr: 40, prState: "DECLINED" }), waits]));
+    expect([v.status, v.primary?.kind, v.primary?.label, v.needsYou]).toEqual([
+      "ABC-10 (plan): the PR was declined.",
+      "drop",
+      "Build without a spec PR",
+      true,
+    ]);
+    expect(v.more.map((a) => a.kind)).toEqual(["stop"]);
+  });
+
+  test("Run setup again: the spec part runs no setup; a code part keeps it", () => {
+    const ready = spec({ state: "self_reviewed", head: "b".repeat(40) });
+    const t = specTask([ready, code()], { canSetup: true });
+    expect(withSetup(t, ready, focus(t)).more.some((a) => a.kind === "setup")).toBe(false);
+    const built = code({ state: "self_reviewed", head: "a".repeat(40) });
+    const c = specTask([spec({ state: "approved", remotePr: 40, gate: { pass: true, why: "Approved." } }), built], { canSetup: true });
+    expect(withSetup(c, built, subtaskView(c, built, SUB_OPTS)).more.some((a) => a.kind === "setup")).toBe(true);
+  });
+
+  test("changes_requested: Tell Claude edits the plan, and Start without approval stays; merged and dropped show no action", () => {
+    const asks = specTask([open({ state: "changes_requested", gate: { pass: false, why: "Anna Lee asks for changes." } }), waits]);
+    const v = focus(asks);
+    expect([v.status, v.primary?.kind, v.primary?.label, v.needsYou]).toEqual([
+      "ABC-10 (plan): Anna Lee asks for changes. Tell Claude what to change.",
+      "tell",
+      `Tell ${R}`,
+      true,
+    ]);
+    expect(v.more.map((a) => [a.kind, a.label, a.part ?? null])).toEqual([
+      ["go-pr", "Go to the spec PR", null],
+      ["start-now", "Start without approval", 31],
+      ["stop", "Stop", null],
+    ]);
+    const row = subtaskRows(asks, SUB_OPTS)[0];
+    expect([row?.text, row?.actor, row?.action?.kind]).toEqual(["Anna Lee asks for changes.", "You", "tell"]);
+    for (const [state, text, word] of [
+      ["merged", "Merged.", "merged"],
+      ["abandoned", "Dropped.", "dropped"],
+    ] as const) {
+      const t = specTask([spec({ state }), code({ state: "implementing" })]);
+      const done = subtaskView(t, t.parts[0] ?? null, SUB_OPTS);
+      expect([done.status, done.primary, done.more]).toEqual([`ABC-10 (plan): ${word}.`, null, []]);
+      expect(subtaskRows(t, SUB_OPTS)[0]).toMatchObject({ text, actor: "No one", action: null });
+    }
+  });
+
+  test("the focus: the spec part while it is open, then code part 1", () => {
+    expect(defaultFocus(specTask([open(), waits]))?.id).toBe(30);
+    expect(defaultFocus(specTask([open({ state: "merged" }), code({ state: "implementing" })]))?.id).toBe(31);
+  });
+
+  test("the Tasks row: the plan, then the review of the plan, then the declined spec PR needs you", () => {
+    const row = (spec: TaskRowDto["progress"]["spec"], o: Partial<TaskRowDto["progress"]> = {}) => {
+      const { interview: _i, plan: _p, ...r } = specTask([]);
+      return rowStatus({
+        ...r,
+        progress: {
+          planReady: false,
+          checking: false,
+          part: 0,
+          parts: 1,
+          ready: false,
+          merged: false,
+          building: [],
+          held: 0,
+          checklist: 0,
+          spec,
+          ...o,
+        },
+      } as TaskRowDto);
+    };
+    expect(row("implementing")).toEqual({ text: "Working on the plan", needsYou: false });
+    expect(row("pr_open")).toEqual({ text: "Waiting for a review of the plan", needsYou: false });
+    expect(row("declined")).toEqual({ text: "Needs you: the spec PR is declined", needsYou: true });
+    expect(row("self_reviewed", { ready: true })).toEqual({ text: "Needs you: push and open the PR", needsYou: true });
+    // A code part that started without approval builds.
+    expect(row("pr_open", { building: [1] }).text).not.toBe("Waiting for a review of the plan");
+  });
+
+  test("the step strip: Spec review for medium and large; Build is not current before the approval", () => {
+    const strip = (t: TaskDto) => stepStrip({ ...t, stoppedFrom: null, subtasks: null, planReview: t.settings.planReview });
+    for (const size of ["medium", "large"] as const) {
+      const review = strip(specTask([open(), waits], { size }));
+      expect(review.steps.slice(0, 3)).toEqual(["Questions", "Plan", "Spec review"]);
+      expect(review.steps[3]).toStartWith(size === "medium" ? "Build" : "Build parts");
+      expect(review.current).toBe(2);
+    }
+    expect(strip(specTask([open({ state: "approved" }), waits])).current).toBe(3);
+    // Start without approval starts code part 1, and Build is the current step.
+    expect(strip(specTask([open(), code({ state: "implementing" })])).current).toBe(3);
+    expect(strip(specTask([open()], { settings: { planReview: "self" } })).steps).not.toContain("Spec review");
   });
 });

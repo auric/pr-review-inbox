@@ -380,8 +380,8 @@ export function subtaskTally(
 // spec.md section 6.12: the step strip of the Task view. current: the index of the current step, -1 for a failed task.
 // A task without a size shows the small strip. Large counts the code parts: the first one that did not merge is the current one.
 // subtasks (spec.md section 6.20.13): the done and all code parts of a task that builds its Jira sub-tasks (subtaskTally). planReview
-// (self-approved-plans.md section 4.1): only a large plan for a spec PR has the spec review step. The plan screen picks the self review
-// by default (section 3.1), so a plan without a stored choice shows no spec review before the spec PR opens.
+// (spec-pr-path.md section 4.7): a medium or large plan for a spec PR has the spec review step. It is the current step while the spec
+// part is not approved, merged, or abandoned, and no code part has started.
 export function stepStrip(t: {
   size: TaskSize | null;
   state: TaskState;
@@ -400,13 +400,16 @@ export function stepStrip(t: {
     : t.size === "large" && code.length
       ? `Build parts (${left < 0 ? code.length : left + 1} of ${code.length})`
       : "Build";
-  const review = t.size === "large" && t.planReview === "spec-pr";
+  const review = (t.size === "medium" || t.size === "large") && t.planReview === "spec-pr";
   const steps = ["Questions", "Plan", ...(review ? ["Spec review"] : []), build, "Done"];
+  const spec = t.parts.find((p) => p.kind === "spec");
+  const reviewing =
+    review && !!spec && !["approved", "merged", "abandoned"].includes(spec.state) && code.every((p) => p.state === "planned");
   const state = t.state === "stopped" ? t.stoppedFrom : t.state;
   const at: Record<TaskState, number> = {
     interview: 0,
     spec_draft: 1,
-    implementing: steps.length - 2,
+    implementing: steps.length - (reviewing ? 3 : 2),
     ready: steps.length - 2,
     done: steps.length - 1,
     failed: -1,
@@ -767,8 +770,8 @@ export const allowPattern = (hosts: readonly string[]) =>
       if (problem) ctx.addIssue({ code: "custom", message: problem });
     });
 
-// self-approved-plans.md section 3.2: who reviews a large plan. "self": the user approves it alone. "spec-pr": colleagues review it in a
-// spec PR first.
+// self-approved-plans.md section 3.2 and spec-pr-path.md section 2: who reviews a medium or large plan. "self": the user approves it
+// alone. "spec-pr": colleagues review it in a spec PR first.
 export const PLAN_REVIEWS = ["self", "spec-pr"] as const;
 
 // task.settings_json: the overrides of one task. Absent keys take the repository settings.
@@ -787,7 +790,7 @@ export const taskSettings = z.object({
   // spec.md section 6.16: the branch prefix of the plan approval, and the pick for a branch that exists on the server.
   branchPrefix: z.string().min(1).max(PREFIX_MAX).optional(),
   existing: z.enum(["continue", "new"]).optional(),
-  // A large plan only. Absent counts as "spec-pr", so an old approved plan waits.
+  // A medium or large plan only. The plan screen picks the stored value, else "self".
   planReview: z.enum(PLAN_REVIEWS).optional(),
 });
 export type TaskSettings = z.infer<typeof taskSettings>;

@@ -3,8 +3,8 @@
 
 // docs/plans/review-v2/spec.md sections 6.12 (Inbox) and 6.13 (WP-B10): the task notifications in the browser. needs_you for tests that
 // stay red and for the restart, claimed by one of two tabs, part_ready, no note while a step runs, and the meta line of the task PR row in My
-// PRs. spec_approved needs a spec PR, and the plan screen cannot open one yet, so tests/tasks/notify.test.ts covers it. Runs against
-// serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
+// PRs. tests/tasks/notify.test.ts covers spec_approved, and tests/e2e/task-spec-pr.e2e.ts covers the spec PR. Runs against serve.ts only:
+// the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
   APP_PORT,

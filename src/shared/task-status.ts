@@ -114,6 +114,12 @@ export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
     return p.planReady ? { text: "Needs you: approve the plan", needsYou: true } : { text: "Writing the plan", needsYou: false };
   if (r.state === "implementing") {
     if (p.ready) return { text: "Needs you: push and open the PR", needsYou: true };
+    // spec-pr-path.md section 3.3: the code parts wait for the spec PR. "Start without approval" starts one before.
+    if (!p.building.length) {
+      if (p.spec === "planned" || p.spec === "implementing") return { text: "Working on the plan", needsYou: false };
+      if (p.spec === "pr_open" || p.spec === "changes_requested") return { text: "Waiting for a review of the plan", needsYou: false };
+      if (p.spec === "declined") return { text: "Needs you: the spec PR is declined", needsYou: true };
+    }
     return { text: buildingText(p), needsYou: false };
   }
   // task-builder-v2.md section 11.1: a merged task ends only when its checklist is done or waived.

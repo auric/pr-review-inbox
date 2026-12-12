@@ -343,6 +343,19 @@ Main risk per package:
 - The AC-UX2 word scan covers the new strings. Check the screenshots for real names.
 - Control mutation: show the radios for small. The model test fails.
 
+### SP-3 as built (2026-12-12)
+
+- Plan screen: the "Plan review" radios show for medium and large without sub-tasks, both enabled. The pick starts at the stored planReview, else self, and the approval sends it. A medium plan with spec-pr shows only the prefix chips, because specParts names the branches.
+- Web model: the spec part is a part of the parts list, first by ord 0, and defaultFocus can pick it. taskView takes the focused spec part (option part), so its PR reads no build and has no "Let Claude fix the build". tellBox takes the focused part, so the Tell box works on the spec PR.
+- Spec part per state: planned "The app adds the plan files next." with "Build without a spec PR" (drop). implementing: the app work, and with a reason "Build without a spec PR" (skip) in More before Stop. Continue stays the primary of the empty plan reason. self_reviewed: "The plan is ready for colleagues." with "Open the spec PR…" and the skip in More. pr_open: "Colleagues review the plan as a PR." with the gate sentence, "Go to the spec PR", and "Start without approval" (start-now of code part 1) before Stop. declined: "Build without a spec PR" (drop) is the primary, and Stop stays.
+- "Open the PR again" of a declined spec PR is not built: no route reopens a part. A PR that colleagues reopen on the server leaves the part declined.
+- Names: partLabel and prTitle give "ABC-10 (plan)" and "ABC-10 (plan): <title>". The one code part of a medium plan is "ABC-10", as partNames gives. The step, session, and update sentences name the spec part. The server texts of Hold, Skip, Start again, the restart reason, and the cost limit name "ABC-10 (plan)" in place of "part 0".
+- Step strip: "Spec review" for medium and large with spec-pr. Build is the current step only after the spec part is approved, merged, or dropped, or a code part started.
+- Tasks row: rowDto progress gets spec (the state of the spec part), and ready covers a ready spec part. rowStatus: "Working on the plan", "Waiting for a review of the plan", and "Needs you: the spec PR is declined", while no code part builds.
+- Section 8 item 7, update: a green update of the spec part syncs docs_json from HEAD. It syncs only when the parts and the Outside Claude list of the tick file stay. A merge that changes them leaves docs_json. Later plan edits then fail with the parts text, because the disk and docs_json differ. A probe run confirmed it for an edit of design.md. That case has no app fix yet.
+- "Add to plan" cannot reach a task with a spec part. The plan route refuses review for a task with sub-tasks. Only a task with sub-tasks gets new sub-task rows (tasks.ts newSubtasks, markKeys).
+- Tests: tests/web/tasks-model.test.ts (the spec part block, AC-SA4, section 4.8), tests/tasks/spec-edit.test.ts (the update sync), tests/e2e/task-spec-pr.e2e.ts, and tests/e2e/task-large.e2e.ts (the enabled radio).
+
 ### Collisions with work in progress
 
 | Work | Where it collides | Rule |

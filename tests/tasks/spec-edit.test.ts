@@ -450,3 +450,30 @@ describe("a target that already holds the plan files (spec-pr-path.md section 8 
     SLOW,
   );
 });
+
+describe("an update of the spec part that merges plan changes from the target (spec-pr-path.md section 8 item 7)", () => {
+  const DESIGN = `${DIR}design.md`;
+  test(
+    "docs_json takes the merged plan files when the parts stay, and keeps its parts when the merge changes them",
+    async () => {
+      const s = await planned({ size: "large", main: { [DESIGN]: LARGE.design as string, [TASKS]: LARGE.tasks as string } });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      expect(spec.state).toBe("self_reviewed");
+      const design = `${LARGE.design}\nThe cache keeps one entry per user.\n`;
+      await remoteCommit(s.r, "main", { [DESIGN]: design }, "Note the cache entry");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect(docsNow(s).design).toBe(design);
+      expect(readFileSync(specRepo(s, DESIGN), "utf8").replaceAll("\r\n", "\n")).toBe(design);
+
+      // A merge that adds a part keeps the stored parts: the code parts follow them.
+      const parts = docsNow(s).parsed.parts.length;
+      await remoteCommit(s.r, "main", { [TASKS]: `${LARGE.tasks}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect([docsNow(s).tasks, docsNow(s).parsed.parts.length]).toEqual([LARGE.tasks, parts]);
+    },
+    SLOW,
+  );
+});

@@ -207,8 +207,9 @@ const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_review
 // spec.md section 6.7: "Run setup again" for a part with a worktree while nothing runs. It stands before Stop and Close the task.
 // spec.md section 6.25.5: a part with a waiting reason gets no "Run setup again". loop.ts setupAgainOf refuses a reason of the task,
 // except a red setup of this part.
+// spec-pr-path.md section 3.4: the spec part runs no setup.
 export function withSetup(t: Pick<TaskDto, "canSetup" | "blocked" | "steps">, part: TaskPartDto | null, v: TaskView): TaskView {
-  if (!t.canSetup || v.running || !part || part.adopted || part.blocked || !HAS_WORKTREE.has(part.state)) return v;
+  if (!t.canSetup || v.running || !part || part.adopted || part.blocked || part.kind === "spec" || !HAS_WORKTREE.has(part.state)) return v;
   const b = t.blocked;
   if (b && !(b.kind === "red" && blockedPart(t) === part.id && t.steps.find((s) => s.id === b.step)?.item === "setup")) return v;
   const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
@@ -292,9 +293,12 @@ export function currentPart(t: Pick<TaskDto, "parts">): TaskPartDto | null {
   return codeParts(t).find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined") ?? null;
 }
 
-// " for part 2" when the task has more than one code part. A small task speaks of "your change".
-function partWords(t: TaskDto, part: number | null) {
-  return part !== null && codeParts(t).length > 1 ? ` for part ${part}` : "";
+// The words for the part of a step: "ABC-10 (plan)" for the spec part, "part 2" when the task has more than one code part, else null.
+// part: a task_part ID.
+function partText(t: Pick<TaskDto, "key" | "parts">, part: number | null): string | null {
+  const p = t.parts.find((x) => x.id === part);
+  if (p?.kind === "spec") return `${t.key} (plan)`;
+  return p && codeParts(t).length > 1 ? `part ${p.ord}` : null;
 }
 
 // ---------- Hold, Start again, and the usage limit (ps5-plan.md sections 3, 4.2, and 4.3) ----------
@@ -306,8 +310,8 @@ export const partsPlan = (t: Pick<TaskDto, "subtasks" | "size" | "settings">) =>
   (t.size === "large" && t.settings.planReview !== undefined) ||
   (t.size === "medium" && t.settings.planReview === "spec-pr");
 
-// self-approved-plans.md section 3.1: the "Plan review" choice shows for a large plan of a task without sub-tasks.
-export const reviewChoice = (t: Pick<TaskDto, "subtasks">, size: TaskSize) => size === "large" && t.subtasks === null;
+// spec-pr-path.md section 2: the "Plan review" choice shows for a medium or large plan of a task without sub-tasks.
+export const reviewChoice = (t: Pick<TaskDto, "subtasks">, size: TaskSize) => size !== "small" && t.subtasks === null;
 
 // The header count of a parts plan (self-approved-plans.md section 5.1). null: one PR, so the header shows the size. A task with
 // sub-tasks counts its code parts, one PR each, as the step strip and the part labels do (subtaskTally). Before the approval it has no
@@ -543,10 +547,10 @@ export function sessionRows(rows: LogRow[]): SessionRow[] {
   return out.reverse();
 }
 
-// "<runner> session of part 2", or "<runner> session" in a task with one part.
-export function sessionTitle(t: Pick<TaskDto, "parts">, g: SessionGroup, runner: string): string {
-  const ord = t.parts.find((p) => p.id === g.part)?.ord;
-  return ord !== undefined && codeParts(t).length > 1 ? `${runner} session of part ${ord}` : `${runner} session`;
+// "<runner> session of part 2", "<runner> session of ABC-10 (plan)", or "<runner> session" in a task with one code part.
+export function sessionTitle(t: Pick<TaskDto, "key" | "parts">, g: SessionGroup, runner: string): string {
+  const of = partText(t, g.part);
+  return of ? `${runner} session of ${of}` : `${runner} session`;
 }
 export const sessionRuns = (g: SessionGroup) => g.rows.flatMap(rowSteps).filter((s) => s.detail.session !== null).length;
 // The session line of a run in the Log tab, or null for a step without a session.
@@ -641,15 +645,14 @@ function sendEnd(g: SendGroup, runner: string): string {
 // spec.md section 6.18.1 and part-session.md section 2.9: the Tell box of a part with a worktree, also in its first build. none: no box.
 // open: a send starts a run of the part. live: a send goes into the session run of the part now. queued: a send waits for the next run
 // of the part. busy: the checks or another run work; the box keeps its text and waits. tasks.ts instructTarget and loop.ts instructRun
-// have the same rules on the server.
+// have the same rules on the server. part: the focused part of a parts plan, which can be the spec part (spec-pr-path.md section 4.5).
 export type TellBox = "none" | "open" | "live" | "queued" | "busy";
 const BOX_REASONS = new Set<NonNullable<TaskDto["blocked"]>["kind"]>(["red", "size", "blocker", "denied_path", "update"]);
-export function tellBox(t: TaskDto): TellBox {
+export function tellBox(t: TaskDto, part = currentPart(t)): TellBox {
   // spec.md section 6.25.5: no box while the reason of a part waits behind the first one.
   if ((t.state !== "implementing" && t.state !== "ready") || t.queued > 0) return "none";
   const b = t.blocked;
   if (b && !BOX_REASONS.has(b.kind)) return "none";
-  const part = currentPart(t);
   // A held part goes on by Continue only. The app never changes the branch of a tracked PR.
   if (!part || !HAS_WORKTREE.has(part.state) || part.blocked || part.adopted) return "none";
   if (part.instructRun) return part.instructRun;
@@ -666,8 +669,7 @@ function updateSentence(t: TaskDto, s: TaskStepDto, runner: string): string {
   const repos = s.detail.update?.repos ?? [];
   const bases = repos.length ? repos.map((r) => r.base) : movedBases(t).map((b) => b.branch);
   const label = bases.length ? baseLabel(bases) : t.targetBranch;
-  const ord = t.parts.find((p) => p.id === s.part)?.ord ?? null;
-  const what = ord !== null && codeParts(t).length > 1 ? `part ${ord}` : "your change";
+  const what = partText(t, s.part) ?? "your change";
   const modes = new Set(repos.map((r) => r.mode));
   const how = modes.size === 2 ? ": rebasing and merging" : modes.has("merge") ? ": merging" : modes.has("rebase") ? ": rebasing" : "";
   return `Updating ${what} from ${label}${how}.`;
@@ -813,11 +815,11 @@ export function patchText(patch: string, reason: boolean): { lead: string; file:
 
 // One sentence for a running step: who works, and on what. name: the part label of a sub-task.
 export function stepSentence(t: TaskDto, s: TaskStepDto, runner: string, name?: string): string {
-  const ord = t.parts.find((p) => p.id === s.part)?.ord ?? null;
-  const of = partWords(t, ord);
+  const ref = partText(t, s.part);
+  const of = ref ? ` for ${ref}` : "";
   // ps5-plan.md D4 maps each commit to the checks, but the pointer commit runs outside the build.
   if (s.kind === "commit" && s.item === "pointer") return `Pointing ${t.project}/${t.repo} at the merged commit.`;
-  const work = workText(t, s, runner, name ?? (of ? `part ${ord}` : "your change"));
+  const work = workText(t, s, runner, name ?? ref ?? "your change");
   if (work) return work;
   switch (s.kind) {
     case "update":
@@ -874,9 +876,9 @@ const doingOf = (s: TaskStepDto): string[] => {
 export function stoppedAt(t: TaskDto): string {
   const s = t.steps[0];
   if (!s) return "Stopped.";
-  const ord = t.parts.find((p) => p.id === s.part)?.ord ?? null;
+  const ref = partText(t, s.part);
   const where = [
-    ...(ord !== null && codeParts(t).length > 1 ? [`part ${ord}`] : []),
+    ...(ref ? [ref] : []),
     ...(s.item && /^T\d/.test(s.item) ? [`task ${s.item}`] : []),
     ...(isComments(s) ? ["the PR comments"] : isCi(s) ? ["the red build"] : doingOf(s)),
   ];
@@ -1005,9 +1007,10 @@ export const fixThreads = (groups: readonly SortedGroup[], picks: CommentPicks =
 // commit the forge did not name, after the user saw that 409; the pointer button then points at the newest base commit.
 // name: the focused part of a task with sub-tasks, such as "ABC-12 (2 of 4)" (spec.md section 6.20.13). The ready sentences use it.
 // picks: the choices of the user in the sorted comment groups (CommentGroups.tsx). Absent: the defaults of groupChoice.
+// part: the part of a narrow view (subtaskView) that codeParts leaves out, the spec part. Its PR reads no build (spec-pr-path.md Q7).
 export function taskView(
   t: TaskDto,
-  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: CommentPicks },
+  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: CommentPicks; part?: TaskPartDto },
 ): TaskView {
   const R = o.runner;
   const run = runningStep(t);
@@ -1082,12 +1085,10 @@ export function taskView(
     if (checking) return working(checking, [STOP], "plan");
     if (run) return working(stepSentence(t, run, R), [STOP], "plan");
     if (!t.plan) return working(`${R} is writing the plan.`, [STOP], "plan");
+    // spec-pr-path.md section 4.8: an old plan that waits for a spec PR takes a second approval, which writes its parts.
     return {
       ...base,
-      // self-approved-plans.md section 6: a second approval of a plan that waits for a spec PR builds it.
-      status: t.plan.approved
-        ? "The plan waits for a spec PR, which this version cannot open. Approve it again to build it now."
-        : planSentence(t),
+      status: planSentence(t),
       primary: { kind: "approve", label: "Approve the plan" },
       // spec.md section 6.1: a minimum of large leaves one size, and a task with sub-tasks shows no size.
       more: [
@@ -1102,8 +1103,8 @@ export function taskView(
     };
   }
 
-  const part = currentPart(t);
-  const prs = codeParts(t);
+  const part = o.part ?? currentPart(t);
+  const prs = o.part ? [o.part] : codeParts(t);
   const last = prs.at(-1);
   if (t.state === "ready") {
     const open = t.external.filter((x) => x.state === "open").length;
@@ -1340,7 +1341,7 @@ export function taskView(
   const replies = (n: number) => plural(n, "reply", "replies");
   const waits = (n: number) => `${replies(n)} ${n === 1 ? "waits" : "wait"}.`;
   if (part?.pushed && part.head && part.head !== part.pushed) {
-    const who = prs.length > 1 ? `Part ${part.ord}` : "Your change";
+    const who = o.part && o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
     const posts = c?.accepted ?? 0;
     return wait(
       `${who} has new commits that are not on the server yet.${posts ? ` ${waits(posts)}` : ""}`,
@@ -1676,12 +1677,14 @@ export const partName = (t: Pick<TaskDto, "key" | "parts">, p: Pick<TaskPartDto,
   p.keys.length ? p.keys.join(", ") : partLabel(t, p);
 
 // The PR title of a part, as the server writes it (pr.ts subtaskPrText): "ABC-12: <title>", "ABC-13 (part 2 of 2): <title>" for a
-// split sub-task, "ABC-15, ABC-16: <title>" for two sub-tasks. A task without sub-tasks: "<KEY>: <task title>".
+// split sub-task, "ABC-15, ABC-16: <title>" for two sub-tasks, "ABC-10 (plan): <title>" for the spec part. A task without sub-tasks:
+// "<KEY>: <task title>".
 export function prTitle(
   t: Pick<TaskDto, "key" | "title" | "parts" | "subtasks" | "size" | "settings">,
   p: Pick<TaskPartDto, "id" | "keys" | "title">,
 ) {
   if (!partsPlan(t)) return `${t.key}: ${t.title}`;
+  if (isSpec(t, p)) return `${t.key} (plan): ${p.title}`;
   const key = p.keys[0] ?? t.key;
   const twins = codeParts(t).filter((x) => (x.keys[0] ?? t.key) === key);
   const name =
@@ -1693,13 +1696,18 @@ export function prTitle(
   return `${name}: ${p.title}`;
 }
 
-// "ABC-12 (2 of 4)": the part k of n of the task (spec.md section 6.20.13).
+// "ABC-12 (2 of 4)": the part k of n of the task (spec.md section 6.20.13). The spec part is "ABC-10 (plan)", and the one code part of a
+// medium plan is "ABC-10", as the server names them (tasks.ts partNames, spec-pr-path.md section 4.7).
 export function partLabel(t: Pick<TaskDto, "key" | "parts">, p: Pick<TaskPartDto, "id" | "keys">): string {
+  if (isSpec(t, p)) return `${t.key} (plan)`;
   const parts = codeParts(t);
+  if (parts.length === 1 && !p.keys.length) return t.key;
   return `${p.keys.length ? p.keys.join(", ") : t.key} (${parts.findIndex((x) => x.id === p.id) + 1} of ${parts.length})`;
 }
 
 const subOf = (t: Pick<TaskDto, "subtasks">, key: string | undefined) => t.subtasks?.find((s) => s.key === key) ?? null;
+// The spec part of a spec PR (spec-pr-path.md section 3.1). The lookup by ID takes callers that pass only the ID and the keys.
+const isSpec = (t: Pick<TaskDto, "parts">, p: Pick<TaskPartDto, "id">) => t.parts.some((x) => x.id === p.id && x.kind === "spec");
 const lowerPart = (t: Pick<TaskDto, "parts">, p: Pick<TaskPartDto, "after">) =>
   p.after === null ? null : (t.parts.find((x) => x.id === p.after) ?? null);
 // Each sub-task of the part is done in the tracker.
@@ -1720,7 +1728,7 @@ const reasonOf = (t: TaskDto, p: TaskPartDto) =>
 
 // The label of the part that holds the first reason, else the task key.
 const firstLabel = (t: TaskDto) => {
-  const p = codeParts(t).find((x) => x.id === blockedPart(t));
+  const p = t.parts.find((x) => x.id === blockedPart(t));
   return p ? partLabel(t, p) : t.key;
 };
 
@@ -1737,9 +1745,10 @@ export function questionPart(
 
 // spec.md section 6.20.13, the default focus, first match: the part of the reason; a part ready for its PR click; a part whose lower part
 // merged; a part with a moved base, conflicts, or commits not on the server; the part that the runner builds; the first part that waits
-// for a review. Then the first part that is not merged or dropped, then the first part.
+// for a review. Then the first part that is not merged or dropped, then the first part. The spec part (ord 0) comes first
+// (spec-pr-path.md section 4.3).
 export function defaultFocus(t: TaskDto): TaskPartDto | null {
-  const parts = codeParts(t);
+  const parts = t.parts;
   const b = blockedPart(t);
   const tests: ((p: TaskPartDto) => boolean)[] = [
     (p) => p.id === b,
@@ -1773,8 +1782,26 @@ export type SubRow = {
   hint: string | null;
 };
 
-// self-approved-plans.md section 5.1: a part of a plan without sub-tasks is no sub-task.
-const dropOf = (t: Pick<TaskDto, "subtasks">): Action => ({ kind: "drop", label: t.subtasks ? "Drop this sub-task" : "Drop this part" });
+// self-approved-plans.md section 5.1: a part of a plan without sub-tasks is no sub-task. spec-pr-path.md section 3.3: the drop of the spec
+// part is "Build without a spec PR".
+const dropOf = (t: Pick<TaskDto, "subtasks" | "parts">, p: Pick<TaskPartDto, "id">): Action => ({
+  kind: "drop",
+  label: isSpec(t, p) ? BUILD_WITHOUT : t.subtasks ? "Drop this sub-task" : "Drop this part",
+});
+export const BUILD_WITHOUT = "Build without a spec PR";
+// spec.md section 6.36.1: the texts of the spec part.
+const SPEC_READY = "The plan is ready for colleagues.";
+const OPEN_SPEC: Action = { kind: "open-pr", label: "Open the spec PR…" };
+const GO_SPEC = "Go to the spec PR";
+const START_WITHOUT = "Start without approval";
+// spec-pr-path.md section 3.3: the server drops a planned or declined part and skips an implementing or self_reviewed one (loop.ts drop,
+// skip). null: the spec part takes neither now, or the part is no spec part.
+export function withoutSpec(p: Pick<TaskPartDto, "id" | "kind" | "state">): Action | null {
+  if (p.kind !== "spec") return null;
+  if (p.state === "planned" || p.state === "declined") return { kind: "drop", label: BUILD_WITHOUT, part: p.id };
+  if (p.state === "implementing" || p.state === "self_reviewed") return { kind: "skip", label: BUILD_WITHOUT, part: p.id };
+  return null;
+}
 const trackerMove = (tracker: string): Action => ({ kind: "tracker-move", label: `Move in ${tracker}…` });
 
 // The sentence, the actor, and the row action of a part (spec.md section 6.20.13 table).
@@ -1782,8 +1809,9 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   const R = o.runner;
   const name = partName(t, p);
   const who = p.waiting.length ? listText(p.waiting) : null;
-  const goPr: Action = { kind: "go-pr", label: "Go to the PR" };
-  const drop = dropOf(t);
+  const spec = p.kind === "spec";
+  const goPr: Action = { kind: "go-pr", label: spec ? GO_SPEC : "Go to the PR" };
+  const drop = dropOf(t, p);
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,
@@ -1795,13 +1823,14 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       if (doneInTracker(t, p)) return { text: `Done in ${o.tracker}.`, actor: "No one", action: drop };
       if (p.keys.some((k) => subOf(t, k)?.removed != null))
         return { text: `Removed in ${o.tracker}.`, actor: "You", action: { kind: "drop", label: "Drop" } };
+      if (spec) return { text: "The app adds the plan files next.", actor: "The app", action: drop };
       const lower = lowerPart(t, p);
       const text = p.wait ?? `${R} builds it next.`;
       if (lower?.state === "declined") return { text, actor: "You", action: drop };
       const lowerWho = lower?.waiting.length ? listText(lower.waiting) : "Reviewers";
       if (lower && p.start === "merge" && !FINAL.has(lower.state)) return { text, actor: lowerWho, action: null };
       if (lower && p.start === ON_TOP && WITH_PR.has(lower.state) && !lower.gate?.pass)
-        return { text, actor: lowerWho, action: { kind: "start-now", label: "Start now" } };
+        return { text, actor: lowerWho, action: { kind: "start-now", label: lower.kind === "spec" ? START_WITHOUT : "Start now" } };
       if (codeParts(t).some((x) => x.state === "implementing")) return { text, actor: R, action: null };
       return { text, actor: p.wait ? "Reviewers" : R, action: null };
     }
@@ -1809,12 +1838,14 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       const reason = reasonOf(t, p);
       if (reason?.kind === "held") return { text: "On hold. Its work is kept.", actor: "You", action: null };
       if (reason?.kind === "usage") return { text: usageStatus(reason, R, o.now), actor: reason.armed ? "The app" : "You", action: null };
-      if (reason) return { text: reason.text, actor: "You", action: null };
+      if (reason) return { text: reason.text, actor: "You", action: withoutSpec(p) };
       const s = partStep(t, p.id);
       const work = s && workText(t, s, R);
+      if (spec && !work) return { text: "The app adds the plan files.", actor: "The app", action: null };
       return { text: work || `${R} builds it.`, actor: s && work && APP_AT.has(rowPhase(s)) ? "The app" : R, action: null };
     }
     case "self_reviewed":
+      if (spec) return { text: SPEC_READY, actor: "You", action: OPEN_SPEC };
       return { text: "Ready. Push it and open its PR.", actor: "You", action: { kind: "open-pr", label: OPEN_PR } };
     case "pr_open":
       if (p.adopted) return { text: `In review outside the app: PR #${p.remotePr}.`, actor: who ?? "Reviewers", action: goPr };
@@ -1842,9 +1873,9 @@ function rowHint(p: TaskPartDto, sub: SubtaskDto | null, tracker: string): strin
 }
 
 // The rows in tracker order: each part at its first sub-task, then each sub-task that no part builds. A part that names no listed
-// sub-task comes last.
+// sub-task comes last. The spec part names no sub-task, and its ord 0 puts it first (spec-pr-path.md section 3.1).
 export function subtaskRows(t: TaskDto, o: SubOpts): SubRow[] {
-  const parts = codeParts(t);
+  const parts = t.parts;
   const out: SubRow[] = [];
   const seen = new Set<number>();
   const add = (p: TaskPartDto) => {
@@ -1884,6 +1915,31 @@ export function parentHint(t: TaskDto, tracker: string): string | null {
   if (!parts.length || !parts.every((p) => FINAL.has(p.state)) || !parts.some((p) => p.state === "merged")) return null;
   return `All sub-tasks merged. ${tracker} says ${t.issueStatus ?? "an unknown status"} for ${t.key}.`;
 }
+
+// spec.md sections 6.10 and 6.20.6: the confirm of "Start now" of a part that waits for a review of its lower part. A part on the spec
+// part starts without the approval of the plan.
+export function startNowConfirm(t: TaskDto, p: TaskPartDto): { title: string; text: string; confirm: string } {
+  const name = partName(t, p);
+  const lower = t.parts.find((x) => x.id === p.after);
+  if (lower?.kind === "spec")
+    return {
+      title: `Start ${name} without approval?`,
+      text: "Colleagues have not approved the spec yet. Start building anyway?",
+      confirm: START_WITHOUT,
+    };
+  return {
+    title: `Start ${name} now?`,
+    text: `Colleagues have not approved ${lower ? partName(t, lower) : `the ${t.subtasks ? "sub-task" : "part"} below`} yet. Start ${name} anyway?`,
+    confirm: "Start now",
+  };
+}
+
+// spec.md section 6.36.1: the confirm of "Build without a spec PR". Code part 1 then builds on the target (spec-pr-path.md 4.4).
+export const WITHOUT_SPEC_CONFIRM = {
+  title: "Build without the spec PR?",
+  text: "Colleagues will not review the plan.",
+  confirm: BUILD_WITHOUT,
+} as const;
 
 // spec.md section 6.20.10: what a part whose lower part merged needs next. A squash or another merge needs the update first. A pushed
 // update goes to the server with the move.
@@ -1975,6 +2031,53 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
     };
   const p = shown;
   if (!p) return taskView(t, o);
+  const v = partView(t, p, o, read);
+  return p.kind === "spec" ? specView(t, p, v) : v;
+}
+
+const beforeStop = (more: Action[], a: Action): Action[] => {
+  const at = more.findIndex((x) => x.kind === "stop");
+  return at < 0 ? [...more, a] : [...more.slice(0, at), a, ...more.slice(at)];
+};
+
+// spec-pr-path.md sections 3.3 and 7: the view of the spec part, from the view of a code part in its state. The words name the plan.
+// "Build without a spec PR" shows where the server drops or skips the part, and "Start without approval" starts code part 1 while
+// colleagues review. Stop stays, so a task that waits for its spec PR can stop and close (Q8). "Open the PR again" of a declined spec PR
+// has no route, so Build without a spec PR is the primary there.
+function specView(t: TaskDto, p: TaskPartDto, v: TaskView): TaskView {
+  const relabel = (a: Action): Action =>
+    a.kind === "go-pr" ? { ...a, label: GO_SPEC } : a.kind === "drop" || a.kind === "skip" ? { ...a, label: BUILD_WITHOUT } : a;
+  let primary = v.primary && relabel(v.primary);
+  let status = v.status;
+  // The own review points of the code are no work of the plan.
+  let more = v.more.filter((a) => a.kind !== "fix-points").map(relabel);
+  if (primary?.kind === "open-pr") {
+    primary = OPEN_SPEC;
+    status = SPEC_READY;
+  }
+  const without = withoutSpec(p);
+  // A reason in the row of the part waits behind the first reason (spec.md section 6.25.6). The server skips no part while it runs.
+  if (without && !v.running && !p.blocked && ![primary, ...more].some((a) => a?.kind === without.kind)) more = beforeStop(more, without);
+  if (p.state === "declined" && primary === null) {
+    primary = more.find((a) => a.kind === "drop") ?? null;
+    more = more.filter((a) => a.kind !== "drop");
+  }
+  if ((WITH_PR.has(p.state) || p.state === "declined") && !more.some((a) => a.kind === "stop")) more = [...more, STOP];
+  if (WITH_PR.has(p.state)) {
+    const code = t.parts.find((x) => x.after === p.id && x.state === "planned" && x.start === ON_TOP);
+    if (code && p.state !== "approved" && !p.gate?.pass)
+      more = beforeStop(more, { kind: "start-now", label: START_WITHOUT, part: code.id });
+    // The plain wait of a PR with no comments, pushes, or updates.
+    if (p.state === "pr_open" && primary?.kind === "go-pr" && !v.needsYou) {
+      const why = p.gate && !p.gate.pass ? ` ${p.gate.why}` : p.waiting.length ? ` Waiting for ${waitingFor(p.waiting)}.` : "";
+      status = `Colleagues review the plan as a PR.${why}`;
+    }
+  }
+  return { ...v, status, primary, more };
+}
+
+// The view of the focused part p of a parts plan.
+function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskView {
   const name = partLabel(t, p);
   // A stack plan has no tracker items (self-approved-plans.md section 5.1).
   const extra = t.subtasks ? [trackerMove(o.tracker), read] : [];
@@ -1991,9 +2094,11 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
     bases: p.bases,
     prs: t.prs.filter((r) => r.part === p.id),
   };
+  // codeParts leaves out the spec part, so the view of the spec part names it as its part.
+  const own = { ...o, name, ...(p.kind === "spec" && { part: p }) };
   const base = { detail: null, lines: [], needsYou: false, running: false } satisfies Partial<TaskView>;
   const goPr: Action = { kind: "go-pr", label: "Go to the PR" };
-  const drop = dropOf(t);
+  const drop = dropOf(t, p);
   const b = t.blocked;
   const bp = blockedPart(t);
   if (p.blocked?.kind === "held") return withExtra(heldView(t, p));
@@ -2019,9 +2124,9 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
         screen: "build",
         needsYou: true,
       };
-    return withExtra(taskView(narrow, { ...o, name }));
+    return withExtra(taskView(narrow, own));
   }
-  if (run && run.part === p.id) return withExtra(taskView(narrow, { ...o, name }));
+  if (run && run.part === p.id) return withExtra(taskView(narrow, own));
   switch (p.state) {
     case "planned": {
       const row = partRow(t, p, o);
@@ -2033,11 +2138,12 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
       if (b && b.kind !== "slot")
         return { ...base, status: `${name} waits until you act on ${firstLabel(t)}.`, primary: null, more: [STOP], screen: "build" };
       // Another part can hold the first open row of the task, so this part reads its own row. Hold needs an open row.
-      const own = partStep(t, p.id);
-      const more: Action[] = own && HOLD_AT.has(rowPhase(own)) ? [...holdOf(p.id), STOP] : [STOP];
+      const step = partStep(t, p.id);
+      const more: Action[] = step && HOLD_AT.has(rowPhase(step)) ? [...holdOf(p.id), STOP] : [STOP];
+      const idle = p.kind === "spec" ? `The app adds the plan files of ${name}.` : `${o.runner} builds ${name}.`;
       return {
         ...base,
-        status: own ? stepSentence(narrow, own, o.runner, name) : `${o.runner} builds ${name}.`,
+        status: step ? stepSentence(narrow, step, o.runner, name) : idle,
         primary: null,
         more,
         screen: "build",
@@ -2088,7 +2194,7 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
       screen: "pr",
       needsYou: true,
     };
-  const v = withExtra(taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, { ...o, name }));
+  const v = withExtra(taskView({ ...narrow, state: WITH_PR.has(p.state) ? "ready" : t.state }, own));
   // A part that waits for colleagues says so in the words of its row.
   return v.screen === "pr" && !v.needsYou && v.lines.length === 0 ? { ...v, status: `${name}: ${partRow(t, p, o).text}` } : v;
 }

@@ -280,11 +280,15 @@ const NO_PROPOSAL = "No command change waits for this step.";
 // The changed paths that context/step.md of a repair run lists.
 const REPAIR_PATHS = 200;
 // ps4-plan.md section 4: the texts of Hold, Skip, Start again, and the usage arm.
-const HOLD_WHEN = (ord: number) => `Hold works while Claude builds or fixes part ${ord}.`;
-const HOLD_FIRST = (ord: number) => `Hold part ${ord} first.`;
-const HELD_TEXT = (ord: number) => `Part ${ord} is on hold. Its work is kept.`;
+// part: the partWord of the part.
+const HOLD_WHEN = (part: string) => `Hold works while Claude builds or fixes ${part}.`;
+const HOLD_FIRST = (part: string) => `Hold ${part} first.`;
+const HELD_TEXT = (part: string) => `${upper(part)} is on hold. Its work is kept.`;
 // part-session.md section 9.4: a held part goes on by "Continue with part" only.
-const HELD_GO = (ord: number) => `Part ${ord} is on hold. Continue it from its row.`;
+const HELD_GO = (part: string) => `${upper(part)} is on hold. Continue it from its row.`;
+// spec-pr-path.md section 4.7: the spec part (ord 0) is "<KEY> (plan)" in user texts, as tasks.ts partNames writes it.
+const partWord = (t: Pick<TaskRow, "key">, p: Pick<PartRow, "kind" | "ord">) => (p.kind === "spec" ? `${t.key} (plan)` : `part ${p.ord}`);
+const upper = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
 const NO_ARM = "No resume is armed.";
 // setTimeout takes at most 2^31 - 1 ms.
 const TIMER_MAX_MS = 2 ** 31 - 1;
@@ -1508,7 +1512,7 @@ export function createLoop(opts: LoopOptions) {
         db: c.db,
         review,
         task: c.id,
-        part: { id: c.part.id, ord: c.part.ord },
+        part: { id: c.part.id, ord: c.part.ord, kind: c.part.kind },
         wt: c.wt,
         mode,
         item,
@@ -2269,8 +2273,9 @@ export function createLoop(opts: LoopOptions) {
 
   // spec-pr-path.md section 4.5 and section 8 item 7: docs_json takes the plan files as HEAD of the spec part holds them. HEAD is the only
   // source, so a lost sync after an earlier commit comes back with the next one. Commits that others push to the spec branch are not in
-  // HEAD, and the push of the part refuses them (push.ts staleText).
-  async function syncPlan(c: Ctx) {
+  // HEAD, and the push of the part refuses them (push.ts staleText). merged: an update merged the target into HEAD. A merge that changes the
+  // parts or the Outside Claude list (Q5) leaves docs_json as it is, because the code parts follow the stored parts.
+  async function syncPlan(c: Ctx, merged = false) {
     const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
     const texts: Partial<Record<TaskDoc, string>> = {};
     for (const n of levelDocs(docsLevel(docs))) {
@@ -2279,6 +2284,14 @@ export function createLoop(opts: LoopOptions) {
       const text = head?.replaceAll("\r\n", "\n");
       if (text !== undefined && text !== docs[n]) texts[n] = text;
     }
+    const doc = tickDoc(docsLevel(docs));
+    const next = texts[doc];
+    if (
+      merged &&
+      next !== undefined &&
+      outline(parseDoc(doc, docs[doc] ?? "", docs.parsed.parts)) !== outline(parseDoc(doc, next, docs.parsed.parts))
+    )
+      return;
     if (Object.keys(texts).length && syncDocs(c.db, c.id, texts, now())) c.docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
   }
 
@@ -3803,6 +3816,7 @@ export function createLoop(opts: LoopOptions) {
             text: `Needs you: the tests fail after the update from ${label}.`,
           });
       })();
+      if (spec) await syncPlan(c, true);
       changed(id);
       // Q57: Claude wrote code in a resolve step, so the own review runs. A spec part has no own review.
       phase = "review";
@@ -4250,7 +4264,7 @@ export function createLoop(opts: LoopOptions) {
     const id = t.id;
     const part = parts(db, id).find((p) => p.id === partId);
     if (!part) return { status: 404, error: "Part not found." };
-    if (!onHold(db, partId)) return conflict(db, id, `Part ${part.ord} is not on hold.`);
+    if (!onHold(db, partId)) return conflict(db, id, `${upper(partWord(t, part))} is not on hold.`);
     if (t.state === "stopped" ? t.stopped_from !== "implementing" : t.state !== "implementing")
       return conflict(db, id, TASK_STATE_TEXT[t.state]);
     // Only a build driver in its part loop takes the part. A driver of a follow-up, a setup, or an update, a driver that ends, and a driver
@@ -4363,14 +4377,14 @@ export function createLoop(opts: LoopOptions) {
       if ("status" in t) return t;
       const part = parts(db, id).find((p) => p.id === partId);
       if (!part) return { status: 404, error: "Part not found." };
-      if (onHold(db, partId)) return conflict(db, id, `Part ${part.ord} is on hold already.`);
+      if (onHold(db, partId)) return conflict(db, id, `${upper(partWord(t, part))} is on hold already.`);
       // A waiting message (WP-7) can sit below the run row.
       const open = (db.query(Q.open).all({ part: partId }) as { id: number; kind: string }[]).find(
         (o) => o.kind === "implement" || o.kind === "fix",
       );
       if (t.state !== "implementing" || part.state !== "implementing" || part.blocked_json !== null || !open)
-        return conflict(db, id, HOLD_WHEN(part.ord));
-      const b: TaskBlocked = { kind: "held", step: open.id, part: partId, text: HELD_TEXT(part.ord) };
+        return conflict(db, id, HOLD_WHEN(partWord(t, part)));
+      const b: TaskBlocked = { kind: "held", step: open.id, part: partId, text: HELD_TEXT(partWord(t, part)) };
       db.transaction(() => {
         db.query(Q.hold).run({ id: partId, task: id, b: JSON.stringify(b), now: now() });
         cancelRepairs(db, id, partId, now());
@@ -4397,7 +4411,7 @@ export function createLoop(opts: LoopOptions) {
       if (HAS_PR.has(part.state) || part.state === "declined" || part.state === "merged") return conflict(db, id, "This part has a PR.");
       if (!partMachine.resolveState({ value: part.state, context: { gate: false } }).can({ type: "ABANDON" }))
         return conflict(db, id, `This part is ${PART_STATE_TEXT[part.state].toLowerCase()}.`);
-      if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(part.ord));
+      if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(partWord(t, part)));
       const upper = upperOf(db, t, part);
       if (upper) return conflict(db, id, upper);
       let error: string | null;
@@ -4426,7 +4440,7 @@ export function createLoop(opts: LoopOptions) {
           return null;
         });
       } catch (e) {
-        return conflict(db, id, `The app could not save the work of part ${part.ord}: ${noUrl((e as Error).message)}`);
+        return conflict(db, id, `The app could not save the work of ${partWord(t, part)}: ${noUrl((e as Error).message)}`);
       }
       if (error) return conflict(db, id, error);
       if (taskRow(db, id)?.state === "implementing") kick(db, id);
@@ -4446,10 +4460,10 @@ export function createLoop(opts: LoopOptions) {
       const part = parts(db, id).find((p) => p.id === partId);
       if (!part) return { status: 404, error: "Part not found." };
       if (part.pushed !== null || db.query(Q.pushedPr).get({ part: partId }))
-        return conflict(db, id, `Part ${part.ord} is on the server. It cannot start again.`);
+        return conflict(db, id, `${upper(partWord(t, part))} is on the server. It cannot start again.`);
       if (!partMachine.resolveState({ value: part.state, context: { gate: false, unpushed: true } }).can({ type: "RESTART" }))
         return conflict(db, id, `This part is ${PART_STATE_TEXT[part.state].toLowerCase()}.`);
-      if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(part.ord));
+      if (!partIdle(db, id, partId)) return conflict(db, id, HOLD_FIRST(partWord(t, part)));
       let error: string | null;
       try {
         error = await partWork(id, partId, async () => {
@@ -4476,7 +4490,7 @@ export function createLoop(opts: LoopOptions) {
           })();
         });
       } catch (e) {
-        return conflict(db, id, `The app could not start part ${part.ord} again: ${noUrl((e as Error).message)}`);
+        return conflict(db, id, `The app could not start ${partWord(t, part)} again: ${noUrl((e as Error).message)}`);
       }
       if (error) return conflict(db, id, error);
       if (taskRow(db, id)?.state === "implementing" && free(db, id)) {
@@ -4589,7 +4603,7 @@ export function createLoop(opts: LoopOptions) {
         const all = parts(db, id);
         const held = all.find((p) => p.state === "implementing" && onHold(db, p.id));
         const other = all.some((p) => (p.state === "implementing" && !onHold(db, p.id)) || (partsPlan(t) && p.state === "planned"));
-        if (held && !other) return conflict(db, id, HELD_GO(held.ord));
+        if (held && !other) return conflict(db, id, HELD_GO(partWord(t, held)));
       }
       goOnReason(db, t, b, true);
       return { status: 200, task: dto(db, id) };

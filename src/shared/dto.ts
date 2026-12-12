@@ -2135,9 +2135,10 @@ export type TaskStepDto = {
 };
 
 // GET /api/tasks. A row of the Tasks view. progress: the facts of the status line (spec.md section 6.12, Inbox). part: the ordinal of
-// the first code part that did not merge, 0 before the build. ready: that part waits for its PR. merged: every PR of the task merged.
-// building: the ordinals of the code parts in their build, in order. Several parts can build at the same time (spec.md section 6.20.6).
-// checklist: the open steps outside Claude (task-builder-v2.md section 5.2).
+// the first code part that did not merge, 0 before the build. ready: that part or the spec part waits for its PR. merged: every PR of the
+// task merged. building: the ordinals of the code parts in their build, in order. Several parts can build at the same time (spec.md
+// section 6.20.6). checklist: the open steps outside Claude (task-builder-v2.md section 5.2). spec: the state of the spec part
+// (spec-pr-path.md section 3.3), null without one.
 export type TaskRowDto = {
   id: number;
   project: string;
@@ -2166,6 +2167,7 @@ export type TaskRowDto = {
     building: number[];
     held: number;
     checklist: number;
+    spec: PartState | null;
   };
 };
 

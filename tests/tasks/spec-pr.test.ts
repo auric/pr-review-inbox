@@ -22,7 +22,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { specParts } from "../../src/server/tasks/subtasks";
 import { liveTaskPart } from "../../src/server/tasks/task-pr";
-import { advancePart, SPEC_CI, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import { advancePart, rowDto, SPEC_CI, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
 import { commitStep, openWorktree } from "../../src/server/tasks/worktree";
 import { branchName } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, forgeMerge, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -181,6 +181,8 @@ describe("the spec part build (spec-pr-path.md section 4.2)", () => {
       expect((await s.approve({ size: "large", review: "spec-pr", commands: [] })).status).toBe(200);
       const built = await s.settle();
       expect([built.blocked, partOf(built, 0).state, partOf(built, 1).state]).toEqual([null, "self_reviewed", "planned"]);
+      // The Tasks row: the ready spec part needs the PR click, and the count leaves it out (SP-3).
+      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow).progress).toMatchObject({ spec: "self_reviewed", ready: true, parts: 3 });
     },
     SLOW,
   );
@@ -205,6 +207,7 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       expect(specPr?.description).toContain(`${PLAN}: this PR · ${KEY} (1 of 3): next, builds on this PR`);
       expect(specPr?.description).toContain(`Please keep this branch until ${KEY} (1 of 3) moves to the new target.`);
       expect(s.w.writes).toHaveLength(1);
+      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow).progress).toMatchObject({ spec: "pr_open", ready: false });
       const pushed = partOf(opened.body, 0).pushed as string;
       expect(pushed).toBe(spec.head as string);
       // A PR run of the spec PR reads the plan files of the task (task-pr.ts liveTaskPart).
@@ -420,6 +423,11 @@ describe("an update and a send on the spec part (spec-pr-path.md sections 3.4 an
       expect(await s.post(`/parts/${spec.id}/ci`, { log: "error: the build failed" })).toMatchObject({
         status: 409,
         body: { error: SPEC_CI },
+      });
+      // SP-3: the texts name the spec part, never "part 0".
+      expect(await s.post(`/parts/${spec.id}/restart`)).toMatchObject({
+        status: 409,
+        body: { error: `${PLAN} is on the server. It cannot start again.` },
       });
       expect([s.claudeRuns(), s.w.writes.length]).toEqual([0, 1]);
     },

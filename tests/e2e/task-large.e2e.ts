@@ -121,16 +121,19 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   expect(settings.status).toBe(200);
   await page.reload();
 
-  // 1. The plan screen (AC-SA4): the "Plan review" choice under the large size. The spec PR choice is disabled with its note.
+  // 1. The plan screen (AC-SA4): the "Plan review" choice under the large size. "I approve the plan myself" starts picked, and the
+  // spec PR choice can be picked (spec-pr-path.md section 2).
   await buildTask(page, "PROJ1/sample-repo-2");
   const id = Number(new URL(page.url()).pathname.split("/").pop());
   await expect(primary(page)).toHaveText("Approve the plan", { timeout: 90_000 });
   await expect(page.getByRole("radio", { name: /^Large: the code comes in small PRs/ })).toBeChecked();
   const review = page.getByRole("group", { name: "Plan review" });
-  await expect(review.getByRole("radio", { name: "I approve the plan myself. Colleagues review only the code PRs." })).toBeChecked();
+  const self = review.getByRole("radio", { name: "I approve the plan myself. Colleagues review only the code PRs." });
+  await expect(self).toBeChecked();
   const specPr = review.getByRole("radio", { name: "Colleagues review the plan first, in a spec PR." });
-  await expect(specPr).toBeDisabled();
-  await expect(specPr).toHaveAccessibleDescription("This version cannot open a spec PR yet.");
+  await expect(specPr).toBeEnabled();
+  await specPr.check();
+  await self.check();
   await expect(page.locator('[data-task] [aria-current="step"]')).toHaveText("Plan");
   await expect(page.locator("[data-task]").getByRole("list", { name: "Steps", exact: true })).not.toContainText("Spec review");
   // The local remote has a branch "feature", so a "feature/" branch cannot exist there. The prefix of this task is "task/".
