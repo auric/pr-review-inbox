@@ -238,6 +238,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     originPr: 5,
     profile: "general",
     workflow: null,
+    note: null,
     stoppedFrom: null,
     sizeBy: null,
     targetBranch: "main",

@@ -54,6 +54,7 @@ import { AGENT_PARAMS_RULE, ASK_ONLY_RULE, decideRules, EXPLORER_RULE, type Prof
 import type { RunOutcome } from "../review/claude";
 import { deniedPath, fold } from "../review/edits";
 import { gitEnv } from "../review/git";
+import { withTaskNote } from "../review/instructions";
 import type { ImplementRunStart, InstructionRepo, ReviewJobs } from "../review/jobs";
 import { addUsage, type Ending, failure, judgeTask, usageOf } from "../review/judge";
 import { rootPath } from "../review/paths";
@@ -856,7 +857,8 @@ const CI_LINES = [
 // review points (pushback.md section 6.23.8). repair: a repair run of mode fix (fix-setup-checks.md section 9), with no Edit and no Write.
 // only: the plan folder of a plan edit of the spec part (spec-pr-path.md section 4.5). Its run changes the plan, so it gets none of the
 // lines that send a plan change to the user, no tick line, and no command line. lead: the lead lines of the workflow agents of the run
-// (writing-subagents.md R7). They stand beside EXPLORER_RULE, so a resumed run gets them only from its first prompt.
+// (writing-subagents.md R7). They stand beside EXPLORER_RULE, so a resumed run gets them only from its first prompt. note: the note of
+// the user for the task (withTaskNote). Every shape of the prompt holds it, so an edit reaches a resumed run too.
 export function implementPrompt(
   mode: StepMode,
   specDir: string,
@@ -871,13 +873,16 @@ export function implementPrompt(
   repair = false,
   only?: string,
   lead: string[] = [],
+  note = "",
 ): string {
   // ps6-ps7-plan.md section 1 item 2: only a message run has "Your instructions". The comments stay in context/comments.md, and the
   // build log in context/ci-log.md.
   const comments = mode === "instruct" && session?.purpose === "comments";
   const ci = mode === "instruct" && session?.purpose === "ci";
   const message = mode === "instruct" && !comments && !ci;
-  const user = [...(project ? ['"Project instructions"'] : []), ...(message ? ['"Your instructions"'] : [])];
+  const user = [...(project || note.trim() ? ['"Project instructions"'] : []), ...(message ? ['"Your instructions"'] : [])];
+  const withNote = withTaskNote(project, note);
+  const noteOnly = withTaskNote("", note);
   // part-session.md section 2.19: git does not hold the card, so a plan change of a small plan goes to the user as a question.
   const card = session?.tasksFile === CARD_TICK;
   const plan = card
@@ -1027,8 +1032,18 @@ export function implementPrompt(
     const ask = REPAIR_LINES(shell !== null);
     return (
       session?.resume != null
-        ? [...own, ...rules, "", `# Run ${session.resume}: ${PURPOSE_TITLE.repair}`, "", ...ask, "", "- Mode: repair"]
-        : [...own, ...ask, ...rules, "", "- Mode: repair", ...(project ? ["", project.trimEnd()] : [])]
+        ? [
+            ...own,
+            ...rules,
+            "",
+            `# Run ${session.resume}: ${PURPOSE_TITLE.repair}`,
+            "",
+            ...ask,
+            "",
+            "- Mode: repair",
+            ...(noteOnly ? ["", noteOnly] : []),
+          ]
+        : [...own, ...ask, ...rules, "", "- Mode: repair", ...(withNote ? ["", withNote.trimEnd()] : [])]
     ).join("\n");
   }
   // part-session.md section 2.2: the rules digest of a resumed run, then the purpose of this run. The command lines of each run come
@@ -1056,6 +1071,7 @@ export function implementPrompt(
       ...(mode === "implement" ? ["Go on with the open tasks of ./context/step.md."] : modeLines),
       "",
       modeLine,
+      ...(noteOnly ? ["", noteOnly] : []),
       ...tail,
     ].join("\n");
   // part-session.md section 2.3 item 5 (build-redesign.md section 7, item 3).
@@ -1118,7 +1134,7 @@ export function implementPrompt(
     "In coverage, list what you read, what you skipped, and what was not available.",
     "",
     modeLine,
-    ...(project ? ["", project.trimEnd()] : []),
+    ...(withNote ? ["", withNote.trimEnd()] : []),
     ...tail,
   ].join("\n");
 }
@@ -1855,7 +1871,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     base: i.base ?? row?.base_commit ?? last,
     context,
     instructions: instructionRepos(db, i.task, i.allow),
-    prompt: (project, lines) =>
+    prompt: (project, lines, note) =>
       implementPrompt(
         i.mode,
         i.specDir,
@@ -1872,6 +1888,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         i.repair === true,
         i.only,
         team ? leadLines(team.agents, { mode: i.mode, ask: i.shell?.mode === "allowlist" }) : [],
+        note ?? "",
       ),
     maxTurns: i.mode === "implement" ? (session?.turns ?? RUN_LIMITS.sessionTurns.def) : STEP_TURNS[i.mode],
     // part-session.md section 2.10: no step time. The process cap stays.

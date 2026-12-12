@@ -256,6 +256,8 @@ export type TaskAction =
   | { kind: "hold" | "skip" | "restart"; part: number }
   // ps5-plan.md D1: "Change the limit" sets the line limit of the task.
   | { kind: "limit"; lineBudget: number }
+  // The note of the next runner steps. An empty text removes the note.
+  | { kind: "note"; note: string }
   | { kind: "change"; step: number; accept: boolean }
   | { kind: "pr"; part: number; reviewers: string[] }
   // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit".
@@ -327,6 +329,8 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.reopen.$post({ param, json: { version } }));
     case "limit":
       return read(await tasks.limit.$post({ param, json: { version, lineBudget: a.lineBudget } }));
+    case "note":
+      return read(await tasks.note.$put({ param, json: { version, note: a.note } }));
     case "change":
       return read(
         await tasks["spec-change"][":step"].$post({ param: { ...param, step: String(a.step) }, json: { version, accept: a.accept } }),

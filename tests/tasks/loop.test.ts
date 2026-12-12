@@ -14,6 +14,7 @@ import { store, taskFileDir } from "../../src/server/context/attachments";
 import { DEFAULT_PROFILE, obligationRules, profileOf, RISK_BLOCK_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/context-files";
 import { git, gitEnv } from "../../src/server/review/git";
+import { TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { cutJson, madeSet, mainPath, PATCH_LOST, type StepOutcome, startStep } from "../../src/server/tasks/implement";
@@ -123,6 +124,51 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       expect(s.part().lines).toBe((await changedLines(w, s.base, s.part().head as string, LOCK_GLOBS)).lines);
       // Live events for the UI.
       expect(s.events.some((e) => e.event === "changed" && JSON.stringify(e.data).includes(`"tasks":[${s.task}]`))).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "066_task_note.sql: the build, fix, critic, and own review runs of the part read the note of the task after the project instructions",
+    async () => {
+      const s = await setup();
+      s.db.query("UPDATE task SET note = $note WHERE id = $id").run({ id: s.task, note: "Read the ponytail skill first." });
+      await s.build();
+      const calls = s.runCalls();
+      expect(calls.map(s.modeOf)).toEqual(["build", "fix", "review", "review"]);
+      const section = `## Note from the user for this task\n\n${TASK_NOTE_TRUST}\n\nRead the ponytail skill first.`;
+      for (const c of calls) expect(c.stdin).toContain(section);
+      // The own review keeps "Your instructions" for the PR note, which a task part does not have.
+      expect(calls[3]?.stdin).toContain(`${section}\n\n# Your instructions`);
+    },
+    SLOW,
+  );
+
+  test(
+    "066_task_note.sql: a note edit during the build run raises the task version, the loop ends as before, and the later runs read the new note",
+    async () => {
+      const s = await setup({ seq: { "implement:build": [{ waitFile: "go-note", writes: [TEST_FILE, TODO], ticks: TICK }] } });
+      s.db.query("UPDATE task SET note = 'Old note.' WHERE id = $id").run({ id: s.task });
+      s.loop.build(s.db, s.task);
+      await until(() => s.runCalls().length === 1);
+      // The same write as PUT /api/tasks/:id/note (tasks.ts note, patch).
+      s.db.query("UPDATE task SET note = 'New note.', version = version + 1 WHERE id = $id").run({ id: s.task });
+      writeFileSync(join(s.root, "go-note"), "");
+      await s.loop.idle(s.task);
+      expect(s.flow()).toEqual([
+        "check:base:ok",
+        "implement:build:ok",
+        "check:checks:failed",
+        "fix:checks:ok",
+        "check:checks:ok",
+        "commit:build:ok",
+        "review:critic:ok",
+        "review:review:ok",
+      ]);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      const [build, ...later] = s.runCalls();
+      expect(build?.stdin).toContain("Old note.");
+      for (const c of later) expect([c.stdin.includes("New note."), c.stdin.includes("Old note.")]).toEqual([true, false]);
     },
     SLOW,
   );
@@ -610,12 +656,15 @@ describe("the loop of one part (spec.md section 6.7)", () => {
           verify: [{ verify: { verdicts: [verdict], coverage: NO_COVERAGE } }],
         },
       });
+      // 066_task_note.sql: the verify phase of the own review reads the note too.
+      s.db.query("UPDATE task SET note = 'Read the ponytail skill first.' WHERE id = $id").run({ id: s.task });
       await s.build();
       expect(s.blocked()).toBeNull();
       expect(s.part().state).toBe("self_reviewed");
       // A review with no finding and one risk starts the check.
       expect(s.runCalls().map(s.modeOf)).toEqual(["build", "fix", "review", "review", "verify"]);
       const check = s.runCalls().find((c) => s.modeOf(c) === "verify") as Call;
+      expect(check.stdin).toContain(`## Note from the user for this task\n\n${TASK_NOTE_TRUST}\n\nRead the ponytail skill first.`);
       expect(check.context["candidates.md"]?.match(/^## \w+ \d+$/gm)).toEqual(["## Risk 1"]);
       expect(check.agents?.["rl-main"]?.prompt).toContain(`\n${RISK_BLOCK_RULES[0]}\n`);
       const summaries = (

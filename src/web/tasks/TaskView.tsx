@@ -62,6 +62,7 @@ import {
   gitNote,
   goneBase,
   NO_MERGE,
+  noteEditable,
   openQuestions,
   overLimit,
   parentHint,
@@ -102,6 +103,7 @@ import { AnsweredList, QuestionsForm } from "./Questions";
 import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
+import { TaskNote } from "./TaskNote";
 import { TellClaude } from "./TellClaude";
 import { TimeLimitDialog } from "./TimeLimitDialog";
 
@@ -739,6 +741,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
             Repository settings
           </a>
         </div>
+        <TaskNote
+          key={t.id}
+          note={t.note}
+          runner={runner}
+          editable={noteEditable(t)}
+          onSave={(note) => act.mutateAsync({ kind: "note", note })}
+        />
         <StepStrip steps={stripSteps(t)} />
         <div className="grid gap-0.5">
           {subRows.length > 0 && focused && (

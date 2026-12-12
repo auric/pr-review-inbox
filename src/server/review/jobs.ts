@@ -198,7 +198,7 @@ import { prFixes } from "./fix-routes";
 import { gitEnv } from "./git";
 import { gitMcpServer } from "./git-mcp";
 import { createImprover } from "./improve";
-import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRefs, readRepos, treeReader } from "./instructions";
+import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRefs, readRepos, treeReader, withTaskNote } from "./instructions";
 import {
   addUsage,
   type CandidateLink,
@@ -525,7 +525,8 @@ export type ImplementRunStart = {
   base: string;
   context: Map<string, string | Uint8Array>;
   instructions: InstructionRepo[];
-  prompt: (instructions: string, lines: { skills: string[]; mcp: string[]; always?: string[] }) => string;
+  // note: the note of the task at the start of the run (066_task_note.sql).
+  prompt: (instructions: string, lines: { skills: string[]; mcp: string[]; always?: string[] }, note: string | null) => string;
   maxTurns: number;
   timeoutMs: number;
   // spec.md section 6.21: the Bash tool of the step. Absent: no Bash.
@@ -2405,7 +2406,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: t.prompt(ws.sourceHead, instructions.text),
+        prompt: t.prompt(ws.sourceHead, withTaskNote(instructions.text, taskRow(j.db, t.task)?.note)),
         schema: t.schema,
         main: withMcp(withSkills(t.explorer ? withExplorer(t.agent) : t.agent, skills.folders, skills.always, true), tools.used),
         maxTurns: t.maxTurns,
@@ -2501,7 +2502,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 cwd,
                 appDir: join(run, "app"),
                 mcpServers,
-                prompt: t.prompt(instructions, lines),
+                prompt: t.prompt(instructions, lines, taskRow(j.db, t.task)?.note ?? null),
                 schema: implementJsonSchema(),
                 maxTurns: t.maxTurns,
                 model: j.profile.model,
@@ -2585,12 +2586,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     notify(j.id, undefined, t.task);
     if (j.cancelled) return cancelledEnding();
     const changed = parseDiff(ws.diff);
-    const instructions = await loadInstructions(
+    const loaded = await loadInstructions(
       j,
       ws,
       t,
       changed.flatMap((f) => [f.path, f.oldPath].filter((p): p is string => p !== null)),
     );
+    // The note goes to the prompts only. The "Project rules" module still needs project instructions.
+    const instructions = { ...loaded, text: withTaskNote(loaded.text, taskRow(j.db, t.task)?.note) };
     if (j.cancelled) return cancelledEnding();
     const profile = j.profile;
     const tools = await profileServers(j, profile, ws.repo, t);
@@ -2611,7 +2614,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       history: t.files.some((f) => f.name === "history.md"),
       questions: false,
       rereview: false,
-      instructions: instructions.text !== "",
+      instructions: loaded.text !== "",
       goal: true,
       prContext: false,
       notes: false,

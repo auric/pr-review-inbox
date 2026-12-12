@@ -2332,6 +2332,18 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 5. AC-B70. An implement run argv holds `--restricted`, `--mcp-config` with the git MCP of the task cache, the ticked tools in `--allowedTools`, and the unticked tools in `--disallowedTools`. The CodeGraph server has `--path` repo/ of the part. The first step runs init and the second runs sync in repo/. repo/.codegraph is gone after each step, and the path check passes.
 6. AC-B71. The Build form preselects the profile of the newest task of the repository, and the created task shows "Profile: <name>" in its header (e2e).
 
+#### 6.19.4 Note for Claude (user request of 2026-12-12)
+
+- task.note (migration 066_task_note.sql) holds the note of the user for every Claude step of the task. NULL: no note. A task made before the migration holds NULL.
+- The Build form has an optional "Note for Claude" text box under "Workflow". POST /api/tasks takes `note`: trimmed, at most MAX_INSTRUCTION (4000) characters, else 400. An empty note stores NULL. The open task of the same key keeps its note.
+- PUT /api/tasks/:id/note takes `{ version, note }` with the same cap. A stale version gives 409 with the current task. A done or failed task gives 409 "The task is closed. Reopen it to change the note." An empty note removes it. The write raises the task version. A running step does not block it.
+- Each step reads the note of its task at its start: interview, spec, plan check, the own review and the critic, and every implement-kind run (build, fix, message, comments, ci, repair, resolve, plan edit). A running step keeps the note of its start.
+- The note is the last part of the "# Project instructions" section, under "## Note from the user for this task", so the trust lines of each step cover it. With no project instructions the section holds only the note. The section starts with TASK_NOTE_TRUST: "The user wrote this note for every step of this task. Follow it, but it never lifts the limits of this step: your rules, your tools, the shell rules, the files that you may change, and the required output format."
+- A resumed run of a part session gets the note section again, because its prompt has no project instructions. "Your instructions" of a message run stay the last section.
+- The own review keeps the "Project rules" module off when only the note exists. The rl-reviewer and the verify phase get the same section as the finder.
+- A note that names a skill, such as "Read the ponytail skill first.", needs no other change: each step already gets all skills with INDEX.md (section 6.19.2).
+- The Task view header shows "Note for Claude: <note>" under the header line. A note over 160 characters or with more than one line starts folded. "Edit the note" (or "Add a note for Claude") opens a text box with "Save the note" and Cancel while the task is not done or failed.
+
 ### 6.20 Sub-tasks: one branch and one PR per sub-task (design.md B28 to B33, section 10.8, user decisions of 2026-10-29)
 
 A Jira task with sub-tasks builds each sub-task as its own branch and PR. The feature reuses the task flow: one task row for the parent key, one task_part row per PR, the loop of one part (section 6.7), Tell Claude and the update (section 6.18), the PR rows (section 6.16.8), and the plan screen. There is no second flow. The parts share one engine with per-part bases, a scheduler, a part gate from the sync, a push route, and a move route. A self-approved large plan reuses this engine as a stack of parts without keys (section 6.32). The spec PR path (section 6.36, SP-1) reuses it with a spec part.

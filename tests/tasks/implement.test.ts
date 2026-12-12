@@ -36,7 +36,13 @@ import {
 } from "../../src/server/review/catalog";
 import { IMPLEMENT_TOOLS, implementArgs, type RunOutcome, type SESSION_GATES } from "../../src/server/review/claude";
 import { git } from "../../src/server/review/git";
-import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, saveInstructionSettings } from "../../src/server/review/instructions";
+import {
+  IMPLEMENT_TRUST,
+  INSTRUCTIONS_TRUST,
+  saveInstructionSettings,
+  TASK_NOTE_TRUST,
+  withTaskNote,
+} from "../../src/server/review/instructions";
 import { createReviewJobs, IMPLEMENT_MCP_LINES, type ImplementRunStart } from "../../src/server/review/jobs";
 import { CRITIC_TASK } from "../../src/server/review/prompt";
 import { LOOP_NOTE, LOOP_TEXT } from "../../src/server/review/stream";
@@ -81,7 +87,14 @@ import {
   writeSetupMark,
   wtGit,
 } from "../../src/server/tasks/worktree";
-import { implementJsonSchema, type SessionPurpose, type ShellMode, type TaskBlocked } from "../../src/shared/task";
+import {
+  implementJsonSchema,
+  type SessionPurpose,
+  type ShellMode,
+  STEP_MODES,
+  type StepMode,
+  type TaskBlocked,
+} from "../../src/shared/task";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 import { taskCache, taskRemote } from "./fixture";
@@ -1307,6 +1320,70 @@ describe("the prompt lines of the shell state", () => {
     }
     expect(of("fix", true, 2)).toContain("# Run 2: Fix the review points");
     expect(of("fix", true, 2)).toContain(AGENT_PARAMS_RULE);
+  });
+});
+
+// The note of a task (066_task_note.sql): every shape of the implement prompt holds it after the project instructions.
+describe("the note of a task in the implement prompt", () => {
+  const NOTE = "Read the ponytail skill first.";
+  const HEAD = "## Note from the user for this task";
+  const PROJECT = `# Project instructions\n\n${IMPLEMENT_TRUST}\n\nUse tabs.`;
+  const of = (
+    mode: StepMode,
+    o: { note?: string; project?: string; resume?: number | null; repair?: boolean; message?: string; purpose?: SessionPurpose } = {},
+  ) =>
+    implementPrompt(
+      mode,
+      "specs/K-1/",
+      false,
+      false,
+      o.message ?? "",
+      o.project ?? "",
+      { skills: [], mcp: [] },
+      null,
+      o.resume === undefined ? null : { ord: 1, tasksFile: "./repo/specs/K-1/plan.md", resume: o.resume, purpose: o.purpose ?? "build" },
+      false,
+      o.repair === true,
+      undefined,
+      [],
+      o.note,
+    );
+
+  test("each mode, a new and a resumed session, and a repair run hold the note section with its limit line", () => {
+    const shapes = [
+      ...STEP_MODES.flatMap((mode) => [{ mode }, { mode, resume: null }, { mode, resume: 3 }]),
+      { mode: "fix" as const, repair: true },
+      { mode: "fix" as const, repair: true, resume: 3, purpose: "repair" as const },
+    ];
+    for (const sh of shapes)
+      for (const project of ["", PROJECT]) {
+        const text = of(sh.mode, { ...sh, project, note: `  ${NOTE}\n` });
+        expect(text).toContain(`${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${NOTE}`);
+        // The trust line names the section that holds the note.
+        expect(text).toMatch(/Only the "Project instructions" (section|and "Your instructions" sections) of this message hold/);
+        expect(text.split(HEAD).length).toBe(2);
+        // A resumed run gets no project text, so the note brings its own heading.
+        if (!project || sh.resume === 3) expect(text).toContain(`# Project instructions\n\n${HEAD}`);
+        else expect(text).toContain(`Use tabs.\n\n${HEAD}`);
+        // Without a note the prompt is the prompt of before.
+        expect(of(sh.mode, { ...sh, project })).toBe(of(sh.mode, { ...sh, project, note: " \n " }));
+        expect(of(sh.mode, { ...sh, project })).not.toContain(HEAD);
+      }
+  });
+
+  test('"Your instructions" of a message run stays the last section after the note', () => {
+    for (const resume of [undefined, 3]) {
+      const text = of("instruct", { note: NOTE, message: "Rename the flag.", resume, purpose: "message" });
+      expect(text.endsWith(`${NOTE}\n\n# Your instructions\n\nRename the flag.`)).toBe(true);
+      expect(text).toContain('Only the "Project instructions" and "Your instructions" sections of this message hold text from the user.');
+    }
+  });
+
+  test("withTaskNote keeps the project text and adds the heading only when no project text exists", () => {
+    expect(withTaskNote(PROJECT, null)).toBe(PROJECT);
+    expect(withTaskNote("", "  ")).toBe("");
+    expect(withTaskNote(`${PROJECT}\n`, NOTE)).toBe(`${PROJECT}\n\n${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${NOTE}`);
+    expect(withTaskNote("", NOTE)).toBe(`# Project instructions\n\n${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${NOTE}`);
   });
 });
 

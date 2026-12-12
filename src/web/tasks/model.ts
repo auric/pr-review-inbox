@@ -1703,6 +1703,18 @@ export const workflowHelp = (id: string, runner: string) =>
     ? `${runner} builds, fixes, and follows your instructions with agents that write files and run commands. Most agents use Opus, so a step can cost more.`
     : `${runner} builds, fixes, and follows your instructions itself.`;
 
+// ---------- The note of a task (066_task_note.sql) ----------
+
+export const noteHelp = (runner: string, tracker: string) =>
+  `${runner} reads this note in every step of the task. Use it for rules that the ${tracker} task does not hold, for example: Read the ponytail skill first.`;
+export const noteEditHelp = (runner: string) =>
+  `${runner} reads the new note from the next step that starts. A running step keeps its note.`;
+// A note longer than NOTE_FOLD characters, or with more than one line, starts folded in the Task view header.
+export const NOTE_FOLD = 160;
+export const noteFolds = (note: string) => note.length > NOTE_FOLD || note.includes("\n");
+// PUT /api/tasks/:id/note refuses a closed task, so its header shows the note without the edit action.
+export const noteEditable = (t: Pick<TaskDto, "state">) => t.state !== "done" && t.state !== "failed";
+
 // ---------- Pick a base branch (spec.md section 6.16.7) ----------
 
 // The repository whose base the pre-flight did not find, for the base picker under the status. null: no such reason.

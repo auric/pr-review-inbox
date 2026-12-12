@@ -7,19 +7,31 @@
 import { CircleAlert, Menu, Plus } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
-import { subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
+import { MAX_INSTRUCTION, subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
 import { useMeta } from "../meta";
 import { RunnerNote } from "../review/RunnerNote";
 import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
 import { readIssue, useRepoSearch, useTaskProfile, useTaskRepos } from "./data";
-import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount, taskGroups, WORKFLOW_CHOICES, workflowHelp } from "./model";
+import {
+  fileChoices,
+  firstPicks,
+  noteHelp,
+  repoChoices,
+  rowStatus,
+  subtaskCount,
+  taskGroups,
+  WORKFLOW_CHOICES,
+  workflowHelp,
+} from "./model";
 import { RepoField } from "./RepoField";
 
 const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
@@ -159,6 +171,7 @@ function NewTask(props: {
   const [picked, setPicked] = useState<{ repo: string; profile: string } | null>(null);
   // writing-subagents.md R8: the select starts at App steps. The preselect comes with AW3.
   const [workflow, setWorkflow] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issue, setIssue] = useState<TaskIssueDto | null>(null);
@@ -229,6 +242,7 @@ function NewTask(props: {
     setIssue(null);
     setError(null);
     setWorkflow("");
+    setNote("");
   };
   return (
     <form
@@ -263,6 +277,7 @@ function NewTask(props: {
             files: rows.flatMap((r) => (picks.has(r.id) ? [r.id] : [])),
             profile,
             ...(workflow && { workflow }),
+            ...(note.trim() && { note: note.trim() }),
             ...(subList.length > 0 && { subtasks: withSubs }),
             ...(withSubs && {
               subtaskFiles: openSubs.flatMap((s) => {
@@ -358,6 +373,25 @@ function NewTask(props: {
           {workflowHelp(workflow, props.runner)}
         </p>
       </div>
+      <Field className="gap-1">
+        <FieldLabel htmlFor="new-task-note" className="text-sm font-normal text-ink-2">
+          Note for {props.runner} (optional)
+        </FieldLabel>
+        <Textarea
+          id="new-task-note"
+          name="note"
+          rows={2}
+          spellCheck
+          value={note}
+          maxLength={MAX_INSTRUCTION}
+          aria-describedby="new-task-note-help"
+          className="field-sizing-fixed resize-y bg-pane text-sm leading-normal"
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <FieldDescription id="new-task-note-help" className="text-xs">
+          {noteHelp(props.runner, props.tracker)} You can change the note on the task screen later.
+        </FieldDescription>
+      </Field>
       <p aria-live="polite" className="sr-only">
         {read ? `${read.key}: ${rows.length === 1 ? "1 attachment" : `${rows.length} attachments`}.` : ""}
       </p>

@@ -595,6 +595,8 @@ export type TaskRow = {
   subtasks: number;
   // writing-subagents.md R6: the workflow pin (agents.ts WorkflowPin). null: App steps.
   workflow_json: string | null;
+  // The note of the user for every Claude step (066_task_note.sql). null: no note.
+  note: string | null;
 };
 
 const Q = {
@@ -602,8 +604,8 @@ const Q = {
   open: "SELECT * FROM task WHERE project = $project AND repo = $repo AND key = $key AND state NOT IN ('done', 'failed')",
   list: "SELECT * FROM task WHERE $all OR state NOT IN ('done', 'failed') ORDER BY updated_at DESC, id DESC LIMIT 200",
   insert: `INSERT INTO task (project, repo, key, title, origin_pr, state, target_branch, spec_dir, issue_json, profile, subtasks,
-      workflow_json, created_at, updated_at)
-    VALUES ($project, $repo, $key, $title, $origin, $state, $target, $spec_dir, $issue, $profile, $subtasks, $workflow, $now, $now)
+      workflow_json, note, created_at, updated_at)
+    VALUES ($project, $repo, $key, $title, $origin, $state, $target, $spec_dir, $issue, $profile, $subtasks, $workflow, $note, $now, $now)
     RETURNING id`,
   // spec.md section 6.20.5: the part rows of an approved sub-task plan. ord: the plan part number; a tracked PR comes after the parts.
   insertPart: `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, remote_pr, state, keys_json, start_mode, spec_dir, adopted,
@@ -865,7 +867,7 @@ export function syncDocs(db: Database, id: number, texts: Partial<Record<TaskDoc
 
 type Patch = Partial<
   Record<
-    "blocked_json" | "docs_json" | "estimate_json" | "size" | "size_by" | "base_commit" | "settings_json" | "target_branch",
+    "blocked_json" | "docs_json" | "estimate_json" | "size" | "size_by" | "base_commit" | "settings_json" | "target_branch" | "note",
     string | null
   >
 >;
@@ -1752,6 +1754,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     originPr: t.origin_pr,
     profile: t.profile,
     workflow: pinOf(t.workflow_json)?.name ?? null,
+    note: t.note,
     stoppedFrom: t.stopped_from,
     sizeBy: t.size_by,
     targetBranch: t.target_branch,
@@ -2568,6 +2571,7 @@ export function createTaskService(opts: TaskServiceOptions) {
           profile: input.profile ?? preselectProfile(db, list, input.project, input.repo),
           subtasks: withSubtasks ? 1 : 0,
           workflow: pin && JSON.stringify(pin),
+          note: input.note || null,
           now: fetchedAt,
         }) as { id: number };
         saveMainRepo(db, { id: row.id, project: input.project, repo: input.repo }, branch, null, fetchedAt);
@@ -3380,6 +3384,19 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
+  // PUT /api/tasks/:id/note: the note of the next Claude steps. A running step keeps the note of its start, so no busy check applies.
+  function note(db: Database, id: number, input: { version: number; note: string }): TaskResult {
+    const t = taskRow(db, id);
+    if (!t) return { status: 404, error: "Task not found." };
+    if (t.version !== input.version) return conflict(db, t, TASK_CHANGED);
+    if (t.state === "done" || t.state === "failed") return conflict(db, t, "The task is closed. Reopen it to change the note.");
+    const next = input.note || null;
+    if (t.note === next) return { status: 200, task: taskDto(db, t) };
+    patch(db, id, t.version, { note: next }, now());
+    changed(id);
+    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
   // POST /api/tasks/:id/reopen (spec.md section 6.35): Undo of Close, and "Reopen the task". The task goes back to the state before
   // Close with its reason, its held parts, and stopped_from. The route then syncs the part PRs, because the sync skips a done task.
   function reopen(db: Database, id: number, input: { version: number }): TaskResult {
@@ -3665,6 +3682,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     resume,
     close,
     reopen,
+    note,
     external,
     writableList,
     get(db: Database, id: number): TaskDto | null {

@@ -1754,6 +1754,8 @@ export const taskCreateInput = z.object({
     .optional(),
   // docs/plans/review-v2/writing-subagents.md R6: the workflow that the task pins, such as "preset". Absent: App steps.
   workflow: z.string().min(1).max(64).optional(),
+  // The note of the user for every Claude step of the task. Empty or absent: no note.
+  note: z.string().trim().max(MAX_INSTRUCTION).optional(),
 });
 // GET /api/tasks/profile: the profile that the Build form preselects for a repository (spec.md section 6.2).
 export const taskProfileInput = z.object({ project: repoName, repo: repoName });
@@ -1888,6 +1890,8 @@ export const specChangeInput = z.object({ version, accept: z.boolean() });
 // POST /api/tasks/:id/stop, /close, /parts/:part/fix ("Fix these too"), /parts/:part/update, /parts/:part/update/undo (spec.md section
 // 6.18.6), and the other part actions.
 export const taskVersionInput = z.object({ version });
+// PUT /api/tasks/:id/note: the note of the user for the next Claude steps. An empty text removes the note.
+export const taskNoteInput = z.object({ version, note: z.string().trim().max(MAX_INSTRUCTION) });
 // POST /api/tasks/:id/resume (build-redesign.md section 2.2). Absent option: Continue applies the Continue rule. ps4-plan.md section 4:
 // "leave" restores the reason before a follow-up in ready, "disarm" cancels an armed usage resume, and part names a held part.
 // ps5-plan.md D3: "without" is "Go on without these fixes" of the reason blocker. D2: "setup" is "Run setup again" of the part in part.
@@ -2294,6 +2298,8 @@ export type TaskDto = TaskRowDto & {
   profile: ProfileId | null;
   // The name of the pinned workflow (writing-subagents.md R6). null: App steps.
   workflow: string | null;
+  // The note of the user for every Claude step. null: no note.
+  note: string | null;
   stoppedFrom: TaskState | null;
   sizeBy: SizeSource | null;
   targetBranch: string;

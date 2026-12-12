@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 62;
+const LATEST = 63;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1838,7 +1838,7 @@ test("AC-B303: migration from a version-49 database keeps the task and part rows
     const after = ["task", "task_part", "task_step"].map((n) => db.query(`SELECT * FROM ${n} ORDER BY id`).all());
     const [task, part, steps] = before as [object[], unknown[], object[]];
     expect(after).toEqual([
-      task.map((r) => ({ ...r, closed_from: null, workflow_json: null })),
+      task.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null })),
       part,
       steps.map((r) => ({ ...r, cut_json: null })),
     ]);
@@ -1989,7 +1989,7 @@ test("migration from a version-53 database keeps the task rows and adds an empty
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(db.query("SELECT * FROM task").all()).toEqual(before.map((r) => ({ ...r, closed_from: null, workflow_json: null })));
+    expect(db.query("SELECT * FROM task").all()).toEqual(before.map((r) => ({ ...r, closed_from: null, workflow_json: null, note: null })));
     expect(db.query("SELECT COUNT(*) AS n FROM task_external").get()).toEqual({ n: 0 });
     const add = (ord: number, state: string, planTask: string | null, by: string | null = null, task = 1) =>
       db
@@ -2147,7 +2147,7 @@ test("AC-B471: migration from a version-59 database keeps the task rows with clo
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, closed_from: null, workflow_json: null })));
+    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, closed_from: null, workflow_json: null, note: null })));
     for (const state of ["spec_pr_open", "ready", "stopped"]) db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state });
     for (const state of ["done", "implementing", "interview"])
       expect(() => db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state })).toThrow();
@@ -2192,6 +2192,31 @@ test("migration from a version-61 database keeps the question rows; an answered 
     db.run("UPDATE task_question SET part = 2, state = 'assumed', blocking = 0 WHERE id = 4");
     db.run("DELETE FROM task_part WHERE id = 2");
     expect(db.query("SELECT id, part, state FROM task_question WHERE id = 4").get()).toEqual({ id: 4, part: null, state: "assumed" });
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- The note of a task (066_task_note.sql) ----------
+
+test("migration from a version-62 database keeps the task rows with note null, and note takes a text", () => {
+  const path = join(dir, "v62.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "066");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 62");
+  old.exec(`INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+    VALUES (1, 'PROJ', 'app', 'ABC-1', 'T', 'interview', 'main', 'specs/ABC-1/', 1, 1)`);
+  const tasks = old.query("SELECT * FROM task").all() as object[];
+  expect(tasks.every((t) => !("note" in t))).toBe(true);
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, note: null })));
+    db.query("UPDATE task SET note = $note WHERE id = 1").run({ note: "Read the ponytail skill first." });
+    expect(db.query("SELECT note FROM task WHERE id = 1").get()).toEqual({ note: "Read the ponytail skill first." });
   } finally {
     db.close();
   }

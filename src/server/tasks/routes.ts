@@ -43,6 +43,7 @@ import {
   taskLimitInput,
   taskListInput,
   taskMoveInput,
+  taskNoteInput,
   taskPlanAgainInput,
   taskPlanInput,
   taskPointerInput,
@@ -362,6 +363,15 @@ export function createTaskRoutes(opts: {
       })
       // spec.md section 6.35: the sync skips a done task, so a part PR that merged or declined while the task was closed moves its part
       // now. Nothing goes to the forge or the tracker.
+      .put(
+        "/tasks/:id/note",
+        idParam,
+        body(taskNoteInput, `Give the task version and at most ${MAX_INSTRUCTION} characters of text.`),
+        (c) => {
+          const db = openDb();
+          return db ? answer(c, tasks.note(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
+        },
+      )
       .post("/tasks/:id/reopen", idParam, body(taskVersionInput, "Give the task version."), (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);

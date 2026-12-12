@@ -15,6 +15,7 @@ import { LIST_CHANGED } from "../../src/server/context/routes";
 import { createLive } from "../../src/server/live";
 import { EXPLORER_RULE, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { git, gitEnv } from "../../src/server/review/git";
+import { TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
@@ -31,6 +32,7 @@ import {
   rowDto,
   setBlocked,
   setSettings,
+  TASK_CHANGED,
   type TaskRow,
   taskDto,
   taskRow,
@@ -353,6 +355,63 @@ describe("the workflow pin of a task", () => {
       expect([plain.status, plain.body.workflow]).toEqual([201, null]);
       expect((taskRow(h.db, plain.body.id) as TaskRow).workflow_json).toBeNull();
       await h.settle();
+    },
+    SLOW,
+  );
+});
+
+// The note of a task (066_task_note.sql): Build stores it, PUT /api/tasks/:id/note changes it, and each step reads it at its start.
+describe("the note of a task", () => {
+  const HEAD = "## Note from the user for this task";
+  const section = (note: string) => `${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${note}`;
+
+  test(
+    "Build stores the trimmed note, the interview reads it, an edit during a step reaches the next step, a stale version gives 409, and a closed task refuses",
+    async () => {
+      const h = await setup();
+      await h.connectJira();
+      const body = { project: "PROJ", repo: "repo", key: ISSUE_KEY, originPr: h.pr };
+      expect((await h.create({ ...body, note: "x".repeat(4001) })).status).toBe(400);
+      expect(h.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({ n: 0 });
+      const c = await h.create({ ...body, note: "  Read the ponytail skill first.\n" });
+      expect([c.status, c.body.note]).toEqual([201, "Read the ponytail skill first."]);
+      await h.settle();
+      expect(h.runCalls()[0]?.stdin).toContain(
+        // The note comes after the project instructions of the repository, in their section.
+        `Name each lock after the data it guards.\n\n${section("Read the ponytail skill first.")}\n\n# Your instructions`,
+      );
+      const t = await h.get(c.body.id);
+      const put = (version: number, note: string) =>
+        h.json<TaskDto & ApiError>(`/api/tasks/${t.id}/note`, { method: "PUT", body: { version, note } });
+      expect((await put(t.version, "y".repeat(4001))).status).toBe(400);
+      const stale = await put(t.version - 1, "Old");
+      expect([stale.status, stale.body.error]).toEqual([409, TASK_CHANGED]);
+      // The answers start the spec run. Its workspace waits for the remote, so the step runs while the note changes.
+      const gate = h.hold();
+      const a = await h.json<TaskDto>(`/api/tasks/${t.id}/answers`, { body: { version: t.version, answers: [], recommended: true } });
+      expect(a.status).toBe(202);
+      await gate.entered;
+      const edited = await put(a.body.version, " Use tabs. ");
+      expect([edited.status, edited.body.note, edited.body.version]).toEqual([200, "Use tabs.", a.body.version + 1]);
+      gate.release();
+      await h.settle();
+      const spec = h.runCalls().findLast((x) => x.stdin.includes("Write the plan for task"));
+      expect(spec?.stdin).toContain(section("Use tabs."));
+      expect(spec?.stdin).not.toContain("ponytail");
+      // The step that ran during the edit ended normally.
+      const after = await h.get(t.id);
+      expect(after.state).toBe("spec_draft");
+      expect(h.runs(t.id).map((r) => r.status)).toEqual(["completed", "completed"]);
+      const cleared = await put(after.version, "  ");
+      expect([cleared.status, cleared.body.note]).toEqual([200, null]);
+      h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: t.id });
+      const closed = await put(cleared.body.version, "Late");
+      expect([closed.status, closed.body.error]).toEqual([409, "The task is closed. Reopen it to change the note."]);
+      // A task without a note sends no note section.
+      const plain = await h.create(body);
+      expect([plain.status, plain.body.note]).toEqual([201, null]);
+      await h.settle();
+      expect(h.runCalls().at(-1)?.stdin).not.toContain(HEAD);
     },
     SLOW,
   );
