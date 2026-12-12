@@ -138,10 +138,35 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       mkdirSync(join(config, "skills", "other"), { recursive: true });
       writeFileSync(join(config, "skills", "other", "SKILL.md"), "---\nname: other\n---\nNot ticked.\n");
       const main = { ".claude/skills/repo-rules/SKILL.md": "---\nname: repo-rules\ndescription: Repo rules.\n---\nREPO-RULES\n" };
-      const strict = { ...SHIPPED_PROFILES[0], id: "strict", name: "Strict", model: "sonnet", skills: ["tdd"] } as ProfileInput;
+      const strict = {
+        ...SHIPPED_PROFILES[0],
+        id: "strict",
+        name: "Strict",
+        model: "sonnet",
+        skills: ["tdd"],
+        alwaysSkills: ["tdd"],
+      } as ProfileInput;
       const s = await setup({ config, profiles: [...SHIPPED_PROFILES, strict], profile: "strict", main });
       await s.build();
       expect(s.part().state).toBe("self_reviewed");
+      // spec.md section 6.19.2: each run of the part gets the always-use line of the task profile, also the resumed fix run and the
+      // critic. An implement run names it in stdin, a review run in the rl-main prompt.
+      const always = (c: Call) =>
+        /^- Mode: /m.test(c.stdin)
+          ? c.stdin.includes("Before you start, read ./context/skills/tdd/SKILL.md and follow it for the whole run.")
+          : !!c.agents?.["rl-main"]?.prompt.includes("Before you start, read ./skills/tdd/SKILL.md and follow it for the whole run.");
+      expect(s.runCalls().map((c) => [callKey(c.argv, c.stdin) ?? s.modeOf(c), always(c)])).toEqual([
+        ["implement:build", true],
+        ["implement:fix", true],
+        ["critic", true],
+        ["review", true],
+      ]);
+      const critics = s.db
+        .query("SELECT skills_json FROM review_run WHERE task = $task AND idem_key LIKE '%:critic:%'")
+        .all({ task: s.task });
+      expect(critics.map((r) => JSON.parse((r as { skills_json: string }).skills_json))).toEqual([
+        expect.arrayContaining([{ id: "tdd", always: true }]),
+      ]);
       // part-session.md section 2.7: the critic runs with its own profile (opus), not the profile of the task.
       const all = s.runCalls();
       const critic = all.filter((c) => callKey(c.argv, c.stdin) === "critic");

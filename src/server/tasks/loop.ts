@@ -295,6 +295,7 @@ const TIMER_MAX_MS = 2 ** 31 - 1;
 // part-session.md section 2.7: the note of a failed or cut critic, and the critic run (AC-B333).
 const CRITIC_FAILED = "The quick review failed. The own review still runs.";
 // ps4-plan.md section 8 item 2: the prompt and the modules of the shipped default profile, so the user's profile edits do not reach it.
+// Only the always-use skills of the task profile reach it (spec.md section 6.19.2).
 const SHIPPED = SHIPPED_PROFILES.find((p) => p.id === DEFAULT_PROFILE) as Profile;
 // User decision of 2026-11-14: Opus at low effort, not Haiku.
 const CRITIC_PROFILE: Profile = {
@@ -2445,7 +2446,8 @@ export function createLoop(opts: LoopOptions) {
         task: c.id,
         kind: "review",
         key: `${prefix}${attempt}`,
-        profile: critic ? CRITIC_PROFILE : c.profile,
+        // spec.md section 6.19.2: the critic keeps its fixed prompt, and it gets the always-use skills of the task profile.
+        profile: critic ? { ...CRITIC_PROFILE, skills: c.profile.alwaysSkills, alwaysSkills: c.profile.alwaysSkills } : c.profile,
         ...(critic && { critic: true as const }),
         project: src?.project ?? c.t.project,
         repo: src?.repo ?? c.t.repo,

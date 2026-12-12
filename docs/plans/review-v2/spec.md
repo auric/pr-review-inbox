@@ -2321,6 +2321,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - writeContext writes context/ again before each step. The run copies the skills into context/skills and adds their bytes to the context map, so the path check accepts them and fails a step that changes them. The untrusted-data line of the stdin excepts ./context/skills.
 - A picked CodeGraph server indexes repo/ of the part before each step: a sync from the codegraph cache of the repository, else an init. The app deletes repo/.codegraph after the run and before the path check. The cache keeps the index for the next step.
 - A missing always-use skill fails the step with the review run error. An unread always-use skill adds a coverage line.
+- The always-use lines do not depend on the MCP servers of the step. A resumed run of a part session gets them again in its rules digest, because compaction can drop the first prompt. The critic keeps its fixed prompt and model, and it gets the always-use skills of the task profile.
 
 #### 6.19.3 Acceptance criteria
 

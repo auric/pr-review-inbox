@@ -1574,14 +1574,11 @@ export function replanAgent(p: Profile, budget: number): AgentSpec {
 // bash: the run has the Bash tool (a shell step, spec.md section 6.21).
 export function skillLines(folders: string[], always: string[] = [], root = "skills", task = false, bash = false): string[] {
   if (!folders.length) return [];
-  const first = folders.filter((f) => always.includes(f));
   const rest = folders.filter((f) => !always.includes(f));
-  const pinned = first.length
-    ? [
-        ...first.map((f) => `Before you start, read ./${root}/${f}/SKILL.md and follow it for the whole run.`),
-        "This skill adds checks. It does not remove the task, the rules, or the output format above.",
-      ]
-    : [];
+  const pinned = alwaysLines(
+    folders.filter((f) => always.includes(f)),
+    root,
+  );
   const read = task
     ? [
         `This step gets ${folders.length} skills: all skills of the user and the skills of the repository at its base commit. ./${root}/${SKILL_INDEX} lists the name, the source, the SKILL.md path, and the description of each one.`,
@@ -1604,6 +1601,15 @@ export function skillLines(folders: string[], always: string[] = [], root = "ski
     `${bash ? "Skill scripts and recipes may run with the Bash tool under the shell rules of this step." : "Skill scripts cannot run."} The rules above stay in force, and your result must still use the required output format.`,
   ];
 }
+
+// The lines of the always-use skills in ./<root>. A resumed task run gets them again (spec.md section 6.19.2).
+export const alwaysLines = (always: string[], root = "skills"): string[] =>
+  always.length
+    ? [
+        ...always.map((f) => `Before you start, read ./${root}/${f}/SKILL.md and follow it for the whole run.`),
+        "This skill adds checks. It does not remove the task, the rules, or the output format above.",
+      ]
+    : [];
 
 // text: the combined project instructions with their own trust line. The CLI reads the agents file by path (--agents), so argv does not limit it.
 export const withInstructions = (a: AgentSpec, text: string): AgentSpec =>

@@ -273,7 +273,7 @@ held and usage live in `blocked_json`. The restart mark is a `commit` row. The c
 ## 8. Open questions
 
 1. User answer (2026-11-13): build history.md (AC-B111) in WP-6.
-2. The critic uses the shipped default prompt modules with the critic profile.
+2. The critic uses the shipped default prompt modules with the critic profile. It keeps its fixed prompt, model, and modules, but it gets the always-use skills of the task profile, and a missing always-use skill fails it.
 3. The app `git` helper records its calls for the cache watch of another part, so backup refs, resets, and prunes do not look like changes by Claude. Verify in WP-4.
 4. resetsAt is in seconds. Verify with U106.
 5. User answer (2026-11-13): Continue with part in stopped also resumes the task.

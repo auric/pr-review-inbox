@@ -192,7 +192,7 @@ Line numbers of loop.ts, implement.ts, stream.ts, context-files.ts, tasks.ts, an
 8. The trust lines, the skills, the MCP lines, and the explorer rule, as today (:450-462).
 9. The project instructions, and "Mode: build".
 
-**Later runs (resume).** The stdin holds the rules digest, then "# Run <n>: <purpose>" and the lines of that purpose. The digest is about 10 lines: the folders, git denied, the trust lines, the tick rule, the result rule, the untrusted-data rule, and the rule that an Agent call never passes model or effort (Gate B38).
+**Later runs (resume).** The stdin holds the rules digest, then "# Run <n>: <purpose>" and the lines of that purpose. The digest is about 10 lines: the folders, git denied, the trust lines, the tick rule, the result rule, the untrusted-data rule, and the rule that an Agent call never passes model or effort (Gate B38). The digest also carries the always-use skill lines of the task profile.
 
 | Purpose | Step row kind | Context files that the app writes | Lines |
 |---|---|---|---|
@@ -272,6 +272,7 @@ The checks stay as they are. The undo touches only the problem paths. The app fi
 - Filter: validate (validate.ts) runs as for a review, with one more rule. The app keeps a finding only when each line of its anchor range is an added line of base..head.
 - Kept points: one resume run judges them with the pushback lines. A push-back gets a Log line only. Then the gate of section 2.6 runs.
 - No kept point: nothing runs. A failed critic gives a Log note and never stops the part.
+- Skills: the critic keeps its fixed prompt, model, and modules, but it gets the always-use skills of the task profile. A missing always-use skill fails it.
 
 ### 2.8 The own review
 

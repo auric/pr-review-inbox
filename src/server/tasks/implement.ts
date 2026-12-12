@@ -864,7 +864,7 @@ export function implementPrompt(
   attachments = false,
   instructions = "",
   project = "",
-  lines: { skills: string[]; mcp: string[] } = { skills: [], mcp: [] },
+  lines: { skills: string[]; mcp: string[]; always?: string[] } = { skills: [], mcp: [] },
   caps: Capabilities | null = null,
   session: SessionPrompt | null = null,
   points = false,
@@ -1021,7 +1021,7 @@ export function implementPrompt(
       result,
       untrusted,
       ...userLines,
-      ...(session?.resume != null ? [] : [...lines.mcp, ...lines.skills, EXPLORER_RULE]),
+      ...(session?.resume != null ? (lines.always ?? []) : [...lines.mcp, ...lines.skills, EXPLORER_RULE]),
       AGENT_PARAMS_RULE,
     ];
     const ask = REPAIR_LINES(shell !== null);
@@ -1048,6 +1048,7 @@ export function implementPrompt(
       ...shellLines,
       untrusted,
       ...userLines,
+      ...(lines.always ?? []),
       AGENT_PARAMS_RULE,
       "",
       `# Run ${session.resume}: ${PURPOSE_TITLE[session.purpose]}`,

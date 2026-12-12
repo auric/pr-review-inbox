@@ -101,6 +101,7 @@ import { liveCard, liveTaskPart, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
 import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
+  alwaysLines,
   askAgent,
   changedLineCount,
   checkSalvageAgent,
@@ -524,7 +525,7 @@ export type ImplementRunStart = {
   base: string;
   context: Map<string, string | Uint8Array>;
   instructions: InstructionRepo[];
-  prompt: (instructions: string, lines: { skills: string[]; mcp: string[] }) => string;
+  prompt: (instructions: string, lines: { skills: string[]; mcp: string[]; always?: string[] }) => string;
   maxTurns: number;
   timeoutMs: number;
   // spec.md section 6.21: the Bash tool of the step. Absent: no Bash.
@@ -2488,6 +2489,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           gaps = [...tools.gaps, ...skills.gaps];
           const lines = {
             skills: skillLines(skills.folders, skills.always, IMPLEMENT_SKILLS, true, !!t.shell),
+            always: alwaysLines(skills.always, IMPLEMENT_SKILLS),
             mcp: [...IMPLEMENT_MCP_LINES, ...(j.profile.docs ? [DOCS_RULE] : []), ...mcpLines(tools.used)],
           };
           // No await between the cancel check and run(), so a later Cancel reaches the process.

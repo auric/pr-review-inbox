@@ -1081,6 +1081,54 @@ describe("implement run with the profile tools", () => {
     },
     SLOW,
   );
+
+  // spec.md section 6.19.2: the always-use lines do not depend on the MCP servers of the profile.
+  test(
+    "a profile with no MCP server gets the always-use lines of a user skill and a plugin skill",
+    async () => {
+      const config = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-impl-always-")));
+      dirs.push(config);
+      mkdirSync(join(config, "skills", "tdd"), { recursive: true });
+      writeFileSync(join(config, "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Test first.\n---\n\nWrite the test first.\n");
+      const plugin = join(config, "plugins", "cache", "m", "tools", "1.0.0");
+      mkdirSync(join(plugin, "skills", "lint"), { recursive: true });
+      writeFileSync(join(plugin, "skills", "lint", "SKILL.md"), "---\nname: lint\ndescription: Lint rules.\n---\n\nLint it.\n");
+      writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { "tools@m": true } }));
+      writeFileSync(
+        join(config, "plugins", "installed_plugins.json"),
+        JSON.stringify({ version: 2, plugins: { "tools@m": [{ scope: "user", installPath: plugin, version: "1.0.0" }] } }),
+      );
+      const s = await setup({ claudeConfigDir: config });
+      const profile = {
+        ...profileOf(s.settings.profiles(), DEFAULT_PROFILE),
+        skills: ["tdd", "tools:lint"],
+        alwaysSkills: ["tdd", "tools:lint"],
+        mcp: [],
+        docs: false,
+      };
+      for (const mode of ["implement", "fix", "instruct", "resolve"] as const) {
+        const { outcome } = await s.step({ profile, mode, attempt: ["implement", "fix", "instruct", "resolve"].indexOf(mode) + 1 });
+        const call = s.runCalls().at(-1);
+        if (!call) throw new Error("no run");
+        expect([mode, Object.keys(call.mcp ?? {})]).toEqual([mode, ["rl-git"]]);
+        expect(call.context?.["skills/tdd/SKILL.md"]).toContain("Write the test first.");
+        expect(call.context?.["skills/tools+lint/SKILL.md"]).toContain("Lint it.");
+        expect(call.stdin).toContain("Before you start, read ./context/skills/tdd/SKILL.md and follow it for the whole run.");
+        expect(call.stdin).toContain("Before you start, read ./context/skills/tools+lint/SKILL.md and follow it for the whole run.");
+        const run = s.db.query("SELECT skills_json FROM review_run WHERE id = (SELECT MAX(id) FROM review_run)").get() as {
+          skills_json: string;
+        };
+        expect(JSON.parse(run.skills_json)).toEqual(
+          expect.arrayContaining([
+            { id: "tdd", always: true },
+            { id: "tools:lint", always: true },
+          ]),
+        );
+        expect(outcome?.step).toBeDefined();
+      }
+    },
+    SLOW,
+  );
 });
 
 // task-builder-v2.md section 4: the manifest of a step with this shell.
@@ -1210,6 +1258,20 @@ describe("the prompt lines of the shell state", () => {
     expect(first.indexOf(STOPS) - first.findIndex((x) => x.startsWith("End the run when every open task"))).toBe(1);
     expect(of("implement", 2)).not.toContain(STOPS);
     expect(of("fix", null)).not.toContain(STOPS);
+  });
+
+  test("spec.md section 6.19.2: a resumed run and a resumed repair run get the always-use lines again, not the other skill lines", () => {
+    const always = ["Before you start, read ./context/skills/tdd/SKILL.md and follow it for the whole run.", "This skill adds checks."];
+    const lines = { skills: [...always, "Read ./context/skills/INDEX.md first."], mcp: [], always };
+    const session = { ord: 1, tasksFile: "./repo/specs/K-1/plan.md", resume: 2, purpose: "checks" as const };
+    for (const repair of [false, true]) {
+      const l = implementPrompt("fix", "specs/K-1/", false, false, "", "", lines, null, session, false, repair).split("\n");
+      expect([repair, always.every((x) => l.includes(x)), l.includes("Read ./context/skills/INDEX.md first.")]).toEqual([
+        repair,
+        true,
+        false,
+      ]);
+    }
   });
 
   test("AC-B335: a fix run with points gets the 6.23.8 lines in a new and a resumed session; other runs do not", () => {

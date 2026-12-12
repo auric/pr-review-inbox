@@ -267,7 +267,15 @@ describe("the profile of a task (spec.md section 6.2)", () => {
       writeFileSync(join(config, "skills", "other", "SKILL.md"), "---\nname: other\n---\nNot ticked.\n");
       const g = SHIPPED_PROFILES[0] as (typeof SHIPPED_PROFILES)[number];
       const reviewer = { ...g.reviewer, model: "haiku" };
-      const strict = { ...g, id: "strict", name: "Strict", model: "sonnet", reviewer, skills: ["tdd"] } as ProfileInput;
+      const strict = {
+        ...g,
+        id: "strict",
+        name: "Strict",
+        model: "sonnet",
+        reviewer,
+        skills: ["tdd"],
+        alwaysSkills: ["tdd"],
+      } as ProfileInput;
       const h = await setup({ config, profiles: [...SHIPPED_PROFILES, strict] });
       await commitOnMain(h.remote.remote, config, { ".claude/skills/repo-rules/SKILL.md": "---\nname: repo-rules\n---\nRepo rules.\n" });
       await h.connectJira();
@@ -292,6 +300,7 @@ describe("the profile of a task (spec.md section 6.2)", () => {
         const prompt = call.agents?.["rl-main"]?.prompt;
         expect(prompt).toContain("This step gets 3 skills: all skills of the user and the skills of the repository at its base commit.");
         expect(prompt).toContain("Read ./skills/INDEX.md first.");
+        expect(prompt).toContain("Before you start, read ./skills/tdd/SKILL.md and follow it for the whole run.");
         // task-subagents.md decision 1: the interview and the spec run can start rl-explorer, and their prompt says so.
         expect(prompt).toContain(EXPLORER_RULE);
         // task-builder-v2.md section 4 (AC-TB2, AC-TB3): the manifest of the build runs. The fixture repository has no pattern.
@@ -307,7 +316,7 @@ describe("the profile of a task (spec.md section 6.2)", () => {
       }[])
         expect(JSON.parse(r.skills_json)).toEqual(
           expect.arrayContaining([
-            { id: "tdd", always: false },
+            { id: "tdd", always: true },
             { id: "other", always: false, available: true },
             { id: "repo-rules", always: false, available: true },
           ]),
