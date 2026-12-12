@@ -13,12 +13,12 @@ This gate records facts that review v2 and the task builder need (docs/plans/rev
 | B32 | The Unrestricted shell mode (shell.md "Unrestricted mode"). Run on 2026-11-06. | `scripts/gate/claude-checks.ts` |
 | B33 | The built Unrestricted and Most commands settings without the read block (shell.md "Unrestricted mode"). | `scripts/gate/claude-checks.ts` |
 | B34 | git inside a quoted argument, and the line endings of a step worktree (docs/plans/review-v2/remote-skill.md). | `scripts/gate/claude-checks.ts` |
-| B35 | Implement-kind steps as `--agent rl-main` with rl-explorer (docs/plans/review-v2/task-subagents.md). B35 passed on 2026-11-13 (CLI 2.1.323). Run it again with B36 and B41 before writing agents (docs/plans/review-v2/writing-subagents.md). | `scripts/gate/claude-checks.ts` |
-| B36 | AW2 of docs/plans/review-v2/agent-workflow.md: workflow agents that write files or run commands. B36 passed on 2026-11-13 (CLI 2.1.323). Run it again with B35 and B41 before writing agents. Until then, workflows use read-only agents only. | `scripts/gate/claude-checks.ts` |
+| B35 | Implement-kind steps as `--agent rl-main` with rl-explorer (docs/plans/review-v2/task-subagents.md). B35 passed on 2026-11-13 (CLI 2.1.323), and again with B36 and B41 on 2026-12-11 (CLI 2.1.339 and 2.1.345, docs/plans/review-v2/writing-subagents.md). | `scripts/gate/claude-checks.ts` |
+| B36 | AW2 of docs/plans/review-v2/agent-workflow.md: workflow agents that write files or run commands. B36 passed on 2026-11-13 (CLI 2.1.323), and again with B35 and B41 on 2026-12-11 (CLI 2.1.339 and 2.1.345). Writing agents run in the build, fix, and message runs of a task with a workflow. | `scripts/gate/claude-checks.ts` |
 | B37 | PS2 of docs/plans/review-v2/part-session.md (one Claude session per task part). Until B37 passes, each follow-up starts a fresh session. | `scripts/gate/claude-checks.ts` |
 | B38 | Your decision to add the deny rules `Agent(model:*)` and `Agent(effort:*)` to runs with agents. | `scripts/gate/claude-checks.ts` |
 | B39 | WP-CN1 of docs/plans/review-v2/claude-connectors.md (claude.ai connectors in the profile MCP list). WP-CN1 waits for U118, U119, and U122. | `scripts/gate/claude-checks.ts` |
-| B41 | Writing agents in task runs (docs/plans/review-v2/writing-subagents.md section 7). Writers need a new B35 and B36 run and every B41 fact. Run all three together. | `scripts/gate/claude-checks.ts` |
+| B41 | Writing agents in task runs (docs/plans/review-v2/writing-subagents.md section 7). Writers need a new B35 and B36 run and every B41 fact. All three passed on 2026-12-11 (CLI 2.1.339 and 2.1.345). | `scripts/gate/claude-checks.ts` |
 | G1 to G3 | WP-B1 | `scripts/gate/bitbucket-write.ts` |
 | G4 to G6 | WP-B8 | `scripts/gate/bitbucket-write.ts` |
 | G7 | No fixed point. INFO only. | `scripts/gate/bitbucket-write.ts` |

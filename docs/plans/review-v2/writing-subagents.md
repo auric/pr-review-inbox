@@ -1,6 +1,6 @@
 # Writing subagents in task runs (task-subagents.md point 2)
 
-Status: design of 2026-12-11 against main eb67ca4. Approved on 2026-12-11 (section 12). Not built. It adds no new mechanism. It joins point 2 with Gate B36 and agent-workflow.md, and it adds the delta Gate B41.
+Status: design of 2026-12-11 against main eb67ca4. Approved on 2026-12-11 (section 12). Gates B35, B36, and B41 passed on 2026-12-11 with CLI 2.1.339 and 2.1.345. WS-D, WS-G, AW5a, AW2a to AW2c, AW3a, and AW5b are built: the Build form offers the preset "Lead and agents", and its build, fix, and message runs start the pinned agents. AW3 (workflow editor, user agent files, preselect) and AW4 (project agents) are not started. It adds no new mechanism. It joins point 2 with Gate B36 and agent-workflow.md, and it adds the delta Gate B41.
 
 ## 1. Request
 

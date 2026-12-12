@@ -713,6 +713,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
             {t.project}/{t.repo} into {t.targetBranch}
           </span>
           {profileName && <span className="text-xs text-muted-foreground">Profile: {profileName}</span>}
+          {t.workflow && <span className="text-xs text-muted-foreground">Workflow: {t.workflow}</span>}
           {t.shell.mode !== "allowlist" ? (
             <span data-task-shell className="inline-flex items-center gap-1 self-center text-xs font-semibold text-warn">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />

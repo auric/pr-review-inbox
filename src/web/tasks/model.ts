@@ -1651,6 +1651,20 @@ export function repoMatches(choices: RepoChoice[], text: string): { items: RepoC
   return { items: all.slice(0, REPOS_SHOWN), more: Math.max(0, all.length - REPOS_SHOWN) };
 }
 
+// ---------- The workflow of the Build form (docs/plans/review-v2/writing-subagents.md R8) ----------
+
+// The workflows that Build can pin (src/server/tasks/agents.ts PINNABLE). id "": App steps, and the request sends no workflow.
+export const WORKFLOW_CHOICES = [
+  { id: "", name: "App steps" },
+  { id: "preset", name: "Lead and agents" },
+];
+
+// agents.ts presetAgents: rl-implementer, rl-implementer-strong, and rl-investigator use Opus. R1: build, fix, and message runs only.
+export const workflowHelp = (id: string, runner: string) =>
+  id
+    ? `${runner} builds, fixes, and follows your instructions with agents that write files and run commands. Most agents use Opus, so a step can cost more.`
+    : `${runner} builds, fixes, and follows your instructions itself.`;
+
 // ---------- Pick a base branch (spec.md section 6.16.7) ----------
 
 // The repository whose base the pre-flight did not find, for the base picker under the status. null: no such reason.

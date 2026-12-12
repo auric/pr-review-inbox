@@ -19,7 +19,7 @@ import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
 import { readIssue, useTaskProfile, useTaskRepos } from "./data";
-import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount, taskGroups } from "./model";
+import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount, taskGroups, WORKFLOW_CHOICES, workflowHelp } from "./model";
 import { RepoField } from "./RepoField";
 
 const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
@@ -150,6 +150,8 @@ function NewTask(props: {
   const [repo, setRepo] = useState("");
   // The user's pick for the chosen repository. null: the preselection of the server.
   const [picked, setPicked] = useState<{ repo: string; profile: string } | null>(null);
+  // writing-subagents.md R8: the select starts at App steps. The preselect comes with AW3.
+  const [workflow, setWorkflow] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issue, setIssue] = useState<TaskIssueDto | null>(null);
@@ -221,6 +223,7 @@ function NewTask(props: {
     setOpen(false);
     setIssue(null);
     setError(null);
+    setWorkflow("");
   };
   return (
     <form
@@ -254,6 +257,7 @@ function NewTask(props: {
             key: k,
             files: rows.flatMap((r) => (picks.has(r.id) ? [r.id] : [])),
             profile,
+            ...(workflow && { workflow }),
             ...(subList.length > 0 && { subtasks: withSubs }),
             ...(withSubs && {
               subtaskFiles: openSubs.flatMap((s) => {
@@ -317,6 +321,28 @@ function NewTask(props: {
         </select>
         <p id="new-task-profile-help" className="m-0 text-xs text-muted-foreground">
           Every step uses its model and MCP tools. Build a {props.tracker} task steps get all your skills and the repository's skills.
+        </p>
+      </div>
+      <div className="grid gap-1 text-sm">
+        <label htmlFor="new-task-workflow" className="text-ink-2">
+          Workflow
+        </label>
+        <select
+          id="new-task-workflow"
+          name="workflow"
+          aria-describedby="new-task-workflow-help"
+          className="h-8 rounded-md border border-input bg-pane px-2 text-sm"
+          value={workflow}
+          onChange={(e) => setWorkflow(e.target.value)}
+        >
+          {WORKFLOW_CHOICES.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+        <p id="new-task-workflow-help" className="m-0 text-xs text-muted-foreground">
+          {workflowHelp(workflow, props.runner)}
         </p>
       </div>
       <p aria-live="polite" className="sr-only">

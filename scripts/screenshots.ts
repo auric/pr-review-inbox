@@ -276,6 +276,11 @@ async function shots(browser: Browser) {
   await build.getByLabel("Main repository").fill("PROJ1/sample-repo-4");
   await build.getByRole("listbox", { name: "Repositories" }).getByRole("option", { name: "PROJ1/sample-repo-4", exact: true }).click();
   await build.getByRole("button", { name: "Read the task" }).click();
+  // docs/plans/review-v2/writing-subagents.md AW3a: the Workflow select with the preset. The Task header of the shots below names it.
+  await build.getByLabel("Workflow").selectOption({ label: "Lead and agents" });
+  await build.getByRole("button", { name: "Build this task" }).waitFor();
+  await rest();
+  await save(page, "task-form", page.locator("header", { has: build }));
   await build.getByRole("button", { name: "Build this task" }).click();
   const questions = page.locator("#task-questions");
   await questions.waitFor({ timeout: RUN_MS });

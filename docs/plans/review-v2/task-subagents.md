@@ -1,6 +1,6 @@
 # Subagents in task steps
 
-Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 passed on 2026-11-13 with CLI 2.1.323, and again on 2026-12-11 with CLI 2.1.339 and 2.1.345. Point 2 is designed in writing-subagents.md (2026-12-11) and is not built. Its gate is Gate B41 with new runs of B35 and B36. All three passed on 2026-12-11 with CLI 2.1.339 and 2.1.345. The user answered yes on 2026-12-11 (writing-subagents.md section 12).
+Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 passed on 2026-11-13 with CLI 2.1.323, and again on 2026-12-11 with CLI 2.1.339 and 2.1.345. Point 2 is designed in writing-subagents.md (2026-12-11) and is built (AW2a to AW2c, AW3a): a task with the workflow "Lead and agents" starts writing agents in its build, fix, and message runs. Its gate is Gate B41 with new runs of B35 and B36. All three passed on 2026-12-11 with CLI 2.1.339 and 2.1.345. The user answered yes on 2026-12-11 (writing-subagents.md section 12).
 
 ## Design (WP-SA1, 2026-11-10)
 
