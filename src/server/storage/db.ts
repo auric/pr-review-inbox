@@ -62,6 +62,7 @@ import m060_run_log_cleared from "./migrations/060_run_log_cleared.sql" with { t
 import m061_read_repos from "./migrations/061_read_repos.sql" with { type: "text" };
 import m062_read_ref from "./migrations/062_read_ref.sql" with { type: "text" };
 import m063_task_closed_from from "./migrations/063_task_closed_from.sql" with { type: "text" };
+import m064_task_workflow from "./migrations/064_task_workflow.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -128,6 +129,7 @@ const MIGRATIONS = [
   m061_read_repos,
   m062_read_ref,
   m063_task_closed_from,
+  m064_task_workflow,
 ];
 
 const tables = (db: Database) =>

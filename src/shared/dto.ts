@@ -1727,6 +1727,8 @@ export const taskCreateInput = z.object({
     .array(z.object({ key: z.string().regex(JIRA_KEY), files: z.array(z.string().regex(ATT_ID)).max(200) }))
     .max(SUBTASKS_READ)
     .optional(),
+  // docs/plans/review-v2/writing-subagents.md R6: the workflow that the task pins, such as "preset". Absent: App steps.
+  workflow: z.string().min(1).max(64).optional(),
 });
 // GET /api/tasks/profile: the profile that the Build form preselects for a repository (spec.md section 6.2).
 export const taskProfileInput = z.object({ project: repoName, repo: repoName });
@@ -2259,6 +2261,8 @@ export type TaskDto = TaskRowDto & {
   originPr: number | null;
   // The stored profile ID (spec.md section 6.2). null: a task made before profiles. taskProfileId gives the profile of the steps.
   profile: ProfileId | null;
+  // The name of the pinned workflow (writing-subagents.md R6). null: App steps.
+  workflow: string | null;
   stoppedFrom: TaskState | null;
   sizeBy: SizeSource | null;
   targetBranch: string;

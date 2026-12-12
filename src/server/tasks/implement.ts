@@ -70,6 +70,7 @@ import {
   TASK_ATTACHMENT_NAME,
   UNTRUSTED,
 } from "../review/workspace";
+import { leadLines, pinOf, runAgents } from "./agents";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
 import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, hooksNote, movedText, restoreHooks, snapGit, stopGit } from "./gitstate";
 import { fullPath, reposFile, taskRepos } from "./repos";
@@ -854,7 +855,8 @@ const CI_LINES = [
 // session: a run of a part session (part-session.md section 2.3). A resumed run gets the rules digest instead of the full rules, because compaction can drop the first prompt. points: failure.md of a fix run holds
 // review points (pushback.md section 6.23.8). repair: a repair run of mode fix (fix-setup-checks.md section 9), with no Edit and no Write.
 // only: the plan folder of a plan edit of the spec part (spec-pr-path.md section 4.5). Its run changes the plan, so it gets none of the
-// lines that send a plan change to the user, no tick line, and no command line.
+// lines that send a plan change to the user, no tick line, and no command line. lead: the lead lines of the workflow agents of the run
+// (writing-subagents.md R7). They stand beside EXPLORER_RULE, so a resumed run gets them only from its first prompt.
 export function implementPrompt(
   mode: StepMode,
   specDir: string,
@@ -868,6 +870,7 @@ export function implementPrompt(
   points = false,
   repair = false,
   only?: string,
+  lead: string[] = [],
 ): string {
   // ps6-ps7-plan.md section 1 item 2: only a message run has "Your instructions". The comments stay in context/comments.md, and the
   // build log in context/ci-log.md.
@@ -1101,6 +1104,7 @@ export function implementPrompt(
     ...lines.mcp,
     ...lines.skills,
     EXPLORER_RULE,
+    ...lead,
     AGENT_PARAMS_RULE,
     "In coverage, list what you read, what you skipped, and what was not available.",
     "",
@@ -1826,6 +1830,9 @@ export async function startStep(i: StepInput): Promise<StepStart> {
   const bash = new Map<string, RunEvent>();
   const row = taskRow(db, i.task);
   const session = i.session;
+  // writing-subagents.md R1 and section 6: no workflow agent in a repair run, a resolve run, or a plan edit of the spec part.
+  const pin = !i.repair && i.mode !== "resolve" && i.only === undefined ? pinOf(row?.workflow_json ?? null) : null;
+  const team = pin && runAgents(pin, { mode: i.mode, shell: !!i.shell });
   const start: ImplementRunStart = {
     task: i.task,
     kind: "implement",
@@ -1855,6 +1862,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         i.points === true,
         i.repair === true,
         i.only,
+        team ? leadLines(team.agents, { mode: i.mode, ask: i.shell?.mode === "allowlist" }) : [],
       ),
     maxTurns: i.mode === "implement" ? (session?.turns ?? RUN_LIMITS.sessionTurns.def) : STEP_TURNS[i.mode],
     // part-session.md section 2.10: no step time. The process cap stays.
@@ -1862,6 +1870,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
     ...(i.shell && { shell: i.shell }),
     ...(i.repair && { readOnly: true as const }),
     ...(i.mode === "resolve" && session?.resume != null && { noExplorer: true as const }),
+    ...(team && { agents: team.agents }),
     // part-session.md section 2.9: live input for the runs that can take a message. jobs drops it while the live gate is off.
     ...(session && {
       session: { keep: session.keep, ...(session.resume && { resume: session.resume }), ...(i.mode !== "resolve" && { live: true }) },
@@ -1977,6 +1986,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
           patch: full && !broken ? (undo?.reset ? basename(undo.reset) : PATCH_LOST) : null,
           notes: [
             ...(i.shell?.notes ?? []),
+            ...(team?.notes ?? []),
             ...runNotes,
             ...(broken ? [broken] : []),
             ...(moved.length ? [movedText(moved)] : []),

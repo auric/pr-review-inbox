@@ -32,6 +32,7 @@ import {
   TIME_LIMIT_TEXT,
 } from "../../src/server/review/stream";
 import { type ShellSpec, shellSettings } from "../../src/server/tasks/shell";
+import type { AgentDef } from "../../src/shared/agents";
 import { CD_REFUSED_NOTE, type RunEvent } from "../../src/shared/run-log";
 import { implementJsonSchema, SHELL_MODES } from "../../src/shared/task";
 import { logTree } from "../../src/web/review/model";
@@ -1288,6 +1289,164 @@ describe("rl-explorer in task steps", () => {
     ]);
     // An agent that the app did not define keeps the built-in mark.
     expect(o.events.find((e) => e.agent === "general-purpose")?.builtin).toBe(true);
+  });
+});
+
+// docs/plans/review-v2/writing-subagents.md rules R2 to R5 (WP AW2a): the pinned workflow agents of a task run.
+describe("workflow agents in task runs", () => {
+  const SCHEMA_I = implementJsonSchema();
+  const g = SHIPPED_PROFILES[0] as Profile;
+  const EXPLORER = explorerAgent({ ...g, reviewer: { ...g.reviewer, model: "sonnet" } });
+  const FIXTURE_I = join(SYNTHETIC, "implement-ok.jsonl");
+  const flagOf = (argv: string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+  const DENY = ["Agent", "NotebookEdit", "PowerShell", "WebFetch", "WebSearch"];
+  const def = (tools: string[], extra: Record<string, unknown> = {}): AgentDef =>
+    ({
+      description: "Makes the change.",
+      prompt: "Make the change.",
+      tools,
+      disallowedTools: DENY,
+      maxTurns: 50,
+      omitClaudeMd: true,
+      ...extra,
+    }) as AgentDef;
+  const folder = () => {
+    const base = mkdtempSync(join(tmpdir(), "rl-aw2a-"));
+    dirs.push(base);
+    const cwd = join(base, "work");
+    mkdirSync(cwd);
+    return { base, cwd, app: join(base, "app") };
+  };
+  const shellOf = (mode: (typeof SHELL_MODES)[number], base: string): ShellSpec => ({
+    mode,
+    rules: mode === "allowlist" ? ["make *"] : [],
+    bashTimeoutSec: 600,
+    dataDir: base,
+    origins: [],
+  });
+
+  test("WS-AC1: agents.json holds the agents beside rl-explorer, and the argv and the init allowlist equal a run without agents", () => {
+    for (const mode of [undefined, ...SHELL_MODES]) {
+      const { base, cwd, app } = folder();
+      const shell = mode && shellOf(mode, base);
+      const builtins = [...IMPLEMENT_TOOLS, ...(mode ? ["Bash"] : [])];
+      const step = {
+        implement: true as const,
+        cwd,
+        appDir: app,
+        mcpServers: { "rl-stub": { command: "bun", args: ["stub.ts"], tools: ["get_fact"] } },
+        prompt: "p",
+        schema: SCHEMA_I,
+        maxTurns: 80,
+        explorer: EXPLORER,
+        keep: join(base, "sessions"),
+        ...(shell && { shell }),
+      };
+      const plain = implementArgs(step);
+      const plainDefs = JSON.parse(readFileSync(join(app, "agents.json"), "utf8"));
+      const writer = def(builtins, { model: "opus", effort: "medium" });
+      const reader = def(["Read", "Grep", "Glob"], { model: "opus", effort: "medium" });
+      const withAgents = implementArgs({ ...step, agents: { "rl-implementer": writer, "rl-investigator": reader } });
+      expect(withAgents.args).toEqual(plain.args);
+      expect([...withAgents.allowed].sort()).toEqual([...plain.allowed].sort());
+      expect(flagOf(withAgents.args, "--tools")).toBe([...builtins, "Agent"].join(","));
+      expect([...withAgents.agents]).toEqual(["rl-main", "rl-explorer", "rl-implementer", "rl-investigator"]);
+      expect([...withAgents.models]).toEqual([
+        ["rl-explorer", "sonnet"],
+        ["rl-implementer", "opus"],
+        ["rl-investigator", "opus"],
+      ]);
+      const defs = JSON.parse(readFileSync(join(app, "agents.json"), "utf8"));
+      expect(Object.keys(defs)).toEqual(["rl-main", "rl-explorer", "rl-implementer", "rl-investigator"]);
+      expect(defs["rl-main"]).toEqual({
+        ...plainDefs["rl-main"],
+        tools: ["Agent(rl-explorer, rl-implementer, rl-investigator)", ...builtins, "mcp__rl-stub__get_fact", "StructuredOutput"],
+      });
+      expect(defs["rl-explorer"]).toEqual(plainDefs["rl-explorer"]);
+      expect([defs["rl-implementer"], defs["rl-investigator"]]).toEqual([writer, reader]);
+    }
+  });
+
+  test("WS-AC2: a tool that the run lacks, a reserved or bad name, a key outside agentDef, no Agent deny, and readOnly are refused", () => {
+    const { base, cwd, app } = folder();
+    const step = { implement: true as const, cwd, appDir: app, prompt: "p", schema: SCHEMA_I, maxTurns: 80, explorer: EXPLORER };
+    const refused = (spec: Partial<ImplementSpec>, text: string) => {
+      expect(() => implementArgs({ ...step, ...spec })).toThrow(text);
+      expect(existsSync(app)).toBe(false);
+    };
+    const ok = def(["Read", "Edit", "Write"]);
+    refused({ agents: { "rl-runner": def(["Read", "Bash"]) } }, "The agent rl-runner has a tool that the run lacks: Bash.");
+    refused({ agents: { a: def(["Read", "mcp__rl-stub__get_fact"]) } }, "a tool that the run lacks: mcp__rl-stub__get_fact.");
+    refused({ agents: { a: def(["Read", "WebFetch"]) } }, "a tool that the run lacks: WebFetch.");
+    refused({ readOnly: true, agents: { a: def(["Read"]) } }, "A read-only run cannot have workflow agents.");
+    for (const name of ["rl-main", "rl-explorer", "a b", "a,b"])
+      refused({ agents: { [name]: ok } }, `Invalid workflow agent name: ${name}`);
+    for (const key of [{ hooks: {} }, { mcpServers: {} }, { permissionMode: "bypassPermissions" }, { isolation: "worktree" }])
+      refused({ agents: { a: def(["Read"], key) } }, "Unrecognized key");
+    refused({ agents: { a: def(["Read"], { disallowedTools: ["WebFetch"] }) } }, "The agent a must have Agent in disallowedTools.");
+    refused({ agents: { a: def(["Read"], { effort: "huge" }) } }, "effort");
+    const { appDir: _, explorer: __, ...noApp } = step;
+    expect(() => implementArgs({ ...noApp, agents: { a: ok } })).toThrow("A step with workflow agents needs an app folder");
+    // A shell run takes the Bash agent.
+    expect(implementArgs({ ...step, shell: shellOf("allowlist", base), agents: { "rl-runner": def(["Read", "Bash"]) } }).agents).toContain(
+      "rl-runner",
+    );
+  });
+
+  test("a run with agents sets the depth variable and nests the agent calls; an unlisted agent type fails; a run without agents keeps the env", async () => {
+    const scenario: Partial<FakeScenario> = {
+      fixture: FIXTURE_I,
+      agents: [
+        {
+          name: "rl-implementer",
+          writes: [
+            { path: "repo/new.txt", text: "new\n" },
+            { path: "../outside.txt", text: "out\n" },
+          ],
+          bash: [
+            { command: "git status", refused: "deny" },
+            { command: "make test", output: "ok" },
+          ],
+        },
+        { name: "general-purpose" },
+      ],
+    };
+    const { runner, base, work, app, calls } = setup(scenario);
+    const spec: ImplementSpec = {
+      implement: true,
+      cwd: work,
+      appDir: app,
+      prompt: "- Mode: implement\nDo the step.",
+      schema: SCHEMA_I,
+      maxTurns: 80,
+      explorer: EXPLORER,
+      shell: shellOf("allowlist", base),
+      agents: { "rl-implementer": def([...IMPLEMENT_TOOLS, "Bash"], { model: "opus" }) },
+    };
+    const o = await runner.run(spec);
+    expect(o.status).toBe("completed");
+    const runs = () => calls().filter((c) => c.argv?.includes("-p"));
+    expect(runs().at(-1)?.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
+    const agent = byId(o.events, "toolu_fake_agent_0");
+    expect(agent).toMatchObject({ parent: null, tool: "Agent", agent: "rl-implementer", builtin: false, status: "ok" });
+    const kids = o.events.filter((e) => e.parent === agent?.id);
+    expect(kids.map((e) => [e.tool, e.status])).toEqual([
+      ["Write", "ok"],
+      ["Write", "error"],
+      ["Bash", "error"],
+      ["Bash", "ok"],
+    ]);
+    expect([kids[0]?.target, kids[2]?.target, kids[3]?.target]).toEqual(["repo/new.txt", "git status", "make test"]);
+    expect(kids[1]?.target.endsWith("outside.txt")).toBe(true);
+    expect(o.refused).toEqual([{ command: "git status", by: "deny" }]);
+    expect(readFileSync(join(work, "repo", "new.txt"), "utf8")).toBe("new\n");
+    expect(existsSync(join(base, "outside.txt"))).toBe(false);
+    expect(byId(o.events, "toolu_fake_agent_1")).toMatchObject({ agent: "general-purpose", builtin: true, status: "error" });
+    expect(o.events.some((e) => e.parent === "toolu_fake_agent_1")).toBe(false);
+
+    const { agents: _, ...plain } = spec;
+    expect((await runner.run(plain)).status).toBe("completed");
+    expect(runs().at(-1)?.env).not.toHaveProperty("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH");
   });
 });
 

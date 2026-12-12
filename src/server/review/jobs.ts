@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { AgentDef } from "../../shared/agents";
 import { consultJsonSchema, type SessionAnswerDto, sessionMaxTurns, sessionTokens, withSessionLine } from "../../shared/consult";
 import {
   ASK_DRAFTED,
@@ -535,6 +536,8 @@ export type ImplementRunStart = {
   session?: { keep: string; resume?: string; live?: boolean };
   // docs/plans/review-v2/fix-setup-checks.md section 5.2: ImplementSpec readOnly, for a repair run.
   readOnly?: true;
+  // docs/plans/review-v2/writing-subagents.md R1: ImplementSpec agents, the pinned workflow agents of the run. Absent: none.
+  agents?: Record<string, AgentDef>;
   started: (db: Database, run: number) => void;
   // A note of the run for the Log while it runs, such as the loop warning (part-session.md section 2.10).
   // each: a user message (part-session.md section 2.9) gets a note for each send, also with the same text.
@@ -2504,6 +2507,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 timeoutMs: t.timeoutMs,
                 ...(!t.noExplorer && { explorer: explorerAgent(j.profile) }),
                 ...(t.readOnly && { readOnly: true as const }),
+                ...(t.agents && { agents: t.agents }),
                 ...(t.shell && { shell: { ...t.shell, dataDir, origins: originsOf(settings.config()) } }),
                 ...(t.session && {
                   keep: t.session.keep,

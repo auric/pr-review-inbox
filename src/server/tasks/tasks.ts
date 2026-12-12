@@ -116,6 +116,7 @@ import { buildInterviewPrompt, buildPlanCheckPrompt, buildSpecPrompt } from "../
 import { repoPath } from "../review/validate";
 import { type ContextFile, noUrl, remoteHead, type SnapshotRepo } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
+import { pinOf, pinWorkflow, presetAgents } from "./agents";
 import { buildToolLines, capabilities, capabilityLines } from "./capabilities";
 import { hostProgram } from "./checks";
 import { addExternal, advanceExternal, approveExternal, externalDtos, openChecklist } from "./external";
@@ -590,15 +591,18 @@ export type TaskRow = {
   profile: string | null;
   // spec.md section 6.20.8: 1 builds the Jira sub-tasks of key, one PR per part.
   subtasks: number;
+  // writing-subagents.md R6: the workflow pin (agents.ts WorkflowPin). null: App steps.
+  workflow_json: string | null;
 };
 
 const Q = {
   row: "SELECT * FROM task WHERE id = $id",
   open: "SELECT * FROM task WHERE project = $project AND repo = $repo AND key = $key AND state NOT IN ('done', 'failed')",
   list: "SELECT * FROM task WHERE $all OR state NOT IN ('done', 'failed') ORDER BY updated_at DESC, id DESC LIMIT 200",
-  insert: `INSERT INTO task (project, repo, key, title, origin_pr, state, target_branch, spec_dir, issue_json, profile, subtasks, created_at,
-      updated_at)
-    VALUES ($project, $repo, $key, $title, $origin, $state, $target, $spec_dir, $issue, $profile, $subtasks, $now, $now) RETURNING id`,
+  insert: `INSERT INTO task (project, repo, key, title, origin_pr, state, target_branch, spec_dir, issue_json, profile, subtasks,
+      workflow_json, created_at, updated_at)
+    VALUES ($project, $repo, $key, $title, $origin, $state, $target, $spec_dir, $issue, $profile, $subtasks, $workflow, $now, $now)
+    RETURNING id`,
   // spec.md section 6.20.5: the part rows of an approved sub-task plan. ord: the plan part number; a tracked PR comes after the parts.
   insertPart: `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, remote_pr, state, keys_json, start_mode, spec_dir, adopted,
       created_at, updated_at)
@@ -1731,6 +1735,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     ...rowDto(db, t),
     originPr: t.origin_pr,
     profile: t.profile,
+    workflow: pinOf(t.workflow_json)?.name ?? null,
     stoppedFrom: t.stopped_from,
     sizeBy: t.size_by,
     targetBranch: t.target_branch,
@@ -2409,6 +2414,12 @@ export function createTaskService(opts: TaskServiceOptions) {
     const list = settings.profiles();
     if (input.profile !== undefined && taskProfileId(list, input.profile) !== input.profile)
       return { status: 400, error: "Pick a review profile from the list. An Explain profile cannot build a task." };
+    // Only rl-explorer reads the profile, and the pin holds no rl-explorer.
+    const pin =
+      input.workflow === undefined
+        ? null
+        : pinWorkflow(input.workflow, presetAgents(taskProfile(list, { profile: input.profile ?? null })));
+    if (input.workflow !== undefined && !pin) return { status: 400, error: "Pick a workflow from the list." };
     const busy = review.busy();
     if (busy) return busyResult(busy);
     // The task text: the fetched text of the origin PR, else one Jira fetch on this click (BRIEF 3.6, decision Q4).
@@ -2530,6 +2541,7 @@ export function createTaskService(opts: TaskServiceOptions) {
           issue: pr ? null : JSON.stringify(issue),
           profile: input.profile ?? preselectProfile(db, list, input.project, input.repo),
           subtasks: withSubtasks ? 1 : 0,
+          workflow: pin && JSON.stringify(pin),
           now: fetchedAt,
         }) as { id: number };
         saveMainRepo(db, { id: row.id, project: input.project, repo: input.repo }, branch, null, fetchedAt);

@@ -42,6 +42,7 @@ import { CRITIC_TASK } from "../../src/server/review/prompt";
 import { LOOP_NOTE, LOOP_TEXT } from "../../src/server/review/stream";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
+import { pinWorkflow, presetAgents, type WorkflowPin } from "../../src/server/tasks/agents";
 import { manifest, UNRESTRICTED_LINE } from "../../src/server/tasks/capabilities";
 import { diskDiff, movedText, snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import {
@@ -2202,6 +2203,179 @@ describe("PS4 session runs in startStep", () => {
       await s.step({ mode: "instruct", item: "instruct-2", instructions: "Rename it again." });
       expect(live()).toBe(false);
       expect(partSession(s.db, s.part)).toBeNull();
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/writing-subagents.md R1, R6, R7, and section 6 (WP AW2c): the pinned workflow agents of the session runs.
+describe("workflow agents in startStep", () => {
+  const TEAM = ["rl-implementer", "rl-implementer-strong", "rl-investigator", "rl-runner"];
+  const DELEGATE = "Delegate each change to an agent that writes files.";
+  const FIX_LINE = "Find the cause with a read-only agent first. Then give its findings to an agent that writes files.";
+  const pinPreset = (s: Awaited<ReturnType<typeof setup>>, patch: (p: WorkflowPin) => WorkflowPin = (p) => p) => {
+    const pin = patch(pinWorkflow("preset", presetAgents(profileOf(s.settings.profiles(), DEFAULT_PROFILE))) as WorkflowPin);
+    s.db.query("UPDATE task SET workflow_json = $pin WHERE id = $id").run({ pin: JSON.stringify(pin), id: s.task });
+  };
+  const session = (root: string): NonNullable<StepInput["session"]> => ({
+    keep: join(root, "sessions", "part-1"),
+    resume: null,
+    why: "No session of an earlier run is saved.",
+    purpose: "build",
+    heads: [],
+    tasksFile: "./repo/specs/K-1/plan.md",
+    run: 1,
+    turns: 50,
+  });
+  // Each run reached the CLI, and its agents are rl-main and rl-explorer only.
+  const explorerOnly = (s: Awaited<ReturnType<typeof setup>>, before: number) => {
+    const calls = s.runCalls();
+    expect(calls).toHaveLength(before + 1);
+    const call = calls.at(-1) as Call;
+    expect(Object.keys(call.agents ?? {})).toEqual(["rl-main", "rl-explorer"]);
+    expect(call.agents?.["rl-main"]?.tools?.[0]).toBe("Agent(rl-explorer)");
+    expect(call.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBeUndefined();
+    expect(call.stdin).not.toContain(DELEGATE);
+  };
+
+  test(
+    "WS-AC5: build, fix, and message runs of a pinned task have the agents and the lead lines; a resolve run has none",
+    async () => {
+      const s = await setup();
+      pinPreset(s);
+      const { outcome } = await s.step({ session: session(s.root) });
+      expect(outcome?.status).toBe("completed");
+      const build = s.runCalls().at(-1) as Call;
+      expect(Object.keys(build.agents ?? {})).toEqual(["rl-main", "rl-explorer", ...TEAM]);
+      expect(build.agents?.["rl-main"]?.tools?.[0]).toBe(`Agent(${["rl-explorer", ...TEAM].join(", ")})`);
+      // R2: the agents change no tool flag of the run.
+      expect(flag(build.argv, "--tools")).toBe("Read,Grep,Glob,Edit,Write,Agent");
+      expect(build.agents?.["rl-implementer"]?.tools).toEqual(["Read", "Grep", "Glob", "Edit", "Write"]);
+      expect(build.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
+      expect(build.stdin).toContain("Agent rl-implementer: writes files. Model opus, effort medium.");
+      expect(build.stdin).toContain(DELEGATE);
+      expect(build.stdin.indexOf(DELEGATE)).toBeGreaterThan(build.stdin.indexOf(EXPLORER_RULE));
+      expect(build.stdin).not.toContain(FIX_LINE);
+      expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).notes).toContain(
+        "Agent rl-runner cannot run commands in this step.",
+      );
+      await s.step({ mode: "fix", item: "T1.1", attempt: 2 });
+      const fix = s.runCalls().at(-1) as Call;
+      expect(Object.keys(fix.agents ?? {})).toEqual(["rl-main", "rl-explorer", ...TEAM]);
+      expect(fix.stdin).toContain(FIX_LINE);
+      await s.step({ mode: "instruct", item: "instruct", instructions: "Rename it." });
+      expect(Object.keys((s.runCalls().at(-1) as Call).agents ?? {})).toEqual(["rl-main", "rl-explorer", ...TEAM]);
+      const before = s.runCalls().length;
+      await s.step({ mode: "resolve", item: "resolve" });
+      explorerOnly(s, before);
+    },
+    SLOW,
+  );
+
+  test(
+    "WS-AC5: a shell step of a pinned task gives Bash to rl-implementer and rl-runner; the run flags equal those of the step without a pin",
+    async () => {
+      const SHELL = { mode: "allowlist" as const, rules: ["echo *"], bashTimeoutSec: 600 };
+      const allow = (c: Call) => flag(c.argv, "--allowedTools");
+      const plain = await setup();
+      expect((await plain.step({ shell: SHELL })).outcome?.status).toBe("completed");
+      const base = plain.runCalls().at(-1) as Call;
+      const s = await setup();
+      pinPreset(s);
+      const { outcome } = await s.step({ shell: SHELL });
+      expect(outcome?.status).toBe("completed");
+      const call = s.runCalls().at(-1) as Call;
+      expect([flag(call.argv, "--tools"), allow(call)]).toEqual([flag(base.argv, "--tools"), allow(base)]);
+      expect(flag(call.argv, "--tools")).toContain("Bash");
+      expect(call.agents?.["rl-implementer"]?.tools).toContain("Bash");
+      expect(call.agents?.["rl-runner"]?.tools).toEqual(["Read", "Bash"]);
+      expect(call.agents?.["rl-investigator"]?.tools).not.toContain("Bash");
+      expect(call.stdin).toContain("When an agent reports a refused command, set allowRequest as the step rules say.");
+      expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).notes).not.toContain(
+        "Agent rl-runner cannot run commands in this step.",
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    "WS-AC5 (section 6): a repair run of a pinned task has no workflow agent",
+    async () => {
+      const s = await setup();
+      pinPreset(s);
+      const row = insertStep(s.db, { task: s.task, part: s.part, kind: "fix", item: "repair", attempt: 1, state: "waiting" }, Date.now());
+      const before = s.runCalls().length;
+      const { outcome } = await s.step({ mode: "fix", item: "repair", repair: true, step: row });
+      expect(outcome?.status).toBe("completed");
+      explorerOnly(s, before);
+      expect(flag(s.runCalls().at(-1)?.argv ?? [], "--tools")).toBe("Read,Grep,Glob,Agent");
+    },
+    SLOW,
+  );
+
+  test(
+    "WS-AC5 (section 6): a plan edit of the spec part (spec-pr-path.md SP-2) has no workflow agent",
+    async () => {
+      const s = await setup();
+      pinPreset(s);
+      const before = s.runCalls().length;
+      const { outcome } = await s.step({ mode: "instruct", item: "instruct", instructions: "Split part 2.", only: "specs/K-1/" });
+      expect(outcome?.status).toBe("completed");
+      explorerOnly(s, before);
+    },
+    SLOW,
+  );
+
+  test(
+    "WS-AC6: a nested agent Write of a new file reaches the commit; a nested write to a denied path gives denied_path",
+    async () => {
+      const s = await setup();
+      pinPreset(s);
+      s.scenario({ agents: [{ name: "rl-implementer", writes: [{ path: "repo/src/new.ts", text: "export const n = 1;\n" }] }] });
+      const { outcome } = await s.step();
+      expect(outcome?.status).toBe("completed");
+      expect(JSON.parse(s.stepRow(outcome?.step as number).detail_json).written).toEqual(["repo/src/new.ts", "repo/a.txt"]);
+      const who = { name: "Ada Example", email: "ada@example.invalid" };
+      const done = await commitTask({
+        db: s.db,
+        task: s.task,
+        part: s.part,
+        wt: s.wt,
+        item: "T1.1",
+        message: "K-1 T1.1: Add new\n",
+        who,
+        allow: [],
+      });
+      if (done.status !== "committed") throw new Error(JSON.stringify(done));
+      expect((await wtGit(s.wt, ["show", "--name-status", "--format=", "HEAD"])).trim()).toBe("A\tsrc/new.ts");
+
+      const d = await setup();
+      pinPreset(d);
+      d.scenario({
+        agents: [
+          {
+            name: "rl-implementer",
+            writes: [
+              { path: "repo/.claude/settings.json", text: '{"hooks":{"Stop":[]}}\n' },
+              { path: "repo/src/app.ts", text: "changed\n" },
+            ],
+          },
+        ],
+      });
+      const denied = await d.step();
+      await expectUndone(d, d.wt, denied.outcome, ".claude/settings.json", ["src/app.ts"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "WS-AC7: a preset change after Build changes no later run: the run takes the text of the pin",
+    async () => {
+      const s = await setup();
+      pinPreset(s, (p) => ({ ...p, agents: p.agents.map((a) => ({ ...a, body: `${a.body} PIN-CANARY-${a.name}` })) }));
+      await s.step();
+      const call = s.runCalls().at(-1) as Call;
+      for (const name of TEAM) expect(call.agents?.[name]?.prompt).toContain(`PIN-CANARY-${name}`);
     },
     SLOW,
   );

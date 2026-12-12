@@ -90,6 +90,11 @@ export type FakeScenario = {
     run?: string[][];
     waitMs?: number;
   }[];
+  // writing-subagents.md (WP AW2a): the Agent calls of rl-main, after the Bash calls. Each call nests its Write and Bash calls under it
+  // with parent_tool_use_id (Gate B36 U91). A nested write outside the cwd is refused (U83), and a nested refused command gets the
+  // permission_denied event with its own tool_use_id (U85). A name that the Agent(...) entry of rl-main does not list fails the call
+  // with no nested call (Gates B9 and B41.resume.types).
+  agents?: { name: string; writes?: { path: string; text?: string }[]; bash?: NonNullable<FakeScenario["bash"]> }[];
   // part-session.md section 2.10: start and send no stream line, and wait forever.
   silent?: boolean;
   // Tools that the init of a resume or an implement run lists beyond --tools (the init check).
@@ -723,8 +728,8 @@ async function main() {
   }
 
   // The Bash calls: the tool_use, then for a refused call the permission_denied event before the error tool_result (Gate B17 order).
-  for (const [k, b] of (s.bash ?? []).entries()) {
-    const id = `toolu_fake_bash_${k}`;
+  // parent: the Agent call of a nested call.
+  const bashCall = (b: NonNullable<FakeScenario["bash"]>[number], id: string, parent: string | null) => {
     if (!b.refused)
       for (const f of b.files ?? []) {
         const p = resolve(process.cwd(), f.path);
@@ -747,7 +752,7 @@ async function main() {
     writeEvents.push(
       JSON.stringify({
         type: "assistant",
-        parent_tool_use_id: null,
+        parent_tool_use_id: parent,
         message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: b.command } }] },
       }),
       ...(b.waitMs ? [b.waitMs] : []),
@@ -765,10 +770,48 @@ async function main() {
         : []),
       JSON.stringify({
         type: "user",
-        parent_tool_use_id: null,
+        parent_tool_use_id: parent,
         message: { content: [{ type: "tool_result", tool_use_id: id, content: text, ...(b.refused && { is_error: true }) }] },
       }),
     );
+  };
+  for (const [k, b] of (s.bash ?? []).entries()) bashCall(b, `toolu_fake_bash_${k}`, null);
+
+  // The Agent calls of rl-main, with their nested calls.
+  const mainTools = (agents?.["rl-main"] as { tools?: string[] } | undefined)?.tools ?? [];
+  const types = /^Agent\((.*)\)$/.exec(mainTools.find((t) => t.startsWith("Agent(")) ?? "")?.[1]?.split(", ") ?? [];
+  const line = (parent: string | null, role: "assistant" | "user", block: Record<string, unknown>) =>
+    JSON.stringify({ type: role, parent_tool_use_id: parent, message: { content: [block] } });
+  for (const [k, a] of (s.agents ?? []).entries()) {
+    const call = `toolu_fake_agent_${k}`;
+    const input = { subagent_type: a.name, description: `Fake ${a.name} call`, prompt: "Do the change." };
+    writeEvents.push(line(null, "assistant", { type: "tool_use", id: call, name: "Agent", input }));
+    if (!types.includes(a.name)) {
+      const text = `Agent type '${a.name}' not found.`;
+      writeEvents.push(line(null, "user", { type: "tool_result", tool_use_id: call, content: text, is_error: true }));
+      continue;
+    }
+    for (const [i, w] of (a.writes ?? []).entries()) {
+      const id = `${call}_write_${i}`;
+      const p = resolve(process.cwd(), w.path);
+      const r = relative(process.cwd(), p);
+      const out = !r || r.startsWith("..") || isAbsolute(r);
+      if (out) record({ refused: w.path });
+      else {
+        mkdirSync(dirname(p), { recursive: true });
+        writeFileSync(p, w.text ?? "");
+      }
+      const text = out
+        ? `${p} is outside ${process.cwd()}; --restricted confines the file tools to the working directory.`
+        : `File created at: ${p}`;
+      writeEvents.push(
+        line(call, "assistant", { type: "tool_use", id, name: "Write", input: { file_path: p, content: w.text ?? "" } }),
+        line(call, "user", { type: "tool_result", tool_use_id: id, content: text, ...(out && { is_error: true }) }),
+      );
+    }
+    for (const [i, b] of (a.bash ?? []).entries()) bashCall(b, `${call}_bash_${i}`, call);
+    const report = [{ type: "text", text: `Fake report of ${a.name}.` }];
+    writeEvents.push(line(null, "user", { type: "tool_result", tool_use_id: call, content: report }));
   }
 
   const agentTool = (flag("--tools") ?? "").split(",").includes("Agent");

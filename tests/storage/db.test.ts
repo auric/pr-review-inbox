@@ -14,7 +14,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 60;
+const LATEST = 61;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1835,7 +1835,11 @@ test("AC-B303: migration from a version-49 database keeps the task and part rows
     // Migration 053 adds task_step.cut_json, and migration 063 adds task.closed_from.
     const after = ["task", "task_part", "task_step"].map((n) => db.query(`SELECT * FROM ${n} ORDER BY id`).all());
     const [task, part, steps] = before as [object[], unknown[], object[]];
-    expect(after).toEqual([task.map((r) => ({ ...r, closed_from: null })), part, steps.map((r) => ({ ...r, cut_json: null }))]);
+    expect(after).toEqual([
+      task.map((r) => ({ ...r, closed_from: null, workflow_json: null })),
+      part,
+      steps.map((r) => ({ ...r, cut_json: null })),
+    ]);
     expect(db.query("SELECT COUNT(*) AS n FROM task_part_session").get()).toEqual({ n: 0 });
     db.run(
       "INSERT INTO task_part_session (part, session_id, file, file_sha256, context_tokens, runs, updated_at) VALUES (7, 's', 'f', 'h', 10, 1, 1)",
@@ -1978,7 +1982,7 @@ test("migration from a version-53 database keeps the task rows and adds an empty
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(db.query("SELECT * FROM task").all()).toEqual(before.map((r) => ({ ...r, closed_from: null })));
+    expect(db.query("SELECT * FROM task").all()).toEqual(before.map((r) => ({ ...r, closed_from: null, workflow_json: null })));
     expect(db.query("SELECT COUNT(*) AS n FROM task_external").get()).toEqual({ n: 0 });
     const add = (ord: number, state: string, planTask: string | null, by: string | null = null, task = 1) =>
       db
@@ -2136,7 +2140,7 @@ test("AC-B471: migration from a version-59 database keeps the task rows with clo
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, closed_from: null })));
+    expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, closed_from: null, workflow_json: null })));
     for (const state of ["spec_pr_open", "ready", "stopped"]) db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state });
     for (const state of ["done", "implementing", "interview"])
       expect(() => db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state })).toThrow();

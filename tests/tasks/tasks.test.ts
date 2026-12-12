@@ -19,6 +19,7 @@ import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { openDb } from "../../src/server/storage/db";
+import { pinOf, pinWorkflow, presetAgents } from "../../src/server/tasks/agents";
 import { NO_COMMANDS_LINE } from "../../src/server/tasks/capabilities";
 import { pickProblem } from "../../src/server/tasks/files";
 import { insertStep } from "../../src/server/tasks/implement";
@@ -316,6 +317,33 @@ describe("the profile of a task (spec.md section 6.2)", () => {
         { kind: "interview", profile: "strict", profile_name: "Strict" },
         { kind: "spec", profile: "strict", profile_name: "Strict" },
       ]);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/review-v2/writing-subagents.md R6 (WP AW2b): Build pins the workflow of the task.
+describe("the workflow pin of a task", () => {
+  test(
+    "WS-AC3: workflow preset stores the pin with the preset text; an unknown workflow gives 400; no workflow stores null",
+    async () => {
+      const h = await setup();
+      await h.connectJira();
+      const base = { project: "PROJ", repo: "repo", key: ISSUE_KEY, originPr: h.pr };
+      for (const workflow of ["nope", ""]) expect((await h.create({ ...base, workflow })).status).toBe(400);
+      expect(h.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({ n: 0 });
+      const c = await h.create({ ...base, workflow: "preset" });
+      expect([c.status, c.body.workflow]).toEqual([201, "Lead and agents"]);
+      const profile = SHIPPED_PROFILES[0] as (typeof SHIPPED_PROFILES)[number];
+      expect(pinOf((taskRow(h.db, c.body.id) as TaskRow).workflow_json)).toEqual(pinWorkflow("preset", presetAgents(profile)));
+      await h.settle();
+      // R1: the interview gets rl-explorer only.
+      expect(Object.keys(h.runCalls()[0]?.agents ?? {})).toEqual(["rl-main", "rl-explorer"]);
+      h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: c.body.id });
+      const plain = await h.create(base);
+      expect([plain.status, plain.body.workflow]).toEqual([201, null]);
+      expect((taskRow(h.db, plain.body.id) as TaskRow).workflow_json).toBeNull();
+      await h.settle();
     },
     SLOW,
   );

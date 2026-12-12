@@ -236,6 +236,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     strip: { steps: ["Questions", "Plan", "Build", "Done"], current: 0 },
     originPr: 5,
     profile: "general",
+    workflow: null,
     stoppedFrom: null,
     sizeBy: null,
     targetBranch: "main",

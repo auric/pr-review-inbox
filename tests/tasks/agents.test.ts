@@ -8,16 +8,22 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { KEPT_KEYS } from "../../scripts/gate/workflow";
 import { SHIPPED_PROFILES } from "../../src/server/review/catalog";
+import { implementArgs } from "../../src/server/review/claude";
 import {
   type AgentFile,
   APP_RULES,
   agentInfoOf,
   buildAgentDef,
+  leadLines,
   MAX_AGENT_BYTES,
   PRESET_WORKFLOW,
   parseAgentFile,
+  pinOf,
+  pinWorkflow,
   presetAgents,
+  runAgents,
   userAgents,
+  type WorkflowPin,
   workflowProblems,
 } from "../../src/server/tasks/agents";
 import { agentDef, workflow } from "../../src/shared/agents";
@@ -307,5 +313,70 @@ describe("preset and discovery", () => {
     expect(workflowProblems(w([{ source: "user", name: "bad" }], true), files)).toEqual([
       "bad.md: the file has no readable front matter. Put name and description between --- lines.",
     ]);
+  });
+});
+
+// docs/plans/review-v2/writing-subagents.md R1, R2, R5 to R7 (WP AW2b).
+describe("the workflow pin", () => {
+  const files = presetAgents(profile);
+  const pin = pinWorkflow("preset", files) as WorkflowPin;
+
+  test("the pin holds the preset text without rl-explorer; an unknown ID gives null; pinOf reads the stored text", () => {
+    expect([pin.id, pin.name]).toEqual(["preset", "Lead and agents"]);
+    expect(pin.agents.map((a) => a.name)).toEqual(["rl-implementer", "rl-implementer-strong", "rl-investigator", "rl-runner"]);
+    for (const a of pin.agents) {
+      const f = files.find((x) => x.name === a.name) as AgentFile;
+      expect([a.body, a.sha256, a.description, a.model, a.effort, a.readOnly]).toEqual([
+        f.body,
+        f.sha256,
+        f.description,
+        f.model,
+        f.effort,
+        false,
+      ]);
+    }
+    expect(pinWorkflow("nope", files)).toBeNull();
+    expect(pinOf(JSON.stringify(pin))).toEqual(pin);
+    expect(pinOf(null)).toBeNull();
+  });
+
+  test("WS-AC4: runAgents gives no Bash agent to a run without Bash; each definition passes the runner checks in each mode", () => {
+    const plain = runAgents(pin, { mode: "implement", shell: false });
+    expect(Object.keys(plain.agents)).toEqual(["rl-implementer", "rl-implementer-strong", "rl-investigator", "rl-runner"]);
+    for (const d of Object.values(plain.agents)) expect(d.tools).not.toContain("Bash");
+    expect(plain.agents["rl-runner"]?.tools).toEqual(["Read"]);
+    expect(plain.agents["rl-implementer"]?.maxTurns).toBe(RUN_LIMITS.sessionTurns.def);
+    expect(plain.notes).toEqual(["Agent rl-runner cannot run commands in this step."]);
+    const shell = runAgents(pin, { mode: "fix", shell: true });
+    expect(shell.agents["rl-implementer"]?.tools).toEqual(["Read", "Grep", "Glob", "Edit", "Write", "Bash"]);
+    expect(shell.agents["rl-runner"]?.tools).toEqual(["Read", "Bash"]);
+    expect(shell.agents["rl-investigator"]?.tools).toEqual(["Read", "Grep", "Glob"]);
+    expect(shell.notes).toEqual([]);
+    const cwd = join(tmp, "pin-work");
+    mkdirSync(cwd);
+    const step = { implement: true as const, cwd, appDir: join(tmp, "pin-app"), prompt: "p", schema: {}, maxTurns: 80 };
+    const sh = { mode: "allowlist" as const, rules: ["make *"], bashTimeoutSec: 600, dataDir: tmp, origins: [] };
+    expect([...implementArgs({ ...step, agents: plain.agents }).agents]).toContain("rl-runner");
+    expect([...implementArgs({ ...step, shell: sh, agents: shell.agents }).agents]).toContain("rl-runner");
+    expect(() => implementArgs({ ...step, agents: shell.agents })).toThrow("a tool that the run lacks: Bash");
+  });
+
+  test("leadLines: one line per agent, the delegate and report lines, allowRequest only for a Bash agent in allowlist mode, the fix line", () => {
+    const { agents } = runAgents(pin, { mode: "fix", shell: true });
+    const fix = leadLines(agents, { mode: "fix", ask: true });
+    expect(fix).toEqual([
+      "Agent rl-implementer: writes files and runs commands. Model opus, effort medium. Makes the change that the lead describes.",
+      "Agent rl-implementer-strong: writes files and runs commands. Model opus, effort xhigh. Use only after rl-implementer failed in this step.",
+      "Agent rl-investigator: reads only. Model opus, effort medium. Finds the root cause of a failure. Changes no file.",
+      "Agent rl-runner: runs commands. Model haiku, effort default. Runs the commands that the lead names and reports the output.",
+      "Delegate each change to an agent that writes files. Start one such agent at a time. At most one read-only agent may run beside it.",
+      "Read each report and the changed files before you end the step. You fill the result.",
+      "When an agent reports a refused command, set allowRequest as the step rules say.",
+      "Find the cause with a read-only agent first. Then give its findings to an agent that writes files.",
+    ]);
+    const build = leadLines(runAgents(pin, { mode: "implement", shell: false }).agents, { mode: "implement", ask: true });
+    expect(build.filter((l) => l.startsWith("When an agent") || l.startsWith("Find the cause"))).toEqual([]);
+    expect(leadLines(agents, { mode: "instruct", ask: false }).some((l) => l.startsWith("When an agent"))).toBe(false);
+    expect(leadLines({}, { mode: "fix", ask: true })).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpath
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { FileSink } from "bun";
+import { type AgentDef, agentDef } from "../../shared/agents";
 import { EFFORTS, type Effort, modelName } from "../../shared/dto";
 import type { RunCut, RunErrorKind, RunEvent, SDKResultMessage, SDKSystemMessage } from "../../shared/run-log";
 import { RUN_LIMITS, RUN_TIME_MAX_MS } from "../../shared/task";
@@ -123,6 +124,9 @@ export type ImplementSpec = {
   timeoutMs?: number;
   shell?: ShellSpec;
   explorer?: AgentSpec;
+  // docs/plans/review-v2/writing-subagents.md rules R2 to R5: the pinned workflow agents beside rl-explorer (tasks/agents.ts
+  // runAgents). They need appDir. Absent: none.
+  agents?: Record<string, AgentDef>;
   // docs/plans/review-v2/part-session.md section 2.2. keep: an absolute folder outside cwd. The run keeps its session, with no
   // --no-session-persistence, and the run end moves its transcript into keep (RunOutcome.kept), also after a cancel. resume: an
   // absolute kept .jsonl file outside cwd; the run forks it. live (section 2.9): stream-json input, so send() reaches the run.
@@ -679,15 +683,19 @@ export function resumeArgs(spec: ResumeSpec) {
 // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which forces the default mode. In -p, the default mode refuses each command that has no allow
 // rule (SU1). Unrestricted uses the same flags: --restricted refuses bypassPermissions, and dontAsk refuses more (Gate B32).
 // explorer (task-subagents.md, Design): the run is rl-main with Agent(rl-explorer), as a review run (Gates B2, B9), and the init check
-// also accepts Agent and Task (Gate B8). Gate B35 is open.
+// also accepts Agent and Task (Gate B8). Gate B35 passed.
 // keep, resume, and live (part-session.md sections 2.2 and 2.9) give the argv of scripts/gate/session.ts sessionArgs, which Gate B37
 // checks. A transcript replays as trusted history, so keep and resume stay outside the files that the step can change.
+// agents (writing-subagents.md R3): rl-main gets Agent(rl-explorer, <names>). R2 keeps --tools, --allowedTools, shell.json, and the init
+// allowlist equal to the run without agents (Gates B36 and B41).
 export function implementArgs(spec: ImplementSpec) {
   const files = spec.readOnly ? READ_TOOLS : IMPLEMENT_TOOLS;
   const builtins = [...files, ...(spec.shell ? ["Bash"] : [])];
   checkAgentFields([spec, ...(spec.explorer ? [spec.explorer] : [])]);
   if (spec.shell && !spec.appDir) throw new Error("A shell step needs an app folder outside the step folder.");
   if (spec.explorer && !spec.appDir) throw new Error("A step with rl-explorer needs an app folder outside the step folder.");
+  const defs = workflowDefs(spec, builtins);
+  const subs = [...(spec.explorer ? [EXPLORER_AGENT] : []), ...Object.keys(defs)];
   if (spec.resume !== undefined && (!isAbsolute(spec.resume) || !spec.resume.endsWith(".jsonl") || !outside(spec.cwd, spec.resume)))
     throw new Error("The session path must be an absolute .jsonl path outside the step folder.");
   if (spec.keep !== undefined && (!isAbsolute(spec.keep) || !outside(spec.cwd, spec.keep)))
@@ -695,16 +703,17 @@ export function implementArgs(spec: ImplementSpec) {
   const mcp = spec.appDir && spec.mcpServers ? writeMcp(spec.appDir, spec.mcpServers) : null;
   const settings = spec.shell && spec.appDir ? writeShellSettings(spec.appDir, spec.shell) : null;
   let agentsFile: string | null = null;
-  if (spec.explorer && spec.appDir) {
+  if (subs.length && spec.appDir) {
     mkdirSync(spec.appDir, { recursive: true });
     agentsFile = join(spec.appDir, "agents.json");
     // code.claude.com/docs/en/sub-agents: an empty prompt with no memory field keeps the default system prompt (CLI 2.1.281).
     const main = {
       description: "Main thread of a task step.",
       prompt: "",
-      tools: [`Agent(${EXPLORER_AGENT})`, ...builtins, ...(mcp?.tools ?? []), "StructuredOutput"],
+      tools: [`Agent(${subs.join(", ")})`, ...builtins, ...(mcp?.tools ?? []), "StructuredOutput"],
     };
-    writeFileSync(agentsFile, JSON.stringify({ [MAIN_AGENT]: main, [EXPLORER_AGENT]: explorerDef(spec.explorer) }));
+    const explorer = spec.explorer && { [EXPLORER_AGENT]: explorerDef(spec.explorer) };
+    writeFileSync(agentsFile, JSON.stringify({ [MAIN_AGENT]: main, ...explorer, ...defs }));
   }
   const deny = [...(mcp?.denied ?? []), ...(agentsFile ? AGENT_PARAM_DENY : [])];
   const args = [
@@ -740,9 +749,28 @@ export function implementArgs(spec: ImplementSpec) {
   return {
     args,
     allowed: new Set([...builtins, ...(mcp?.tools ?? []), ...(mcp?.denied ?? []), "StructuredOutput", ...agentTools]),
-    agents: new Set(agentsFile ? [MAIN_AGENT, EXPLORER_AGENT] : []),
-    models: defModels(agentsFile && spec.explorer ? { [EXPLORER_AGENT]: spec.explorer } : {}),
+    agents: new Set(agentsFile ? [MAIN_AGENT, ...subs] : []),
+    models: defModels({ ...(spec.explorer && { [EXPLORER_AGENT]: spec.explorer }), ...defs }),
   };
+}
+
+// writing-subagents.md R2, R4, and R5. The strict schema refuses a key outside agentDef, so no hook, MCP server, or permission mode
+// reaches agents.json. An agent gets no tool that the main thread lacks, so no MCP tool and no web tool.
+function workflowDefs(spec: ImplementSpec, builtins: string[]): Record<string, AgentDef> {
+  const names = Object.keys(spec.agents ?? {});
+  if (!names.length) return {};
+  if (spec.readOnly) throw new Error("A read-only run cannot have workflow agents.");
+  if (!spec.appDir) throw new Error("A step with workflow agents needs an app folder outside the step folder.");
+  return Object.fromEntries(
+    names.map((n) => {
+      if (!NAME.test(n) || n === MAIN_AGENT || n === EXPLORER_AGENT) throw new Error(`Invalid workflow agent name: ${n}`);
+      const d = agentDef.parse(spec.agents?.[n]);
+      const extra = d.tools.filter((t) => !builtins.includes(t));
+      if (extra.length) throw new Error(`The agent ${n} has a tool that the run lacks: ${extra.join(", ")}.`);
+      if (!d.disallowedTools.includes("Agent")) throw new Error(`The agent ${n} must have Agent in disallowedTools.`);
+      return [n, d];
+    }),
+  );
 }
 
 type Active = { cancelled: boolean; pid?: number; send?: (text: string) => boolean };
@@ -833,9 +861,15 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
       const guard =
         "implement" in spec ? (opts.stall ?? { idleMs: STALL_MS, bashExtraMs: BASH_STALL_EXTRA_MS, openMs: OPEN_STALL_MS }) : null;
       const marker = crypto.randomUUID();
+      // writing-subagents.md R4 (Gate B36 U89): a workflow agent cannot start an agent.
+      const depth = "implement" in spec && Object.keys(spec.agents ?? {}).length > 0;
       const p = Bun.spawn([...c.command, ...args], {
         cwd,
-        env: { ...advisorEnv(shell ? shellEnv(childEnv(), shell, shellGit) : childEnv(), advisor), [RUN_MARKER]: marker },
+        env: {
+          ...advisorEnv(shell ? shellEnv(childEnv(), shell, shellGit) : childEnv(), advisor),
+          [RUN_MARKER]: marker,
+          ...(depth && { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" }),
+        },
         stdin: live ? "pipe" : new Blob([spec.prompt]),
         stdout: "pipe",
         stderr: "pipe",

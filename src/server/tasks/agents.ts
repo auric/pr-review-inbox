@@ -6,7 +6,9 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { z } from "zod";
 import {
+  AGENT_SOURCES,
   type AgentDef,
   type AgentInfo,
   type AgentKind,
@@ -362,4 +364,90 @@ export function workflowProblems(w: Workflow, files: AgentFile[]): string[] {
   if (w.steps.includes("implement") && !w.leadEdits && !writer)
     problems.push("Pick an agent that writes files, or let the lead edit files.");
   return [...new Set(problems)];
+}
+
+// docs/plans/review-v2/writing-subagents.md R6: the pin of a task (agent-workflow.md section 3.2). It holds the text of each picked agent
+// at Build, so a later change of the preset reaches only new tasks. model and effort: the workflow override, else the file value.
+const pinnedAgent = z.object({
+  source: z.enum(AGENT_SOURCES),
+  name: z.string(),
+  sha256: z.string(),
+  description: z.string(),
+  body: z.string(),
+  model: modelName.nullable(),
+  effort: z.enum(EFFORTS).nullable(),
+  tools: z.array(z.string()).nullable(),
+  disallowedTools: z.array(z.string()),
+  maxTurns: z.number().int().positive().nullable(),
+  readOnly: z.boolean(),
+});
+export const workflowPin = z.object({ id: z.string(), name: z.string(), agents: z.array(pinnedAgent) });
+export type WorkflowPin = z.infer<typeof workflowPin>;
+
+// The workflows that Build can pin. AW3 adds the user's workflows.
+const PINNABLE = [PRESET_WORKFLOW];
+
+// The pin of the workflow id, or null for an unknown id. files: the preset and the user agents. R5: rl-explorer stays the explorer
+// field of each run, so the pin holds no rl-explorer.
+export function pinWorkflow(id: string, files: AgentFile[]): WorkflowPin | null {
+  const w = PINNABLE.find((x) => x.id === id);
+  if (!w) return null;
+  const agents = w.agents.flatMap((a) => {
+    if (a.name === EXPLORER_AGENT) return [];
+    const f = findAgent(files, a);
+    if (!f || f.problems.length) throw new Error(`The agent ${a.name} of the workflow ${w.name} cannot be used.`);
+    const { source, name, sha256, description, body, tools, disallowedTools, maxTurns } = f;
+    const model = a.model ?? f.model;
+    const effort = a.effort ?? f.effort;
+    return [{ source, name, sha256, description, body, model, effort, tools, disallowedTools, maxTurns, readOnly: a.readOnly }];
+  });
+  return workflowPin.parse({ id: w.id, name: w.name, agents });
+}
+
+export const pinOf = (json: string | null): WorkflowPin | null => (json === null ? null : workflowPin.parse(JSON.parse(json)));
+
+// R1 and R2: the definitions of one run from the pin. shell: the run has Bash. An agent with no tool in this run is left out.
+export function runAgents(pin: WorkflowPin, o: { mode: StepMode; shell: boolean }): { agents: Record<string, AgentDef>; notes: string[] } {
+  const agents: Record<string, AgentDef> = {};
+  const notes: string[] = [];
+  for (const a of pin.agents) {
+    const r = buildAgentDef({ ...a, file: "pin", ignored: [], problems: [], notes: [] }, { ...o, readOnly: a.readOnly });
+    notes.push(...r.notes);
+    if (r.def) agents[a.name] = r.def;
+  }
+  return { agents, notes };
+}
+
+const KIND_TEXT: Record<AgentKind, string> = {
+  readOnly: "reads only",
+  writes: "writes files",
+  commands: "runs commands",
+  writesCommands: "writes files and runs commands",
+};
+
+// R7: the lead lines of agent-workflow.md section 3.3. The prompt keeps AGENT_PARAMS_RULE, so no line forbids model again. ask: the step
+// rules ask for allowRequest (allowlist mode).
+export function leadLines(agents: Record<string, AgentDef>, o: { mode: StepMode; ask: boolean }): string[] {
+  const defs = Object.entries(agents);
+  if (!defs.length) return [];
+  const writer = defs.some(([, d]) => d.tools.includes("Edit") || d.tools.includes("Write"));
+  const reader = defs.some(([, d]) => kindOf(d.tools) === "readOnly");
+  return [
+    ...defs.map(
+      ([n, d]) =>
+        `Agent ${n}: ${KIND_TEXT[kindOf(d.tools)]}. Model ${d.model ?? "default"}, effort ${d.effort ?? "default"}. ${d.description}`,
+    ),
+    ...(writer
+      ? [
+          "Delegate each change to an agent that writes files. Start one such agent at a time. At most one read-only agent may run beside it.",
+        ]
+      : []),
+    "Read each report and the changed files before you end the step. You fill the result.",
+    ...(o.ask && defs.some(([, d]) => d.tools.includes("Bash"))
+      ? ["When an agent reports a refused command, set allowRequest as the step rules say."]
+      : []),
+    ...(o.mode === "fix" && writer && reader
+      ? ["Find the cause with a read-only agent first. Then give its findings to an agent that writes files."]
+      : []),
+  ];
 }
