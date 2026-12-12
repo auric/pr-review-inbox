@@ -1812,6 +1812,10 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
   const spec = p.kind === "spec";
   const goPr: Action = { kind: "go-pr", label: spec ? GO_SPEC : "Go to the PR" };
   const drop = dropOf(t, p);
+  // spec-pr-path.md SP-4: the reason of the changed parts holds the spec part in each built state.
+  const moved = spec ? reasonOf(t, p) : null;
+  if (moved?.kind === "error" && moved.cause === "plan_parts")
+    return { text: moved.text, actor: "You", action: withoutSpec(p) ?? (WITH_PR.has(p.state) ? goPr : null) };
   if (p.lower !== null && !FINAL.has(p.state) && p.state !== "planned")
     return {
       text: `${p.lower.key} merged. Move ${name} to ${t.targetBranch}.`,
@@ -2032,7 +2036,7 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
   const p = shown;
   if (!p) return taskView(t, o);
   const v = partView(t, p, o, read);
-  return p.kind === "spec" ? specView(t, p, v) : v;
+  return p.kind === "spec" ? specView(t, p, v, o.forge) : v;
 }
 
 const beforeStop = (more: Action[], a: Action): Action[] => {
@@ -2044,7 +2048,7 @@ const beforeStop = (more: Action[], a: Action): Action[] => {
 // "Build without a spec PR" shows where the server drops or skips the part, and "Start without approval" starts code part 1 while
 // colleagues review. Stop stays, so a task that waits for its spec PR can stop and close (Q8). "Open the PR again" of a declined spec PR
 // has no route, so Build without a spec PR is the primary there.
-function specView(t: TaskDto, p: TaskPartDto, v: TaskView): TaskView {
+function specView(t: TaskDto, p: TaskPartDto, v: TaskView, forge: string): TaskView {
   const relabel = (a: Action): Action =>
     a.kind === "go-pr" ? { ...a, label: GO_SPEC } : a.kind === "drop" || a.kind === "skip" ? { ...a, label: BUILD_WITHOUT } : a;
   let primary = v.primary && relabel(v.primary);
@@ -2056,6 +2060,18 @@ function specView(t: TaskDto, p: TaskPartDto, v: TaskView): TaskView {
     status = SPEC_READY;
   }
   const without = withoutSpec(p);
+  // spec-pr-path.md SP-4: the target changed the parts of the plan. Continue answers 409 (loop.ts formOf). An open spec PR takes no
+  // drop or skip (section 3.3), so the user declines it in the forge first.
+  if (t.blocked?.kind === "error" && t.blocked.cause === "plan_parts" && blockedPart(t) === p.id) {
+    const open = WITH_PR.has(p.state);
+    const first: Action = without ?? (open ? { kind: "go-pr", label: GO_SPEC } : STOP);
+    return {
+      ...v,
+      detail: open ? `Decline the spec PR in ${forge} first. Then build without it.` : v.detail,
+      primary: first,
+      more: [...more.filter((a) => a.kind === "see-why"), ...(first === STOP ? [] : [STOP])],
+    };
+  }
   // A reason in the row of the part waits behind the first reason (spec.md section 6.25.6). The server skips no part while it runs.
   if (without && !v.running && !p.blocked && ![primary, ...more].some((a) => a?.kind === without.kind)) more = beforeStop(more, without);
   if (p.state === "declined" && primary === null) {

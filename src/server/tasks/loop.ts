@@ -377,7 +377,13 @@ const onDisk = (wt: Worktree, path: string) => join(wt.repo, ...path.split("/"))
 // a plan.
 const outline = (p: ParsedTasks | ParseError | null) =>
   JSON.stringify(p === null || "error" in p ? p : [p.parts.map((x) => [x.n, x.title]), p.external]);
+const moved = (docs: Docs, doc: TaskDoc, text: string) =>
+  outline(parseDoc(doc, docs[doc] ?? "", docs.parsed.parts)) !== outline(parseDoc(doc, text, docs.parsed.parts));
 export const PLAN_PARTS = "Needs you: the plan edit changes the parts of the plan. A spec PR keeps the approved parts.";
+// spec-pr-path.md SP-4 (user answer 2026-12-12): the reason of a spec part after an update that merged other parts from the target.
+export const planMovedText = (target: string, key: string) =>
+  `Needs you: ${target} changed the parts of the plan of ${key}. Stop the task, or build without a spec PR.`;
+export const PLAN_MOVED_GO = "Continue cannot take the changed parts of the plan. Stop the task, or build without a spec PR.";
 // spec-pr-path.md section 8 item 2: a spec part with no plan commit has no head, so its PR cannot open.
 export const specEmpty = (name: string, target: string) =>
   `Needs you: ${target} already holds the plan files of ${name}, so a spec PR has no change. Build without a spec PR, or stop the task.`;
@@ -2258,8 +2264,7 @@ export function createLoop(opts: LoopOptions) {
     if (next && "error" in next) problem = `Needs you: the plan edit breaks the plan. ${next.error}`;
     else if (next) {
       const doc = tickDoc(docsLevel(docs));
-      if (outline(parseDoc(doc, docs[doc] ?? "", docs.parsed.parts)) !== outline(parseDoc(doc, next[doc] ?? "", docs.parsed.parts)))
-        problem = PLAN_PARTS;
+      if (moved(docs, doc, next[doc] ?? "")) problem = PLAN_PARTS;
     }
     if (problem) {
       await undo(c.trees, c.db, c.id, row);
@@ -2274,8 +2279,8 @@ export function createLoop(opts: LoopOptions) {
   // spec-pr-path.md section 4.5 and section 8 item 7: docs_json takes the plan files as HEAD of the spec part holds them. HEAD is the only
   // source, so a lost sync after an earlier commit comes back with the next one. Commits that others push to the spec branch are not in
   // HEAD, and the push of the part refuses them (push.ts staleText). merged: an update merged the target into HEAD. A merge that changes the
-  // parts or the Outside Claude list (Q5) leaves docs_json as it is, because the code parts follow the stored parts.
-  async function syncPlan(c: Ctx, merged = false) {
+  // parts or the Outside Claude list (Q5) leaves docs_json as it is, because the code parts follow the stored parts. Then it returns false.
+  async function syncPlan(c: Ctx, merged = false): Promise<boolean> {
     const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
     const texts: Partial<Record<TaskDoc, string>> = {};
     for (const n of levelDocs(docsLevel(docs))) {
@@ -2286,13 +2291,34 @@ export function createLoop(opts: LoopOptions) {
     }
     const doc = tickDoc(docsLevel(docs));
     const next = texts[doc];
-    if (
-      merged &&
-      next !== undefined &&
-      outline(parseDoc(doc, docs[doc] ?? "", docs.parsed.parts)) !== outline(parseDoc(doc, next, docs.parsed.parts))
-    )
-      return;
+    if (merged && next !== undefined && moved(docs, doc, next)) return false;
     if (Object.keys(texts).length && syncDocs(c.db, c.id, texts, now())) c.docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
+    return true;
+  }
+
+  // spec-pr-path.md SP-4: the reason of a built spec part whose HEAD holds other parts or another Outside Claude list than docs_json. A
+  // Stop clears the reason, so the build driver checks again at its start. Only an update brings such a HEAD, because planGate refuses
+  // every plan edit that changes the parts. null: no such spec part, or no worktree. The pre-flight and the build then report a git fault.
+  async function planMoved(db: Database, t: TaskRow): Promise<TaskBlocked | null> {
+    const part = parts(db, t.id).find((p) => p.kind === "spec" && BUILT_PARTS.has(p.state));
+    const docs = docsOf(t);
+    const base = part && baseOf(t, part);
+    if (!part || !docs || !base) return null;
+    const wt = await openWorktree({
+      dataDir,
+      db,
+      project: t.project,
+      repo: t.repo,
+      task: t.id,
+      ord: part.ord,
+      branch: part.branch,
+      base,
+    }).catch(() => null);
+    if (!wt) return null;
+    const doc = tickDoc(docsLevel(docs));
+    const head = await wtGit(wt, ["show", `HEAD:${specPath(part.spec_dir ?? t.spec_dir, doc)}`]).catch(() => null);
+    if (head === null || !moved(docs, doc, head.replaceAll("\r\n", "\n"))) return null;
+    return { kind: "error", cause: "plan_parts", step: null, part: part.id, text: planMovedText(t.target_branch, t.key) };
   }
 
   // Saves the uncommitted changes as a patch, then returns the worktree to its last commit (spec.md section 6.7, Continue). Several
@@ -3352,6 +3378,11 @@ export function createLoop(opts: LoopOptions) {
       // (startPart), and again for each part that builds when a driver starts.
       const t0 = taskRow(db, id);
       if (t0?.state === "implementing" && t0.blocked_json === null) {
+        const plan = await planMoved(db, t0);
+        if (plan) {
+          reason(db, id, plan);
+          return;
+        }
         const branches = partsPlan(t0) ? buildingAll(db, id).map((p) => p.branch) : [plannedBranch(db, t0)];
         for (const branch of branches) {
           const b = await preflight(db, preflightDeps, t0, branch, null);
@@ -3816,7 +3847,9 @@ export function createLoop(opts: LoopOptions) {
             text: `Needs you: the tests fail after the update from ${label}.`,
           });
       })();
-      if (spec) await syncPlan(c, true);
+      // spec-pr-path.md SP-4: other parts from the target hold the code parts. Continue cannot take them (formOf).
+      if (spec && !(await syncPlan(c, true)))
+        setReason(db, id, { kind: "error", cause: "plan_parts", step: row, part: part.id, text: planMovedText(label, c.t.key) });
       changed(id);
       // Q57: Claude wrote code in a resolve step, so the own review runs. A spec part has no own review.
       phase = "review";
@@ -4012,7 +4045,9 @@ export function createLoop(opts: LoopOptions) {
           ? "Approve or discard each command change first."
           : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
             ? "Answer the question first."
-            : null;
+            : b?.kind === "error" && b.cause === "plan_parts"
+              ? PLAN_MOVED_GO
+              : null;
 
   // spec.md section 6.18.2: a reason that the newest send left gives back the reason of the task before the send, once. Else the reason
   // clears. The next driver applies the Continue rule to the changes of the step first (settle). first: a write in the same transaction.
@@ -4361,7 +4396,8 @@ export function createLoop(opts: LoopOptions) {
         const r = advancePart(db, { task: id, version: t.version, part: partId }, { type: "ABANDON" }, {}, now());
         if (r.status !== 200) return r.error;
         repoint(db, t, part);
-        partsDone(db, id, r.version);
+        // spec-pr-path.md SP-4: the reason of a declined spec part goes with the part, as at a Skip.
+        partsDone(db, id, dropReasons(db, id, partId, r.version));
         return null;
       })();
       if (error) return conflict(db, id, error);

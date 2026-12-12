@@ -416,6 +416,58 @@ const SUB_SPEC = {
   maxOpenReason: "Two sub-tasks can run side by side, and your PRs take about 2 days to merge.",
 };
 
+// A medium task that colleagues review first as a spec PR (docs/plans/review-v2/spec-pr-path.md): ABC-10740 on PROJ1/sample-repo-4. The
+// approval commits the plan, and the spec PR opens on the click. No build run starts before the review. The task comes after
+// ABC-10730, so the fake CLI gives it the fifth spec run.
+const SPEC_PR_KEY = "ABC-10740";
+const SPEC_PR_SPEC = {
+  ...TASK_SPEC,
+  title: "Report the flush time of each batch",
+  size: "medium",
+  estimate: { parts: 1, lines: 180, files: 3, modules: ["cache", "metrics"], db: false, api: false, unknowns: [] },
+  map: [
+    { path: "src/cache/flush.ts", line: 1, symbol: "flush", kind: "change", what: "Time each batch." },
+    { path: "src/cache/flush.ts", line: 2, symbol: "flush", kind: "pattern", what: "The loop over the dirty entries." },
+  ],
+  change: "",
+  design: {
+    decision: "flush() measures each batch with one timer and reports the time to the metrics registry.",
+    alternatives: "A timer per entry gives too many samples for a batch of 5000 entries.",
+    risks: "No flag. A batch without entries reports nothing.",
+  },
+  spec: {
+    behavior: "Each flush reports one sample with the batch size and the time in milliseconds.",
+    edgeCases: "An empty batch reports no sample. A write that throws still reports the time up to the throw.",
+    outOfScope: "Dashboards and alerts.",
+  },
+  parts: [
+    {
+      n: 1,
+      kind: "part",
+      title: "Report the batch time",
+      goal: "flush() reports the time of each batch.",
+      lines: 180,
+      acceptance: [
+        { id: "A1", text: "A flush of 3 entries reports one sample with the size 3." },
+        { id: "A2", text: "An empty flush reports no sample." },
+      ],
+      tests: [{ test: "tests/flush-metrics.test.ts", proves: ["A1", "A2"] }],
+      tasks: [
+        {
+          id: "T1",
+          title: "Time each batch",
+          files: ["src/cache/flush.ts", "src/cache/metrics.ts"],
+          run: ["tests/flush-metrics.test.ts"],
+          done: "tests/flush-metrics.test.ts passes.",
+          proof: { command: "test", test: "" },
+        },
+      ],
+    },
+  ],
+  external: [],
+  testing: TESTING,
+};
+
 // docs/plans/review-v2/spec.md sections 6.22.5 and 6.22.6: the plan check of ABC-10688 finds a major problem, so its plan gets one
 // repair. Each other plan check finds one minor problem.
 const CHECK_MAJOR = {
@@ -491,7 +543,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   taskReview: { summary: "The lock moves into the loop.", risks: [], questions: [], findings: [], coverage: READ_FLUSH },
   seq: {
     // The repair of ABC-10688 counts as the second spec run. Its result comes from match.
-    spec: [{ spec: TASK_SPEC }, { spec: TASK_REPAIRED }, { spec: MULTI_SPEC }, { spec: SUB_SPEC }],
+    spec: [{ spec: TASK_SPEC }, { spec: TASK_REPAIRED }, { spec: MULTI_SPEC }, { spec: SUB_SPEC }, { spec: SPEC_PR_SPEC }],
     "implement:build": [
       // ABC-10688 asks to allow one command (spec.md section 6.21.4). Its next try runs it.
       {
@@ -1193,6 +1245,7 @@ const multi = await taskRepoSet(claudeDir, fake, "PROJ1", {
   lib: { "lock.c": "int lock_waits(void) { return 0; }\n" },
 });
 jira.addIssue(MULTI_KEY, "Count the lock waits");
+jira.addIssue(SPEC_PR_KEY, SPEC_PR_SPEC.title);
 // The task with sub-tasks: ABC-10733 is blocked by ABC-10732 in the tracker.
 jira.addSubtasks(
   SUB_KEY,

@@ -37,7 +37,7 @@ User answers of 2026-11-19: D1-D7 as recommended.
 | ID | Question | Recommended |
 |---|---|---|
 | D1 | Medium joins noSpecPr now, before the PS9 brief? | Yes. It is the approved Q9 row. Medium commits design.md, spec.md, and tasks.md in its one code PR until PS9. |
-| D2 | The spec PR option while the app cannot open a spec PR | Show it disabled with "This version cannot open a spec PR yet." Default: self. |
+| D2 | The spec PR option while the app cannot open a spec PR | Show it disabled with "This version cannot open a spec PR yet." Default: self. Replaced by spec-pr-path.md (SP-3, 2026-12-12): the option is enabled for medium and large, with no note. |
 | D3 | Part 1 also commits the full plan? | No. It opens the plan to review, against the user decision. |
 | D4 | A Skip or Drop of a middle part in a stack | The planned part above it builds on the part below the skipped one. Sub-task tasks keep the base start. |
 | D5 | Order against PS6-C | This set first, because the user's task waits. If PS6-C is in progress, it ends first. |
@@ -48,9 +48,9 @@ User answers of 2026-11-19: D1-D7 as recommended.
 
 ### 3.1 Control
 
-- Place: the Size fieldset of the plan screen (PlanTab.tsx:222-260), under the large radio. It shows only when the picked size is large and the task has no sub-tasks.
+- Place: the Size fieldset of the plan screen (PlanTab.tsx:222-260), under the size radios. Since SP-3 (spec-pr-path.md section 2) it shows when the picked size is medium or large and the task has no sub-tasks.
 - Legend: "Plan review". Two radios: "I approve the plan myself. Colleagues review only the code PRs." and "Colleagues review the plan first, in a spec PR."
-- The second radio is disabled. Its note: "This version cannot open a spec PR yet." A later package (WP-B8) enables it.
+- The second radio is enabled, with no note. SP-3 (spec-pr-path.md) enabled it on 2026-12-12. Before SP-3 it was disabled with the note "This version cannot open a spec PR yet.".
 - Default: the stored planReview, else "self".
 - The pick is local state of the form. "Approve the plan" sends it. No other route stores it.
 - The note "This version builds small tasks only. A {size} plan waits after its approval." (PlanTab.tsx:252-256) goes away.
@@ -278,7 +278,7 @@ Web sites:
 - spec.md section 6.1 table. Medium: "Medium: one PR with the plan and the code." with 1 code PR. Large: "Large: the code comes in small PRs, one after another." with 2 or more part PRs, and a spec PR only when colleagues review the plan.
 - SIZE_LINE (model.ts:142-146): medium "Medium: one PR with the plan and the code."; large "Large: the code comes in small PRs, one after another."
 - Plan review radios: section 3.1.
-- An approved plan that waits (model.ts:756): "The plan waits for a spec PR, which this version cannot open. Approve it again to build it now." Primary: "Approve the plan".
+- An approved plan that waits for a spec PR (an old task, spec-pr-path.md section 4.8): the plan sentence with the primary "Approve the plan". The second approval writes the spec part. SP-1 and SP-3 removed the line "The plan waits for a spec PR, which this version cannot open.".
 
 ## 9. Edge cases
 

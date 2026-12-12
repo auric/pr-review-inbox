@@ -495,6 +495,8 @@ export const BLOCKED_CAUSES = [
   "turns",
   // task-builder-v2.md section 6.3: a check cannot run on this computer. TB-5 makes it the ask check_env.
   "check_env",
+  // spec-pr-path.md SP-4: an update of the spec part merged other parts or another Outside Claude list from the target.
+  "plan_parts",
 ] as const;
 export type BlockedCause = (typeof BLOCKED_CAUSES)[number];
 // task.blocked_json: why the loop waits for the user. null while Claude or the app works, and while the app waits for colleagues.
@@ -584,6 +586,8 @@ export const REASON_EXITS = {
   "error/app": PLAIN,
   "error/lower_repo": { primary: exit("Wait for the merge", "POST /tasks/:id/parts/:part/wait-merge"), other: [STOP] },
   "error/restart": KEPT,
+  // spec-pr-path.md SP-4: Continue answers 409. A declined spec PR takes the drop route. An open spec PR takes no route until a decline.
+  "error/plan_parts": { primary: exit("Build without a spec PR", "POST /tasks/:id/parts/:part/skip"), other: [STOP] },
   "budget/time": PLAIN,
   // Continue answers 409 while the cost is over the limit (Q-SM5). No route changes the cost limit yet.
   "budget/cost": PLAIN,

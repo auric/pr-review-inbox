@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentDrafts } from "../../src/server/review/drafts";
 import { onlyText } from "../../src/server/tasks/implement";
-import { PLAN_PARTS, specEmpty } from "../../src/server/tasks/loop";
+import { PLAN_MOVED_GO, PLAN_PARTS, planMovedText, specEmpty } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { staleText } from "../../src/server/tasks/push";
 import { partDir } from "../../src/server/tasks/worktree";
@@ -471,8 +471,61 @@ describe("an update of the spec part that merges plan changes from the target (s
       const parts = docsNow(s).parsed.parts.length;
       await remoteCommit(s.r, "main", { [TASKS]: `${LARGE.tasks}${PART_FOUR}` }, "Add part four");
       expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
-      await s.settle();
+      const after = await s.settle();
       expect([docsNow(s).tasks, docsNow(s).parsed.parts.length]).toEqual([LARGE.tasks, parts]);
+
+      // SP-4 (user answer 2026-12-12): the spec part waits with a reason of its own. A plan edit and Continue answer 409, so no plan edit
+      // runs into the parts refusal. Code part 1 does not start.
+      const update = Math.max(...after.steps.filter((x) => x.part === spec.id && x.kind === "update").map((x) => x.id));
+      const moved = { kind: "error", cause: "plan_parts", part: spec.id, text: planMovedText("main", KEY) };
+      expect(blockedOf(s)).toEqual({ ...moved, step: update });
+      const claude = s.claudeRuns();
+      expect(await s.post("/instructions", { part: spec.id, text: MESSAGE })).toMatchObject({
+        status: 409,
+        body: { error: planMovedText("main", KEY) },
+      });
+      expect(await s.post("/resume")).toMatchObject({ status: 409, body: { error: PLAN_MOVED_GO } });
+      // A Stop clears the reason. Resume starts the build driver, which sets the reason again.
+      expect((await s.post("/stop")).status).toBe(200);
+      expect(blockedOf(s)).toBeNull();
+      expect((await s.post("/resume")).status).toBe(200);
+      const resumed = await s.settle();
+      expect(blockedOf(s)).toEqual({ ...moved, step: null });
+      expect([resumed.state, partOf(resumed, 1).state, s.claudeRuns()]).toEqual(["implementing", "planned", claude]);
+
+      // Build without a spec PR (Skip) clears the reason. Part 1 then builds on the target with the stored parts.
+      expect((await s.post(`/parts/${spec.id}/skip`)).status).toBe(200);
+      const skipped = await s.settle();
+      expect([partOf(skipped, 0).state, partOf(skipped, 1).baseBranch]).toEqual(["abandoned", "main"]);
+      expect(partOf(skipped, 1).state).not.toBe("planned");
+      expect(blockedOf(s)?.cause).not.toBe("plan_parts");
+      expect(s.w.writes).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "SP-4: an open spec PR waits too; after a decline, Build without a spec PR (Drop) clears the reason, and part 1 builds on the target",
+    async () => {
+      const s = await planned({ size: "large", main: { [TASKS]: LARGE.tasks as string } });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      expect([opened.status, partOf(opened.body, 0).state]).toEqual([200, "pr_open"]);
+      await remoteCommit(s.r, "main", { [TASKS]: `${LARGE.tasks}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", part: spec.id, text: planMovedText("main", KEY) });
+      // An open spec PR takes no Skip (spec-pr-path.md section 3.3).
+      expect(await s.post(`/parts/${spec.id}/skip`)).toMatchObject({ status: 409, body: { error: "This part has a PR." } });
+      await s.sync1(partOf(opened.body, 0).pr as number, partOf(opened.body, 0).pushed as string, { state: "DECLINED" });
+      expect([partOf(await s.get(), 0).state, blockedOf(s)?.cause]).toEqual(["declined", "plan_parts"]);
+      expect((await s.post(`/parts/${spec.id}/drop`)).status).toBe(200);
+      const after = await s.settle();
+      expect([partOf(after, 0).state, partOf(after, 1).baseBranch]).toEqual(["abandoned", "main"]);
+      expect(partOf(after, 1).state).not.toBe("planned");
+      expect(blockedOf(s)?.cause).not.toBe("plan_parts");
+      expect(s.w.writes).toHaveLength(1);
     },
     SLOW,
   );

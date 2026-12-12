@@ -542,6 +542,49 @@ async function shots(browser: Browser) {
   await still();
   await save(s, "task-pr-row");
   await subs.close();
+
+  // A medium plan that colleagues review first (docs/plans/review-v2/spec-pr-path.md, scripts/demo.ts SPEC_PR_*): ABC-10740 of
+  // PROJ1/sample-repo-4. The plan screen picks the spec PR, the app commits the plan, and "Open the spec PR…" opens its PR. The shot
+  // shows the plan part in review and the code part that waits for it. It comes after ABC-10730, so the fake CLI gives it its own runs.
+  const specs = await browser.newContext({ viewport: WIDE, colorScheme: "light", reducedMotion: "reduce", ...LOCALE });
+  const sp = await specs.newPage();
+  await sp.goto(`${BASE}/`);
+  const reviewed = await sp.evaluate(async () => {
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: {
+        "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ project: "PROJ1", repo: "sample-repo-4", key: "ABC-10740" }),
+    });
+    return (await res.json()) as { id: number };
+  });
+  await sp.goto(`${BASE}/tasks/${reviewed.id}`);
+  const specAsked = sp.locator("#task-questions");
+  await specAsked.waitFor({ timeout: RUN_MS });
+  await specAsked.getByRole("button", { name: "Send answers" }).click();
+  await sp.locator("[data-primary]", { hasText: "Approve the plan" }).waitFor({ timeout: 2 * RUN_MS });
+  await sp
+    .getByRole("group", { name: "Plan review" })
+    .getByRole("radio", { name: "Colleagues review the plan first, in a spec PR." })
+    .check();
+  // The first-use warning shows only before the first build in the repository.
+  const understand = sp.getByRole("checkbox", { name: "I understand" });
+  if (await understand.isVisible()) await understand.check();
+  await sp.locator("[data-primary]").click();
+  const openSpec = sp.locator("[data-primary]", { hasText: "Open the spec PR" });
+  await openSpec.waitFor({ timeout: 3 * RUN_MS });
+  await openSpec.click();
+  const specDialog = sp.getByRole("dialog");
+  await specDialog.getByRole("button", { name: "Push and open PR" }).click();
+  await specDialog.waitFor({ state: "hidden", timeout: RUN_MS });
+  await sp.locator("#task-status", { hasText: "Colleagues review the plan as a PR." }).waitFor({ timeout: RUN_MS });
+  await sp.mouse.move(0, 0);
+  await sp.waitForTimeout(400);
+  await sp.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await save(sp, "task-spec-pr");
+  await specs.close();
 }
 
 mkdirSync(OUT, { recursive: true });

@@ -1,6 +1,6 @@
 # Spec PR path beside self-approved plans
 
-Status: design of 2026-12-11 against main 720f8c7. Approved by the user on 2026-12-11 (section 10). SP-D to SP-3 are not started. It keeps the spec PR of part 6 (WP-B6 to WP-B9) as an opt-in plan review beside the built self-approved plans (self-approved-plans.md, SA-D to SA-3). The user chose "Keep the spec PR path" on 2026-12-11.
+Status: design of 2026-12-11 against main 720f8c7. Approved by the user on 2026-12-11 (section 10). SP-D to SP-3 are built. SP-4 (section 5) follows the user answers of 2026-12-12 and is built. Gate US-P is open. It keeps the spec PR of part 6 (WP-B6 to WP-B9) as an opt-in plan review beside the built self-approved plans (self-approved-plans.md, SA-D to SA-3). The user chose "Keep the spec PR path" on 2026-12-11.
 
 ## Summary
 
@@ -260,6 +260,7 @@ Run them one at a time. They are not file-disjoint: SP-1 and SP-2 share loop.ts 
 | SP-1 Machine, approval, spec part | implementer-xhigh | machine.ts; shared/task.ts (TASK_STATES, TASK_STATE_TEXT, stepStrip keys); tasks.ts (advance context, partsPlan, sliced, partDocsOf, partNames, scheduleOf, Q.insertPart, plan route); subtasks.ts (PlannedPart.kind, specParts); schedule.ts; gates.ts; notify.ts; loop.ts (runPart, context, factsOf, the update driver branch, a 409 for a send to a spec part); task-pr.ts; web type fallout (model.ts, task-status.ts); README diagram; tests | SP-D, with PS7a and PS9 on main |
 | SP-2 Plan edits | implementer-xhigh | loop.ts (checkGate spec branch, shellOf, lift the 409); implement.ts (CheckOptions.only, prompt line); tasks.ts (docs helper shared with PUT /docs); tests/support/fake-claude.ts (plan-edit result); tests | SP-1 |
 | SP-3 Web, e2e, docs | implementer (skills shadcn, vercel-react-best-practices, web-design-guidelines) | src/web/tasks/{PlanTab.tsx, model.ts, TaskView.tsx, OpenPrDialog.tsx}; shared/task.ts stepStrip index; task-status.ts; tests/web; tests/e2e/task-spec-pr.e2e.ts; a fake medium plan if missing; demo data if a screenshot needs it; docs/screenshots; README prose; CHANGELOG | SP-2 |
+| SP-4 Changed parts from the target | implementer | loop.ts (syncPlan, planMoved, the update driver, drive, formOf, drop); shared/task.ts (cause plan_parts, REASON_EXITS); shared/task-status.ts; web model.ts specView; tests; demo task and README image | SP-3, user answers 2026-12-12 |
 | Gate US-P | user | docs/smoke-task.md part SP on the real server: a medium task with a spec PR, one colleague comment, a plan edit, the approval, the code PR on the spec branch, a merge commit, then Move; a large run with 2 parts | SP-3 |
 
 Main risk per package:
@@ -352,9 +353,42 @@ Main risk per package:
 - Names: partLabel and prTitle give "ABC-10 (plan)" and "ABC-10 (plan): <title>". The one code part of a medium plan is "ABC-10", as partNames gives. The step, session, and update sentences name the spec part. The server texts of Hold, Skip, Start again, the restart reason, and the cost limit name "ABC-10 (plan)" in place of "part 0".
 - Step strip: "Spec review" for medium and large with spec-pr. Build is the current step only after the spec part is approved, merged, or dropped, or a code part started.
 - Tasks row: rowDto progress gets spec (the state of the spec part), and ready covers a ready spec part. rowStatus: "Working on the plan", "Waiting for a review of the plan", and "Needs you: the spec PR is declined", while no code part builds.
-- Section 8 item 7, update: a green update of the spec part syncs docs_json from HEAD. It syncs only when the parts and the Outside Claude list of the tick file stay. A merge that changes them leaves docs_json. Later plan edits then fail with the parts text, because the disk and docs_json differ. A probe run confirmed it for an edit of design.md. That case has no app fix yet.
+- Section 8 item 7, update: a green update of the spec part syncs docs_json from HEAD. It syncs only when the parts and the Outside Claude list of the tick file stay. A merge that changes them leaves docs_json. Later plan edits then fail with the parts text, because the disk and docs_json differ. A probe run confirmed it for an edit of design.md. SP-4 makes the spec part wait with a reason of its own in that case.
 - "Add to plan" cannot reach a task with a spec part. The plan route refuses review for a task with sub-tasks. Only a task with sub-tasks gets new sub-task rows (tasks.ts newSubtasks, markKeys).
 - Tests: tests/web/tasks-model.test.ts (the spec part block, AC-SA4, section 4.8), tests/tasks/spec-edit.test.ts (the update sync), tests/e2e/task-spec-pr.e2e.ts, and tests/e2e/task-large.e2e.ts (the enabled radio).
+
+### SP-4 as built (2026-12-12)
+
+The user answer 1 of 2026-12-12 (section 10): an update that merges other parts from the target makes the spec part wait with a clear reason. Before SP-4, the update left docs_json as it was, and each later plan edit failed with the parts text.
+
+- Reason: kind error, cause plan_parts (new), part the spec part, step the update row. Text: "Needs you: <target> changed the parts of the plan of <KEY>. Stop the task, or build without a spec PR.". Tasks row: "Needs you: the parts of the plan changed".
+- The check: the outline of the tick file (part numbers, part titles, and the Outside Claude list) at HEAD of the spec part differs from the outline in docs_json. One helper (loop.ts moved) serves planGate, syncPlan, and planMoved.
+- Machines: no change. The reason is task.blocked_json, not a state. Build without a spec PR uses the existing part rows self_reviewed ABANDON (Skip) and declined ABANDON (Drop). An open spec PR keeps no ABANDON (section 3.3), so its view says to decline the PR first.
+- Continue answers 409 "Continue cannot take the changed parts of the plan. Stop the task, or build without a spec PR." (formOf). Leave in ready answers the same. A plan edit (Tell Claude, PR comments) and an update answer 409 with the reason text, because an error reason opens no Tell box.
+- A Stop clears every reason. So the build driver (drive) checks the spec part at its start, before the pre-flight, and sets the reason again with step null.
+- Drop now clears the reasons and the open loop questions of the dropped part, as Skip does. This holds for every part, not only the spec part.
+- A merged tick file that does not parse counts as changed parts and gets the same text.
+- planMoved returns null when the worktree of the spec part does not open. The pre-flight and the build then report the git fault, as before SP-4.
+
+| Spec part state | Event or click | Guard | Reason after | Code part 1 | Sender |
+|---|---|---|---|---|---|
+| self_reviewed, pr_open, changes_requested, approved | a green update merges the target | the HEAD outline differs from docs_json | error/plan_parts with the update row; docs_json stays | holds: the task has a reason | loop.ts driveUpdate |
+| same, with the reason | Continue | none | unchanged; 409 | holds | route resume (formOf) |
+| same, with the reason, task ready | Leave it | none | unchanged; 409 | holds | route resume, option leave (formOf) |
+| same, with the reason | Tell Claude, Send the PR comments, Update from the target | none | unchanged; 409 with the reason text | holds | instructTarget, updateTarget |
+| same, with the reason | Stop | none | cleared; the task is stopped | holds | route stop |
+| same, task stopped | Resume | the HEAD outline still differs | error/plan_parts with step null | holds | loop.ts drive (planMoved) |
+| self_reviewed, with the reason | Build without a spec PR: Skip, part ABANDON | no started part on top (upperOf) | cleared (dropReasons) | moves to the target and builds | route skip |
+| pr_open, changes_requested, approved, with the reason | a decline on the server | none | unchanged | holds | sync, part DECLINED |
+| declined, with the reason | Build without a spec PR: Drop, part ABANDON | no started part on top (upperOf) | cleared (dropReasons, new in SP-4) | moves to the target and builds | route drop |
+| pr_open, changes_requested, approved, with the reason | a merge on the server | none | unchanged; Stop is the only exit | holds | sync, part MERGED |
+| merged, with the reason | Stop, then Resume | the spec part is merged, so planMoved skips it | cleared; not set again | builds with the stored plan (not tested) | route stop, loop.ts drive |
+
+- Web (model.ts specView): the reason of the spec part gives "Build without a spec PR" (skip or drop, as withoutSpec gives) as the primary, then See why and Stop. An open spec PR gives "Go to the spec PR" as the primary with the detail "Decline the spec PR in <forge> first. Then build without it.". A merged spec PR gives Stop only. Continue, "Start this part again", and "Start without approval" do not show. The row of the spec part (partRow) shows the reason text with the same first exit, never "Open the spec PR…".
+- Tests: tests/tasks/spec-edit.test.ts (the update test: the reason, the 409 of a plan edit and of Continue, Stop and Resume, Skip; a new test: an open spec PR, a decline, and Drop), tests/web/tasks-model.test.ts (the SP-4 view test per state, the row of the spec part, the REASON_EXITS primary of error/plan_parts, the Tasks row), tests/shared/reasons.test.ts (the new cause has an entry).
+- Control mutations, each red: no reason in the update driver; Continue through formOf; no check in drive; Drop without dropReasons; no plan_parts branch in specView; no plan_parts branch in partRow.
+- Demo (user answer 3): scripts/demo.ts adds the medium task ABC-10740 with the fifth spec run. scripts/screenshots.ts picks the spec PR, approves, opens the spec PR, and saves docs/screenshots/task-spec-pr.webp: the plan part in review and the code part that waits for it.
+- Not covered: a code part that started before the reason (Start without approval) makes Skip and Drop answer 409 with the upperOf text. Then Stop is the only exit. "Start this part again" of an unpushed spec part also clears the reason and writes the stored plan files on the new base. The web hides it while the reason holds.
 
 ### Collisions with work in progress
 
@@ -434,3 +468,9 @@ Wording for approval (SP-D):
 - Q2: two clicks. The approval writes the parts. "Open the spec PR" opens the normal PR dialog.
 - Q3: code part 1 starts by itself after the spec gate passes.
 - Q4 to Q10: the recommendations as written in section 7. The BRIEF wording of section 7 is approved.
+
+### User answers 2026-12-12
+
+1. A target change that adds or removes a part in the plan file makes the plan part wait with a clear reason. Later plan edits do not each fail. The exits are Stop and "Build without a spec PR", as in SP-3. Built as SP-4 (section 5).
+2. Keep the SP-3 Tasks row texts "Working on the plan", "Waiting for a review of the plan", and "Needs you: the spec PR is declined". spec.md 6.36 records them.
+3. Add a demo task with a spec PR, with synthetic names only, and a README screenshot of the plan part view.

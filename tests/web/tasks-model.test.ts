@@ -3035,6 +3035,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     "POST /tasks/:id/allow": ["allow"],
     "POST /tasks/:id/commands/:step": ["commands"],
     "POST /tasks/:id/parts/:part/wait-merge": ["wait-merge"],
+    "POST /tasks/:id/parts/:part/skip": ["skip"],
     "POST /tasks/:id/stop": ["stop"],
   };
   const late = { name: "venv", argv: ["python"], exit: null, ms: 1, tail: "", timedOut: true, timeoutSec: 600 };
@@ -3048,6 +3049,21 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     if (key === "error/lower_repo") {
       const p = p13({ state: "planned", head: null });
       return subtaskView(subTask([p12(), p], { blocked: { ...b, step: null, part: 13 } }), p, SUB_OPTS);
+    }
+    // spec-pr-path.md SP-4: the reason of a spec part of a medium plan for a spec PR.
+    if (key === "error/plan_parts") {
+      const p = part({ id: 30, ord: 0, kind: "spec", branch: "task/ABC-10-spec", state: "self_reviewed", head: "b".repeat(40) });
+      const t = task({
+        key: "ABC-10",
+        state: "implementing",
+        size: "medium",
+        settings: { planReview: "spec-pr" },
+        plan: { ...PLAN, approved: true },
+        parts: [p],
+        blocked: { ...b, part: 30 },
+        steps: [{ ...s4, part: 30 }],
+      });
+      return subtaskView(t, p, SUB_OPTS);
     }
     const o: Partial<TaskDto> = { blocked: b, steps: [s4] };
     if (key === "question/claude") o.questions = [question({ source: "loop", step: 4 })];
@@ -4067,6 +4083,66 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     expect(v.more.at(-1)?.kind).toBe("stop");
   });
 
+  // spec-pr-path.md SP-4 (user answer 2026-12-12): the target changed the parts of the plan. The exits are Build without a spec PR and
+  // Stop, never Continue (loop.ts formOf answers 409). An open spec PR takes neither drop nor skip, so its view says to decline it first.
+  test("SP-4, the changed parts: Build without a spec PR and Stop, and an open spec PR is declined first", () => {
+    const text = "Needs you: main changed the parts of the plan of ABC-10. Stop the task, or build without a spec PR.";
+    const moved = (p: TaskPartDto, at: number | null = 4) =>
+      focus(
+        specTask([p, waits], {
+          blocked: { kind: "error", cause: "plan_parts", step: at, part: 30, text },
+          steps: [step({ id: 4, kind: "update", part: 30 })],
+        }),
+      );
+    const acts = (v: TaskView) => [v.primary, ...v.more].map((a) => [a?.kind ?? null, a?.label ?? null, a?.part ?? null]);
+    const ready = moved(spec({ state: "self_reviewed", head: "b".repeat(40) }));
+    expect([ready.status, ready.detail, ready.needsYou]).toEqual([text, null, true]);
+    expect(acts(ready)).toEqual([
+      ["skip", "Build without a spec PR", 30],
+      ["see-why", "See why", null],
+      ["stop", "Stop", null],
+    ]);
+    // No Start without approval: the reason holds code part 1, and the start route answers 409.
+    for (const state of ["pr_open", "changes_requested", "approved"] as const) {
+      const v = moved(open({ state }));
+      expect([state, v.status, v.detail]).toEqual([state, text, "Decline the spec PR in Forge first. Then build without it."]);
+      expect([state, acts(v)]).toEqual([
+        state,
+        [
+          ["go-pr", "Go to the spec PR", null],
+          ["see-why", "See why", null],
+          ["stop", "Stop", null],
+        ],
+      ]);
+    }
+    const declined = moved(spec({ state: "declined", remotePr: 40, prState: "DECLINED" }));
+    expect([declined.detail, acts(declined)]).toEqual([
+      null,
+      [
+        ["drop", "Build without a spec PR", 30],
+        ["see-why", "See why", null],
+        ["stop", "Stop", null],
+      ],
+    ]);
+    // The build driver sets the reason again with no step after a Stop and a Resume (loop.ts planMoved).
+    expect(acts(moved(spec({ state: "self_reviewed", head: "b".repeat(40) }), null))).toEqual([
+      ["skip", "Build without a spec PR", 30],
+      ["stop", "Stop", null],
+    ]);
+    // A merged spec PR leaves Stop only.
+    expect(acts(moved(open({ state: "merged" }), null))).toEqual([["stop", "Stop", null]]);
+    // The row of the spec part gives the reason and the same first exit, never "Open the spec PR…".
+    const row = (p: TaskPartDto) =>
+      subtaskRows(specTask([p, waits], { blocked: { kind: "error", cause: "plan_parts", step: null, part: 30, text } }), SUB_OPTS)[0];
+    const rowOf = (p: TaskPartDto) => {
+      const r = row(p);
+      return [r?.text, r?.actor, r?.action?.kind ?? null, r?.action?.label ?? null];
+    };
+    expect(rowOf(spec({ state: "self_reviewed", head: "b".repeat(40) }))).toEqual([text, "You", "skip", "Build without a spec PR"]);
+    expect(rowOf(open())).toEqual([text, "You", "go-pr", "Go to the spec PR"]);
+    expect(rowOf(spec({ state: "declined", remotePr: 40 }))).toEqual([text, "You", "drop", "Build without a spec PR"]);
+  });
+
   test("self_reviewed: Open the spec PR first, with Build without a spec PR", () => {
     const v = focus(specTask([spec({ state: "self_reviewed", head: "b".repeat(40) }), code()]));
     expect([v.status, v.primary?.kind, v.primary?.label, v.needsYou]).toEqual([
@@ -4167,10 +4243,11 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
   });
 
   test("the Tasks row: the plan, then the review of the plan, then the declined spec PR needs you", () => {
-    const row = (spec: TaskRowDto["progress"]["spec"], o: Partial<TaskRowDto["progress"]> = {}) => {
+    const row = (spec: TaskRowDto["progress"]["spec"], o: Partial<TaskRowDto["progress"]> = {}, blocked: TaskDto["blocked"] = null) => {
       const { interview: _i, plan: _p, ...r } = specTask([]);
       return rowStatus({
         ...r,
+        blocked,
         progress: {
           planReady: false,
           checking: false,
@@ -4192,6 +4269,11 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     expect(row("self_reviewed", { ready: true })).toEqual({ text: "Needs you: push and open the PR", needsYou: true });
     // A code part that started without approval builds.
     expect(row("pr_open", { building: [1] }).text).not.toBe("Waiting for a review of the plan");
+    // spec-pr-path.md SP-4: the target changed the parts of the plan.
+    expect(row("pr_open", {}, { kind: "error", cause: "plan_parts", step: null, part: 30, text: "x" })).toEqual({
+      text: "Needs you: the parts of the plan changed",
+      needsYou: true,
+    });
   });
 
   test("the step strip: Spec review for medium and large; Build is not current before the approval", () => {
