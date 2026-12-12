@@ -253,4 +253,35 @@ test("Tell Claude sends, waits, and gets its text back after Stop; Update from r
   await expect(page.getByRole("menuitem", { name: "Go to the PR" })).toBeVisible();
   await page.keyboard.press("Escape");
   expect((await taskRemote()).heads[branch]).toBe(pushed.heads[branch]);
+
+  // 9. A git request in the box offers the update instead of a send. Its button starts the same update, which stops at the same conflict.
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
+  const updates = async () =>
+    ((await api(page, "GET", `/api/tasks/${id}`)).json as { steps: { kind: string; state: string }[] }).steps.filter(
+      (s) => s.kind === "update",
+    );
+  const was = (await updates()).length;
+  await text.fill("rebase on main");
+  const note = box.locator("[data-git-note]");
+  const rel = RELEASE.replace(".", "\\.");
+  await expect(note.locator("p")).toHaveText(
+    new RegExp(`^\\S+ does not run git\\. Use Update from ${rel} to bring ${rel} into this branch\\. \\S+ resolves the conflicts\\.$`),
+  );
+  await expect(box.getByRole("button", { name: /^Send to \S+ anyway$/ })).toBeVisible();
+  await note.getByRole("button", { name: `Update from ${RELEASE}` }).click();
+  // The step 8 status is still on the page, so a new update row that ended proves the start. The steps come newest first.
+  await expect
+    .poll(
+      async () => {
+        const u = await updates();
+        return u.length === was + 1 && u[0]?.state !== "running" && u[0]?.state !== "waiting";
+      },
+      { timeout: 180_000 },
+    )
+    .toBe(true);
+  await expect(status(page)).toHaveText(
+    `The update from ${RELEASE} stopped: conflict markers remain in README.md. The branch is as it was.`,
+    { timeout: 60_000 },
+  );
+  await expect(text).toHaveValue("rebase on main");
 });

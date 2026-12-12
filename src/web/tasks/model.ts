@@ -27,6 +27,7 @@ import {
 } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
 import {
+  BUILT_PARTS,
   branchName,
   type CiCause,
   type FoundItem,
@@ -657,6 +658,43 @@ export function tellBox(t: TaskDto, part = currentPart(t)): TellBox {
   if (!part || !HAS_WORKTREE.has(part.state) || part.blocked || part.adopted) return "none";
   if (part.instructRun) return part.instructRun;
   return t.canInstruct ? "open" : "busy";
+}
+
+// A Tell box text that asks for a git update of the part branch: a verb, then at most 5 filler words, then the base branch or a branch
+// word with a clause end after it. "merge sort", "the merge function", and "update main.ts" do not match.
+const GIT_VERB = String.raw`\b(?:rebase|rebasing|merge|merging|pull|update|updating|sync|bring\s+in)`;
+const GIT_FILL = String.raw`(?:\s+(?:the|a|this|that|it|my|our|your|branch|latest|newest|new|recent|current|last|changes|commits|code|up|in|into|on|onto|from|with|to|against|of|origin|remote|again|please|now|first))`;
+const GIT_END = String.raw`(?=\s*(?:$|[,;:!?)]|\.(?!\w)|(?:branch|and|then|so|first|too|again|please|now|into|onto)\b|in\s*(?:$|[,;:!?]|\.(?!\w))))`;
+const regexText = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function asksGitUpdate(text: string, base: string): boolean {
+  const target = String.raw`\s+(?:origin\/|upstream\/)?(?:${regexText(base)}|base|target|main|master|develop|upstream)${GIT_END}`;
+  return new RegExp(`(?:${GIT_VERB}${GIT_FILL}{0,5}|\\bconflicts?${GIT_FILL}{0,4})${target}`, "i").test(text);
+}
+
+// The note under the Tell box for a git update request. offer: the update can start (tasks.ts updateTarget and loop.ts update, in their
+// order). current: the base has no new commits, so the box sends as usual. refused: the reason that the update cannot start now.
+export type GitNote =
+  | { kind: "offer"; base: string }
+  | { kind: "current"; branch: string; base: string }
+  | { kind: "refused"; text: string };
+export function gitNote(
+  t: Pick<TaskDto, "blocked">,
+  part: Pick<TaskPartDto, "branch" | "baseBranch" | "state" | "bases"> | null,
+  box: TellBox,
+  text: string,
+  runner: string,
+): GitNote | null {
+  if (!part || box === "none" || !asksGitUpdate(text, part.baseBranch)) return null;
+  const moved = movedBases(part);
+  const base = moved.length ? baseLabel(moved.map((b) => b.branch)) : part.baseBranch;
+  const no = (why: string): GitNote => ({
+    kind: "refused",
+    text: `${runner} does not run git. Update from ${base} cannot start now. ${why}`,
+  });
+  if (t.blocked && t.blocked.kind !== "update") return no(t.blocked.text);
+  if (box !== "open") return no(`${runner} or the checks are working.`);
+  if (!BUILT_PARTS.has(part.state)) return no("This part is not built yet.");
+  return moved.length ? { kind: "offer", base } : { kind: "current", branch: part.branch, base };
 }
 
 // The update, the resolve step, or the base of a running update step.

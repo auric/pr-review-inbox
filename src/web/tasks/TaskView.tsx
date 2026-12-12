@@ -58,6 +58,7 @@ import {
   defaultFocus,
   docList,
   fixThreads,
+  gitNote,
   goneBase,
   NO_MERGE,
   openQuestions,
@@ -896,6 +897,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           onSend={(text) => {
             setErrorText(null);
             return act.mutateAsync({ kind: "instruct", text, ...(subs && part && { part: part.id }) });
+          }}
+          gitNote={(text) => gitNote(t, part, box, text, runner)}
+          onUpdate={() => {
+            setErrorText(null);
+            return act.mutateAsync({ kind: "update", part: part?.id ?? 0 });
           }}
         />
       )}

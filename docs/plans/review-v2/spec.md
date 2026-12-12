@@ -2131,7 +2131,7 @@ CREATE TABLE task_file (
 
 ### 6.18 Tell Claude and Update from the base branch (design.md B22 to B27, section 10.6, user decisions of 2026-10-26)
 
-Two controls for the waits of a task. "Tell Claude" sends free text that starts one implement step. "Update from <base>" brings the newest base branch into the task branch. Git actions stay app buttons. The app never reads the text for commands. Claude never runs git. This section replaces "Rebase onto it" of section 6.16.8.
+Two controls for the waits of a task. "Tell Claude" sends free text that starts one implement step. "Update from <base>" brings the newest base branch into the task branch. Git actions stay app buttons. The app never runs a command from the text. A text that asks to rebase, merge, or update from the base shows the "Update from <base>" button before the send. Claude never runs git. This section replaces "Rebase onto it" of section 6.16.8.
 
 Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10 conflict stops per repository and update, BASE_CHECK_AGE = 60 s. STEP_TURNS adds instruct 80 and resolve 40. STEP_TIME applies to both.
 
