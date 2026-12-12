@@ -57,6 +57,7 @@ import {
   stepDetail,
   TASK_STATE_TEXT,
   type TaskBlocked,
+  type TaskDoc,
   TOO_MANY_ASKS,
   taskBlocked,
   type UpdateDetail,
@@ -89,6 +90,7 @@ import {
   CARD_TICK,
   commitTask,
   endStep,
+  inDir,
   insertStep,
   MARK,
   madeSet,
@@ -133,6 +135,7 @@ import {
   currentPart,
   docsOf,
   dropSessions,
+  editDocs,
   holdBlocked,
   instructTarget,
   keysOf,
@@ -151,6 +154,7 @@ import {
   partsPlan,
   repoSettings,
   type SessionHeads,
+  SPEC_CI,
   saveAllow,
   scheduleOf,
   sessionRunning,
@@ -165,6 +169,7 @@ import {
   stepAnswers,
   stopForRun,
   stopSends,
+  syncDocs,
   TASK_CHANGED,
   type TaskResult,
   type TaskRow,
@@ -364,11 +369,14 @@ const specPath = (specDir: string, name: string) => `${specDir.replace(/\/+$/, "
 // spec.md section 6.20.8: task_part.base_commit is the branch point of a part. NULL takes task.base_commit.
 const baseOf = (t: { base_commit: string | null }, p: { base_commit: string | null }) => p.base_commit ?? t.base_commit;
 const onDisk = (wt: Worktree, path: string) => join(wt.repo, ...path.split("/"));
-const under = (path: string, dir: string) => {
-  const a = path.split("/").map(fold);
-  const b = dir.split("/").filter(Boolean).map(fold);
-  return a.length > b.length && b.every((x, i) => a[i] === x);
-};
+// spec-pr-path.md section 4.5 (Q5): the part numbers and titles and the Outside Claude list of a parsed plan file. An error never equals
+// a plan.
+const outline = (p: ParsedTasks | ParseError | null) =>
+  JSON.stringify(p === null || "error" in p ? p : [p.parts.map((x) => [x.n, x.title]), p.external]);
+export const PLAN_PARTS = "Needs you: the plan edit changes the parts of the plan. A spec PR keeps the approved parts.";
+// spec-pr-path.md section 8 item 2: a spec part with no plan commit has no head, so its PR cannot open.
+export const specEmpty = (name: string, target: string) =>
+  `Needs you: ${target} already holds the plan files of ${name}, so a spec PR has no change. Build without a spec PR, or stop the task.`;
 const same = (a: string, b: string) =>
   (repoPath(a) ?? a).split("/").map(fold).join("/") === (repoPath(b) ?? b).split("/").map(fold).join("/");
 
@@ -1531,6 +1539,8 @@ export function createLoop(opts: LoopOptions) {
         ...(o.points && { points: true }),
         ...(o.tries && { tries: o.tries }),
         ...(repair && { repair: true as const }),
+        // spec-pr-path.md section 4.5: a follow-up of the spec part is a plan edit. A resolve run takes the merge of the target.
+        ...(c.part.kind === "spec" && mode === "instruct" && { only: c.specDir }),
         dirtyBefore: before,
         now,
       });
@@ -1560,9 +1570,10 @@ export function createLoop(opts: LoopOptions) {
   // spec.md section 6.21: the Bash tool of an implement, fix, or instruct step. Bash is on in Most commands and Unrestricted mode, or
   // when the allowlist of the repository or an "Allow once" of the last run of this step holds a pattern, or when "Claude may run the
   // approved checks" gives a check (checkRules). The rules hold the saved patterns in each mode, so a saved pattern can lift the deny rule
-  // of a network program (shell.ts). Most commands and Unrestricted list the checks for the prompt only and give no notes.
+  // of a network program (shell.ts). Most commands and Unrestricted list the checks for the prompt only and give no notes. A plan edit of
+  // the spec part has no Bash (spec-pr-path.md section 4.5).
   function shellOf(c: Ctx, mode: StepMode, item: string): StepShell | null {
-    if (!SHELL_STEPS.has(mode)) return null;
+    if (!SHELL_STEPS.has(mode) || c.part.kind === "spec") return null;
     const last = c.db.query(Q.lastRun).get({ part: c.part.id, kind: mode, item }) as { detail_json: string } | null;
     const ask = last ? stepDetail.parse(JSON.parse(last.detail_json)).allowAsk : null;
     const once = (ask?.decisions ?? []).filter((d) => d.choice === "once").map((d) => d.pattern);
@@ -1607,8 +1618,10 @@ export function createLoop(opts: LoopOptions) {
     if (r.cut === "stall" || r.cut === "loop")
       return { kind: "stuck", cause: r.cut, step: r.step, text: `Needs you: ${text} Continue goes on with the kept work.` };
     if (r.kind === "usage_limit") return usageReason(c, r.step, r.resetsAt);
-    return { kind: "error", cause: "run", step: r.step, text: `Needs you: the run of part ${c.part.ord} failed. ${text}` };
+    return { kind: "error", cause: "run", step: r.step, text: `Needs you: the run of ${partText(c)} failed. ${text}` };
   }
+  // The spec part has ord 0, so its texts take its name (spec-pr-path.md section 4.7).
+  const partText = (c: Ctx) => (c.part.kind === "spec" ? c.label : `part ${c.part.ord}`);
 
   // part-session.md sections 2.11 and 9.4, ps4-plan.md section 1 items 8 and 9: the reason of a run that hit the usage limit. resetsAt is in
   // seconds (Gate B37 U106). The reason starts armed when the setting is on and the previous Claude run of the part did not
@@ -1634,6 +1647,8 @@ export function createLoop(opts: LoopOptions) {
 
   // part-session.md section 2.4, the tick check: the ticks of the tasks file on disk against HEAD, or null for any other change.
   async function ticksOf(c: Ctx): Promise<string[] | null> {
+    // A commit of the spec part changes the plan and does no task (spec-pr-path.md section 4.5).
+    if (c.part.kind === "spec") return null;
     const file = tasksPath(c);
     if (file === null) return cardRead(c).ticks;
     const p = onDisk(c.wt, file);
@@ -1643,14 +1658,16 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // Each changed plan file must equal its HEAD text, except the ticks of the tasks file. spec: the plan files with another change.
-  // dropped: the card had another change, which the app removed.
+  // dropped: the card had another change, which the app removed. spec-pr-path.md section 4.5: a plan edit of the spec part changes the
+  // plan, and planGate checks it.
   async function planChanges(c: Ctx, changed: string[]): Promise<{ spec: string[]; ticks: string[]; dropped?: boolean }> {
+    if (c.part.kind === "spec") return { spec: [], ticks: [] };
     const file = tasksPath(c);
     if (file === null) {
       const { ticks, dropped } = cardRead(c);
-      return { spec: changed.filter((p) => under(p, c.specDir)), ticks, dropped };
+      return { spec: changed.filter((p) => inDir(p, c.specDir)), ticks, dropped };
     }
-    const spec = changed.filter((p) => under(p, c.specDir) && !same(p, file));
+    const spec = changed.filter((p) => inDir(p, c.specDir) && !same(p, file));
     if (!changed.some((p) => same(p, file))) return { spec, ticks: [] };
     const ticks = await ticksOf(c);
     return ticks === null ? { spec: [...spec, file], ticks: [] } : { spec, ticks };
@@ -1717,7 +1734,7 @@ export function createLoop(opts: LoopOptions) {
             kind: "stuck",
             cause: r.cut,
             step: r.step,
-            text: `Needs you: the runs of part ${c.part.ord} reached their ${r.cut === "turns" ? "turn cap" : "time limit"} twice. Continue gives one more run.${hint}`,
+            text: `Needs you: the runs of ${partText(c)} reached their ${r.cut === "turns" ? "turn cap" : "time limit"} twice. Continue gives one more run.${hint}`,
           });
         }
         block(c, runReason(c, r));
@@ -2217,6 +2234,52 @@ export function createLoop(opts: LoopOptions) {
     patchStep(c.db, k.step, { head: await headOf(c.wt) });
     send(c, { type: "CHECKS_GREEN" });
     return step;
+  }
+
+  // spec-pr-path.md section 4.5: the gate of a plan edit of the spec part, in place of checkGate. No command runs. Each plan file of the
+  // task level must parse as PUT /docs parses it, and the parts and the Outside Claude list must stay (Q5). Else the edit goes to the
+  // patch of row, the run, and the part waits. Then one commit, and docs_json follows it. The phase is checking at the start and idle at
+  // the end. Returns the commit row, or null when nothing committed.
+  async function planGate(c: Ctx, row: number, item: string, subject: string): Promise<number | null> {
+    const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
+    const texts: Partial<Record<TaskDoc, string>> = {};
+    let problem: string | null = null;
+    for (const n of levelDocs(docsLevel(docs)))
+      if (n !== "card") {
+        const p = onDisk(c.wt, specPath(c.specDir, n));
+        if (existsSync(p)) texts[n] = readFileSync(p, "utf8");
+        else if (docs[n] !== undefined) problem ??= `Needs you: the plan edit deletes ${n}.md. A spec PR keeps every plan file.`;
+      }
+    const next = problem ? null : editDocs(docs, texts);
+    if (next && "error" in next) problem = `Needs you: the plan edit breaks the plan. ${next.error}`;
+    else if (next) {
+      const doc = tickDoc(docsLevel(docs));
+      if (outline(parseDoc(doc, docs[doc] ?? "", docs.parsed.parts)) !== outline(parseDoc(doc, next[doc] ?? "", docs.parsed.parts)))
+        problem = PLAN_PARTS;
+    }
+    if (problem) {
+      await undo(c.trees, c.db, c.id, row);
+      block(c, { kind: "denied_path", cause: "commit", step: row, text: problem });
+    }
+    const step = await commit(c, item, subject, allFiles(c));
+    await syncPlan(c);
+    send(c, { type: "CHECKS_GREEN" });
+    return step;
+  }
+
+  // spec-pr-path.md section 4.5 and section 8 item 7: docs_json takes the plan files as HEAD of the spec part holds them. HEAD is the only
+  // source, so a lost sync after an earlier commit comes back with the next one. Commits that others push to the spec branch are not in
+  // HEAD, and the push of the part refuses them (push.ts staleText).
+  async function syncPlan(c: Ctx) {
+    const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
+    const texts: Partial<Record<TaskDoc, string>> = {};
+    for (const n of levelDocs(docsLevel(docs))) {
+      if (n === "card") continue;
+      const head = await wtGit(c.wt, ["show", `HEAD:${specPath(c.specDir, n)}`]).catch(() => null);
+      const text = head?.replaceAll("\r\n", "\n");
+      if (text !== undefined && text !== docs[n]) texts[n] = text;
+    }
+    if (Object.keys(texts).length && syncDocs(c.db, c.id, texts, now())) c.docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
   }
 
   // Saves the uncommitted changes as a patch, then returns the worktree to its last commit (spec.md section 6.7, Continue). Several
@@ -2823,6 +2886,8 @@ export function createLoop(opts: LoopOptions) {
 
   // part-session.md section 2.6 item 10: a part that changed no path of the test globs gets a note on its last commit row.
   async function testNote(c: Ctx) {
+    // spec-pr-path.md section 4.2: a commit of the spec part changes the plan only, also after a plan edit (section 4.5).
+    if (c.part.kind === "spec") return;
     const last = (c.db.query(Q.workCommit).get({ part: c.part.id }) as { id: number | null }).id;
     if (last === null) return;
     const globs = c.testGlobs ?? DEFAULT_TEST_GLOBS;
@@ -2955,7 +3020,7 @@ export function createLoop(opts: LoopOptions) {
     }
     send(c, { type: "RUN_DONE" });
     const subject = k
-      ? `Address the PR comments of part ${c.part.ord}`
+      ? `Address the PR comments${c.part.kind === "spec" ? "" : ` of part ${c.part.ord}`}`
       : ci
         ? `Fix the build of part ${c.part.ord}`
         : info
@@ -2964,7 +3029,10 @@ export function createLoop(opts: LoopOptions) {
             ? `Fix the chosen review points of part ${c.part.ord}`
             : `Fix the small review points of part ${c.part.ord}`;
     // ps4-plan.md section 2.5: a fix row of the gate maps to fixing, so its item is no follow-up item.
-    const done = await checkGate(c, { check: info ? f.item : "checks", commit: f.item, subject: `${c.label}: ${subject}`, step });
+    const done =
+      c.part.kind === "spec"
+        ? await planGate(c, r.step, f.item, `${c.label}: ${subject}`)
+        : await checkGate(c, { check: info ? f.item : "checks", commit: f.item, subject: `${c.label}: ${subject}`, step });
     if (info) patchStep(c.db, r.step, { instruct: { ...ran(), result: "done", committed: true } });
     // pushback.md section 6.23.6: the commit of "Fix it anyway" sets fixedBy.
     if (forced && done !== null)
@@ -3157,6 +3225,9 @@ export function createLoop(opts: LoopOptions) {
     }
     const plan = missing.map((n) => onDisk(c.wt, specPath(c.specDir, n)));
     if (missing.length) await commit(c, "plan", `${c.label}: Add the plan`, [], plan);
+    // A spec PR needs a change. The base holds the same plan files, so the user decides: Skip builds on the base (section 4.4).
+    if (spec && (await headOf(c.wt)) === c.base)
+      block(c, { kind: "error", cause: "app", step: null, part: part.id, text: specEmpty(c.label, c.t.target_branch) });
     await sizeNote(c, null);
     await phases(c);
     await testNote(c);
@@ -4862,7 +4933,7 @@ export function createLoop(opts: LoopOptions) {
         const r = insertStep(db, { task: id, part: partId, kind: "instruct", item: `C${n}`, state: "waiting" }, now());
         patchStep(db, r, {
           instruct: {
-            text: `Address the PR comments of part ${target.part.ord}`,
+            text: `Address the PR comments of ${target.part.kind === "spec" ? "the plan" : `part ${target.part.ord}`}`,
             part: partId,
             blockedBefore: blockedOf(t),
             result: null,
@@ -4888,6 +4959,7 @@ export function createLoop(opts: LoopOptions) {
       const pr = (db.query(Q.partPr).get({ id: partId }) as { pr: number | null } | null)?.pr ?? null;
       const live = pr === null ? null : liveTaskPart(db, pr);
       if (!part || pr === null || !live?.main || live.part !== partId) return conflict(db, id, NO_TASK_PR);
+      if (part.kind === "spec") return conflict(db, id, SPEC_CI);
       if (part.head !== part.pushed) return conflict(db, id, CI_PUSH_FIRST);
       const build = buildOf(db, pr);
       if (!build || build.head !== part.pushed || build.counts.failed === 0) return conflict(db, id, CI_NOT_FAILED);

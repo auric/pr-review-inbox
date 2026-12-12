@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
-import { commitTask, endStep, insertStep, treeCheck, undoTrees } from "../../src/server/tasks/implement";
+import { commitTask, endStep, insertStep, onlyText, treeCheck, undoTrees } from "../../src/server/tasks/implement";
 import { changedLines } from "../../src/server/tasks/loop";
 import { largeRepoProblem } from "../../src/server/tasks/plan";
 import {
@@ -352,6 +352,30 @@ describe("the path check per repository (AC-B35)", () => {
     expect(readFileSync(deep, "utf8")).toContain("deep.txt");
     expect(existsSync(patch)).toBe(false);
     expect((await treeCheck(p.trees, { allow: [] })).check.problems).toEqual([]);
+  });
+
+  test("spec-pr-path.md section 4.5: a plan edit fails each change outside the plan folder, in the main repository and in a submodule", async () => {
+    const s = await setup();
+    const p = await part(s);
+    const app = readFileSync(p.at("src/app.ts"), "utf8");
+    const lib = readFileSync(p.at("lib/lib.c"), "utf8");
+    mkdirSync(p.at("specs/K-1"), { recursive: true });
+    writeFileSync(p.at("specs/K-1/tasks.md"), "# Tasks\n");
+    writeFileSync(p.at("src/app.ts"), "export const app = 2;\n");
+    writeFileSync(p.at("lib/lib.c"), "int lib = 2;\n");
+    const only = "specs/K-1/";
+    const tc = await treeCheck(p.trees, { allow: [], only });
+    expect(tc.check.problems.map((x) => [x.path, x.reason]).sort()).toEqual([
+      ["lib/lib.c", onlyText(only)],
+      ["src/app.ts", onlyText(only)],
+    ]);
+    // The control: the same changes pass the check of a code part.
+    expect((await treeCheck(p.trees, { allow: [] })).check.problems).toEqual([]);
+    // The undo resets the whole plan edit, also the change in the plan folder.
+    const u = await undoTrees(p.trees, tc, await headOf(p.main), join(s.root, "patches", "8.patch"), { allow: [], only });
+    expect([u.full, u.left]).toEqual([true, []]);
+    expect(existsSync(p.at("specs/K-1/tasks.md"))).toBe(false);
+    expect([readFileSync(p.at("src/app.ts"), "utf8"), readFileSync(p.at("lib/lib.c"), "utf8")]).toEqual([app, lib]);
   });
 
   test("AC-B265: a file in the empty folder of another server fails with its reason; the undo empties only that folder", async () => {

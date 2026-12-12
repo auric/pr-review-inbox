@@ -66,12 +66,13 @@ export type FakeScenario = {
   // Part 6 (spec.md section 6.7): the implement result (properties.specChange). Absent: the echo. writes: the files that the run
   // writes before its stream, by path relative to the cwd. A path outside the cwd is refused, as --restricted refuses it (Gate B17), and
   // the record gets { refused: path }. junction: a folder link to that target in place of a file. stream: the file_path of the
-  // Write call, in place of the absolute path, as the real CLI streams other forms (Gate B17).
+  // Write call, in place of the absolute path, as the real CLI streams other forms (Gate B17). remove: the run deletes the file and
+  // streams no Write call.
   implement?: unknown;
   // pushback.md section 6.23.2: the verdicts of a judging run, one per "## Point <id>:" heading of ./context/failure.md in order. The
   // last entry repeats, and null gives that point no entry. They follow the points of the implement result.
   pointVerdicts?: ({ verdict: "fixed" | "pushback"; why?: string | null; reason?: string; cite?: string } | null)[];
-  writes?: { path: string; text?: string; junction?: string; stream?: string }[];
+  writes?: { path: string; text?: string; junction?: string; stream?: string; remove?: true }[];
   // part-session.md section 2.3: after writes, an Edit of the plan file at path that ticks each task heading `### [ ] <id> `.
   ticks?: { path: string; ids: string[] };
   // The init of an implement run lists no Bash, as Claude Code on Windows without Git Bash (spec.md section 6.21, V12).
@@ -669,7 +670,8 @@ async function main() {
     mkdirSync(dirname(p), { recursive: true });
     // A write in place of a link replaces the link, as rm and a new file do. repo/.git is such a link.
     if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(p);
-    if (w.junction !== undefined) symlinkSync(w.junction, p, "junction");
+    if (w.remove) rmSync(p, { force: true });
+    else if (w.junction !== undefined) symlinkSync(w.junction, p, "junction");
     else {
       writeFileSync(p, w.text ?? "");
       const id = `toolu_fake_write_${writeEvents.length / 2}`;

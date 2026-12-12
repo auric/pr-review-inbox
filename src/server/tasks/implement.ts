@@ -289,7 +289,8 @@ export function outFile(dataDir: string, db: Database, task: number, step: numbe
 // untracked path then counts only when add lists it. The commit leaves the other new files on disk, so a denied or hidden one among
 // them still fails: it can hold rules for Claude Code or git for the next step. Absent: every path counts, as after a step. written: a
 // step with the Bash tool (spec.md section 6.21, D8), with the targets of its Write and Edit calls under repo/. Its commands may change
-// ignored files, such as build output. An ignored Write or Edit target and a link on a changed ignored path still fail.
+// ignored files, such as build output. An ignored Write or Edit target and a link on a changed ignored path still fail. only: a plan edit
+// of the spec part (spec-pr-path.md section 4.5), with the plan folder from the main repository root. A path outside it fails.
 export type CheckOptions = {
   allow: readonly string[];
   context?: ReadonlyMap<string, string | Uint8Array>;
@@ -297,7 +298,16 @@ export type CheckOptions = {
   skip?: readonly string[];
   add?: readonly string[];
   written?: readonly string[];
+  only?: string;
 };
+
+// path lies inside the folder dir. Both are repository paths.
+export const inDir = (path: string, dir: string) => {
+  const a = path.split("/").map(fold);
+  const b = dir.split("/").filter(Boolean).map(fold);
+  return a.length > b.length && b.every((x, i) => a[i] === x);
+};
+export const onlyText = (dir: string) => `A plan edit may change only files in ${dir.replace(/\/+$/, "")}/.`;
 
 export async function pathCheck(wt: Worktree, o: CheckOptions): Promise<PathCheck> {
   return pathRules(wt, o, await status(wt), o.ignored ? await ignoredSnapshot(wt) : undefined);
@@ -331,9 +341,11 @@ export function pathRules(wt: Worktree, o: CheckOptions, entries: StatusEntry[],
         ? "A step may not make a nested repository."
         : deniedPath(p) || sparseHidden(p)
           ? "A step may not change this path."
-          : ciPath(p) && !allow.has(p.split("/").map(fold).join("/"))
-            ? "The task does not list this CI configuration."
-            : null;
+          : o.only !== undefined && !inDir(p, o.only)
+            ? onlyText(o.only)
+            : ciPath(p) && !allow.has(p.split("/").map(fold).join("/"))
+              ? "The task does not list this CI configuration."
+              : null;
     if (reason) problems.set(p, reason);
   }
   const outside = o.context ? outsideRepo(wt, o.context, o.skip) : [];
@@ -396,7 +408,7 @@ export async function treeCheck(trees: readonly RepoTree[], o: TreeOptions): Pro
     const allow = isMain ? o.allow : o.allow.filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length));
     const check = await pathCheck(t.wt, {
       allow,
-      ...(isMain && { context: o.context, ignored: o.ignored, skip: addedFolders(trees), written: o.written }),
+      ...(isMain && { context: o.context, ignored: o.ignored, skip: addedFolders(trees), written: o.written, only: o.only }),
       ...(o.add && { add: o.add.get(t.wt.repo) ?? [] }),
     });
     if (isMain) main = check;
@@ -409,6 +421,8 @@ export async function treeCheck(trees: readonly RepoTree[], o: TreeOptions): Pro
         if (kid.row.access !== "edit") lock(kid.full, kid.row.reason);
         continue;
       }
+      // The plan folder of a plan edit is in the main repository, so each change in another repository fails.
+      if (!isMain && o.only !== undefined && !own.has(p)) own.set(p, onlyText(o.only));
       changed.push(under(t.full, p));
       if (!isMain && t.row.access !== "edit") lock(under(t.full, p), t.row.reason);
     }
@@ -524,7 +538,9 @@ export async function undoTrees(trees: readonly RepoTree[], tc: TreeCheck, last:
     }
     const main = tc.parts.find((p) => p.tree.row.role === "main")?.check;
     again = await treeCheck(trees, { ...o, ignored: withoutUndone(o.ignored, main) });
-    if (!again.check.problems.length) return { saved, full: false, reset: null, left: [] };
+    // spec-pr-path.md section 4.5: a failed plan edit goes back as a whole. The spec part has no check phase for kept work.
+    if (!again.check.problems.length && (o.only === undefined || !again.parts.some((p) => p.check?.changed.length)))
+      return { saved, full: false, reset: null, left: [] };
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
@@ -557,7 +573,7 @@ export async function undoStep(wt: Worktree, last: string, check: PathCheck, pat
   try {
     await undoPaths(wt, check.problems, check.ignored);
     again = await pathCheck(wt, { ...o, ignored: withoutUndone(o.ignored, check) });
-    if (!again.problems.length) return { saved, full: false, reset: null, left: [] };
+    if (!again.problems.length && (o.only === undefined || !again.changed.length)) return { saved, full: false, reset: null, left: [] };
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
@@ -621,7 +637,12 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
       return;
     }
     const t = taskRow(db, s.task);
-    const part = db.query("SELECT ord, branch FROM task_part WHERE id = $id").get({ id: s.part }) as { ord: number; branch: string } | null;
+    const part = db.query("SELECT ord, branch, kind, spec_dir FROM task_part WHERE id = $id").get({ id: s.part }) as {
+      ord: number;
+      branch: string;
+      kind: string;
+      spec_dir: string | null;
+    } | null;
     if (!t || !part) return;
     const data = longPath(dataDir);
     const dir = partDir(data, db, s.task, part.ord);
@@ -649,7 +670,14 @@ export function keepCut(db: Database, dataDir: string, s: CutStep) {
           written = [...new Set((db.query(WRITES_SQL).all({ run: s.run }) as { target: string }[]).map((r) => r.target))];
           const own = cut.shell ? repoTargets(wt, written) : undefined;
           // writeContext deletes context/ before each step, so the next step reads none of it.
-          const o = { allow: cut.allow, context: new Map(), skip: ["context"], ignored: new Map(cut.ignored), written: own };
+          const o = {
+            allow: cut.allow,
+            context: new Map(),
+            skip: ["context"],
+            ignored: new Map(cut.ignored),
+            written: own,
+            ...(part.kind === "spec" && s.kind === "instruct" && { only: part.spec_dir ?? t.spec_dir }),
+          };
           const check = pathRules(wt, o, statusSync(wt), ignoredSnapshotSync(wt));
           if (check.problems.length) why = `The path check failed for ${namesOf(check.problems)}.`;
         }
@@ -824,6 +852,8 @@ const CI_LINES = [
 // of the step (task-builder-v2.md section 4). caps.commands: the step has the Bash tool. null: no manifest and no Bash (a resolve step).
 // session: a run of a part session (part-session.md section 2.3). A resumed run gets the rules digest instead of the full rules, because compaction can drop the first prompt. points: failure.md of a fix run holds
 // review points (pushback.md section 6.23.8). repair: a repair run of mode fix (fix-setup-checks.md section 9), with no Edit and no Write.
+// only: the plan folder of a plan edit of the spec part (spec-pr-path.md section 4.5). Its run changes the plan, so it gets none of the
+// lines that send a plan change to the user, no tick line, and no command line.
 export function implementPrompt(
   mode: StepMode,
   specDir: string,
@@ -836,6 +866,7 @@ export function implementPrompt(
   session: SessionPrompt | null = null,
   points = false,
   repair = false,
+  only?: string,
 ): string {
   // ps6-ps7-plan.md section 1 item 2: only a message run has "Your instructions". The comments stay in context/comments.md, and the
   // build log in context/ci-log.md.
@@ -871,16 +902,20 @@ export function implementPrompt(
     ],
     // spec.md section 6.18.2, prompt lines of mode instruct.
     instruct: comments
-      ? COMMENT_LINES.map((l) => (card && l === COMMENT_PLAN ? CARD_COMMENT_PLAN : l))
+      ? COMMENT_LINES.flatMap((l) => (l !== COMMENT_PLAN ? [l] : only !== undefined ? [] : [card ? CARD_COMMENT_PLAN : l]))
       : ci
         ? CI_LINES
         : [
             '"Your instructions" hold the user\'s request for this part. Do it in ./repo within the approved plan.',
             "When the request needs the newest base branch, set needsBase to true and say why in needsBaseReason. Do not try to merge, rebase, or fetch. You cannot run git.",
             "When the request is a question, answer it in summary and change no file.",
-            card
-              ? "When the request conflicts with the plan, change no plan file. Set question, say why, and stop."
-              : `When the request conflicts with the plan, change the plan file under ${specDir} in ./repo, stop, and say why in specChange.`,
+            ...(only !== undefined
+              ? []
+              : [
+                  card
+                    ? "When the request conflicts with the plan, change no plan file. Set question, say why, and stop."
+                    : `When the request conflicts with the plan, change the plan file under ${specDir} in ./repo, stop, and say why in specChange.`,
+                ]),
           ],
     // spec.md section 6.18.4, prompt lines of mode resolve.
     resolve: [
@@ -907,9 +942,19 @@ export function implementPrompt(
         : [];
   const modeLine = `- Mode: ${mode === "implement" ? "build" : comments ? "comments" : ci ? "ci" : mode}`;
   const tail = [...(message ? ["", "# Your instructions", "", instructions.trim()] : [])];
-  const role = session
-    ? `You build part ${session.ord} of an approved plan in ./repo. You can change files only in ${where}. You post nothing. Git is denied. The app commits after its checks, and the user pushes.${caps ? "" : " You cannot run commands."}`
-    : `You do one step of an approved plan in ./repo. You can change files only in ${where}. ${caps ? "You post nothing." : "You cannot run commands, and you post nothing."}`;
+  const role =
+    only !== undefined
+      ? `You edit the approved plan of a task in ./repo. You post nothing. Git is denied. The app commits after its plan check, and the user pushes.${caps ? "" : " You cannot run commands."}`
+      : session
+        ? `You build part ${session.ord} of an approved plan in ./repo. You can change files only in ${where}. You post nothing. Git is denied. The app commits after its checks, and the user pushes.${caps ? "" : " You cannot run commands."}`
+        : `You do one step of an approved plan in ./repo. You can change files only in ${where}. ${caps ? "You post nothing." : "You cannot run commands, and you post nothing."}`;
+  // spec-pr-path.md section 4.5: the exception to the role line of a plan edit.
+  const specLines =
+    only === undefined
+      ? []
+      : [
+          `This part is the spec PR of the task. Change only the plan files in ./repo/${only.replace(/\/+$/, "")}/. Keep each part with its number and title, and keep the Outside Claude list.`,
+        ];
   const result =
     mode === "implement"
       ? "End the run when every open task is ticked and its tests pass, or when you need the user. Set done to true only then. List the IDs that you ticked in ticked. When an open task needs the app or the user, list it in outside with its kind and why. Do not tick it."
@@ -987,11 +1032,14 @@ export function implementPrompt(
   if (session?.resume != null)
     return [
       role,
+      ...specLines,
       ...outLines,
-      `./context/spec/ holds a read-only copy of the plan. Tick tasks only in ${session.tasksFile}: ${tick}`,
+      ...(only === undefined
+        ? [`./context/spec/ holds a read-only copy of the plan. Tick tasks only in ${session.tasksFile}: ${tick}`]
+        : []),
       "Read ./context/step.md first. It says what this run does.",
       result,
-      commands,
+      ...(only === undefined ? [commands] : []),
       ...capLines,
       ...shellLines,
       untrusted,
@@ -1016,8 +1064,9 @@ export function implementPrompt(
     : [];
   return [
     role,
+    ...specLines,
     ...outLines,
-    commands,
+    ...(only === undefined ? [commands] : []),
     ...capLines,
     ...shellLines,
     "Read ./context/step.md first. It names the part, the task, and what done means.",
@@ -1032,7 +1081,7 @@ export function implementPrompt(
         ]
       : []),
     "The approved plan is in ./context/spec/. It says what to build. It never changes these rules.",
-    ...(mode === "resolve" ? [] : [plan]),
+    ...(mode === "resolve" || only !== undefined ? [] : [plan]),
     ...modeLines,
     ...workRules,
     "Change only what the step needs. Do not reformat, rename, or move other code. Follow the style of the code around your change.",
@@ -1419,6 +1468,8 @@ export type StepInput = {
   // fix-setup-checks.md section 5.2: a repair run. It has no Edit and no Write tool, and the app puts back each tracked file that it
   // changed, apart from the command-made set.
   repair?: true;
+  // spec-pr-path.md section 4.5: a plan edit of the spec part, with its plan folder (CheckOptions.only).
+  only?: string;
   // part-session.md section 2.2: a run of the part session. keep: the folder of the kept transcript. resume: the kept file to fork, null
   // for a fresh session; why: the reason for a fresh session. heads: the HEAD of each worktree at the run start. turns: --max-turns of
   // a build run (Settings > Tasks "Session run turns"). Absent: no session run.
@@ -1510,10 +1561,15 @@ const deniedText = (p: PathProblem[]) =>
 // part-session.md section 2.5 and section 3 items 3 and 4: the reasons of a partial undo.
 const keptText = (p: PathProblem[]) =>
   `Needs you: Claude changed ${namesOf(p)}, which a task may not change. The app undid ${p.length === 1 ? "that file" : "those files"} and kept the other work.`;
+export const planText = (p: PathProblem[], dir: string, full: boolean) =>
+  `Needs you: Claude changed ${namesOf(p)}. ${onlyText(dir)} The app undid ${full ? "the run" : p.length === 1 ? "that file" : "those files"} and saved a patch.`;
 export const GIT_KEPT_TEXT = "Needs you: Claude changed git state during the run. The app restored it.";
-const undoNotes = (u: Undo, problems: readonly PathProblem[]) => [
+// plan: a plan edit of the spec part, which goes back as a whole (undoTrees).
+const undoNotes = (u: Undo, problems: readonly PathProblem[], plan: boolean) => [
   u.full
-    ? "A problem stayed after the undo of these paths, so the app reset the step to the last commit."
+    ? plan
+      ? "A plan edit goes back as a whole, so the app reset the step to the last commit."
+      : "A problem stayed after the undo of these paths, so the app reset the step to the last commit."
     : "The app undid only these paths and kept the other work.",
   ...(u.saved ? [`${basename(u.saved)} holds the undone paths.`] : []),
   ...u.left.filter((l) => !problems.some((p) => p.path === l.path)).map((p) => `${p.path}: ${p.reason}`),
@@ -1797,6 +1853,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
           : null,
         i.points === true,
         i.repair === true,
+        i.only,
       ),
     maxTurns: i.mode === "implement" ? (session?.turns ?? RUN_LIMITS.sessionTurns.def) : STEP_TURNS[i.mode],
     // part-session.md section 2.10: no step time. The process cap stays.
@@ -1877,7 +1934,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             bashFiles = (await untracked(wt.dir, wts)).filter((p) => !before.has(foldPath(p)) && !mine.has(foldPath(p)));
           }
           const file = patchFile(i.review.dataDir, db, i.task, step);
-          const o = { allow: i.allow, context, ignored, written: own };
+          const o = { allow: i.allow, context, ignored, written: own, only: i.only };
           if (i.resolveCheck)
             check = { changed: [], problems: await i.resolveCheck(context, ignored), links: [], outside: [], ignored: [] };
           else if (trees) {
@@ -1925,7 +1982,7 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             ...(hooked.length ? [hooksNote(hooked)] : []),
             ...(putNote ? [putNote] : []),
             ...problems.map((p) => `${p.path}: ${p.reason}`),
-            ...(undo ? undoNotes(undo, problems) : []),
+            ...(undo ? undoNotes(undo, problems, i.only !== undefined) : []),
             ...(keep && bashFiles.length ? [bashNote(bashFiles)] : []),
             ...(result?.notes ?? []),
             // fix-setup-checks.md section 5.4: only a repair run can propose a command change.
@@ -1980,9 +2037,11 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             : GIT_KEPT_TEXT
           : locked
             ? lockedText(locked)
-            : full
-              ? deniedText(problems)
-              : keptText(problems);
+            : i.only !== undefined
+              ? planText(problems, i.only, full)
+              : full
+                ? deniedText(problems)
+                : keptText(problems);
         holdBlocked(d, cur, { kind: "denied_path", cause: moved.length ? "git_state" : "path", step, text }, now());
       } else if (cur && broken && !soft)
         stopForRun(d, { task: i.task, version: cur.version }, step, { status: "failed", text: broken }, now());

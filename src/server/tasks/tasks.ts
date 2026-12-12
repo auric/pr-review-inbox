@@ -89,6 +89,7 @@ import {
   TASK_STATE_TEXT,
   type TaskBlocked,
   type TaskCommand,
+  type TaskDoc,
   type TaskSettings,
   type TaskSize,
   type TaskState,
@@ -155,6 +156,7 @@ import {
   largeRepoProblem,
   levelDocs,
   NEW_COMMAND,
+  type ParseError,
   type Plan,
   type PlanPart,
   parseDoc,
@@ -825,6 +827,32 @@ const settingsOf = (t: Pick<TaskRow, "settings_json">): TaskSettings => {
 export const budgetOf = (db: Database, t: TaskRow) => settingsOf(t).lineBudget ?? repoSettings(db, t.project, t.repo).lineBudget;
 export const docsOf = (t: TaskRow): Docs | null => (t.docs_json === null ? null : (JSON.parse(t.docs_json) as Docs));
 
+// spec.md section 6.14 (PUT /docs) and spec-pr-path.md section 4.5 (a plan edit of the spec part): the stored plan with new texts of its
+// plan files, and the version up by 1. Each text with the tasks grammar parses back into the stored parts. A parse error keeps the old plan.
+export function editDocs(docs: Docs, texts: Partial<Record<TaskDoc, string>>): Docs | ParseError {
+  let next: Docs = { ...docs, version: docs.version + 1 };
+  for (const [doc, raw] of Object.entries(texts) as [TaskDoc, string][]) {
+    const text = raw.replaceAll("\r\n", "\n");
+    const parsed = parseDoc(doc, text, docs.parsed.parts);
+    if (parsed && "error" in parsed) return parsed;
+    next = { ...next, [doc]: text, parsed: parsed ? { ...next.parsed, parts: parsed.parts, external: parsed.external } : next.parsed };
+  }
+  return next;
+}
+
+// spec-pr-path.md section 4.5: docs_json takes the texts of the plan files of a commit of the spec part. The row is read in the write
+// transaction, so a write of another field in between stays. false: no plan, or a text that does not parse.
+export function syncDocs(db: Database, id: number, texts: Partial<Record<TaskDoc, string>>, now = Date.now()): boolean {
+  return db.transaction((): boolean => {
+    const t = taskRow(db, id);
+    const docs = t && docsOf(t);
+    const next = docs && editDocs(docs, texts);
+    if (!t || !next || "error" in next) return false;
+    patch(db, id, t.version, { docs_json: JSON.stringify(next) }, now);
+    return true;
+  })();
+}
+
 type Patch = Partial<
   Record<
     "blocked_json" | "docs_json" | "estimate_json" | "size" | "size_by" | "base_commit" | "settings_json" | "target_branch",
@@ -1479,8 +1507,8 @@ export function holdBlocked(db: Database, t: TaskRow, b: TaskBlocked, now = Date
 export const ADOPTED = "This PR is in review outside the app. The app does not change it.";
 // spec.md section 6.25.5: the 409 of Tell Claude while a part row holds a reason.
 export const WAITING = "Another part waits for you. Act on each reason first.";
-// spec-pr-path.md section 5, SP-1 test 12: no message, comment run, or build fix reaches the spec part before SP-2.
-export const SPEC_SEND = "This version cannot send a message to the spec PR.";
+// spec-pr-path.md section 4.5: a message and the PR comments of the spec part become plan edits. A build fix is no plan edit.
+export const SPEC_CI = "Claude changes only the plan of a spec PR, so it does not fix its build.";
 
 // ps4-plan.md WP-7: an implement, fix, or instruct run of the part runs now. Only these runs take live input (part-session.md section 2.9).
 export const sessionRunning = (db: Database, part: number) => db.query(Q.session).get({ part }) !== null;
@@ -1494,7 +1522,6 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   if (t.state !== "implementing" && t.state !== "ready") return { error: TASK_STATE_TEXT[t.state] };
   const part = currentPart(db, t, partId);
   if (partId !== undefined && part?.adopted) return { error: ADOPTED };
-  if (part?.kind === "spec") return { error: SPEC_SEND };
   if (part && parseBlocked(part.blocked_json)?.kind === "held") return { error: HELD_TELL(part.ord), held: true };
   // spec.md section 6.25.5: an answer or an allow of a send restarts the send of the first question only.
   if (waitingOf(db, t.id)) return { error: WAITING };
@@ -2772,15 +2799,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     if ("status" in l) return l;
     const size = l.t.size ?? l.docs.parsed.proposed;
     if (!levelDocs(docsLevel(l.docs)).includes(input.doc)) return conflict(db, l.t, `A ${size} plan has no ${input.doc}.md.`);
-    const text = input.text.replaceAll("\r\n", "\n");
-    const parsed = parseDoc(input.doc, text, l.docs.parsed.parts);
-    if (parsed && "error" in parsed) return { status: 422, error: parsed.error, line: parsed.line };
-    const next: Docs = {
-      ...l.docs,
-      [input.doc]: text,
-      version: l.docs.version + 1,
-      parsed: parsed ? { ...l.docs.parsed, parts: parsed.parts, external: parsed.external } : l.docs.parsed,
-    };
+    const next = editDocs(l.docs, { [input.doc]: input.text });
+    if ("error" in next) return { status: 422, error: next.error, line: next.line };
     patch(db, id, l.t.version, { docs_json: JSON.stringify(next) }, now());
     changed(id);
     return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
