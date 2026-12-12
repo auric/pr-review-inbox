@@ -761,7 +761,7 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
       expect(diff.files.map((f) => f.path)).toEqual(["src/a.txt", "src/b.txt"]);
 
       // The step file of a part plan names the part count of the whole plan.
-      const docs = partDocsOf(s.db, s.t(), { id: s.pB, ord: 2, keys_json: '["ABC-12"]', title: "" });
+      const docs = partDocsOf(s.db, s.t(), { id: s.pB, ord: 2, kind: "single", keys_json: '["ABC-12"]', title: "" });
       const parsed = docs?.parsed as NonNullable<typeof docs>["parsed"];
       expect(parsed.parts.map((p) => p.n)).toEqual([2]);
       expect(parsed.external?.map((e) => e.id)).toEqual(["E1", "E3"]);

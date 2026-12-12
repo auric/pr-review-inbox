@@ -4,7 +4,7 @@
 // The part gate and the part events of the sync (docs/plans/review-v2/spec.md sections 6.10, 6.20.7, and 6.20.11). Nothing here
 // pushes, posts, or reads a server: the sync wrote every fact to SQLite before.
 import type { Database } from "bun:sqlite";
-import type { PartState } from "../../shared/task";
+import type { PartKind, PartState } from "../../shared/task";
 import { buildOf } from "../inbox/builds";
 import type { PartEvent } from "./machine";
 import {
@@ -25,7 +25,7 @@ export type PartGate = { pass: boolean; why: string };
 const SQL = {
   pr: "SELECT state, reviewers_json FROM pull_request WHERE id = $id",
   // The parts of open tasks that follow one of the changed PRs.
-  linked: `SELECT p.id, p.task, p.pr, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
+  linked: `SELECT p.id, p.task, p.pr, p.kind, r.state AS pr_state FROM task_part p JOIN task t ON t.id = p.task JOIN pull_request r ON r.id = p.pr
     WHERE p.pr IN (SELECT value FROM json_each($prs)) AND t.state NOT IN ('done', 'failed') ORDER BY p.task, p.ord`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
   states: "SELECT state FROM task_part WHERE task = $id",
@@ -41,8 +41,8 @@ const asksOf = (list: Reviewer[]) => list.filter((r) => r.status === "NEEDS_WORK
 export const approvalsOf = (db: Database, t: TaskRow) => taskSettingsOf(t).approvals ?? repoSettings(db, t.project, t.repo).approvals;
 
 // null: the part has no open PR. A pr_build row of an older head counts as not read (spec.md section 6.10). The sync stores no
-// properties.openTaskCount, so no task rule applies (section 6.20.11).
-export function partGate(db: Database, part: { pr: number | null }, approvals: number): PartGate | null {
+// properties.openTaskCount, so no task rule applies (section 6.20.11). kind spec: the spec gate, which reads no build (section 6.10).
+export function partGate(db: Database, part: { pr: number | null; kind?: PartKind }, approvals: number): PartGate | null {
   if (part.pr === null) return null;
   const pr = db.query(SQL.pr).get({ id: part.pr }) as { state: string | null; reviewers_json: string | null } | null;
   if (pr?.state !== "OPEN") return null;
@@ -51,6 +51,7 @@ export function partGate(db: Database, part: { pr: number | null }, approvals: n
   if (asks.length) return { pass: false, why: `${asks.join(", ")} ${asks.length === 1 ? "asks" : "ask"} for changes.` };
   const approved = reviewers.filter((r) => r.status === "APPROVED").length;
   if (approved < approvals) return { pass: false, why: `Waits for approvals: ${approved} of ${approvals}.` };
+  if (part.kind === "spec") return { pass: true, why: "Approved." };
   const build = buildOf(db, part.pr);
   if (!build) return { pass: false, why: "The app has not read the builds of the newest commit yet." };
   if (build.counts.failed > 0) return { pass: false, why: "A build failed." };
@@ -59,7 +60,7 @@ export function partGate(db: Database, part: { pr: number | null }, approvals: n
 }
 
 // The event of one part for the synced PR. The part machine refuses an event that its state does not take.
-function eventOf(db: Database, part: { pr: number; pr_state: string | null }, approvals: number): PartEvent["type"] | null {
+function eventOf(db: Database, part: { pr: number; kind: PartKind; pr_state: string | null }, approvals: number): PartEvent["type"] | null {
   if (part.pr_state === "MERGED") return "MERGED";
   if (part.pr_state === "DECLINED") return "DECLINED";
   const pr = db.query(SQL.pr).get({ id: part.pr }) as { reviewers_json: string | null } | null;
@@ -76,6 +77,7 @@ export function syncParts(db: Database, prIds: readonly number[], now = Date.now
     id: number;
     task: number;
     pr: number;
+    kind: PartKind;
     pr_state: string | null;
   }[];
   const changed = new Set<number>();

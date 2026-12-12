@@ -243,13 +243,14 @@ const partOf = (t: TaskDto, ord: number) => t.parts.find((p) => p.ord === ord) a
 
 describe("the plan review choice (self-approved-plans.md section 3.2)", () => {
   test(
-    "AC-SA7: review with a small or medium plan gives 400; review on a task with sub-tasks gives 400, also while it builds",
+    "AC-SA7, AC-SP2: review with a small plan gives 400; review on a task with sub-tasks gives 400, also while it builds",
     async () => {
       const s = await planned();
-      for (const size of ["small", "medium"])
-        expect(await s.approve({ size, review: "self" })).toMatchObject({
+      // spec-pr-path.md section 2: medium takes the plan review choice too.
+      for (const review of ["self", "spec-pr"])
+        expect(await s.approve({ size: "small", review })).toMatchObject({
           status: 400,
-          body: { error: "Only a large plan takes a plan review choice." },
+          body: { error: "Only a medium or large plan takes a plan review choice." },
         });
       const t = await s.get();
       expect([t.state, t.plan?.approved, t.settings.planReview]).toEqual(["spec_draft", false, undefined]);
@@ -264,30 +265,28 @@ describe("the plan review choice (self-approved-plans.md section 3.2)", () => {
     SLOW,
   );
 
+  // spec-pr-path.md section 3.2 (AC-SP1, AC-SP4): APPROVE with spec-pr goes to implementing and writes the spec part. The stack test
+  // covers self. tests/tasks/spec-pr.test.ts covers the spec part build.
   test(
-    "AC-SA6: large with review spec-pr or with no review stays in spec_draft, approved; a second approval with self builds the stack",
+    "AC-SA6, AC-SP4: large with review spec-pr or with no review goes to implementing with the spec part and the stack",
     async () => {
-      const s = await planned();
-      const pr = await s.approve({ size: "large", review: "spec-pr" });
-      expect([pr.status, pr.body.state, pr.body.plan?.approved, pr.body.settings.planReview, pr.body.parts]).toEqual([
-        200,
-        "spec_draft",
-        true,
-        "spec-pr",
-        [],
-      ]);
-      const none = await s.approve({ size: "large" });
-      expect([none.status, none.body.state, none.body.settings.planReview, none.body.parts]).toEqual([200, "spec_draft", "spec-pr", []]);
-      const self = await s.approve({ size: "large", review: "self" });
-      expect([self.status, self.body.state, self.body.settings.planReview, self.body.parts.length]).toEqual([
-        200,
-        "implementing",
-        "self",
-        3,
-      ]);
-      const built = await s.settle();
-      expect(built.parts.map((p) => p.state)).toEqual(["self_reviewed", "planned", "planned"]);
-      expect(s.w.writes).toEqual([]);
+      for (const body of [{ review: "spec-pr" }, {}]) {
+        const s = await planned();
+        const pr = await s.approve({ size: "large", ...body });
+        expect([pr.status, pr.body.state, pr.body.plan?.approved, pr.body.settings.planReview]).toEqual([
+          200,
+          "implementing",
+          true,
+          "spec-pr",
+        ]);
+        expect(pr.body.parts.map((p) => [p.ord, p.kind])).toEqual([
+          [0, "spec"],
+          [1, "single"],
+          [2, "single"],
+          [3, "single"],
+        ]);
+        expect(s.w.writes).toEqual([]);
+      }
     },
     SLOW,
   );

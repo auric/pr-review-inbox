@@ -1097,15 +1097,21 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
   );
 
   test(
-    "/limit refuses an approved plan that waits for its spec PR",
+    "/limit refuses an approved plan that waits for its spec PR in spec_draft",
     async () => {
       const h = await setup();
       h.scenario({ spec: specWith({ estimate: { ...echoSpec().estimate, lines: 900 } }) });
       const t = await h.toPlan();
-      const body = { version: t.version, size: "large", commands: ["new-1"], warning: true };
-      const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body });
-      expect([ok.status, ok.body.state, ok.body.plan?.approved]).toEqual([200, "spec_draft", true]);
-      const r = await h.json<TaskConflict>(`/api/tasks/${t.id}/limit`, { body: { version: ok.body.version, lineBudget: 1000 } });
+      // spec-pr-path.md section 4.8: a large plan approved for a spec PR before SP-1 waits in spec_draft. An approval now builds it.
+      h.db
+        .query(
+          `UPDATE task SET size = 'large', settings_json = json_set(settings_json, '$.planReview', 'spec-pr'),
+            docs_json = json_set(docs_json, '$.approved', json('true')) WHERE id = $id`,
+        )
+        .run({ id: t.id });
+      const old = await h.get(t.id);
+      expect([old.state, old.plan?.approved]).toEqual(["spec_draft", true]);
+      const r = await h.json<TaskConflict>(`/api/tasks/${t.id}/limit`, { body: { version: old.version, lineBudget: 1000 } });
       expect([r.status, r.body.error]).toEqual([409, "The plan is not approved yet."]);
     },
     SLOW,
@@ -1387,7 +1393,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
   );
 
   test(
-    "a large plan without a plan review stays in spec_draft after its approval; the next plan of the repository needs no warning and offers a saved command once",
+    "a large plan without a plan review builds its spec part after its approval; the next plan of the repository needs no warning and offers a saved command once",
     async () => {
       const h = await setup();
       const first = await h.toPlan();
@@ -1409,7 +1415,14 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
         { id: "cmd1", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 600, saved: true, unused: false, local: "runs" },
       ]);
       const ok = await h.json<TaskDto>(`/api/tasks/${t.id}/plan`, { body: { version: t.version, size: "large", commands: ["cmd1"] } });
-      expect([ok.status, ok.body.state, ok.body.plan?.approved]).toEqual([200, "spec_draft", true]);
+      // spec-pr-path.md section 2: an API call without review gets the spec PR. Section 3.2: APPROVE goes to implementing.
+      expect([ok.status, ok.body.state, ok.body.plan?.approved, ok.body.settings.planReview]).toEqual([
+        200,
+        "implementing",
+        true,
+        "spec-pr",
+      ]);
+      expect(ok.body.parts[0]?.kind).toBe("spec");
     },
     SLOW,
   );

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanupEvents } from "../../src/server/inbox/queries";
 import { openDb } from "../../src/server/storage/db";
-import { claimTaskEvents, noteTaskWaits, RESTART_TEXT, SPEC_APPROVED_TEXT } from "../../src/server/tasks/notify";
+import { claimTaskEvents, noteTaskWaits, RESTART_TEXT, specApprovedText, specReadyText } from "../../src/server/tasks/notify";
 import { RESTART_TEXT as RESTART_REASON, recoverTasks } from "../../src/server/tasks/tasks";
 import { RUN_CANCELLED } from "../../src/shared/task";
 
@@ -39,12 +39,12 @@ function setup() {
       .run({ id, state, b: blocked === null ? null : JSON.stringify(blocked) });
   const count = (kind = "needs_you") =>
     (db.query("SELECT COUNT(*) AS n FROM task_event WHERE kind = $kind").get({ kind }) as { n: number }).n;
-  const part = (ord: number, state = "implementing", head: string | null = null) =>
+  const part = (ord: number, state = "implementing", head: string | null = null, kind = "single") =>
     (
       db
         .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, head, created_at, updated_at)
-          VALUES ($task, $ord, 'single', 'Part', $branch, 'main', $state, $head, 1, 1) RETURNING id`)
-        .get({ task: id, ord, branch: `feature/ABC-${ord}`, state, head }) as { id: number }
+          VALUES ($task, $ord, $kind, 'Part', $branch, 'main', $state, $head, 1, 1) RETURNING id`)
+        .get({ task: id, ord, kind, branch: `feature/ABC-${ord}`, state, head }) as { id: number }
     ).id;
   return { db, path, id, set, count, part };
 }
@@ -185,12 +185,33 @@ describe("noteTaskWaits", () => {
     expect(claimTaskEvents(h.db, 12)).toEqual([]);
   });
 
-  test("AC-B243: a task in spec_approved adds one spec_approved event", () => {
+  // spec-pr-path.md sections 4.2 and 4.4 (AC-SP5, AC-SP8): the spec part gives one ready event per head and one spec_approved event per
+  // approved head. The task stays in implementing.
+  test("AC-SP5: a spec part that waits for its spec PR adds one part_ready event with the spec text", () => {
     const h = setup();
-    h.set("spec_approved", null);
+    h.part(0, "self_reviewed", "aaa", "spec");
+    h.part(1, "planned");
     expect(noteTaskWaits(h.db, [h.id], 10)).toBe(true);
     expect(noteTaskWaits(h.db, [h.id], 11)).toBe(false);
-    expect(claimTaskEvents(h.db, 12).map((e) => [e.kind, e.text])).toEqual([["spec_approved", SPEC_APPROVED_TEXT]]);
+    expect([h.count("part_ready"), h.count(), h.count("spec_approved")]).toEqual([1, 0, 0]);
+    expect(claimTaskEvents(h.db, 12).map((e) => [e.kind, e.text])).toEqual([["part_ready", specReadyText("ABC-1")]]);
+  });
+
+  test("AC-B243, AC-SP8: a spec part that enters approved adds one spec_approved event per head; it gives no text after a merge", () => {
+    const h = setup();
+    const spec = h.part(0, "pr_open", "aaa", "spec");
+    h.part(1, "planned");
+    expect(noteTaskWaits(h.db, [h.id], 10)).toBe(false);
+    h.db.query("UPDATE task_part SET state = 'approved' WHERE id = $id").run({ id: spec });
+    expect(noteTaskWaits(h.db, [h.id], 11)).toBe(true);
+    expect(noteTaskWaits(h.db, [h.id], 12)).toBe(false);
+    expect(claimTaskEvents(h.db, 13).map((e) => [e.kind, e.text])).toEqual([["spec_approved", specApprovedText("ABC-1")]]);
+    // A new head of the approved spec PR notifies again. A merge before the claim drops the text.
+    h.db.query("UPDATE task_part SET head = 'bbb' WHERE id = $id").run({ id: spec });
+    expect(noteTaskWaits(h.db, [h.id], 14)).toBe(true);
+    h.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: spec });
+    expect(claimTaskEvents(h.db, 15)).toEqual([]);
+    expect(h.count("spec_approved")).toBe(2);
   });
 });
 
@@ -316,9 +337,9 @@ describe("cleanupEvents", () => {
     noteTaskWaits(h.db, [h.id], 9);
     h.set("implementing", { kind: "red", step: 4, text: "The tests stay red." });
     noteTaskWaits(h.db, [h.id], 10);
-    h.set("spec_approved", null);
-    noteTaskWaits(h.db, [h.id], 11);
     h.set("implementing", null);
+    h.part(0, "approved", "ccc", "spec");
+    noteTaskWaits(h.db, [h.id], 11);
     claimTaskEvents(h.db, 12);
     cleanupEvents(h.db, 12 + 31 * day);
     expect([h.count(), h.count("part_ready"), h.count("spec_approved")]).toEqual([1, 1, 1]);

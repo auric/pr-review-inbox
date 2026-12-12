@@ -9,7 +9,7 @@
 // commits the gitlink of a merged submodule and pushes the parent, also only on its click.
 import type { Database } from "bun:sqlite";
 import type { TaskDiffDto } from "../../shared/dto";
-import { BUILT_PARTS, type PartState, TASK_STATE_TEXT } from "../../shared/task";
+import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
 import type { PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { writeProblem } from "../bitbucket/errors";
@@ -86,6 +86,7 @@ type PartRow = {
 type ListRow = {
   id: number;
   ord: number;
+  kind: PartKind;
   title: string;
   branch: string;
   base_branch: string;
@@ -100,7 +101,7 @@ type ListRow = {
 const Q = {
   part: `SELECT id, ord, kind, title, branch, base_branch, base_commit, state, head, pushed, pr, remote_pr, lines, files, keys_json,
     after_part, adopted FROM task_part WHERE id = $part AND task = $task`,
-  list: `SELECT id, ord, title, branch, base_branch, state, remote_pr, keys_json, start_mode, after_part, spec_dir FROM task_part
+  list: `SELECT id, ord, kind, title, branch, base_branch, state, remote_pr, keys_json, start_mode, after_part, spec_dir FROM task_part
     WHERE task = $task ORDER BY ord`,
   // spec.md section 6.20.2: never the branch of a PR that the app did not create.
   branches: "SELECT branch FROM task_part WHERE task = $task AND adopted = 0",

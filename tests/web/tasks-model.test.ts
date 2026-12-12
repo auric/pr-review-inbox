@@ -652,7 +652,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
   });
 
   test("AC-B472: a task that Close ended before its merge offers Reopen the task; it sends at once", () => {
-    for (const closedFrom of ["spec_pr_open", "ready", "stopped"] as const)
+    for (const closedFrom of ["ready", "stopped"] as const)
       expect(shape(view(building({ state: "done", closedAt: NOW, closedFrom })))).toMatchObject({
         status: "Closed. The branches and PRs stay as they are.",
         primary: "Reopen the task",
@@ -1040,8 +1040,6 @@ describe("AC-B52: the Tell Claude box shows in the states of spec.md section 6.1
     const without: Record<string, TaskDto> = {
       interview: task({ canInstruct: false }),
       spec_draft: task({ state: "spec_draft", plan: PLAN }),
-      spec_pr_open: task({ state: "spec_pr_open" }),
-      spec_approved: task({ state: "spec_approved" }),
       "blocked question": blockedAs("question"),
       "blocked spec_change": blockedAs("spec_change"),
       "blocked budget": blockedAs("budget"),
@@ -3358,6 +3356,11 @@ describe("ps5-plan.md section 3 (AC-B368, AC-B380): ticks and tries", () => {
     // A self-approved large plan lists the tasks of each part as sub-tasks do (self-approved-plans.md section 5.1).
     const stack = plannedTasks({ ...t, steps, settings: { planReview: "self" } }, { id: 8, ord: 2 });
     expect(stack.map((k) => k.id)).toEqual(["T2.1", "T2.2"]);
+    // spec-pr-path.md section 4.1: the spec part and the code part of a medium plan for a spec PR build the whole plan.
+    const review = { ...t, steps, settings: { planReview: "spec-pr" as const } };
+    expect(plannedTasks({ ...review, size: "large" }, { id: 8, ord: 2 }).map((k) => k.id)).toEqual(["T2.1", "T2.2"]);
+    expect(plannedTasks({ ...review, size: "large" }, { id: 6, ord: 0, kind: "spec" }).length).toBe(4);
+    expect(plannedTasks({ ...review, size: "medium" }, { id: 7, ord: 1, kind: "single" }).length).toBe(4);
     // A failed row ticks nothing.
     expect(done(plannedTasks({ ...t, steps: [ticked(9, 7, "fix", ["T1.2"], "failed")] }))).toEqual(["T2.2"]);
   });
@@ -3877,12 +3880,17 @@ describe("self-approved large plans (self-approved-plans.md sections 3.1 and 5.1
     expect(reviewChoice(subTask([]), "large")).toBe(false);
   });
 
-  test("partsPlan: sub-tasks, or large with the self review; a large plan for a spec PR builds one part", () => {
+  // spec-pr-path.md section 4.1: the server partsPlan in tasks.ts gives the same answers.
+  test("partsPlan: sub-tasks, large with either plan review, or medium for a spec PR; a plan without a choice builds one part", () => {
     expect(partsPlan(stack([]))).toBe(true);
     expect(partsPlan(subTask([]))).toBe(true);
-    expect(partsPlan(stack([], { settings: { planReview: "spec-pr" } }))).toBe(false);
+    expect(partsPlan(stack([], { settings: { planReview: "spec-pr" } }))).toBe(true);
     expect(partsPlan(stack([], { settings: {} }))).toBe(false);
     expect(partsPlan(stack([], { size: "medium" }))).toBe(false);
+    expect(partsPlan(stack([], { size: "medium", settings: { planReview: "spec-pr" } }))).toBe(true);
+    expect(partsPlan(stack([], { size: "small", settings: { planReview: "spec-pr" } }))).toBe(false);
+    // spec-pr-path.md section 4.8: a plan for a spec PR in spec_draft has no parts yet, so the header shows the size.
+    expect(partsHeader(stack([], { settings: { planReview: "spec-pr" } }), "Tracker")).toBeNull();
   });
 
   test("AC-SA13: the header counts the parts, and a one-PR task shows its size", () => {

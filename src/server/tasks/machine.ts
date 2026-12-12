@@ -7,20 +7,17 @@
 import { type AnyStateMachine, setup } from "xstate";
 import type { TaskSize, TaskState } from "../../shared/task";
 
-// The facts that the guards read. The app passes them; the machine stores nothing. gate: the spec or part PR passed its review rules.
-// selfReview: task.settings_json.planReview is "self" (self-approved-plans.md section 4.1). openChecklist: a task_external row is open
+// The facts that the guards read. The app passes them; the machine stores nothing. openChecklist: a task_external row is open
 // (task-builder-v2.md section 11.1, the FINISHED guard). Absent counts as false. closedFrom: task.closed_from (spec.md section 6.35).
-// Absent counts as null.
+// Absent counts as null. spec-pr-path.md section 3.2: the plan review choice is no machine fact.
 export type TaskContext = {
   size: TaskSize | null;
-  gate: boolean;
   stoppedFrom: TaskState | null;
-  selfReview: boolean;
   openChecklist?: boolean;
   closedFrom?: TaskState | null;
 };
-// unpushed: task_part.pushed is NULL. A continued branch holds the remote head there, so RESTART never needs a force push. Absent
-// counts as false.
+// gate: the part PR passed its review rules. unpushed: task_part.pushed is NULL. A continued branch holds the remote head there, so
+// RESTART never needs a force push. Absent counts as false.
 export type PartContext = { gate: boolean; unpushed?: boolean };
 
 export const TASK_EVENTS = [
@@ -28,9 +25,6 @@ export const TASK_EVENTS = [
   "ASKED",
   "ANSWERED",
   "APPROVE",
-  "OPEN_SPEC_PR",
-  "SPEC_GATE_PASSED",
-  "OVERRIDE",
   "START_BUILDING",
   "PART_READY",
   "LAST_PR_OPEN",
@@ -65,18 +59,16 @@ export const PART_EVENTS = [
 export type PartEvent = { type: (typeof PART_EVENTS)[number] };
 
 // The user's Stop, or an error that no reason covers, stops a task in any of these states. Resume goes back to the state in stopped_from.
-const RESUMABLE = ["interview", "spec_draft", "spec_pr_open", "spec_approved", "implementing", "ready"] as const satisfies TaskState[];
+const RESUMABLE = ["interview", "spec_draft", "implementing", "ready"] as const satisfies TaskState[];
 const halt = { STOP: "stopped", FAIL: "failed" } as const;
 // spec.md section 6.35: the states whose CLOSE goes to done. REOPEN goes back to the state in closed_from.
-export const CLOSABLE = ["spec_pr_open", "ready", "stopped"] as const satisfies TaskState[];
+export const CLOSABLE = ["ready", "stopped"] as const satisfies TaskState[];
 
 // BUILD creates the task in the initial state (initialTransition). No state takes it: a second click opens the same task.
 export const taskMachine = setup({
   types: { context: {} as TaskContext, events: {} as TaskEvent },
   guards: {
-    noSpecPr: ({ context }) => context.size === "small" || context.size === "medium" || (context.size === "large" && context.selfReview),
-    specPr: ({ context }) => context.size === "large" && !context.selfReview,
-    gate: ({ context }) => context.gate,
+    sized: ({ context }) => context.size !== null,
     stoppedFrom: ({ context }, params: { state: TaskState }) => context.stoppedFrom === params.state,
     closedFrom: ({ context }, params: { state: TaskState }) => context.closedFrom === params.state,
     checklistDone: ({ context }) => context.openChecklist !== true,
@@ -84,23 +76,11 @@ export const taskMachine = setup({
 }).createMachine({
   id: "task",
   initial: "interview",
-  context: { size: null, gate: false, stoppedFrom: null, selfReview: false },
+  context: { size: null, stoppedFrom: null },
   states: {
     interview: { on: { ASKED: "interview", ANSWERED: "spec_draft", ...halt } },
-    spec_draft: {
-      on: {
-        APPROVE: [
-          { guard: "noSpecPr", target: "implementing" },
-          { guard: "specPr", target: "spec_draft" },
-        ],
-        OPEN_SPEC_PR: { guard: "specPr", target: "spec_pr_open" },
-        ...halt,
-      },
-    },
-    spec_pr_open: {
-      on: { SPEC_GATE_PASSED: { guard: "gate", target: "spec_approved" }, OVERRIDE: "spec_approved", CLOSE: "done", ...halt },
-    },
-    spec_approved: { on: { START_BUILDING: "implementing", ...halt } },
+    // spec-pr-path.md section 3.2: a spec PR is a part of kind spec, so APPROVE always goes to implementing.
+    spec_draft: { on: { APPROVE: { guard: "sized", target: "implementing" }, ...halt } },
     implementing: { on: { PART_READY: "implementing", LAST_PR_OPEN: "ready", ...halt } },
     // spec.md section 6.20.14: the approval of a changed plan adds a part to build.
     ready: {
@@ -335,9 +315,6 @@ export const phaseMachine = setup({
 
 // part-session.md section 9.7, invariant 7: the events that no code sends yet, and the package that adds the sender.
 export const RESERVED: Partial<Record<TaskEvent["type"] | PartEvent["type"] | PhaseEvent["type"], string>> = {
-  OPEN_SPEC_PR: "WP-B8",
-  SPEC_GATE_PASSED: "WP-B8",
-  OVERRIDE: "WP-B8",
   FAIL: "none: part-session.md section 9.3.1 names no package",
 };
 

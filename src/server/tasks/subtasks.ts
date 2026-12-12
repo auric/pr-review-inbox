@@ -14,6 +14,7 @@ import {
   MAX_OPEN_CAP,
   MAX_OPEN_DEFAULT,
   namesKey,
+  type PartKind,
   type SpecResult,
   type StartMode,
 } from "../../shared/task";
@@ -362,10 +363,11 @@ export function checkSubtaskPlan(r: SpecResult, rows: SubtaskRow[], base: string
   return { starts, maxOpen: { value: r.maxOpen ?? MAX_OPEN_DEFAULT, reason: r.maxOpenReason }, notes };
 }
 
-// One part row of an approved sub-task plan. n: the plan part, null for a tracked PR. after: the n of the lower part, or the key of a
-// tracked sub-task. pr: the tracked PR.
+// One part row of an approved sub-task plan. n: the plan part, null for a tracked PR, 0 for the spec part. after: the n of the lower part,
+// or the key of a tracked sub-task. pr: the tracked PR.
 export type PlannedPart = {
   n: number | null;
+  kind: PartKind;
   keys: string[];
   title: string;
   branch: string;
@@ -388,6 +390,7 @@ export function stackParts(
     const below = out.at(-1);
     out.push({
       n: p.n,
+      kind: "single",
       keys: [],
       title: p.title,
       branch: branchName(prefix, t.key, { kind: "part", n: p.n, title: p.title }),
@@ -399,6 +402,34 @@ export function stackParts(
     });
   }
   return out;
+}
+
+// spec-pr-path.md section 4.1: the part rows of a plan for a spec PR. The spec part (n 0) starts from the target and commits the plan.
+// Medium builds one code part on the spec branch. Large builds the stack of stackParts with part 1 on the spec branch.
+export function specParts(
+  t: { key: string; title: string; target_branch: string; spec_dir: string },
+  plan: readonly { n: number; title: string }[],
+  prefix: string,
+  size: "medium" | "large",
+): PlannedPart[] {
+  const spec: PlannedPart = {
+    n: 0,
+    kind: "spec",
+    keys: [],
+    title: t.title,
+    branch: branchName(prefix, t.key, { kind: "spec" }),
+    base: t.target_branch,
+    start: "base",
+    after: null,
+    specDir: null,
+    pr: null,
+  };
+  const onSpec = { base: spec.branch, start: "stack", after: "0" } as const;
+  if (size === "medium") {
+    const branch = branchName(prefix, t.key, { kind: "small", title: t.title });
+    return [spec, { n: 1, kind: "single", keys: [], title: t.title, branch, ...onSpec, specDir: null, pr: null }];
+  }
+  return [spec, ...stackParts(t, plan, prefix).map((p, i) => (i ? p : { ...p, ...onSpec }))];
 }
 
 export type ApprovalInput = {
@@ -475,6 +506,7 @@ export function approveSubtasks(o: {
     const dir = o.specDir.replaceAll("{key}", key);
     parts.push({
       n: s.n,
+      kind: "single",
       keys: s.keys,
       title: o.plan.find((p) => p.n === s.n)?.title ?? title,
       // "Start a new branch" never takes a found name, or the part start would continue on it.
@@ -491,6 +523,7 @@ export function approveSubtasks(o: {
     if (pr)
       parts.push({
         n: null,
+        kind: "single",
         keys: [r.key],
         title: r.summary,
         branch: pr.branch,

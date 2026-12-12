@@ -45,7 +45,7 @@ const build = (id: number, counts: Partial<typeof ZERO>, head = HEAD) =>
 
 // A task with sub-tasks in state implementing, and one part per entry. after: the index of the lower part in the list.
 function task(
-  parts: { state: string; pr?: number | null; start?: string; after?: number }[],
+  parts: { state: string; pr?: number | null; start?: string; after?: number; kind?: string }[],
   o: { approvals?: number; buildsAtOnce?: number } = {},
 ) {
   const id = (
@@ -62,9 +62,10 @@ function task(
     const row = db
       .query(`INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, state, keys_json, start_mode, after_part,
           created_at, updated_at)
-        VALUES ($task, $ord, 'single', 'P', $branch, 'main', $pr, $state, $keys, $start, $after, 1, 1) RETURNING id`)
+        VALUES ($task, $ord, $kind, 'P', $branch, 'main', $pr, $state, $keys, $start, $after, 1, 1) RETURNING id`)
       .get({
         task: id,
+        kind: p.kind ?? "single",
         ord: i + 1,
         branch: `feature/ABC-${i + 11}-p`,
         pr: p.pr ?? null,
@@ -113,6 +114,27 @@ describe("partGate (spec.md sections 6.10 and 6.20.11, AC-B84)", () => {
     expect(partGate(db, { pr: unread }, 1)).toEqual({ pass: false, why: "The app has not read the builds of the newest commit yet." });
   });
 
+  // spec-pr-path.md section 3.5 (AC-SP7): the spec gate counts approvals and NEEDS_WORK and reads no build.
+  test("AC-SP7: the spec gate passes on the approvals alone, also with a failed, running, or unread build; NEEDS_WORK fails it", () => {
+    const failed = pr("OPEN", [["Anna", "APPROVED"]]);
+    build(failed, { successful: 1, failed: 1 });
+    expect(partGate(db, { pr: failed, kind: "spec" }, 1)).toEqual({ pass: true, why: "Approved." });
+    const running = pr("OPEN", [["Anna", "APPROVED"]]);
+    build(running, { inProgress: 1 });
+    expect(partGate(db, { pr: running, kind: "spec" }, 1)).toEqual({ pass: true, why: "Approved." });
+    expect(partGate(db, { pr: pr("OPEN", [["Anna", "APPROVED"]]), kind: "spec" }, 1)).toEqual({ pass: true, why: "Approved." });
+    expect(partGate(db, { pr: pr("OPEN", [["Anna", "APPROVED"]]), kind: "spec" }, 2)).toEqual({
+      pass: false,
+      why: "Waits for approvals: 1 of 2.",
+    });
+    const asks = pr("OPEN", [
+      ["Anna", "APPROVED"],
+      ["Ben", "NEEDS_WORK"],
+    ]);
+    expect(partGate(db, { pr: asks, kind: "spec" }, 1)).toEqual({ pass: false, why: "Ben asks for changes." });
+    expect(partGate(db, { pr: pr("MERGED", [["Anna", "APPROVED"]]), kind: "spec" }, 1)).toBeNull();
+  });
+
   test("no gate result without an open PR", () => {
     expect(partGate(db, { pr: null }, 1)).toBeNull();
     const merged = pr("MERGED", [["Anna", "APPROVED"]]);
@@ -153,6 +175,20 @@ describe("syncParts (spec.md sections 6.20.7 and 6.20.11)", () => {
     });
     expect(syncParts(db, [p], 8)).toEqual([t.id]);
     expect(stateOf(t.parts[0] as number)).toBe("approved");
+  });
+
+  test("AC-SP7: the sync passes the spec gate of a spec part with a failed build, and its merge sends MERGED", () => {
+    const p = pr("OPEN", [["Anna", "APPROVED"]]);
+    build(p, { failed: 1 });
+    const t = task([
+      { state: "pr_open", pr: p, kind: "spec" },
+      { state: "planned", start: "stack", after: 0 },
+    ]);
+    expect(syncParts(db, [p], 5)).toEqual([t.id]);
+    expect(stateOf(t.parts[0] as number)).toBe("approved");
+    db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: p });
+    expect(syncParts(db, [p], 6)).toEqual([t.id]);
+    expect(stateOf(t.parts[0] as number)).toBe("merged");
   });
 
   test("a withdrawn Needs work with a failing gate moves changes_requested to pr_open (part-session.md G3, AC-B249)", () => {

@@ -58,16 +58,14 @@ type PhaseEventType = (typeof PHASE_EVENTS)[number];
 type PhaseGuard = (typeof PHASE_GUARDS)[number];
 
 // The context of the table: every guard that the table rows need passes. The guard cases below vary one fact at a time.
-// Large without self review keeps APPROVE in spec_draft and allows OPEN_SPEC_PR (self-approved-plans.md section 4.5). spec.md section
-// 6.35: closedFrom ready lets REOPEN go back to ready.
-const BASE: TaskContext = { size: "large", gate: true, stoppedFrom: "implementing", selfReview: false, closedFrom: "ready" };
+// spec-pr-path.md section 3.2: a sized plan goes to implementing, also a large plan for a spec PR. spec.md section 6.35: closedFrom
+// ready lets REOPEN go back to ready.
+const BASE: TaskContext = { size: "large", stoppedFrom: "implementing", closedFrom: "ready" };
 
 // spec.md section 6.2, main transitions. A pair that the table leaves out is refused.
 const TASK_TABLE: Record<TaskState, Partial<Record<TaskEventType, TaskState>>> = {
   interview: { ASKED: "interview", ANSWERED: "spec_draft", STOP: "stopped", FAIL: "failed" },
-  spec_draft: { APPROVE: "spec_draft", OPEN_SPEC_PR: "spec_pr_open", STOP: "stopped", FAIL: "failed" },
-  spec_pr_open: { SPEC_GATE_PASSED: "spec_approved", OVERRIDE: "spec_approved", CLOSE: "done", STOP: "stopped", FAIL: "failed" },
-  spec_approved: { START_BUILDING: "implementing", STOP: "stopped", FAIL: "failed" },
+  spec_draft: { APPROVE: "implementing", STOP: "stopped", FAIL: "failed" },
   implementing: { PART_READY: "implementing", LAST_PR_OPEN: "ready", STOP: "stopped", FAIL: "failed" },
   ready: { ALL_MERGED: "done", CLOSE: "done", START_BUILDING: "implementing", STOP: "stopped", FAIL: "failed" },
   done: { CLOSE: "done", REOPEN: "ready" },
@@ -227,11 +225,7 @@ function explore(machine: AnyStateMachine, events: readonly string[], contexts: 
 
 // closedFrom takes the value of stoppedFrom: each guard reads one of them, so the BFS meets every value of both.
 const TASK_CONTEXTS: TaskContext[] = [null, "small", "medium", "large"].flatMap((size) =>
-  [false, true].flatMap((gate) =>
-    [false, true].flatMap((selfReview) =>
-      [null, ...TASK_STATES].map((stoppedFrom) => ({ size, gate, stoppedFrom, selfReview, closedFrom: stoppedFrom }) as TaskContext),
-    ),
-  ),
+  [null, ...TASK_STATES].map((stoppedFrom) => ({ size, stoppedFrom, closedFrom: stoppedFrom }) as TaskContext),
 );
 const PART_CONTEXTS = combos(["gate", "unpushed"] as const, { gate: false, unpushed: false });
 
@@ -254,32 +248,13 @@ describe("task machine", () => {
       for (const type of TASK_EVENTS) expectTask(state, type, TASK_TABLE[state][type] ?? null);
     });
 
-  test("APPROVE: noSpecPr goes to implementing, specPr stays in spec_draft, no size is refused (self-approved-plans.md 4.2)", () => {
-    for (const selfReview of [false, true]) {
-      expectTask("spec_draft", "APPROVE", "implementing", { ...BASE, size: "small", selfReview });
-      expectTask("spec_draft", "APPROVE", "implementing", { ...BASE, size: "medium", selfReview });
-      expectTask("spec_draft", "APPROVE", null, { ...BASE, size: null, selfReview });
-    }
-    expectTask("spec_draft", "APPROVE", "implementing", { ...BASE, size: "large", selfReview: true });
-    expectTask("spec_draft", "APPROVE", "spec_draft", { ...BASE, size: "large", selfReview: false });
-  });
-
-  test("OPEN_SPEC_PR: only a large plan without self review opens a spec PR", () => {
-    for (const selfReview of [false, true]) {
-      for (const size of ["small", "medium", null] as const) expectTask("spec_draft", "OPEN_SPEC_PR", null, { ...BASE, size, selfReview });
-    }
-    expectTask("spec_draft", "OPEN_SPEC_PR", "spec_pr_open", { ...BASE, size: "large", selfReview: false });
-    expectTask("spec_draft", "OPEN_SPEC_PR", null, { ...BASE, size: "large", selfReview: true });
-  });
-
-  test("the spec gate result decides SPEC_GATE_PASSED; OVERRIDE needs no gate", () => {
-    expectTask("spec_pr_open", "SPEC_GATE_PASSED", "spec_approved", { ...BASE, gate: true });
-    expectTask("spec_pr_open", "SPEC_GATE_PASSED", null, { ...BASE, gate: false });
-    expectTask("spec_pr_open", "OVERRIDE", "spec_approved", { ...BASE, gate: false });
+  test("AC-SP1: APPROVE of small, medium, and large goes to implementing; no size is refused (spec-pr-path.md section 3.2)", () => {
+    for (const size of ["small", "medium", "large"] as const) expectTask("spec_draft", "APPROVE", "implementing", { ...BASE, size });
+    expectTask("spec_draft", "APPROVE", null, { ...BASE, size: null });
   });
 
   test("RESUME goes back to the state in stopped_from and refuses any other value", () => {
-    for (const from of ["interview", "spec_draft", "spec_pr_open", "spec_approved", "implementing", "ready"] as const)
+    for (const from of ["interview", "spec_draft", "implementing", "ready"] as const)
       expectTask("stopped", "RESUME", from, { ...BASE, stoppedFrom: from });
     for (const from of [null, "done", "failed", "stopped"] as const) expectTask("stopped", "RESUME", null, { ...BASE, stoppedFrom: from });
   });
@@ -290,7 +265,7 @@ describe("task machine", () => {
     expectTask("ready", "CLOSE", "done", { ...BASE, openChecklist: true });
   });
 
-  // spec.md section 6.35, the REOPEN table: only done takes REOPEN, and only with closedFrom spec_pr_open, ready, or stopped.
+  // spec.md section 6.35, the REOPEN table: only done takes REOPEN, and only with closedFrom ready or stopped.
   test("AC-B470: REOPEN in every state under every closedFrom value; done goes back to closedFrom, everything else refuses", () => {
     const closable: (TaskState | null | undefined)[] = [...CLOSABLE];
     expect(closable.sort()).toEqual(TASK_STATES.filter((s) => s !== "done" && TASK_TABLE[s].CLOSE === "done").sort());
@@ -820,19 +795,9 @@ describe("machineMermaid", () => {
   interview --> spec_draft: ANSWERED
   interview --> stopped: STOP
   interview --> failed: FAIL
-  spec_draft --> implementing: APPROVE if noSpecPr
-  spec_draft --> spec_draft: APPROVE if specPr
-  spec_draft --> spec_pr_open: OPEN_SPEC_PR if specPr
+  spec_draft --> implementing: APPROVE if sized
   spec_draft --> stopped: STOP
   spec_draft --> failed: FAIL
-  spec_pr_open --> spec_approved: SPEC_GATE_PASSED if gate
-  spec_pr_open --> spec_approved: OVERRIDE
-  spec_pr_open --> done: CLOSE
-  spec_pr_open --> stopped: STOP
-  spec_pr_open --> failed: FAIL
-  spec_approved --> implementing: START_BUILDING
-  spec_approved --> stopped: STOP
-  spec_approved --> failed: FAIL
   implementing --> implementing: PART_READY
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
@@ -844,14 +809,11 @@ describe("machineMermaid", () => {
   ready --> failed: FAIL
   stopped --> interview: RESUME if stoppedFrom interview
   stopped --> spec_draft: RESUME if stoppedFrom spec_draft
-  stopped --> spec_pr_open: RESUME if stoppedFrom spec_pr_open
-  stopped --> spec_approved: RESUME if stoppedFrom spec_approved
   stopped --> implementing: RESUME if stoppedFrom implementing
   stopped --> ready: RESUME if stoppedFrom ready
   stopped --> done: CLOSE
   stopped --> failed: FAIL
   done --> done: CLOSE
-  done --> spec_pr_open: REOPEN if closedFrom spec_pr_open
   done --> ready: REOPEN if closedFrom ready
   done --> stopped: REOPEN if closedFrom stopped
   failed --> [*]`);
@@ -989,7 +951,8 @@ describe("advance", () => {
     expect(row(id)).toEqual({ state: "implementing", stopped_from: null, version: 3, updated_at: 7 });
   });
 
-  test("advance reads planReview: a large plan with self goes to implementing; with spec-pr or none it stays", () => {
+  // spec-pr-path.md section 3.2: the plan review choice is no machine fact, so every stored value gives the same transition.
+  test("AC-SP1: advance reads no planReview: a large plan goes to implementing with self, spec-pr, none, or another value", () => {
     const walk = (settings: string) => {
       const id = newTask("spec_draft", "large");
       db.query("UPDATE task SET settings_json = $s WHERE id = $id").run({ id, s: settings });
@@ -997,9 +960,9 @@ describe("advance", () => {
       return "state" in r ? r.state : null;
     };
     expect(walk('{"planReview":"self"}')).toBe("implementing");
-    expect(walk('{"planReview":"spec-pr"}')).toBe("spec_draft");
-    expect(walk("{}")).toBe("spec_draft");
-    expect(walk('{"planReview":"other"}')).toBe("spec_draft");
+    expect(walk('{"planReview":"spec-pr"}')).toBe("implementing");
+    expect(walk("{}")).toBe("implementing");
+    expect(walk('{"planReview":"other"}')).toBe("implementing");
   });
 
   test("a refused event returns 409 with the sentence of the state and writes nothing", () => {
@@ -1026,12 +989,12 @@ describe("advance", () => {
   });
 
   test("STOP stores stopped_from, and RESUME goes back and clears it", () => {
-    const id = newTask("spec_approved", "large");
+    const id = newTask("spec_draft", "large");
     expect(advance(db, { task: id, version: 0 }, { type: "STOP" }).status).toBe(200);
-    expect(row(id)).toMatchObject({ state: "stopped", stopped_from: "spec_approved", version: 1 });
+    expect(row(id)).toMatchObject({ state: "stopped", stopped_from: "spec_draft", version: 1 });
     expect(advance(db, { task: id, version: 1 }, { type: "STOP" }).status).toBe(409);
-    expect(advance(db, { task: id, version: 1 }, { type: "RESUME" })).toEqual({ status: 200, state: "spec_approved", version: 2 });
-    expect(row(id)).toMatchObject({ state: "spec_approved", stopped_from: null });
+    expect(advance(db, { task: id, version: 1 }, { type: "RESUME" })).toEqual({ status: 200, state: "spec_draft", version: 2 });
+    expect(row(id)).toMatchObject({ state: "spec_draft", stopped_from: null });
   });
 
   // spec.md section 6.35: what CLOSE and REOPEN write. A held part row stays through both; FAIL and ALL_MERGED still clear it.
@@ -1068,12 +1031,18 @@ describe("advance", () => {
     });
   });
 
-  test("the gate fact of the caller decides SPEC_GATE_PASSED", () => {
-    const id = newTask("spec_pr_open", "medium");
-    expect(advance(db, { task: id, version: 0 }, { type: "SPEC_GATE_PASSED" }).status).toBe(409);
-    expect(advance(db, { task: id, version: 0 }, { type: "SPEC_GATE_PASSED" }, { gate: false }).status).toBe(409);
-    expect(advance(db, { task: id, version: 0 }, { type: "SPEC_GATE_PASSED" }, { gate: true }).status).toBe(200);
-    expect(row(id).state).toBe("spec_approved");
+  // spec-pr-path.md section 3.2: the stored plan review choice is no machine fact, so a large plan for a spec PR builds too.
+  test("AC-SP1: APPROVE of a large plan for a spec PR goes to implementing; a plan without a size is refused", () => {
+    const id = newTask("spec_draft", "large");
+    db.query(`UPDATE task SET settings_json = '{"planReview":"spec-pr"}' WHERE id = $id`).run({ id });
+    expect(advance(db, { task: id, version: 0 }, { type: "APPROVE" })).toEqual({ status: 200, state: "implementing", version: 1 });
+    const none = newTask("spec_draft");
+    expect(advance(db, { task: none, version: 0 }, { type: "APPROVE" })).toEqual({
+      status: 409,
+      error: TASK_STATE_TEXT.spec_draft,
+      state: "spec_draft",
+      version: 0,
+    });
   });
 
   test("inside a caller transaction, a later failure undoes the state write and the step row", () => {

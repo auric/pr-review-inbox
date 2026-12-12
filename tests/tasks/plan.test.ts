@@ -927,9 +927,10 @@ describe("step strip (spec.md section 6.12)", () => {
       steps: ["Questions", "Plan", "Build", "Done"],
       current: 2,
     });
-    expect(stepStrip({ size: "large", state: "spec_pr_open", stoppedFrom: null, parts: [] })).toEqual({
+    // spec-pr-path.md section 3.2: the stored choice gives the spec review step. No task state stands for it.
+    expect(stepStrip({ size: "large", state: "spec_draft", stoppedFrom: null, parts: [], planReview: "spec-pr" })).toEqual({
       steps: ["Questions", "Plan", "Spec review", "Build", "Done"],
-      current: 2,
+      current: 1,
     });
     expect(
       stepStrip({

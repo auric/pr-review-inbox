@@ -61,6 +61,7 @@ import {
   nameClash,
   nameClashText,
   PART_STATE_TEXT,
+  type PartKind,
   type PartState,
   PLAN_CHECK_TURNS,
   type PlanCheck,
@@ -189,6 +190,7 @@ import {
   type SubtaskPlan,
   type SubtaskRow,
   saveSubtasks,
+  specParts,
   stackParts,
   subtaskDtos,
   subtaskRows,
@@ -294,7 +296,8 @@ function write(db: Database, sql: string, params: Record<string, string | number
   if (db.query(sql).run(params).changes !== 1) throw new Error(TASK_CHANGED);
 }
 
-export function advance(db: Database, ref: TaskRef, event: TaskEvent, facts: Facts = {}, now = Date.now()): Advanced<TaskState> {
+// _facts: the task machine reads no fact of the caller (spec-pr-path.md section 3.2). The callers keep the argument of advancePart.
+export function advance(db: Database, ref: TaskRef, event: TaskEvent, _facts: Facts = {}, now = Date.now()): Advanced<TaskState> {
   return db.transaction((): Advanced<TaskState> => {
     const row = db.query(SQL.task).get({ id: ref.task }) as StateRow | null;
     if (!row) return { status: 404, error: "Task not found." };
@@ -303,9 +306,7 @@ export function advance(db: Database, ref: TaskRef, event: TaskEvent, facts: Fac
       value: row.state,
       context: {
         size: row.size,
-        gate: facts.gate === true,
         stoppedFrom: row.stopped_from,
-        selfReview: settingsOf(row).planReview === "self",
         openChecklist: openChecklist(db, ref.task),
         closedFrom: row.closed_from,
       },
@@ -595,7 +596,7 @@ const Q = {
   // spec.md section 6.20.5: the part rows of an approved sub-task plan. ord: the plan part number; a tracked PR comes after the parts.
   insertPart: `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, remote_pr, state, keys_json, start_mode, spec_dir, adopted,
       created_at, updated_at)
-    VALUES ($task, $ord, 'single', $title, $branch, $base, $pr, $remote, $state, $keys, $start, $spec_dir, $adopted, $now, $now) RETURNING id`,
+    VALUES ($task, $ord, $kind, $title, $branch, $base, $pr, $remote, $state, $keys, $start, $spec_dir, $adopted, $now, $now) RETURNING id`,
   afterPart: "UPDATE task_part SET after_part = $after WHERE id = $id",
   // spec.md section 6.20.11: the tasks that the status read of the sync covers.
   subtaskTasks: "SELECT id FROM task WHERE subtasks = 1 AND state NOT IN ('done', 'failed') ORDER BY id",
@@ -1227,10 +1228,17 @@ export function setBaseMoves(db: Database, task: number, moves: BaseMoves, at: n
 export const baseCheckOf = (db: Database, task: number) => baseChecks.get(db)?.get(task) ?? null;
 
 // self-approved-plans.md section 5.1: the task builds its plan as several PRs on the part engine. task.subtasks stays 0 for a stack plan,
-// because that flag also means the Jira sub-task reads.
+// because that flag also means the Jira sub-task reads. spec-pr-path.md section 4.1: a large plan with either plan review, and a medium
+// plan for a spec PR.
 export function partsPlan(t: Pick<TaskRow, "subtasks" | "size" | "settings_json">): boolean {
-  return t.subtasks === 1 || (t.size === "large" && settingsOf(t).planReview === "self");
+  const review = settingsOf(t).planReview;
+  return t.subtasks === 1 || (t.size === "large" && review !== undefined) || (t.size === "medium" && review === "spec-pr");
 }
+
+// spec-pr-path.md section 4.1: a part of a parts plan that builds its own slice of the plan. The spec part and the code part of a medium
+// plan get the full plan.
+export const sliced = (t: Pick<TaskRow, "subtasks" | "size" | "settings_json">, part: { kind: PartKind }) =>
+  partsPlan(t) && part.kind !== "spec" && t.size !== "medium";
 
 // spec.md section 6.18.2: the part of a send: the part in the body, else the part of the reason, else the part that the loop builds,
 // else the last part that is not merged. A parts plan takes the default focus of spec.md section 6.20.13 after the part of the reason.
@@ -1280,12 +1288,21 @@ export type PartName = { key: string; text: string; commit: string };
 // The names of each part. key: the first sub-task key, else the task key. text: the name in a sentence, "ABC-13 (2 of 2)" for part k of
 // a sub-task in n parts. commit: the name in commit messages and the PR title, "ABC-13 (part 2 of 2)" for a split part. Combined
 // sub-tasks give "ABC-15, ABC-16" in both.
-export function partNames(taskKey: string, rows: readonly { id: number; ord: number; keys_json: string | null }[]): Map<number, PartName> {
+// spec-pr-path.md section 4.7: the spec part is "ABC-10 (plan)", and the code parts count without it.
+export function partNames(
+  taskKey: string,
+  rows: readonly { id: number; ord: number; keys_json: string | null; kind: PartKind }[],
+): Map<number, PartName> {
   const out = new Map<number, PartName>();
+  const code = rows.filter((x) => x.kind !== "spec");
   for (const p of rows) {
+    if (p.kind === "spec") {
+      out.set(p.id, { key: taskKey, text: `${taskKey} (plan)`, commit: `${taskKey} (plan)` });
+      continue;
+    }
     const keys = keysOf(p);
     const key = keys[0] ?? taskKey;
-    const twins = rows.filter((x) => (keysOf(x)[0] ?? taskKey) === key).sort((a, b) => a.ord - b.ord);
+    const twins = code.filter((x) => (keysOf(x)[0] ?? taskKey) === key).sort((a, b) => a.ord - b.ord);
     const k = twins.findIndex((x) => x.id === p.id) + 1;
     const split = twins.length > 1;
     if (keys.length > 1) out.set(p.id, { key, text: keys.join(", "), commit: keys.join(", ") });
@@ -1303,7 +1320,7 @@ export function partNames(taskKey: string, rows: readonly { id: number; ord: num
 // aFinal: the last head of the lower part, its pushed head for an app part, the synced source head for a tracked PR. The sync marks the
 // merge in the part state (WP-ST5) or in the synced PR state. null: no merged lower part, or the part moved.
 export type LowerPart = { id: number; name: string; branch: string; aFinal: string | null; remotePr: number | null };
-type LowerRow = Pick<PartRow, "id" | "ord" | "keys_json" | "branch" | "state" | "pushed" | "adopted" | "pr" | "remote_pr">;
+type LowerRow = Pick<PartRow, "id" | "ord" | "kind" | "keys_json" | "branch" | "state" | "pushed" | "adopted" | "pr" | "remote_pr">;
 export function lowerOf(
   db: Database,
   t: Pick<TaskRow, "id" | "key" | "subtasks" | "size" | "settings_json" | "target_branch">,
@@ -1351,15 +1368,15 @@ export const committedPlan = (db: Database, part: number) => db.query(PLAN_COMMI
 
 // spec.md section 6.20.6, Plan file: the docs of one part of a parts plan. The plan holds only this part (task_part.ord is its plan part
 // number) and the map entries of its files, under the first key and the summary of its sub-task, else the task key and the part title.
-// Every other task keeps its docs. The part takes the small level, the card (self-approved-plans.md section 7). null: no plan, or no plan
-// part with this number.
+// Every other part keeps the docs of the task (sliced). The part takes the small level, the card (self-approved-plans.md section 7). null:
+// no plan, or no plan part with this number.
 export function partDocsOf(
   db: Database,
   t: TaskRow,
-  part: { id: number; ord: number; keys_json: string | null; title: string },
+  part: { id: number; ord: number; kind: PartKind; keys_json: string | null; title: string },
 ): Docs | null {
   const docs = docsOf(t);
-  if (!docs || !partsPlan(t)) return docs;
+  if (!docs || !sliced(t, part)) return docs;
   const pp = docs.parsed.parts.find((x) => x.n === part.ord);
   if (!pp) return null;
   const files = new Set(pp.tasks.flatMap((x) => x.files).map((f) => repoPath(f) ?? f));
@@ -1385,6 +1402,7 @@ export function partDocsOf(
 type ScheduleRow = {
   id: number;
   ord: number;
+  kind: PartKind;
   state: PartState;
   keys_json: string | null;
   start_mode: StartMode | null;
@@ -1410,6 +1428,7 @@ export function scheduleOf(db: Database, t: TaskRow, rows: readonly ScheduleRow[
       ord: p.ord,
       label: names.get(p.id)?.text ?? t.key,
       state: p.state,
+      spec: p.kind === "spec",
       start: p.start_mode,
       after: p.after_part,
       gate: p.state === "approved",
@@ -1460,6 +1479,8 @@ export function holdBlocked(db: Database, t: TaskRow, b: TaskBlocked, now = Date
 export const ADOPTED = "This PR is in review outside the app. The app does not change it.";
 // spec.md section 6.25.5: the 409 of Tell Claude while a part row holds a reason.
 export const WAITING = "Another part waits for you. Act on each reason first.";
+// spec-pr-path.md section 5, SP-1 test 12: no message, comment run, or build fix reaches the spec part before SP-2.
+export const SPEC_SEND = "This version cannot send a message to the spec PR.";
 
 // ps4-plan.md WP-7: an implement, fix, or instruct run of the part runs now. Only these runs take live input (part-session.md section 2.9).
 export const sessionRunning = (db: Database, part: number) => db.query(Q.session).get({ part }) !== null;
@@ -1473,6 +1494,7 @@ export function instructTarget(db: Database, t: TaskRow, partId?: number): { par
   if (t.state !== "implementing" && t.state !== "ready") return { error: TASK_STATE_TEXT[t.state] };
   const part = currentPart(db, t, partId);
   if (partId !== undefined && part?.adopted) return { error: ADOPTED };
+  if (part?.kind === "spec") return { error: SPEC_SEND };
   if (part && parseBlocked(part.blocked_json)?.kind === "held") return { error: HELD_TELL(part.ord), held: true };
   // spec.md section 6.25.5: an answer or an allow of a send restarts the send of the first question only.
   if (waitingOf(db, t.id)) return { error: WAITING };
@@ -1819,6 +1841,7 @@ function approveParts(db: Database, t: TaskRow, parts: PlannedPart[], at: number
     const row = db.query(Q.insertPart).get({
       task: t.id,
       ord: p.n ?? top + rows.filter((x) => x.p.n === null).length + 1,
+      kind: p.kind,
       title: p.title,
       branch: p.branch,
       base: p.base,
@@ -2766,7 +2789,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/:id/plan: the plan approval with the size and the picked commands. The first plan of a repository needs the warning.
   function plan(db: Database, id: number, input: TaskPlanInput): TaskResult {
     const t0 = taskRow(db, id);
-    // self-approved-plans.md section 3.2: only a large plan of a task without sub-tasks takes a plan review choice.
+    // spec-pr-path.md section 2: only a medium or large plan of a task without sub-tasks takes a plan review choice.
     if (input.review && t0?.subtasks === 1)
       return { status: 400, error: "A task with sub-tasks builds one PR per sub-task. It takes no plan review." };
     if (t0?.subtasks === 1 && (t0.state === "implementing" || t0.state === "ready")) return approveAdded(db, t0, input);
@@ -2776,7 +2799,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     // spec.md section 6.20.4: a sub-task task is small. The size rules of section 6.1 do not apply to it.
     const subtasks = t.subtasks === 1;
     if (input.subtasks && !subtasks) return { status: 400, error: `${t.key} builds no sub-tasks.` };
-    if (input.review && input.size !== "large") return { status: 400, error: "Only a large plan takes a plan review choice." };
+    if (input.review && input.size === "small") return { status: 400, error: "Only a medium or large plan takes a plan review choice." };
     const size = subtasks ? "small" : input.size;
     const problem = subtasks ? null : (sizeProblem(db, t, docs, size) ?? largeRepoProblem(size, docs.parsed.parts, repoDtos(db, t)));
     if (problem) return conflict(db, t, problem);
@@ -2853,10 +2876,11 @@ export function createTaskService(opts: TaskServiceOptions) {
       if ("bad" in a) return { status: 400, error: a.bad };
       sub = a;
     }
-    // self-approved-plans.md section 3.2: an API call without review never builds a large plan without colleagues. Other sizes drop
-    // planReview. A self-approved plan builds its stack with the repository max_open.
-    const review = size === "large" ? (input.review ?? "spec-pr") : undefined;
-    if (review === "self") sub = { parts: stackParts(t, docs.parsed.parts, prefix), maxOpen: repo.maxOpen };
+    // spec-pr-path.md section 2: an API call without review never builds a large plan without colleagues, and a medium plan goes with the
+    // self review. Small drops planReview. A stack or a spec PR builds with the repository max_open.
+    const review = size === "large" ? (input.review ?? "spec-pr") : size === "medium" ? (input.review ?? "self") : undefined;
+    if (review === "spec-pr" && size !== "small") sub = { parts: specParts(t, docs.parsed.parts, prefix, size), maxOpen: repo.maxOpen };
+    else if (review === "self" && size === "large") sub = { parts: stackParts(t, docs.parsed.parts, prefix), maxOpen: repo.maxOpen };
     // A picked proposal gets the first free ID cmd<n>, so the IDs of the repository stay unique.
     const used = new Set(picked.filter((c) => !c.id.startsWith(NEW_COMMAND)).map((c) => c.id));
     let n = 1;

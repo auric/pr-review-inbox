@@ -289,6 +289,24 @@ Main risk per package:
 - Control mutation 2: count the spec part in `open`. Test 6 fails.
 - Control mutation 3: put back the specPr row of APPROVE to spec_draft. The machine table test fails.
 
+### SP-1 as built (2026-12-12)
+
+- Task machine, removed rows: spec_draft APPROVE specPr to spec_draft; spec_draft OPEN_SPEC_PR; each row of spec_pr_open (SPEC_GATE_PASSED gate, OVERRIDE, CLOSE, STOP, FAIL); each row of spec_approved (START_BUILDING, STOP, FAIL); stopped RESUME with stoppedFrom spec_pr_open or spec_approved; done REOPEN with closedFrom spec_pr_open.
+- Task machine, changed row: spec_draft APPROVE, guard sized (noSpecPr before), target implementing. All other rows of the section 3.2 full table stay as they were.
+- TASK_EVENTS loses OPEN_SPEC_PR, SPEC_GATE_PASSED, and OVERRIDE. TaskContext is `{ size, stoppedFrom, openChecklist?, closedFrom? }`. RESERVED keeps FAIL only. advance() keeps its facts argument for the callers and reads no fact.
+- machine.test.ts tests each row of the full table, the APPROVE grid of small, medium, large, and null, the RESUME and REOPEN lists, and the Mermaid snapshot. README.md shows machineMermaid(taskMachine).
+- Part machine: no change. Phase machine: factsOf gives a spec part the follow fact only. The update driver of a spec part runs no setup, no check, and no own review, and counts as green.
+- Scheduler and gate: SchedulePart.spec; `open` counts code parts only. partGate takes the part kind. A spec part passes on its approvals without NEEDS_WORK, reads no build, and gives "Approved.".
+- Approval: specParts in subtasks.ts, PlannedPart.kind, and $kind in Q.insertPart. POST /plan gives 400 "Only a medium or large plan takes a plan review choice." for small with review. Medium defaults to self and stores planReview.
+- partsPlan: sub-tasks, large with planReview self or spec-pr, and medium with spec-pr. sliced(t, part) replaces partsPlan in partDocsOf and liveTaskPart. The web model mirrors partsPlan, and plannedTasks follows sliced.
+- PS9 mapping: the spec part writes levelDocs(docsLevel(docs)) without the card, so brief.md for medium, and design.md, spec.md, and tasks.md for large. PS9 removed the size field of context(), so "the size of context()" in section 4.1 needs no change. A large code part takes the card of its slice and commits no plan file. The medium code part gets the full docs and finds brief.md on the spec branch. Its commits tick the task lines of brief.md, as every medium build does. After a Skip or Drop of the spec part, it commits brief.md itself.
+- runPart of a spec part: no NO_TEST check, every level file, the commit "ABC-10 (plan): Add the plan", and no size note. testNote reads no plan commit, so the spec part gets no test note. Then REVIEWED and PART_READY. No Claude run and no command runs. The commit sets task_part.head (section 8 item 1, test 3).
+- Names: partNames gives "ABC-10 (plan)" and leaves the spec part out of the twin count. Each caller selects task_part.kind, pr.ts Q.list too.
+- Notify: the part_ready text of the spec part is "The plan of ABC-10 is ready for its spec PR.". spec_approved goes in once per head of the approved spec part with "Colleagues approved the plan of ABC-10. Part 1 starts.". eventText reads the spec part state.
+- Sends: instructTarget refuses the spec part with 409 "This version cannot send a message to the spec PR.". This covers Tell Claude, Send to Claude, Let Claude fix the build, and canInstruct. SP-2 lifts it.
+- Q6, test 10: the scheduler builds the spec part of a medium task with a submodule, and the spec part changes only the main repository. With the code part row set on the spec head by hand, the main code PR targets the spec branch, and the submodule PR targets its base. Unverified: no test starts a code part with a submodule change on the spec head through the scheduler.
+- Web model: the status line for spec_pr_open and spec_approved goes. partsHeader shows the size while a plan for a spec PR has no part rows. "The plan waits for a spec PR, which this version cannot open." stays for SP-3, because PlanTab still sends review self.
+
 ### SP-2 tests and control mutations
 
 - New tests/tasks/spec-edit.test.ts:

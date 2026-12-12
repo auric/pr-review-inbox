@@ -7,17 +7,7 @@ import { z } from "zod";
 import { aiJsonSchema, exact } from "./caps";
 import { coverage, MAX_FINDINGS, MAX_QUESTION } from "./review";
 
-export const TASK_STATES = [
-  "interview",
-  "spec_draft",
-  "spec_pr_open",
-  "spec_approved",
-  "implementing",
-  "ready",
-  "done",
-  "failed",
-  "stopped",
-] as const;
+export const TASK_STATES = ["interview", "spec_draft", "implementing", "ready", "done", "failed", "stopped"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 
 export const PART_STATES = [
@@ -410,14 +400,12 @@ export function stepStrip(t: {
     : t.size === "large" && code.length
       ? `Build parts (${left < 0 ? code.length : left + 1} of ${code.length})`
       : "Build";
-  const review = t.size === "large" && (t.planReview === "spec-pr" || t.state === "spec_pr_open" || t.state === "spec_approved");
+  const review = t.size === "large" && t.planReview === "spec-pr";
   const steps = ["Questions", "Plan", ...(review ? ["Spec review"] : []), build, "Done"];
   const state = t.state === "stopped" ? t.stoppedFrom : t.state;
   const at: Record<TaskState, number> = {
     interview: 0,
     spec_draft: 1,
-    spec_pr_open: 2,
-    spec_approved: 2,
     implementing: steps.length - 2,
     ready: steps.length - 2,
     done: steps.length - 1,
@@ -431,8 +419,6 @@ export function stepStrip(t: {
 export const TASK_STATE_TEXT: Record<TaskState, string> = {
   interview: "Claude reads the task and asks its questions.",
   spec_draft: "The plan is not approved yet.",
-  spec_pr_open: "Colleagues review the plan as a PR.",
-  spec_approved: "The plan is approved, and the build has not started.",
   implementing: "The build runs or waits for you.",
   ready: "All PRs of the task are open.",
   done: "The task is done.",

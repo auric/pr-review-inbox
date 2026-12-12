@@ -41,6 +41,7 @@ import {
   limitText,
   OUTPUT_TAIL,
   PART_STATE_TEXT,
+  type PartKind,
   type PartState,
   REPAIR_MAX,
   REPAIR_REASONS,
@@ -646,7 +647,7 @@ export function bashFailure(failure: ContextFile | undefined, files: readonly st
 type PartRow = {
   id: number;
   ord: number;
-  kind: string;
+  kind: PartKind;
   title: string;
   branch: string;
   base_branch: string;
@@ -1925,11 +1926,12 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // part-session.md section 2.6 item 7 (build-redesign.md Q1): the line-end repair, then the changed lines of the part against the line
-  // budget. Over it, the commit row gets a note. The part never stops for it. step: the commit row; null counts only.
+  // budget. Over it, the commit row gets a note. The part never stops for it. step: the commit row; null counts only. spec-pr-path.md
+  // section 4.2: the plan of a spec part gets no note.
   async function sizeNote(c: Ctx, step: number | null) {
     await matchBase(c);
     const n = await countLines(c);
-    if (n.lines <= c.budget || c.keep || step === null) return;
+    if (n.lines <= c.budget || c.keep || step === null || c.part.kind === "spec") return;
     const note = `This PR has ${n.lines} changed lines, over your ${c.budget} limit.`;
     patchStep(c.db, step, { notes: [...stepDetailOf(c.db, step).notes, note] });
   }
@@ -2832,13 +2834,16 @@ export function createLoop(opts: LoopOptions) {
   // part-session.md section 9.3.3, Context: the facts of GO from the rows and the worktree. ps4-plan.md section 2.2: follow is a waiting
   // follow-up row. run needs an implementing part.
   async function factsOf(c: Ctx): Promise<PhaseContext> {
+    const follow = c.db.query(Q.follow).get({ part: c.part.id }) !== null;
+    // spec-pr-path.md section 3.4: a spec part has follow-ups only. It never reaches setup, baseline, a build, the checks, or a review.
+    if (c.part.kind === "spec") return { ...NO_FACTS, follow };
     const setups = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
     return {
       ...NO_FACTS,
       repair: c.db.query(Q.repair).get({ part: c.part.id }) !== null,
       setup: readSetupMark(c.wt)?.hash !== setupHash(setups),
       baseline: !c.db.query(Q.started).get({ part: c.part.id }),
-      follow: c.db.query(Q.follow).get({ part: c.part.id }) !== null,
+      follow,
       run: c.part.state === "implementing" && openTasks(c).length > 0,
       checks: !(await gateDone(c)),
       // ps4-plan.md section 2.2, guard critic: once per build, after the restart mark.
@@ -3129,18 +3134,21 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // part-session.md section 9.3.3: the build of one part. When no guard of GO holds, the part has no work: REVIEWED and PART_READY.
+  // spec-pr-path.md section 4.2: a spec part commits the plan files only. It needs no test command, and no Claude run or command runs.
   async function runPart(db: Database, t: TaskRow, part: PartRow) {
+    const spec = part.kind === "spec";
     const repo = repoSettings(db, t.project, t.repo);
-    if (!repo.commands.some((x) => x.kind === "test")) {
+    if (!spec && !repo.commands.some((x) => x.kind === "test")) {
       reason(db, t.id, { kind: "error", cause: "app", step: null, text: NO_TEST });
       throw new Halt();
     }
     const c = await context(db, t, part);
     c.phase = "idle";
     guard(c);
-    // spec.md section 6.4: the plan files go into the part branch first. part-session.md section 2.19: the card never does.
+    // spec.md section 6.4: the plan files go into the part branch first. part-session.md section 2.19: the card never does. A spec part
+    // writes every plan file of the task level, so its branch holds the approved text.
     const missing = levelDocs(docsLevel(c.docs)).filter(
-      (n) => n !== "card" && !existsSync(onDisk(c.wt, specPath(c.specDir, n))) && c.docs[n] !== undefined,
+      (n) => n !== "card" && (spec || !existsSync(onDisk(c.wt, specPath(c.specDir, n)))) && c.docs[n] !== undefined,
     );
     for (const n of missing) {
       const p = onDisk(c.wt, specPath(c.specDir, n));
@@ -3700,16 +3708,18 @@ export function createLoop(opts: LoopOptions) {
       c = await context(db, taskRow(db, id) as TaskRow, part, "update");
       c.phase = ctx.phase;
       await countLines(c);
+      // spec-pr-path.md section 3.4: a spec part runs no setup and no command, so its update is green.
+      const spec = part.kind === "spec";
       // fix-setup-checks.md section 4.2: the reset at the update start drops a setup mark whose setup changed a tracked path, so setup
       // runs again before the checks. A red setup keeps the update with its own reason, as red checks do.
       try {
-        await setup(c);
+        if (!spec) await setup(c);
       } catch (e) {
         if (!(e instanceof Halt) || !c.waited) throw e;
       }
       // spec.md section 6.18.3, Checks (Q56): red keeps the update and waits for the user. No fix step runs before Continue (Q-SM6).
-      const k = c.waited ? null : await checks(c, itemOf(db, row));
-      const green = k?.green === true;
+      const k = c.waited || spec ? null : await checks(c, itemOf(db, row));
+      const green = spec || k?.green === true;
       send(c, green ? { type: "CHECKS_GREEN" } : { type: "CHECKS_RED" }, { afterUpdate: true });
       db.transaction(() => {
         endStep(db, row, "ok", { notes: stepDetailOf(db, row).notes }, now());
@@ -3723,9 +3733,9 @@ export function createLoop(opts: LoopOptions) {
           });
       })();
       changed(id);
-      // Q57: Claude wrote code in a resolve step, so the own review runs.
+      // Q57: Claude wrote code in a resolve step, so the own review runs. A spec part has no own review.
       phase = "review";
-      if (green && resolved) await ownReview(c);
+      if (green && resolved && !spec) await ownReview(c);
       if (taskRow(db, id)?.state === "implementing" && free(db, id) && !stopping.has(id)) {
         modes.delete(id);
         await buildParts(db, id);

@@ -13,6 +13,7 @@ const p = (id: number, o: Partial<SchedulePart> = {}): SchedulePart => ({
   ord: id,
   label: `ABC-1${id}`,
   state: "planned",
+  spec: false,
   start: "base",
   after: null,
   gate: false,
@@ -24,6 +25,26 @@ const waits = (parts: SchedulePart[], max = 3, atOnce = 1) => Object.fromEntries
 // The default atOnce of 1 is the build of one part after the other (design.md B12).
 const start = (parts: SchedulePart[], max = 3) => nextPart(parts, max).starts[0] ?? null;
 const starts = (parts: SchedulePart[], max: number, atOnce: number) => nextPart(parts, max, atOnce).starts;
+
+// spec-pr-path.md section 3.5 (AC-SP7, AC-SP8): the spec part is ord 0, code part 1 stacks on it, and its PR does not count toward maxOpen.
+describe("nextPart with a spec part (spec-pr-path.md section 3.5)", () => {
+  const spec = (o: Partial<SchedulePart> = {}) => p(9, { ord: 0, label: "ABC-10 (plan)", spec: true, ...o });
+  const one = (o: Partial<SchedulePart> = {}) => p(1, { start: "stack", after: 9, ...o });
+
+  test("AC-SP7: with maxOpen 1, an approved spec PR does not block code part 1, and an open code PR does", () => {
+    expect(starts([spec({ state: "approved", gate: true }), one()], 1, 1)).toEqual([{ id: 1, on: 9 }]);
+    const two = p(2, { state: "pr_open" });
+    expect(waits([spec({ state: "approved", gate: true }), one(), two], 1)).toEqual({ 1: "Waits: 1 PR of this task is open, your limit." });
+  });
+
+  test("AC-SP8: code part 1 waits for the review of the spec part, takes the override, and starts from the base after a merge or a drop", () => {
+    for (const state of ["planned", "implementing", "self_reviewed", "pr_open", "changes_requested"] as const)
+      expect([state, waits([spec({ state }), one()], 1)]).toEqual([state, { 1: "Waits for a review of ABC-10 (plan)." }]);
+    expect(starts([spec({ state: "pr_open" }), one({ override: true })], 1, 1)).toEqual([{ id: 1, on: 9 }]);
+    expect(waits([spec({ state: "declined" }), one()], 1)).toEqual({ 1: "Waits for ABC-10 (plan), which is declined." });
+    for (const state of ["merged", "abandoned"] as const) expect(starts([spec({ state }), one()], 1, 1)).toEqual([{ id: 1, on: null }]);
+  });
+});
 
 describe("nextPart (spec.md section 6.20.6, AC-B78)", () => {
   test("base: the first planned part by ord starts; the others wait for its build", () => {

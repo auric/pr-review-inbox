@@ -300,8 +300,11 @@ function partWords(t: TaskDto, part: number | null) {
 // ---------- Hold, Start again, and the usage limit (ps5-plan.md sections 3, 4.2, and 4.3) ----------
 
 // self-approved-plans.md section 5.1: the task builds its plan as several PRs on the part engine (server tasks.ts partsPlan).
+// spec-pr-path.md section 4.1: a large plan with either plan review, and a medium plan for a spec PR.
 export const partsPlan = (t: Pick<TaskDto, "subtasks" | "size" | "settings">) =>
-  t.subtasks !== null || (t.size === "large" && t.settings.planReview === "self");
+  t.subtasks !== null ||
+  (t.size === "large" && t.settings.planReview !== undefined) ||
+  (t.size === "medium" && t.settings.planReview === "spec-pr");
 
 // self-approved-plans.md section 3.1: the "Plan review" choice shows for a large plan of a task without sub-tasks.
 export const reviewChoice = (t: Pick<TaskDto, "subtasks">, size: TaskSize) => size === "large" && t.subtasks === null;
@@ -315,7 +318,8 @@ export function partsHeader(t: Pick<TaskDto, "subtasks" | "size" | "settings" | 
     if (!n.build) return `Sub-tasks: ${t.subtasks.length}`;
     return `Sub-tasks: ${plural(n.build, "PR")}${n.tracker ? `, ${n.tracker} done in ${tracker}` : ""}`;
   }
-  return partsPlan(t) ? `Parts: ${codeParts(t).length}, one PR each` : null;
+  // A plan for a spec PR that waits in spec_draft (spec-pr-path.md section 4.8) has no parts yet, so it shows the size.
+  return partsPlan(t) && codeParts(t).length ? `Parts: ${codeParts(t).length}, one PR each` : null;
 }
 
 // spec.md section 6.20.6: a part of a parts plan targets its own base, the branch of its lower part or the task base.
@@ -746,10 +750,11 @@ const TASK_LINE = /^### \[( |x)\] (T\d+\.\d+) (.+)$/gm;
 // The tasks of the Plan tab. part: the tasks of one part. A task is done when the plan file ticks it, when an ok row lists it in
 // detail.ticked (ps5-plan.md D5), or when an ok commit row of an old task has it as its item. A restart mark (commit item "restart")
 // resets its part, so the rows of that part before its newest mark do not count. With sub-tasks, task_part.ord is the plan part number
-// (tasks.ts partDocsOf), so a part lists only the tasks T<ord>. of its plan part. Without sub-tasks, the part builds the whole plan.
+// (tasks.ts partDocsOf), so a part lists only the tasks T<ord>. of its plan part. Without sub-tasks, the part builds the whole plan. So
+// do the spec part and the code part of a medium plan (tasks.ts sliced). An absent kind counts as a code part.
 export function plannedTasks(
   t: Pick<TaskDto, "docs" | "steps" | "subtasks" | "size" | "settings"> & Partial<Pick<TaskDto, "external">>,
-  part: Pick<TaskPartDto, "id" | "ord"> | null = null,
+  part: (Pick<TaskPartDto, "id" | "ord"> & Partial<Pick<TaskPartDto, "kind">>) | null = null,
 ) {
   // docs/plans/task-builder-v2.md section 5.4: a task that the app moved to the checklist is no task of the runner.
   const moved = new Set((t.external ?? []).flatMap((x) => (x.planTask ? [x.planTask] : [])));
@@ -762,7 +767,7 @@ export function plannedTasks(
       .filter((s) => s.state === "ok" && s.item !== "restart" && s.id > (mark.get(s.part) ?? 0) && (!part || s.part === part.id))
       .flatMap((s) => [...s.detail.ticked, ...(s.kind === "commit" && s.item ? [s.item] : [])]),
   );
-  const prefix = part && partsPlan(t) ? `T${part.ord}.` : "";
+  const prefix = part && partsPlan(t) && part.kind !== "spec" && t.size !== "medium" ? `T${part.ord}.` : "";
   return [...text.matchAll(TASK_LINE)]
     .filter((m) => (m[2] as string).startsWith(prefix) && !moved.has(m[2] as string))
     .map((m) => ({ id: m[2] as string, title: (m[3] as string).trim(), done: m[1] === "x" || done.has(m[2] as string) }));
@@ -1096,15 +1101,6 @@ export function taskView(
       needsYou: true,
     };
   }
-
-  if (t.state === "spec_pr_open" || t.state === "spec_approved")
-    return {
-      ...base,
-      status: "Colleagues review the plan as a PR. This version cannot follow that PR yet.",
-      primary: null,
-      more: [STOP],
-      screen: "plan",
-    };
 
   const part = currentPart(t);
   const prs = codeParts(t);

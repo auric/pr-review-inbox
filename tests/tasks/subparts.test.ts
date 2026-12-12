@@ -513,13 +513,13 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
       const SECTION =
         "## Contracts and risks\n\n- Contract `whole` (add): users: U. Compat: C\n- Contract `two` (add): users: U. Compat: C\n- Risk: Whole risk. Caught by: W.\n- Risk: Two risk. Caught by: T.\n";
       // self-approved-plans.md section 7: each part of a part plan takes the small level, the card.
-      const two = partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
+      const two = partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, kind: "single", keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
       const docKeys = (d: Docs | null) => TASK_DOCS.filter((k) => d?.[k] !== undefined);
       expect(docKeys(two)).toEqual(["card"]);
       expect(two?.parsed.contracts?.map((x) => x.name)).toEqual(["whole", "two"]);
       expect(two?.parsed.risks?.map((x) => x.text)).toEqual(["Whole risk.", "Two risk."]);
       expect(two?.card).toContain(`# Card: ABC-12 Flush the cache\n\n${SECTION}\n## Tasks\n\nSize: small\n`);
-      const one = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
+      const one = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, kind: "single", keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
       expect(one?.parsed.contracts?.map((x) => x.name)).toEqual(["whole", "one"]);
       expect(one?.parsed.risks?.map((x) => x.text)).toEqual(["Whole risk."]);
       // part-session.md section 2.19: a part that committed its plan.md before PS9 keeps that level until a restart drops the commit.
@@ -528,18 +528,26 @@ describe("several parts with the scheduler (spec.md section 6.20.6)", () => {
           .query("INSERT INTO task_step (task, part, kind, state, item, ord, started_at) VALUES ($t, $p, 'commit', 'ok', $item, 1, 1)")
           .run({ t: s.task, p: s.p2, item });
       step("plan");
-      const legacy = partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" });
+      const legacy = partDocsOf(s.db, s.t(), {
+        id: s.p2,
+        ord: 2,
+        kind: "single",
+        keys_json: JSON.stringify(["ABC-12"]),
+        title: "Part two",
+      });
       expect(docKeys(legacy)).toEqual(["plan"]);
       expect(legacy?.plan).toContain(`${SECTION}\n## Change`);
       expect(committedPlan(s.db, s.p2)).toBe(true);
       step("restart");
       expect(committedPlan(s.db, s.p2)).toBe(false);
-      expect(partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, keys_json: JSON.stringify(["ABC-12"]), title: "Part two" })?.card).toBeDefined();
+      expect(
+        partDocsOf(s.db, s.t(), { id: s.p2, ord: 2, kind: "single", keys_json: JSON.stringify(["ABC-12"]), title: "Part two" })?.card,
+      ).toBeDefined();
       // A plan stored before the section reads it as empty, so the card has no section.
       delete docs.parsed.contracts;
       delete docs.parsed.risks;
       s.db.query("UPDATE task SET docs_json = $docs WHERE id = $id").run({ id: s.task, docs: JSON.stringify(docs) });
-      const old = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
+      const old = partDocsOf(s.db, s.t(), { id: s.p1, ord: 1, kind: "single", keys_json: JSON.stringify(["ABC-11"]), title: "Part one" });
       expect(old?.card).not.toContain("Contracts and risks");
     },
     SLOW,

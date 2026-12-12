@@ -391,19 +391,9 @@ stateDiagram-v2
   interview --> spec_draft: ANSWERED
   interview --> stopped: STOP
   interview --> failed: FAIL
-  spec_draft --> implementing: APPROVE if noSpecPr
-  spec_draft --> spec_draft: APPROVE if specPr
-  spec_draft --> spec_pr_open: OPEN_SPEC_PR if specPr
+  spec_draft --> implementing: APPROVE if sized
   spec_draft --> stopped: STOP
   spec_draft --> failed: FAIL
-  spec_pr_open --> spec_approved: SPEC_GATE_PASSED if gate
-  spec_pr_open --> spec_approved: OVERRIDE
-  spec_pr_open --> done: CLOSE
-  spec_pr_open --> stopped: STOP
-  spec_pr_open --> failed: FAIL
-  spec_approved --> implementing: START_BUILDING
-  spec_approved --> stopped: STOP
-  spec_approved --> failed: FAIL
   implementing --> implementing: PART_READY
   implementing --> ready: LAST_PR_OPEN
   implementing --> stopped: STOP
@@ -415,14 +405,11 @@ stateDiagram-v2
   ready --> failed: FAIL
   stopped --> interview: RESUME if stoppedFrom interview
   stopped --> spec_draft: RESUME if stoppedFrom spec_draft
-  stopped --> spec_pr_open: RESUME if stoppedFrom spec_pr_open
-  stopped --> spec_approved: RESUME if stoppedFrom spec_approved
   stopped --> implementing: RESUME if stoppedFrom implementing
   stopped --> ready: RESUME if stoppedFrom ready
   stopped --> done: CLOSE
   stopped --> failed: FAIL
   done --> done: CLOSE
-  done --> spec_pr_open: REOPEN if closedFrom spec_pr_open
   done --> ready: REOPEN if closedFrom ready
   done --> stopped: REOPEN if closedFrom stopped
   failed --> [*]

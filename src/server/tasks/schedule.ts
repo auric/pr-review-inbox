@@ -5,14 +5,15 @@
 // machine. The loop and the TaskDto both read it, so the loop and the UI never disagree.
 import { BUILT_PARTS, type PartState, type StartMode } from "../../shared/task";
 
-// One part. label: its name in a sentence. after: the task_part ID of the lower part. gate: the part passed the part gate (spec.md
-// section 6.10). override: the user started it before colleagues approved its lower part. done: Jira says that each sub-task of the part
-// is done.
+// One part. label: its name in a sentence. spec: the spec part (spec-pr-path.md section 3.5). after: the task_part ID of the lower part.
+// gate: the part passed the part gate (spec.md section 6.10). override: the user started it before colleagues approved its lower part.
+// done: Jira says that each sub-task of the part is done.
 export type SchedulePart = {
   id: number;
   ord: number;
   label: string;
   state: PartState;
+  spec: boolean;
   start: StartMode | null;
   after: number | null;
   gate: boolean;
@@ -41,10 +42,11 @@ function startOf(p: SchedulePart, parts: readonly SchedulePart[]): { on: number 
 // At most atOnce parts build at the same time (spec.md section 6.20.6, user decision of 2026-11-02). 1 builds one part after the other
 // (design.md B12). A part that builds counts toward maxOpen, because it opens a PR next. At maxOpen open parts no part starts. The
 // startable parts start by ord. A part never starts while the part that it builds on builds: startOf waits for its PR or its merge.
+// BRIEF.md "At most 2 code PRs": the spec PR does not count toward maxOpen.
 export function nextPart(parts: readonly SchedulePart[], maxOpen: number, atOnce = 1): Schedule {
   const waits = new Map<number, string>();
   const busy = parts.filter((p) => p.state === "implementing");
-  const open = parts.filter((p) => BUILT_PARTS.has(p.state)).length;
+  const open = parts.filter((p) => !p.spec && BUILT_PARTS.has(p.state)).length;
   const starts: Schedule["starts"] = [];
   for (const p of [...parts].sort((a, b) => a.ord - b.ord)) {
     if (p.state !== "planned") continue;
