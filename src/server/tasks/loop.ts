@@ -16,6 +16,7 @@ import { indentBlock, oneLine } from "../../shared/consult";
 import type {
   TaskAllowInput,
   TaskAnswersInput,
+  TaskAskInput,
   TaskCiInput,
   TaskCommandsInput,
   TaskCommentsInput,
@@ -28,6 +29,7 @@ import {
   ALLOW_BLOCKS_MAX,
   ASK_TEXT,
   allowProblem,
+  asksOf,
   BASE_CHECK_AGE_MS,
   BUILT_PARTS,
   type CommandKind,
@@ -81,6 +83,7 @@ import { TIME_LIMIT_TEXT } from "../review/stream";
 import { repoPath } from "../review/validate";
 import { type BranchRemote, type ContextFile, cachePath, locked, longPath, noUrl } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
+import { askRow, changeOf, insertAssumed, moveAsk } from "./asks";
 import { buildShell, manifest, partRepoLines } from "./capabilities";
 import { CHECK_KINDS, type ChecksResult, checkStep, envFault } from "./checks";
 import { addExternal, movedTasks, type NewExternal } from "./external";
@@ -771,11 +774,9 @@ const Q = {
   lines: "UPDATE task_part SET lines = $lines, files = $files, updated_at = $now WHERE id = $id",
   clone: "SELECT path FROM repo_clone WHERE project = $project AND repo = $repo",
   points: "SELECT id, payload_json FROM review_item WHERE run = $run AND kind = 'finding' ORDER BY id",
-  question: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at)
-    VALUES ($task, 'loop', (SELECT COALESCE(MAX(round), 0) + 1 FROM task_question WHERE task = $task), 0, $text, $why, $kind, $options,
-      $recommended, $step, $now)`,
-  openLoop: "SELECT * FROM task_question WHERE task = $task AND source = 'loop' AND answer_json IS NULL ORDER BY id",
-  answer: "UPDATE task_question SET answer_json = $answer, answered_at = $now WHERE id = $id AND answer_json IS NULL",
+  question: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at, cause)
+    VALUES ($task, 'loop', $round, $ord, $text, $why, $kind, $options, $recommended, $step, $now, 'decision')`,
+  openLoop: "SELECT * FROM task_question WHERE task = $task AND source = 'loop' AND state = 'open' ORDER BY id",
   // spec.md section 6.25.4: the waiting reasons that an answer ends.
   clearAsked: `UPDATE task_part SET blocked_json = NULL WHERE task = $task AND json_extract(blocked_json, '$.kind') = 'question'
     AND json_extract(blocked_json, '$.step') = $step`,
@@ -1769,6 +1770,17 @@ export function createLoop(opts: LoopOptions) {
       }
       const plan = await planChanges(c, r.changed);
       if (plan.dropped) patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, CARD_DROPPED] });
+      // task-builder-v2.md section 7.3: the assumptions go on beside the run. A blocking ask waits as a question of Claude. The asks of
+      // one run share one round: the blocking asks first, then the assumptions. Other parts can insert rows between the awaits below.
+      // Thus the first insert reads the round, and its rows keep that round for this run.
+      const asks = asksOf(r.result);
+      let round: number | null = null;
+      if (asks.assumed.length) {
+        round = (c.db.query(Q.round).get({ task: c.id }) as { n: number }).n;
+        const at = { task: c.id, source: "loop" as const, round, ord: asks.blocking.length, step: r.step, part: c.part.id };
+        c.db.transaction(() => insertAssumed(c.db, at, asks.assumed, now()))();
+        changed(c.id);
+      }
       // ps5-plan.md D5: the row gets every tick of the tasks file against HEAD. A cut or stopped run keeps its ticks with its work, and
       // the next run row lists them. A run can leave the tasks file out of changed, so the file is read again.
       const all = plan.ticks.length ? plan.ticks : ((await ticksOf(c)) ?? []);
@@ -1776,7 +1788,7 @@ export function createLoop(opts: LoopOptions) {
       const ticked = plan.ticks.filter((id) => !before.includes(id));
       // spec.md sections 6.20.6 and 6.25.4: the reason of another part stays. This part writes its question or plan change row and its
       // reason to its part row, or it halts without them when that row cannot keep the reason.
-      if ((plan.spec.length || r.result.question) && held(c) && !keeps(c, r.step)) halt(c, r.step);
+      if ((plan.spec.length || asks.blocking.length) && held(c) && !keeps(c, r.step)) halt(c, r.step);
       if (plan.spec.length) {
         const attempt = (c.db.query(Q.rowAttempt).get({ id: r.step }) as { attempt: number }).attempt;
         const step = insertStep(c.db, { task: c.id, part: c.part.id, kind: "spec_change", item, attempt, state: "ok" }, now());
@@ -1799,21 +1811,27 @@ export function createLoop(opts: LoopOptions) {
         const text = `Needs you: Claude cannot do ${moved.blocking.join(", ")} in its sandbox. The app moved ${it} to your checklist. Do ${it}, then click Continue.`;
         block(c, { kind: "unfinished", step: r.step, text });
       }
-      const q = r.result.question;
-      if (q) {
+      const first = asks.blocking[0];
+      if (first) {
         c.db.transaction(() => {
-          c.db.query(Q.question).run({
-            task: c.id,
-            text: q.text,
-            why: q.why,
-            kind: q.options.length >= 2 ? "choice" : "text",
-            options: JSON.stringify(q.options.length >= 2 ? q.options : []),
-            recommended: q.options.length >= 2 && q.recommended !== null && q.recommended < q.options.length ? q.recommended : null,
-            step: r.step,
-            now: now(),
-          });
+          const at = round ?? (c.db.query(Q.round).get({ task: c.id }) as { n: number }).n;
+          for (const [ord, q] of asks.blocking.entries())
+            c.db.query(Q.question).run({
+              task: c.id,
+              round: at,
+              ord,
+              text: q.text,
+              why: q.why,
+              kind: q.options.length >= 2 ? "choice" : "text",
+              options: JSON.stringify(q.options.length >= 2 ? q.options : []),
+              recommended: q.options.length >= 2 && q.recommended !== null && q.recommended < q.options.length ? q.recommended : null,
+              step: r.step,
+              now: now(),
+            });
         })();
-        block(c, { kind: "question", step: r.step, text: `Needs you: Claude asks: ${oneLine(q.text)}` });
+        const n = asks.blocking.length;
+        const text = n === 1 ? `Needs you: Claude asks: ${oneLine(first.text)}` : `Needs you: Claude has ${n} questions.`;
+        block(c, { kind: "question", step: r.step, text });
       }
       // spec.md section 6.18.2: needsBase runs the base check at once.
       if (r.result.needsBase) await refreshBases(c.db, c.id);
@@ -3961,7 +3979,7 @@ export function createLoop(opts: LoopOptions) {
       if (bad) throw new UpdateAbort(`Claude changed ${bad.path}, which has no conflict`);
       throw new StepFailed(out.text ?? "The resolve step failed.");
     }
-    const q = out.result.question;
+    const q = asksOf(out.result).blocking[0];
     if (q) throw new UpdateAbort(`Claude could not resolve ${at(paths[0] as string)}: ${oneLine(q.text).replace(/\.$/, "")}`);
     const left = await markerLeft(wt, paths);
     if (left) throw new UpdateAbort(`conflict markers remain in ${at(left)}`);
@@ -4723,7 +4741,7 @@ export function createLoop(opts: LoopOptions) {
           const answer: Answer = a
             ? { choice: a.choice ?? null, text: a.text?.trim() ?? "" }
             : { choice: q.kind === "choice" ? q.recommended : null, text: "" };
-          db.query(Q.answer).run({ id: q.id, answer: JSON.stringify(answer), now: at });
+          moveAsk(db, id, q.id, "ANSWER", answer, at);
           // spec.md section 6.25.4: one submit answers the waiting questions of other parts too.
           if (q.step !== null) db.query(Q.clearAsked).run({ task: id, step: q.step });
         }
@@ -5001,6 +5019,34 @@ export function createLoop(opts: LoopOptions) {
       })();
       if (!running) goPart(db, id, part.id);
       changed(id);
+      return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/asks/:ask with change (docs/plans/task-builder-v2.md section 11.3, OVERRIDE): the assumption takes the answer
+    // of the user, and one Tell Claude send takes the change to the part of the run that assumed it. A refused send changes nothing.
+    changeAsk(db: Database, id: number, ask: number, input: TaskAskInput): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const row = askRow(db, id, ask);
+      if (!row) return { status: 404, error: "The task has no such question." };
+      const change = changeOf(row, input);
+      if ("error" in change) return { status: 400, error: change.error };
+      const refused = new Error("refused");
+      // A closure sets it, so the type assertion keeps TypeScript from narrowing it to the first value.
+      let sent = { status: 404, error: "Task not found." } as TaskResult;
+      try {
+        db.transaction(() => {
+          const m = moveAsk(db, id, ask, "OVERRIDE", change.answer, now());
+          sent =
+            m.status === 200
+              ? this.instruct(db, id, { version: t.version, ...(row.part !== null && { part: row.part }), text: change.text })
+              : m;
+          if (sent.status !== 202) throw refused;
+        })();
+      } catch (e) {
+        if (e !== refused) throw e;
+        return sent.status === 409 && !("task" in sent) ? conflict(db, id, sent.error) : sent;
+      }
       return { status: 202, task: dto(db, id) };
     },
 

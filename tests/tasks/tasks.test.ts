@@ -421,6 +421,30 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
     SLOW,
   );
 
+  // task-builder-v2.md section 7.5 (TB-5a, AC-TB13): the answers of the first task of a key carry over to a new task of the same key.
+  test(
+    "a new task of the same Jira key gets the earlier answers in the answers.md of its first interview round",
+    async () => {
+      const h = await setup();
+      await h.connectJira();
+      const a = await h.create();
+      await h.settle();
+      await h.recommend(await h.get(a.body.id));
+      // A task of the key that ended. The app creates a new task only when no open task of the key exists.
+      h.db.query("UPDATE task SET state = 'done', version = version + 1 WHERE id = $id").run({ id: a.body.id });
+      const calls = h.runCalls().length;
+      const b = await h.create();
+      expect([b.status, b.body.id === a.body.id]).toEqual([201, false]);
+      await h.settle();
+      const first = h.runCalls()[calls];
+      expect(first?.stdin).toContain("- Round: 1");
+      const answers = first?.context["answers.md"] ?? "";
+      expect(answers).toContain(`## Earlier answers for ${ISSUE_KEY}`);
+      for (const q of (await h.get(a.body.id)).questions) expect(answers).toContain(`### Question: ${q.text}`);
+    },
+    SLOW,
+  );
+
   test(
     "jira-context.md section 4.4: the create click writes the origin PR text through writeFetch; Read Jira again writes it when the PR no longer names the key",
     async () => {

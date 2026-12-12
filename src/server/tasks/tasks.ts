@@ -43,6 +43,7 @@ import {
   type AllowEntry,
   allowEntry,
   allowWarning,
+  assumptionRows,
   BASH_TIMEOUT_DEFAULT_SEC,
   BUILDS_AT_ONCE_DEFAULT,
   BUILT_PARTS,
@@ -117,6 +118,7 @@ import { repoPath } from "../review/validate";
 import { type ContextFile, noUrl, remoteHead, type SnapshotRepo } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
 import { pinOf, pinWorkflow, presetAgents } from "./agents";
+import { type AskDbRow, askRow, earlierAnswers, insertAssumed, moveAsk } from "./asks";
 import { buildToolLines, capabilities, capabilityLines } from "./capabilities";
 import { hostProgram } from "./checks";
 import { addExternal, advanceExternal, approveExternal, externalDtos, openChecklist } from "./external";
@@ -624,9 +626,9 @@ const Q = {
   // "Ask Claude again" (spec.md section 6.20.4): the text of the user as an answered question of its own round.
   lastRound: "SELECT COALESCE(MAX(round), 0) AS round FROM task_question WHERE task = $task",
   againQuestion: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, answer_json, step, asked_at,
-      answered_at)
+      answered_at, state)
     VALUES ($task, 'interview', $round, 0, 'What should the new plan change?', 'You asked Claude to write the plan again.', 'text', '[]',
-      NULL, $answer, NULL, $now, $now)`,
+      NULL, $answer, NULL, $now, $now, 'answered')`,
   lastProfile: "SELECT profile FROM task WHERE project = $project AND repo = $repo AND profile IS NOT NULL ORDER BY id DESC LIMIT 1",
   pr: "SELECT id, project, repo, target_branch FROM pull_request WHERE id = $id",
   prTask: "SELECT 1 FROM pr_task WHERE pr = $pr AND key = $key",
@@ -654,9 +656,8 @@ const Q = {
   // spec.md section 6.22.5, Restart: the checks that wait or run.
   waitingChecks: "SELECT id FROM task WHERE json_extract(docs_json, '$.check.state') IN ('pending', 'repairing')",
   stepEnd: "UPDATE task_step SET state = $state, ended_at = $now WHERE run = $run AND state = 'running' RETURNING id",
-  question: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at)
-    VALUES ($task, 'interview', $round, $ord, $text, $why, $kind, $options, $recommended, $step, $now)`,
-  answer: "UPDATE task_question SET answer_json = $answer, answered_at = $now WHERE id = $id AND answer_json IS NULL",
+  question: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at, cause)
+    VALUES ($task, 'interview', $round, $ord, $text, $why, $kind, $options, $recommended, $step, $now, 'decision')`,
   // The newest interview result: the answer column of its run (judgeTask).
   interview: `SELECT r.answer FROM task_step s JOIN review_run r ON r.id = s.run
     WHERE s.task = $id AND s.kind = 'interview' AND r.answer IS NOT NULL ORDER BY s.id DESC LIMIT 1`,
@@ -1023,8 +1024,9 @@ function interviewOf(db: Database, id: number): TaskInterviewDto | null {
   return r ? (JSON.parse(r.answer) as TaskInterviewDto) : null;
 }
 
+// docs/plans/task-builder-v2.md section 7.3: an assumption is no question of the interview.
 const interviewRows = (db: Database, id: number) =>
-  (db.query(Q.questions).all({ id }) as (QuestionRow & { source: string })[]).filter((q) => q.source === "interview");
+  (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter((q) => q.source === "interview" && q.state !== "assumed");
 
 const openQuestions = (db: Database, id: number) => {
   const rows = interviewRows(db, id).filter((q) => q.answer_json === null);
@@ -1069,13 +1071,7 @@ type StepRow = {
   started_at: number;
   ended_at: number | null;
 };
-type FullQuestionRow = QuestionRow & {
-  source: TaskQuestionDto["source"];
-  step: number | null;
-  point: number | null;
-  asked_at: number;
-  answered_at: number | null;
-};
+type FullQuestionRow = AskDbRow & { point: number | null; asked_at: number; answered_at: number | null };
 
 export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
   const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
@@ -1667,8 +1663,28 @@ function partCi(db: Database, part: number): TaskPartDto["ci"] {
   return { step: row.id, head: info.ci.head, cause: r?.cause ?? null, quote: r?.quote ?? null, found: r?.found ?? false, changed };
 }
 
+// docs/plans/task-builder-v2.md section 7.3: TaskDto.questions holds the blocking asks, and TaskDto.assumptions the others.
+const questionDto = (db: Database, q: FullQuestionRow): TaskQuestionDto => ({
+  id: q.id,
+  source: q.source,
+  round: q.round,
+  ord: q.ord,
+  text: q.text,
+  why: q.why,
+  kind: q.kind,
+  options: JSON.parse(q.options_json) as TaskQuestionDto["options"],
+  recommended: q.recommended,
+  answer: q.answer_json === null ? null : (JSON.parse(q.answer_json) as Answer),
+  state: q.state,
+  step: q.step,
+  point: q.point === null ? null : pushbackOf(db, q.point),
+  askedAt: q.asked_at,
+  answeredAt: q.answered_at,
+});
+
 export function taskDto(db: Database, t: TaskRow): TaskDto {
   const partRows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
+  const asks = db.query(Q.questions).all({ id: t.id }) as FullQuestionRow[];
   const schedule = scheduleOf(db, t, partRows);
   const approvals = approvalsOf(db, t);
   const parts = partRows.map((p): TaskPartDto => {
@@ -1758,22 +1774,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
           build: buildOf(db, r.pr),
         })),
       ),
-    questions: (db.query(Q.questions).all({ id: t.id }) as FullQuestionRow[]).map((q) => ({
-      id: q.id,
-      source: q.source,
-      round: q.round,
-      ord: q.ord,
-      text: q.text,
-      why: q.why,
-      kind: q.kind,
-      options: JSON.parse(q.options_json) as TaskQuestionDto["options"],
-      recommended: q.recommended,
-      answer: q.answer_json === null ? null : (JSON.parse(q.answer_json) as Answer),
-      step: q.step,
-      point: q.point === null ? null : pushbackOf(db, q.point),
-      askedAt: q.asked_at,
-      answeredAt: q.answered_at,
-    })),
+    questions: asks.filter((q) => q.blocking === 1).map((q) => questionDto(db, q)),
+    assumptions: asks.filter((q) => q.blocking === 0).map((q) => questionDto(db, q)),
     steps,
     createdAt: t.created_at,
     interview: interviewOf(db, t.id),
@@ -1833,13 +1835,16 @@ export type TaskResult =
 // A task with sub-tasks adds subtasks.md (spec.md section 6.20.3). o.keys: the sub-task keys of a part run.
 export const taskFilesOf = (db: Database, dataDir: string, t: TaskRow, o: TaskFileOptions = {}) => taskFileContext(db, dataDir, t, o);
 
-// context/answers.md of a build step: the interview answers and the answered questions of the loop.
+// context/answers.md of a build step: the interview answers, the answered questions of the loop, and the answers of the other tasks of
+// the key (docs/plans/task-builder-v2.md section 7.5).
 export function stepAnswers(db: Database, id: number): ContextFile | null {
-  const rows = (db.query(Q.questions).all({ id }) as (QuestionRow & { source: string })[]).filter(
-    (q) => q.source === "interview" || q.answer_json !== null,
-  );
-  return answersFile(rows, interviewOf(db, id));
+  const rows = (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter((q) => q.source === "interview" || q.answer_json !== null);
+  const t = taskRow(db, id);
+  return answersFile(rows, interviewOf(db, id), t && earlierOf(db, t));
 }
+
+// Section 7.5: the answers of the other tasks of the same Jira key in the same repository.
+const earlierOf = (db: Database, t: TaskRow) => ({ key: t.key, rows: earlierAnswers(db, t) });
 
 // spec.md section 6.16.3, base preselection: the last pick when the branch search still finds exactly that name, else the default
 // branch of Bitbucket (Gate G13), else the remote HEAD of `git ls-remote --symref`. A failed read goes on to the next source.
@@ -1976,7 +1981,8 @@ export function createTaskService(opts: TaskServiceOptions) {
   function interviewRun(db: Database, t: TaskRow, round: number): TaskRunStart {
     const p = profile(t);
     const { files, attachments } = taskFiles(db, t);
-    const answers = round > 1 ? answersFile(interviewRows(db, t.id), interviewOf(db, t.id)) : null;
+    const answers =
+      round > 1 ? answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t)) : answersFile([], null, earlierOf(db, t));
     const max = INTERVIEW_QUESTIONS[Math.min(round, INTERVIEW_QUESTIONS.length) - 1] ?? 0;
     const rounds = runLimitsOf(settings.config()?.runLimits).interviewRounds;
     return {
@@ -1993,7 +1999,13 @@ export function createTaskService(opts: TaskServiceOptions) {
       own: answers ? [answers] : [],
       maxTurns: INTERVIEW_TURNS,
       schema: interviewJsonSchema(),
-      agent: interviewAgent(p, round, t.subtasks === 1, buildToolLines(capabilities(db, t, "interview", originsOf(settings.config())))),
+      agent: interviewAgent(
+        p,
+        round,
+        t.subtasks === 1,
+        buildToolLines(capabilities(db, t, "interview", originsOf(settings.config()))),
+        answers !== null,
+      ),
       explorer: true,
       prompt: (head, instructions) =>
         buildInterviewPrompt({
@@ -2039,6 +2051,8 @@ export function createTaskService(opts: TaskServiceOptions) {
             step,
             now: now(),
           });
+        const at = { task: t.id, source: "interview" as const, round, ord: r.questions.length, step, part: null };
+        insertAssumed(d, at, assumptionRows(r.assumptions), now());
         if (afterInterview(round, r.questions.length, rounds) === "ask") {
           const a = advance(d, { task: t.id, version: cur.version }, { type: "ASKED" }, {}, now());
           if (a.status !== 200) return undefined;
@@ -2132,7 +2146,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const p = profile(t);
     const budget = budgetOf(db, t);
     const { files, attachments } = taskFiles(db, t);
-    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id));
+    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t));
     const { version, parsed } = docs;
     let nested: SnapshotRepo[] = [];
     let kept: { summary: string; problems: PlanProblem[] } | null = null;
@@ -2244,7 +2258,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const p = profile(t);
     const budget = budgetOf(db, t);
     const { files, attachments } = taskFiles(db, t);
-    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id));
+    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t));
     let plan: Plan | null = null;
     let sub: SubtaskPlan | null = null;
     let listed: ListedRepo[] = [];
@@ -2396,6 +2410,9 @@ export function createTaskService(opts: TaskServiceOptions) {
         const version = (docsOf(cur)?.version ?? 0) + 1;
         const check = settings.config()?.taskPlanCheck !== false;
         storePlan(d, cur, { plan, sub, proposals, head: run.head }, check ? pendingCheck(version) : undefined);
+        const round = (d.query(Q.lastRound).get({ task: t.id }) as { round: number }).round + 1;
+        const assumed = assumptionRows((e.result.task as SpecResult).assumptions);
+        insertAssumed(d, { task: t.id, source: "interview", round, ord: 0, step, part: null }, assumed, now());
         return check ? startCheck(d, t.id, version) : undefined;
       },
       // The parts of "Add to plan" start from the newest base head, so the run keeps no base ref.
@@ -2755,7 +2772,7 @@ export function createTaskService(opts: TaskServiceOptions) {
         for (const q of open) {
           const a = given.get(q.id);
           const answer: Answer = a ? { choice: a.choice ?? null, text: a.text?.trim() ?? "" } : recommendedAnswer(q);
-          db.query(Q.answer).run({ id: q.id, answer: JSON.stringify(answer), now: at });
+          moveAsk(db, id, q.id, "ANSWER", answer, at);
         }
         const v = patch(db, id, t.version, { blocked_json: null }, at);
         if (next === "spec") {
@@ -3588,6 +3605,25 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/:id/external/:item (task-builder-v2.md section 11.4): the user's done, waive, or reopen of a checklist row. The user
   // also ticks a row of the app: no column links a row to the click of its app action (TB-7W). A done or waived row runs the FINISHED
   // check: a ready task whose parts all merged or were dropped ends with ALL_MERGED, whose guard reads the open rows.
+  // POST /api/tasks/:id/asks/:ask with confirm (docs/plans/task-builder-v2.md section 11.3, CONFIRM): the assumption becomes an answer of
+  // the user, so later runs and the later tasks of the key read it. No run starts.
+  function confirmAsk(db: Database, id: number, ask: number, version: number): TaskResult {
+    const t = taskRow(db, id);
+    if (!t) return { status: 404, error: "Task not found." };
+    if (t.version !== version) return conflict(db, t, TASK_CHANGED);
+    if (t.state === "done" || t.state === "failed") return conflict(db, t, TASK_STATE_TEXT[t.state]);
+    const choice = askRow(db, id, ask)?.recommended ?? null;
+    const r = db.transaction(() => {
+      const m = moveAsk(db, id, ask, "CONFIRM", { choice, text: "" }, now());
+      if (m.status === 200) write(db, SQL.bump, { id, version, now: now() });
+      return m;
+    })();
+    if (r.status === 404) return { status: 404, error: r.error };
+    if (r.status === 409) return conflict(db, t, r.error);
+    changed(id);
+    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
+  }
+
   function external(db: Database, id: number, item: number, input: TaskExternalInput): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
@@ -3618,6 +3654,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     issue,
     file,
     answers,
+    confirmAsk,
     size,
     docs,
     plan,

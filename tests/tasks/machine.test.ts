@@ -14,6 +14,8 @@ import { type AnyStateMachine, initialTransition, transition } from "xstate";
 import { openDb } from "../../src/server/storage/db";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import {
+  ASK_EVENTS,
+  askMachine,
   CLOSABLE,
   EXTERNAL_EVENTS,
   externalMachine,
@@ -37,6 +39,8 @@ import {
 import { decide } from "../../src/server/tasks/proposals";
 import { advance, advancePart, recoverTasks, SEND_STOPPED, stopForRun, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import {
+  ASK_STATES,
+  type AskState,
   EXTERNAL_STATES,
   type ExternalState,
   PART_STATES,
@@ -281,6 +285,56 @@ describe("task machine", () => {
       expectTask("done", "CLOSE", "done", { ...BASE, closedFrom });
       expectTask("stopped", "RESUME", "spec_draft", { ...BASE, closedFrom, stoppedFrom: "spec_draft" });
     }
+  });
+});
+
+// task-builder-v2.md section 11.3, the TB-5a rows: RAISE inserts in open, ASSUME in assumed. WITHDRAW waits for TB-6.
+const ASK_TABLE: Record<AskState, Partial<Record<(typeof ASK_EVENTS)[number], AskState>>> = {
+  open: { ANSWER: "answered" },
+  assumed: { CONFIRM: "answered", OVERRIDE: "overridden" },
+  answered: {},
+  overridden: {},
+  withdrawn: {},
+};
+
+describe("ask machine (task-builder-v2.md section 11.3)", () => {
+  test("its states are the CHECK list of 065_task_question_ask.sql, and RAISE starts in open", () => {
+    expect(Object.keys(askMachine.config.states ?? {}).sort()).toEqual([...ASK_STATES].sort());
+    const sql = readFileSync(join(import.meta.dir, "../../src/server/storage/migrations/065_task_question_ask.sql"), "utf8");
+    expect(/state IN \(([^)]*)\)/.exec(sql)?.[1]).toBe(ASK_STATES.map((s) => `'${s}'`).join(", "));
+    expect(initialTransition(askMachine)[0].value).toBe("open");
+  });
+
+  for (const state of ASK_STATES)
+    test(`${state}: every event of the table, allowed and refused`, () => {
+      for (const type of ASK_EVENTS) {
+        const snapshot = askMachine.resolveState({ value: state, context: {} });
+        const [next, actions] = transition(askMachine, snapshot, { type });
+        expect(actions).toEqual([]);
+        const to = ASK_TABLE[state][type] ?? null;
+        expect({ state, type, can: snapshot.can({ type }), to: next.value }).toEqual({ state, type, can: to !== null, to: to ?? state });
+      }
+    });
+
+  test("only the final states have no exit, and answered and overridden are reachable from the two inserts", () => {
+    const seen = new Set<string>();
+    for (const start of ["open", "assumed"])
+      for (const type of ASK_EVENTS) {
+        const snapshot = askMachine.resolveState({ value: start, context: {} });
+        if (snapshot.can({ type })) seen.add(String(transition(askMachine, snapshot, { type })[0].value));
+      }
+    expect([...seen].sort()).toEqual(["answered", "overridden"]);
+    const final = ASK_STATES.filter((s) => askMachine.config.states?.[s]?.type === "final");
+    expect(final).toEqual(ASK_STATES.filter((s) => Object.keys(ASK_TABLE[s]).length === 0));
+  });
+
+  test("moveAsk is the only writer of task_question.state after the insert, and each event has a sender", () => {
+    const root = join(import.meta.dir, "../../src");
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f));
+    const writers = files.filter((f) => /UPDATE task_question SET/.test(readFileSync(join(root, f), "utf8")));
+    expect(writers.map((f) => f.replaceAll("\\", "/"))).toEqual(["server/tasks/asks.ts"]);
+    const senders = ["server/tasks/tasks.ts", "server/tasks/loop.ts"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
+    for (const e of ASK_EVENTS) expect({ e, sent: senders.includes(`"${e}"`) }).toEqual({ e, sent: true });
   });
 });
 

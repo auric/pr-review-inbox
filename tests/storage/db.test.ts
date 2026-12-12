@@ -8,13 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../../src/server/storage/db";
 
+console.log(`db.test.ts imported from ${Bun.resolveSync("../../src/server/storage/db", import.meta.dir)}`);
+
 process.env.REVIEW_LOOP_SECRETS = "memory";
 const dir = mkdtempSync(join(tmpdir(), "rl-db-"));
 process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 61;
+const LATEST = 62;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1910,7 +1912,12 @@ test("AC-B338: migration from a version-51 database keeps the question rows and 
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    expect(db.query("SELECT * FROM task_question ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, point: null })));
+    // 065_task_question_ask.sql adds the ask columns. Row 5 has an answer, so it is answered.
+    const ask = { cause: null, part: null, blocking: 1, payload_json: null };
+    expect(db.query("SELECT * FROM task_question ORDER BY id").all()).toEqual([
+      { ...(before[0] as object), point: null, ...ask, state: "open" },
+      { ...(before[1] as object), point: null, ...ask, state: "answered" },
+    ]);
     db.run(`INSERT INTO review_run (id, task, kind, profile, note, idem_key, source_head, target_head, status, started_at)
       VALUES (3, 1, 'review', 'general', '', 'k', '', '', 'completed', 1)`);
     db.run("INSERT INTO review_item (id, run, kind, payload_json, body) VALUES (8, 3, 'finding', '{}', 'f')");
@@ -2144,6 +2151,47 @@ test("AC-B471: migration from a version-59 database keeps the task rows with clo
     for (const state of ["spec_pr_open", "ready", "stopped"]) db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state });
     for (const state of ["done", "implementing", "interview"])
       expect(() => db.query("UPDATE task SET closed_from = $state WHERE id = 1").run({ state })).toThrow();
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- The ask columns of a question (065_task_question_ask.sql) ----------
+
+// docs/plans/task-builder-v2.md section 7.1 (TB-5a): every stored question stays. A row with an answer is answered, and the others are
+// open and blocking. state and blocking take only the values of the ask machine, and a part delete clears part.
+test("migration from a version-61 database keeps the question rows; an answered row gets state answered, the others open", () => {
+  const path = join(dir, "v61.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "065");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 61");
+  old.exec(`INSERT INTO task (id, project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+      VALUES (1, 'PROJ', 'app', 'ABC-1', 'T', 'implementing', 'main', 'specs/ABC-1/', 1, 1);
+    INSERT INTO task_part (id, task, ord, kind, title, branch, base_branch, state, created_at, updated_at)
+      VALUES (2, 1, 1, 'single', 'T', 'feature/ABC-1', 'main', 'implementing', 1, 1);
+    INSERT INTO task_question (id, task, source, round, ord, text, why, kind, options_json, recommended, step, asked_at)
+      VALUES (4, 1, 'loop', 2, 0, 'Which name?', 'Callers use it.', 'choice', '[{"label":"a","detail":""},{"label":"b","detail":""}]', 0, 9, 1);
+    INSERT INTO task_question (id, task, source, round, ord, text, why, kind, answer_json, asked_at, answered_at)
+      VALUES (5, 1, 'interview', 1, 0, 'Keep it?', 'Old callers.', 'text', '{"choice":null,"text":"Yes."}', 1, 2);`);
+  const before = old.query("SELECT * FROM task_question ORDER BY id").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    const ask = { cause: null, part: null, blocking: 1, payload_json: null };
+    expect(db.query("SELECT * FROM task_question ORDER BY id").all()).toEqual([
+      { ...(before[0] as object), ...ask, state: "open" },
+      { ...(before[1] as object), ...ask, state: "answered" },
+    ]);
+    expect(columns(db, "task_question").slice(-5)).toEqual(["cause", "state", "part", "blocking", "payload_json"]);
+    expect(() => db.run("UPDATE task_question SET state = 'closed' WHERE id = 4")).toThrow(/CHECK/);
+    expect(() => db.run("UPDATE task_question SET blocking = 2 WHERE id = 4")).toThrow(/CHECK/);
+    db.run("UPDATE task_question SET part = 2, state = 'assumed', blocking = 0 WHERE id = 4");
+    db.run("DELETE FROM task_part WHERE id = 2");
+    expect(db.query("SELECT id, part, state FROM task_question WHERE id = 4").get()).toEqual({ id: 4, part: null, state: "assumed" });
   } finally {
     db.close();
   }

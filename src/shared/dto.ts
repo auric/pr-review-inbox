@@ -42,6 +42,8 @@ import {
   ALLOW_REQUESTS_MAX,
   type AllowEntry,
   type AllowRequest,
+  ASK_NOTE_MAX,
+  type AskState,
   allowId,
   allowProposal,
   BASH_TIMEOUT_MAX_SEC,
@@ -2024,6 +2026,8 @@ export type TaskQuestionDto = {
   options: { label: string; detail: string }[];
   recommended: number | null;
   answer: { choice: number | null; text: string } | null;
+  // docs/plans/task-builder-v2.md section 11.3. An assumption has recommended null when Claude took its text itself.
+  state: AskState;
   step: number | null;
   // A push-back question (ps4-plan.md section 5, ps5-plan.md section 4.4): the review_item, the reason of its check step, Claude's
   // reason, the proof, and whether the app found the place of the proof. null for other questions and after the item is gone.
@@ -2305,6 +2309,8 @@ export type TaskDto = TaskRowDto & {
   // The rows of each built part (spec.md section 6.16.8).
   prs: TaskPrDto[];
   questions: TaskQuestionDto[];
+  // docs/plans/task-builder-v2.md section 7.3: the details and choices that Claude decided itself, with Confirm and Change.
+  assumptions: TaskQuestionDto[];
   steps: TaskStepDto[];
   createdAt: number;
   // The reviewers that the open-PR confirm starts with (spec.md section 6.9): settings.reviewers, else the reviewers of your newest
@@ -2361,6 +2367,15 @@ export type TaskExternalDto = {
 // POST /api/tasks/:id/external/:item (task-builder-v2.md section 11.4): done (DONE), waive (WAIVE), or reopen (REOPEN).
 export const taskExternalInput = z.object({ version: z.number().int().nonnegative(), action: z.enum(["done", "waive", "reopen"]) });
 export type TaskExternalInput = z.infer<typeof taskExternalInput>;
+// POST /api/tasks/:id/asks/:ask (docs/plans/task-builder-v2.md section 11.3): confirm an assumption, or change it to another option or a
+// note. A change queues one Tell Claude run.
+export const taskAskInput = z.object({
+  version: z.number().int().nonnegative(),
+  action: z.enum(["confirm", "change"]),
+  option: z.number().int().nonnegative().optional(),
+  text: z.string().trim().max(ASK_NOTE_MAX).optional(),
+});
+export type TaskAskInput = z.infer<typeof taskAskInput>;
 
 // taskRepo: task_repo.id. branch: the base branch that the user picked for the repository. changed: "Pick a base branch" set the branch
 // after commits on the old base, so the update must run before the PR (spec.md section 6.16.7).

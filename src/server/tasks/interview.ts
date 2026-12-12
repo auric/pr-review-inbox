@@ -5,7 +5,7 @@
 // the recommended answers, and context/answers.md.
 import { indentBlock, oneLine } from "../../shared/consult";
 import type { TaskInterviewDto } from "../../shared/dto";
-import { INTERVIEW_QUESTIONS, INTERVIEW_ROUNDS, type InterviewResult } from "../../shared/task";
+import { type AskState, INTERVIEW_QUESTIONS, INTERVIEW_ROUNDS, type InterviewResult } from "../../shared/task";
 import type { ContextFile } from "../review/workspace";
 
 export type Question = InterviewResult["questions"][number];
@@ -21,6 +21,9 @@ export type QuestionRow = {
   options_json: string;
   recommended: number | null;
   answer_json: string | null;
+  // docs/plans/task-builder-v2.md section 7.1. blocking 0: an assumption of Claude. Absent in a row of before migration 065.
+  state?: AskState;
+  blocking?: number;
 };
 
 // The questions that the round may ask, with each recommended index inside its options. A choice with fewer than 2 options cannot be
@@ -68,29 +71,51 @@ export function answerProblem(q: Pick<QuestionRow, "id" | "kind" | "options_json
   return null;
 }
 
-// context/answers.md of a task run: the newest summary of Claude, its unknowns, and every answer. The user picked or wrote each answer,
-// so the file has no UNTRUSTED banner. Claude wrote the questions, so their text stays on one line, and the notes of the user are
-// indented blocks.
-export function answersFile(rows: QuestionRow[], interview: TaskInterviewDto | null): ContextFile | null {
-  if (!rows.length && !interview) return null;
+// The lines of one row in context/answers.md. Claude wrote the question, so its text stays on one line, and the notes of the user are
+// indented blocks. An assumption that the user confirmed or changed is an answer of the user too.
+function answerLines(q: QuestionRow, head: string): string[] {
+  const assumption = q.blocking === 0;
+  const options = JSON.parse(q.options_json) as { label: string; detail: string }[];
+  const a = q.answer_json === null ? null : (JSON.parse(q.answer_json) as Answer);
+  const out = [head, ""];
+  if (!assumption || q.why.trim()) out.push(`- Why: ${oneLine(q.why)}`);
+  const picked = a?.choice === null || a?.choice === undefined ? undefined : options[a.choice];
+  if (!a) out.push("- Answer: not asked. The interview had no round left.");
+  else if (picked) out.push(`- Answer: ${oneLine(picked.label)}. ${oneLine(picked.detail)}`);
+  else if (assumption && !a.text.trim()) out.push("- Answer: the user confirmed it.");
+  else if (!a.text.trim()) out.push("- Answer: none. Decide yourself, and say so in the plan.");
+  if (a?.text.trim()) out.push(picked ? "- Note of the user:" : "- Answer of the user:", "", indentBlock(a.text.trim()));
+  out.push("");
+  return out;
+}
+
+// context/answers.md of a task run: the newest summary of Claude, its unknowns, every answer, and the answers of the earlier tasks of the
+// same Jira key (task-builder-v2.md section 7.5). The user picked or wrote each answer, so the file has no UNTRUSTED banner. An open
+// assumption is no answer of the user, so it stays out.
+export function answersFile(
+  rows: QuestionRow[],
+  interview: TaskInterviewDto | null,
+  earlier: { key: string; rows: QuestionRow[] } | null = null,
+): ContextFile | null {
+  const own = rows.filter((q) => q.state !== "assumed");
+  const old = earlier?.rows ?? [];
+  if (!own.length && !interview && !old.length) return null;
   const out = ["# Answers", "", "The user picked or wrote each answer. An earlier interview run wrote the questions.", ""];
   if (interview) {
     out.push("## Your summary of the task", "", indentBlock(interview.summary.trim() || "(none)"), "");
     if (interview.unknowns.length) out.push("## Unknowns", "", ...interview.unknowns.map((u) => `- ${oneLine(u)}`), "");
   }
-  for (const round of [...new Set(rows.map((r) => r.round))].sort((a, b) => a - b)) {
+  const kind = (q: QuestionRow) => (q.blocking === 0 ? "Assumption" : "Question");
+  for (const round of [...new Set(own.map((r) => r.round))].sort((a, b) => a - b)) {
     out.push(`## Round ${round}`, "");
-    for (const q of rows.filter((r) => r.round === round).sort((a, b) => a.ord - b.ord)) {
-      const options = JSON.parse(q.options_json) as { label: string; detail: string }[];
-      const a = q.answer_json === null ? null : (JSON.parse(q.answer_json) as Answer);
-      out.push(`### Question ${q.ord + 1}: ${oneLine(q.text)}`, "", `- Why: ${oneLine(q.why)}`);
-      const picked = a?.choice === null || a?.choice === undefined ? undefined : options[a.choice];
-      if (!a) out.push("- Answer: not asked. The interview had no round left.");
-      else if (picked) out.push(`- Answer: ${oneLine(picked.label)}. ${oneLine(picked.detail)}`);
-      else if (!a.text.trim()) out.push("- Answer: none. Decide yourself, and say so in the plan.");
-      if (a?.text.trim()) out.push(picked ? "- Note of the user:" : "- Answer of the user:", "", indentBlock(a.text.trim()));
-      out.push("");
-    }
+    for (const q of own.filter((r) => r.round === round).sort((a, b) => a.ord - b.ord))
+      out.push(
+        ...answerLines(q, q.blocking === 0 ? `### Assumption: ${oneLine(q.text)}` : `### Question ${q.ord + 1}: ${oneLine(q.text)}`),
+      );
+  }
+  if (earlier && old.length) {
+    out.push(`## Earlier answers for ${earlier.key}`, "", "The user gave these answers in an earlier task of the same Jira key.", "");
+    for (const q of old) out.push(...answerLines(q, `### ${kind(q)}: ${oneLine(q.text)}`));
   }
   return { name: "answers.md", text: out.join("\n") };
 }

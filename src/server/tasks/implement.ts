@@ -50,7 +50,7 @@ import {
 import { attachmentsRoot } from "../context/attachments";
 import { log } from "../log";
 import { removePathSync } from "../remove";
-import { AGENT_PARAMS_RULE, EXPLORER_RULE, type Profile } from "../review/catalog";
+import { AGENT_PARAMS_RULE, ASK_ONLY_RULE, decideRules, EXPLORER_RULE, type Profile } from "../review/catalog";
 import type { RunOutcome } from "../review/claude";
 import { deniedPath, fold } from "../review/edits";
 import { gitEnv } from "../review/git";
@@ -1090,6 +1090,14 @@ export function implementPrompt(
     ...modeLines,
     ...workRules,
     "Change only what the step needs. Do not reformat, rename, or move other code. Follow the style of the code around your change.",
+    // docs/plans/task-builder-v2.md section 7.3. A resolve step keeps no assumption.
+    ...(mode === "resolve"
+      ? []
+      : [
+          ...decideRules("the code, the plan, or the answers"),
+          ASK_ONLY_RULE,
+          "Put such a choice in asks. Set blocking to false when you take the recommended option and go on.",
+        ]),
     "When you need a decision from the user, set question and stop.",
     ...(shell
       ? []

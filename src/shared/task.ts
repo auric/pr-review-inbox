@@ -68,6 +68,14 @@ export type TaskEventKind = (typeof TASK_EVENT_KINDS)[number];
 
 export const QUESTION_SOURCES = ["interview", "loop"] as const;
 export type QuestionSource = (typeof QUESTION_SOURCES)[number];
+// docs/plans/task-builder-v2.md section 11.3: the states of an ask (task_question.state). assumed: Claude decided it and went on.
+export const ASK_STATES = ["open", "assumed", "answered", "overridden", "withdrawn"] as const;
+export type AskState = (typeof ASK_STATES)[number];
+// Section 7.3: the caps of one run result.
+export const ASKS_MAX = 3;
+export const ASSUMPTIONS_MAX = 10;
+// The note of a changed assumption. The other lines of its Tell Claude text take at most 1000 characters of MAX_INSTRUCTION.
+export const ASK_NOTE_MAX = MAX_QUESTION - 1000;
 
 // The run kinds of task runs. Each task run is a review_run row with task set and pr NULL. A self-review is kind review.
 export const TASK_RUN_KINDS = ["interview", "spec", "implement"] as const;
@@ -1031,6 +1039,24 @@ export const PATCH_LOST = "no file: the app could not save them";
 
 const option = z.object({ label: z.string().max(120), detail: z.string().max(300) });
 
+// docs/plans/task-builder-v2.md section 7.3: the details that Claude decided itself, and a decision of Claude. A non-blocking ask records
+// the option that Claude took.
+const assumptions = z
+  .array(z.object({ text: z.string().max(300), instead: z.string().max(300) }))
+  .max(ASSUMPTIONS_MAX)
+  .default([])
+  .describe("The details that you decided yourself. In instead, give the other way.");
+const claudeAsk = z.object({
+  decision: z.string().max(300),
+  why: z.string().max(300),
+  options: z
+    .array(z.object({ label: z.string().max(120), effect: z.string().max(300) }))
+    .min(2)
+    .max(5),
+  recommended: z.number().int().min(0),
+  blocking: z.boolean(),
+});
+
 export const interviewResult = z.object({
   done: z.boolean().describe("true when no question would change the plan."),
   summary: z.string().max(1500).describe("What the task asks for and what you plan to build, in plain words."),
@@ -1047,6 +1073,7 @@ export const interviewResult = z.object({
     )
     .max(8),
   unknowns: z.array(z.string().max(300)).max(10).default([]),
+  assumptions,
   coverage,
 });
 export type InterviewResult = z.infer<typeof interviewResult>;
@@ -1225,6 +1252,7 @@ export const specResult = z.object({
     .nullable()
     .default(null),
   questions: z.array(z.string().max(300)).max(10).default([]),
+  assumptions,
   // spec.md section 6.16.5, Proposals: other repositories from context/repo-list.md that the change needs.
   repos: z
     .array(z.object({ project: exact(z.string().max(100)), repo: exact(z.string().max(100)), reason: z.string().max(300) }))
@@ -1314,6 +1342,14 @@ export const implementResult = z.object({
     })
     .nullable()
     .default(null),
+  asks: z
+    .array(claudeAsk)
+    .max(ASKS_MAX)
+    .default([])
+    .describe(
+      "Choices that change behavior that users see, a contract, data, or the scope. With blocking false, you took the recommended option.",
+    ),
+  assumptions,
   specChange: z.string().max(1000).default("").describe("Why you changed a plan file. Empty when you did not."),
   // spec.md section 6.18.2.
   needsBase: z.boolean().default(false).describe("true when the change needs the newest base branch."),
@@ -1389,6 +1425,24 @@ export const implementResult = z.object({
 });
 export type ImplementResult = z.infer<typeof implementResult>;
 export const implementJsonSchema = (): Record<string, unknown> => aiJsonSchema(implementResult);
+
+// A Claude ask in the shape of a task_question row. recommended null on an assumption: Claude took the text itself.
+export type AskRow = { text: string; why: string; options: { label: string; detail: string }[]; recommended: number | null };
+export const INSTEAD_LABEL = "Instead";
+export const assumptionRows = (list: { text: string; instead: string }[]): AskRow[] =>
+  list.map((a) => ({ text: a.text, why: "", options: [{ label: INSTEAD_LABEL, detail: a.instead }], recommended: null }));
+// task-builder-v2.md section 7.3: the old question is one blocking ask. A non-blocking ask that names no valid option records no
+// choice of Claude, so it waits for the user as a blocking ask.
+export function asksOf(r: Pick<ImplementResult, "question" | "asks" | "assumptions">): { blocking: AskRow[]; assumed: AskRow[] } {
+  const blocking: AskRow[] = r.question ? [{ ...r.question }] : [];
+  const assumed: AskRow[] = [];
+  for (const a of r.asks) {
+    const recommended = a.recommended < a.options.length ? a.recommended : null;
+    const row = { text: a.decision, why: a.why, options: a.options.map((o) => ({ label: o.label, detail: o.effect })), recommended };
+    (a.blocking || recommended === null ? blocking : assumed).push(row);
+  }
+  return { blocking, assumed: [...assumed, ...assumptionRows(r.assumptions)] };
+}
 
 export const replanResult = z.object({
   changed: z.boolean(),

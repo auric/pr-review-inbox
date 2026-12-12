@@ -573,6 +573,29 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
           { path: "out/flush-bench.md", text: "# Flush bench\n\n5000 entries: 41 ms. Longest lock hold: 0.2 ms.\n" },
         ],
         ticks: { path: "*", ids: ["*"] },
+        // docs/plans/task-builder-v2.md section 7.3: Claude decides two details itself and goes on. The Task view lists them.
+        implement: {
+          summary: "Echo: the step is done.",
+          done: true,
+          tests: [],
+          question: null,
+          specChange: "",
+          notes: [],
+          coverage: READ_FLUSH,
+          asks: [
+            {
+              decision: "How many entries does one flush batch take?",
+              why: "The task names no batch size.",
+              options: [
+                { label: "500 entries", effect: "The lock waits at most 0.2 ms." },
+                { label: "1000 entries", effect: "Fewer batches, longer lock holds." },
+              ],
+              recommended: 0,
+              blocking: false,
+            },
+          ],
+          assumptions: [{ text: "The flush keeps its old log line.", instead: "Log the batch count in each flush line." }],
+        },
       },
       {
         writes: [

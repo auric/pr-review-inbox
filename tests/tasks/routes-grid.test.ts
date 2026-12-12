@@ -97,18 +97,22 @@ const ROUTES: Route[] = [
   { name: "file", method: "PUT", pattern: "files/:att", body: { include: true }, versioned: false },
   // task-builder-v2.md section 11.4: the seeded checklist row is done, so Reopen is a valid event in each state that is not final.
   { name: "external", method: "POST", pattern: "external/:item", body: { action: "reopen" } },
+  // task-builder-v2.md section 11.3 (TB-5a): the seeded assumption is open. Confirm needs a task that is not final. Change sends Tell
+  // Claude, so it answers as instructions.
+  { name: "ask confirm", method: "POST", pattern: "asks/:ask", body: { action: "confirm" } },
+  { name: "ask change", method: "POST", pattern: "asks/:ask", body: { action: "change", option: 0 } },
 ];
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment.
-const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200 };
+const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, "ask confirm": 200 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
   building: { ...READS, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
-  running: { ...READS, stop: 200, hold: 200, instructions: 202 },
-  red: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202 },
+  running: { ...READS, stop: 200, hold: 200, instructions: 202, "ask change": 202 },
+  red: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
   held: { ...READS, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
   // The form of the reason answers. An empty answer list is a 400 of the loop. Continue gets 409 with the form sentence.
@@ -119,13 +123,13 @@ const NOT_409: Record<State, Record<string, number>> = {
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
   usage: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200 },
   usage_armed: { ...READS, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
-  ready: { ...READS, stop: 200, "resume setup": 202, close: 200, limit: 200, instructions: 202, pointer: 404 },
+  ready: { ...READS, stop: 200, "resume setup": 202, close: 200, limit: 200, instructions: 202, "ask change": 202, pointer: 404 },
   // part-session.md section 9.4 rule 9: Continue and Leave it work in ready.
-  ready_red: { ...READS, stop: 200, resume: 200, "resume leave": 200, close: 200, limit: 200, instructions: 202 },
+  ready_red: { ...READS, stop: 200, resume: 200, "resume leave": 200, close: 200, limit: 200, instructions: 202, "ask change": 202 },
   stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
   stopped_ready: { ...READS, resume: 200, close: 200 },
-  done: { ...READS, close: 200, external: 409 },
-  closed: { ...READS, close: 200, reopen: 200, external: 409 },
+  done: { ...READS, close: 200, external: 409, "ask confirm": 409 },
+  closed: { ...READS, close: 200, reopen: 200, external: 409, "ask confirm": 409 },
 };
 
 type S = Awaited<ReturnType<typeof setup>>;
@@ -178,7 +182,7 @@ async function grid() {
   return { s, app, send, working, quiet, enter };
 }
 
-type Ids = { part: number; step: number; question: number; item: number };
+type Ids = { part: number; step: number; question: number; item: number; ask: number };
 
 // The seeded state of the task and its one part. Each cell seeds again, so no cell sees what an earlier cell did.
 function seed(s: S, st: State): Ids {
@@ -192,6 +196,13 @@ function seed(s: S, st: State): Ids {
     s.db
       .query(`INSERT INTO task_external (task, part, ord, kind, title, state, by, at, created_at)
         VALUES ($t, 1, 1, 'merge', 'Merge the PR', 'done', 'user', 1, 1) RETURNING id`)
+      .get({ t }) as { id: number }
+  ).id;
+  const ask = (
+    s.db
+      .query(`INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, asked_at, cause, state, blocking)
+        VALUES ($t, 'loop', 9, 0, 'The flag stays on.', '', 'choice', '[{"label":"Instead","detail":"Turn it off."}]', 1, 'decision',
+          'assumed', 0) RETURNING id`)
       .get({ t }) as { id: number }
   ).id;
   const partState: Record<State, string> = {
@@ -317,7 +328,7 @@ function seed(s: S, st: State): Ids {
         settings_json = '{}', version = version + 1 WHERE id = $t`,
     )
     .run({ t, state: state[st], from, b: reason && JSON.stringify(reason), at: closed ? 1 : null, closed: closed ? "ready" : null });
-  return { part, step, question, item };
+  return { part, step, question, item, ask };
 }
 
 const fill = (pattern: string, ids: Ids) =>
@@ -328,7 +339,8 @@ const fill = (pattern: string, ids: Ids) =>
     .replace(":taskPr", "1")
     .replace(":key", "K-1")
     .replace(":att", "1")
-    .replace(":item", String(ids.item));
+    .replace(":item", String(ids.item))
+    .replace(":ask", String(ids.ask));
 
 function bodyOf(s: S, r: Route, ids: Ids, version: number) {
   if (!r.body) return undefined;

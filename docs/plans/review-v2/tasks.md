@@ -559,7 +559,9 @@ Wave 1 makes one real task reach an open PR (Gate U1). One implementer at a time
 - TB-3. Checks (implementer-xhigh): kind order, skip after a failed build, env or code class, the approval program check. AC-TB8 to AC-TB10. Built.
 - TB-4. Files from Claude (implementer): ./out, the copy with lstat and caps, the download route. AC-TB11. Built.
 - Gate U1 (user): docs/smoke-task.md part V. Passed on 2026-12-11 on the fake Bitbucket and the fake Jira with the real CLI. Gaps: questions not exercised (0 asked), V7 not reached, and PR review sync on a real Bitbucket not covered.
-- TB-5. Asks (implementer-xhigh): ASK_CAUSES, ASK_EFFECTS, /asks/:ask, answers per key, assumptions. AC-TB12 to AC-TB15. After Gate U1. Open.
+- TB-5. Asks (implementer-xhigh): ASK_CAUSES, ASK_EFFECTS, /asks/:ask, answers per key, assumptions. AC-TB12 to AC-TB15. After Gate U1. The user split it on 2026-12-12 (task-builder-v2.md section 15).
+  - TB-5a. Claude's asks and assumptions (research/tb5-asks-mapping.md section 7): migration 065, the asks and assumptions results, POST /api/tasks/:id/asks/:ask (Confirm and Change), answers per Jira key, the decide-yourself prompt lines, and the Assumptions list on the Task view. AC-TB13 and AC-TB14. Built.
+  - The rest of TB-5 moves to TB-6: the app causes as asks, the stored-reason migration, AC-TB12, and AC-TB15 (the removal of /answers, /resume, /allow, /spec-change/:step, and /commands/:step).
 - TB-6. Machines and migration (implementer-xhigh): design sections 11.1 to 11.4 and 11.6. AC-TB16 to AC-TB18. Open.
 - TB-7W. Web (implementer): ask cards, checklist, owner chips, "What Claude can do in this task", check markers, files, Finish, Abandon. AC-TB19. Open.
 - Gate U2 (user): docs/smoke-task.md part V2. Open.

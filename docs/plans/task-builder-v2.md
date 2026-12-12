@@ -1,6 +1,6 @@
 # Build a Jira task, version 2
 
-Status: design of 2026-11-19, approved by the user on 2026-11-19 (section 15: D3 deferred, the rest as recommended). TB-D0, TB-1, TB-2, TB-3, and TB-4 are built. Gate U1 passed on 2026-12-11 on the fake Bitbucket and the fake Jira with the real CLI (docs/smoke-task.md part V). Its gaps: questions not exercised (0 asked), V7 not reached, and PR review sync on a real Bitbucket not covered. Section 13 holds wording; item 2 (D3) waits. The machine tables of section 11 start from the `sa` machine (guards `noSpecPr` and `specPr`).
+Status: design of 2026-11-19, approved by the user on 2026-11-19 (section 15: D3 deferred, the rest as recommended). TB-D0, TB-1, TB-2, TB-3, and TB-4 are built. Gate U1 passed on 2026-12-11 on the fake Bitbucket and the fake Jira with the real CLI (docs/smoke-task.md part V). Its gaps: questions not exercised (0 asked), V7 not reached, and PR review sync on a real Bitbucket not covered. TB-5a is built (user answers of 2026-12-12 in section 15): Claude's asks and assumptions, migration 065, the asks route, answers per Jira key, and the Assumptions list. The rest of TB-5 moves to TB-6. Section 13 holds wording; item 2 (D3) waits. The machine tables of section 11 start from the `sa` machine (guards `noSpecPr` and `specPr`).
 
 ## 0. Summary
 
@@ -211,6 +211,12 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 - The app maps an old `question` to one blocking ask, so the fake CLI fixtures keep working.
 - Prompt lines: "Decide a detail yourself when the code, the plan, or the answers settle it, or when a later change is cheap. Write it in assumptions. Ask only when the choice changes behavior that users see, a contract, data, or the scope." This is a rule for Claude. The app adds no rule of its own.
 - An assumption is an ask in state `assumed`. "Change" opens its options. Override queues one instruct run with the picked option.
+- TB-5a (built 2026-12-12):
+  - The implement result takes `asks` and `assumptions`. The interview and spec results take `assumptions` only, because their `questions` already are blocking asks. The old `question` stays in the schema and maps to one blocking ask.
+  - A non-blocking ask whose `recommended` names no option becomes a blocking ask.
+  - The design sentence has 21 words. The prompts split it: "Decide a detail yourself when <source> settle it. Also decide it when a later change is cheap." and "Write each such decision in assumptions. In instead, give the other way." In build runs, <source> is "the code, the plan, or the answers". In the interview and spec runs, it is "the code, the task text, or the answers". The build runs add "Put such a choice in asks. Set blocking to false when you take the recommended option and go on." A resolve step gets none of these lines.
+  - Change takes another option, a note, or both. Its Tell Claude text names the decision, the pick, and the note. Change works only where Tell Claude works (implementing and ready). In other states the route answers 409 and writes nothing.
+  - The Task view lists the assumptions under "Claude's assumptions" with Confirm and Change. Blocking asks stay in the Questions form.
 
 ### 7.4 Titles and text
 
@@ -222,6 +228,7 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 - answers.md gets "Earlier answers for ABC-123".
 - The interview and spec prompts say: "Do not ask what answers.md answers. When the task text now says otherwise, follow the task and say so in assumptions."
 - The Build form shows "Earlier work on ABC-123: abandoned on <date>. Its answers carry over."
+- TB-5a (built 2026-12-12): answers.md of each run holds "## Earlier answers for <KEY>". These answers come from the other tasks of the same project, repository, and key. The round-1 interview gets answers.md when such answers exist. The prompt line reads ./context/answers.md, the path that the runs see. The spec rules let the answers of the user win over the task text. Thus the built line lets the task text win only over an earlier answer: "Do not ask what ./context/answers.md answers. When you use an earlier answer, write it in assumptions. When an earlier answer differs from the task text, follow the task text and say so in assumptions." A used earlier answer thus shows in Claude's assumptions, where the user can confirm or change it. The Build form line waits for the abandoned state of TB-6.
 
 ### 7.6 Files for the user
 
@@ -338,6 +345,8 @@ Context: `blocking`, `optionValid` (the option index exists in the cause or Clau
 | assumed | WITHDRAW | none | withdrawn | part or task abandoned | none |
 | answered, overridden, withdrawn | none | none | final | none | none |
 
+TB-5a builds RAISE (the question rows of today), ASSUME, ANSWER (through /answers), CONFIRM, and OVERRIDE. No task or part transition changes. OVERRIDE also takes a note without another option. WITHDRAW waits for TB-6. Until then, Skip and Start again of a part delete its open loop rows. This includes its assumptions. machine.ts holds askMachine, and tests/tasks/machine.test.ts checks its table.
+
 ### 11.4 Checklist item machine (task_external.state)
 
 | State | Event | Guard | Target | Sender | Side effects |
@@ -441,6 +450,13 @@ No state is final. The task's FINISHED guard reads the states.
 
 - D3: deferred. The user is not sure about the Jenkins rebuild POST. TB-10 moves to a later wave with no date, and BRIEF 3.6:172 keeps "The client sends GET only" until the user decides. Rebuild stays a user step (external kind ci_rebuild, owner user).
 - D1, D2, D4 to D12: as recommended.
+
+### User answers of 2026-12-12 (TB-5 split)
+
+- Build TB-5a only: Claude's asks and assumptions, migration 065, the asks route, answers per Jira key, the decide-yourself prompt lines, and the web list of assumptions with Confirm and Change.
+- Keep every app wait reason and every route as it is. The stored-reason migration, the removal of routes, and AC-TB15 go to TB-6.
+- Conflicts with docs/plans/review-v2/fix-setup-checks.md: its buttons win. "Let Claude find a fix" stays on red checks, and stays the main button when a check also fails on the base branch. Per-change answers for command changes and Resume of stopped tasks stay as built.
+- Record these answers here, and mark TB-5a in tasks.md and in the status line.
 
 ## 16. Work packages
 

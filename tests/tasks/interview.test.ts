@@ -287,6 +287,7 @@ describe("agents and stdin (spec.md section 6.6)", () => {
       expect(s.$schema).toBe("http://json-schema.org/draft-07/schema#");
     expect(Object.keys((specJsonSchema() as { properties: object }).properties)).toEqual(expect.arrayContaining(["contracts", "risks"]));
     expect((interviewJsonSchema() as { required: string[] }).required.sort()).toEqual([
+      "assumptions",
       "coverage",
       "done",
       "questions",
@@ -300,5 +301,7 @@ describe("agents and stdin (spec.md section 6.6)", () => {
       coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
     });
     expect(r.unknowns).toEqual([]);
+    // task-builder-v2.md section 7.3: a result of before TB-5a has no assumptions.
+    expect(r.assumptions).toEqual([]);
   });
 });

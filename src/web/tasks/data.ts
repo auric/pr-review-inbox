@@ -218,6 +218,24 @@ export async function postExternal(qc: QueryClient, t: TaskDto, item: number, ac
   return dto;
 }
 
+// POST /api/tasks/:id/asks/:ask (docs/plans/task-builder-v2.md section 11.3): confirm or change one assumption of Claude. A change
+// sends Tell Claude with the new answer.
+export async function postAsk(
+  qc: QueryClient,
+  t: TaskDto,
+  ask: number,
+  input: { action: "confirm" } | { action: "change"; option?: number; text?: string },
+): Promise<TaskDto> {
+  const dto = await read<TaskDto>(
+    await api.api.tasks[":id"].asks[":ask"].$post({
+      param: { id: String(t.id), ask: String(ask) },
+      json: { version: t.version, ...input },
+    }),
+  );
+  qc.setQueryData(["task", t.id], dto);
+  return dto;
+}
+
 // A 409 of a task mutation holds the current task (TaskConflict). The view takes it, so the next click sends the new version.
 export type TaskAction =
   | { kind: "answers"; input: Omit<TaskAnswersInput, "version"> }

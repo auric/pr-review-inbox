@@ -30,6 +30,7 @@ import {
   type TaskTransitionsDto,
   taskAllowInput,
   taskAnswersInput,
+  taskAskInput,
   taskBaseInput,
   taskCiInput,
   taskCommandsInput,
@@ -98,6 +99,11 @@ const outParam = validator("param", (v: Record<string, string>, c) => {
   const step = positive(v.step);
   const n = /^[0-9]{1,3}$/.test(v.n ?? "") ? Number(v.n) : null;
   return id && step && n !== null ? { id, step, n } : c.json<ApiError>({ error: "Invalid task, step, or file." }, 400);
+});
+const askParam = validator("param", (v: Record<string, string>, c) => {
+  const id = positive(v.id);
+  const ask = positive(v.ask);
+  return id && ask ? { id, ask } : c.json<ApiError>({ error: "Invalid task or question ID." }, 400);
 });
 const itemParam = validator("param", (v: Record<string, string>, c) => {
   const id = positive(v.id);
@@ -371,6 +377,21 @@ export function createTaskRoutes(opts: {
         const t = taskRow(db, id);
         return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
       })
+      // docs/plans/task-builder-v2.md section 11.3 (TB-5a): Confirm or Change of one assumption of Claude. A change sends Tell Claude, so
+      // it takes the rules of POST /instructions.
+      .post(
+        "/tasks/:id/asks/:ask",
+        askParam,
+        body(taskAskInput, "Give the task version and confirm, or change with an option or a note."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, ask } = c.req.valid("param");
+          const input = c.req.valid("json");
+          await loop.settle(id);
+          return answer(c, input.action === "confirm" ? tasks.confirmAsk(db, id, ask, input.version) : loop.changeAsk(db, id, ask, input));
+        },
+      )
       // docs/plans/task-builder-v2.md section 11.4: done, waive, or reopen one checklist step.
       .post("/tasks/:id/external/:item", itemParam, body(taskExternalInput, "Give the task version and done, waive, or reopen."), (c) => {
         const db = openDb();

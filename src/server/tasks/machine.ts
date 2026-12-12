@@ -152,6 +152,23 @@ export const externalMachine = setup({ types: { events: {} as ExternalEvent } })
   },
 });
 
+export const ASK_EVENTS = ["ANSWER", "CONFIRM", "OVERRIDE"] as const;
+export type AskEvent = { type: (typeof ASK_EVENTS)[number] };
+
+// task-builder-v2.md section 11.3, the rows that TB-5a sends. RAISE is the insert in open, and ASSUME the insert in assumed. WITHDRAW
+// waits for TB-6, so withdrawn has no row yet. ANSWER comes from the Questions form, CONFIRM and OVERRIDE from POST /asks/:ask.
+export const askMachine = setup({ types: { events: {} as AskEvent } }).createMachine({
+  id: "ask",
+  initial: "open",
+  states: {
+    open: { on: { ANSWER: "answered" } },
+    assumed: { on: { CONFIRM: "answered", OVERRIDE: "overridden" } },
+    answered: { type: "final" },
+    overridden: { type: "final" },
+    withdrawn: { type: "final" },
+  },
+});
+
 export const PLAN_CHECK_EVENTS = ["CLEAN", "SHOWN", "REPAIR", "REPAIRED", "FAILED", "STOPPED"] as const;
 export type PlanCheckEvent = { type: (typeof PLAN_CHECK_EVENTS)[number] };
 

@@ -28,6 +28,7 @@ import { trackerOf } from "../review/tasks";
 import { ApiError, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { ALLOW_FORM, AllowAskForm } from "./AllowAsk";
+import { Assumptions } from "./Assumptions";
 import { TaskFiles } from "./Attachments";
 import { shellText } from "./allow";
 import { BaseField } from "./BranchSection";
@@ -924,6 +925,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         onMove={setMoving}
         onHold={setHold}
       />
+
+      <Assumptions t={t} />
 
       <Checklist t={t} runner={runner} />
 
