@@ -28,6 +28,9 @@ import {
   treeReader,
 } from "../../src/server/review/instructions";
 import { openDb } from "../../src/server/storage/db";
+import { CLONE_INSTRUCTION_FILES } from "../../src/shared/dto";
+
+console.log(`instructions.test.ts imported from ${Bun.resolveSync("../../src/server/review/instructions", import.meta.dir)}`);
 
 const root = mkdtempSync(join(tmpdir(), "rl-instr-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -174,6 +177,19 @@ describe("clone files", () => {
     expect(b.notLoaded.join("\n")).toContain("a link points outside the clone");
   });
 
+  test("AGENTS.md is a clone file; a ticked AGENTS.md that a ticked CLAUDE.md imports loads once", async () => {
+    expect(CLONE_INSTRUCTION_FILES).toContain("AGENTS.md");
+    const dir = clone({ "CLAUDE.md": "Root rules. @AGENTS.md\n", "AGENTS.md": "Agent rules.\n" });
+    const b = await local(dir, ["CLAUDE.md", "AGENTS.md"]);
+    expect(b.files.map((f) => [f.path, f.importedBy ?? null])).toEqual([
+      ["CLAUDE.md", null],
+      ["AGENTS.md", "CLAUDE.md"],
+    ]);
+    expect(b.text.split("Agent rules.").length).toBe(2);
+    expect(b.notLoaded).toEqual([]);
+    expect((await local(dir, ["AGENTS.md"])).files.map((f) => f.path)).toEqual(["AGENTS.md"]);
+  });
+
   test("a ticked file that is gone, and ticked files without a clone, are not loaded", async () => {
     const b = await local(clone({ "CLAUDE.md": "x" }), ["CLAUDE.local.md"]);
     expect(b.notLoaded).toEqual(["CLAUDE.local.md from your clone (the file does not exist)"]);
@@ -263,6 +279,59 @@ describe("target branch", () => {
     const only = await commitOf({ "REVIEW.md": "Only review rules.\n" });
     expect((await buildInstructions({ target: treeReader(bare, env, only), clone: null, local: [], extra: "" })).files).toEqual([]);
   }, 60_000);
+
+  // code.claude.com/docs/en/memory, "When Claude Code reads AGENTS.md": AGENTS.md loads only when no CLAUDE.md exists.
+  test("AGENTS.md loads only when the target has no CLAUDE.md; with CLAUDE.md it loads once, through the import", async () => {
+    const dir = join(root, "agents-md");
+    mkdirSync(dir);
+    const empty = join(dir, "empty.gitconfig");
+    writeFileSync(empty, "");
+    const bare = join(dir, "repo.git");
+    const env = {
+      ...gitEnv(empty),
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+      GIT_INDEX_FILE: join(dir, "index"),
+    };
+    const g = async (args: string[], stdin?: string) => (await git(["--git-dir", bare, ...args], { env, stdin })).trim();
+    await git(["init", "-q", "--bare", "--template=", bare], { env });
+    const commitOf = async (files: Record<string, string>) => {
+      const entries: string[] = [];
+      for (const [p, text] of Object.entries(files)) entries.push(`100644 ${await g(["hash-object", "-w", "--stdin"], text)}\t${p}`);
+      await g(["read-tree", "--empty"]);
+      await g(["update-index", "--add", "--index-info"], `${entries.join("\n")}\n`);
+      return g(["commit-tree", await g(["write-tree"]), "-m", "target"]);
+    };
+    const load = async (files: Record<string, string>) =>
+      buildInstructions({ target: treeReader(bare, env, await commitOf(files)), clone: null, local: [], extra: "" });
+    const list = (b: Awaited<ReturnType<typeof load>>) => b.files.map((f) => [f.path, f.importedBy ?? null]);
+
+    const only = await load({ "AGENTS.md": "Agent rules. @docs/a.md\n", "docs/a.md": "A.\n", ".claude/AGENTS.md": "Dot agent rules.\n" });
+    expect(list(only)).toEqual([
+      ["AGENTS.md", null],
+      ["docs/a.md", "AGENTS.md"],
+      [".claude/AGENTS.md", null],
+    ]);
+    expect(only.text).toContain("## From the target branch: AGENTS.md");
+    expect(only.notLoaded).toEqual([]);
+
+    const both = await load({ "CLAUDE.md": "Root rules.\r\n@AGENTS.md\r\n", "AGENTS.md": "Agent rules.\n" });
+    expect(list(both)).toEqual([
+      ["CLAUDE.md", null],
+      ["AGENTS.md", "CLAUDE.md"],
+    ]);
+    expect(both.text.split("Agent rules.").length).toBe(2);
+    expect(both.notLoaded).toEqual([]);
+
+    const noImport = await load({ ".claude/CLAUDE.md": "Dot rules.\n", "AGENTS.md": "Agent rules.\n" });
+    expect(list(noImport)).toEqual([[".claude/CLAUDE.md", null]]);
+    // A CLAUDE.md that exists but does not load still counts.
+    const big = await load({ "CLAUDE.md": "x".repeat(FILE_CAP + 1), "AGENTS.md": "Agent rules.\n" });
+    expect(big.files).toEqual([]);
+    expect(big.notLoaded).toEqual(["CLAUDE.md from the target branch (the file is over 64 KB)"]);
+  }, 60_000);
 });
 
 // docs/plans/review-v2/spec.md section 1.3: the CLAUDE.md files of the changed folders, with a scope header.
@@ -312,7 +381,7 @@ describe("changed folders", () => {
     expect(b.files).toEqual([
       { source: "target", path: "CLAUDE.md", bytes: 11 },
       { source: "target", path: "src/CLAUDE.md", bytes: 29, scope: "src" },
-      { source: "target", path: "docs/locks.md", bytes: 11, scope: "src" },
+      { source: "target", path: "docs/locks.md", bytes: 11, scope: "src", importedBy: "src/CLAUDE.md" },
       { source: "target", path: "src/server/CLAUDE.md", bytes: 13, scope: "src/server" },
     ]);
     const heads = b.text.split("\n").filter((l) => l.startsWith("## "));

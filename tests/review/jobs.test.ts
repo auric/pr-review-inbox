@@ -2563,10 +2563,12 @@ describe("project instructions", () => {
       };
       expect(row.instructions_json).not.toContain("CANARY");
 
-      // The preview reads the same sources from the cache, with no run.
+      // The preview reads the same sources from the cache, with no run. onTarget names the found clone files that the target has.
+      writeFileSync(join(clone, "CLAUDE.md"), "Clone rules.\n");
+      writeFileSync(join(clone, "AGENTS.md"), "Clone agent rules.\n");
       const p = await h.json<InstructionPreviewDto>(`/api/prs/${h.pr}/instructions/preview`);
       expect(p.status).toBe(200);
-      expect(p.body).toMatchObject({ target: "read", found: ["CLAUDE.local.md"] });
+      expect(p.body).toMatchObject({ target: "read", found: ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"], onTarget: ["CLAUDE.md"] });
       expect(p.body.text).toContain("TARGET-RULES-CANARY");
       const list = await h.json<InstructionRepoDto[]>("/api/instructions");
       expect(list.body).toEqual([{ project: "PROJ", repo: "repo", pr: h.pr, clone, settings: put.body, read: [] }]);

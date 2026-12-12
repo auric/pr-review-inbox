@@ -15,6 +15,7 @@ import {
   CLONE_INSTRUCTION_FILES,
   EXTRA_INSTRUCTIONS_MAX,
   type GlobalInstructionsDto,
+  type InstructionFileDto,
   type InstructionPreviewDto,
   type InstructionRepoDto,
   type InstructionsInput,
@@ -22,6 +23,7 @@ import {
   READ_RULES,
   type ReadRepo,
   type ReadRule,
+  TARGET_AGENTS_FILES,
 } from "../../shared/dto";
 import { api } from "../api";
 import { CloneDialog } from "../fix/CloneDialog";
@@ -41,6 +43,8 @@ const name = (r: Pick<InstructionRepoDto, "project" | "repo">) => `${r.project}/
 // UI code holds no product name (tests/ui/names.test.ts), so the file names come from the shared list.
 const MAIN = CLONE_INSTRUCTION_FILES[0];
 const TARGET_FILES = `${CLONE_INSTRUCTION_FILES[0]} and ${CLONE_INSTRUCTION_FILES[2]}`;
+const AGENTS = CLONE_INSTRUCTION_FILES[3];
+const TARGET_AGENTS = TARGET_AGENTS_FILES.join(" and ");
 
 export function ProjectInstructions() {
   const q = useQuery({ queryKey: reposKey, queryFn: async () => read<InstructionRepoDto[]>(await api.api.instructions.$get()) });
@@ -199,7 +203,8 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
             <div className="grid gap-px">
               <FieldLabel htmlFor={`${id}-target`}>Committed {MAIN} from the target branch</FieldLabel>
               <FieldDescription id={`${id}-target-help`}>
-                The run reads {TARGET_FILES} at the target branch head, never from the pull request head.
+                The run reads {TARGET_FILES} at the target branch head, never from the pull request head. When neither file exists, the run
+                reads {TARGET_AGENTS}.
               </FieldDescription>
             </div>
           </Field>
@@ -231,6 +236,7 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
                     The clone has none of these files: {CLONE_INSTRUCTION_FILES.join(", ")}.
                   </p>
                 )}
+                {p && <CloneHints p={p} local={s.local} />}
                 {missing.length > 0 && (
                   <p data-instructions-missing className="m-0 flex items-start gap-1.5 text-xs text-destructive">
                     <CircleAlert aria-hidden className="mt-px size-[13px] shrink-0" />
@@ -426,7 +432,25 @@ function ReadRepos({ r, known, id, open }: { r: InstructionRepoDto; known: Instr
   );
 }
 
-function Preview({ p, error }: { p: InstructionPreviewDto | undefined; error: Error | null }) {
+// Clone files that the target branch does not have and that the user did not tick.
+export function CloneHints({ p, local }: { p: InstructionPreviewDto; local: readonly string[] }) {
+  const hints = [MAIN, AGENTS].filter((f) => p.target === "read" && p.found.includes(f) && !local.includes(f) && !p.onTarget.includes(f));
+  return hints.map((f) => (
+    <p key={f} data-instructions-hint className="m-0 text-xs text-muted-foreground">
+      <span translate="no" className="font-mono">
+        {f}
+      </span>{" "}
+      is in your clone but not on the target branch. Tick it to load it in runs.
+    </p>
+  ));
+}
+
+const sourceName = (f: InstructionFileDto) =>
+  f.scope !== undefined
+    ? `Changed folder ${f.scope}`
+    : { global: "Global", target: "Target branch", clone: "Clone", settings: "Your text" }[f.source];
+
+export function Preview({ p, error }: { p: InstructionPreviewDto | undefined; error: Error | null }) {
   if (error)
     return (
       <p className="m-0 flex items-start gap-1.5 text-sm text-destructive">
@@ -446,6 +470,29 @@ function Preview({ p, error }: { p: InstructionPreviewDto | undefined; error: Er
       </p>
       {p.target === "no-cache" && (
         <p className="m-0 text-xs text-muted-foreground">The target branch {MAIN} shows after the first run fetches the repository.</p>
+      )}
+      {p.files.length > 0 && (
+        <ul data-instructions-files className="m-0 grid list-none gap-0.5 p-0 text-xs">
+          {p.files.map((f) => (
+            <li key={`${f.source}:${f.scope ?? ""}:${f.path}`} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-muted-foreground">{sourceName(f)}</span>
+              {f.path && (
+                <code translate="no" className="font-mono [overflow-wrap:anywhere]">
+                  {f.path}
+                </code>
+              )}
+              <span className="text-muted-foreground">{sizeText(f.bytes)}</span>
+              {f.importedBy && (
+                <span className="text-muted-foreground">
+                  imported by{" "}
+                  <code translate="no" className="font-mono [overflow-wrap:anywhere]">
+                    {f.importedBy}
+                  </code>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       {p.notLoaded.map((g) => (
         <p key={g} className="m-0 flex items-start gap-1.5 text-xs text-destructive">

@@ -78,6 +78,7 @@ import {
   saveInstructionSettings,
   saveReadRef,
   saveReadRepos,
+  treeReader,
 } from "./instructions";
 import type { ReviewJobs } from "./jobs";
 import { effortsNow, type FixEditRow, SQL as RUN_SQL, type RunRow as RunDtoRow, toFixEditDto, toRunDto } from "./run-rows";
@@ -282,9 +283,16 @@ export function createFixRoutes(opts: {
       }
     };
     const found = b.clone ? CLONE_INSTRUCTION_FILES.filter((f) => isFile(join(b.clone as string, f))) : [];
+    // A file that exists but does not load, or that AGENTS.md rules skip, is still on the target.
+    const onTarget: string[] = [];
+    if (b.settings.target && cached) {
+      const tree = treeReader(cache, env(), head);
+      for (const f of found) if (!("missing" in (await tree.load(null, f)))) onTarget.push(f);
+    }
     return {
       readAt: Date.now(),
       found,
+      onTarget,
       target: !b.settings.target ? "off" : cached ? "read" : "no-cache",
       files: b.files,
       bytes: b.bytes,

@@ -1480,7 +1480,10 @@ export const cloneInput = z.object({ path: z.string().trim().min(1).max(4096) })
 export type CloneInput = z.infer<typeof cloneInput>;
 
 // Project instructions per repository. The app reads these clone files only at the clone root.
-export const CLONE_INSTRUCTION_FILES = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"] as const;
+// code.claude.com/docs/en/memory, "When Claude Code reads AGENTS.md" (CLI 2.1.277): the target branch root files that load only when
+// neither CLAUDE.md nor .claude/CLAUDE.md exists there.
+export const TARGET_AGENTS_FILES = ["AGENTS.md", ".claude/AGENTS.md"] as const;
+export const CLONE_INSTRUCTION_FILES = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md"] as const;
 export const EXTRA_INSTRUCTIONS_MAX = 20_000;
 export const instructionsInput = z.object({
   target: z.boolean(),
@@ -1526,15 +1529,24 @@ export type PrReadRepoDto = ReadRepo & { override: string | null };
 // path: from the repository or clone root. Empty for the settings text.
 // path: from the config folder for the global source.
 // scope: the folder of a CLAUDE.md of a changed folder on the target branch. The file applies to <scope>/** only. Absent: all files.
-export type InstructionFileDto = { source: "global" | "target" | "clone" | "settings"; path: string; bytes: number; scope?: string };
+// importedBy: the path of the file that imports this file. Absent: a root file.
+export type InstructionFileDto = {
+  source: "global" | "target" | "clone" | "settings";
+  path: string;
+  bytes: number;
+  scope?: string;
+  importedBy?: string;
+};
 // GET and PUT /api/instructions/global: the switch for the global instruction file of the runner config folder. It applies to every repository.
 // path: the file that runs read when the switch is on.
 export const globalInstructionsInput = z.object({ on: z.boolean() });
 export type GlobalInstructionsDto = { on: boolean; path: string };
 // GET /api/prs/:id/instructions/preview. found: the clone files that exist now. target "no-cache": no run fetched the target branch yet.
+// onTarget: the found files that exist at the same path on the target branch head. Empty unless target is "read".
 export type InstructionPreviewDto = {
   readAt: number;
   found: string[];
+  onTarget: string[];
   target: "read" | "no-cache" | "off";
   files: InstructionFileDto[];
   bytes: number;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Project instructions: the global CLAUDE.md of the Claude config folder, CLAUDE.md from the target branch, the ticked files of the user's clone, and the settings text.
+// Project instructions: the global CLAUDE.md of the Claude config folder, CLAUDE.md or else AGENTS.md from the target branch, the ticked files of the user's clone, and the settings text.
 // Gate B15 (CLI 2.1.296): the runner flags do not load work/CLAUDE.md. A run gets the text in the stdin prompt and in the rl-reviewer prompt.
 // work/CLAUDE.md keeps a copy. No file content goes to a log or to SQLite.
 import type { Database } from "bun:sqlite";
@@ -16,6 +16,7 @@ import {
   type PrReadRepoDto,
   type ReadRepo,
   readReposInput,
+  TARGET_AGENTS_FILES,
 } from "../../shared/dto";
 import { blobBytes } from "./clone";
 import { GitError, git } from "./git";
@@ -281,11 +282,14 @@ export async function buildInstructions(o: {
     optional: boolean,
     seen = new Set<string>(),
     scope?: string,
-  ) {
+  ): Promise<number> {
+    // The root files that exist, also those that do not load.
+    let found = 0;
     const visit = async (from: { key: string; path: string } | null, raw: string, chain: string[]) => {
       const what = from ? `@${raw}, imported by ${from.path} from ${FROM[kind]}` : `${raw} from ${FROM[kind]}`;
       if (chain.length > MAX_HOPS) return gap(what, `more than ${MAX_HOPS} import levels`);
       const f = await r.load(from?.path ?? null, raw);
+      if (from === null && !("error" in f && f.missing)) found++;
       if ("error" in f) {
         if (!(optional && from === null && f.missing)) gap(what, f.error);
         return;
@@ -297,19 +301,26 @@ export async function buildInstructions(o: {
       if (text === null) return gap(what, "the file is not UTF-8 text");
       if (!fits(f.bytes.length, what)) return;
       const s = scan(text);
-      files.push({ source: kind, path: f.path, bytes: f.bytes.length, ...(scope !== undefined && { scope }) });
+      files.push({
+        source: kind,
+        path: f.path,
+        bytes: f.bytes.length,
+        ...(scope !== undefined && { scope }),
+        ...(from && { importedBy: from.path }),
+      });
       sources.push({ scope: scope ?? null, text: s.text });
       const head = `## From ${FROM[kind]}: ${f.path}${from ? ` (imported by ${from.path})` : ""}`;
       parts.push(`${head} ${scope === undefined ? ALL : `(applies to ${scope}/**)`}\n\n${s.text.trimEnd()}\n`);
       for (const i of s.imports) await visit(f, i, [...chain, f.key]);
     };
     for (const name of roots) await visit(null, name, []);
+    return found;
   }
 
   if (o.global) await source("global", o.global, [GLOBAL_FILE], false);
   if (o.target) {
     const seen = new Set<string>();
-    await source("target", o.target, TARGET_FILES, true, seen);
+    if (!(await source("target", o.target, TARGET_FILES, true, seen))) await source("target", o.target, TARGET_AGENTS_FILES, true, seen);
     for (const dir of o.scoped ?? []) await source("target", o.target, [`${dir}/CLAUDE.md`], true, seen, dir);
   }
   if (o.local.length) {

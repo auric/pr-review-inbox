@@ -423,7 +423,7 @@ stateDiagram-v2
 
 ### Project instructions
 
-Each run can read the CLAUDE.md files of your clone, extra text from Settings, and your global CLAUDE.md. CLAUDE.md files in the pull request do not load as instructions. Settings shows the full text that a run gets. The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Without a clone folder, "Set a clone folder…" opens the clone dialog of the repository. It needs a pull request of that repository in the inbox. Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
+Each run can read the CLAUDE.md files of the target branch, the files that you tick in your clone, extra text from Settings, and your global CLAUDE.md. When the target branch has no CLAUDE.md and no .claude/CLAUDE.md, the run reads its AGENTS.md and .claude/AGENTS.md, as Claude Code does. An AGENTS.md that a CLAUDE.md imports loads once. AGENTS.md in your clone is a check box too. CLAUDE.md files in the pull request do not load as instructions. Settings lists each loaded file with its source, its size, and the file that imports it. "Show the text" shows the full text that a run gets. When your clone has a CLAUDE.md or AGENTS.md that the target branch does not have, Settings tells you to tick it. The list also shows the repositories of your Build tasks, also when the inbox has no pull request of that repository. Without a clone folder, "Set a clone folder…" opens the clone dialog of the repository. It needs a pull request of that repository in the inbox. Build a Jira task gives the same instructions to the interview, the plan, the own review, and every Claude step of the build.
 
 ### Linked repositories
 
