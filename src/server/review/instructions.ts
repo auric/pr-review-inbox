@@ -218,7 +218,7 @@ export type Built = { text: string; files: InstructionFileDto[]; bytes: number; 
 const FROM = { global: "your global Claude Code settings", target: "the target branch", clone: "your clone" } as const;
 const ALL = "(applies to all files)";
 
-// docs/plans/review-v2/spec.md section 1.3: the folders of the changed paths that hold a CLAUDE.md at the commit, root first.
+// docs/plans/review-v2/spec.md section 1.3: the folders of the changed paths that hold a CLAUDE.md or an AGENTS.md at the commit, root first.
 // The root file is a TARGET_FILES entry. One ls-tree call lists the commit, so a large change costs no call per folder.
 export async function changedFolders(cache: string, env: Record<string, string>, commit: string, paths: readonly string[]) {
   const dirs = new Set(
@@ -234,12 +234,11 @@ export async function changedFolders(cache: string, env: Record<string, string>,
     const out = await git(["--literal-pathspecs", `--git-dir=${cache}`, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit], {
       env,
     });
-    const tail = "/CLAUDE.md";
-    return out
-      .split("\0")
-      .filter((n) => n.endsWith(tail) && dirs.has(n.slice(0, -tail.length)))
-      .map((n) => n.slice(0, -tail.length))
-      .sort();
+    const found = new Set<string>();
+    for (const n of out.split("\0"))
+      for (const tail of ["/CLAUDE.md", "/AGENTS.md"])
+        if (n.endsWith(tail) && dirs.has(n.slice(0, -tail.length))) found.add(n.slice(0, -tail.length));
+    return [...found].sort();
   } catch (e) {
     // The target root load reports an unreadable commit.
     if (e instanceof GitError) return [];
@@ -248,7 +247,7 @@ export async function changedFolders(cache: string, env: Record<string, string>,
 }
 
 // Order: the global file, the target branch, the clone files in the ticked order, the settings text. An import follows its file.
-// global: null when the global switch is off. scoped: folders whose <folder>/CLAUDE.md the target reader loads after the root files.
+// global: null when the global switch is off. scoped: folders whose <folder>/CLAUDE.md, or else <folder>/AGENTS.md, the target reader loads after the root files.
 export async function buildInstructions(o: {
   global?: Reader | null;
   target: Reader | null;
@@ -321,7 +320,9 @@ export async function buildInstructions(o: {
   if (o.target) {
     const seen = new Set<string>();
     if (!(await source("target", o.target, TARGET_FILES, true, seen))) await source("target", o.target, TARGET_AGENTS_FILES, true, seen);
-    for (const dir of o.scoped ?? []) await source("target", o.target, [`${dir}/CLAUDE.md`], true, seen, dir);
+    for (const dir of o.scoped ?? [])
+      if (!(await source("target", o.target, [`${dir}/CLAUDE.md`], true, seen, dir)))
+        await source("target", o.target, [`${dir}/AGENTS.md`], true, seen, dir);
   }
   if (o.local.length) {
     if (o.clone) await source("clone", o.clone, o.local, false);

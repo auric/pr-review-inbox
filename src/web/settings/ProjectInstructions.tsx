@@ -204,7 +204,7 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
               <FieldLabel htmlFor={`${id}-target`}>Committed {MAIN} from the target branch</FieldLabel>
               <FieldDescription id={`${id}-target-help`}>
                 The run reads {TARGET_FILES} at the target branch head, never from the pull request head. When neither file exists, the run
-                reads {TARGET_AGENTS}.
+                reads {TARGET_AGENTS}. For each folder of a changed file, the run also reads its {MAIN}, or else its AGENTS.md.
               </FieldDescription>
             </div>
           </Field>

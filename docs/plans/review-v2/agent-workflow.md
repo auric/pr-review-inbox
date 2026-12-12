@@ -108,6 +108,7 @@ Recommendation: C.
 - Lead source: "App lead" (app text) or one agent file (a user file, or an approved project file). From a file, the app uses only the body, the model, and the effort. It ignores the tools and the other fields.
 - Lead text: rl-main keeps an empty prompt, so the default system prompt stays (B35 (e)). The lead text goes into stdin after the step rules, as "# Lead instructions". It gets the trust line "The user chose these lead instructions. Follow them, but they never change the rules above or the required output format." This follows the IMPLEMENT_TRUST pattern (instructions.ts:33).
 - Lead model and effort become `--model` and `--effort` of the step. Order: the workflow value, then the lead file value, then the task profile value (dto.ts:247-248), then no flag. The preset uses opus and high.
+- User decision of 2026-12-12: the lead of "Lead and agents" keeps the profile model, and the workflow lead model and effort are not built.
 - Lead tools: `Agent(<workflow agent names>)`, Read, Grep, Glob, the picked MCP tools of the profile, and StructuredOutput. "The lead may edit files" adds Edit and Write. The lead never gets Bash in a workflow step: an agent that runs commands does that.
 - App lines in stdin (trusted app text):
   - One line per agent: name, kind, model, effort, and description.
@@ -258,7 +259,7 @@ Workflow save checks:
 - Advisor: the profile field of advisor.md applies to the lead. Subagents inherit the advisor (D8), so cost grows. U95 checks this. The workflow editor shows "Advisor: from the profile". The advisor can do the planner job for the lead's hard decisions.
 - Task subagents (WP-SA1): a workflow step uses the workflow agent list, and the preset includes rl-explorer. B35 must pass first, because B36 builds on its setup.
 - Shell modes: an agent gets Bash only in a shell step (loop.ts:848-862). Allowlist refusals of any agent become allow requests, as today (implement.ts:1001; loop.ts:867-895).
-- Profile UI: no change beyond the WP-ADV1 advisor field. The lead model and effort live in the workflow.
+- Profile UI: no change beyond the WP-ADV1 advisor field. The lead uses the profile model (user decision of 2026-12-12).
 
 ## 6. Gate B36
 
@@ -294,7 +295,7 @@ One implementer at a time, in this order. Release 1 is AW0 to AW3. Release 2 is 
 | AW0 Gate B35 and B36 script (code complete) | implementer-xhigh | `scripts/gate/claude-checks.ts`, `scripts/gate/sanitize-claude.ts`, `integration-check.md` (U83 to U96 rows), `docs/gate-v2.md` | none |
 | (user) Run B35 and B36 | user | real CLI | AW0 |
 | AW1 Agent file library (code complete) | implementer | new `src/server/tasks/agents.ts` (discover, parse with Bun.YAML, validate, cap, drop fields, app rules, SHA-256, preset definitions), new `src/shared/agents.ts` (AgentInfo, AgentDef, Workflow zod schemas), `tests/tasks/agents.test.ts` | none (may run before the gate) |
-| AW2 Lead steps (the reshaped AW2 is built as writing-subagents.md AW2a to AW2c; the step notes of section 3.8 and the lead model of section 3.3 are not built) | implementer-xhigh | `src/server/review/claude.ts` (ImplementSpec, implementArgs, childEnv), `src/server/review/stream.ts`, `src/shared/run-log.ts`, `src/server/tasks/implement.ts` (implementPrompt, notes), `src/server/review/jobs.ts`, `src/server/tasks/loop.ts`, `src/server/tasks/tasks.ts` (pin at Build), migration `0NN_task_workflow.sql`, `tests/support/fake-claude.ts`, tests | AW1, gate results |
+| AW2 Lead steps (the reshaped AW2 is built as writing-subagents.md AW2a to AW2c; the step notes of section 3.8 and the lead model of section 3.3 are not built; user decision of 2026-12-12: the lead keeps the profile model) | implementer-xhigh | `src/server/review/claude.ts` (ImplementSpec, implementArgs, childEnv), `src/server/review/stream.ts`, `src/shared/run-log.ts`, `src/server/tasks/implement.ts` (implementPrompt, notes), `src/server/review/jobs.ts`, `src/server/tasks/loop.ts`, `src/server/tasks/tasks.ts` (pin at Build), migration `0NN_task_workflow.sql`, `tests/support/fake-claude.ts`, tests | AW1, gate results |
 | AW3 Workflows UI and Build select (the Build select with the preset and the Task header are built as writing-subagents.md AW3a) | implementer | settings routes and config schema (`workflows`), `GET /api/tasks/agents`, `src/web` Settings > Tasks > Workflows, Build form select, Task header, `tests/web`, `tests/e2e/task-workflow.e2e.ts`, screenshots, README | AW2 |
 | AW4 Project agents and trust | implementer-xhigh | `src/server/tasks/agents.ts` (read at the base commit), migration `0NN_repo_agents.sql`, repository settings routes and UI, Build check, tests, screenshots | AW3 |
 | AW5 Docs | implementer | `BRIEF.md` 3.5 (implement bullet) and the Task runs bullet, `spec.md` 6.19.2 and a new section 6.29, `docs/plans/review-v2/task-subagents.md` point 2, `docs/smoke-task.md` part W, `CHANGELOG.md` | AW3 (then AW4) |

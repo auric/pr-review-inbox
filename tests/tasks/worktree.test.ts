@@ -244,7 +244,12 @@ describe("task worktree", () => {
       expect(await headOf(again)).toBe(s.base);
       expect((await git(["-C", wt.repo, "rev-parse", "HEAD"], { env: s.r.env })).trim()).toBe(s.base);
       expect(await status(again)).toEqual([]);
-      // Plain git reads no config.worktree, so it shows the hidden files as deleted, and nothing else.
+      // Plain git with the worktree index sees the skip-worktree bits, so the hidden files do not show.
+      const { GIT_INDEX_FILE: scratch, ...own } = s.r.env;
+      expect(scratch).toBeTruthy();
+      expect(await git(["-C", wt.repo, "status", "--porcelain"], { env: own })).toBe("");
+      expect(await git(["-C", wt.repo, "describe", "--always", "--dirty"], { env: own })).not.toContain("-dirty");
+      // Control: the fixture scratch index has no skip-worktree bits, so the hidden files show as deleted, and nothing else.
       const plain = (await git(["-C", wt.repo, "status", "--porcelain"], { env: s.r.env })).trimEnd().split("\n");
       expect(plain.sort()).toEqual(HIDDEN.map((p) => ` D ${p}`).sort());
       // GitPython is optional. The test installs nothing.

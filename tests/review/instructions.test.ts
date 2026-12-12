@@ -428,6 +428,36 @@ describe("changed folders", () => {
     expect(await changedFolders(t.bare, t.env, "0".repeat(40), ["c/1.ts"])).toEqual([]);
     expect(await changedFolders(t.bare, t.env, t.commit, [])).toEqual([]);
   });
+
+  // code.claude.com/docs/en/memory, "When Claude Code reads AGENTS.md": AGENTS.md loads only when no CLAUDE.md exists.
+  test("a folder AGENTS.md loads only when the folder has no CLAUDE.md, with the same scope, imports, caps, and gaps", async () => {
+    const t = await tree("scoped-agents", {
+      "a/AGENTS.md": "A-AGENTS. @../shared.md\n",
+      "b/CLAUDE.md": "B-CLAUDE\n",
+      "b/AGENTS.md": "B-AGENTS\n",
+      "c/CLAUDE.md": "x".repeat(FILE_CAP + 1),
+      "c/AGENTS.md": "C-AGENTS\n",
+      "d/AGENTS.md": "D-AGENTS. @../shared.md\n",
+      "e/AGENTS.md": "x".repeat(FILE_CAP + 1),
+      "shared.md": "SHARED\n",
+    });
+    const scoped = await changedFolders(t.bare, t.env, t.commit, ["a/1.ts", "b/1.ts", "c/1.ts", "d/1.ts", "e/1.ts", "f/1.ts"]);
+    expect(scoped).toEqual(["a", "b", "c", "d", "e"]);
+    const b = await buildInstructions({ target: treeReader(t.bare, t.env, t.commit), scoped, clone: null, local: [], extra: "" });
+    expect(b.files.map((f) => [f.path, f.scope, f.importedBy ?? null])).toEqual([
+      ["a/AGENTS.md", "a", null],
+      ["shared.md", "a", "a/AGENTS.md"],
+      ["b/CLAUDE.md", "b", null],
+      ["d/AGENTS.md", "d", null],
+    ]);
+    expect(b.text).toContain("## From the target branch: a/AGENTS.md (applies to a/**)");
+    for (const gone of ["B-AGENTS", "C-AGENTS"]) expect(b.text).not.toContain(gone);
+    // A CLAUDE.md that exists but does not load still counts.
+    expect(b.notLoaded).toEqual([
+      "c/CLAUDE.md from the target branch (the file is over 64 KB)",
+      "e/AGENTS.md from the target branch (the file is over 64 KB)",
+    ]);
+  });
 });
 
 describe("global file", () => {
