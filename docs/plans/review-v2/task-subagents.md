@@ -1,6 +1,6 @@
 # Subagents in task steps
 
-Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 passed on 2026-11-13 with CLI 2.1.323. Point 2 is designed in writing-subagents.md (2026-12-11) and is not built. Its gate is the planned Gate B41.
+Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed and built in WP-SA1 (2026-11-10). Gate B35 passed on 2026-11-13 with CLI 2.1.323, and again on 2026-12-11 with CLI 2.1.339 and 2.1.345. Point 2 is designed in writing-subagents.md (2026-12-11) and is not built. Its gate is Gate B41 with new runs of B35 and B36. All three passed on 2026-12-11 with CLI 2.1.339 and 2.1.345. The user answered yes on 2026-12-11 (writing-subagents.md section 12).
 
 ## Design (WP-SA1, 2026-11-10)
 
@@ -14,7 +14,7 @@ Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed a
 - The explorer is opt-in. `TaskRunStart.explorer` and `ImplementSpec.explorer` are optional. Only the interview, the spec run, and every implement-kind run set them. The plan check (spec.md section 6.22.5, not built) sets none, so it gets no Agent tool.
 - The agents file is in the run folder `<dataDir>/runs/<run>/app`, outside the cwd, and the run end deletes it. Gate B4: subagent meta and output files go to the per-cwd folders, and the run end deletes them (removeCwdFolders).
 - The run log needs no UI change. The stream parser nests by `parent_tool_use_id`, and the task view uses the same RunLog tree. The parser marks rl-explorer as an app agent, not as a built-in agent.
-- Gate B35 (integration-check.md U82) passed in run 2 on 2026-11-13 with CLI 2.1.323. A write run as `--agent rl-main` keeps the facts of the same run without it.
+- Gate B35 (integration-check.md U82) passed in run 2 on 2026-11-13 with CLI 2.1.323, and in runs 3 and 4 on 2026-12-11 with CLI 2.1.339 and 2.1.345. A write run as `--agent rl-main` keeps the facts of the same run without it.
 
 ## Facts
 
@@ -35,5 +35,5 @@ Status: user decisions of 2026-11-04 against main b88d1af. Point 1 is designed a
 ## Packages
 
 - WP-SA1 (implementer-xhigh): point 1. A Plan step first decides how an implement step restricts Agent to `rl-explorer` (a main agent definition with `Agent(rl-explorer)`, or another way), and the spec and AC changes. Tests with the fake claude. A step log shows subagent calls nested under their parent.
-- Gate B35 (user, real CLI): the facts of the WP-SA1 design (integration-check.md U82). It passed on 2026-11-13 with CLI 2.1.323.
-- The point 2 gate (user, real CLI) is the planned Gate B41 (writing-subagents.md section 7).
+- Gate B35 (user, real CLI): the facts of the WP-SA1 design (integration-check.md U82). It passed on 2026-11-13 with CLI 2.1.323, and again on 2026-12-11 with CLI 2.1.339 and 2.1.345.
+- The point 2 gate (user, real CLI) is Gate B41 (writing-subagents.md section 7), with new runs of B35 and B36. All three passed on 2026-12-11 with CLI 2.1.339 and 2.1.345 (integration-check.md).

@@ -1,6 +1,6 @@
 # Agent workflows in Build a Jira task
 
-Status: design of 2026-11-11 against main 8958774 plus WP-R1a (b103a48). Not built. AW0 (the Gate B35 and B36 script) and AW1 (the agent file library, spec.md section 6.29, AC-B231 to AC-B239) are code complete. Gates B35 and B36 passed in run 2 on 2026-11-13 with CLI 2.1.323. writing-subagents.md (2026-12-11) joins this design with point 2 of task-subagents.md and plans the delta Gate B41. User scope of 2026-11-11: the user sets up the workflow from agent files in the user's Claude config folder or in the project folder; the lead-and-agents workflow is one shipped preset. User answers of 2026-11-11: option C (one lead per Claude step); project agents in release 2; the preset lead may edit files (Q5 differs from the recommendation); all other recommendations accepted (Q1 to Q4, Q6 to Q15).
+Status: design of 2026-11-11 against main 8958774 plus WP-R1a (b103a48). Not built. AW0 (the Gate B35 and B36 script) and AW1 (the agent file library, spec.md section 6.29, AC-B231 to AC-B239) are code complete. Gates B35 and B36 passed in run 2 on 2026-11-13 with CLI 2.1.323. writing-subagents.md (2026-12-11) joins this design with point 2 of task-subagents.md and plans the delta Gate B41. B35, B36, and B41 passed on 2026-12-11 with CLI 2.1.339 and 2.1.345, and the user answered yes (writing-subagents.md section 12). User scope of 2026-11-11: the user sets up the workflow from agent files in the user's Claude config folder or in the project folder; the lead-and-agents workflow is one shipped preset. User answers of 2026-11-11: option C (one lead per Claude step); project agents in release 2; the preset lead may edit files (Q5 differs from the recommendation); all other recommendations accepted (Q1 to Q4, Q6 to Q15).
 
 ## Summary
 
@@ -240,7 +240,7 @@ Workflow save checks:
 
 ### 4.2 New risks and limits
 
-- R1. Subagents may not inherit the run limits: cwd confinement, allow rules, and shell rules. Gate B36 (U83 to U86) checks this. If U83, U84, or U85 fails, the app refuses agents that write files or run commands ("Agents that write files wait for a Claude Code check."), and only read-only agents run. Run 1 (CLI 2.1.322): U85 failed only on gate bugs (the `touch` command and the event parent), and every refusal held. Run 2 (2026-11-13, CLI 2.1.323) passed U83 to U86. writing-subagents.md plans the delta Gate B41. Writer agents also need the cleanup of the subagent output folders; the app now does it at the run end.
+- R1. Subagents may not inherit the run limits: cwd confinement, allow rules, and shell rules. Gate B36 (U83 to U86) checks this. If U83, U84, or U85 fails, the app refuses agents that write files or run commands ("Agents that write files wait for a Claude Code check."), and only read-only agents run. Run 1 (CLI 2.1.322): U85 failed only on gate bugs (the `touch` command and the event parent), and every refusal held. Run 2 (2026-11-13, CLI 2.1.323) passed U83 to U86. Runs 3 and 4 (2026-12-11, CLI 2.1.339 and 2.1.345) passed them again, and the delta Gate B41 of writing-subagents.md passed. Writer agents also need the cleanup of the subagent output folders; the app now does it at the run end.
 - R2. A file field could lift a limit: permissionMode, hooks, inline mcpServers, isolation, or memory. The app writes only the kept keys (section 3.6).
 - R3. A subagent with the Agent tool can start any type (D3). Every agent gets Agent in disallowedTools, and the run sets depth 1 (U89).
 - R4. The lead can try to set a model or effort on an Agent call (D4). The deny rules of Gate B38 block it without a hook. The lead does not retry a refused call, so that agent step is lost. The lead line forbids the parameters, and a Log note records each refusal.
@@ -320,7 +320,7 @@ Smallest first release: AW0, the gate run, AW1, AW2, and AW3. With them, the use
 - A deny rule wins over every allow rule (V5; claude.ts:529-530).
 - `--agents` outranks the `.claude/agents` and `~/.claude/agents` files (D5). The app definition wins a name clash with a file on disk (U88 confirms).
 - One step is one CLI process and one slot (jobs.ts:1511; spec.md section 6.26).
-- Gate B36 run 2 (2026-11-13, CLI 2.1.323) verified subagent inheritance of `--restricted`, allow rules, and shell rules (U83 to U85 PASS). Not verified: turn counting (U92) and advisor inheritance (U95) are INFO only. writing-subagents.md plans the delta Gate B41.
+- Gate B36 run 2 (2026-11-13, CLI 2.1.323) verified subagent inheritance of `--restricted`, allow rules, and shell rules (U83 to U85 PASS). Not verified: turn counting (U92) and advisor inheritance (U95) are INFO only. Runs 3 and 4 (2026-12-11, CLI 2.1.339 and 2.1.345) passed U83 to U85 again. The delta Gate B41 of writing-subagents.md passed on the session flags.
 
 ## 10. Open questions
 

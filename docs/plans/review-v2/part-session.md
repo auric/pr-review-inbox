@@ -407,7 +407,7 @@ The checks stay as they are. The undo touches only the problem paths. The app fi
 
 - The main thread of the part session is the lead of agent-workflow.md. It can use the pinned workflow of the task (task.workflow_json).
 - Build, fix, and message runs use the workflow. Resolve runs, the critic, and the own review never use it.
-- Gate B36 passed for agents that write files or run commands on 2026-11-13 with CLI 2.1.323. writing-subagents.md plans the delta Gate B41. B37 adds one check: a resume keeps the limits of the agents file (U108).
+- Gate B36 passed for agents that write files or run commands on 2026-11-13 with CLI 2.1.323. B35, B36, and the delta Gate B41 of writing-subagents.md passed on 2026-12-11 with CLI 2.1.339 and 2.1.345. B37 adds one check: a resume keeps the limits of the agents file (U108).
 - Gate B38 (2026-11-14, CLI 2.1.323, integration-check.md): the deny rules `Agent(model:*)` and `Agent(effort:*)` pin each subagent to the model and effort of its definition. The CLI refuses the whole Agent call with a per-call model or effort. It does not remove the parameter.
 - B38.model.retry: the lead does not retry after a refusal, so that agent step is lost. So each lead with the Agent tool needs a line that forbids the per-call model and effort.
 - B38.effort-level (INFO, a run without the deny rules): a per-call model keeps the pinned effort of the definition. A per-call effort replaces it.- agent-workflow.md rejected option B for four reasons. This design answers each one:
