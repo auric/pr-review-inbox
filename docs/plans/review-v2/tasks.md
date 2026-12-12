@@ -546,6 +546,7 @@ A medium or large plan can go to colleagues first as a spec PR. The spec PR is a
 - SP-2. Plan edits (implementer-xhigh): the checkGate spec branch, no Bash, CheckOptions.only, the docs sync. AC-SP11. Control mutations: drop the `only` rule; skip the docs sync. Built (2026-12-12).
 - SP-3. Web, e2e, docs (implementer; skills shadcn, vercel-react-best-practices, web-design-guidelines): the radios for medium and large, the spec part row and primaries, the step strip, tests/e2e/task-spec-pr.e2e.ts, screenshots, README, CHANGELOG. AC-SP2, AC-SP12. Control mutation: show the radios for small. Built (2026-12-12).
 - SP-4. Changed parts from the target (implementer; user answers of 2026-12-12, spec-pr-path.md section 10): an update that merges other parts makes the spec part wait with the reason error/plan_parts. Continue and a plan edit answer 409. The build driver sets the reason again after Stop and Resume. Drop clears the reasons of its part. A demo task with a spec PR and the README image task-spec-pr. AC-SP13. Built (2026-12-12).
+- SP-5. Early start and merged plan (implementer; user answers 4 and 5 of 2026-12-12, spec-pr-path.md section 10): Drop of a declined spec part moves a ready early code part 1 with no PR to the target. Resume after a merge of the spec PR syncs docs_json from the target head, or sets the reason of SP-4 when the parts changed. AC-SP14. Built (2026-12-12).
 - Gate US-P (user): docs/smoke-task.md part SP. Open.
 
 ### Task builder v2 (spec.md section 6.33, docs/plans/task-builder-v2.md)

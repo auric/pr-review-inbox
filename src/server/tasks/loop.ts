@@ -784,8 +784,9 @@ const Q = {
   partBase: "UPDATE task_part SET base_commit = $base, updated_at = $now WHERE id = $id",
   override: "UPDATE task_part SET override = 1, updated_at = $now WHERE id = $id AND state = 'planned'",
   // self-approved-plans.md section 5.8: the planned parts on top of a dropped part build on the part below it, else on the target.
+  // spec-pr-path.md SP-5: $early also moves a ready part with no PR yet. Its base commit stays.
   repoint: `UPDATE task_part SET after_part = $to, base_branch = COALESCE((SELECT branch FROM task_part WHERE id = $to), $target),
-    updated_at = $now WHERE task = $task AND after_part = $from AND state = 'planned'`,
+    updated_at = $now WHERE task = $task AND after_part = $from AND (state = 'planned' OR ($early = 1 AND state = 'self_reviewed'))`,
   repoBase: "UPDATE task_repo SET base_commit = $base WHERE id = $id",
   repoPin: "UPDATE task_repo SET pinned = $pinned, base_commit = $base WHERE id = $id",
   prBase: "UPDATE task_pr SET base_commit = $base, head = $head WHERE part = $part AND task_repo = $repo",
@@ -2280,12 +2281,13 @@ export function createLoop(opts: LoopOptions) {
   // source, so a lost sync after an earlier commit comes back with the next one. Commits that others push to the spec branch are not in
   // HEAD, and the push of the part refuses them (push.ts staleText). merged: an update merged the target into HEAD. A merge that changes the
   // parts or the Outside Claude list (Q5) leaves docs_json as it is, because the code parts follow the stored parts. Then it returns false.
-  async function syncPlan(c: Ctx, merged = false): Promise<boolean> {
+  // rev: SP-5 reads the fetched target head after a merge of the spec PR.
+  async function syncPlan(c: Pick<Ctx, "db" | "id" | "wt" | "specDir" | "docs">, merged = false, rev = "HEAD"): Promise<boolean> {
     const docs = docsOf(taskRow(c.db, c.id) as TaskRow) as Docs;
     const texts: Partial<Record<TaskDoc, string>> = {};
     for (const n of levelDocs(docsLevel(docs))) {
       if (n === "card") continue;
-      const head = await wtGit(c.wt, ["show", `HEAD:${specPath(c.specDir, n)}`]).catch(() => null);
+      const head = await wtGit(c.wt, ["show", `${rev}:${specPath(c.specDir, n)}`]).catch(() => null);
       const text = head?.replaceAll("\r\n", "\n");
       if (text !== undefined && text !== docs[n]) texts[n] = text;
     }
@@ -2299,11 +2301,16 @@ export function createLoop(opts: LoopOptions) {
   // spec-pr-path.md SP-4: the reason of a built spec part whose HEAD holds other parts or another Outside Claude list than docs_json. A
   // Stop clears the reason, so the build driver checks again at its start. Only an update brings such a HEAD, because planGate refuses
   // every plan edit that changes the parts. null: no such spec part, or no worktree. The pre-flight and the build then report a git fault.
+  // SP-5 (user answer 2026-12-12): after a merge of the spec PR, code part 1 branches from the target (startPart). So before that start,
+  // docs_json takes the plan files of the fetched target head, or the spec part waits when they hold other parts. A failed fetch skips
+  // this, and startPart then reports it.
   async function planMoved(db: Database, t: TaskRow): Promise<TaskBlocked | null> {
-    const part = parts(db, t.id).find((p) => p.kind === "spec" && BUILT_PARTS.has(p.state));
+    const all = parts(db, t.id);
+    const part = all.find((p) => p.kind === "spec" && (BUILT_PARTS.has(p.state) || p.state === "merged"));
     const docs = docsOf(t);
     const base = part && baseOf(t, part);
     if (!part || !docs || !base) return null;
+    if (part.state === "merged" && !all.some((p) => p.after_part === part.id && p.state === "planned")) return null;
     const wt = await openWorktree({
       dataDir,
       db,
@@ -2315,10 +2322,23 @@ export function createLoop(opts: LoopOptions) {
       base,
     }).catch(() => null);
     if (!wt) return null;
+    const specDir = part.spec_dir ?? t.spec_dir;
+    const text = planMovedText(t.target_branch, t.key);
+    const blocked: TaskBlocked = { kind: "error", cause: "plan_parts", step: null, part: part.id, text };
+    if (part.state === "merged") {
+      const main = taskRepos(db, t).find((r) => r.role === "main") as TaskRepoRow;
+      const at = { row: main, project: t.project, repo: t.repo, base: t.target_branch } as UpdateRepo;
+      const rev = await review
+        .taskRemote(t.project, t.repo)
+        .then((remote) => fetchBase(dataDir, t.id, at, remote))
+        .catch(() => null);
+      if (!rev) return null;
+      return (await syncPlan({ db, id: t.id, wt, specDir, docs }, true, rev)) ? null : blocked;
+    }
     const doc = tickDoc(docsLevel(docs));
-    const head = await wtGit(wt, ["show", `HEAD:${specPath(part.spec_dir ?? t.spec_dir, doc)}`]).catch(() => null);
+    const head = await wtGit(wt, ["show", `HEAD:${specPath(specDir, doc)}`]).catch(() => null);
     if (head === null || !moved(docs, doc, head.replaceAll("\r\n", "\n"))) return null;
-    return { kind: "error", cause: "plan_parts", step: null, part: part.id, text: planMovedText(t.target_branch, t.key) };
+    return blocked;
   }
 
   // Saves the uncommitted changes as a patch, then returns the worktree to its last commit (spec.md section 6.7, Continue). Several
@@ -4247,22 +4267,27 @@ export function createLoop(opts: LoopOptions) {
     return version;
   }
 
-  // A started part on top of part, which drop and Skip refuse (spec.md section 6.20.7).
+  // A started part on top of part, which drop and Skip refuse (spec.md section 6.20.7). spec-pr-path.md SP-5: a code part that started
+  // early on the spec branch ("Start without approval") moves with the spec part (repoint) when it is ready, has no PR, and runs no step.
+  // A PR on the spec branch still refuses, because only a click on the server moves that PR.
   function upperOf(db: Database, t: TaskRow, part: PartRow): string | null {
     const all = parts(db, t.id);
     const names = partNames(t.key, all);
     const name = (p: PartRow) => names.get(p.id)?.text ?? t.key;
-    const upper = all.find(
+    const above = all.filter(
       (p) => p.after_part === part.id && p.base_commit !== null && p.base_branch === part.branch && STARTED.has(p.state),
     );
-    return upper ? `${name(upper)} builds on ${name(part)}. Move or drop ${name(upper)} first.` : null;
+    const upper = above.find((p) => part.kind !== "spec" || p.state !== "self_reviewed");
+    if (upper) return `${name(upper)} builds on ${name(part)}. Move or drop ${name(upper)} first.`;
+    return above.some((p) => !partIdle(db, t.id, p.id)) ? BUSY : null;
   }
 
   // self-approved-plans.md section 5.8 (D4): after a Skip or a Drop in a stack plan, each planned part on top of the part builds on the
   // part below it. A task with sub-tasks keeps the base start of spec.md section 6.20.7. In the transaction of ABANDON.
   function repoint(db: Database, t: TaskRow, part: PartRow) {
     if (t.subtasks === 1 || !partsPlan(t)) return;
-    db.query(Q.repoint).run({ task: t.id, from: part.id, to: part.after_part, target: t.target_branch, now: now() });
+    const early = part.kind === "spec" ? 1 : 0;
+    db.query(Q.repoint).run({ task: t.id, from: part.id, to: part.after_part, target: t.target_branch, early, now: now() });
   }
 
   // Skip and Start again (part-session.md section 9.3.2): the reasons of the part go, from its row and from the task when the first reason

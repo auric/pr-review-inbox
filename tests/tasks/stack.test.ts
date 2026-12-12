@@ -717,6 +717,18 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
   );
 
   test(
+    "spec-pr-path.md SP-5: a started part with no PR still holds a declined lower part that is no spec part",
+    async () => {
+      const s = await setup({ openB: false });
+      expect(s.part(s.pB).state).toBe("self_reviewed");
+      s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pA });
+      expect((s.loop.drop(s.db, s.task, s.pA, version(s)) as ApiError).error).toBe("ABC-12 builds on ABC-11. Move or drop ABC-12 first.");
+      expect([s.part(s.pA).state, s.part(s.pB).base_branch]).toEqual(["declined", A]);
+    },
+    SLOW,
+  );
+
+  test(
     "the routes: zod inputs, the 409 sentences, and the Diff tab from the base commit of the part",
     async () => {
       const s = await setup();

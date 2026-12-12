@@ -3804,7 +3804,7 @@ done now has edges to other states, so failed is the only terminal of the task m
 
 ### 6.36 Spec PR path: a plan review as a spec part (docs/plans/review-v2/spec-pr-path.md, user answers of 2026-12-11)
 
-The design file holds the full transition tables, the build details, the evidence, and the work packages SP-D to SP-4. This section holds the decisions and the acceptance criteria. SP-1 to SP-4 are built. Gate US-P is open.
+The design file holds the full transition tables, the build details, the evidence, and the work packages SP-D to SP-5. This section holds the decisions and the acceptance criteria. SP-1 to SP-5 are built. Gate US-P is open.
 
 #### 6.36.1 Decisions
 
@@ -3830,7 +3830,7 @@ The design file holds the full transition tables, the build details, the evidenc
   - The spec PR has no "Let Claude fix the build". The route answers 409 "Claude changes only the plan of a spec PR, so it does not fix its build.".
   - The notification of the approval: "Colleagues approved the plan of <KEY>. Part 1 starts.".
 - An update of the spec part from the target syncs docs_json with the merged plan files. It syncs only when the parts and the Outside Claude list stay. A merge that changes them leaves docs_json as it is.
-- SP-4 (user answer of 2026-12-12): after such a merge, the spec part waits with the reason "Needs you: <target> changed the parts of the plan of <KEY>. Stop the task, or build without a spec PR." The code parts do not start. A plan edit answers 409 with the reason text. Continue answers 409 "Continue cannot take the changed parts of the plan. Stop the task, or build without a spec PR.". The exits are "Build without a spec PR" and Stop. An open spec PR takes no drop or skip, so its view adds "Decline the spec PR in <forge> first. Then build without it." and offers "Go to the spec PR". The row of the spec part shows the reason text with the same first exit. After a Stop and a Resume, the build driver sets the reason again while the spec part is built and not merged. After a merge of the spec PR, Stop and Resume build code part 1 with the stored plan.
+- SP-4 (user answer of 2026-12-12): after such a merge, the spec part waits with the reason "Needs you: <target> changed the parts of the plan of <KEY>. Stop the task, or build without a spec PR." The code parts do not start. A plan edit answers 409 with the reason text. Continue answers 409 "Continue cannot take the changed parts of the plan. Stop the task, or build without a spec PR.". The exits are "Build without a spec PR" and Stop. An open spec PR takes no drop or skip, so its view adds "Decline the spec PR in <forge> first. Then build without it." and offers "Go to the spec PR". The row of the spec part shows the reason text with the same first exit. After a Stop and a Resume, the build driver sets the reason again while the spec part is built and not merged. SP-5 (user answers of 2026-12-12): after "Start without approval", Drop of the declined spec part moves code part 1 to the target when it is ready, has no PR, and runs no step. A code PR on the spec branch keeps the 409. After a merge of the spec PR, the build driver reads the plan files of the target before code part 1 starts. docs_json takes them when the parts and the Outside Claude list stay. Else the spec part waits with the same reason, and Stop is the exit.
 
 #### 6.36.2 Acceptance criteria
 
@@ -3847,6 +3847,7 @@ The design file holds the full transition tables, the build details, the evidenc
 11. AC-SP11. A plan-edit run changes only spec_dir. It has no Bash, runs no command and no own review, and docs_json follows its commit. A part list change is refused.
 12. AC-SP12. The SP-3 model tests and the e2e test pass.
 13. AC-SP13. An update that merges other parts from the target sets the reason of SP-4. A plan edit and Continue answer 409, and no code part starts. Stop and Resume set the reason again. Skip, or Drop after a decline, clears it, and code part 1 builds on the target. The view and the row of the spec part offer "Build without a spec PR", or "Go to the spec PR" with the decline detail while the spec PR is open.
+14. AC-SP14. After "Start without approval" and a decline, Drop of the spec part moves a ready code part 1 with no PR to the target, and its PR targets the target. A code PR on the spec branch keeps the 409. Resume after a merge syncs docs_json from the target head when the parts stay, and sets the reason of SP-4 when they changed.
 
 ## 7. UX rules check
 

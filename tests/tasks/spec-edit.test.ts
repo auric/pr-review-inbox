@@ -16,6 +16,7 @@ import { staleText } from "../../src/server/tasks/push";
 import { partDir } from "../../src/server/tasks/worktree";
 import type { ReplyPayload } from "../../src/shared/review";
 import { stepDetail } from "../../src/shared/task";
+import { forgeMerge } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
 import { endTest, KEY, LEVEL_FILES, NAMES, PLAN, partOf, planned, SLOW, SPEC, SPEC_BRANCH, spySpawn, TITLE } from "./spec-fixture";
 import { remoteCommit } from "./update-fixture";
@@ -526,6 +527,150 @@ describe("an update of the spec part that merges plan changes from the target (s
       expect(partOf(after, 1).state).not.toBe("planned");
       expect(blockedOf(s)?.cause).not.toBe("plan_parts");
       expect(s.w.writes).toHaveLength(1);
+    },
+    SLOW,
+  );
+});
+
+// spec-pr-path.md SP-5 (user answers 2026-12-12): Build without a spec PR after "Start without approval", and Resume after a merge of the
+// spec PR.
+describe("SP-5: an early code part and a merged spec PR (spec-pr-path.md SP-5)", () => {
+  test(
+    "after Start without approval, a decline and Build without a spec PR move code part 1 to the target, and the task reaches ready",
+    async () => {
+      // The target holds an older brief, so the spec part has a change, and the merge of part four from the target stays clean.
+      const old = (MEDIUM.brief as string).replace("Echo: change the title line.", "Echo: keep the title line.");
+      expect(old).not.toBe(MEDIUM.brief);
+      const s = await planned({ size: "medium", main: { [BRIEF]: old } });
+      expect((await s.approve({ size: "medium", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      expect([opened.status, partOf(opened.body, 0).state]).toEqual([200, "pr_open"]);
+      const code = partOf(opened.body, 1);
+      expect((await s.post(`/parts/${code.id}/start`, { override: true })).status).toBe(202);
+      const early = partOf(await s.settle(), 1);
+      expect([early.state, early.baseBranch]).toEqual(["self_reviewed", SPEC_BRANCH]);
+
+      await remoteCommit(s.r, "main", { [BRIEF]: `${old}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", part: spec.id });
+      // The data guards stay: an open spec PR takes no Skip. A code part that has a PR on the spec branch or still builds holds the spec
+      // part, and so does a code part that runs a step.
+      expect(await s.post(`/parts/${spec.id}/skip`)).toMatchObject({ status: 409, body: { error: "This part has a PR." } });
+      await s.sync1(partOf(opened.body, 0).pr as number, partOf(opened.body, 0).pushed as string, { state: "DECLINED" });
+      expect([partOf(await s.get(), 0).state, blockedOf(s)?.cause]).toEqual(["declined", "plan_parts"]);
+      for (const state of ["pr_open", "implementing"]) {
+        s.db.query("UPDATE task_part SET state = $state WHERE id = $id").run({ id: code.id, state });
+        expect([state, await s.post(`/parts/${spec.id}/drop`)]).toMatchObject([
+          state,
+          { status: 409, body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` } },
+        ]);
+      }
+      s.db.query("UPDATE task_part SET state = 'self_reviewed' WHERE id = $id").run({ id: code.id });
+      const run = s.db
+        .query(
+          "INSERT INTO task_step (task, part, kind, state, ord, started_at) VALUES ($t, $p, 'instruct', 'running', 99, 1) RETURNING id",
+        )
+        .get({ t: s.task, p: code.id }) as { id: number };
+      expect(await s.post(`/parts/${spec.id}/drop`)).toMatchObject({
+        status: 409,
+        body: { error: "The build still ends its step. Try again when it ends." },
+      });
+      s.db.query("DELETE FROM task_step WHERE id = $id").run({ id: run.id });
+      expect(partOf(await s.get(), 1).baseBranch).toBe(SPEC_BRANCH);
+
+      // Build without a spec PR (Drop) clears the reason. Code part 1 keeps its work and the stored plan, and moves to the target.
+      expect((await s.post(`/parts/${spec.id}/drop`)).status).toBe(200);
+      const dropped = await s.settle();
+      expect([partOf(dropped, 0).state, partOf(dropped, 1).state, partOf(dropped, 1).baseBranch]).toEqual([
+        "abandoned",
+        "self_reviewed",
+        "main",
+      ]);
+      expect(partOf(dropped, 1).head).toBe(early.head);
+      expect(blockedOf(s)).toBeNull();
+      expect(docsNow(s).parsed.parts.length).toBe(3);
+      expect(await s.cacheGit(["show", `${early.head}:${BRIEF}`])).not.toContain("## Part 4:");
+
+      // Its PR targets the target, and the task is ready.
+      const pr = await s.post(`/parts/${code.id}/pr`, { reviewers: [] });
+      expect([pr.status, pr.body.state]).toEqual([200, "ready"]);
+      expect(s.w.prs.get(partOf(pr.body, 1).remotePr as number)?.toRef.id).toBe("refs/heads/main");
+    },
+    SLOW,
+  );
+
+  test(
+    "Resume after a merge: docs_json takes the plan files of the target, which holds a colleague commit, and code part 1 builds",
+    async () => {
+      const DESIGN = `${DIR}design.md`;
+      const s = await planned({ size: "large" });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      expect(opened.status).toBe(200);
+      expect((await s.post("/stop")).status).toBe(200);
+      // A colleague commit on the spec branch reaches the target with the merge, never HEAD of the spec part.
+      const design = `${LARGE.design}\nThe cache keeps one entry per user.\n`;
+      const head = await remoteCommit(s.r, SPEC_BRANCH, { [DESIGN]: design }, "Name the cache entry");
+      await forgeMerge(s.r, { target: "main", source: SPEC_BRANCH, squash: false });
+      await s.sync1(partOf(opened.body, 0).pr as number, head, { state: "MERGED" });
+      const stopped = await s.get();
+      expect([stopped.state, partOf(stopped, 0).state, partOf(stopped, 1).state]).toEqual(["stopped", "merged", "planned"]);
+      const version = docsNow(s).version;
+      expect(docsNow(s).design).toBe(LARGE.design);
+
+      expect((await s.post("/resume")).status).toBe(200);
+      const after = await s.settle();
+      expect([docsNow(s).design, docsNow(s).version, docsNow(s).parsed.parts.length]).toEqual([design, version + 1, 3]);
+      expect(readFileSync(specRepo(s, DESIGN), "utf8").replaceAll("\r\n", "\n")).toBe(LARGE.design as string);
+      expect(after.blocked).toBeNull();
+      expect([partOf(after, 1).state, partOf(after, 1).baseBranch]).toEqual(["self_reviewed", "main"]);
+      expect(s.w.writes).toHaveLength(1);
+
+      // Code part 1 started from the target, so a later change of the parts on the target sets no reason at the next start of a driver.
+      await remoteCommit(s.r, "main", { [TASKS]: `${LARGE.tasks}${PART_FOUR}` }, "Add part four");
+      expect((await s.post("/stop")).status).toBe(200);
+      expect((await s.post("/resume")).status).toBe(200);
+      await s.settle();
+      expect([blockedOf(s), docsNow(s).parsed.parts.length]).toEqual([null, 3]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Resume after a merge that holds other parts: the spec part waits with plan_parts again, and code part 1 does not start",
+    async () => {
+      const s = await planned({ size: "large", main: { [TASKS]: LARGE.tasks as string } });
+      expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      await remoteCommit(s.r, "main", { [TASKS]: `${LARGE.tasks}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", part: spec.id });
+      const merge = await forgeMerge(s.r, { target: "main", source: SPEC_BRANCH, squash: false });
+      expect(await s.remote(["show", `${merge.commit}:${TASKS}`])).toContain("## Part 4:");
+      await s.sync1(partOf(opened.body, 0).pr as number, partOf(opened.body, 0).pushed as string, { state: "MERGED" });
+      expect([partOf(await s.get(), 0).state, blockedOf(s)?.cause]).toEqual(["merged", "plan_parts"]);
+      const claude = s.claudeRuns();
+
+      // Before SP-5, Stop and Resume cleared the reason, and code part 1 built from the stored plan.
+      expect((await s.post("/stop")).status).toBe(200);
+      expect(blockedOf(s)).toBeNull();
+      expect((await s.post("/resume")).status).toBe(200);
+      const resumed = await s.settle();
+      expect(blockedOf(s)).toEqual({ kind: "error", cause: "plan_parts", step: null, part: spec.id, text: planMovedText("main", KEY) });
+      expect([resumed.state, partOf(resumed, 1).state, s.claudeRuns(), docsNow(s).parsed.parts.length]).toEqual([
+        "implementing",
+        "planned",
+        claude,
+        3,
+      ]);
+      // A merged spec PR takes neither Skip nor Drop, and Continue answers 409. Stop is the exit.
+      expect(await s.post(`/parts/${spec.id}/skip`)).toMatchObject({ status: 409, body: { error: "This part has a PR." } });
+      expect(await s.post("/resume")).toMatchObject({ status: 409, body: { error: PLAN_MOVED_GO } });
     },
     SLOW,
   );

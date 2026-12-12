@@ -4143,6 +4143,37 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     expect(rowOf(spec({ state: "declined", remotePr: 40 }))).toEqual([text, "You", "drop", "Build without a spec PR"]);
   });
 
+  // spec-pr-path.md SP-5 (user answer 2026-12-12): code part 1 started early on the spec branch and has no PR. The server drops a declined
+  // spec part then (loop.ts upperOf, repoint), so the plan part offers Build without a spec PR. An open spec PR is declined first.
+  test("SP-5, an early code part: a declined spec part offers Build without a spec PR, and an open one is declined first", () => {
+    const text = "Needs you: main changed the parts of the plan of ABC-10. Stop the task, or build without a spec PR.";
+    const early = code({ state: "self_reviewed", head: "c".repeat(40) });
+    const moved = (p: TaskPartDto) => specTask([p, early], { blocked: { kind: "error", cause: "plan_parts", step: null, part: 30, text } });
+    const acts = (v: TaskView) => [v.primary, ...v.more].map((a) => [a?.kind ?? null, a?.label ?? null, a?.part ?? null]);
+    const declined = moved(spec({ state: "declined", remotePr: 40, prState: "DECLINED" }));
+    for (const v of [focus(declined), subtaskView(declined, spec({ state: "declined" }), SUB_OPTS)])
+      expect([v.status, v.detail, acts(v)]).toEqual([
+        text,
+        null,
+        [
+          ["drop", "Build without a spec PR", 30],
+          ["stop", "Stop", null],
+        ],
+      ]);
+    expect(subtaskRows(declined, SUB_OPTS).map((r) => [r.label, r.action?.kind ?? null, r.action?.label ?? null])).toEqual([
+      ["ABC-10 (plan)", "drop", "Build without a spec PR"],
+      ["ABC-10", "open-pr", "Push and open the PR…"],
+    ]);
+    const open1 = focus(moved(open()));
+    expect([open1.detail, acts(open1)]).toEqual([
+      "Decline the spec PR in Forge first. Then build without it.",
+      [
+        ["go-pr", "Go to the spec PR", null],
+        ["stop", "Stop", null],
+      ],
+    ]);
+  });
+
   test("self_reviewed: Open the spec PR first, with Build without a spec PR", () => {
     const v = focus(specTask([spec({ state: "self_reviewed", head: "b".repeat(40) }), code()]));
     expect([v.status, v.primary?.kind, v.primary?.label, v.needsYou]).toEqual([
