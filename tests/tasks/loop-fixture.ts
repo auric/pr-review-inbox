@@ -177,6 +177,8 @@ export type Setup = {
   runLimits?: Partial<RunLimits>;
   // Settings > Tasks "Resume by itself after a usage limit" in config.json.
   usageResume?: boolean;
+  // The host platform that the loop sees. Absent: process.platform.
+  platform?: NodeJS.Platform;
   // part-session.md section 2.2: the gates of Gate B37 for the runner and the loop. Absent: SESSION_GATES.
   sessionGates?: typeof SESSION_GATES;
   // part-session.md section 2.19: "plan" stores the plan.md of a small task of before PS9. Absent: the card of a small task now.
@@ -238,7 +240,7 @@ export async function setup(o: Setup = {}) {
   const db = jobs.open() as Database;
   watched = db;
   const phases: PhaseStep[] = [];
-  const loop = createLoop({ review: jobs, settings, live, onPhase: (p) => phases.push(p) });
+  const loop = createLoop({ review: jobs, settings, live, onPhase: (p) => phases.push(p), ...(o.platform && { platform: o.platform }) });
   jobs.onStop(() => loop.shutdown());
   cleanup.unshift(async () => {
     await jobs.stop();

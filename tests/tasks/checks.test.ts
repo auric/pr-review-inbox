@@ -13,7 +13,7 @@ import { writeConfig } from "../../src/server/config";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import { CHECK_KINDS, checkEnv, checkStep, envFault, hostProgram, runChecks, runCommand } from "../../src/server/tasks/checks";
-import { type BaseRun, baseRuns, checkFailure, onBase, quoteFound } from "../../src/server/tasks/loop";
+import { type BaseRun, baseRuns, checkFailure, fileLockHint, onBase, quoteFound } from "../../src/server/tasks/loop";
 import { saveRepoSettings } from "../../src/server/tasks/tasks";
 import { openWorktree, taskDir, type Worktree } from "../../src/server/tasks/worktree";
 import { stepDetail, TASK_CACHE_ENV, type TaskCommand } from "../../src/shared/task";
@@ -593,5 +593,32 @@ describe("kind order, skip after a failed build, and the env class (task-builder
     expect(quoteFound("\u001b[1mcannot find\u001b[0m", commands)).toBe(true);
     expect(quoteFound("cannot find -lcrypto", commands)).toBe(false);
     expect(quoteFound("   ", commands)).toBe(false);
+  });
+
+  test("fileLockHint: only the listed Windows file lock texts on a win32 host give the hint", () => {
+    const hint = (tail: string, platform: NodeJS.Platform = "win32") => fileLockHint([{ tail }], platform, "Run setup again");
+    for (const tail of [
+      "PermissionError: [WinError 5] Access is denied: 'build\\tmp' -> 'build\\out'",
+      "ACCESS IS DENIED.",
+      "OSError: [WinError 32] The process cannot access the file",
+      "The process cannot access the file because it is being used by another process.",
+      "Error: EBUSY: resource busy or locked, unlink 'a.dll'",
+      "Error: EPERM: operation not permitted, rename 'a' -> 'b'",
+    ])
+      expect(hint(tail)).toBe(
+        ' Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "Run setup again".',
+      );
+    for (const tail of [
+      "HTTP 403: Access denied",
+      "curl: (22) The requested URL returned error: 403 Access Denied",
+      "OSError: [WinError 53] The network path was not found",
+      "[WinError 50] The request is not supported",
+      "Error: EPERM: operation not permitted, open 'a.txt'",
+      "error TS2322: Type 'string' is not assignable",
+    ])
+      expect(hint(tail)).toBe("");
+    expect(hint("PermissionError: [WinError 5] Access is denied", "linux")).toBe("");
+    expect(hint("Error: EBUSY: resource busy or locked", "darwin")).toBe("");
+    expect(fileLockHint([{ tail: "ok" }, { tail: "Access is denied." }], "win32", "Continue")).toContain('Click "Continue".');
   });
 });

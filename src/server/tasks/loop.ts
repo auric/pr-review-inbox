@@ -581,6 +581,14 @@ export function quoteFound(quote: string, commands: readonly { tail: string }[])
   return q !== "" && commands.some((c) => norm(c.tail).includes(q));
 }
 
+// The error texts of a file that Windows holds locked: Win32 ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) as Python and
+// Windows print them, and the Node and Bun codes. Antivirus scans of new files cause them. A run again often passes.
+const FILE_LOCK = /access is denied|\bWinError (?:5|32)\b|being used by another process|\bEBUSY\b|EPERM: operation not permitted, rename/i;
+export function fileLockHint(commands: readonly { tail: string }[], platform: NodeJS.Platform, again: string): string {
+  if (platform !== "win32" || !commands.some((c) => FILE_LOCK.test(c.tail))) return "";
+  return ` Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "${again}".`;
+}
+
 // ps6-ps7-plan.md section 5, PS7a: the notes of a ci run, and the refusals of the ci route (section 3).
 export const CI_QUOTE_LOST = "The app did not find this line in the log.";
 export const CI_NO_CAUSE = "Claude gave no cause.";
@@ -1035,11 +1043,19 @@ type ChangedSub = { tree: RepoTree; base: string; head: string };
 
 // onPhase: each phase event of a build driver (part-session.md section 9.7, loop order). The tests read it.
 export type PhaseStep = { task: number; part: number; from: Phase; event: PhaseEvent["type"]; to: Phase };
-export type LoopOptions = { review: ReviewJobs; settings: Settings; live: Live; now?: () => number; onPhase?: (s: PhaseStep) => void };
+export type LoopOptions = {
+  review: ReviewJobs;
+  settings: Settings;
+  live: Live;
+  now?: () => number;
+  onPhase?: (s: PhaseStep) => void;
+  platform?: NodeJS.Platform;
+};
 
 export function createLoop(opts: LoopOptions) {
   const { review, settings, live } = opts;
   const now = opts.now ?? Date.now;
+  const platform = opts.platform ?? process.platform;
   const dataDir = review.dataDir;
   // One driver per task. It awaits each step and ends at the first blocked reason. spec.md section 6.20.6: the driver of a task with
   // sub-tasks builds up to buildsAtOnce parts at the same time, so the aborts of one task are a set.
@@ -2181,7 +2197,7 @@ export function createLoop(opts: LoopOptions) {
           kind: "red",
           cause: "checks",
           step: k.step,
-          text: `Needs you: the checks of part ${c.part.ord} stay red after ${fixTries} ${fixTries === 1 ? "try" : "tries"}.`,
+          text: `Needs you: the checks of part ${c.part.ord} stay red after ${fixTries} ${fixTries === 1 ? "try" : "tries"}.${fileLockHint(failed, platform, "Continue")}`,
         });
       }
       send(c, { type: "CHECKS_RED" }, { triesLeft: true });
@@ -2200,7 +2216,7 @@ export function createLoop(opts: LoopOptions) {
             kind: "red",
             cause: "check_env",
             step: r.step,
-            text: `Needs you: Claude says that the checks of part ${c.part.ord} fail outside the code: "${oneLine(cause.quote)}". Fix the computer or the command, then run the checks again.`,
+            text: `Needs you: Claude says that the checks of part ${c.part.ord} fail outside the code: "${oneLine(cause.quote)}". Fix the computer or the command, then run the checks again.${fileLockHint(failed, platform, "Run the checks again")}`,
           });
         patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, QUOTE_LOST] });
       }
@@ -2901,7 +2917,11 @@ export function createLoop(opts: LoopOptions) {
           kind: "red",
           cause: "setup",
           step: r.step,
-          text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.`,
+          text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.${fileLockHint(
+            r.commands.filter((x) => x.exit !== 0 && !x.skipped),
+            platform,
+            "Run setup again",
+          )}`,
         });
     }
     // A run again without a reset can write the same bytes, so its own made is empty. The setup rows after the restart mark still name the

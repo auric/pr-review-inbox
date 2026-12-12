@@ -1827,8 +1827,8 @@ test(
 );
 
 // spec.md section 6.7, Setup: the setup command of the tests below. Each run appends a line to setups.log in the test folder. Mode
-// venv writes .venv/ and build/, which no ignore rule covers. Mode ignored writes into ignored/. setup-mode.txt "fail" exits with 1, and
-// "hang" never ends.
+// venv writes .venv/ and build/, which no ignore rule covers. Mode ignored writes into ignored/. setup-mode.txt "fail" exits with 1,
+// "lock" prints a Windows file lock error and exits with 1, and "hang" never ends.
 const SETUP = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const dir = import.meta.dir;
@@ -1840,8 +1840,9 @@ for (const f of out) {
   writeFileSync(f, "made by setup\\n");
 }
 const mode = existsSync(join(dir, "setup-mode.txt")) ? readFileSync(join(dir, "setup-mode.txt"), "utf8").trim() : "ok";
+if (mode === "lock") console.error("PermissionError: [WinError 5] Access is denied: 'build\\\\tmp' -> 'build\\\\out'");
 if (mode === "hang") setInterval(() => {}, 1000);
-else process.exit(mode === "fail" ? 1 : 0);
+else process.exit(mode === "fail" || mode === "lock" ? 1 : 0);
 `;
 
 describe("commit only Claude's files and run setup again (spec.md section 6.7)", () => {
@@ -1966,6 +1967,29 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
       expect(s.flow()).toContain("review:review:ok");
       expect(s.part().state).toBe("self_reviewed");
       expect(s.t().state).toBe("implementing");
+    },
+    SLOW,
+  );
+
+  test(
+    "a red setup with a Windows file lock error adds the hint on a win32 host only",
+    async () => {
+      const lock =
+        ' Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "Run setup again".';
+      const win = await setup({ platform: "win32" });
+      withSetup(win, "venv");
+      writeFileSync(join(win.root, "setup-mode.txt"), "lock");
+      await win.build();
+      expect(win.blocked()?.text).toBe(`Needs you: the setup commands of part 1 failed. See why.${lock}`);
+      writeFileSync(join(win.root, "setup-mode.txt"), "fail");
+      expect(win.loop.resume(win.db, win.task, { version: win.t().version, option: "setup", part: win.part().id }).status).toBe(202);
+      await until(() => setups(win) === 2 && !win.loop.running(win.task));
+      expect(win.blocked()?.text).toBe("Needs you: the setup commands of part 1 failed. See why.");
+      const linux = await setup({ platform: "linux" });
+      withSetup(linux, "venv");
+      writeFileSync(join(linux.root, "setup-mode.txt"), "lock");
+      await linux.build();
+      expect(linux.blocked()?.text).toBe("Needs you: the setup commands of part 1 failed. See why.");
     },
     SLOW,
   );
