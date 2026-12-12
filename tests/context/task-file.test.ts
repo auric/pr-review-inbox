@@ -240,6 +240,120 @@ describe("task.md sections of the WP-JC1 fields (jira-context.md section 4.5)", 
   });
 });
 
+// jira-context.md section 3.7: the full texts of Duplicate and Cloners issues.
+const DUP = {
+  key: "ABC-33",
+  relation: "duplicate" as const,
+  text: "duplicates",
+  summary: "Flush stalls\nunder the lock",
+  status: "Done",
+  description: "Seen on the replica. ![trace.png](attachment:10002)",
+  comments: [{ author: "Alex Smith", created: "2026-01-08T10:00:00.000+0000", body: "Fixed by the flush." }],
+  commentsTotal: 4,
+  truncated: true,
+  format: "markdown" as const,
+};
+const CLONE = {
+  key: "ABC-34",
+  relation: "clone" as const,
+  text: "is cloned by",
+  summary: "Flush stalls in the replica worker",
+  status: null,
+  description: null,
+  comments: [],
+  commentsTotal: 0,
+  truncated: false,
+  format: "markdown" as const,
+};
+const LINKED_TEXT =
+  "### Duplicate ABC-33: Flush stalls under the lock\n\n- Link: ABC-12 duplicates ABC-33\n- Status: Done\n- The app cut this text at its size limits.\n\n#### Description\n\nSeen on the replica. (image: trace.png)\n\n#### Comments (1 of 4)\n\n##### Alex Smith, 2026-01-08T10:00:00.000+0000\n\nFixed by the flush.\n\n### Clone ABC-34: Flush stalls in the replica worker\n\n- Link: ABC-12 is cloned by ABC-34\n- Status: (none)\n\n#### Description\n\n(none)\n\n#### Comments (0 of 0)\n\n(none)\n\n";
+const withLinked = (t: string) => t.replace("### Comments (1 of 1)", `${LINKED_TEXT}### Comments (1 of 1)`);
+
+describe("task.md blocks of Duplicate and Cloners issues (jira-context.md section 3.7)", () => {
+  test("the blocks follow the Linked issues section, in stored order, with one-line heads and image names only", () => {
+    const { db, pr } = dbWith({ ...RICH, linkedFull: [DUP, CLONE] });
+    expect(text(db, pr)).toBe(withLinked(RICH_TEXT));
+  });
+
+  test("an old row without the field keeps its bytes; an empty list gives no block", () => {
+    const { db, pr } = dbWith(RICH, { ...ISSUE, key: "ABC-13", linkedFull: [] });
+    expect(text(db, pr)).toBe(`${RICH_TEXT}\n${BEFORE.replaceAll("ABC-12", "ABC-13")}`);
+  });
+
+  test("the read caps apply again at render: 3 issues, the newest 10 comments, and the description and comment cuts", () => {
+    const comments = Array.from({ length: CAPS.linkedComments + 2 }, (_, n) => ({ author: "A", created: `t${n}`, body: `c${n}` }));
+    const many = Array.from({ length: CAPS.linked + 2 }, (_, n) => ({ ...CLONE, key: `ABC-${60 + n}` }));
+    const { db, pr } = dbWith({
+      ...ISSUE,
+      linkedFull: [
+        {
+          ...DUP,
+          description: "d".repeat(CAPS.description + 5),
+          comments: [...comments, { author: "A", created: "z", body: "b".repeat(CAPS.comment + 5) }],
+        },
+        ...many,
+      ],
+    });
+    const lines = (text(db, pr) ?? "").split("\n");
+    expect(lines.filter((l) => /^### (Duplicate|Clone) /.test(l))).toEqual([
+      "### Duplicate ABC-33: Flush stalls under the lock",
+      "### Clone ABC-60: Flush stalls in the replica worker",
+      "### Clone ABC-61: Flush stalls in the replica worker",
+    ]);
+    expect(lines.filter((l) => l.startsWith("##### A, "))).toEqual([
+      ...Array.from({ length: CAPS.linkedComments - 1 }, (_, n) => `##### A, t${n + 3}`),
+      "##### A, z",
+    ]);
+    expect(lines).toContain(`#### Comments (${CAPS.linkedComments} of 4)`);
+    expect(lines).toContain("d".repeat(CAPS.description));
+    expect(lines).toContain("b".repeat(CAPS.comment));
+  });
+
+  test("the blocks of one issue share CAPS.linkedTotal characters; the cut starts at the comments and description of the last block", () => {
+    const comments = (n: number, tag: string) =>
+      Array.from({ length: n }, (_, c) => ({ author: "A", created: `${tag}${c}`, body: tag.repeat(CAPS.comment) }));
+    const one = { ...DUP, truncated: false, description: "p".repeat(10_000), comments: comments(2, "o"), commentsTotal: 2 };
+    const two = { ...CLONE, key: "ABC-35", description: "q".repeat(10_000), comments: comments(2, "t"), commentsTotal: 2 };
+    const three = { ...CLONE, key: "ABC-36", description: "r".repeat(20_000), comments: comments(4, "h"), commentsTotal: 4 };
+    const { db, pr } = dbWith({ ...ISSUE, linkedFull: [one, two, three] });
+    const out = text(db, pr) ?? "";
+    const blocks = out.slice(out.indexOf("### Duplicate ABC-33"), out.indexOf("### Comments (1 of 1)"));
+    expect(blocks.length).toBeLessThanOrEqual(CAPS.linkedTotal);
+    expect(blocks.length).toBeGreaterThan(CAPS.linkedTotal - 100);
+    const lines = blocks.split("\n");
+    // The first two blocks stay whole.
+    expect(lines).toContain("p".repeat(10_000));
+    expect(lines).toContain("q".repeat(10_000));
+    expect(lines.filter((l) => /^##### A, [ot]\d$/.test(l))).toHaveLength(4);
+    // The last block keeps its head lines, gets the cut line, and loses its comments and part of its description.
+    const last = blocks.slice(blocks.indexOf("### Clone ABC-36"));
+    expect(last).toStartWith(
+      "### Clone ABC-36: Flush stalls in the replica worker\n\n- Link: ABC-12 is cloned by ABC-36\n- Status: (none)\n- The app cut this text at its size limits.\n\n#### Description\n\nr",
+    );
+    expect(last).toContain("#### Comments (0 of 4)\n\n(none)");
+    expect(lines.find((l) => l.startsWith("r"))?.length).toBeLessThan(20_000);
+    expect(blocks.split("- The app cut this text at its size limits.")).toHaveLength(2);
+  });
+
+  test("a Build task gets the blocks in task.md; its sub-task sections leave them out", () => {
+    const { db } = dbWith();
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.query(
+      "INSERT INTO task_subtask (task, key, ord, summary, status, issue_json, links_json, read_at) VALUES (1, 'ABC-20', 0, 's', 'To Do', $json, '[]', 1000)",
+    ).run({ json: JSON.stringify({ ...RICH, key: "ABC-20", linkedFull: [DUP] }) });
+    const { files } = taskFileContext(db, null, {
+      id: 1,
+      key: "ABC-12",
+      origin_pr: null,
+      issue_json: JSON.stringify({ ...RICH, linkedFull: [DUP, CLONE] }),
+      created_at: 1000,
+      subtasks: 1,
+    });
+    expect(files.find((f) => f.name === "task.md")?.text).toBe(withLinked(RICH_TEXT));
+    expect(files.find((f) => f.name === "subtasks.md")?.text).not.toContain("ABC-33");
+  });
+});
+
 describe("taskParents", () => {
   let jira: FakeJira | undefined;
   afterEach(() => jira?.stop());

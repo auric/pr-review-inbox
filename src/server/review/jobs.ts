@@ -1138,11 +1138,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // docs/plans/review-v2/jira-context.md section 4.1 steps 1 to 4: the automatic task reads of a PR run. got: the result of each read
   // that ended. last: the time of the last end. Each stored result notifies, so the chips also show a result after the wait.
+  // deadline: the one timer of the task reads, the linked reads (section 3.7), and the parent reads.
   function startReads(j: Job) {
     const started = Date.now();
+    const deadline = AbortSignal.timeout(opts.jiraWaitMs ?? JIRA_WAIT_MS);
     const got = new Map<string, Awaited<AutoRead["done"]>>();
     let last = started;
-    const reads = autoFetch(j.db, j.pr, j.kind, settings).then((f) => ({
+    const reads = autoFetch(j.db, j.pr, j.kind, settings, deadline).then((f) => ({
       ...f,
       all: Promise.all(
         f.reads.map((r) =>
@@ -1154,7 +1156,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         ),
       ),
     }));
-    return { started, reads, got, last: () => last };
+    return { started, deadline, reads, got, last: () => last };
   }
 
   // jira-context.md section 4.1 steps 5 to 9 and section 4.6. One deadline covers the task reads and the parent reads. Cancel ends the
@@ -1163,15 +1165,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const f = await r.reads;
     if (j.cancelled) return null;
     j.abort = new AbortController();
-    const signal = AbortSignal.any([
-      j.abort.signal,
-      AbortSignal.timeout(Math.max(0, r.started + (opts.jiraWaitMs ?? JIRA_WAIT_MS) - Date.now())),
-    ]);
+    const signal = AbortSignal.any([j.abort.signal, r.deadline]);
     const late: string[] = [];
     let ms = 0;
     let parents: TaskParents | undefined;
     try {
       await within(f.all, signal).catch(() => undefined);
+      // A linked read that the deadline ends gives its issue in promise jobs only. One timer turn lets that issue write its row.
+      if (r.deadline.aborted && !j.cancelled) await Bun.sleep(0);
       ms = (r.got.size < f.reads.length ? Date.now() : r.last()) - r.started;
       // taskParents takes no signal, so each parent read races the rest of the deadline.
       const jira = async (): Promise<ContextSource | null> => {

@@ -5,10 +5,12 @@
 // 4.1, and 4.4). writeFetch() is the only writer of task_fetch rows. tasks.ts (Q.storeContext) is the only other writer of task_context.
 import type { Database } from "bun:sqlite";
 import { transition } from "xstate";
-import { type IssueContext, JIRA_KEY, type RunKind } from "../../shared/dto";
+import { type IssueContext, type IssueLinked, JIRA_KEY, type RunKind } from "../../shared/dto";
 import { log } from "../log";
+import { within } from "../review/notes";
 import type { Settings } from "../settings";
 import { type FetchState, fetchMachine } from "./fetch-machine";
+import { CAPS } from "./jira";
 import { ContextError, type ContextErrorKind, type ContextSource } from "./source";
 
 // Section 3.2: a run reads at most 3 keys. Section 3.1: text and failures get a new read after 5 minutes.
@@ -170,31 +172,71 @@ export function plan(db: Database, pr: number, kind: RunKind, now: number): { du
   };
 }
 
-// Section 4.2: the issue, then one read of its parent, else of its epic. A failed parent read stores parentIssue null. The eval
-// refetch (scripts/eval/refetch-tasks.ts) reads with it too.
-export async function readIssue(source: ContextSource, key: string): Promise<IssueContext> {
+// Section 3.7: the Jira link type names whose issues get a full read. The Data Center docs name the clone link type "Cloners". The Cloud
+// docs are not verified, so "Clones" matches too.
+export const LINKED_TYPES: Readonly<Record<string, IssueLinked["relation"]>> = {
+  Duplicate: "duplicate",
+  Cloners: "clone",
+  Clones: "clone",
+};
+
+// Section 3.7: one read of each Duplicate issue, then each Cloners issue, at most CAPS.linked, in parallel. A failed read, or a read that
+// did not end before until aborts, logs one line and leaves that issue out. Absent from the result: no such issue was read.
+export async function readLinked(
+  source: ContextSource,
+  issue: IssueContext,
+  until?: AbortSignal,
+): Promise<Pick<IssueContext, "linkedFull">> {
+  const picked: { key: string; text: string; relation: IssueLinked["relation"] }[] = [];
+  for (const relation of ["duplicate", "clone"] as const)
+    for (const r of issue.related ?? [])
+      if (r.name && LINKED_TYPES[r.name] === relation && r.key !== issue.key && !picked.some((p) => p.key === r.key))
+        picked.push({ key: r.key, text: r.text, relation });
+  const got = await Promise.all(
+    picked.slice(0, CAPS.linked).map(async (p): Promise<IssueLinked[]> => {
+      try {
+        if (until?.aborted) throw until.reason;
+        return [{ ...(await within(source.fetchLinked(p.key), until)), ...p }];
+      } catch (e) {
+        const why = until?.aborted ? "not read in time" : `failed: ${e instanceof ContextError ? e.message : (e as Error).name}`;
+        log(`Jira linked read of ${p.key} for ${issue.key} ${why}`);
+        return [];
+      }
+    }),
+  );
+  const linkedFull = got.flat();
+  return linkedFull.length ? { linkedFull } : {};
+}
+
+// Section 4.2: the issue, then one read of its parent, else of its epic, beside the reads of section 3.7. A failed parent read stores
+// parentIssue null. until: as in readLinked. The eval refetch (scripts/eval/refetch-tasks.ts) reads with it too.
+export async function readIssue(source: ContextSource, key: string, until?: AbortSignal): Promise<IssueContext> {
   const issue = await source.fetchIssue(key);
   const up = issue.parent ?? issue.epic;
-  if (!up) return issue;
-  try {
-    return { ...issue, parentIssue: await source.fetchParent(up) };
-  } catch (e) {
-    log(`Jira parent read of ${key} failed: ${e instanceof ContextError ? e.message : (e as Error).name}`);
-    return { ...issue, parentIssue: null };
-  }
+  const parent = async (): Promise<Pick<IssueContext, "parentIssue">> => {
+    if (!up) return {};
+    try {
+      return { parentIssue: await source.fetchParent(up) };
+    } catch (e) {
+      log(`Jira parent read of ${key} failed: ${e instanceof ContextError ? e.message : (e as Error).name}`);
+      return { parentIssue: null };
+    }
+  };
+  const [p, l] = await Promise.all([parent(), readLinked(source, issue, until)]);
+  return { ...issue, ...p, ...l };
 }
 
 // Section 4.1 step 3: one read per database, generation, and key at a time. Runs and POST /prs/:id/task-context/:key share it. Each
 // caller writes its own event for its own (pr, key). gen: fetchGen() before the caller got source, so a read after a save never joins a
-// read with the old token.
+// read with the old token. until: as in readLinked. A caller that joins a running read gets the result of its until.
 const inflight = new WeakMap<Database, Map<string, Promise<IssueContext>>>();
-export function readShared(db: Database, source: ContextSource, key: string, gen: number): Promise<IssueContext> {
+export function readShared(db: Database, source: ContextSource, key: string, gen: number, until?: AbortSignal): Promise<IssueContext> {
   const reads = inflight.get(db) ?? new Map<string, Promise<IssueContext>>();
   inflight.set(db, reads);
   const id = `${gen} ${key}`;
   const running = reads.get(id);
   if (running) return running;
-  const read = readIssue(source, key).finally(() => reads.delete(id));
+  const read = readIssue(source, key, until).finally(() => reads.delete(id));
   reads.set(id, read);
   return read;
 }
@@ -207,7 +249,14 @@ export type AutoRead = { key: string; done: Promise<{ state: FetchState; kind: C
 export type AutoFetch = { ca: boolean; capped: string[]; reads: AutoRead[] };
 
 // Section 4.1 steps 2 to 4. It resolves when the reads have started and never rejects. The caller waits for done with its own deadline.
-export async function autoFetch(db: Database, pr: number, kind: RunKind, settings: Pick<Settings, "db" | "jira">): Promise<AutoFetch> {
+// until: the deadline of the caller, as in readLinked.
+export async function autoFetch(
+  db: Database,
+  pr: number,
+  kind: RunKind,
+  settings: Pick<Settings, "db" | "jira">,
+  until?: AbortSignal,
+): Promise<AutoFetch> {
   const none: AutoFetch = { ca: false, capped: [], reads: [] };
   let keys: { due: string[]; capped: string[] };
   try {
@@ -240,7 +289,7 @@ export async function autoFetch(db: Database, pr: number, kind: RunKind, setting
   const reads = keys.due.map(
     (key): AutoRead => ({
       key,
-      done: readShared(db, jira, key, gen).then(
+      done: readShared(db, jira, key, gen, until).then(
         (issue) => {
           const state = write(key, { type: "AUTO_OK", issue });
           return state && { state, kind: null };

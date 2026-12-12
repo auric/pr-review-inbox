@@ -102,7 +102,7 @@ import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
 import { FAILED as JIRA_FAILED, LIST_CHANGED } from "../context/routes";
 import { ContextError, type ContextSource, type JiraTransition } from "../context/source";
-import { writeFetch } from "../context/task-fetch";
+import { readLinked, writeFetch } from "../context/task-fetch";
 import { type TaskFileOptions, taskFileContext, taskIssue } from "../context/task-file";
 import { buildOf } from "../inbox/builds";
 import { followKey } from "../inbox/queries";
@@ -2569,12 +2569,14 @@ export function createTaskService(opts: TaskServiceOptions) {
     return { status, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
-  // One Jira read of a key. A failure gives the fixed sentence of its kind.
-  async function fetchIssue(key: string): Promise<{ issue: IssueContext } | TaskResult> {
+  // One Jira read of a key, then the reads of its Duplicate and Cloners issues (jira-context.md section 3.7). A failure of the key read
+  // gives the fixed sentence of its kind. linked: false skips the reads of section 3.7.
+  async function fetchIssue(key: string, linked = true): Promise<{ issue: IssueContext } | TaskResult> {
     const source = await jira();
     if ("status" in source) return source;
     try {
-      return { issue: await source.fetchIssue(key) };
+      const issue = await source.fetchIssue(key);
+      return { issue: linked ? { ...issue, ...(await readLinked(source, issue)) } : issue };
     } catch (e) {
       if (!(e instanceof ContextError)) throw e;
       log(`Jira fetch for a task failed: ${e.message}`);
@@ -2653,7 +2655,7 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/issue (spec.md section 6.17): the summary and the attachments of a key before its task exists.
   async function issue(key: string): Promise<TaskIssueDto | TaskResult> {
     if (!review.open()) return { status: 409, error: "Configure the Bitbucket URL and token first." };
-    const got = await fetchIssue(key);
+    const got = await fetchIssue(key, false);
     if ("status" in got) return got;
     const i = got.issue;
     return { key, summary: i.summary, status: i.status, attachments: i.attachments ?? [], subtasks: i.subtasks ?? [] };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jira: the task text of reviews and Build a Jira task now holds the full text of up to 3 Duplicate and Clone links of each issue: the status, the description, and the newest 10 comments. Other linked issues keep one line each.
 - Settings, "Repositories Claude may read", and the "Main repository" field of "Build a Jira task": when your token reaches more than 1000 repositories, type 2 or more characters to search all of them on Bitbucket. "Add a repository" lists the repositories of your pull requests and tasks first. It says when the typed name is the repository of the row or is already in the list.
 - Build a Jira task: build checks that read git with GitPython no longer fail with an invalid repository error.
 - Project instructions: when the target branch has no CLAUDE.md, runs now read its AGENTS.md, as Claude Code does. AGENTS.md in your clone is a check box. Settings lists each loaded file with its source, size, and importer, and tells you when a clone CLAUDE.md or AGENTS.md is not ticked.

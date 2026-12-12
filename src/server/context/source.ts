@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // ContextSource (BRIEF section 7): an issue source behind one boundary. Jira (jira.ts) is the only implementation.
-import type { IssueContext, IssueParent, IssueSubtask } from "../../shared/dto";
+import type { IssueContext, IssueLinkedText, IssueParent, IssueSubtask } from "../../shared/dto";
 
 // to: the status name after the move, null when absent.
 export type JiraTransition = { id: string; name: string; to: string | null };
@@ -36,6 +36,8 @@ export type ContextSource = {
   fetchIssue(key: string): Promise<IssueContext>;
   // One GET of the parent of an issue. Throws a ContextError.
   fetchParent(key: string): Promise<IssueParent>;
+  // The text of a Duplicate or Cloners issue with its newest comments (jira-context.md section 3.7). Throws a ContextError.
+  fetchLinked(key: string): Promise<IssueLinkedText>;
   // Reads a sub-task of parent. Another parent gives null. links keep only siblings, the other sub-tasks of the parent. Throws a ContextError.
   fetchSubtask(parent: string, siblings: readonly string[], key: string): Promise<IssueContext | null>;
   // The sub-tasks of parent in Jira order, from one GET of the subtasks field. Throws a ContextError.

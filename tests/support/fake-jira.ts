@@ -367,8 +367,8 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
     };
   }
   // Gives an issue the fields of the *all read: issue type, labels, components, fix versions, a filled acceptance criteria field, an empty
-  // textarea field, a select field, a vendor checklist field, an epic link to ABC-30, a reporter, and two more links: it blocks ABC-31
-  // (done), and ABC-32 relates to it.
+  // textarea field, a select field, a vendor checklist field, an epic link to ABC-30, a reporter, and four more links: it blocks ABC-31
+  // (done), ABC-32 relates to it, it duplicates ABC-33, and ABC-34 clones it (jira-context.md section 3.7).
   // The issue keeps its fields and links. It answers the field list and the expand of each query.
   function addFullIssue(issueKey: string) {
     if (!issues.has(issueKey)) addIssue(issueKey);
@@ -379,6 +379,8 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
     add("ABC-30", "Rework the cache layer", { status: statusOf("indeterminate"), issuetype: typeOf("10000", "Epic") });
     add("ABC-31", "Remove the old flush path", { status: statusOf("done"), issuetype: typeOf("10002", "Task") });
     add("ABC-32", "Lock wait dashboard", { status: statusOf("new"), issuetype: typeOf("10001", "Story") });
+    add("ABC-33", "Flush stalls under the write lock", { status: statusOf("done"), issuetype: typeOf("10004", "Bug") });
+    add("ABC-34", "Flush stalls in the replica worker", { status: statusOf("new"), issuetype: typeOf("10004", "Bug") });
     const f = issues.get(issueKey)?.fields as Record<string, unknown>;
     const linkType = (name: string, inward: string, outward: string, id: string) => ({
       id,
@@ -415,6 +417,18 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
           type: linkType("Relates", "relates to", "relates to", "10003"),
           inwardIssue: ref("ABC-32"),
         },
+        {
+          id: "10303",
+          self: self("issueLink/10303"),
+          type: linkType("Duplicate", "is duplicated by", "duplicates", "10002"),
+          outwardIssue: ref("ABC-33"),
+        },
+        {
+          id: "10304",
+          self: self("issueLink/10304"),
+          type: linkType("Cloners", "is cloned by", "clones", "10001"),
+          inwardIssue: ref("ABC-34"),
+        },
       ],
     });
     const issue = issues.get(issueKey) as unknown as { renderedFields?: Record<string, unknown> };
@@ -424,6 +438,24 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
       customfield_10102: "",
     };
     serveByQuery(issueKey);
+  }
+
+  // Serves n comments on the issue, oldest first. The route honors startAt and maxResults (default 50), as Jira does.
+  function addComments(issueKey: string, n: number) {
+    const comments = Array.from({ length: n }, (_, c) => ({
+      self: self(`issue/${issueKey}/comment/${11000 + c}`),
+      id: String(11000 + c),
+      author: { name: "asmith", displayName: "Alex Smith", active: true },
+      body: `Comment ${c + 1} of ${n}.`,
+      renderedBody: `<p>Comment ${c + 1} of ${n}.</p>`,
+      created: new Date(Date.UTC(2026, 0, 1, 0, c)).toISOString().replace("Z", "+0000"),
+    }));
+    fake.routes[key("GET", `/rest/api/2/issue/${issueKey}/comment`)] = (req) => {
+      const q = new URL(req.url).searchParams;
+      const at = Number(q.get("startAt") ?? 0);
+      const max = Number(q.get("maxResults") ?? 50);
+      return { status: 200, body: { startAt: at, maxResults: max, total: n, comments: comments.slice(at, at + max) } };
+    };
   }
 
   // The number of requests with this method and path, any query.
@@ -436,6 +468,7 @@ export function startFakeJira(opts: { port?: number; https?: boolean; cloud?: bo
     addSubtask,
     addSubtaskSet,
     addFullIssue,
+    addComments,
     setStatus,
     count,
     transitions,

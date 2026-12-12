@@ -1,6 +1,6 @@
 # Jira context before a review
 
-Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5, WP-JC-E, and WP-JC6 are built. Gate JC-A ran on 2026-12-11 and failed rule 1 by one bug. The user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11 (section 10). Gate JC-B is open. REVIEW_PROMPT_VERSION does not change.
+Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5, WP-JC-E, and WP-JC6 are built. Gate JC-A ran on 2026-12-11 and failed rule 1 by one bug. The user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11 (section 10). Gate JC-B is open. REVIEW_PROMPT_VERSION does not change. On 2026-12-12 the user added the full read of Duplicate and Cloners issues (section 3.7).
 
 ## 1. Request and verdict
 
@@ -63,7 +63,7 @@ Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). W
 - Fixed fields: issue type, labels, components, fix versions.
 - Issue links: every link with the link phrase, the key, the summary, the status, the status category, and the issue type. The read gets them in the same answer.
 - Parent text: one GET of `parent`, else of the epic key, at each fetch. It is stored in the row, so the eval can replay it. No per-run parent GET for new rows.
-- Not read: descriptions of linked issues, remote links, people fields, and history.
+- Not read: descriptions of other linked issues, remote links, people fields, and history. Section 3.8 reads the full text of Duplicate and Cloners issues.
 
 Caps (jira.ts CAPS):
 
@@ -93,13 +93,27 @@ Caps (jira.ts CAPS):
 - The task chips show the fetch state. There is no new panel and no new setting.
 - Clear keeps its place and its label. It now also stops automatic reads of that key. A key without text, never fetched or failed, gets Skip, which does the same (WP-JC4).
 
+### 3.7 Duplicate and cloned issues: the full text (user decision of 2026-12-12)
+
+- The user decided on 2026-12-12: read the full text of linked issues whose link type name is "Duplicate" or "Cloners", in both directions. Other link types keep their one line in "### Linked issues".
+- The match uses `type.name`, not the link phrases. The Atlassian Data Center docs give "Cloners" as the default name of the clone link type, with the phrases "clones" and "is cloned by". The Cloud docs show the phrases only, so the name "Clones" also matches. Another name gets no full read.
+- Each issue gets one GET of summary, description, and status, then the comment pages that hold the newest comments. Only startAt and maxResults page the list. The first page starts at 0. When it does not hold all comments, a second page starts at total minus 10.
+- Caps (jira.ts CAPS): at most 3 issues per issue read (`linked`), Duplicate links first, then Cloners links, in link order, each key once. The newest 10 comments (`linkedComments`), oldest first. The description and each comment get the caps of the issue read: 20,000 and 5,000 characters. The render applies the caps again.
+- Total cap (`linkedTotal`): the blocks of one task key get at most 60,000 characters in task.md. The cut starts at the last block: its oldest comments, then its description, then the block before it. Each block keeps its head lines and gets the cut line "- The app cut this text at its size limits.".
+- PR runs: readIssue reads them beside the parent read, inside the one 15 s deadline of section 3.1. A failed read, or a read that is still open at the deadline, logs one line and leaves that issue out. The task text of the key still goes to the run. A key read that ends after the deadline sends no linked read. Its stored row gets the blocks at the next refresh.
+- Build a Jira task: the create and "Read Jira again" read them in the same way, with no deadline. The key preview of the Build form does not read them. Sub-tasks get no such read.
+- The row stores them in the optional IssueContext field `linkedFull`. Old rows and eval overlay rows without the field give the same task.md bytes as before.
+- task.md: after "### Linked issues", one block per issue: "### Duplicate <KEY>: <summary>" or "### Clone <KEY>: <summary>", then "- Link: <this key> <link phrase> <KEY>", "- Status", "#### Description", and "#### Comments (<n> of <total>)". An image in the text gives its file name only, as in the Parent section. Sub-task sections leave out the blocks.
+- Always on. No switch, no REVIEW_PROMPT_VERSION change, and no PROFILES_VERSION change. The change shipped without a paid gate (user decision of 2026-12-12).
+- eval:refetch-tasks cuts the comments of these issues at the case head, as it does for the task key.
+
 ## 4. Design
 
 ### 4.1 Fetch flow at run start
 
 1. steps() calls `autoFetch(db, pr, kind, jira)` before `check()`. The call never rejects.
 2. autoFetch reads pr_task, task_context, task_fetch, and task (origin_pr, key) rows. It picks the keys (section 3.2) and applies `due()` (section 4.4).
-3. Each due key gets one shared read: the issue, then the parent or epic. A map of in-flight reads by key and JIRA_SAVED count keeps one Jira read per key at a time. Runs and the POST route share it. A read after a Jira settings save starts anew (section 4.4).
+3. Each due key gets one shared read: the issue, then the parent or epic and the Duplicate and Cloners issues of section 3.7, in parallel. A map of in-flight reads by key and JIRA_SAVED count keeps one Jira read per key at a time. Runs and the POST route share it. A read after a Jira settings save starts anew (section 4.4).
 4. A write follows each read, per (pr, key). The write applies the machine event in one transaction (section 4.4). The write goes to the database of the read start. If settings changed the database, the write drops the result.
 5. steps() waits for the reads, at most 15 s from their start. A new j.abort makes Cancel end the wait at once.
 6. steps() updates review_run.tasks_json with the current rows (new SQL `setTasks` in run-rows.ts).
@@ -179,6 +193,7 @@ Start of an automatic read, `due()` (a pure function with its own table test):
 - Each task section keeps its current lines. New lines and sections come only when the row has the new fields. So an old row gives the same bytes as today.
 - Order in a task section: the head lines, then "- Type", "- Fix versions", "- Components", "- Labels". Then Description, then one "### <field name>" per custom text field, ordered by field ID. Then "### Linked issues", then Comments, then Attachments. Then the family sections when jiraFamily is on.
 - "### Linked issues": one line each, "- <this key> <link phrase> <key>: <summary> (<status>, <type>)".
+- After "### Linked issues": the Duplicate and Clone blocks of section 3.7.
 - Family: taskParents uses the stored parentIssue. It reads Jira only for a row without that field (old rows). parentIssue null gives no parent section and no read. An issue with an epic and no parent gets "### Epic <KEY>" in place of "### Parent <KEY>".
 - The end of task.md: "## Other pull requests that name these tasks", only when the join finds a PR.
 - Build tasks use the same renderIssue, so their task.md also gets the new fields (question 5). Sub-task sections leave out "### Linked issues", because their "Link:" lines exist.
@@ -271,6 +286,7 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
 - Run a review of each PR with "Parent and sub-tasks" on in the user's profile.
 - Record: case (a), the criterion met only in part, as found or asked with the criterion quoted. Record case (b), the closed related ticket, as found, asked, or missed. Record the run-start read time from the log line.
 - Pass: case (a) is found or asked with the quote. No requirement finding is discarded as wrong. The read time is at most 2 s on the median PR.
+- The full read of Duplicate and Cloners issues (section 3.7) shipped on 2026-12-12 without a paid gate (user decision). Gate JC-B also covers it: record the read time with these reads.
 
 ## 6. Acceptance criteria
 
@@ -376,11 +392,15 @@ The user took the recommended answers ("let's do as recommended").
 
 - WP-JC5 and WP-JC6 ship as defaults after Gate JC-A, although rule 1 failed by one bug. Claude must always know what the task is about, and the eval set cannot show that value. Gate JC-B stays open.
 
+### User decision of 2026-12-12
+
+- Read the full text of Duplicate and Cloners issues, in both directions, for every PR run and every Build task step (section 3.7). At most 3 issues, duplicates first. Always on, with no switch and no paid gate.
+
 Gate JC-G run 1 (2026-11-18, Jira Server): the full read returns names and schema, links have summary, status with statusCategory, and issuetype, and the reads take 292 ms. The user's team writes acceptance criteria in the description or in the comments, not in a custom field. Both are read today. So question 7 needs no setting, and the custom text field read stays only for teams that use such a field.
 
 ## 11. Out of scope
 
-- Descriptions of linked issues, remote links, and Jira history.
+- Descriptions of linked issues of other link types, remote links, and Jira history. Section 3.8 reads Duplicate and Cloners issues.
 - Explain reuses a finished result by its run key, and the key holds no task text (run-rows.ts:226-227).
 - A ledger per acceptance criterion.
 - Any Jira write.

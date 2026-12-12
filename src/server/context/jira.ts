@@ -36,6 +36,11 @@ export const CAPS = {
   text: 5_000,
   list: 20,
   related: 50,
+  // jira-context.md section 3.7: the Duplicate and Cloners issues of one issue, and the newest comments of each.
+  linked: 3,
+  linkedComments: 10,
+  // task.md only: the characters of all Duplicate and Cloners blocks of one issue.
+  linkedTotal: 60_000,
 };
 // Custom field type keys (scripts/gate/jira.ts). Gate J5 saw the epic-link key on Jira Server. It saw no filled textarea field.
 const TEXTAREA = "com.atlassian.jira.plugin.system.customfieldtypes:textarea";
@@ -217,7 +222,7 @@ const relatedSide = z.object({
     .catch(null),
 });
 const relatedEntry = z.object({
-  type: z.object({ inward: z.string(), outward: z.string() }),
+  type: z.object({ name: z.string().nullish().catch(null), inward: z.string(), outward: z.string() }),
   inwardIssue: relatedSide.nullish(),
   outwardIssue: relatedSide.nullish(),
 });
@@ -265,6 +270,7 @@ function relatedOf(list: unknown): IssueRelated[] {
         {
           key: side.key,
           text,
+          name: l.type.name ?? null,
           summary: f?.summary ?? "",
           status: f?.status?.name ?? null,
           category: CATEGORIES.find((c) => c === f?.status?.statusCategory?.key) ?? null,
@@ -274,6 +280,17 @@ function relatedOf(list: unknown): IssueRelated[] {
     })
     .slice(0, CAPS.related);
 }
+
+type RawComment = z.infer<typeof commentPage>["comments"][number];
+// One comment with its body as Markdown, before the cut.
+const commentOf = async (
+  c: RawComment,
+  markdown: (html: string | null | undefined, wiki: string | null | undefined) => Promise<string | null>,
+) => ({
+  author: c.author?.displayName || c.author?.name || "(unknown)",
+  created: c.created ?? "",
+  body: (await markdown(c.renderedBody, c.body)) ?? "",
+});
 
 // The value as a record, or null for another shape.
 const recordOf = (v: unknown): Record<string, unknown> | null =>
@@ -421,7 +438,7 @@ export function createJiraSource(opts: JiraOptions): ContextSource {
     const keep = new Set(scope ? scope.siblings : subtasks.map((s) => s.key));
     keep.delete(key);
 
-    const raw: z.infer<typeof commentPage>["comments"] = [];
+    const raw: RawComment[] = [];
     let total = 0;
     let truncated = true;
     for (let i = 0, startAt = 0; i < MAX_PAGES; i++) {
@@ -476,11 +493,8 @@ export function createJiraSource(opts: JiraOptions): ContextSource {
       }
       if (raw.length > CAPS.comments) truncated = true;
       for (const c of raw.slice(0, CAPS.comments)) {
-        const out = {
-          author: c.author?.displayName || c.author?.name || "(unknown)",
-          created: c.created ?? "",
-          body: cut((await markdown(c.renderedBody, c.body)) ?? "", CAPS.comment),
-        };
+        const out = await commentOf(c, markdown);
+        out.body = cut(out.body, CAPS.comment);
         bytes += Buffer.byteLength(out.author) + Buffer.byteLength(out.created) + Buffer.byteLength(out.body);
         if (bytes > CAPS.totalBytes) {
           truncated = true;
@@ -559,6 +573,48 @@ export function createJiraSource(opts: JiraOptions): ContextSource {
         status: fields.status?.name ?? null,
         description,
         truncated: text !== null && text.length > CAPS.description,
+        format: "markdown",
+      };
+    },
+    // One GET of the fields, then the comment pages that hold the newest CAPS.linkedComments. Only startAt and maxResults page the list,
+    // because Gate JC-G did not check orderBy on Server and Data Center. The text gets the same conversion and caps as read().
+    async fetchLinked(key) {
+      if (!JIRA_KEY.test(key)) throw new ContextError("not_found", "/rest/api/2/issue");
+      const path = `/rest/api/2/issue/${encodeURIComponent(key)}`;
+      const { fields, renderedFields } = await get(`${path}?fields=summary,description,status&expand=renderedFields`, issue);
+      const page = (at: number) => get(`${path}/comment?startAt=${at}&maxResults=${CAPS.linkedComments}&expand=renderedBody`, commentPage);
+      const first = await page(0);
+      let raw = first.comments;
+      if (raw.length && raw.length < first.total)
+        raw = [...raw, ...(await page(Math.max(raw.length, first.total - CAPS.linkedComments))).comments];
+      let truncated = false;
+      const cut = (s: string, max: number) => {
+        if (s.length <= max) return s;
+        truncated = true;
+        return s.slice(0, max);
+      };
+      const converter = createConverter(base, convertMs.field, convertMs.total);
+      const markdown = markdownOf(converter);
+      let description: string | null;
+      const comments: IssueContext["comments"] = [];
+      try {
+        const text = await markdown(renderedFields?.description, fields.description);
+        description = text === null ? null : cut(text, CAPS.description);
+        for (const c of raw.slice(-CAPS.linkedComments)) {
+          const out = await commentOf(c, markdown);
+          comments.push({ ...out, body: cut(out.body, CAPS.comment) });
+        }
+      } finally {
+        converter.close();
+      }
+      return {
+        key,
+        summary: fields.summary,
+        status: fields.status?.name ?? null,
+        description,
+        comments,
+        commentsTotal: first.total,
+        truncated,
         format: "markdown",
       };
     },

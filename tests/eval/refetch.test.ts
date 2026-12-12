@@ -92,7 +92,7 @@ describe("eval:refetch-tasks", () => {
     );
     expect(jira.count("GET", "/rest/api/2/issue/ABC-17")).toBe(1);
     expect(jira.count("GET", "/rest/api/2/issue/ABC-19")).toBe(0);
-    expect(counts).toEqual({ cases: 4, taskCases: 2, read: 2, failed: { not_found: 1 }, droppedComments: 2, added: 2 });
+    expect(counts).toEqual({ cases: 4, taskCases: 2, read: 2, failed: { not_found: 1 }, droppedComments: 4, added: 2 });
     expect(overlay.cases.map((c) => [c.id, c.head, Object.keys(c.tasks)])).toEqual([
       ["c1", early.head, ["ABC-17", "ABC-18"]],
       ["c2", late.head, ["ABC-17"]],
@@ -101,9 +101,19 @@ describe("eval:refetch-tasks", () => {
     const c2 = JSON.parse(overlay.cases[1]?.tasks["ABC-17"] as string) as IssueContext;
     expect([c1.comments.length, c2.comments.length]).toEqual([2, 3]);
     expect(c1.parentIssue).toMatchObject({ key: "ABC-30", summary: "Rework the cache layer" });
-    expect(c1.related?.map((l) => l.key)).toEqual(["ABC-31", "ABC-32"]);
+    expect(c1.related?.map((l) => l.key)).toEqual(["ABC-31", "ABC-32", "ABC-33", "ABC-34"]);
+    // jira-context.md section 3.7: the overlay row holds the linked texts, with their comments cut at the head as well.
+    const linked = (i: IssueContext) => i.linkedFull?.map((l) => [l.relation, l.key, l.comments.length, l.commentsTotal]);
+    expect(linked(c1)).toEqual([
+      ["duplicate", "ABC-33", 2, 2],
+      ["clone", "ABC-34", 2, 2],
+    ]);
+    expect(linked(c2)).toEqual([
+      ["duplicate", "ABC-33", 3, 3],
+      ["clone", "ABC-34", 3, 3],
+    ]);
     expect(countsText(counts)).toBe(
-      "Cases: 4. Cases with task keys: 2.\nKeys read: 2. Keys failed: not_found 1.\nComments dropped after the head commit: 2.\nCases where the overlay adds text: 2 of 2.",
+      "Cases: 4. Cases with task keys: 2.\nKeys read: 2. Keys failed: not_found 1.\nComments dropped after the head commit: 4.\nCases where the overlay adds text: 2 of 2.",
     );
   });
 });

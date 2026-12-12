@@ -901,6 +901,7 @@ Eval: no eval case. The harness scores findings and reply judgements, and an ans
 17. AC-JC17. The chips show the states of jira-context.md section 4.8. No new panel or setting.
 18. AC-JC18. No token, email, or people field reaches task.md, a log, a row, or a DTO.
 19. AC-JC19. The shipped Review and Explain profiles and a new profile have jiraFamily true (PROFILES_VERSION 10). An unedited false upgrades to true. An edited value stays.
+20. AC-JC20. User decision of 2026-12-12 (jira-context.md section 3.7): each issue read also reads the full text of its Duplicate and Cloners issues, at most 3, duplicates first. task.md gets one "### Duplicate <KEY>" or "### Clone <KEY>" block per issue after "### Linked issues", with the status, the description, and the newest 10 comments. A failed or late read leaves that issue out and never fails a run. PR runs and Build task steps get the blocks. Sub-task sections do not. No switch.
 
 ### 2.20 Talk about a question (user decisions of 2026-12-10)
 

@@ -60,6 +60,9 @@ import { echoExplain, type FakeScenario, readRecords, statusRecordOf } from "../
 import { type FakeJira, JIRA_TOKEN, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 import { bareRepo, gitmodules } from "../tasks/repos-fixture";
 
+for (const m of ["review/jobs", "context/task-fetch"])
+  console.log(`jobs.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
+
 const SLOW = 120_000;
 const FAKE = join(import.meta.dir, "../support/fake-claude.ts");
 const FAKE_MCP = join(import.meta.dir, "../support/fake-mcp.ts");
@@ -3014,6 +3017,27 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
       const next = await hung(h);
       expect(next.task).toContain("## Task ABC-1: Summary of ABC-1");
       expect(jira.count("GET", ISSUE)).toBe(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "section 3.7: a linked read that misses the deadline leaves out only that issue; the task text still goes to this run",
+    async () => {
+      const jira = fakeJira("ABC-1", "ABC-2", "ABC-3");
+      const issue = (jira.routes[key("GET", ISSUE)] as { body: { fields: Record<string, unknown> } }).body;
+      issue.fields.issuelinks = [
+        { type: { name: "Duplicate", inward: "is duplicated by", outward: "duplicates" }, outwardIssue: { key: "ABC-2" } },
+        { type: { name: "Cloners", inward: "is cloned by", outward: "clones" }, inwardIssue: { key: "ABC-3" } },
+      ];
+      const h = await setup({ jira: jira.url, jiraWaitMs: 3000 });
+      hold(jira, "/rest/api/2/issue/ABC-3");
+      const { value: r, lines } = await logged(() => hung(h));
+      expect(r.task).toContain("## Task ABC-1: Summary of ABC-1");
+      expect(r.task).toContain("### Duplicate ABC-2: Summary of ABC-2");
+      expect(r.task).not.toContain("ABC-3: Summary of ABC-3");
+      expect(r.run.tasks?.map((t) => t.key)).toEqual(["ABC-1"]);
+      expect(lines).toContain("Jira linked read of ABC-3 for ABC-1 not read in time");
     },
     SLOW,
   );

@@ -17,6 +17,8 @@ import type { IssueSubtask } from "../../src/shared/dto";
 import { key, type Reply, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeJira, ISSUE_KEY, JIRA_EMAIL, JIRA_TOKEN, jiraFixture, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 
+console.log(`jira.test.ts imported from ${Bun.resolveSync("../../src/server/context/jira", import.meta.dir)}`);
+
 const stops: (() => void)[] = [];
 afterEach(() => {
   for (const s of stops.splice(0)) s();
@@ -670,8 +672,42 @@ describe("Jira context fields", () => {
       ],
       epic: "ABC-30",
       related: [
-        { key: "ABC-31", text: "blocks", summary: "Remove the old flush path", status: "Done", category: "done", type: "Task" },
-        { key: "ABC-32", text: "relates to", summary: "Lock wait dashboard", status: "To Do", category: "new", type: "Story" },
+        {
+          key: "ABC-31",
+          text: "blocks",
+          name: "Blocks",
+          summary: "Remove the old flush path",
+          status: "Done",
+          category: "done",
+          type: "Task",
+        },
+        {
+          key: "ABC-32",
+          text: "relates to",
+          name: "Relates",
+          summary: "Lock wait dashboard",
+          status: "To Do",
+          category: "new",
+          type: "Story",
+        },
+        {
+          key: "ABC-33",
+          text: "duplicates",
+          name: "Duplicate",
+          summary: "Flush stalls under the write lock",
+          status: "Done",
+          category: "done",
+          type: "Bug",
+        },
+        {
+          key: "ABC-34",
+          text: "is cloned by",
+          name: "Cloners",
+          summary: "Flush stalls in the replica worker",
+          status: "To Do",
+          category: "new",
+          type: "Bug",
+        },
       ],
       // No sub-tasks, so no link is a sibling link.
       links: [],
@@ -696,15 +732,65 @@ describe("Jira context fields", () => {
       ["is blocked by", "ABC-11"],
       ["blocks", "ABC-31"],
       ["relates to", "ABC-32"],
+      ["duplicates", "ABC-33"],
+      ["is cloned by", "ABC-34"],
     ]);
     expect(issue.related?.[0]).toEqual({
       key: "ABC-11",
       text: "is blocked by",
+      name: "Blocks",
       summary: "Batch the cache writes",
       status: "Done",
       category: "done",
       type: "Sub-task",
     });
+  });
+
+  // jira-context.md section 3.7.
+  test("fetchLinked reads the fields, then pages to the newest 10 comments, oldest first", async () => {
+    const { fake, source } = full();
+    fake.addComments("ABC-33", 12);
+    const linked = await source.fetchLinked("ABC-33");
+    const path = "/rest/api/2/issue/ABC-33";
+    expect(fake.requests).toEqual([
+      `GET ${path}?fields=summary,description,status&expand=renderedFields`,
+      `GET ${path}/comment?startAt=0&maxResults=${CAPS.linkedComments}&expand=renderedBody`,
+      `GET ${path}/comment?startAt=${CAPS.linkedComments}&maxResults=${CAPS.linkedComments}&expand=renderedBody`,
+    ]);
+    expect(linked).toMatchObject({
+      key: "ABC-33",
+      summary: "Flush stalls under the write lock",
+      status: "Done",
+      commentsTotal: 12,
+      truncated: false,
+      format: "markdown",
+    });
+    expect(linked.description).toContain("The sync worker writes each cache entry on its own.");
+    expect(linked.comments.map((c) => c.body)).toEqual(Array.from({ length: 10 }, (_, n) => `Comment ${n + 3} of 12.`));
+    expect(linked.comments[0]).toEqual({ author: "Alex Smith", created: "2026-01-01T00:02:00.000+0000", body: "Comment 3 of 12." });
+
+    // One page holds all comments: no second page.
+    fake.addComments("ABC-34", 10);
+    expect((await source.fetchLinked("ABC-34")).comments.length).toBe(10);
+    expect(fake.count("GET", "/rest/api/2/issue/ABC-34/comment")).toBe(1);
+  });
+
+  test("fetchLinked cuts the description and each comment at the read caps and marks the text", async () => {
+    const { fake, source } = setup();
+    fake.routes[key("GET", ISSUE)] = {
+      status: 200,
+      body: { fields: { summary: "S", description: "d".repeat(CAPS.description + 9), status: { name: "Open" } } },
+    };
+    fake.routes[key("GET", `${ISSUE}/comment`)] = {
+      status: 200,
+      body: { startAt: 0, maxResults: 10, total: 1, comments: [{ author: null, body: "c".repeat(CAPS.comment + 3), created: null }] },
+    };
+    const linked = await source.fetchLinked(ISSUE_KEY);
+    expect(linked.description?.length).toBe(CAPS.description);
+    expect(linked.comments).toEqual([{ author: "(unknown)", created: "", body: expect.any(String) }]);
+    expect(linked.comments[0]?.body.length).toBe(CAPS.comment);
+    expect(linked.truncated).toBe(true);
+    await expect(source.fetchLinked("not a key")).rejects.toBeInstanceOf(ContextError);
   });
 
   test("caps: 10 text fields in numeric field ID order at 5,000 characters, 20 list entries, 50 links", async () => {
@@ -743,7 +829,16 @@ describe("Jira context fields", () => {
     expect(issue.versions).toEqual(["v1", "v2"]);
     expect(issue.type).toBeNull();
     expect(issue.related?.length).toBe(CAPS.related);
-    expect(issue.related?.[49]).toEqual({ key: "ABC-149", text: "out", summary: "S49", status: "Open", category: null, type: "Bug" });
+    // A link type without a name keeps its line.
+    expect(issue.related?.[49]).toEqual({
+      key: "ABC-149",
+      text: "out",
+      name: null,
+      summary: "S49",
+      status: "Open",
+      category: null,
+      type: "Bug",
+    });
   });
 
   test("an epic link value that is not a key gives null; odd names and schema never fail the read", async () => {

@@ -21,6 +21,8 @@ import {
   fetchStates,
   MAX_KEYS,
   plan,
+  readIssue,
+  readLinked,
   STICKY,
   type TaskFetchDto,
   WINDOW_MS,
@@ -207,6 +209,11 @@ describe("autoFetch()", () => {
     const stored = JSON.parse(text(db, "ABC-17")?.json ?? "{}") as IssueContext;
     expect(stored.parentIssue).toMatchObject({ key: "ABC-30", summary: "Rework the cache layer" });
     expect([jira.count("GET", "/rest/api/2/issue/ABC-17"), jira.count("GET", "/rest/api/2/issue/ABC-30")]).toEqual([1, 1]);
+    // Section 3.7: the row also stores the Duplicate and Cloners texts.
+    expect(stored.linkedFull?.map((l) => [l.relation, l.key, l.text, l.summary])).toEqual([
+      ["duplicate", "ABC-33", "duplicates", "Flush stalls under the write lock"],
+      ["clone", "ABC-34", "is cloned by", "Flush stalls in the replica worker"],
+    ]);
     // AC-JC2 and AC-JC3: a younger text gets no request from any run kind.
     const before = jira.requests.length;
     for (const k of [...REFRESH, ...MISSING]) expect((await autoFetch(db, pr, k, deps(db))).reads).toEqual([]);
@@ -370,6 +377,111 @@ describe("autoFetch()", () => {
     expect(third.db.query("SELECT COUNT(*) AS n FROM task_context").get()).toEqual({ n: 0 });
     third.db.close();
     db.close();
+  });
+});
+
+// Section 3.7: the full reads of Duplicate and Cloners issues.
+describe("readLinked() and readIssue()", () => {
+  const rel = (k: string, name: string | null, text = "rel") => ({
+    key: k,
+    text,
+    name,
+    summary: `S ${k}`,
+    status: null,
+    category: null,
+    type: null,
+  });
+  // Captures the log lines of fn.
+  async function logged<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
+    const lines: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => void lines.push(l.map(String).join(" ")));
+    try {
+      return { value: await fn(), lines };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test("duplicates first, then clones, at most 3, one read per key; other types, odd names, and the own key get no read", async () => {
+    for (const k of ["ABC-50", "ABC-51", "ABC-52", "ABC-53", "ABC-54", "ABC-55", "ABC-56"]) jira.addIssue(k);
+    const issue = {
+      ...ISSUE("ABC-1"),
+      related: [
+        rel("ABC-50", "Relates"),
+        rel("ABC-51", "Cloners", "clones"),
+        rel("ABC-52", "Duplicate", "duplicates"),
+        rel("ABC-52", "Duplicate", "is duplicated by"),
+        rel("ABC-53", "Clones"),
+        rel("ABC-54", "Duplicate"),
+        rel("ABC-55", "duplicate"),
+        rel("ABC-56", null),
+        rel("ABC-1", "Duplicate"),
+      ],
+    };
+    const r = await readLinked(source(), issue);
+    expect(r.linkedFull?.map((l) => [l.relation, l.key, l.text])).toEqual([
+      ["duplicate", "ABC-52", "duplicates"],
+      ["duplicate", "ABC-54", "rel"],
+      ["clone", "ABC-51", "clones"],
+    ]);
+    expect(r.linkedFull?.[0]).toMatchObject({ summary: "Flush the cache before the write lock", commentsTotal: 3, format: "markdown" });
+    const reads = ["ABC-50", "ABC-51", "ABC-52", "ABC-53", "ABC-54", "ABC-55", "ABC-56", "ABC-1"].map((k) =>
+      jira.count("GET", `/rest/api/2/issue/${k}`),
+    );
+    expect(reads).toEqual([0, 1, 1, 0, 1, 0, 0, 0]);
+    // No such link: no read and no field.
+    expect(await readLinked(source(), { ...ISSUE("ABC-1"), related: [rel("ABC-50", "Relates")] })).toEqual({});
+    expect(await readLinked(source(), ISSUE("ABC-1"))).toEqual({});
+  });
+
+  test("the Cloud fallback name Clones counts as a clone link", async () => {
+    jira.addIssue("ABC-53");
+    const r = await readLinked(source(), { ...ISSUE("ABC-1"), related: [rel("ABC-53", "Clones")] });
+    expect(r.linkedFull?.map((l) => [l.relation, l.key])).toEqual([["clone", "ABC-53"]]);
+  });
+
+  test("an until that aborted before the linked reads sends no linked request; the issue read still ends", async () => {
+    jira.addFullIssue("ABC-17");
+    const until = new AbortController();
+    until.abort();
+    const { value, lines } = await logged(() => readIssue(source(), "ABC-17", until.signal));
+    expect(value.key).toBe("ABC-17");
+    expect(value.linkedFull).toBeUndefined();
+    expect(["ABC-33", "ABC-34"].map((k) => jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([0, 0]);
+    expect(lines).toEqual([
+      "Jira linked read of ABC-33 for ABC-17 not read in time",
+      "Jira linked read of ABC-34 for ABC-17 not read in time",
+    ]);
+  });
+
+  test("a failed linked read logs one line without the answer text and leaves that issue out", async () => {
+    jira.addIssue("ABC-52");
+    jira.routes[route("GET", "/rest/api/2/issue/ABC-51")] = { status: 500, body: { errorMessages: ["BODY-CANARY"] } };
+    const issue = { ...ISSUE("ABC-1"), related: [rel("ABC-51", "Duplicate"), rel("ABC-52", "Cloners")] };
+    const { value, lines } = await logged(() => readLinked(source(), issue));
+    expect(value.linkedFull?.map((l) => l.key)).toEqual(["ABC-52"]);
+    expect(lines).toEqual(["Jira linked read of ABC-51 for ABC-1 failed: server 500: /rest/api/2/issue/ABC-51"]);
+  });
+
+  test("the deadline: a linked read that is still open when until aborts leaves its issue out, and readIssue ends", async () => {
+    jira.addFullIssue("ABC-17");
+    const held = hold("/rest/api/2/issue/ABC-34");
+    try {
+      const s = source();
+      const reads = new Map<string, Promise<unknown>>();
+      const counted = { ...s, fetchLinked: (k: string) => reads.set(k, s.fetchLinked(k)).get(k) as ReturnType<typeof s.fetchLinked> };
+      const until = new AbortController();
+      const read = logged(() => readIssue(counted, "ABC-17", until.signal));
+      await within(held.started);
+      await within(reads.get("ABC-33") as Promise<unknown>);
+      until.abort();
+      const { value, lines } = await within(read);
+      expect(value.linkedFull?.map((l) => l.key)).toEqual(["ABC-33"]);
+      expect(value.parentIssue).toMatchObject({ key: "ABC-30" });
+      expect(lines).toEqual(["Jira linked read of ABC-34 for ABC-17 not read in time"]);
+    } finally {
+      held.release();
+    }
   });
 });
 

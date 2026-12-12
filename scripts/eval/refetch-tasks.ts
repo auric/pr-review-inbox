@@ -31,13 +31,21 @@ export type RefetchCounts = {
 };
 
 // A comment counts only when Jira gave a date at or before the head commit. A missing or bad date drops it, so no later text leaks in.
+// The comments of the linked issues (jira-context.md section 3.7) get the same cut. dropped counts both.
 export function cutComments(i: IssueContext, headMs: number): { issue: IssueContext; dropped: number } {
-  const kept = i.comments.filter((c) => {
-    const at = Date.parse(c.created);
-    return Number.isFinite(at) && at <= headMs;
-  });
-  const dropped = i.comments.length - kept.length;
-  return { issue: { ...i, comments: kept, commentsTotal: Math.max(kept.length, i.commentsTotal - dropped) }, dropped };
+  let dropped = 0;
+  const cut = <T extends Pick<IssueContext, "comments" | "commentsTotal">>(x: T): T => {
+    const kept = x.comments.filter((c) => {
+      const at = Date.parse(c.created);
+      return Number.isFinite(at) && at <= headMs;
+    });
+    const n = x.comments.length - kept.length;
+    dropped += n;
+    return { ...x, comments: kept, commentsTotal: Math.max(kept.length, x.commentsTotal - n) };
+  };
+  const issue = cut(i);
+  if (i.linkedFull) issue.linkedFull = i.linkedFull.map(cut);
+  return { issue, dropped };
 }
 
 const size = (json: string | null) => (json === null ? 0 : Buffer.byteLength(json));

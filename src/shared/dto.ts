@@ -1194,13 +1194,24 @@ export type IssueContext = {
   related?: IssueRelated[];
   // The parent text, else the epic text. null: the read failed. Absent: no parent and no epic, or a row stored before WP-JC1.
   parentIssue?: IssueParent | null;
+  // jira-context.md section 3.7: the full text of Duplicate and Cloners links, duplicates first, at most CAPS.linked. Absent: no such
+  // link was read, or a row stored before this field.
+  linkedFull?: IssueLinked[];
   // The origin of the Jira that gave the text. Attachment IDs are valid only there. Absent: a row stored before this field.
   origin?: string;
 };
 export type IssueParent = Pick<IssueContext, "key" | "summary" | "status" | "description" | "truncated" | "format">;
+// The text of an issue without attachments or links. comments: the newest ones, oldest first. text: the link phrase, as in IssueRelated.
+export type IssueLinkedText = Pick<
+  IssueContext,
+  "key" | "summary" | "status" | "description" | "comments" | "commentsTotal" | "truncated" | "format"
+>;
+export type IssueLinked = IssueLinkedText & { relation: "duplicate" | "clone"; text: string };
 export type IssueRelated = {
   key: string;
   text: string;
+  // The link type name, such as "Duplicate". Absent: a row stored before this field.
+  name?: string | null;
   summary: string;
   status: string | null;
   category: IssueSubtask["category"];

@@ -36,9 +36,13 @@ const NAMES = [
   "ABC-30",
   "ABC-31",
   "ABC-32",
+  "ABC-33",
+  "ABC-34",
   "Rework the cache layer",
   "Remove the old flush path",
   "Lock wait dashboard",
+  "Flush stalls under the write lock",
+  "Flush stalls in the replica worker",
   "Acceptance Criteria",
   "Given a full cache, the flush finishes before the write lock.",
   "Review Owner Note",
@@ -165,10 +169,10 @@ describe("gate:jira J5 to J7", () => {
         expect(j5).toContain("epicLink fields=1 value shapes=key string parent=absent");
         expect(j5).toContain("labels array count=2 strings=2; components array count=1 entry keys=description,id,name,self");
         expect(j5).toContain("fixVersions array count=1 entry keys=archived,id,name,releaseDate,released,self");
-        expect(j6).toContain("type names=Blocks,Relates");
-        expect(j6).toContain("inwardIssue count=2 keys=fields,id,key,self fields keys=issuetype,status,summary");
-        expect(j6).toContain("outwardIssue count=1 keys=fields,id,key,self fields keys=issuetype,status,summary");
-        expect(j6).toContain("with summary and statusCategory.key and issuetype=1 of 1");
+        expect(j6).toContain("type names=Blocks,Cloners,Duplicate,Relates");
+        expect(j6).toContain("inwardIssue count=3 keys=fields,id,key,self fields keys=issuetype,status,summary");
+        expect(j6).toContain("outwardIssue count=2 keys=fields,id,key,self fields keys=issuetype,status,summary");
+        expect(j6).toContain("with summary and statusCategory.key and issuetype=2 of 2");
         expect(j7).toMatch(
           /^\[(server|cloud)\] full read: HTTP 200 bytes=\d+ ms=\d+; comment page: HTTP 200 bytes=\d+ ms=\d+; parent read from epicLink: HTTP 200 bytes=\d+ ms=\d+; total ms=\d+$/,
         );

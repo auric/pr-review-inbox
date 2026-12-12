@@ -69,9 +69,50 @@ function linkedSection(key: string, i: IssueContext): string[] {
     `- ${key} ${oneLine(l.text)} ${oneLine(l.key)}: ${oneLine(l.summary)} (${oneLine(l.status ?? "no status")}, ${oneLine(l.type ?? "no type")})`;
   return ["### Linked issues", "", ...links.map(line), ""];
 }
+// Section 3.7: one block per Duplicate or Cloners issue. Their attachments never go to runs, so an image link gives its name only. The
+// blocks of one issue share CAPS.linkedTotal characters. The cut starts at the last block: its oldest comments, then its description,
+// then the block before it. Each block keeps its head lines.
+function linkedFullSection(key: string, i: IssueContext): string[] {
+  const items = (i.linkedFull ?? []).slice(0, CAPS.linked).map((l) => ({
+    l,
+    cut: l.truncated,
+    description: l.description?.slice(0, CAPS.description).trim() || "(none)",
+    comments: l.comments.slice(-CAPS.linkedComments).map((c) => ({ ...c, body: c.body.slice(0, CAPS.comment) })),
+  }));
+  const render = ({ l, cut, description, comments }: (typeof items)[number]): string[] => {
+    const body = (s: string) => (l.format === "markdown" ? s.replace(ATTACHMENT_IMAGE, (_, name: string) => `(image: ${name})`) : s);
+    return [
+      `### ${l.relation === "duplicate" ? "Duplicate" : "Clone"} ${oneLine(l.key)}: ${oneLine(l.summary)}`,
+      "",
+      `- Link: ${key} ${oneLine(l.text)} ${oneLine(l.key)}`,
+      `- Status: ${oneLine(l.status ?? "(none)")}`,
+      ...(cut ? ["- The app cut this text at its size limits."] : []),
+      "",
+      "#### Description",
+      "",
+      body(description),
+      "",
+      `#### Comments (${comments.length} of ${l.commentsTotal})`,
+      "",
+      ...(comments.length
+        ? comments.flatMap((c) => [`##### ${oneLine(c.author)}, ${oneLine(c.created)}`, "", body(c.body), ""])
+        : ["(none)", ""]),
+    ];
+  };
+  const size = () => items.reduce((n, x) => n + render(x).join("\n").length + 1, 0);
+  for (let k = items.length - 1; k >= 0 && size() > CAPS.linkedTotal; k--) {
+    const x = items[k] as (typeof items)[number];
+    x.cut = true;
+    while (x.comments.length && size() > CAPS.linkedTotal) x.comments.shift();
+    while (x.description && size() > CAPS.linkedTotal)
+      x.description = x.description.slice(0, Math.max(0, x.description.length - (size() - CAPS.linkedTotal)));
+  }
+  return items.flatMap(render);
+}
 
 // The section of one issue. lines: the attachment lines. body: the text of a description or a comment. head: the heading word.
-// extra: the lines after the status lines. related: add "### Linked issues". Sub-task sections have their own Link lines.
+// extra: the lines after the status lines. related: add "### Linked issues" and the blocks of section 3.7. Sub-task sections have their
+// own Link lines.
 function issueSection(
   r: Omit<TaskRow, "json">,
   i: IssueContext,
@@ -96,7 +137,7 @@ function issueSection(
     body(i.description?.trim() || "(none)"),
     "",
     ...textSections(i, body),
-    ...(related ? linkedSection(r.key, i) : []),
+    ...(related ? [...linkedSection(r.key, i), ...linkedFullSection(r.key, i)] : []),
     `### Comments (${i.comments.length} of ${i.commentsTotal})`,
     "",
   ];

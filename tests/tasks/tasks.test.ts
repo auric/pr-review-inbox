@@ -582,6 +582,28 @@ describe("create and interview (spec.md sections 6.2 and 6.11, AC-B1)", () => {
   );
 
   test(
+    "jira-context.md section 3.7: a typed key stores the texts of its Duplicate and Cloners issues; the key preview reads none",
+    async () => {
+      const h = await setup();
+      h.jira.addFullIssue("ABC-17");
+      await h.connectJira();
+      expect((await h.json<TaskIssueDto>("/api/tasks/issue", { body: { key: "ABC-17" } })).status).toBe(200);
+      expect(["ABC-33", "ABC-34"].map((k) => h.jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([0, 0]);
+      const c = await h.create({ project: "PROJ", repo: "repo", key: "ABC-17" });
+      expect(c.status).toBe(201);
+      const row = h.db.query("SELECT issue_json FROM task WHERE id = $id").get({ id: c.body.id }) as { issue_json: string };
+      const issue = JSON.parse(row.issue_json) as IssueContext;
+      expect(issue.linkedFull?.map((l) => [l.relation, l.key, l.summary])).toEqual([
+        ["duplicate", "ABC-33", "Flush stalls under the write lock"],
+        ["clone", "ABC-34", "Flush stalls in the replica worker"],
+      ]);
+      expect(["ABC-33", "ABC-34"].map((k) => h.jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([1, 1]);
+      await h.settle();
+    },
+    SLOW,
+  );
+
+  test(
     "a typed key: one Jira fetch, the default branch of the remote, and task.md from the fetched issue; no Jira gives 409",
     async () => {
       const h = await setup();
