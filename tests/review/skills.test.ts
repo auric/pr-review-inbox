@@ -196,6 +196,7 @@ describe("skill prompts and profiles", () => {
       modules: _m,
       volume: _v,
       verifier: _r,
+      jiraFamily: _j,
       ...old
     } = { ...general, prompt: "Mine.", effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     json(join(dir, "config.json"), { baseUrl: "https://example.test", userSlug: "me", notifications: false, profiles: [old] });
@@ -207,11 +208,13 @@ describe("skill prompts and profiles", () => {
       modules: [],
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
+      jiraFamily: false,
     });
     const before = createHash("sha256")
       .update(JSON.stringify(old, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))
       .digest("hex");
     expect(profileRevision(read as typeof general)).toBe(before);
+    expect(profileRevision({ ...(read as typeof general), jiraFamily: true })).not.toBe(before);
     expect(profileRevision({ ...(read as typeof general), skills: ["x"] })).not.toBe(before);
   });
 
@@ -322,6 +325,7 @@ describe("skill index (more than SKILL_INDEX_AFTER skills)", () => {
       modules: _m,
       volume: _v,
       verifier: _r,
+      jiraFamily: _j,
       ...old
     } = {
       ...general,
@@ -339,6 +343,7 @@ describe("skill index (more than SKILL_INDEX_AFTER skills)", () => {
       modules: [],
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
+      jiraFamily: false,
     });
     const before = createHash("sha256")
       .update(JSON.stringify(old, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))
@@ -429,11 +434,13 @@ describe("always-use skills", () => {
       modules: _m,
       volume: _v,
       verifier: _r,
+      jiraFamily: _j,
       ...old
     } = { ...general, prompt: "Mine.", skills: ["x"], effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     json(join(dir, "config.json"), { baseUrl: "https://example.test", userSlug: "me", notifications: false, profiles: [old] });
     const read = readConfig(dir)?.profiles?.[0] as typeof general;
     expect(read.alwaysSkills).toEqual([]);
+    expect(read.jiraFamily).toBe(false);
     // general has languageChecks on, so the revision adds "lang".
     const before = createHash("sha256")
       .update(JSON.stringify(old, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))

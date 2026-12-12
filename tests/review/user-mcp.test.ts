@@ -541,10 +541,12 @@ describe("user MCP prompts and profiles", () => {
       modules: _m,
       volume: _v,
       verifier: _r,
+      jiraFamily: _j,
       ...old
     } = { ...general, effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     const parsed = profileInput.parse(old);
     expect(parsed.mcp).toEqual([]);
+    expect(parsed.jiraFamily).toBe(false);
     const before = createHash("sha256")
       .update(JSON.stringify(general, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))
       .update("")
