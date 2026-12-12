@@ -110,6 +110,32 @@ test("Settings: add from the search, change the rule, see the 409 sentence and t
   expect(await writes()).toEqual([]);
 });
 
+test("Settings: the field names its own repository, and a search past the cap of the list finds and adds a repository", async ({
+  page,
+}) => {
+  await control("state", { manyRepos: true });
+  await connect(page);
+  const box = await openRow(page);
+  const add = box.getByRole("combobox", { name: "Add a repository" });
+  await add.click();
+  await expect(box).toContainText("The list stops at 1000 repositories. Type 2 or more characters to search all of them.");
+  await add.fill(REPO.toLowerCase());
+  await expect(box).toContainText("This is the repository of these runs.");
+  await expect(box).not.toContainText("No repository matches.");
+
+  // PROJ8/repo_name is past the cap, so only the server search with the projectkey and name filters lists it.
+  await add.fill("PROJ8/repo_name");
+  const option = page.getByRole("option", { name: "PROJ8/repo_name" });
+  await expect(option).toBeVisible();
+  await option.click();
+  await expect(box.locator("[data-read-repo='PROJ8/repo_name']")).toBeVisible();
+  await expect(box).toContainText("Saved. The next run uses it.");
+  await add.click();
+  await add.fill("proj8/REPO_NAME");
+  await expect(box).toContainText("PROJ8/repo_name is already in the list.");
+  expect(await writes()).toEqual([]);
+});
+
 test("PR view: pick a branch for one PR, use the rule again, and a review names the read copy", async ({ page }) => {
   await connect(page);
   expect(await putList(page, [{ project: "PROJ1", repo: "app" }])).toBe(200);

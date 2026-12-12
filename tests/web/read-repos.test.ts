@@ -5,7 +5,8 @@
 // each PR view line.
 import { describe, expect, test } from "bun:test";
 import type { ReadRepo } from "../../src/shared/dto";
-import { addRead, dropRead, RULE_NAME, readAt, readChoices, ruleRead, ruleText } from "../../src/web/pr/read-repos";
+import { addRead, dropRead, RULE_NAME, readAt, readChoices, readEmpty, ruleRead, ruleText } from "../../src/web/pr/read-repos";
+import { repoMatches } from "../../src/web/tasks/model";
 
 const app: ReadRepo = { project: "PROJ", repo: "app", rule: "sameBranch" };
 const lib: ReadRepo = { project: "PROJ", repo: "lib", rule: "default" };
@@ -38,7 +39,24 @@ describe("search field choices", () => {
       { project: "PROJ", repo: "lib" },
       { project: "OTHER", repo: "app" },
     ];
-    expect(readChoices(listed, "PROJ/tests", [app]).map((c) => c.key)).toEqual(["PROJ/lib", "OTHER/app"]);
+    expect(readChoices([], listed, "PROJ/tests", [app]).map((c) => c.key)).toEqual(["PROJ/lib", "OTHER/app"]);
+  });
+
+  test("known repositories come first and reach the choices when the cut forge list lacks them", () => {
+    const known = [
+      { project: "PROJ", repo: "tests" },
+      { project: "PROJ", repo: "repo_name" },
+      { project: "PROJ", repo: "app" },
+    ];
+    const choices = readChoices(known, [{ project: "OTHER", repo: "lib" }], "PROJ/tests", [app]);
+    expect(choices.map((c) => c.key)).toEqual(["PROJ/repo_name", "OTHER/lib"]);
+    expect(repoMatches(choices, "proj/repo").items.map((c) => c.key)).toEqual(["PROJ/repo_name"]);
+  });
+
+  test("the own repository and a listed entry get their own sentence instead of no match", () => {
+    expect(readEmpty(" proj/TESTS ", "PROJ/tests", [app])).toBe("This is the repository of these runs.");
+    expect(readEmpty("proj/app", "PROJ/tests", [app])).toBe("PROJ/app is already in the list.");
+    expect(readEmpty("PROJ/other", "PROJ/tests", [app])).toBeNull();
   });
 });
 

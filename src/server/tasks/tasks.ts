@@ -2056,13 +2056,22 @@ export function createTaskService(opts: TaskServiceOptions) {
   }
 
   // spec.md section 6.16.5, Proposals: the repositories with REPO_WRITE (Gate G16), at most REPO_LIST_MAX. access "read": the
-  // repositories with REPO_READ for the linked repositories (docs/plans/review-v2/linked-repos.md section 7.1).
-  async function writableList(access: "write" | "read" = "write"): Promise<{ repos: ListedRepo[]; complete: boolean } | { error: string }> {
+  // repositories with REPO_READ for the linked repositories (docs/plans/review-v2/linked-repos.md section 7.1). q: a search past the cap.
+  // The text before the first slash is the project key, the rest is the name. The result keeps only the keys "PROJECT/slug" that hold
+  // q, as the search field of the browser does, because the vendor docs do not say how name matches.
+  async function writableList(
+    access: "write" | "read" = "write",
+    q?: string,
+  ): Promise<{ repos: ListedRepo[]; complete: boolean } | { error: string }> {
     try {
       const p = await settings.provider();
       if (!p) return { error: "Configure the Bitbucket URL and token first." };
-      const r = access === "read" ? await p.readableRepos() : await p.writableRepos();
-      return { repos: r.repos.map((x) => ({ project: x.project, slug: x.slug, name: x.name })), complete: r.complete };
+      const at = q?.indexOf("/") ?? -1;
+      const filter = q === undefined ? undefined : at < 0 ? { name: q } : { project: q.slice(0, at).trim(), name: q.slice(at + 1).trim() };
+      const r = access === "read" ? await p.readableRepos(filter) : await p.writableRepos(filter);
+      const text = q?.toLowerCase();
+      const repos = text === undefined ? r.repos : r.repos.filter((x) => `${x.project}/${x.slug}`.toLowerCase().includes(text));
+      return { repos: repos.map((x) => ({ project: x.project, slug: x.slug, name: x.name })), complete: r.complete };
     } catch (e) {
       return { error: noUrl((e as Error).message) };
     }

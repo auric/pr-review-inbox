@@ -23,15 +23,14 @@ import {
   type ReadRepo,
   type ReadRule,
 } from "../../shared/dto";
-import { REPO_LIST_MAX } from "../../shared/task";
 import { api } from "../api";
 import { CloneDialog } from "../fix/CloneDialog";
 import { useMeta } from "../meta";
-import { addRead, dropRead, type ReadEdit, RULE_NAME, readChoices, repoKey, ruleRead } from "../pr/read-repos";
+import { addRead, dropRead, type ReadEdit, RULE_NAME, readChoices, readEmpty, repoKey, ruleRead } from "../pr/read-repos";
 import { fullTime } from "../pr/Thread";
 import { sizeText } from "../review/tasks";
 import { read } from "../shell/data";
-import { useTaskRepos } from "../tasks/data";
+import { useRepoSearch, useTaskRepos } from "../tasks/data";
 import { RepoField } from "../tasks/RepoField";
 import { SaveStatus, TYPING_MS, useSaver } from "./autosave";
 
@@ -68,7 +67,7 @@ export function ProjectInstructions() {
       ) : list.length ? (
         <ul className="m-0 grid list-none rounded-md border p-0">
           {list.map((r) => (
-            <RepoRow key={name(r)} r={r} />
+            <RepoRow key={name(r)} r={r} known={list} />
           ))}
         </ul>
       ) : (
@@ -126,7 +125,8 @@ function GlobalSwitch() {
   );
 }
 
-function RepoRow({ r }: { r: InstructionRepoDto }) {
+// known: every row. Their repositories are the repositories of the stored PRs and of the tasks (SQL.repos of fix-routes.ts).
+function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDto[] }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   // "Set a clone folder…": the clone routes take any stored PR of the repository, so the newest PR r.pr serves. A save removes the
@@ -288,7 +288,7 @@ function RepoRow({ r }: { r: InstructionRepoDto }) {
             />
           </Field>
           <Preview p={p} error={preview.error} />
-          <ReadRepos r={r} id={id} open={open} />
+          <ReadRepos r={r} known={known} id={id} open={open} />
         </div>
       </details>
     </li>
@@ -301,10 +301,11 @@ const ruleSelect =
 // docs/plans/review-v2/linked-repos.md section 7.1, with the rule of each entry (section 8). Each change sends the whole list in one
 // PUT, one request at a time, applied to the newest stored list. The list shows the stored entries plus the changes that wait. A refused
 // change drops out, and its sentence shows under the field.
-function ReadRepos({ r, id, open }: { r: InstructionRepoDto; id: string; open: boolean }) {
+function ReadRepos({ r, known, id, open }: { r: InstructionRepoDto; known: InstructionRepoDto[]; id: string; open: boolean }) {
   const qc = useQueryClient();
   const runner = useMeta().data?.runner.short ?? "";
   const listed = useTaskRepos(open, "read");
+  const search = useRepoSearch(listed.data?.complete === false, "read");
   const [waiting, setWaiting] = useState<ReadEdit[]>([]);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -312,14 +313,12 @@ function ReadRepos({ r, id, open }: { r: InstructionRepoDto; id: string; open: b
   const self = name(r);
   const list = waiting.reduce((l, e) => e(l), r.read);
   const full = list.length >= READ_REPOS_MAX;
-  const choices = readChoices(listed.data?.repos ?? [], self, list);
+  const choices = readChoices(known, [...(listed.data?.repos ?? []), ...search.repos], self, list);
   const note = listed.isPending
     ? "Reading the repositories…"
     : listed.error
       ? `Cannot list the repositories. ${listed.error.message}`
-      : listed.data?.complete === false
-        ? `The list stops at ${REPO_LIST_MAX} repositories.`
-        : null;
+      : search.note;
   const edit = (e: ReadEdit) => {
     setError(null);
     setSaved(false);
@@ -398,6 +397,8 @@ function ReadRepos({ r, id, open }: { r: InstructionRepoDto; id: string; open: b
             note={note}
             disabled={full}
             describedBy={hint}
+            onText={search.setText}
+            empty={readEmpty(search.text, self, list) ?? (search.searching ? "" : undefined)}
             onPick={(key) => {
               const c = choices.find((x) => x.key === key);
               if (c) edit(addRead(c));

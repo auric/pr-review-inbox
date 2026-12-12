@@ -263,12 +263,12 @@ export function createTaskRoutes(opts: {
         },
       )
       // spec.md section 6.12: the Build form lists the repositories that the token can push to. It comes before /tasks/:id. access=read
-      // lists the repositories that the token can read (docs/plans/review-v2/linked-repos.md section 7.2).
+      // lists the repositories that the token can read (docs/plans/review-v2/linked-repos.md section 7.2). q searches past the cap.
       // A query validator would make the typed client of the Build form pass a query, so the handler parses it.
       .get("/tasks/repos", async (c) => {
         const q = taskRepoListInput.safeParse(c.req.query());
-        if (!q.success) return c.json<ApiError>({ error: "Invalid repository access." }, 400);
-        const r = await tasks.writableList(q.data.access);
+        if (!q.success) return c.json<ApiError>({ error: "Invalid repository search." }, 400);
+        const r = await tasks.writableList(q.data.access, q.data.q);
         if ("error" in r) return c.json<ApiError>({ error: r.error }, 502);
         c.header("Cache-Control", "no-store");
         return c.json<TaskRepoListDto>({ repos: r.repos.map((x) => ({ project: x.project, repo: x.slug })), complete: r.complete }, 200);

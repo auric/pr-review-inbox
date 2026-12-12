@@ -3,7 +3,7 @@
 
 // Server state of the tasks (docs/plans/review-v2/spec.md sections 6.11 and 6.18.6). Keys: ['tasks'], ['task', id],
 // ['task', id, 'diff', head], ['task', id, 'run', run], ['task', id, 'branch', prefix], ['task-settings', project, repo],
-// ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos'].
+// ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -29,7 +29,7 @@ import type {
   TaskRowDto,
   TaskTransitionsDto,
 } from "../../shared/dto";
-import type { TaskCommand, TaskDoc, TaskSize } from "../../shared/task";
+import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
 import { api } from "../api";
 import { ApiError, read } from "../shell/data";
 
@@ -137,6 +137,33 @@ export const useTaskRepos = (enabled: boolean, access: "write" | "read" = "write
     staleTime: 5 * 60_000,
     queryFn: async () => read<TaskRepoListDto>(await api.api.tasks.repos.$get({ query: access === "read" ? { access } : {} })),
   });
+
+// The least text that searches the server past the cap (taskRepoListInput).
+export const REPO_SEARCH_MIN = 2;
+
+// GET /api/tasks/repos with q: one forge search after the typing wait, only when the list stopped at REPO_LIST_MAX. setText takes the
+// text of the field. repos: the found repositories of the newest search. note: the state of the search, for the field.
+export function useRepoSearch(cut: boolean, access: "write" | "read" = "write") {
+  const [text, setText] = useState("");
+  const q = useDebounced(text.trim(), TYPE_WAIT_MS);
+  const on = cut && q.length >= REPO_SEARCH_MIN;
+  const found = useQuery({
+    queryKey: ["task-repos", access, q],
+    enabled: on,
+    staleTime: 5 * 60_000,
+    queryFn: async () => read<TaskRepoListDto>(await api.api.tasks.repos.$get({ query: access === "read" ? { access, q } : { q } })),
+  });
+  // The typed text runs ahead of the search during the wait, so the field says that it searches.
+  const searching = cut && text.trim().length >= REPO_SEARCH_MIN && (text.trim() !== q || found.isFetching);
+  const note = !cut
+    ? null
+    : searching
+      ? "Searching all repositories…"
+      : on && found.error
+        ? `Cannot search the repositories. ${found.error.message}`
+        : `The list stops at ${REPO_LIST_MAX} repositories. Type ${REPO_SEARCH_MIN} or more characters to search all of them.`;
+  return { text, setText, repos: (on && found.data?.repos) || [], searching, note };
+}
 
 // POST /api/tasks: 201 with a new task, or 200 with the open task of the same key.
 export async function createTask(input: TaskCreateInput): Promise<TaskDto> {

@@ -172,6 +172,9 @@ export type Scenario = {
   resolved: boolean;
   // The repository list of the token (GET /rest/api/1.0/repos) answers HTTP 500.
   noRepoList: boolean;
+  // The repository list of the token holds 1100 repositories in pages. PROJ8/repo_name is the last one, past REPO_LIST_MAX, so only
+  // the projectkey and name filters find it.
+  manyRepos: boolean;
   // PR 1001 (submodule-prs.md WP-SM2): the source branch moves one commit on, which adds the gitlink lib and its .gitmodules entry.
   submodule: boolean;
   // Bitbucket answers HTTP 401 to the stored token, as after a revoked token.

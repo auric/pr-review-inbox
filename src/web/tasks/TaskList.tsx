@@ -12,13 +12,13 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
-import { REPO_LIST_MAX, subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
+import { subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
 import { useMeta } from "../meta";
 import { RunnerNote } from "../review/RunnerNote";
 import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
-import { readIssue, useTaskProfile, useTaskRepos } from "./data";
+import { readIssue, useRepoSearch, useTaskProfile, useTaskRepos } from "./data";
 import { fileChoices, firstPicks, repoChoices, rowStatus, subtaskCount, taskGroups, WORKFLOW_CHOICES, workflowHelp } from "./model";
 import { RepoField } from "./RepoField";
 
@@ -142,12 +142,19 @@ function NewTask(props: {
   const [open, setOpen] = useState(false);
   const meta = useMeta().data;
   const listed = useTaskRepos(open);
-  const all = repoChoices(
-    [...props.repos.flatMap((g) => g.repos.map((r) => ({ project: g.project, repo: r.repo }))), ...props.used],
-    listed.data?.repos ?? [],
-  );
+  const search = useRepoSearch(listed.data?.complete === false);
   const [key, setKey] = useState("");
   const [repo, setRepo] = useState("");
+  // The picked key stays a choice after a server search ends. A project key and a slug hold no slash.
+  const at = repo.indexOf("/");
+  const all = repoChoices(
+    [
+      ...props.repos.flatMap((g) => g.repos.map((r) => ({ project: g.project, repo: r.repo }))),
+      ...props.used,
+      ...(at > 0 ? [{ project: repo.slice(0, at), repo: repo.slice(at + 1) }] : []),
+    ],
+    [...(listed.data?.repos ?? []), ...search.repos],
+  );
   // The user's pick for the chosen repository. null: the preselection of the server.
   const [picked, setPicked] = useState<{ repo: string; profile: string } | null>(null);
   // writing-subagents.md R8: the select starts at App steps. The preselect comes with AW3.
@@ -167,9 +174,7 @@ function NewTask(props: {
     ? "Reading the other repositories…"
     : listed.error
       ? `Cannot list the other repositories. ${listed.error.message}`
-      : listed.data?.complete === false
-        ? `The list stops at ${REPO_LIST_MAX} repositories.`
-        : null;
+      : search.note;
   // spec.md section 6.2: an Explain profile gives no code, so the picker leaves it out.
   const choices = props.profiles.filter((p) => !p.explain);
   const pre = useTaskProfile(open ? (chosen ?? null) : null).data?.profile;
@@ -297,7 +302,15 @@ function NewTask(props: {
         <label htmlFor="new-task-repo" className="text-ink-2">
           Main repository
         </label>
-        <RepoField id="new-task-repo" value={chosen?.key ?? ""} choices={all} note={listNote} onPick={setRepo} />
+        <RepoField
+          id="new-task-repo"
+          value={chosen?.key ?? ""}
+          choices={all}
+          note={listNote}
+          onText={search.setText}
+          empty={search.searching ? "" : undefined}
+          onPick={setRepo}
+        />
       </div>
       <div className="grid gap-1 text-sm">
         <label htmlFor="new-task-profile" className="text-ink-2">

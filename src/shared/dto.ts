@@ -1736,7 +1736,11 @@ export type TaskProfileDto = { profile: ProfileId };
 // GET /api/tasks/repos: the repositories that the token can push to, for the Build form. complete: false when REPO_LIST_MAX cut it.
 export type TaskRepoListDto = { repos: { project: string; repo: string }[]; complete: boolean };
 // access: "read" lists the repositories that the token can read (docs/plans/review-v2/linked-repos.md section 7.2). Absent: write.
-export const taskRepoListInput = z.object({ access: z.enum(["write", "read"]).optional() });
+// q: the text of a search past REPO_LIST_MAX, as "PROJECT/name" or a name. The cap fits a project key, a slash, and a name.
+export const taskRepoListInput = z.object({
+  access: z.enum(["write", "read"]).optional(),
+  q: z.string().trim().min(2).max(511).optional(),
+});
 // POST /api/tasks/issue: the issue of a key before the task exists (spec.md section 6.17). One Jira read on the user's click.
 export const taskIssueInput = z.object({ key: z.string().regex(TASK_KEY) });
 // subtasks: the sub-tasks of the key in Jira order, from the same read (spec.md section 6.20.1).

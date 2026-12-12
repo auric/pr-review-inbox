@@ -162,7 +162,7 @@ describe("GET /api/tasks/repos?access=read (linked-repos.md section 7.2)", () =>
       "GET /rest/api/1.0/repos?permission=REPO_READ&start=0&limit=100",
       "GET /rest/api/1.0/repos?permission=REPO_WRITE&start=0&limit=100",
     ]);
-    expect(await s.json("/api/tasks/repos?access=admin")).toEqual({ status: 400, body: { error: "Invalid repository access." } });
+    expect(await s.json("/api/tasks/repos?access=admin")).toEqual({ status: 400, body: { error: "Invalid repository search." } });
   });
 
   test("a cut readable list says complete false, as the writable list does", async () => {
@@ -175,6 +175,53 @@ describe("GET /api/tasks/repos?access=read (linked-repos.md section 7.2)", () =>
     };
     const read = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read");
     expect(read).toEqual({ status: 200, body: { repos: [{ project: "PROJ", repo: "app" }], complete: false } });
+  });
+
+  test("q finds a repository past REPO_LIST_MAX with the projectkey and name filters, and keeps only keys that hold q", async () => {
+    const s = await setup();
+    // 1100 repositories in pages of the limit. The target is the last one. PROJ9/other-slug has the target name but another slug.
+    const repo = (project: string, slug: string, name = slug) => ({
+      slug,
+      name,
+      project: { key: project },
+      links: { clone: [], self: [] },
+    });
+    const all = [
+      ...Array.from({ length: 1098 }, (_, i) => repo("PROJ8", `bulk-${String(i).padStart(4, "0")}`)),
+      repo("PROJ9", "other-slug", "repo_name"),
+      repo("PROJ8", "repo_name"),
+    ];
+    s.fake.routes[key("GET", "/rest/api/1.0/repos")] = (req) => {
+      const q = new URL(req.url).searchParams;
+      const name = q.get("name")?.toLowerCase();
+      const values = all.filter(
+        (r) => (!q.get("projectkey") || r.project.key === q.get("projectkey")) && (!name || r.name.toLowerCase() === name),
+      );
+      const start = Number(q.get("start") ?? 0);
+      const limit = Number(q.get("limit") ?? 25);
+      const page = values.slice(start, start + limit);
+      const last = start + limit >= values.length;
+      return {
+        status: 200,
+        body: { size: page.length, limit, start, isLastPage: last, values: page, ...(!last && { nextPageStart: start + limit }) },
+      };
+    };
+    const keys = (b: TaskRepoListDto) => b.repos.map((x) => `${x.project}/${x.repo}`);
+    const cut = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read");
+    expect(cut.body.complete).toBe(false);
+    expect(cut.body.repos.length).toBe(1000);
+    expect(keys(cut.body)).not.toContain("PROJ8/repo_name");
+    s.reads();
+    const hit = await s.json<TaskRepoListDto>("/api/tasks/repos?access=read&q=%20PROJ8/REPO_NAME%20");
+    expect(hit).toEqual({ status: 200, body: { repos: [{ project: "PROJ8", repo: "repo_name" }], complete: true } });
+    expect(s.reads()).toEqual(["GET /rest/api/1.0/repos?permission=REPO_READ&projectkey=PROJ8&name=REPO_NAME&start=0&limit=100"]);
+    // Text without a slash is the name. The server drops PROJ9/other-slug: its key does not hold the text.
+    const byName = await s.json<TaskRepoListDto>("/api/tasks/repos?q=repo_name");
+    expect(keys(byName.body)).toEqual(["PROJ8/repo_name"]);
+    expect(s.reads()).toEqual(["GET /rest/api/1.0/repos?permission=REPO_WRITE&name=repo_name&start=0&limit=100"]);
+    const invalid = { status: 400, body: { error: "Invalid repository search." } };
+    expect(await s.json("/api/tasks/repos?q=a")).toEqual(invalid);
+    expect(await s.json(`/api/tasks/repos?q=${"a".repeat(512)}`)).toEqual(invalid);
   });
 });
 

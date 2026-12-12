@@ -201,6 +201,11 @@ export type RepoRemote = { url: string; config: [string, string][] };
 export type RepoInfo = { project: string; slug: string; name: string; clone: { href: string; name: string }[] };
 // complete false: the list stopped at REPO_LIST_MAX or at a bad page cursor.
 export type RepoList = { repos: RepoInfo[]; complete: boolean };
+// The projectkey and name parameters of GET /rest/api/1.0/repos. The vendor docs say only that name matches the repository name,
+// case-insensitive. They do not say exact or partial, and they do not name the slug.
+export type RepoFilter = { project?: string; name?: string };
+const repoFilter = (f?: RepoFilter) =>
+  (f?.project ? `&projectkey=${encodeURIComponent(f.project)}` : "") + (f?.name ? `&name=${encodeURIComponent(f.name)}` : "");
 // A merged PR of a repository (spec.md section 6.20.4). closedDate: null when the server gives none (spec.md section 6.20.17).
 // target: the target branch (spec.md section 6.22.4).
 export type MergedPr = {
@@ -370,18 +375,15 @@ export function createBitbucketProvider(opts: ClientOptions) {
 
     // spec.md section 6.16.7 step 1, Gates G15 and G16: the repositories that the token can push to. filter: the project key (projectkey
     // since 8.0) and the repository name.
-    async writableRepos(filter?: { project: string; name?: string }): Promise<RepoList> {
-      const q = filter
-        ? `&projectkey=${encodeURIComponent(filter.project)}${filter.name === undefined ? "" : `&name=${encodeURIComponent(filter.name)}`}`
-        : "";
-      const r = await pages(`${API}/repos?permission=REPO_WRITE${q}`, repository);
+    async writableRepos(filter?: RepoFilter): Promise<RepoList> {
+      const r = await pages(`${API}/repos?permission=REPO_WRITE${repoFilter(filter)}`, repository);
       return { repos: r.items.map(toRepo), complete: r.complete };
     },
 
     // Gate G16: the repositories that the token can read, with their clone links. The mapping of a submodule URL searches them when
-    // the candidate key of the URL names no repository with that clone link.
-    async readableRepos(): Promise<RepoList> {
-      const r = await pages(`${API}/repos?permission=REPO_READ`, repository);
+    // the candidate key of the URL names no repository with that clone link. filter: as for writableRepos.
+    async readableRepos(filter?: RepoFilter): Promise<RepoList> {
+      const r = await pages(`${API}/repos?permission=REPO_READ${repoFilter(filter)}`, repository);
       return { repos: r.items.map(toRepo), complete: r.complete };
     },
 

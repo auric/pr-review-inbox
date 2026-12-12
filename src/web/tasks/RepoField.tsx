@@ -19,8 +19,12 @@ export function RepoField(props: {
   disabled?: boolean;
   // The ID of a hint or error under the field.
   describedBy?: string;
+  // Gets the typed text, and "" when the list closes.
+  onText?: (text: string) => void;
+  // The sentence when no repository matches the text. "": no sentence. Absent: "No repository matches."
+  empty?: string;
 }) {
-  const { id, value, onPick } = props;
+  const { id, value, onPick, onText } = props;
   const optId = (i: number) => `${id}-option-${i}`;
   // null: the list is closed.
   const [text, setText] = useState<string | null>(null);
@@ -31,7 +35,11 @@ export function RepoField(props: {
   const { items, more } = repoMatches(props.choices, text ?? "");
   const at = Math.min(active, Math.max(0, items.length - 1));
   const note =
-    [more ? `${more} more. Type to narrow the list.` : null, !items.length && text ? "No repository matches." : null, props.note]
+    [
+      more ? `${more} more. Type to narrow the list.` : null,
+      !items.length && text ? (props.empty ?? "No repository matches.") : null,
+      props.note,
+    ]
       .filter(Boolean)
       .join(" ") || null;
   const shown = open && (items.length > 0 || note !== null);
@@ -40,8 +48,12 @@ export function RepoField(props: {
     if (open) listRef.current?.querySelector(`#${id}-option-${at}`)?.scrollIntoView({ block: "nearest" });
   }, [open, at, id]);
 
+  const type = (t: string | null) => {
+    setText(t);
+    onText?.(t ?? "");
+  };
   const close = () => {
-    setText(null);
+    type(null);
     setActive(0);
   };
   const choose = (key: string) => {
@@ -51,7 +63,7 @@ export function RepoField(props: {
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) return setText("");
+      if (!open) return type("");
       if (items.length) setActive((at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
     } else if (e.key === "Enter" && open) {
       // Enter in an open list picks the option and does not send the form.
@@ -85,10 +97,10 @@ export function RepoField(props: {
         value={text ?? value}
         onFocus={(e) => e.currentTarget.select()}
         onClick={() => {
-          if (!open) setText("");
+          if (!open) type("");
         }}
         onChange={(e) => {
-          setText(e.target.value);
+          type(e.target.value);
           setActive(0);
         }}
         onBlur={close}
@@ -103,7 +115,7 @@ export function RepoField(props: {
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (open) close();
-          else setText("");
+          else type("");
           input.current?.focus();
         }}
       >

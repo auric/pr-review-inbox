@@ -249,6 +249,7 @@ const INITIAL: Scenario = {
   consult: false,
   resolved: false,
   noRepoList: false,
+  manyRepos: false,
   submodule: false,
   revoked: false,
 };
@@ -590,12 +591,38 @@ delete fake.routes[key("GET", retired.path)];
 for (let i = 1; i <= 8; i++) repoWrites(fake, "PROJ9", `docs-${i}`, { writable: false });
 // Each repoWrites call above replaces the list route, so the scenario wraps the last one.
 const repoList = fake.routes[key("GET", "/rest/api/1.0/repos")];
+// Scenario manyRepos: 1099 fillers, then PROJ8/repo_name. Only the target has a repository GET, for the check of Add.
+const farRepo = (slug: string) => ({
+  slug,
+  name: slug,
+  project: { key: "PROJ8" },
+  links: { clone: [], self: [{ href: `${FAKE_URL}/projects/PROJ8/repos/${slug}/browse` }] },
+});
+const manyRepos = [...Array.from({ length: 1099 }, (_, i) => farRepo(`bulk-${String(i).padStart(4, "0")}`)), farRepo("repo_name")];
+fake.routes[key("GET", "/rest/api/1.0/projects/PROJ8/repos/repo_name")] = { status: 200, body: farRepo("repo_name") };
+// The filters match as the shared fake does: projectkey and name exactly.
+function manyRepoPage(req: Request) {
+  const q = new URL(req.url).searchParams;
+  const values = manyRepos.filter(
+    (r) => (!q.get("projectkey") || r.project.key === q.get("projectkey")) && (!q.get("name") || r.name === q.get("name")),
+  );
+  const start = Number(q.get("start") ?? 0);
+  const limit = Number(q.get("limit") ?? 25);
+  const last = start + limit >= values.length;
+  const page = values.slice(start, start + limit);
+  return {
+    status: 200,
+    body: { size: page.length, limit, start, isLastPage: last, values: page, ...(!last && { nextPageStart: start + limit }) },
+  };
+}
 fake.routes[key("GET", "/rest/api/1.0/repos")] = (req) =>
   sc.noRepoList
     ? { status: 500, body: { errors: [{ message: "Synthetic failure." }] } }
-    : typeof repoList === "function"
-      ? repoList(req)
-      : (repoList ?? { status: 404 });
+    : sc.manyRepos
+      ? manyRepoPage(req)
+      : typeof repoList === "function"
+        ? repoList(req)
+        : (repoList ?? { status: 404 });
 // docs/plans/ci-builds.md, Layer A: the build statuses by commit. repoWrites replaces the stats route, so this comes after the last call.
 const builds = buildStatuses(fake);
 

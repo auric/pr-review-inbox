@@ -31,13 +31,25 @@ export const ruleRead =
   (list) =>
     list.map((x) => (repoKey(x) === key ? { ...x, rule } : x));
 
-// The search field leaves out the PR repository and the entries of the list (section 7.1).
-export function readChoices(listed: { project: string; repo: string }[], self: string, list: ReadRepo[]): RepoChoice[] {
+// The search field leaves out the PR repository and the entries of the list (section 7.1). known: the repositories of the stored PRs
+// and of the tasks come first, so the field finds them past the cap of the forge list.
+export function readChoices(
+  known: { project: string; repo: string }[],
+  listed: { project: string; repo: string }[],
+  self: string,
+  list: ReadRepo[],
+): RepoChoice[] {
   const used = new Set([self, ...list.map(repoKey)]);
-  return repoChoices(
-    [],
-    listed.filter((r) => !used.has(repoKey(r))),
-  );
+  const free = (r: { project: string; repo: string }) => !used.has(repoKey(r));
+  return repoChoices(known.filter(free), listed.filter(free));
+}
+
+// The sentence of the search field when the text names the PR repository or an entry of the list, case-insensitive. null: neither.
+export function readEmpty(text: string, self: string, list: ReadRepo[]): string | null {
+  const t = text.trim().toLowerCase();
+  if (t === self.toLowerCase()) return "This is the repository of these runs.";
+  const hit = list.find((x) => repoKey(x).toLowerCase() === t);
+  return hit ? `${repoKey(hit)} is already in the list.` : null;
 }
 
 // The rule name inside a sentence. Only the first letter changes, so "ID" stays.
