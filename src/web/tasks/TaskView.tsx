@@ -8,6 +8,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { type FormEvent, forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -500,10 +501,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         });
       }
       case "see-why": {
-        setTab("log");
+        // The item runs inside the open menu, so the menu close moves the focus (finalFocus). The Log tab must render before the lookup.
+        flushSync(() => setTab("log"));
         // spec.md section 6.25.6: a part with a waiting reason shows its own step.
         const step = (subs && part?.blocked ? part.blocked : t.blocked)?.step;
-        return step && focus(stepId(step));
+        menuFocus.current = step ? document.getElementById(stepId(step)) : null;
+        return;
       }
       case "change-limit":
         setLimitOpen(true);
@@ -942,7 +945,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         onHold={setHold}
       />
 
-      <Assumptions t={t} />
+      <Assumptions t={t} runner={runner} />
 
       <Checklist t={t} runner={runner} />
 

@@ -49,7 +49,7 @@ const decode = (h: string) => h.replaceAll("<!-- -->", "").replaceAll("&quot;", 
 const markup = (state: TaskDto["state"], assumptions: TaskQuestionDto[]) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <Assumptions t={{ id: 1, version: 4, state, assumptions } as unknown as TaskDto} />
+      <Assumptions t={{ id: 1, version: 4, state, assumptions } as unknown as TaskDto} runner="Claude" />
     </QueryClientProvider>,
   );
 const html = (state: TaskDto["state"], assumptions: TaskQuestionDto[]) => decode(markup(state, assumptions));

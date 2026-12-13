@@ -2311,8 +2311,8 @@ export function createLoop(opts: LoopOptions) {
 
   // part-session.md section 2.6 items 3 and 4: the gate. Red checks start at most "Test-fix tries" fix runs (AC-B11). The value is read
   // when the checks first go red. check-fix.md items 1 and 3: red checks that all failed on the part base too, with the same failure
-  // (sameFailure), stop once per item, and a fix run that changes no file stops too. The error lines do not tell the cause: a base with
-  // no test fails too. So Continue lets the fixes run. With no fresh base, the same failure on an old base row (baseRow) asks once too,
+  // (sameFailure), stop once per item, and a fix run that changes no file stops too. The same error lines do not prove the same
+  // cause. So Continue lets the fixes run. With no fresh base, the same failure on an old base row (baseRow) asks once too,
   // and all other uses keep the fresh base only. The phase is checking at the start and at the end. Returns the green check row.
   async function greenOrFix(
     c: Ctx,

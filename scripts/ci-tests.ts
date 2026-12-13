@@ -5,7 +5,8 @@
 // Add a test file or folder to WINDOWS_TESTS when it uses git, worktrees, child processes, links, paths, line endings, or file locks.
 // A folder entry also covers each new test file in that folder.
 // Usage: bun scripts/ci-tests.ts [--shard=<i>/<n>] [other bun test flags]. Without --shard, it runs the whole set.
-// The timings file balances the shards (ci-shard.ts). Refresh it on Windows with: bun scripts/ci-tests.ts --update-timings
+// The timings file balances the shards (ci-shard.ts). Its times in ms come from the Windows CI job logs: one file header to the next.
+// On Windows, bun scripts/ci-tests.ts --update-timings writes local times. They balance the CI shards worse.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseShard, shardFiles } from "./ci-shard";

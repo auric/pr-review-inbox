@@ -41,10 +41,11 @@ describe("shardFiles", () => {
       }
     ).files;
     const files = Object.keys(times);
-    const shards = all(files, times, 3);
+    // .github/workflows/ci.yml runs five Windows shards.
+    const shards = all(files, times, 5);
     const sum = (s: string[]) => s.reduce((n, f) => n + (times[f] ?? 0), 0);
     const total = sum(files);
-    expect(Math.max(...shards.map(sum))).toBeLessThanOrEqual((total / 3) * 1.1);
+    expect(Math.max(...shards.map(sum))).toBeLessThanOrEqual((total / 5) * 1.1);
   });
 });
 

@@ -19,6 +19,8 @@ import {
   JIRA_URL,
   makeClone,
   openApp,
+  RELEASE,
+  taskBase,
   taskPrefix,
 } from "./control";
 
@@ -373,8 +375,6 @@ test("a fix step that changes no file asks; the approved checks switch gives the
       "implement:build": [{ writes: [{ path: "repo/tests/readme.test.ts", text: README_TEST }, todo], ticks: { path: "*", ids: ["*"] } }],
       // Try 1 changes no file. Try 2 makes the test pass.
       "implement:fix": [{ writes: [] }, { writes: [{ path: "repo/README.md", text: "# Sample works\n" }] }],
-      // fix-setup-checks.md section 5.2: the repair run names no cause.
-      "implement:repair": [{ writes: [] }],
     },
   } satisfies ClaudeScenario);
   await openApp(page);
@@ -398,20 +398,9 @@ test("a fix step that changes no file asks; the approved checks switch gives the
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 
-  // The part base has no test, so the test command failed there too (check-fix.md item 1). fix-setup-checks.md section 5.3: "Let Claude
-  // find a fix" is the main button. The repair run names no cause, so the reason comes back with the note and a Find a fix row.
-  const redBefore = 'Needs you: the check "test" of part 1 also failed on the part base. See why.';
-  await expect(status(page)).toHaveText(redBefore, { timeout: 180_000 });
-  await expect(primary(page)).toHaveText("Let Claude find a fix");
-  await primary(page).click();
-  await expect(status(page)).toHaveText(`${redBefore} Claude found no fix.`, { timeout: 180_000 });
-  await page.getByRole("tab", { name: "Log" }).click();
-  await expect(page.locator("[data-task-item]", { hasText: "Find a fix" })).toHaveCount(1);
-  // Continue moved to More. It lets the fix runs start.
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Continue" }).click();
-
-  // The fix run changes no file: the task asks at once, with Continue and See why.
+  // The part base has no test file, so its test command fails with other error lines. spec.md section 6.7, Baseline: this is a new
+  // failure. No red_before stop comes, and the fix runs start at once. The fix run changes no file, so the task asks at once. The
+  // question has Continue and See why.
   await expect(status(page)).toHaveText("Needs you: the fix run of part 1 changed no file. See why.", { timeout: 180_000 });
   await expect(primary(page)).toHaveText("Continue");
   await page.getByRole("button", { name: "More actions" }).click();
@@ -458,6 +447,8 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
       "implement:fix": [{ writes: [{ path: "repo/README.md", text: "# Sample works\n" }] }],
       // The plan approval stores the test command of the plan as cmd1.
       "implement:repair": [
+        // fix-setup-checks.md section 5.2: the first repair run names no cause.
+        { writes: [] },
         {
           implement: {
             summary: "The test command should stop at the first failure.",
@@ -485,16 +476,34 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
   expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
   await page.reload();
 
+  // spec.md section 6.7, Baseline: the release base already has the README test. So the test command fails there with the same error
+  // lines (check-fix.md item 1). A reset puts the release base back.
+  await taskBase({ move: { branch: RELEASE, files: { "tests/readme.test.ts": README_TEST } } });
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  const pick = page.getByRole("combobox", { name: "Base branch" });
+  await pick.click();
+  await pick.fill("release");
+  await page.getByRole("listbox", { name: "Branches" }).getByRole("option", { name: RELEASE }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Write the plan again" }).click();
+  await expect(page.getByText(`${REPO} into ${RELEASE}`)).toBeVisible();
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
   await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 
+  // fix-setup-checks.md section 5.3: "Let Claude find a fix" is the main button. The first repair run names no cause, so the reason
+  // comes back with the note and a Find a fix row.
   const redBefore = 'Needs you: the check "test" of part 1 also failed on the part base. See why.';
   await expect(status(page)).toHaveText(redBefore, { timeout: 180_000 });
+  await expect(primary(page)).toHaveText("Let Claude find a fix");
+  await primary(page).click();
+  await expect(status(page)).toHaveText(`${redBefore} Claude found no fix.`, { timeout: 180_000 });
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.locator("[data-task-item]", { hasText: "Find a fix" })).toHaveCount(1);
+  await expect(primary(page)).toHaveText("Let Claude find a fix");
   await primary(page).click();
   await expect(status(page)).toHaveText("Needs you: Claude proposes a command change.", { timeout: 180_000 });
   const form = page.getByRole("form", { name: /proposes a command change\.$/ });

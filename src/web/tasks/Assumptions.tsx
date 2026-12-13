@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Claude's assumptions (docs/plans/task-builder-v2.md sections 7.3 and 11.3, TB-5a): the details that Claude decided itself and went
-// on with. Confirm keeps a detail. Change sends Tell Claude with another option or a note, so it works only where Tell Claude works.
+// The runner's assumptions (docs/plans/task-builder-v2.md sections 7.3 and 11.3, TB-5a): the details that the runner decided itself
+// and went on with. Confirm keeps a detail. Change sends Tell <runner> with another option or a note, so it works only where Tell
+// <runner> works.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,7 @@ const answerLine = (a: TaskQuestionDto) => {
   return [picked && optionLine(picked), a.answer?.text].filter(Boolean).join(" ");
 };
 
-export function Assumptions({ t }: { t: TaskDto }) {
+export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
   const qc = useQueryClient();
   const [changing, setChanging] = useState<number | null>(null);
   const act = useMutation({
@@ -40,15 +41,15 @@ export function Assumptions({ t }: { t: TaskDto }) {
     <section aria-labelledby="task-assumptions" className="grid gap-2">
       <div className="flex flex-wrap items-baseline gap-2">
         <h3 id="task-assumptions" className="m-0 text-sm font-semibold">
-          Claude's assumptions
+          {runner}'s assumptions
         </h3>
         <span className="text-xs text-muted-foreground">
-          {open ? `${open} to check. Claude went on with each one.` : "You checked each one."}
+          {open ? `${open} to check. ${runner} went on with each one.` : "You checked each one."}
         </span>
       </div>
       {open > 0 && !changeable && !locked && (
         <p className="m-0 text-xs text-muted-foreground">
-          You can change an assumption while Claude builds the task or when the task is ready.
+          You can change an assumption while {runner} builds the task or when the task is ready.
         </p>
       )}
       <ul className="m-0 grid list-none gap-1.5 p-0">
@@ -62,7 +63,11 @@ export function Assumptions({ t }: { t: TaskDto }) {
                 <div className="grid min-w-0 flex-1 gap-0.5">
                   <span className="text-sm">{a.text}</span>
                   {a.why && <span className="text-xs text-muted-foreground">Why: {a.why}</span>}
-                  {took && <span className="text-xs text-muted-foreground">Claude took: {optionLine(took)}</span>}
+                  {took && (
+                    <span className="text-xs text-muted-foreground">
+                      {runner} took: {optionLine(took)}
+                    </span>
+                  )}
                   {a.state === "assumed" &&
                     others.map((o) => (
                       <span key={o.label} className="text-xs text-muted-foreground">
@@ -102,6 +107,7 @@ export function Assumptions({ t }: { t: TaskDto }) {
               {changing === a.id && a.state === "assumed" && (
                 <ChangeForm
                   a={a}
+                  runner={runner}
                   pending={act.isPending}
                   onSend={(c) => act.mutate({ ask: a.id, input: { action: "change", ...c } })}
                   onCancel={() => setChanging(null)}
@@ -120,9 +126,9 @@ export function Assumptions({ t }: { t: TaskDto }) {
   );
 }
 
-// One option other than the one Claude took, or a note. A single other option starts picked.
-function ChangeForm(props: { a: TaskQuestionDto; pending: boolean; onSend: (c: Change) => void; onCancel: () => void }) {
-  const { a } = props;
+// One option other than the one the runner took, or a note. A single other option starts picked.
+function ChangeForm(props: { a: TaskQuestionDto; runner: string; pending: boolean; onSend: (c: Change) => void; onCancel: () => void }) {
+  const { a, runner } = props;
   const others = a.options.flatMap((o, i) => (i === a.recommended ? [] : [{ ...o, i }]));
   const [option, setOption] = useState<number | null>(others.length === 1 ? (others[0]?.i ?? null) : null);
   const [text, setText] = useState("");
@@ -177,12 +183,14 @@ function ChangeForm(props: { a: TaskQuestionDto; pending: boolean; onSend: (c: C
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={props.pending} onClick={send}>
-          Send to Claude
+          Send to {runner}
         </Button>
         <Button variant="ghost" size="sm" disabled={props.pending} onClick={props.onCancel}>
           Cancel
         </Button>
-        <span className="text-xs text-muted-foreground">Claude gets your change as a Tell Claude message.</span>
+        <span className="text-xs text-muted-foreground">
+          {runner} gets your change as a Tell {runner} message.
+        </span>
       </div>
     </FieldSet>
   );
