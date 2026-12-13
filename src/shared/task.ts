@@ -981,6 +981,9 @@ export const stepDetail = z.object({
   // fix-setup-checks.md section 4.1: a check step. The tracked paths, from the main repository root, that the commands of the step made
   // new in git status or whose content they changed. The commit leaves them out, unless a later Claude step wrote them.
   made: z.array(z.string()).default([]),
+  // fix-setup-checks.md section 4.1: a check step that is not setup. The new untracked paths, from the main repository root, that its
+  // commands made. The backup patches and the views of Claude's work leave them out, unless a Claude step wrote them.
+  madeNew: z.array(z.string()).default([]),
   // task-builder-v2.md section 7.6: the files that the run left in ./out and the app kept. null: none, or a row from before.
   out: outDetail.nullable().default(null),
   // spec.md section 6.18.6.

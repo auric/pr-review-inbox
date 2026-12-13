@@ -497,13 +497,23 @@ async function undoPaths(wt: Worktree, problems: readonly PathProblem[], ignored
 }
 
 // The full reset in every repository: saves a patch per changed worktree first, removes the files outside repo/, then resets deepest
-// first. Returns the first saved patch.
-async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string, patch: string): Promise<string | null> {
+// first. Returns the first saved patch. skip: the app files (appFileSet), which the patches leave out. When no other path changed, the
+// patches keep them, so the step row names a saved patch and not PATCH_LOST.
+async function resetAll(
+  trees: readonly RepoTree[],
+  tc: TreeCheck,
+  last: string,
+  patch: string,
+  skip: ReadonlySet<string>,
+): Promise<string | null> {
   let saved: string | null = null;
-  for (const p of tc.parts) {
-    if (!p.tree.wt || !p.check?.changed.length) continue;
+  const lists = tc.parts.map((p) => (p.check?.changed ?? []).filter((x) => !skip.has(under(p.tree.full, x))));
+  const none = lists.every((l) => !l.length);
+  for (const [k, p] of tc.parts.entries()) {
+    const list = none ? (p.check?.changed ?? []) : (lists[k] ?? []);
+    if (!p.tree.wt || !list.length) continue;
     const file = treeFile(p.tree, patch);
-    const s = await savePatch(p.tree.wt, file, p.check.changed).catch((e) => patchLost(file, e));
+    const s = await savePatch(p.tree.wt, file, list).catch((e) => patchLost(file, e));
     saved ??= s;
   }
   const main = trees.find((x) => x.row.role === "main")?.wt as Worktree;
@@ -520,7 +530,15 @@ async function resetAll(trees: readonly RepoTree[], tc: TreeCheck, last: string,
 // Fails a step in every repository (part-session.md section 2.5). Each worktree saves a patch of its problem paths first (<step>.patch
 // for main, <step>-<task_repo id>.patch for the others). Then only those paths go back. A repository with access read or none goes back
 // as a whole. o: the options of the first check, for the second check. A problem that stays takes the full reset with a new patch.
-export async function undoTrees(trees: readonly RepoTree[], tc: TreeCheck, last: string, patch: string, o: TreeOptions): Promise<Undo> {
+// skip: the app files that the patch of the full reset leaves out (resetAll).
+export async function undoTrees(
+  trees: readonly RepoTree[],
+  tc: TreeCheck,
+  last: string,
+  patch: string,
+  o: TreeOptions,
+  skip: ReadonlySet<string> = new Set(),
+): Promise<Undo> {
   let saved: string | null = null;
   for (const p of tc.parts) {
     if (!p.tree.wt || !p.check) continue;
@@ -548,7 +566,7 @@ export async function undoTrees(trees: readonly RepoTree[], tc: TreeCheck, last:
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
-  const reset = await resetAll(trees, again ?? tc, last, saved ? freePatch(patch, trees) : patch);
+  const reset = await resetAll(trees, again ?? tc, last, saved ? freePatch(patch, trees) : patch, skip);
   return { saved, full: true, reset, left: again?.check.problems ?? [] };
 }
 
@@ -557,8 +575,10 @@ const lockedText = (p: PathProblem) =>
 
 // The full reset: saves the patch first, removes the files outside repo/ and the links, then resets to last (spec.md section 6.8).
 // A changed ignored file has no copy to restore, so the worktree goes. The next step makes it again from the branch, with its setup.
-async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: string): Promise<string | null> {
-  const saved = await savePatch(wt, patch, check.changed).catch((e) => patchLost(patch, e));
+// skip: as in resetAll.
+async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: string, skip: ReadonlySet<string>): Promise<string | null> {
+  const list = check.changed.filter((p) => !skip.has(p));
+  const saved = await savePatch(wt, patch, list.length ? list : check.changed).catch((e) => patchLost(patch, e));
   for (const p of check.outside) await rm(join(wt.dir, p), { force: true });
   if (check.ignored.length) {
     await removeWorktree(wt);
@@ -570,8 +590,16 @@ async function resetStep(wt: Worktree, last: string, check: PathCheck, patch: st
 }
 
 // Fails a step (part-session.md section 2.5): saves a patch of the problem paths, undoes only them, and runs the path check again with
-// o, the options of the first check. A problem that stays takes the full reset with a new patch of the rest of the work.
-export async function undoStep(wt: Worktree, last: string, check: PathCheck, patch: string, o: CheckOptions): Promise<Undo> {
+// o, the options of the first check. A problem that stays takes the full reset with a new patch of the rest of the work. skip: as in
+// undoTrees.
+export async function undoStep(
+  wt: Worktree,
+  last: string,
+  check: PathCheck,
+  patch: string,
+  o: CheckOptions,
+  skip: ReadonlySet<string> = new Set(),
+): Promise<Undo> {
   const saved = await savePatch(wt, patch, patchPaths(check, check.problems), true).catch((e) => patchLost(patch, e));
   let again: PathCheck | null = null;
   try {
@@ -581,7 +609,7 @@ export async function undoStep(wt: Worktree, last: string, check: PathCheck, pat
   } catch (e) {
     log(`Could not undo only the problem paths: ${noUrl((e as Error).message)}`);
   }
-  const reset = await resetStep(wt, last, again ?? check, saved ? freePatch(patch) : patch);
+  const reset = await resetStep(wt, last, again ?? check, saved ? freePatch(patch) : patch, skip);
   return { saved, full: true, reset, left: again?.problems ?? [] };
 }
 
@@ -1293,8 +1321,14 @@ const foldPath = (p: string) => p.split("/").map(fold).join("/");
 
 // ps4-plan.md section 1 item 5: the restart mark of a part. The guards of GO read only the rows after it. The baseline is exempt.
 export const MARK = "COALESCE((SELECT MAX(id) FROM task_step WHERE part = $part AND kind = 'commit' AND item = 'restart'), 0)";
-const MADE_SQL = `SELECT json_extract(detail_json, '$.made') AS made, json_extract(detail_json, '$.written') AS written FROM task_step
+const MADE_SQL = `SELECT json_extract(detail_json, '$.made') AS made, json_extract(detail_json, '$.madeNew') AS madeNew,
+  json_extract(detail_json, '$.written') AS written FROM task_step
   WHERE part = $part AND id > ${MARK} AND kind IN ('check', ${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")})`;
+// The Write and Edit calls of the Claude runs of a part after the restart mark, in any state. A run that an app restart cut and that
+// failed its check stores no written (keepCut), and a call with no result can have written its file.
+const TARGETS_SQL = `SELECT e.target FROM run_event e JOIN task_step s ON s.run = e.run WHERE s.part = $part AND s.id > ${MARK}
+  AND s.kind IN (${CLAUDE_STEPS.map((k) => `'${k}'`).join(", ")}) AND e.tool IN (${[...FILE_TOOLS].map((t) => `'${t}'`).join(", ")})
+  AND e.target <> ''`;
 
 // A Write or Edit target (StepDetail written, any form that rootPath reads) as a path from the main repository root, as dirty() gives
 // it: an added repository beside repo/ starts with "../". null: a target outside the part folder.
@@ -1312,20 +1346,33 @@ const repoTargets = (wt: Pick<Worktree, "dir" | "repo">, written: readonly strin
 
 // fix-setup-checks.md section 4.1: the command-made set of a part, from the main repository root. These are the paths in StepDetail.made
 // of the check steps after the restart mark, less the Write and Edit targets of the Claude steps after it, with the case fold of
-// pathRules. A path stays in the set when a Claude Bash command rewrites it. The caller keeps the paths that are dirty now.
-export function madeSet(db: Database, part: number, wt: Pick<Worktree, "dir" | "repo">): Set<string> {
-  const rows = db.query(MADE_SQL).all({ part }) as { made: string | null; written: string | null }[];
+// pathRules. A path stays in the set when a Claude Bash command rewrites it. The caller keeps the paths that are dirty now. untracked:
+// the set also holds StepDetail.madeNew, and the Write and Edit calls of the Claude runs (TARGETS_SQL) leave it too, because a backup
+// patch without a path deletes that file. written: the Write and Edit targets of a running step, which no row holds yet.
+export function madeSet(
+  db: Database,
+  part: number,
+  wt: Pick<Worktree, "dir" | "repo">,
+  o: { untracked?: boolean; written?: readonly string[] } = {},
+): Set<string> {
+  const rows = db.query(MADE_SQL).all({ part }) as { made: string | null; madeNew: string | null; written: string | null }[];
   const list = (s: string | null) => (s ? (JSON.parse(s) as string[]) : []);
+  const calls = o.untracked ? (db.query(TARGETS_SQL).all({ part }) as { target: string }[]).map((r) => r.target) : [];
   const mine = new Set(
-    rows.flatMap((r) =>
-      list(r.written).flatMap((p) => {
-        const m = mainPath(wt, p);
-        return m === null ? [] : [foldPath(m)];
-      }),
-    ),
+    [...rows.flatMap((r) => list(r.written)), ...(o.written ?? []), ...calls].flatMap((p) => {
+      const m = mainPath(wt, p);
+      return m === null ? [] : [foldPath(m)];
+    }),
   );
-  return new Set(rows.flatMap((r) => list(r.made)).filter((p) => !mine.has(foldPath(p))));
+  const made = rows.flatMap((r) => [...list(r.made), ...(o.untracked ? list(r.madeNew) : [])]);
+  return new Set(made.filter((p) => !mine.has(foldPath(p))));
 }
+
+// fix-setup-checks.md section 4.2: the app files of a part, from the main repository root. These are the files of the setup mark and the
+// command-made set with the new untracked files of the checks. continue.md, continue-diff.md, dirtyBefore, the guards, and the backup
+// patches leave them out. The commits use their own rules.
+export const appFileSet = (db: Database, part: number, wt: Worktree, written: readonly string[] = []) =>
+  new Set([...(readSetupMark(wt)?.files ?? []), ...madeSet(db, part, wt, { untracked: true, written })]);
 
 // The new files of a shell step that StepDetail.bashFiles holds, and that context/failure.md of the next step lists.
 export const BASH_FILES_MAX = 20;
@@ -1982,10 +2029,10 @@ export async function startStep(i: StepInput): Promise<StepStart> {
             const tc = await treeCheck(trees, o);
             check = tc.check;
             locked = tc.locked;
-            if (check.problems.length) undo = await undoTrees(trees, tc, last, file, o);
+            if (check.problems.length) undo = await undoTrees(trees, tc, last, file, o, appFileSet(db, i.part.id, wt, written));
           } else {
             check = await pathCheck(wt, o);
-            if (check.problems.length) undo = await undoStep(wt, last, check, file, o);
+            if (check.problems.length) undo = await undoStep(wt, last, check, file, o, appFileSet(db, i.part.id, wt, written));
           }
         } catch (err) {
           broken = `The app could not check the changed files: ${noUrl((err as Error).message)}`;

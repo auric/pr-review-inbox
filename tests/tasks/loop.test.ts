@@ -2558,6 +2558,69 @@ if (readFileSync("deps.txt", "utf8").includes("left-pad")) writeFileSync("deps.l
     SLOW,
   );
 
+  test(
+    "a reset saves no new untracked file of a check in its patch; Claude's files stay, also a check file that a run with no stored written edited",
+    async () => {
+      // The build writes out/app.obj on each run and out/gen.ts once, as a code generator does. .gitignore lists neither.
+      const OUT = `import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("out", { recursive: true });
+writeFileSync("out/app.obj", "obj " + Math.random() + "\\n");
+if (!existsSync("out/gen.ts")) writeFileSync("out/gen.ts", "// generated\\n");
+`;
+      const fix = (n: number) => ({
+        writes: [
+          { path: "repo/src/feature.ts", text: `export const feature = 'works ${n}';\n` },
+          { path: "repo/src/extra.ts", text: `export const extra = ${n};\n` },
+          { path: "repo/out/gen.ts", text: `// edited by claude ${n}\n` },
+        ],
+      });
+      const s = await setup({ mode: "late-red", runLimits: { testFixTries: 1 }, seq: { "implement:fix": [1, 2, 3, 4].map(fix) } });
+      writeFileSync(join(s.root, "out.ts"), OUT);
+      const commands = [
+        { id: "b", name: "out", kind: "build", argv: [process.execPath, join(s.root, "out.ts")], timeoutSec: 60 },
+        { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+      ];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+      await s.build();
+      expect(s.blocked()?.text).toBe("Needs you: the checks of part 1 stay red after 1 try.");
+      const repo = (await s.wt()).repo;
+      expect(existsSync(join(repo, "out", "app.obj"))).toBe(true);
+      expect(readFileSync(join(repo, "out", "gen.ts"), "utf8")).toBe("// edited by claude 1\n");
+      const base = s.steps().find((x) => x.kind === "check" && x.item === "base") as Step;
+      expect((JSON.parse(base.detail_json) as { madeNew: string[] }).madeNew.sort()).toEqual(["out/app.obj", "out/gen.ts"]);
+      // Each Claude row reads as one that an app restart cut and whose check failed: it stored no written (implement.ts keepCut). Only
+      // the tool calls of the runs name their files. The newest fix row reads unchecked, so the Continue rule resets the work.
+      s.db
+        .query(
+          "UPDATE task_step SET detail_json = json_set(detail_json, '$.written', json('[]')) WHERE task = $t AND kind IN ('implement', 'fix')",
+        )
+        .run({ t: s.task });
+      const last = s
+        .steps()
+        .filter((x) => x.kind === "fix")
+        .at(-1) as Step;
+      s.db
+        .query("UPDATE task_step SET detail_json = json_set(detail_json, '$.checked', json('false')) WHERE id = $id")
+        .run({ id: last.id });
+      const before = s.runCalls().length;
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      const name = JSON.parse((s.steps().find((x) => x.id === last.id) as Step).detail_json).patch as string;
+      const patch = readFileSync(join(dirname(patchFile(s.dataDir, s.db, s.task, last.id)), name), "utf8");
+      expect(patch).toContain("diff --git a/src/feature.ts b/src/feature.ts");
+      expect(patch).toContain("diff --git a/src/extra.ts b/src/extra.ts");
+      expect(patch).toContain("diff --git a/out/gen.ts b/out/gen.ts");
+      expect(patch).toContain("+// edited by claude 1");
+      expect(patch).not.toContain("out/app.obj");
+      const next = s.runCalls()[before] as Call;
+      expect(next.context["step.md"]).toContain("The app reset the work of the last run. ./context/continue-diff.md holds it as a patch.");
+      expect(next.context["continue-diff.md"]).toContain("diff --git a/src/extra.ts b/src/extra.ts");
+      expect(next.context["continue-diff.md"]).toContain("diff --git a/out/gen.ts b/out/gen.ts");
+      expect(next.context["continue-diff.md"]).not.toContain("out/app.obj");
+    },
+    SLOW,
+  );
+
   test("mainPath: a Write or Edit target in each stream form names the file from the main repository root", () => {
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-fs2-path-")));
     dirs.push(dir);
@@ -2598,6 +2661,35 @@ if (readFileSync("deps.txt", "utf8").includes("left-pad")) writeFileSync("deps.l
     row.run({ kind: "check", item: "base", d: JSON.stringify({ made: ["other.h"] }) });
     expect([...madeSet(db, 1, wt)].sort()).toEqual(["other.h", "stamp.h"]);
     expect([...madeSet(db, 2, wt)]).toEqual([]);
+  });
+
+  test("madeSet untracked: madeNew joins the set; a Write or Edit leaves it, also a call of a run with no written and of the running step", () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-fs6-set-")));
+    dirs.push(dir);
+    const wt = { dir, repo: join(dir, "repo") };
+    const db = new Database(":memory:");
+    cleanup.push(() => db.close());
+    db.run("CREATE TABLE task_step (id INTEGER PRIMARY KEY, part INTEGER, kind TEXT, item TEXT, run INTEGER, detail_json TEXT)");
+    db.run("CREATE TABLE run_event (run INTEGER, tool TEXT, target TEXT, status TEXT)");
+    const row = db.query("INSERT INTO task_step (part, kind, item, run, detail_json) VALUES (1, $kind, $item, $run, $d)");
+    const NEW = ["out/app.obj", "out/gen.ts", "out/Cut.ts", "out/run.ts"];
+    row.run({ kind: "check", item: "base", run: null, d: JSON.stringify({ made: [], madeNew: ["out/old.obj"] }) });
+    row.run({ kind: "commit", item: "restart", run: null, d: "{}" });
+    row.run({ kind: "check", item: "base", run: null, d: JSON.stringify({ made: ["stamp.h"], madeNew: NEW }) });
+    const all = (o?: Parameters<typeof madeSet>[3]) => [...madeSet(db, 1, wt, o)].sort();
+    expect(all()).toEqual(["stamp.h"]);
+    expect(all({ untracked: true })).toEqual([...NEW, "stamp.h"].sort());
+    // A later Write reclaims out/gen.ts as Claude's file.
+    row.run({ kind: "fix", item: "checks", run: 6, d: JSON.stringify({ written: ["./repo/out/gen.ts"] }) });
+    // A run with no stored written: its Edit call has no result, and its target has another case. A Read call reclaims nothing.
+    row.run({ kind: "implement", item: "build", run: 7, d: "{}" });
+    db.run(
+      "INSERT INTO run_event (run, tool, target, status) VALUES (7, 'Edit', 'repo/out/cut.ts', 'running'), (7, 'Read', 'repo/out/app.obj', 'ok')",
+    );
+    expect(all({ untracked: true })).toEqual(["out/app.obj", "out/run.ts", "stamp.h"]);
+    expect(all({ untracked: true, written: [join(dir, "repo", "out", "run.ts")] })).toEqual(["out/app.obj", "stamp.h"]);
+    // The commits keep the set of before: the tool calls do not count there.
+    expect(all()).toEqual(["stamp.h"]);
   });
 
   test("dropFiles: the saved patch loses the sections of the given paths, also a path that git quotes", async () => {

@@ -154,6 +154,7 @@ Line numbers of loop.ts, implement.ts, stream.ts, context-files.ts, tasks.ts, an
   - the summary and the notes of the last run;
   - the changed paths, when the worktree holds work.
 - context/continue-diff.md holds the full diff since the last commit, cut at CONTINUE_DIFF_MAX = 2 MB. Claude reads it in parts. The FAILURE_TAIL cut stays for failure.md only.
+- The changed paths and the diff leave out the app files (fix-setup-checks.md section 4.2). These are the setup mark files, the command-made set, and the new files of the checks. So the output of a check alone never counts as work in the worktree.
 - Some resumes fail before any tool event: no init, "No conversation found", or a process error. The app then starts one fresh session at once. The Log shows "The app could not resume the session. It started a new one with the earlier work."
 
 **Cut runs**

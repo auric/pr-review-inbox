@@ -7,7 +7,7 @@
 // run that changes no file on such failures stops with check_env; the setup mark keeps the setup files when setup runs again, so
 // continue-diff.md and the commits leave them out. The fake CLI writes the files, and bun scripts stand in for the approved commands.
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_BUILD } from "../../src/server/build";
 import { git } from "../../src/server/review/git";
@@ -283,20 +283,25 @@ process.exit(existsSync(join(dir, "setup-red.txt")) ? 1 : 0);
     SLOW,
   );
 
+  // A build command that writes an untracked file, which .gitignore does not list, on each run.
+  const withOut = (s: S) => {
+    writeFileSync(
+      join(s.root, "out.ts"),
+      `import { mkdirSync, writeFileSync } from "node:fs";\nmkdirSync("out", { recursive: true });\nwriteFileSync("out/app.obj", "obj");\n`,
+    );
+    s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({
+      c: JSON.stringify([
+        { id: "b", name: "build", kind: "build", argv: [process.execPath, join(s.root, "out.ts")], timeoutSec: 60 },
+        { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
+      ]),
+    });
+  };
+
   test(
     "the new untracked files of a check command stay out of the commit, with the note",
     async () => {
       const s = await setup();
-      writeFileSync(
-        join(s.root, "out.ts"),
-        `import { mkdirSync, writeFileSync } from "node:fs";\nmkdirSync("out", { recursive: true });\nwriteFileSync("out/app.obj", "obj");\n`,
-      );
-      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({
-        c: JSON.stringify([
-          { id: "b", name: "build", kind: "build", argv: [process.execPath, join(s.root, "out.ts")], timeoutSec: 60 },
-          { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "check.ts")], timeoutSec: 60 },
-        ]),
-      });
+      withOut(s);
       await s.build();
       expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
       const w = await s.wt();
@@ -305,6 +310,74 @@ process.exit(existsSync(join(dir, "setup-red.txt")) ? 1 : 0);
       expect(shown).not.toContain("out/");
       const commit = s.steps().find((x) => x.kind === "commit" && x.item === "build") as Step;
       expect(detail(commit).notes).toContain("Not committed: 1 new file that Claude did not write (out/).");
+    },
+    SLOW,
+  );
+
+  test(
+    "a new session gets the live diff of Claude's work without the new untracked files of a check, also when the run stored no written",
+    async () => {
+      const s = await setup({
+        sessionGates: NO_RESUME,
+        seq: {
+          "implement:build": [
+            { writes: [TODO], implement: QUESTION },
+            { writes: [TEST_FILE, WORKS], ticks: TICK },
+          ],
+        },
+      });
+      withOut(s);
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "question" });
+      expect(existsSync(join((await s.wt()).repo, "out", "app.obj"))).toBe(true);
+      expect(detail(baseRows(s)[0] as Step).madeNew).toEqual(["out/app.obj"]);
+      // The run reads as one that an app restart cut and whose check failed: it stored no written (implement.ts keepCut).
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.written', json('[]')) WHERE kind = 'implement'").run();
+      await answer(s);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      const second = calls(s, "build")[1] as Call;
+      expect(second.context["step.md"]).toContain("The work that is not committed is in the worktree.");
+      expect(second.context["continue-diff.md"]).toContain("diff --git a/src/feature.ts b/src/feature.ts");
+      expect(second.context["continue-diff.md"]).not.toContain("out/app.obj");
+      expect(second.context["continue.md"]).toContain("- src/feature.ts");
+      expect(second.context["continue.md"]).not.toContain("out/app.obj");
+    },
+    SLOW,
+  );
+
+  test(
+    "check output on disk after a reset does not hide the reset patch: the new session gets the patch with Claude's file",
+    async () => {
+      const s = await setup({
+        sessionGates: NO_RESUME,
+        seq: {
+          "implement:build": [
+            { writes: [TODO], implement: QUESTION },
+            { writes: [TEST_FILE, WORKS], ticks: TICK },
+          ],
+        },
+      });
+      withOut(s);
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "question" });
+      // The run reads unchecked, so the answer resets its work with the patch. The stale baseline then runs again on the clean tree and
+      // writes out/app.obj before the next run.
+      const run = s.steps().find((x) => x.kind === "implement") as Step;
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.checked', json('false')) WHERE id = $id").run({ id: run.id });
+      ageBase(s);
+      await answer(s);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      const rows = baseRows(s);
+      expect(rows).toHaveLength(2);
+      expect(detail(rows[1] as Step).madeNew).toEqual(["out/app.obj"]);
+      expect(detail(s.steps().find((x) => x.id === run.id) as Step).patch).toEndWith(".patch");
+      const second = calls(s, "build")[1] as Call;
+      expect(second.context["step.md"]).toContain(
+        "The app reset the work of the last run. ./context/continue-diff.md holds it as a patch.",
+      );
+      expect(second.context["continue-diff.md"]).toContain("diff --git a/src/feature.ts b/src/feature.ts");
+      expect(second.context["continue-diff.md"]).not.toContain("out/app.obj");
+      expect(second.context["continue.md"]).not.toContain("out/app.obj");
     },
     SLOW,
   );

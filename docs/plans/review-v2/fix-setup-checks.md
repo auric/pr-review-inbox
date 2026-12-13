@@ -162,6 +162,8 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - The command-made set of a part: the paths in the `made` of any check row after the restart mark, less every path in the `written` of any Claude row after the restart mark. Keep only the paths that are dirty now. A path that Claude wrote since the restart mark always goes into the commit, even when a later check rewrote it.
 - As built (round 2): `made` holds only the paths that were clean before the step. A path that was dirty before can hold Claude's work, such as a lock file of a package install in Bash. A check that rewrites it then keeps it in the commit. The rule fails toward the commit, never toward a drop.
 - Claude's own Bash builds: the app sees no command boundaries inside a Claude step, only `written`. The baseline runs the build on a clean tree before the first Claude step, so it records a build stamp before Claude's first Bash build. A path in the set stays command-made even when Claude's Bash rewrites it later. A tracked change that neither a Write or Edit nor a snapshot explains (for example `sed -i`, or a code generator) still goes into the commit, as today.
+- New untracked files (WP-FS6, 2026-12-13): a check step that is not setup also stores `StepDetail.madeNew`. It holds the untracked paths of every worktree that git status did not list before the commands. Paths are from the main repository root, with no file type filter. The setup mark keeps the new files of setup (section 4.2).
+- `madeSet` with the untracked flag adds `madeNew` of the same check rows. The `written` filter then also reads the run_event rows of the Claude runs after the restart mark. It takes each Write and Edit call in any state. A run that an app restart cut and whose check failed stores no `written` (keepCut). A call with no result can still have written its file. So a check file that Claude edited in such a run stays Claude's work. The commits use the set without the flag, so `keepOut` and its note do not change.
 
 ### 4.2 Effects
 
@@ -187,6 +189,20 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
   - SetupMark.changed is optional. A mark from before WP-FS2 has none and keeps the old reset rule.
   - SetupMark.changed holds the dirty paths in `made` of every setup row after the restart mark, not only of the newest row. "Run setup again" without a reset can write the same bytes. Its own `made` is then empty, but a reset still restores the path.
   - No machine changes: no state, event, or guard is new (section 6). Only two facts change. The checks guard (gateDone) ignores the set. A reset that drops the setup mark makes the setup guard hold.
+- As built (WP-FS6, 2026-12-13): implement.ts appFileSet gives the app files of a part. These are the setup mark files and the untracked set of section 4.1.
+  - continue.md, the live continue-diff.md, dirtyBefore, gateDone, and the repair step.md leave the app files out.
+  - The choice between the live diff and the reset patch also ignores them. Before WP-FS6, check output alone counted as work. continue-diff.md then showed the live diff and not the reset patch with Claude's work.
+  - continue-diff.md from a saved patch drops the sections of the app files (dropFiles).
+  - The patch of a reset (undo) leaves the app files out, also the setup files.
+  - The patch of a full reset at the step end (resetAll, resetStep) leaves the app files out. The Write and Edit targets of the running step stay in.
+  - When only app files are left, that patch keeps them. So the step row names a saved patch, not "no file: the app could not save them". The patch of the problem paths does not change.
+  - The rule is never "the files that Claude did not write". Each backup patch comes before `git clean -ffd`, and a cut run can store no `written`. That rule could delete Claude's own new files (spec.md section 6.7: fail toward the commit, never toward a drop).
+  - The commit, clean(), the fix-run compare, matchBase, the pointer, and the repair put-back keep the set without the flag. The commit takes only the new files that a Claude step wrote.
+  - Limits:
+    - A file that a Claude Bash build writes stays visible when no check wrote it first. Spec.md section 6.21.5 treats it as Claude's work.
+    - A check file that a Claude Bash command rewrites stays an app file, as a tracked stamp does.
+    - A Write or Edit call that the app did not store before it stopped does not reclaim its path.
+    - StepDetail goes to the browser with each task. A check that writes many new files makes the task DTO larger.
 
 ## 5. C. Claude finds a fix (fallback)
 
@@ -446,6 +462,13 @@ As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISC
   - Setup `changed` plus a reset runs setup again.
   - gateDone and continue.md ignore the stamp.
   - A fake Bash rewrite after the baseline stays out.
+- WP-FS6 (new untracked files of the checks):
+  - base-checks.test.ts: a new session after a question gets the live diff files. They hold Claude's file and no check output. The first run stores no `written`.
+  - loop.test.ts: the patch of a reset and its continue-diff.md hold Claude's files and no check output. The Claude rows store no `written`. A check file that a fix run edited stays in through its tool call.
+  - loop.test.ts, madeSet unit test: madeNew and its reclaim. `written`, a tool call with no result, and the running step each reclaim a path. The set of the commits does not change.
+  - base-checks.test.ts: check output on disk after a reset does not hide the reset patch. The new session gets the patch with Claude's file.
+  - implement.test.ts: the patch of a full reset at the step end leaves out the app files. It keeps Claude's files. A reset with only app files left still saves a patch.
+  - repos.test.ts: the same rule per repository (resetAll).
 - WP-FS3 (folded into WP-FS1 by Q1): checkEnv adds no CI variable (checks.test.ts). No switch, Settings save, or capability line exists.
 - WP-FS4 (tests/tasks/machine.test.ts, which covers every state and event pair with the new guard; a new tests/tasks/repair.test.ts):
   - `red/setup`, then repair, then setup again before the baseline, and the baseline still runs.

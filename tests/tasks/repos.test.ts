@@ -354,6 +354,40 @@ describe("the path check per repository (AC-B35)", () => {
     expect((await treeCheck(p.trees, { allow: [] })).check.problems).toEqual([]);
   });
 
+  test("fix-setup-checks.md section 4.2: the patches of a full reset leave out the app files of each repository; Claude's files stay", async () => {
+    const s = await setup();
+    const p = await part(s);
+    for (const [f, text] of [
+      ["out/app.obj", "obj\n"],
+      ["lib/out.obj", "obj\n"],
+      ["src/app.ts", "export const app = 2;\n"],
+      ["src/new.ts", "export const fresh = 1;\n"],
+      ["lib/lib.c", "int lib = 2;\n"],
+      ["AGENTS.md", "planted\n"],
+    ] as const) {
+      mkdirSync(join(p.at(f), ".."), { recursive: true });
+      writeFileSync(p.at(f), text);
+    }
+    const tc = await treeCheck(p.trees, { allow: [] });
+    expect(tc.check.problems.map((x) => x.path)).toEqual(["AGENTS.md"]);
+    // A denied file that the first check did not list, so the full reset runs.
+    writeFileSync(p.at("src/CLAUDE.md"), "planted\n");
+    const patch = join(s.root, "patches", "8.patch");
+    const skip = new Set(["out/app.obj", "lib/out.obj"]);
+    const u = await undoTrees(p.trees, tc, await headOf(p.main), patch, { allow: [] }, skip);
+    // The deepest repository saves first.
+    const libFile = join(s.root, "patches", `8.1-${p.tree("lib").row.id}.patch`);
+    expect([u.full, u.reset]).toEqual([true, libFile]);
+    const main = readFileSync(join(s.root, "patches", "8.1.patch"), "utf8");
+    expect(main).toContain("diff --git a/src/app.ts b/src/app.ts");
+    expect(main).toContain("diff --git a/src/new.ts b/src/new.ts");
+    expect(main).toContain("diff --git a/src/CLAUDE.md b/src/CLAUDE.md");
+    expect(main).not.toContain("out/app.obj");
+    const lib = readFileSync(libFile, "utf8");
+    expect(lib).toContain("diff --git a/lib.c b/lib.c");
+    expect(lib).not.toContain("out.obj");
+  });
+
   test("spec-pr-path.md section 4.5: a plan edit fails each change outside the plan folder, in the main repository and in a submodule", async () => {
     const s = await setup();
     const p = await part(s);

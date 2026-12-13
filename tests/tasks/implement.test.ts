@@ -52,6 +52,7 @@ import { pinWorkflow, presetAgents, type WorkflowPin } from "../../src/server/ta
 import { manifest, UNRESTRICTED_LINE } from "../../src/server/tasks/capabilities";
 import { diskDiff, movedText, snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import {
+  appFileSet,
   ciPath,
   commitTask,
   cutHooksNote,
@@ -599,6 +600,72 @@ describe("implement run", () => {
       expect(rest).toContain("diff --git a/src/app.ts b/src/app.ts");
       expect(rest).toContain("diff --git a/docs/CLAUDE.md b/docs/CLAUDE.md");
       expect(rest).not.toContain("a/AGENTS.md");
+    },
+    SLOW,
+  );
+
+  // fix-setup-checks.md section 4.2: the new untracked files of a check (StepDetail.madeNew) and the setup files are app files.
+  const appSetup = async () => {
+    const s = await setup();
+    const row = insertStep(s.db, { task: s.task, part: s.part, kind: "check", item: "base", state: "ok" });
+    endStep(s.db, row, "ok", { madeNew: ["out/app.obj", "out/gen.ts"] });
+    writeSetupMark(s.wt, { hash: "h", files: [".venv/site.py"] });
+    for (const [p, text] of [
+      ["out/app.obj", "obj\n"],
+      ["out/gen.ts", "// generated\n"],
+      [".venv/site.py", "# venv\n"],
+    ] as const) {
+      mkdirSync(join(s.wt.repo, p, ".."), { recursive: true });
+      writeFileSync(join(s.wt.repo, p), text);
+    }
+    return s;
+  };
+
+  test(
+    "the patch of a full reset leaves out the app files; Claude's files stay, a new file with no Write call and a check file that the step wrote",
+    async () => {
+      const s = await appSetup();
+      writeFileSync(join(s.wt.repo, "src", "app.ts"), "changed\n");
+      writeFileSync(join(s.wt.repo, "src", "new.ts"), "new by a Bash command\n");
+      writeFileSync(join(s.wt.repo, "out", "gen.ts"), "// edited by claude\n");
+      writeFileSync(join(s.wt.repo, "AGENTS.md"), "planted\n");
+      const o = { allow: [], ignored: await ignoredSnapshot(s.wt) };
+      const check = await pathCheck(s.wt, o);
+      expect(check.problems.map((p) => p.path)).toEqual(["AGENTS.md"]);
+      expect(check.changed).toContain("out/app.obj");
+      // A denied file that the first check did not list, so the full reset runs.
+      mkdirSync(join(s.wt.repo, "docs"));
+      writeFileSync(join(s.wt.repo, "docs", "CLAUDE.md"), "planted\n");
+      const file = join(s.root, "patches", "5.patch");
+      const u = await undoStep(s.wt, s.base, check, file, o, appFileSet(s.db, s.part, s.wt, ["repo/out/gen.ts"]));
+      expect([u.full, u.reset]).toEqual([true, join(s.root, "patches", "5.1.patch")]);
+      expect(await status(s.wt)).toEqual([]);
+      const rest = readFileSync(u.reset as string, "utf8");
+      expect(rest).toContain("diff --git a/src/app.ts b/src/app.ts");
+      expect(rest).toContain("diff --git a/src/new.ts b/src/new.ts");
+      expect(rest).toContain("diff --git a/out/gen.ts b/out/gen.ts");
+      expect(rest).toContain("diff --git a/docs/CLAUDE.md b/docs/CLAUDE.md");
+      expect(rest).not.toContain("out/app.obj");
+      expect(rest).not.toContain(".venv");
+    },
+    SLOW,
+  );
+
+  test(
+    "a full reset with only app files left still saves them, so the step row names a patch and not PATCH_LOST",
+    async () => {
+      const s = await appSetup();
+      writeFileSync(join(s.wt.repo, "AGENTS.md"), "planted\n");
+      const o = { allow: [], ignored: await ignoredSnapshot(s.wt) };
+      const check = await pathCheck(s.wt, o);
+      expect(check.problems.map((p) => p.path)).toEqual(["AGENTS.md"]);
+      // An ignored file that the first check did not list, so the full reset runs with only app files changed.
+      mkdirSync(join(s.wt.repo, "ignored"), { recursive: true });
+      writeFileSync(join(s.wt.repo, "ignored", "planted.js"), "planted\n");
+      const file = join(s.root, "patches", "5.patch");
+      const u = await undoStep(s.wt, s.base, check, file, o, appFileSet(s.db, s.part, s.wt));
+      expect([u.full, u.reset]).toEqual([true, join(s.root, "patches", "5.1.patch")]);
+      expect(readFileSync(u.reset as string, "utf8")).toContain("diff --git a/out/app.obj b/out/app.obj");
     },
     SLOW,
   );

@@ -92,6 +92,7 @@ import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, error
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { movedReason } from "./gitstate";
 import {
+  appFileSet,
   bashLine,
   CARD_TICK,
   commitTask,
@@ -1039,10 +1040,11 @@ function reviewsAfterWork(db: Database, part: number): number[] | null {
   return after ? (db.query(Q.reviewsAfter).all({ part, after }) as { run: number }[]).map((r) => r.run) : null;
 }
 
-// The changed paths of every worktree, from the main repository root.
-async function dirty(trees: readonly RepoTree[]): Promise<string[]> {
+// The changed paths of every worktree, from the main repository root. untracked: the untracked paths only.
+async function dirty(trees: readonly RepoTree[], untracked = false): Promise<string[]> {
   const out: string[] = [];
-  for (const t of trees) if (t.wt) for (const e of await status(t.wt)) out.push(t.full ? `${t.full}/${e.path}` : e.path);
+  for (const t of trees)
+    if (t.wt) for (const e of await status(t.wt)) if (!untracked || e.xy === "??") out.push(t.full ? `${t.full}/${e.path}` : e.path);
   return out;
 }
 
@@ -1432,9 +1434,9 @@ export function createLoop(opts: LoopOptions) {
     ];
   }
 
-  // The files of the last green setup and the command-made set (fix-setup-checks.md section 4.2) are app files. They stay out of
-  // StepDetail.dirtyBefore, continue.md, and the guard checks. The setup mark holds the setup files, and they can be many.
-  const appFiles = (c: Ctx) => new Set([...(readSetupMark(c.wt)?.files ?? []), ...madeSet(c.db, c.part.id, c.wt)]);
+  // The files of the last green setup and the command-made set with the new untracked files of the checks (fix-setup-checks.md section
+  // 4.2) are app files. They stay out of StepDetail.dirtyBefore, continue.md, continue-diff.md, the repair step.md, and the guard checks.
+  const appFiles = (c: Ctx) => appFileSet(c.db, c.part.id, c.wt);
 
   // The plan file that Claude ticks (spec.md section 6.4), as a path in the main repository. null: the card beside repo/.
   const tasksPath = (c: Pick<Ctx, "specDir" | "docs">) => {
@@ -1969,7 +1971,8 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // The approved checks with their step row. A stop kills the commands (AC-B19). baseline: the checks on the part base. made: the tracked
-  // paths that the commands changed (fix-setup-checks.md section 4.1), also in StepDetail.made.
+  // paths that the commands changed (fix-setup-checks.md section 4.1), also in StepDetail.made. StepDetail.madeNew gets the new untracked
+  // paths of a run that is not setup. The setup mark holds those of setup.
   async function checks(c: Ctx, item: string, kinds = CHECK_KINDS, baseline = false) {
     guard(c);
     const ac = new AbortController();
@@ -1995,11 +1998,13 @@ export function createLoop(opts: LoopOptions) {
         onChange: () => changed(c.id),
       });
       const made = r.status === "ran" ? madeOf(before, await seen(c.trees, true)) : [];
+      const madeNew = r.status === "ran" && item !== "setup" ? (await dirty(c.trees, true)).filter((p) => !before.has(p)) : [];
       if (r.status === "ran")
         patchStep(c.db, r.step, {
           head,
           commandsHash: checksHash(c, kinds),
           made,
+          madeNew,
           ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
         });
       changed(c.id);
@@ -2522,13 +2527,13 @@ export function createLoop(opts: LoopOptions) {
   // repositories: a patch per changed worktree, then the reset deepest first (section 6.16.6). The row of step names the first saved
   // patch, or PATCH_LOST: it marks the reset for the Continue rule (workOf). A second reset with the same step never replaces a patch, and
   // it keeps a mark that names a saved patch, because continue.md reads the work of the step from it. fix-setup-checks.md section 4.2: the
-  // patch leaves out the command-made set, so no later step gets those paths back as work. When only those paths changed, the reset
+  // patch leaves out the app files (appFileSet), so no later step gets those paths back as work. When only those paths changed, the reset
   // still runs, because an update and a plan change need the last commit, but the step gets no mark.
   async function undo(trees: RepoTree[], db: Database, id: number, step: number): Promise<string | null> {
     const main = trees[0]?.wt as Worktree;
     if (!(await dirty(trees)).length && trees.every((t) => t.wt || !noneDirty(trees, t))) return null;
     const part = (db.query(Q.stepPart).get({ id: step }) as { part: number | null } | null)?.part ?? null;
-    const made = part === null ? new Set<string>() : madeSet(db, part, main);
+    const made = part === null ? new Set<string>() : appFileSet(db, part, main);
     const first = patchFile(dataDir, db, id, step);
     let file = first;
     for (let n = 1; trees.some((t) => existsSync(treePatch(file, t))); n++) file = first.replace(/\.patch$/, `.${n}.patch`);
