@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { delimiter, join, relative, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -638,17 +638,28 @@ describe("git_line_history", () => {
   });
 
   test("AC-LH10: a time limit gives the error that names git_blame", async () => {
-    const server = createGitMcp({ gitDir: ws.cache, head: h.h5, base: h.h1, target: h.h1 }, { lineHistory: true, timeoutMs: 1 });
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    await server.connect(st);
-    const cl = new Client({ name: "lh1-timeout", version: "0" });
-    await cl.connect(ct);
+    // A real git on Linux often exits before a 1 ms time limit, so a fake git outlasts it there.
+    // Bun refuses '%' in the arguments of a .cmd file, so Windows keeps the real git. Its start takes longer than 1 ms.
+    const bin = mkdtempSync(join(tmpdir(), "rl-slow-git-"));
+    if (process.platform !== "win32") writeFileSync(join(bin, "git"), "#!/bin/sh\nexec sleep 5\n", { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${savedPath ?? ""}`;
     try {
-      expect(await refused(LINE_HISTORY_TOOL, { path: "f.txt", start_line: 2 }, cl)).toBe(
-        "The history of these lines took too long to read. Use fewer lines, or call git_blame.",
-      );
+      const server = createGitMcp({ gitDir: ws.cache, head: h.h5, base: h.h1, target: h.h1 }, { lineHistory: true, timeoutMs: 1 });
+      const [ct, st] = InMemoryTransport.createLinkedPair();
+      await server.connect(st);
+      const cl = new Client({ name: "lh1-timeout", version: "0" });
+      await cl.connect(ct);
+      try {
+        expect(await refused(LINE_HISTORY_TOOL, { path: "f.txt", start_line: 2 }, cl)).toBe(
+          "The history of these lines took too long to read. Use fewer lines, or call git_blame.",
+        );
+      } finally {
+        await cl.close();
+      }
     } finally {
-      await cl.close();
+      process.env.PATH = savedPath;
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 });
