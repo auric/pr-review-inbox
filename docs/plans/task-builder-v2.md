@@ -218,6 +218,7 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
   - The design sentence has 21 words. The prompts split it: "Decide a detail yourself when <source> settle it. Also decide it when a later change is cheap." and "Write each such decision in assumptions. In instead, give the other way." In build runs, <source> is "the code, the plan, or the answers". In the interview and spec runs, it is "the code, the task text, or the answers". The build runs add "Put such a choice in asks. Set blocking to false when you take the recommended option and go on." A resolve step gets none of these lines.
   - Change takes another option, a note, or both. Its Tell Claude text names the decision, the pick, and the note. Change works only where Tell Claude works (implementing and ready). In other states the route answers 409 and writes nothing.
   - The Task view lists the assumptions under "Claude's assumptions" with Confirm and Change. Blocking asks stay in the Questions form.
+  - As built after user feedback (2026-12-13): the list read as a request to check technical details. The list is now "Decisions <runner> made", with the line "<runner> chose these to keep going. Nothing waits for you. Change one if you disagree." Confirm is gone, and Change stays. Each assumption takes `why ≤300`, its reason in one sentence. The run schema asks for it, and a result without it parses with an empty reason. The prompt line reads "Write each such decision in assumptions. In why, give your reason in one sentence. In instead, give the other way." The row shows the decision, "<runner> took: <option>" for a non-blocking ask, "Why: <reason>", and the muted "Instead: <other way>". A result or row without a reason shows no Why line. task_question.why holds the reason, so no migration is needed. A row that Confirm answered before stays answered and shows "Confirmed". A list of more than 3 rows shows the first 3 and "Show all N". An unchanged decision stays assumed, so answers.md and the later tasks of the key do not read it.
 
 ### 7.4 Titles and text
 
@@ -229,7 +230,7 @@ Each cause has one fixed title and one primary option (the AC-B253 rule). Claude
 - answers.md gets "Earlier answers for ABC-123".
 - The interview and spec prompts say: "Do not ask what answers.md answers. When the task text now says otherwise, follow the task and say so in assumptions."
 - The Build form shows "Earlier work on ABC-123: abandoned on <date>. Its answers carry over."
-- TB-5a (built 2026-12-12): answers.md of each run holds "## Earlier answers for <KEY>". These answers come from the other tasks of the same project, repository, and key. The round-1 interview gets answers.md when such answers exist. The prompt line reads ./context/answers.md, the path that the runs see. The spec rules let the answers of the user win over the task text. Thus the built line lets the task text win only over an earlier answer: "Do not ask what ./context/answers.md answers. When you use an earlier answer, write it in assumptions. When an earlier answer differs from the task text, follow the task text and say so in assumptions." A used earlier answer thus shows in Claude's assumptions, where the user can confirm or change it. The Build form line waits for the abandoned state of TB-6.
+- TB-5a (built 2026-12-12): answers.md of each run holds "## Earlier answers for <KEY>". These answers come from the other tasks of the same project, repository, and key. The round-1 interview gets answers.md when such answers exist. The prompt line reads ./context/answers.md, the path that the runs see. The spec rules let the answers of the user win over the task text. Thus the built line lets the task text win only over an earlier answer: "Do not ask what ./context/answers.md answers. When you use an earlier answer, write it in assumptions. When an earlier answer differs from the task text, follow the task text and say so in assumptions." A used earlier answer thus shows in "Decisions <runner> made", where the user can change it. Confirm was removed on 2026-12-13 (section 7.3). The Build form line waits for the abandoned state of TB-6.
 
 ### 7.6 Files for the user
 
@@ -341,12 +342,11 @@ Context: `blocking`, `optionValid` (the option index exists in the cause or Clau
 | (none) | ASSUME | not blocking | assumed | loop (Claude assumptions) | none |
 | open | ANSWER | optionValid | answered | route asks; timer (usage armed, primary only) | the option effect after the commit |
 | open | WITHDRAW | none | withdrawn | tasks or loop: the cause cleared (the PR is open again, the part restarted or dropped, the task was abandoned, a newer ask of the same step) | none |
-| assumed | CONFIRM | none | answered | route asks | none |
 | assumed | OVERRIDE | optionValid | overridden | route asks | queue one instruct run with the picked option |
 | assumed | WITHDRAW | none | withdrawn | part or task abandoned | none |
 | answered, overridden, withdrawn | none | none | final | none | none |
 
-TB-5a builds RAISE (the question rows of today), ASSUME, ANSWER (through /answers), CONFIRM, and OVERRIDE. No task or part transition changes. OVERRIDE also takes a note without another option. WITHDRAW waits for TB-6. Until then, Skip and Start again of a part delete its open loop rows. This includes its assumptions. machine.ts holds askMachine, and tests/tasks/machine.test.ts checks its table.
+TB-5a builds RAISE (the question rows of today), ASSUME, ANSWER (through /answers), and OVERRIDE. CONFIRM (assumed to answered, route asks) was built and removed on 2026-12-13 (section 7.3). The rows that it answered stay answered. No task or part transition changes. OVERRIDE also takes a note without another option. WITHDRAW waits for TB-6. Until then, Skip and Start again of a part delete its open loop rows. This includes its assumptions. machine.ts holds askMachine, and tests/tasks/machine.test.ts checks its table.
 
 ### 11.4 Checklist item machine (task_external.state)
 

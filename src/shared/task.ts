@@ -1078,10 +1078,10 @@ const option = z.object({ label: z.string().max(120), detail: z.string().max(300
 // docs/plans/task-builder-v2.md section 7.3: the details that Claude decided itself, and a decision of Claude. A non-blocking ask records
 // the option that Claude took.
 const assumptions = z
-  .array(z.object({ text: z.string().max(300), instead: z.string().max(300) }))
+  .array(z.object({ text: z.string().max(300), why: z.string().max(300).default(""), instead: z.string().max(300) }))
   .max(ASSUMPTIONS_MAX)
   .default([])
-  .describe("The details that you decided yourself. In instead, give the other way.");
+  .describe("The details that you decided yourself. In why, give your reason in one sentence. In instead, give the other way.");
 const claudeAsk = z.object({
   decision: z.string().max(300),
   why: z.string().max(300),
@@ -1465,8 +1465,9 @@ export const implementJsonSchema = (): Record<string, unknown> => aiJsonSchema(i
 // A Claude ask in the shape of a task_question row. recommended null on an assumption: Claude took the text itself.
 export type AskRow = { text: string; why: string; options: { label: string; detail: string }[]; recommended: number | null };
 export const INSTEAD_LABEL = "Instead";
-export const assumptionRows = (list: { text: string; instead: string }[]): AskRow[] =>
-  list.map((a) => ({ text: a.text, why: "", options: [{ label: INSTEAD_LABEL, detail: a.instead }], recommended: null }));
+// why: absent in a result of before the field.
+export const assumptionRows = (list: { text: string; why?: string; instead: string }[]): AskRow[] =>
+  list.map((a) => ({ text: a.text, why: a.why ?? "", options: [{ label: INSTEAD_LABEL, detail: a.instead }], recommended: null }));
 // task-builder-v2.md section 7.3: the old question is one blocking ask. A non-blocking ask that names no valid option records no
 // choice of Claude, so it waits for the user as a blocking ask.
 export function asksOf(r: Pick<ImplementResult, "question" | "asks" | "assumptions">): { blocking: AskRow[]; assumed: AskRow[] } {

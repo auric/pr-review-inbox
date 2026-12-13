@@ -118,7 +118,7 @@ import { repoPath } from "../review/validate";
 import { type ContextFile, noUrl, remoteHead, type SnapshotRepo } from "../review/workspace";
 import { branchPrefixesOf, type Settings } from "../settings";
 import { pinOf, pinWorkflow, presetAgents } from "./agents";
-import { type AskDbRow, askRow, earlierAnswers, insertAssumed, moveAsk } from "./asks";
+import { type AskDbRow, earlierAnswers, insertAssumed, moveAsk } from "./asks";
 import { buildToolLines, capabilities, capabilityLines } from "./capabilities";
 import { hostProgram } from "./checks";
 import { addExternal, advanceExternal, approveExternal, externalDtos, openChecklist } from "./external";
@@ -3622,25 +3622,6 @@ export function createTaskService(opts: TaskServiceOptions) {
   // POST /api/tasks/:id/external/:item (task-builder-v2.md section 11.4): the user's done, waive, or reopen of a checklist row. The user
   // also ticks a row of the app: no column links a row to the click of its app action (TB-7W). A done or waived row runs the FINISHED
   // check: a ready task whose parts all merged or were dropped ends with ALL_MERGED, whose guard reads the open rows.
-  // POST /api/tasks/:id/asks/:ask with confirm (docs/plans/task-builder-v2.md section 11.3, CONFIRM): the assumption becomes an answer of
-  // the user, so later runs and the later tasks of the key read it. No run starts.
-  function confirmAsk(db: Database, id: number, ask: number, version: number): TaskResult {
-    const t = taskRow(db, id);
-    if (!t) return { status: 404, error: "Task not found." };
-    if (t.version !== version) return conflict(db, t, TASK_CHANGED);
-    if (t.state === "done" || t.state === "failed") return conflict(db, t, TASK_STATE_TEXT[t.state]);
-    const choice = askRow(db, id, ask)?.recommended ?? null;
-    const r = db.transaction(() => {
-      const m = moveAsk(db, id, ask, "CONFIRM", { choice, text: "" }, now());
-      if (m.status === 200) write(db, SQL.bump, { id, version, now: now() });
-      return m;
-    })();
-    if (r.status === 404) return { status: 404, error: r.error };
-    if (r.status === 409) return conflict(db, t, r.error);
-    changed(id);
-    return { status: 200, task: taskDto(db, taskRow(db, id) as TaskRow) };
-  }
-
   function external(db: Database, id: number, item: number, input: TaskExternalInput): TaskResult {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
@@ -3671,7 +3652,6 @@ export function createTaskService(opts: TaskServiceOptions) {
     issue,
     file,
     answers,
-    confirmAsk,
     size,
     docs,
     plan,

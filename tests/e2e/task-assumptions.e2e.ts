@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/task-builder-v2.md sections 7.3 and 11.3 (TB-5a): Claude's assumptions in the browser. The build run decides a detail
-// itself and goes on. The Task view lists it. Confirm keeps it, and Change sends one Tell Claude run with the new answer. Runs against
-// serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. tests/tasks/asks.test.ts covers the server.
+// docs/plans/task-builder-v2.md sections 7.3 and 11.3 (TB-5a): the decisions of Claude in the browser. The build run decides a detail
+// itself and goes on. The Task view lists it with its reason, and nothing waits for the user. Change sends one Tell Claude run with the
+// new answer. Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
+// tests/tasks/asks.test.ts covers the server.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
   APP_PORT,
@@ -24,6 +25,7 @@ const REPO = "PROJ1/sample-repo-2";
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 const LEVEL = "Which log level does the README test use?";
 const DEFAULT = "The title keeps its old case.";
+const DEFAULT_WHY = "The task names only the new word.";
 const SPEC = {
   title: "Name the app state in the README",
   size: "small",
@@ -89,7 +91,7 @@ const CLAUDE = {
               blocking: false,
             },
           ],
-          assumptions: [{ text: DEFAULT, instead: "Write the title in capitals." }],
+          assumptions: [{ text: DEFAULT, why: DEFAULT_WHY, instead: "Write the title in capitals." }],
         },
       },
     ],
@@ -132,7 +134,7 @@ const primary = (page: Page) => page.locator("[data-primary]");
 const list = (page: Page) => page.locator("section[aria-labelledby='task-assumptions']");
 const item = (page: Page, text: string) => list(page).getByRole("listitem").filter({ hasText: text });
 
-test("Claude's assumptions: the build goes on; Confirm keeps one, and Change sends one Tell Claude run", async ({ page }) => {
+test("Decisions Claude made: the build goes on, nothing waits, and Change sends one Tell Claude run", async ({ page }) => {
   test.setTimeout(600_000);
   await control("claude", CLAUDE);
   await openApp(page);
@@ -157,17 +159,14 @@ test("Claude's assumptions: the build goes on; Confirm keeps one, and Change sen
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 240_000 });
-  await expect(list(page).getByRole("heading")).toHaveText("Claude's assumptions");
-  await expect(list(page)).toContainText("2 to check. Claude went on with each one.");
+  await expect(list(page).getByRole("heading")).toHaveText("Decisions Claude made");
+  await expect(list(page)).toContainText("Claude chose these to keep going. Nothing waits for you. Change one if you disagree.");
   await expect(item(page, LEVEL)).toContainText("Claude took: info. Logs each call.");
+  await expect(item(page, LEVEL)).toContainText("Why: The task does not say.");
+  await expect(item(page, DEFAULT)).toContainText(`Why: ${DEFAULT_WHY}`);
   await expect(item(page, DEFAULT)).toContainText("Instead: Write the title in capitals.");
-
-  // 2. Confirm keeps the log level.
-  await item(page, LEVEL)
-    .getByRole("button", { name: `Confirm "${LEVEL}"` })
-    .click();
-  await expect(item(page, LEVEL)).toContainText("Confirmed");
-  await expect(list(page)).toContainText("1 to check.");
+  // 2. No decision asks for a confirm. Each one has Change only.
+  await expect(list(page).getByRole("button")).toHaveText(["Change", "Change"]);
 
   // 3. Change needs another option or a note, then sends one Tell Claude run.
   await item(page, DEFAULT)
@@ -179,7 +178,7 @@ test("Claude's assumptions: the build goes on; Confirm keeps one, and Change sen
   await form.getByRole("button", { name: "Send to Claude" }).click();
   await expect(item(page, DEFAULT)).toContainText("Changed");
   await expect(item(page, DEFAULT)).toContainText("Your change: Instead. Write the title in capitals. Only the first word.");
-  await expect(list(page)).toContainText("You checked each one.");
+  await expect(item(page, LEVEL).getByRole("button", { name: `Change "${LEVEL}"` })).toBeEnabled();
   await expect
     .poll(async () => (await runStdin()) ?? "", { timeout: 120_000 })
     .toContain(`The user changed your decision: ${DEFAULT}\nThe user picked: Instead. Write the title in capitals.`);

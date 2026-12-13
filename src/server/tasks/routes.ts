@@ -388,19 +388,18 @@ export function createTaskRoutes(opts: {
         const t = taskRow(db, id);
         return answer(c, t ? { status: 200, task: taskDto(db, t) } : r);
       })
-      // docs/plans/task-builder-v2.md section 11.3 (TB-5a): Confirm or Change of one assumption of Claude. A change sends Tell Claude, so
-      // it takes the rules of POST /instructions.
+      // docs/plans/task-builder-v2.md section 11.3 (TB-5a): Change of one assumption of Claude. A change sends Tell Claude, so it takes
+      // the rules of POST /instructions.
       .post(
         "/tasks/:id/asks/:ask",
         askParam,
-        body(taskAskInput, "Give the task version and confirm, or change with an option or a note."),
+        body(taskAskInput, "Give the task version and change with an option or a note."),
         async (c) => {
           const db = openDb();
           if (!db) return c.json(unconfigured, 409);
           const { id, ask } = c.req.valid("param");
-          const input = c.req.valid("json");
           await loop.settle(id);
-          return answer(c, input.action === "confirm" ? tasks.confirmAsk(db, id, ask, input.version) : loop.changeAsk(db, id, ask, input));
+          return answer(c, loop.changeAsk(db, id, ask, c.req.valid("json")));
         },
       )
       // docs/plans/task-builder-v2.md section 11.4: done, waive, or reopen one checklist step.

@@ -2376,11 +2376,11 @@ export type TaskExternalDto = {
 // POST /api/tasks/:id/external/:item (task-builder-v2.md section 11.4): done (DONE), waive (WAIVE), or reopen (REOPEN).
 export const taskExternalInput = z.object({ version: z.number().int().nonnegative(), action: z.enum(["done", "waive", "reopen"]) });
 export type TaskExternalInput = z.infer<typeof taskExternalInput>;
-// POST /api/tasks/:id/asks/:ask (docs/plans/task-builder-v2.md section 11.3): confirm an assumption, or change it to another option or a
-// note. A change queues one Tell Claude run.
+// POST /api/tasks/:id/asks/:ask (docs/plans/task-builder-v2.md section 11.3): change an assumption to another option or a note. A change
+// queues one Tell Claude run. A row that an earlier confirm answered stays answered.
 export const taskAskInput = z.object({
   version: z.number().int().nonnegative(),
-  action: z.enum(["confirm", "change"]),
+  action: z.enum(["change"]),
   option: z.number().int().nonnegative().optional(),
   text: z.string().trim().max(ASK_NOTE_MAX).optional(),
 });

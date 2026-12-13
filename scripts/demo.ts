@@ -597,7 +597,13 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
               blocking: false,
             },
           ],
-          assumptions: [{ text: "The flush keeps its old log line.", instead: "Log the batch count in each flush line." }],
+          assumptions: [
+            {
+              text: "The flush keeps its old log line.",
+              why: "The task does not ask for new log output.",
+              instead: "Log the batch count in each flush line.",
+            },
+          ],
         },
       },
       {

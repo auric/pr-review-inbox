@@ -1338,7 +1338,7 @@ const FIND_CODE = "Find the code with the codegraph tools when the run has them,
 // 21 words, so it is split. source: what settles a detail in the run.
 export const decideRules = (source: string) => [
   `Decide a detail yourself when ${source} settle it. Also decide it when a later change is cheap.`,
-  "Write each such decision in assumptions. In instead, give the other way.",
+  "Write each such decision in assumptions. In why, give your reason in one sentence. In instead, give the other way.",
 ];
 export const ASK_ONLY_RULE = "Ask only when the choice changes behavior that users see, a contract, data, or the scope.";
 // Section 7.5: context/answers.md also holds the answers of the earlier tasks of the same Jira key. The spec rules let the answers of

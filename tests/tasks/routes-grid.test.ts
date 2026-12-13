@@ -97,9 +97,7 @@ const ROUTES: Route[] = [
   { name: "file", method: "PUT", pattern: "files/:att", body: { include: true }, versioned: false },
   // task-builder-v2.md section 11.4: the seeded checklist row is done, so Reopen is a valid event in each state that is not final.
   { name: "external", method: "POST", pattern: "external/:item", body: { action: "reopen" } },
-  // task-builder-v2.md section 11.3 (TB-5a): the seeded assumption is open. Confirm needs a task that is not final. Change sends Tell
-  // Claude, so it answers as instructions.
-  { name: "ask confirm", method: "POST", pattern: "asks/:ask", body: { action: "confirm" } },
+  // task-builder-v2.md section 11.3 (TB-5a): the seeded assumption is open. Change sends Tell Claude, so it answers as instructions.
   { name: "ask change", method: "POST", pattern: "asks/:ask", body: { action: "change", option: 0 } },
   // The note applies from the next step, so only a final task refuses it.
   { name: "note", method: "PUT", pattern: "note", body: { note: "Name the flag." } },
@@ -107,7 +105,7 @@ const ROUTES: Route[] = [
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment.
-const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, "ask confirm": 200, note: 200 };
+const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
@@ -130,8 +128,8 @@ const NOT_409: Record<State, Record<string, number>> = {
   ready_red: { ...READS, stop: 200, resume: 200, "resume leave": 200, close: 200, limit: 200, instructions: 202, "ask change": 202 },
   stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
   stopped_ready: { ...READS, resume: 200, close: 200 },
-  done: { ...READS, close: 200, external: 409, "ask confirm": 409, note: 409 },
-  closed: { ...READS, close: 200, reopen: 200, external: 409, "ask confirm": 409, note: 409 },
+  done: { ...READS, close: 200, external: 409, note: 409 },
+  closed: { ...READS, close: 200, reopen: 200, external: 409, note: 409 },
 };
 
 type S = Awaited<ReturnType<typeof setup>>;

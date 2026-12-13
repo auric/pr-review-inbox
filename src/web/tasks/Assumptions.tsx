@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The runner's assumptions (docs/plans/task-builder-v2.md sections 7.3 and 11.3, TB-5a): the details that the runner decided itself
-// and went on with. Confirm keeps a detail. Change sends Tell <runner> with another option or a note, so it works only where Tell
-// <runner> works.
+// The decisions of the runner (docs/plans/task-builder-v2.md sections 7.3 and 11.3, TB-5a): the details that the runner decided itself
+// and went on with. Nothing waits for the user. Change sends Tell <runner> with another option or a note, so it works only where Tell
+// <runner> works. A row that the removed Confirm answered stays "Confirmed".
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +15,9 @@ import { ASK_NOTE_MAX } from "../../shared/task";
 import { postAsk } from "./data";
 
 type Change = { option?: number; text?: string };
-type Input = { action: "confirm" } | ({ action: "change" } & Change);
+
+// The rows that show before "Show all".
+const DECISIONS_FOLDED = 3;
 
 const optionLine = (o: { label: string; detail: string }) => (o.detail ? `${o.label}. ${o.detail}` : o.label);
 
@@ -28,88 +30,78 @@ const answerLine = (a: TaskQuestionDto) => {
 export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
   const qc = useQueryClient();
   const [changing, setChanging] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
   const act = useMutation({
-    mutationFn: (v: { ask: number; input: Input }) => postAsk(qc, t, v.ask, v.input),
+    mutationFn: (v: { ask: number; input: Change }) => postAsk(qc, t, v.ask, { action: "change", ...v.input }),
     onSuccess: () => setChanging(null),
     onError: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
   });
   if (!t.assumptions.length) return null;
-  const open = t.assumptions.filter((a) => a.state === "assumed").length;
-  const locked = act.isPending || t.state === "done" || t.state === "failed";
+  const final = t.state === "done" || t.state === "failed";
+  const locked = act.isPending || final;
   const changeable = t.state === "implementing" || t.state === "ready";
+  const open = !final && t.assumptions.some((a) => a.state === "assumed");
+  const folds = t.assumptions.length > DECISIONS_FOLDED;
+  const shown = folds && !all ? t.assumptions.slice(0, DECISIONS_FOLDED) : t.assumptions;
   return (
     <section aria-labelledby="task-assumptions" className="grid gap-2">
-      <div className="flex flex-wrap items-baseline gap-2">
+      <div className="grid gap-0.5">
         <h3 id="task-assumptions" className="m-0 text-sm font-semibold">
-          {runner}'s assumptions
+          Decisions {runner} made
         </h3>
-        <span className="text-xs text-muted-foreground">
-          {open ? `${open} to check. ${runner} went on with each one.` : "You checked each one."}
-        </span>
-      </div>
-      {open > 0 && !changeable && !locked && (
         <p className="m-0 text-xs text-muted-foreground">
-          You can change an assumption while {runner} builds the task or when the task is ready.
+          {runner} chose these to keep going. Nothing waits for you.
+          {open &&
+            (changeable
+              ? " Change one if you disagree."
+              : ` You can change one while ${runner} builds the task or when the task is ready.`)}
         </p>
-      )}
-      <ul className="m-0 grid list-none gap-1.5 p-0">
-        {t.assumptions.map((a) => {
+      </div>
+      <ul className="m-0 grid list-none divide-y rounded-md border p-0">
+        {shown.map((a) => {
           const took = a.recommended === null ? null : a.options[a.recommended];
           const others = a.options.filter((_, i) => i !== a.recommended);
           const answer = a.state === "assumed" ? "" : answerLine(a);
           return (
-            <li key={a.id} className="grid gap-1.5 rounded-md border px-2.5 py-2">
+            <li key={a.id} className="grid gap-1.5 px-2.5 py-2">
               <div className="flex flex-wrap items-start gap-2">
-                <div className="grid min-w-0 flex-1 gap-0.5">
+                <div className="grid min-w-0 flex-1 gap-0.5 [overflow-wrap:anywhere]">
                   <span className="text-sm">{a.text}</span>
-                  {a.why && <span className="text-xs text-muted-foreground">Why: {a.why}</span>}
                   {took && (
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-sm">
                       {runner} took: {optionLine(took)}
                     </span>
                   )}
+                  {a.why && <span className="text-sm text-ink-2">Why: {a.why}</span>}
                   {a.state === "assumed" &&
                     others.map((o) => (
                       <span key={o.label} className="text-xs text-muted-foreground">
-                        {a.recommended === null ? `${o.label}: ${o.detail}` : `Other way: ${optionLine(o)}`}
+                        Instead: {a.recommended === null ? o.detail : optionLine(o)}
                       </span>
                     ))}
                   {answer && <span className="text-xs">Your change: {answer}</span>}
                 </div>
-                <div className="flex items-center gap-1">
-                  {a.state === "assumed" ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        disabled={locked}
-                        aria-label={`Confirm "${a.text}"`}
-                        onClick={() => act.mutate({ ask: a.id, input: { action: "confirm" } })}
-                      >
-                        Confirm
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={locked || !changeable}
-                        aria-expanded={changing === a.id}
-                        aria-label={`Change "${a.text}"`}
-                        onClick={() => setChanging(changing === a.id ? null : a.id)}
-                      >
-                        Change
-                      </Button>
-                    </>
-                  ) : (
-                    <Badge variant="quiet">{a.state === "overridden" ? "Changed" : "Confirmed"}</Badge>
-                  )}
-                </div>
+                {a.state === "assumed" ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={locked || !changeable}
+                    aria-expanded={changing === a.id}
+                    aria-label={`Change "${a.text}"`}
+                    onClick={() => setChanging(changing === a.id ? null : a.id)}
+                  >
+                    Change
+                  </Button>
+                ) : (
+                  <Badge variant="quiet">{a.state === "overridden" ? "Changed" : "Confirmed"}</Badge>
+                )}
               </div>
               {changing === a.id && a.state === "assumed" && (
                 <ChangeForm
                   a={a}
                   runner={runner}
                   pending={act.isPending}
-                  onSend={(c) => act.mutate({ ask: a.id, input: { action: "change", ...c } })}
+                  onSend={(c) => act.mutate({ ask: a.id, input: c })}
                   onCancel={() => setChanging(null)}
                 />
               )}
@@ -117,6 +109,11 @@ export function Assumptions({ t, runner }: { t: TaskDto; runner: string }) {
           );
         })}
       </ul>
+      {folds && (
+        <Button variant="link" size="xs" className="h-auto justify-self-start px-0" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : `Show all ${t.assumptions.length}`}
+        </Button>
+      )}
       {act.error && (
         <p role="alert" className="m-0 text-sm text-destructive">
           {act.error.message}

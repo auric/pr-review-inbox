@@ -291,7 +291,7 @@ describe("task machine", () => {
 // task-builder-v2.md section 11.3, the TB-5a rows: RAISE inserts in open, ASSUME in assumed. WITHDRAW waits for TB-6.
 const ASK_TABLE: Record<AskState, Partial<Record<(typeof ASK_EVENTS)[number], AskState>>> = {
   open: { ANSWER: "answered" },
-  assumed: { CONFIRM: "answered", OVERRIDE: "overridden" },
+  assumed: { OVERRIDE: "overridden" },
   answered: {},
   overridden: {},
   withdrawn: {},

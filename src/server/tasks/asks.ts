@@ -34,9 +34,9 @@ export type AskDbRow = QuestionRow & {
 
 const STATE_TEXT: Record<AskState, string> = {
   open: "This question waits for your answer in the Questions form.",
-  assumed: "This assumption waits for Confirm or Change.",
+  assumed: "Use Change on the Task view for this decision.",
   answered: "This question has its answer already.",
-  overridden: "You changed this assumption already.",
+  overridden: "You changed this decision already.",
   withdrawn: "This question does not apply now.",
 };
 
@@ -84,7 +84,7 @@ export function changeOf(row: AskDbRow, input: { option?: number; text?: string 
   const options = JSON.parse(row.options_json) as { label: string; detail: string }[];
   const note = input.text?.trim() ?? "";
   const option = input.option ?? null;
-  if (option !== null && option >= options.length) return { error: `This assumption has no option ${option}.` };
+  if (option !== null && option >= options.length) return { error: `This decision has no option ${option}.` };
   if ((option === null || option === row.recommended) && !note) return { error: "Pick another option or write a note." };
   const picked = option === null ? undefined : options[option];
   const lines = [`The user changed your decision: ${oneLine(row.text)}`];

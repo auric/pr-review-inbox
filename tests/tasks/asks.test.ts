@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/task-builder-v2.md sections 7.3, 7.5, and 11.3 (TB-5a, AC-TB13, AC-TB14): Claude's asks and assumptions in a build run
-// result, Confirm and Change of an assumption through POST /api/tasks/:id/asks/:ask, and the answers of the other tasks of the same Jira
-// key in answers.md. The fake CLI and a temp git remote. No test starts the real CLI or reaches a forge or Jira.
+// result, Change of an assumption through POST /api/tasks/:id/asks/:ask, and the answers of the other tasks of the same Jira key in
+// answers.md. The fake CLI and a temp git remote. No test starts the real CLI or reaches a forge or Jira.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -47,7 +47,11 @@ const LEVEL = {
   recommended: 0,
   blocking: false,
 };
-const DEFAULT = { text: "The flag stays on by default.", instead: "Turn the flag off by default." };
+const DEFAULT = {
+  text: "The flag stays on by default.",
+  why: "The task keeps the old behavior.",
+  instead: "Turn the flag off by default.",
+};
 const result = (o: Record<string, unknown>) => ({
   summary: "Done.",
   done: true,
@@ -76,10 +80,13 @@ describe("asks of a run result (section 7.3)", () => {
     ]);
     expect(a.assumed).toEqual([
       { text: LEVEL.decision, why: LEVEL.why, options: LEVEL.options.map((o) => ({ label: o.label, detail: o.effect })), recommended: 0 },
-      { text: DEFAULT.text, why: "", options: [{ label: "Instead", detail: DEFAULT.instead }], recommended: null },
+      { text: DEFAULT.text, why: DEFAULT.why, options: [{ label: "Instead", detail: DEFAULT.instead }], recommended: null },
     ]);
     // A result of before TB-5a parses with no asks and no assumptions.
     expect(asksOf(implementResult.parse(result({})))).toEqual({ blocking: [], assumed: [] });
+    // An assumption of before the why field parses with no reason.
+    const old = implementResult.parse(result({ assumptions: [{ text: DEFAULT.text, instead: DEFAULT.instead }] }));
+    expect(asksOf(old).assumed.map((a) => a.why)).toEqual([""]);
   });
 
   test("a change needs another option or a note; its Tell Claude text names the decision, the pick, and the note", () => {
@@ -89,7 +96,7 @@ describe("asks of a run result (section 7.3)", () => {
       recommended: null,
     } as Parameters<typeof changeOf>[0];
     expect(changeOf(row, {})).toEqual({ error: "Pick another option or write a note." });
-    expect(changeOf(row, { option: 1 })).toEqual({ error: "This assumption has no option 1." });
+    expect(changeOf(row, { option: 1 })).toEqual({ error: "This decision has no option 1." });
     expect(changeOf({ ...row, recommended: 0 }, { option: 0 })).toEqual({ error: "Pick another option or write a note." });
     expect(changeOf(row, { option: 0, text: " Keep the old default. " })).toEqual({
       answer: { choice: 0, text: "Keep the old default." },
@@ -128,7 +135,7 @@ describe("asks of a run result (section 7.3)", () => {
 });
 
 describe("the decide-yourself lines (sections 7.3 and 7.5)", () => {
-  const DECIDE = "Write each such decision in assumptions. In instead, give the other way.";
+  const DECIDE = "Write each such decision in assumptions. In why, give your reason in one sentence. In instead, give the other way.";
   test("build, fix, and message runs decide details and ask only for big choices; a resolve step gets none of it", () => {
     const of = (mode: "implement" | "fix" | "instruct" | "resolve") =>
       implementPrompt(mode, "specs/K-1/", false, false, "x", "", { skills: [], mcp: [] }, null, {
@@ -217,7 +224,7 @@ describe("answers per Jira key (section 7.5, AC-TB13)", () => {
 
 describe("assumptions of a build run (sections 7.3 and 11.3, AC-TB14)", () => {
   test(
-    "a non-blocking ask and an assumption go on beside the build; Confirm answers one, Change sends one Tell Claude run",
+    "a non-blocking ask and an assumption go on beside the build; confirm is refused, and Change sends one Tell Claude run",
     async () => {
       const s = await setup({
         seq: {
@@ -250,21 +257,19 @@ describe("assumptions of a build run (sections 7.3 and 11.3, AC-TB14)", () => {
       };
       // The server rules of every task route: the session token and the origin.
       const { "x-rl-session": _, ...noToken } = HEADERS;
-      expect((await send(level.id, { action: "confirm" }, noToken)).status).toBe(403);
-      expect((await send(level.id, { action: "confirm" }, { ...HEADERS, origin: "http://evil.example" })).status).toBe(403);
+      const note = { action: "change", text: "Use debug." };
+      expect((await send(level.id, note, noToken)).status).toBe(403);
+      expect((await send(level.id, note, { ...HEADERS, origin: "http://evil.example" })).status).toBe(403);
       expect((await send(level.id, { action: "maybe" })).status).toBe(400);
-      expect((await send(level.id + 99, { action: "confirm" })).status).toBe(404);
-
+      expect((await send(level.id + 99, note)).status).toBe(404);
+      // Confirm was removed: the route refuses it and writes nothing.
       const v = s.t().version;
-      const ok = await send(level.id, { action: "confirm" });
-      expect([ok.status, ok.body.assumptions.map((a) => a.state)]).toEqual([200, ["answered", "assumed"]]);
-      expect([s.t().version, askRow(s.db, s.task, level.id)?.answer_json]).toEqual([v + 1, '{"choice":0,"text":""}']);
-      const again = await send(level.id, { action: "confirm" });
-      expect([again.status, again.body.error, s.t().version]).toEqual([409, "This question has its answer already.", v + 1]);
+      expect((await send(level.id, { action: "confirm" })).status).toBe(400);
+      expect([s.t().version, askRow(s.db, s.task, level.id)?.state]).toEqual([v, "assumed"]);
 
       const steps = s.steps().length;
       const changed = await send(flag.id, { action: "change", option: 0, text: "Keep it off in tests too." });
-      expect([changed.status, changed.body.assumptions.map((a) => a.state)]).toEqual([202, ["answered", "overridden"]]);
+      expect([changed.status, changed.body.assumptions.map((a) => a.state)]).toEqual([202, ["assumed", "overridden"]]);
       // The send wrote its one instruct row before the answer.
       expect(s.steps().length).toBe(steps + 1);
       await until(() => s.flow().includes("instruct:I1:ok"));
@@ -273,12 +278,13 @@ describe("assumptions of a build run (sections 7.3 and 11.3, AC-TB14)", () => {
       expect(calls.length).toBe(1);
       const call = calls[0] as Call;
       expect(call.stdin).toContain(`The user changed your decision: ${DEFAULT.text}\nThe user picked: Instead. ${DEFAULT.instead}`);
-      expect(call.context["answers.md"]).toContain(`### Assumption: ${DEFAULT.text}\n\n- Answer: Instead. ${DEFAULT.instead}`);
       expect(call.context["answers.md"]).toContain(
-        `### Assumption: ${LEVEL.decision}\n\n- Why: ${LEVEL.why}\n- Answer: info. Logs each call.`,
+        `### Assumption: ${DEFAULT.text}\n\n- Why: ${DEFAULT.why}\n- Answer: Instead. ${DEFAULT.instead}`,
       );
+      // A decision that the user did not change is no answer of the user.
+      expect(call.context["answers.md"]).not.toContain(LEVEL.decision);
       const twice = await send(flag.id, { action: "change", option: 0 });
-      expect([twice.status, twice.body.error]).toEqual([409, "You changed this assumption already."]);
+      expect([twice.status, twice.body.error]).toEqual([409, "You changed this decision already."]);
       expect(s.runCalls().filter((c) => s.modeOf(c) === "instruct").length).toBe(1);
     },
     SLOW,
