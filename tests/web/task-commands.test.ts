@@ -49,7 +49,7 @@ describe("task command lines", () => {
     expect(freeId([{ id: "cmd1" }, { id: "cmd3" }], "cmd")).toBe("cmd2");
   });
 
-  test("spec.md section 6.3: the time limit in minutes; setup gets 60 by default; 1 s to 4 h; the reason of a proposal stays on the row", () => {
+  test("spec.md section 6.3: the time limit in minutes; setup and build get 60 by default; 1 s to 4 h; the reason of a proposal stays on the row", () => {
     const c = { id: "cmd1", name: "venv", kind: "setup" as const, argv: ["python", "-m", "venv", ".venv"], timeoutSec: 90 };
     expect(toDraft(c).minutes).toBe("1.5");
     expect(draftsToCommands([{ ...toDraft(c), minutes: "240" }])?.[0]?.timeoutSec).toBe(14_400);
@@ -59,7 +59,7 @@ describe("task command lines", () => {
     expect([defaultMinutes("setup"), defaultMinutes("test"), defaultMinutes("build"), defaultMinutes("lint")]).toEqual([
       "60",
       "10",
-      "10",
+      "60",
       "10",
     ]);
     expect(toDraft({ ...c, timeoutReason: "Downloads the packages." }).reason).toBe("Downloads the packages.");

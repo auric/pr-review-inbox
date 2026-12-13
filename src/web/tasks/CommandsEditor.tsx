@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { MAX_TASK_COMMANDS, type TaskPlanDto } from "../../shared/dto";
-import { byKind, CHECK_TIMEOUT_SEC, type CommandKind, SETUP_TIMEOUT_SEC } from "../../shared/task";
+import { BUILD_TIMEOUT_SEC, byKind, CHECK_TIMEOUT_SEC, type CommandKind, SETUP_TIMEOUT_SEC } from "../../shared/task";
 import { Hint } from "../shell/Hint";
 import {
   type CommandDraft,
@@ -39,6 +39,7 @@ const LOCAL_TEXT: Record<NonNullable<Local>, string> = {
 const canMove = (rows: readonly CommandDraft[], i: number, d: -1 | 1) => rows[i] !== undefined && rows[i + d]?.kind === rows[i]?.kind;
 
 const SETUP_MIN = SETUP_TIMEOUT_SEC / 60;
+const BUILD_MIN = BUILD_TIMEOUT_SEC / 60;
 const CHECK_MIN = CHECK_TIMEOUT_SEC / 60;
 
 const iconBtn =
@@ -259,8 +260,8 @@ export function CommandsEditor(props: {
       <p id={`${idPrefix}-help`} className="m-0 text-xs text-muted-foreground">
         Commands run one at a time by kind: setup, build, test, then lint. Inside a kind, they run top to bottom. Setup runs once per
         worktree. A failed build skips the test and lint commands. The app runs each command without a shell, from the repository root.
-        Spaces split the arguments. Quotes keep spaces in one argument. Setup gets {SETUP_MIN} minutes by default, the other commands{" "}
-        {CHECK_MIN}. A command stops at its time limit.
+        Spaces split the arguments. Quotes keep spaces in one argument. Setup gets {SETUP_MIN} minutes by default, build {BUILD_MIN}, test
+        and lint {CHECK_MIN}. A command stops at its time limit.
       </p>
       <div>
         <Button type="button" variant="outline" size="sm" disabled={drafts.length >= MAX_TASK_COMMANDS} onClick={add}>

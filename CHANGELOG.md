@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: a new build command now gets a time limit of 60 minutes by default, not 10. Saved commands keep their limits.
 - Review profiles: the help of "Thorough review" now says that it applies to the first full review of a PR. A re-review after new commits and the own review of a Build task run once.
 - Build a Jira task: "See why" in the More menu now moves the focus to its step in the Log tab. Before, the focus could go back to the More button.
 - Build a Jira task: the plan no longer gives you false "run it yourself" steps for a remote build. Claude now knows that only its own git commands are refused, and that git in a build script or on a build host still runs. The tree copy to a build host now leaves out the `.git` link, so `git init` on the host works.

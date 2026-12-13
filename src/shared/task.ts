@@ -197,11 +197,13 @@ export const REPO_REASON = {
 } as const;
 // spec.md section 6.16.5, Size.
 export const LARGE_REPOS_TEXT = "Needs you: large tasks change one repository for now. Make it medium, or split the task.";
-// spec.md section 6.3: the time limit of one app-run command. Setup gets more time by default, because it downloads and builds.
+// spec.md section 6.3: the time limit of one app-run command. Setup and build get more time by default, because they download and build.
 export const CHECK_TIMEOUT_SEC = 600;
 export const SETUP_TIMEOUT_SEC = 3600;
+export const BUILD_TIMEOUT_SEC = 3600;
 export const COMMAND_TIMEOUT_MAX_SEC = 4 * 3600;
-export const defaultTimeoutSec = (kind: CommandKind) => (kind === "setup" ? SETUP_TIMEOUT_SEC : CHECK_TIMEOUT_SEC);
+export const defaultTimeoutSec = (kind: CommandKind) =>
+  kind === "setup" ? SETUP_TIMEOUT_SEC : kind === "build" ? BUILD_TIMEOUT_SEC : CHECK_TIMEOUT_SEC;
 // A time limit in minutes for the UI and the status text, such as "10 min" or "0.5 min".
 export const limitText = (sec: number) => `${Math.round((sec / 60) * 100) / 100} min`;
 // spec.md section 6.3: the env variable of the shared task folder (repo_task_settings.task_cache).

@@ -19,6 +19,7 @@ import {
 } from "../../shared/dto";
 import { FIX_EDIT_RULES, FIX_WHY_RULES, MAX_OBLIGATIONS, PREEXISTING_MAX, REVIEW_PROMPT_VERSION } from "../../shared/review";
 import {
+  BUILD_TIMEOUT_SEC,
   CHECK_TIMEOUT_SEC,
   EXTERNAL_KINDS,
   externalOwner,
@@ -1456,7 +1457,7 @@ export const specRules = (budget: number, platform: string = process.platform, t
   "The app runs the commands one at a time by kind: setup, build, test, then lint. Inside a kind, it keeps your order.",
   "Give the setup commands in the order in which they must run. A failed build skips the test and lint commands.",
   "Give build commands before the tests that need their output. Never use a placeholder such as <dir>. Never use env VAR=value, because no shell runs.",
-  `Each command has a time limit: ${limitText(SETUP_TIMEOUT_SEC)} for setup, ${limitText(CHECK_TIMEOUT_SEC)} for the others. Leave timeoutSec null to keep it.`,
+  `Each command has a time limit: ${limitText(SETUP_TIMEOUT_SEC)} for setup, ${limitText(BUILD_TIMEOUT_SEC)} for build, ${limitText(CHECK_TIMEOUT_SEC)} for test and lint. Leave timeoutSec null to keep it.`,
   "Set timeoutSec only for a command that downloads or builds much, such as a dependency download. Then give the reason in timeoutReason.",
   "When the tests need a service, such as a database, make its setup the first task.",
   // spec.md section 6.21 (D2).
