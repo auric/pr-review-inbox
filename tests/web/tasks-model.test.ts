@@ -123,7 +123,7 @@ import {
   taskView,
   tellBox,
   ticks,
-  timedOutSetup,
+  timedOutCommand,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
@@ -462,7 +462,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       more: ["See why", "Continue", "Let Claude find a fix", "Stop"],
       screen: "build",
     });
-    expect(timedOutSetup(t)).toMatchObject({ name: "venv", timeoutSec: 600 });
+    expect(timedOutCommand(t)).toMatchObject({ name: "venv", timeoutSec: 600 });
     expect(withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label)).toEqual([
       "See why",
       "Continue",
@@ -473,6 +473,31 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     // A failed setup without a time limit, and a check that is no setup, take Continue.
     expect(view({ ...t, steps: [setupStep(false)] }).primary?.label).toBe("Continue");
     expect(view({ ...t, steps: [{ ...setupStep(true), item: "T1.1" }] }).primary?.label).toBe("Continue");
+  });
+
+  test("spec.md section 6.7: a check at its time limit offers Change the time limit first, then Run the checks again", () => {
+    const text =
+      'Needs you: the check "build" of part 1 reached its time limit of 10 min. Change the time limit, then run the checks again.';
+    const late = { id: "b", name: "build", argv: ["make"], exit: null, ms: 600_000, tail: "", timedOut: true, timeoutSec: 600 };
+    const gate = (timedOut: boolean) =>
+      step({
+        id: 4,
+        kind: "check",
+        part: 7,
+        item: "checks",
+        state: "failed",
+        detail: stepDetail.parse({ commands: [{ ...late, timedOut }] }),
+      });
+    const t = building({ blocked: { kind: "red", cause: "check_time", step: 4, text }, steps: [gate(true)] });
+    expect(shape(view(t))).toEqual({
+      status: text,
+      primary: "Change the time limit",
+      more: ["See why", "Run the checks again", "Let Claude find a fix", "Stop"],
+      screen: "build",
+    });
+    expect(timedOutCommand(t)).toMatchObject({ name: "build", timeoutSec: 600 });
+    // A red/checks reason keeps Continue, also with a timed-out command in its step.
+    expect(view({ ...t, blocked: { kind: "red", cause: "checks", step: 4, text } }).primary?.label).toBe("Continue");
   });
 
   test("blocked red: the server sentence, Continue, then See why and Stop", () => {
@@ -3071,8 +3096,17 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     }
     const o: Partial<TaskDto> = { blocked: b, steps: [s4] };
     if (key === "question/claude") o.questions = [question({ source: "loop", step: 4 })];
-    if (key === "red/setup_time")
-      o.steps = [step({ id: 4, kind: "check", part: 7, item: "setup", state: "failed", detail: stepDetail.parse({ commands: [late] }) })];
+    if (key === "red/setup_time" || key === "red/check_time")
+      o.steps = [
+        step({
+          id: 4,
+          kind: "check",
+          part: 7,
+          item: key === "red/setup_time" ? "setup" : "checks",
+          state: "failed",
+          detail: stepDetail.parse({ commands: [late] }),
+        }),
+      ];
     if (kind === "allow") o.allowAsk = { step: 4, requests: [{ pattern: "make", command: "make", reason: "It builds." }], warning: false };
     if (kind === "command") o.commandAsk = { step: 4, proposals: [{ ...PROPOSAL, stale: false }] };
     if (kind === "slot") o.steps = [{ ...s4, state: "waiting", endedAt: null }];
@@ -3114,7 +3148,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
   test("Let Claude find a fix: in More of the four red keys, the main button of red_before with Continue in More, hidden at the cap", () => {
     const fix = { kind: "repair" as const, label: "Let Claude find a fix", part: 7 };
     const all = (v: TaskView) => [v.primary, ...v.more];
-    for (const key of ["red/setup", "red/setup_time", "red/check_env", "red/checks"]) {
+    for (const key of ["red/setup", "red/setup_time", "red/check_env", "red/check_time", "red/checks"]) {
       const v = seeded(key);
       expect([key, v.more.filter((a) => a.kind === "repair")]).toEqual([key, [fix]]);
       expect([key, v.detail]).toEqual([key, null]);

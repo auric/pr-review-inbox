@@ -50,8 +50,10 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
       await resume(s);
       expect([gates(s).length, fixes(s).length]).toEqual([2, 0]);
       expect(s.blocked()).toEqual({ ...reason, step: (gates(s)[1] as Step).id });
-      // With a command that runs here, the red check is a code failure, so the fix run starts and the part goes on.
+      // With a command that runs here, the red check stops with red/checks first. Its Continue starts the fix run, and the part goes on.
       command(s, {});
+      await resume(s);
+      expect([fixes(s).length, s.blocked()?.cause]).toEqual([0, "checks"]);
       await resume(s);
       expect(fixes(s).length).toBe(1);
       expect(s.blocked()).toBeNull();
@@ -61,7 +63,7 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
   );
 
   test(
-    "a check that reaches its time limit on the part base too waits with check_env and no fix run",
+    "a check that reaches its time limit on the part base too waits with check_time and no fix run",
     async () => {
       const s = await setup({ mode: "sleep" });
       command(s, { timeoutSec: 1 });
@@ -71,10 +73,42 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
       expect(fixes(s)).toEqual([]);
       expect(s.blocked()).toEqual({
         kind: "red",
-        cause: "check_env",
+        cause: "check_time",
         step: (gates(s)[0] as Step).id,
-        text: 'Needs you: the check "test" of part 1 reached the time limit here and on the part base. Raise the limit in Settings, Repository commands and rules, then run the checks again.',
+        text: 'Needs you: the check "test" of part 1 reached its time limit of 0.02 min, also on the part base. Change the time limit, then run the checks again.',
       });
+    },
+    SLOW,
+  );
+
+  test(
+    "a check that reaches its time limit only on the part waits with check_time and no fix run; Run the checks again runs no fix run either",
+    async () => {
+      const s = await setup({ mode: "sleep-late" });
+      command(s, { timeoutSec: 5 });
+      await s.build();
+      const base = s.steps().find((x) => x.kind === "check" && x.item === "base") as Step;
+      expect(JSON.parse(base.detail_json).commands[0]).toMatchObject({ id: "t", exit: 0, timedOut: false });
+      expect(fixes(s)).toEqual([]);
+      const reason = {
+        kind: "red",
+        cause: "check_time",
+        text: 'Needs you: the check "test" of part 1 reached its time limit of 0.08 min. Change the time limit, then run the checks again.',
+      } as const;
+      expect(s.blocked()).toEqual({ ...reason, step: (gates(s)[0] as Step).id });
+      expect(rowStatus(taskDto(s.db, s.t()))).toEqual({ text: "Needs you: a check reached its time limit", needsYou: true });
+      await resume(s);
+      expect([gates(s).length, fixes(s).length]).toEqual([2, 0]);
+      expect(s.blocked()).toEqual({ ...reason, step: (gates(s)[1] as Step).id });
+      // A red check after "Run the checks again" stops with red/checks and no fix run.
+      s.mode("red");
+      await resume(s);
+      expect([fixes(s).length, s.blocked()?.cause]).toEqual([0, "checks"]);
+      // The command passes in its time, so the part goes on with no fix run.
+      s.mode("green");
+      await resume(s);
+      expect(fixes(s)).toEqual([]);
+      expect(s.blocked()).toBeNull();
     },
     SLOW,
   );
@@ -94,6 +128,17 @@ describe("env or code failure of the checks (task-builder-v2.md section 6.3)", (
         text: `Needs you: Claude says that the checks of part 1 fail outside the code: "${quote}". Fix the computer or the command, then run the checks again.`,
       });
       expect(JSON.parse((runs[0] as Step).detail_json).notes).not.toContain(QUOTE_LOST);
+      // "Run the checks again" runs the checks and starts no fix run. Red checks stop with red/checks, and its Continue runs the fixes.
+      await resume(s);
+      expect([gates(s).length, fixes(s).length]).toEqual([2, 1]);
+      expect(s.blocked()).toEqual({
+        kind: "red",
+        cause: "checks",
+        step: (gates(s)[1] as Step).id,
+        text: 'Needs you: the check "test" of part 1 is still red after the checks ran again. Continue starts the fix runs.',
+      });
+      await resume(s);
+      expect(fixes(s).length).toBeGreaterThan(1);
     },
     SLOW,
   );

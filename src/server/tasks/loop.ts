@@ -975,6 +975,7 @@ const Q = {
     AND s.state = 'ok' AND r.idem_key LIKE $key ORDER BY s.id DESC LIMIT 1`,
   redBeforeSeen: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'check' AND item = $item
     AND json_extract(detail_json, '$.redBefore') = 1 AND id > ${MARK} LIMIT 1`,
+  rerun: `SELECT id FROM task_step WHERE part = $part AND json_extract(detail_json, '$.rerun') = 1 AND id > ${MARK}`,
   ensureSettings: `INSERT INTO repo_task_settings (project, repo, updated_at) VALUES ($project, $repo, $now)
     ON CONFLICT (project, repo) DO NOTHING`,
   // spec.md section 6.7, Spec change: the newest proposal of one step. cancelled: the user rejected it.
@@ -2296,17 +2297,28 @@ export function createLoop(opts: LoopOptions) {
     return !!r?.changed && r.detail.head !== null && r.detail.head === (await headOf(c.wt)) && (await clean(c));
   }
 
-  // task-builder-v2.md section 6.3 (app facts only): a check that did not start, or that reached its time limit on the part base too, is
-  // a fault of this computer. The part waits on each pass and starts no fix run.
+  // task-builder-v2.md section 6.3 (app facts only): a check that did not start is a fault of this computer. spec.md section 6.7: a check
+  // that reached its time limit stops for "Change the time limit". The part waits on each pass and starts no fix run.
   function envStop(c: Ctx, k: Extract<ChecksResult, { status: "ran" }> & { step: number }, base: readonly BaseRun[] | null) {
     const lost = k.commands.filter(envFault);
-    const late = k.commands.filter((x) => x.timedOut && onBase(x, base)?.timedOut === true);
+    const late = k.commands.filter((x) => x.timedOut);
     if (!lost.length && !late.length) return;
-    const text = lost.length
-      ? `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in Settings, Repository commands and rules, then run the checks again.`
-      : `Needs you: ${checkList(late)} of part ${c.part.ord} reached the time limit here and on the part base. Raise the limit in Settings, Repository commands and rules, then run the checks again.`;
     send(c, { type: "CHECKS_RED" });
-    block(c, { kind: "red", cause: "check_env", step: k.step, text });
+    if (lost.length)
+      block(c, {
+        kind: "red",
+        cause: "check_env",
+        step: k.step,
+        text: `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in Settings, Repository commands and rules, then run the checks again.`,
+      });
+    const limit = late.length === 1 ? `its time limit of ${limitText(late[0]?.timeoutSec ?? 0)}` : "their time limits";
+    const also = late.every((x) => onBase(x, base)?.timedOut === true) ? ", also on the part base" : "";
+    block(c, {
+      kind: "red",
+      cause: "check_time",
+      step: k.step,
+      text: `Needs you: ${checkList(late)} of part ${c.part.ord} reached ${limit}${also}. Change the time limit, then run the checks again.`,
+    });
   }
 
   // part-session.md section 2.6 items 3 and 4: the gate. Red checks start at most "Test-fix tries" fix runs (AC-B11). The value is read
@@ -2325,11 +2337,22 @@ export function createLoop(opts: LoopOptions) {
     const row = base ? null : baseRow(c);
     const prior = row?.old ? baseRuns(row.detail.commands) : null;
     let k = await checks(c, item);
+    const marks = c.db.query(Q.rerun).all({ part: c.part.id }) as { id: number }[];
+    for (const m of marks) patchStep(c.db, m.id, { rerun: false });
     const fixTries = runLimitsOf(settings.config()?.runLimits).testFixTries;
     for (let tries = 0; !k.green; tries++) {
       envStop(c, k, base);
       // A skipped command follows its build.
       const failed = k.commands.filter((x) => x.exit !== 0 && !x.skipped);
+      if (marks.length) {
+        send(c, { type: "CHECKS_RED" });
+        block(c, {
+          kind: "red",
+          cause: "checks",
+          step: k.step,
+          text: `Needs you: ${checkList(failed)} of part ${c.part.ord} ${failed.length === 1 ? "is" : "are"} still red after the checks ran again. Continue starts the fix runs.${fileLockHint(failed, platform, "Continue")}`,
+        });
+      }
       const allSame = (b: readonly BaseRun[] | null) => failed.length > 0 && failed.every((x) => sameFailure(x, b));
       const allOld = allSame(base);
       if ((allOld || allSame(prior)) && !c.db.query(Q.redBeforeSeen).get({ part: c.part.id, item })) {
@@ -3368,7 +3391,7 @@ export function createLoop(opts: LoopOptions) {
         : found
           ? {
               ...rep.before,
-              text: `${rep.before.text} Claude says the change of this part breaks ${setup ? "the setup commands" : checkList(failed)}.${setup ? "" : " Continue runs the fixes."}`,
+              text: `${rep.before.text} Claude says the change of this part breaks ${setup ? "the setup commands" : checkList(failed)}.${setup || rep.before.cause === "check_time" || rep.before.cause === "check_env" ? "" : " Continue runs the fixes."}`,
             }
           : { ...rep.before, text: `${rep.before.text} ${NO_FIX}` };
     const d = stepDetailOf(c.db, r.step);
@@ -4904,7 +4927,8 @@ export function createLoop(opts: LoopOptions) {
         const other = all.some((p) => (p.state === "implementing" && !onHold(db, p.id)) || (partsPlan(t) && p.state === "planned"));
         if (held && !other) return conflict(db, id, HELD_GO(partWord(t, held)));
       }
-      goOnReason(db, t, b, true);
+      const step = b?.kind === "red" && (b.cause === "check_env" || b.cause === "check_time") ? b.step : null;
+      goOnReason(db, t, b, true, step === null ? undefined : () => patchStep(db, step, { rerun: true }));
       return { status: 200, task: dto(db, id) };
     },
 

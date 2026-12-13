@@ -245,6 +245,9 @@ process.exit(1);
         text: "Needs you: the checks of part 1 also fail on the part base, and Claude changed no file. Fix the computer or the command, then run the checks again.",
       });
       expect(detail(one).notes).toContain(QUOTE_LOST_END);
+      // "Run the checks again" starts no fix run. The red checks stop with red/checks, and its Continue starts the fix run.
+      await resume(s);
+      expect([fixes(s).length, s.blocked()?.cause]).toEqual([1, "checks"]);
       await resume(s);
       const two = fixes(s)[1] as Step;
       expect(s.blocked()).toEqual({

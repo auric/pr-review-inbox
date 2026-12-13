@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // "Change the time limit" (docs/plans/review-v2/spec.md section 6.7): the commands editor of the repository with the focus on the time
-// limit of the setup command that reached it. Save stores the list as Settings > Commands does. The build does not start again by itself:
-// Continue or "Run setup again" runs setup with the new limit.
+// limit of the setup command or the check that reached it. Save stores the list as Settings > Commands does. The build does not start
+// again by itself: Continue or "Run setup again" runs setup with the new limit, and "Run the checks again" runs the checks.
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -20,17 +20,20 @@ const PREFIX = "time-limit-cmd";
 
 type Late = StepDetail["commands"][number];
 
-// The stored setup row with the argv of the command, so a renamed row still matches.
-const rowOf = (s: RepoTaskSettingsDto | undefined, late: Late) =>
-  s?.commands.find((c) => c.kind === "setup" && JSON.stringify(c.argv) === JSON.stringify(late.argv))?.id;
+// The stored row with the ID of the command, else a row of the same family with its argv, so a renamed row still matches.
+const rowOf = (s: RepoTaskSettingsDto | undefined, late: Late, check: boolean) =>
+  (
+    s?.commands.find((c) => late.id !== null && c.id === late.id) ??
+    s?.commands.find((c) => (c.kind !== "setup") === check && JSON.stringify(c.argv) === JSON.stringify(late.argv))
+  )?.id;
 
-// late: the command that reached its time limit. The caller mounts the dialog only while it is open. The dialog opens when the commands
-// are read, so its first focus goes to the time limit of that row.
-export function TimeLimitDialog(props: { project: string; repo: string; late: Late; onClose: () => void }) {
+// late: the command that reached its time limit. check: late is a check, not a setup command. The caller mounts the dialog only while
+// it is open. The dialog opens when the commands are read, so its first focus goes to the time limit of that row.
+export function TimeLimitDialog(props: { project: string; repo: string; late: Late; check: boolean; onClose: () => void }) {
   const q = useRepoTaskSettings(props.project, props.repo);
   const { late } = props;
   if (q.isPending) return null;
-  const rowId = rowOf(q.data, late);
+  const rowId = rowOf(q.data, late, props.check);
   return (
     <Dialog open onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent
@@ -41,8 +44,9 @@ export function TimeLimitDialog(props: { project: string; repo: string; late: La
         <DialogHeader>
           <DialogTitle>Change the time limit</DialogTitle>
           <DialogDescription>
-            The setup command “{late.name}” reached its time limit of {limitText(late.timeoutSec ?? 0)}. Give it more time, then click
-            Continue or “Run setup again”.
+            {props.check
+              ? `The check “${late.name}” reached its time limit of ${limitText(late.timeoutSec ?? 0)}. Give it more time, then click “Run the checks again”.`
+              : `The setup command “${late.name}” reached its time limit of ${limitText(late.timeoutSec ?? 0)}. Give it more time, then click Continue or “Run setup again”.`}
           </DialogDescription>
         </DialogHeader>
         {q.error ? (

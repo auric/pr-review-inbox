@@ -1076,7 +1076,7 @@ App-only commits need no review: the plan commit, the line-end repair, a clean m
 | checking | CHECKS_RED | afterUpdate | idle | reason red/update (loop) |
 | checking | CHECKS_RED | redBefore | idle | reason question/red_before (loop) |
 | checking | CHECKS_RED | triesLeft | fixing | failure.md (loop) |
-| checking | CHECKS_RED | none | idle | reason red/checks (loop) |
+| checking | CHECKS_RED | none | idle | reason red/checks; red/check_env or red/check_time (envStop); red/checks after "Run the checks again" (StepDetail.rerun) (loop) |
 | checking | WAIT | none | idle | commit refused: denied_path/commit; no git identity: error/app (loop) |
 | checking | STOPPED | none | idle | after an update: abort (spec.md 6.18.3) (loop) |
 | critic | POINTS | none | judging | the kept points go to failure.md (loop) |
@@ -1348,6 +1348,8 @@ stateDiagram-v2
 | red/checks | loop.ts:1290-1295 | I, R | yes | CONTINUE | Start this part again; See why; Stop; R: leave | "Test-fix tries" more fix runs; the work stays |
 | red/setup | loop.ts:1723 | I, R | yes | CONTINUE | "Run setup again" (option setup with part: deletes the setup mark of the part, then takes Continue); See why; Stop | setup runs again |
 | red/setup_time | loop.ts:1717-1722 | I, R | yes | "Change the time limit" (editor), then CONTINUE | See why; Stop | setup runs with the new limit |
+| red/check_time | loop.ts envStop | I, R | yes | "Change the time limit" (editor), then "Run the checks again" (CONTINUE) | Let Claude find a fix; See why; Stop; R: leave | the checks run again with StepDetail.rerun and the new limit; a timeout stops again, other red checks give red/checks and no fix run |
+| red/check_env | loop.ts envStop, greenOrFix | I, R | yes | "Run the checks again" (CONTINUE) | Let Claude find a fix; See why; Stop; R: leave | the checks run again with StepDetail.rerun; red checks give red/checks and no fix run |
 | red/update | loop.ts:2294 | I, R | no | CONTINUE (Q-SM6) | Undo the update; See why; the message box; R: leave | the fix runs start on the update result |
 | blocker | loop.ts:1488-1495 | I, R | yes | CONTINUE | "Go on without these fixes" (option without: the must-fix points get skipFix, then the part goes on as after Continue; R: the reason before the follow-up comes back); See why; Stop; R: leave | one more judging round with the stored points |
 | spec_change | loop.ts:1068-1073 | I, R | yes | ACCEPT | REJECT; Stop | 409 "Accept or reject the change to the spec first." (loop.ts:2643) |

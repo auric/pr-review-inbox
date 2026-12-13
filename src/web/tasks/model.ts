@@ -1018,10 +1018,10 @@ function waitingFor(names: string[]): string {
 }
 
 const stepFor = (t: TaskDto, id: number | null) => (id === null ? null : (t.steps.find((s) => s.id === id) ?? null));
-// The setup command of a red reason that reached its time limit (spec.md section 6.7), or null.
-export const timedOutSetup = (t: TaskDto) => {
+// The setup command, or the check of red/check_time, that reached its time limit (spec.md section 6.7), or null.
+export const timedOutCommand = (t: TaskDto) => {
   const s = t.blocked?.kind === "red" ? stepFor(t, t.blocked.step) : null;
-  return (s?.item === "setup" && s.detail.commands.find((c) => c.timedOut)) || null;
+  return ((s?.item === "setup" || t.blocked?.cause === "check_time") && s?.detail.commands.find((c) => c.timedOut)) || null;
 };
 
 // ---------- PR comments of a task PR (ps6-ps7-plan.md section 4, part-session.md section 2.14) ----------
@@ -1199,7 +1199,13 @@ export function taskView(
     });
     switch (b.kind) {
       case "red":
-        if (timedOutSetup(t)) return blocked({ kind: "time-limit", label: "Change the time limit" }, [...why, go, ...fix, STOP]);
+        if (timedOutCommand(t)) {
+          const limit: Action = { kind: "time-limit", label: "Change the time limit" };
+          // spec.md section 6.7: "Run the checks again" runs the checks and starts no fix run.
+          if (b.cause === "check_time")
+            return blocked(limit, [...why, { kind: "resume", label: "Run the checks again" }, ...fix, STOP, ...leave]);
+          return blocked(limit, [...why, go, ...fix, STOP]);
+        }
         // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
         if (b.cause === "check_env") return blocked({ kind: "resume", label: "Run the checks again" }, [...fix, ...why, STOP, ...leave]);
         // spec.md section 6.18.3, Checks: red checks after an update offer "Undo the update".

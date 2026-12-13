@@ -88,6 +88,7 @@ function buildingText(p: TaskRowDto["progress"]): string {
 const CAUSE_NEEDS: Partial<Record<string, string>> = {
   "error/restart": "Needs you: the app restarted",
   "red/check_env": "Needs you: a check cannot run on this computer",
+  "red/check_time": "Needs you: a check reached its time limit",
   // spec-pr-path.md SP-4.
   "error/plan_parts": "Needs you: the parts of the plan changed",
 };

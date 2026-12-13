@@ -154,8 +154,9 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 | notRun: "Not found", "Refused", "Did not start" | env | Ask `check_env`. No fix run |
 | Skipped after a failed build | follows the build | none of its own |
 | Red on the part base with the same argv (onBase) | earlier failure | Ask `check_base`, once per command per task |
-| timedOut on the base too | env (time) | Ask `check_env` with "Change the time limit" |
-| exit not 0, green or absent on the base; or timedOut, green on the base | code | Fix run, up to "Test-fix tries" |
+| timedOut, on the part base or not | time | Reason `red/check_time` with "Change the time limit". No fix run (2026-12-13) |
+| exit not 0, green or absent on the base | code | Fix run, up to "Test-fix tries" |
+| Red after "Run the checks again" on `check_env` or `check_time` | code or env | Reason `red/checks`. No fix run before its Continue (2026-12-13) |
 | A fix run returns `checkCause: { cause: "env", quote }`, and the quote is in the output | env | Ask `check_env`. The tries stop |
 
 - `implementResult.checkCause` takes the form of `ci` (shared/task.ts:1027-1030). The quote check is the substring check of PS7a after CRLF-to-LF and an ANSI strip, on the excerpt and the tail of each failed command (spec.md section 6.7, Excerpt). A failure.md mark at the end of the quote, such as "(Also red on the part base.)", goes. A quote with "..." or "…" counts when each part, of at least 8 characters, is in one output in order (2026-12-13). The same rule checks the quote of a ci run and of a repair run. No output regex classifies a failure as env or code (check-order.md item 5). The error lines of spec.md section 6.7 only compare a failure with its run on the part base.

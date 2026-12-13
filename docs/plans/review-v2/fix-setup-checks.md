@@ -26,12 +26,12 @@ This section describes the code before WP-FS1. Sections 1.6 and 1.7 changed with
 ### 1.2 Check failure after a build run
 
 - After RUN_DONE, the gate runs greenOrFix (loop.ts:1871-1941).
-- A command that did not start, or that hit its time limit here and on the base, gives `red/check_env` with no fix run (envStop, loop.ts:1856-1865; checks.ts:78).
+- A command that did not start gives `red/check_env` with no fix run (envStop, loop.ts:1856-1865; checks.ts:78). A command that hit its time limit gives `red/check_time` with no fix run (2026-12-13).
 - When every failed command also failed on the part base with the same argv, the reason is `question/red_before`. It comes once per item after the restart mark (loop.ts:1889-1898, 705-706).
 - Otherwise up to "Test-fix tries" fix runs start (default 3, shared/task.ts:96). Each gets context/failure.md: the failed commands, exit code, time, argv, base mark, and output tails, 32 KB in total (loop.ts:425-443, shared/task.ts:239-240).
 - A fix run that returns `checkCause: env` with a quote found in the output gives `red/check_env`. A quote that the output does not hold adds a Log note, and the tries go on (loop.ts:1916-1927).
 - A fix run that changes no file gives `question/no_change` (loop.ts:1928-1936). When the tries run out, the reason is `red/checks` (loop.ts:1899-1907).
-- Continue runs greenOrFix again with a new local try count. On `red/check_env`, it runs the checks again with no fix run (shared/task.ts:506-507).
+- Continue runs greenOrFix again with a new local try count. On `red/check_env` and `red/check_time`, it runs the checks again with no fix run (shared/task.ts:506-507). Red checks then give `red/checks` (2026-12-13).
 
 ### 1.3 Check failure before any code change (base is red)
 
@@ -244,7 +244,7 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 
 ### 5.3 Start and bound
 
-- A button on `red/setup`, `red/setup_time`, `red/check_env`, `red/checks`, and `question/red_before`. It is the resume option `repair` with the part. There is no auto start (decision Q3).
+- A button on `red/setup`, `red/setup_time`, `red/check_env`, `red/check_time`, `red/checks`, and `question/red_before`. It is the resume option `repair` with the part. There is no auto start (decision Q3).
 - The route refuses with 409 while a driver works, when the reason has no check step, and at the cap. The cap is REPAIR_MAX = 3 repair rows per part after the restart mark, counted from the rows. At the cap, the button hides and the text says "Change the commands in Settings, Commands."
 - `question/red_before`: "Let Claude find a fix" becomes the main button. Continue moves to More and keeps its behavior. The reason text drops "Continue lets Claude try to fix it."
 
@@ -403,7 +403,7 @@ As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISC
 
 | Reason now | Action | Next |
 |---|---|---|
-| red/setup, red/setup_time, red/check_env, red/checks, question/red_before | Let Claude find a fix (count < 3) | no reason. The repair row waits. |
+| red/setup, red/setup_time, red/check_env, red/check_time, red/checks, question/red_before | Let Claude find a fix (count < 3) | no reason. The repair row waits. |
 | none (repair ran) | 5.2 outcomes | command, red/check_env, red/setup, or the reason before |
 | command | Continue with at least one Approve | none. GO goes on. |
 | command | Continue with all Discard | repair.before |

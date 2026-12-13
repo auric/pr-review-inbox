@@ -231,7 +231,14 @@ export type SessionPurpose = (typeof SESSION_PURPOSES)[number];
 // fix-setup-checks.md section 5.3: the repair rows of one part after its restart mark that the user started.
 export const REPAIR_MAX = 3;
 // fix-setup-checks.md section 5.3: the reasons that offer "Let Claude find a fix".
-export const REPAIR_REASONS = ["red/setup", "red/setup_time", "red/check_env", "red/checks", "question/red_before"] as const;
+export const REPAIR_REASONS = [
+  "red/setup",
+  "red/setup_time",
+  "red/check_env",
+  "red/check_time",
+  "red/checks",
+  "question/red_before",
+] as const;
 // fix-setup-checks.md sections 5.2 and 6.3: the command changes of one repair run, and the states of the decision of one change.
 export const COMMAND_CHANGES_MAX = 3;
 export const PROPOSAL_DECISIONS = ["open", "approved", "discarded"] as const;
@@ -508,6 +515,8 @@ export const BLOCKED_CAUSES = [
   "turns",
   // task-builder-v2.md section 6.3: a check cannot run on this computer. TB-5 makes it the ask check_env.
   "check_env",
+  // spec.md section 6.7: a check reached its time limit. The part starts no fix run.
+  "check_time",
   // spec-pr-path.md SP-4: an update of the spec part merged other parts or another Outside Claude list from the target.
   "plan_parts",
 ] as const;
@@ -561,6 +570,11 @@ export const REASON_EXITS = {
   "red/checks": { primary: CONTINUE, other: [REPAIR, AGAIN, SEE_WHY, STOP, LEAVE] },
   // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
   "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [REPAIR, SEE_WHY, STOP, LEAVE] },
+  // spec.md section 6.7: "Run the checks again" runs the checks and starts no fix run.
+  "red/check_time": {
+    primary: exit("Change the time limit", "PUT /repos/:project/:repo/task-settings"),
+    other: [exit("Run the checks again", "POST /tasks/:id/resume"), REPAIR, SEE_WHY, STOP, LEAVE],
+  },
   "red/setup": { primary: CONTINUE, other: [REPAIR, SEE_WHY, STOP] },
   "red/setup_time": {
     primary: exit("Change the time limit", "PUT /repos/:project/:repo/task-settings"),
@@ -947,6 +961,9 @@ export const stepDetail = z.object({
   // The app stopped at these checks, because each failing command had the same failure on the part base, or on a base row of another
   // app build with the same setup commands. Continue then lets the fix steps run.
   redBefore: z.boolean().default(false),
+  // spec.md section 6.7: Continue on red/check_env or red/check_time ("Run the checks again") marks the step of the reason. The next
+  // checks of the part clear the mark, and red checks then stop with red/checks before any fix run.
+  rerun: z.boolean().default(false),
   // A check step that started on a clean worktree: its HEAD, and the setupHash of its command list. The final checks skip on a green
   // record with both equal (spec.md section 6.7). null: the worktree had changes, or the row is older.
   head: z.string().nullable().default(null),

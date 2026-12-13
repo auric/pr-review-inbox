@@ -94,7 +94,7 @@ import {
   taskView,
   tellBox,
   ticks,
-  timedOutSetup,
+  timedOutCommand,
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
   withSetup,
@@ -191,7 +191,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const groupPicks = sorted && groupPick?.run === sorted.run ? groupPick.picks : {};
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const view = withSetup(t, part, subs ? subtaskView(t, focused, opts) : taskView(t, opts));
-  const late = timedOutSetup(t);
+  const late = timedOutCommand(t);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [moving, setMoving] = useState<{ key: string; status: string | null } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -1045,7 +1045,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         />
       )}
       <ConfirmDialog confirm={confirm} busy={busy} onClose={() => setConfirm(null)} />
-      {timeOpen && late && <TimeLimitDialog project={t.project} repo={t.repo} late={late} onClose={() => setTimeOpen(false)} />}
+      {timeOpen && late && (
+        <TimeLimitDialog
+          project={t.project}
+          repo={t.repo}
+          late={late}
+          check={t.blocked?.cause === "check_time"}
+          onClose={() => setTimeOpen(false)}
+        />
+      )}
       {ciPart !== null && (
         <CiLogDialog
           runner={runner}
