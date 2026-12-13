@@ -5,8 +5,8 @@
 // merged. The merge commit comes from the MERGED activity (Gate G17), else from properties.mergeCommit, else the user confirms the newest
 // base commit. Temp bare remotes and the fake Bitbucket. No test reaches a forge or starts the real CLI.
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { git } from "../../src/server/review/git";
 import { endStep, insertStep } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
@@ -157,6 +157,40 @@ describe("Point the parent at the merged commit (spec.md section 6.16.8)", () =>
       const shown = await git([`--git-dir=${wt.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: wt.env });
       expect(shown.trim()).toBe("M\tlib");
       expect(readFileSync(join(wt.repo, "README.md"), "utf8")).toBe("built 1\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: the new untracked files of a check do not refuse the pointer; a new file that Claude wrote still does",
+    async () => {
+      const { s, op, lib, merge } = await merged();
+      const wt = await s.wt();
+      const click = async () => {
+        expect((await op.pointer(s.db, s.task, lib.id as number, { version: s.t().version })).status).toBe(202);
+        await op.idle(s.task);
+      };
+      const put = (p: string) => {
+        mkdirSync(dirname(join(wt.repo, p)), { recursive: true });
+        writeFileSync(join(wt.repo, p), "obj\n");
+      };
+      for (const p of ["out/app.obj", "lib/out/lib.obj", "src/claude.ts"]) put(p);
+      const check = insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "checks", state: "running" });
+      endStep(s.db, check, "ok", { madeNew: ["out/app.obj", "lib/out/lib.obj", "src/claude.ts"] });
+      const run = insertStep(s.db, { task: s.task, part: s.part().id, kind: "fix", item: "checks", state: "running" });
+      endStep(s.db, run, "ok", { written: ["repo/src/claude.ts"] });
+      await click();
+      expect(s.flow().slice(-1)).toEqual(["commit:pointer:failed"]);
+      expect(rowOf(dto(s), "lib").error).toBe("PROJ/app has changes that are not committed.");
+      rmSync(join(wt.repo, "src", "claude.ts"));
+      await click();
+      expect(s.flow().slice(-2)).toEqual(["commit:pointer:ok", "push:PROJ/app:ok"]);
+      expect(await gitlinkAt(wt, "HEAD", "lib")).toBe(merge);
+      const shown = await git([`--git-dir=${wt.admin}`, "show", "--name-status", "--format=", "HEAD"], { env: wt.env });
+      expect(shown.trim()).toBe("M\tlib");
+      expect(existsSync(join(wt.repo, "out", "app.obj"))).toBe(true);
+      // The submodule worktree moves to the merge commit with `git clean -ffd`, as it resets the tracked command-made paths there.
+      expect(existsSync(join(wt.repo, "lib", "out", "lib.obj"))).toBe(false);
     },
     SLOW,
   );

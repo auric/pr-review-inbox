@@ -1647,7 +1647,7 @@ function subtaskCount(db: Database, t: TaskRow, rows: PartRow[]): { done: number
 }
 
 // spec.md section 6.18.2: the newest Claude step that asked for the newest base, when no update ran after it. steps: newest first.
-function needsBaseOf(steps: { kind: string; state: string; detail: StepDetail }[]): TaskDto["needsBase"] {
+function needsBaseOf(steps: { kind: string; state: string; detail: TaskStepDto["detail"] }[]): TaskDto["needsBase"] {
   for (const s of steps) {
     if (s.kind === "update" && s.state === "ok" && !s.detail.update?.undone) return null;
     if (s.detail.needsBase) return s.detail.needsBase;
@@ -1738,7 +1738,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     state: s.state,
     attempt: s.attempt,
     item: s.item,
-    detail: stepDetail.parse(JSON.parse(s.detail_json)),
+    detail: (({ made: _, madeNew: __, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
     startedAt: s.started_at,
     endedAt: s.ended_at,
   }));

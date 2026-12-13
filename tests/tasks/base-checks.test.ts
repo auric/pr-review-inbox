@@ -12,11 +12,12 @@ import { join } from "node:path";
 import { APP_BUILD } from "../../src/server/build";
 import { git } from "../../src/server/review/git";
 import { BASE_OTHER, QUOTE_LOST_END } from "../../src/server/tasks/loop";
+import { taskDto } from "../../src/server/tasks/tasks";
 import { readSetupMark } from "../../src/server/tasks/worktree";
 import { echoImplement } from "../support/fake-claude";
 import { type Call, cleanupAll, QUESTION, SLOW, type Step, setup, TEST_FILE, TICK, TODO, WORKS } from "./loop-fixture";
 
-for (const m of ["loop", "checks", "implement", "worktree"])
+for (const m of ["loop", "checks", "implement", "worktree", "tasks"])
   console.log(`base-checks.test.ts imported from ${Bun.resolveSync(`../../src/server/tasks/${m}`, import.meta.dir)}`);
 
 afterEach(cleanupAll);
@@ -27,6 +28,11 @@ const baseRows = (s: S) => s.steps().filter((x) => x.kind === "check" && x.item 
 const detail = (x: Step) => JSON.parse(x.detail_json);
 const fixes = (s: S) => s.steps().filter((x) => x.kind === "fix");
 const calls = (s: S, mode: string) => s.runCalls().filter((c) => s.modeOf(c) === mode) as Call[];
+const repair = async (s: S) => {
+  expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "repair", part: s.part().id })).toMatchObject({ status: 202 });
+  await s.loop.idle(s.task);
+};
+const repairStep = (s: S) => (s.runCalls().find((c) => s.modeOf(c) === "repair") as Call).context["step.md"];
 const answer = async (s: S) => {
   const q = s.db.query("SELECT id FROM task_question WHERE task = $t ORDER BY id DESC").get({ t: s.task }) as { id: number };
   expect(s.loop.answer(s.db, s.task, { version: s.t().version, answers: [{ question: q.id, choice: 0 }] }).status).toBe(202);
@@ -118,11 +124,29 @@ process.exit(1);
       });
       expect(fixes(s)).toHaveLength(0);
       const second = calls(s, "build")[1] as Call;
-      expect(second.context["baseline.md"]).toContain("ran with another app version or other setup commands");
+      expect(second.context["baseline.md"]).toContain(
+        "The checks on the part base ran with another app version and the same setup commands. The app used them only to ask the user once before the fix runs. They give no mark in failure.md.",
+      );
       await resume(s);
       expect(fixes(s)).toHaveLength(1);
       expect(s.blocked()).toMatchObject({ kind: "question", cause: "no_change" });
       expect((calls(s, "fix")[0] as Call).context["failure.md"]).not.toContain("On the part base");
+    },
+    SLOW,
+  );
+
+  test(
+    "Let Claude find a fix on the red_before stop of an old base row gets that base result, marked as from another app version",
+    async () => {
+      const s = await agedRed({ seq: { "implement:repair": [{ implement: { ...echoImplement(), checkCause: null } }] } });
+      expect(s.blocked()).toMatchObject({ kind: "question", cause: "red_before" });
+      await repair(s);
+      const step = repairStep(s);
+      expect(step).toContain(
+        "- On the part base: red with the same argument list and the same errors, when another app version ran it with the same setup commands",
+      );
+      expect(step).not.toContain("- On the part base: not run");
+      expect(s.blocked()).toMatchObject({ kind: "question", cause: "red_before" });
     },
     SLOW,
   );
@@ -134,12 +158,22 @@ process.exit(1);
     test(
       `a base row with ${name} counts as not run: no red_before stop, the fix runs`,
       async () => {
-        const s = await agedRed({ runLimits: { testFixTries: 1 }, seq: { "implement:fix": [{ writes: [WORKS] }] } }, age);
+        const s = await agedRed(
+          {
+            runLimits: { testFixTries: 1 },
+            seq: { "implement:fix": [{ writes: [WORKS] }], "implement:repair": [{ implement: { ...echoImplement(), checkCause: null } }] },
+          },
+          age,
+        );
         expect(baseRows(s)).toHaveLength(1);
         expect(redBefore(s)).toBe(false);
         expect(fixes(s)).toHaveLength(1);
         expect(s.blocked()).toMatchObject({ kind: "red", cause: "checks" });
         expect((calls(s, "fix")[0] as Call).context["failure.md"]).not.toContain("On the part base");
+        expect((calls(s, "build")[1] as Call).context["baseline.md"]).toContain("ran with another app version or other setup commands");
+        // Only an old row gives its result to the repair run.
+        await repair(s);
+        expect(repairStep(s)).toContain("- On the part base: not run");
       },
       SLOW,
     );
@@ -378,6 +412,45 @@ process.exit(existsSync(join(dir, "setup-red.txt")) ? 1 : 0);
       expect(second.context["continue-diff.md"]).toContain("diff --git a/src/feature.ts b/src/feature.ts");
       expect(second.context["continue-diff.md"]).not.toContain("out/app.obj");
       expect(second.context["continue.md"]).not.toContain("out/app.obj");
+    },
+    SLOW,
+  );
+
+  test(
+    "check output on disk does not stop a stale baseline from running again on its own tree; the task DTO leaves out made and madeNew",
+    async () => {
+      const s = await setup({ seq: { "implement:build": [{ implement: QUESTION }, { writes: [TEST_FILE, WORKS], ticks: TICK }] } });
+      withOut(s);
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "question" });
+      expect(existsSync(join((await s.wt()).repo, "out", "app.obj"))).toBe(true);
+      const [first] = baseRows(s) as [Step];
+      expect(detail(first).madeNew).toEqual(["out/app.obj"]);
+      // The browser never reads them, and a check can make many files.
+      const shown = taskDto(s.db, s.t()).steps.find((x) => x.id === first.id)?.detail as Record<string, unknown>;
+      expect(["made" in shown, "madeNew" in shown, "commands" in shown]).toEqual([false, false, true]);
+      ageBase(s);
+      await answer(s);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+      expect(baseRows(s).map((x) => detail(x).app)).toEqual(["0.0.0+old", APP_BUILD]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a fix run whose Bash only rewrites the check output changed no file: the check_env stop comes after one fix run",
+    async () => {
+      const s = await setup({
+        mode: "red",
+        sessionGates: NO_RESUME,
+        seq: { "implement:fix": [{ bash: [{ command: "bun out.ts", files: [{ path: "repo/out/app.obj", text: "obj 2" }] }] }] },
+      });
+      withOut(s);
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "question", cause: "red_before" });
+      await resume(s);
+      expect(fixes(s)).toHaveLength(1);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "check_env" });
     },
     SLOW,
   );

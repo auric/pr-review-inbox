@@ -1546,11 +1546,14 @@ export function createLoop(opts: LoopOptions) {
   function baselineFile(c: Ctx): ContextFile {
     const base = baselineOf(c);
     const red = (base ?? []).filter((b) => b.red);
+    const row = base ? null : baseRow(c);
     const lines = !base
       ? [
-          baseRow(c)
-            ? "The checks on the part base ran with another app version or other setup commands. The app does not compare with them."
-            : "The app did not run the checks on the part base.",
+          row?.old
+            ? "The checks on the part base ran with another app version and the same setup commands. The app used them only to ask the user once before the fix runs. They give no mark in failure.md."
+            : row
+              ? "The checks on the part base ran with another app version or other setup commands. The app does not compare with them."
+              : "The app did not run the checks on the part base.",
         ]
       : red.length
         ? [
@@ -1680,7 +1683,7 @@ export function createLoop(opts: LoopOptions) {
       }
       await s.done;
       changed(c.id);
-      const unchanged = snap !== null && sameSeen(snap, await seen(c.trees), madeSet(c.db, c.part.id, c.wt));
+      const unchanged = snap !== null && sameSeen(snap, await seen(c.trees), madeSet(c.db, c.part.id, c.wt, { untracked: true }));
       return { r: out as StepOutcome | null, shell, unchanged };
     }
   }
@@ -2017,11 +2020,11 @@ export function createLoop(opts: LoopOptions) {
     }
   }
 
-  // The worktree has no change but the files of the last green setup and the command-made set.
+  // The worktree has no change but the command-made set and, as new files, the app files.
   async function clean(c: Ctx) {
-    const own = new Set(readSetupMark(c.wt)?.files ?? []);
+    const own = appFiles(c);
     const made = madeSet(c.db, c.part.id, c.wt);
-    return (await status(c.wt)).every((e) => (e.xy === "??" && own.has(e.path)) || made.has(e.path));
+    return (await status(c.wt)).every((e) => (e.xy === "??" ? own : made).has(e.path));
   }
 
   const checksHash = (c: Ctx, kinds: readonly CommandKind[]) =>
@@ -3320,7 +3323,9 @@ export function createLoop(opts: LoopOptions) {
     const failed = commands.filter((x) => x.exit !== 0 && !x.skipped);
     const setup = check.item === "setup";
     const base = setup ? null : baselineOf(c);
-    const text = await repairFile(c, rep, failed, base);
+    // spec.md section 6.7, Fix stops: the red_before stop of an old base row. Only step.md gets that row, marked as such.
+    const aged = base || setup || rep.from !== "question/red_before" ? null : baseRow(c);
+    const text = await repairFile(c, rep, failed, base, aged?.old ? baseRuns(aged.detail.commands) : null);
     const r = await claude(c, "fix", "repair", {
       allow: allFiles(c),
       step: () => text,
@@ -3392,12 +3397,14 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // fix-setup-checks.md section 5.2, Inputs: context/step.md of a repair run. The reason, each failed command with its result and its
-  // run on the part base, the paths that the part changed since its base, every approved command, and the facts of the part repo.
+  // run on the part base, the paths that the part changed since its base, every approved command, and the facts of the part repo. old:
+  // the runs of an old base row (baseRow), used only when base is null.
   async function repairFile(
     c: Ctx,
     rep: NonNullable<StepDetail["repair"]>,
     failed: StepDetail["commands"],
     base: readonly BaseRun[] | null,
+    old: readonly BaseRun[] | null = null,
   ): Promise<ContextFile> {
     const repo = repoSettings(c.db, c.t.project, c.t.repo);
     const kindOf = new Map(repo.commands.map((x) => [x.id, x.kind]));
@@ -3410,14 +3417,18 @@ export function createLoop(opts: LoopOptions) {
         : x.timedOut
           ? `reached its time limit of ${limitText(x.timeoutSec ?? 0)}`
           : `${x.exit === null ? "no exit code" : `exit ${x.exit}`} after ${x.ms} ms`;
+    const runs = base ?? old;
     const onBaseText = (x: StepDetail["commands"][number]) => {
-      const b = kindOf.get(x.id ?? "") === "setup" ? null : onBase(x, base);
+      const b = kindOf.get(x.id ?? "") === "setup" ? null : onBase(x, runs);
       if (!b) return "not run";
-      if (!b.red) return "green";
-      if (!b.same) return `red with \`${JSON.stringify(b.argv)}\``;
-      return sameFailure(x, base)
-        ? "red with the same argument list and the same errors"
-        : "red with the same argument list, but not with the same errors";
+      const text = !b.red
+        ? "green"
+        : !b.same
+          ? `red with \`${JSON.stringify(b.argv)}\``
+          : sameFailure(x, runs)
+            ? "red with the same argument list and the same errors"
+            : "red with the same argument list, but not with the same errors";
+      return base ? text : `${text}, when another app version ran it with the same setup commands`;
     };
     const lines = [
       "# Find why a command fails",

@@ -2168,7 +2168,8 @@ export type TaskStepDto = {
   state: StepState;
   attempt: number;
   item: string | null;
-  detail: StepDetail;
+  // made and madeNew stay in the database (fix-setup-checks.md section 4.2). A check can make many files.
+  detail: Omit<StepDetail, "made" | "madeNew">;
   startedAt: number;
   endedAt: number | null;
 };

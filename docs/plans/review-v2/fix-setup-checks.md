@@ -197,12 +197,21 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
   - The patch of a full reset at the step end (resetAll, resetStep) leaves the app files out. The Write and Edit targets of the running step stay in.
   - When only app files are left, that patch keeps them. So the step row names a saved patch, not "no file: the app could not save them". The patch of the problem paths does not change.
   - The rule is never "the files that Claude did not write". Each backup patch comes before `git clean -ffd`, and a cut run can store no `written`. That rule could delete Claude's own new files (spec.md section 6.7: fail toward the commit, never toward a drop).
-  - The commit, clean(), the fix-run compare, matchBase, the pointer, and the repair put-back keep the set without the flag. The commit takes only the new files that a Claude step wrote.
+  - The commit, matchBase, and the repair put-back keep the set without the flag. The commit takes only the new files that a Claude step wrote.
   - Limits:
     - A file that a Claude Bash build writes stays visible when no check wrote it first. Spec.md section 6.21.5 treats it as Claude's work.
     - A check file that a Claude Bash command rewrites stays an app file, as a tracked stamp does.
     - A Write or Edit call that the app did not store before it stopped does not reclaim its path.
-    - StepDetail goes to the browser with each task. A check that writes many new files makes the task DTO larger.
+- As built (WP-FS7, 2026-12-13): three more places ignore the new files of the checks.
+  - clean() counts the app files as new files. Before WP-FS7, check output made the check head null. A stale baseline then never ran again, and gateDone never held.
+  - The fix-run compare uses the set with the flag. A fix run whose Bash only rewrites or deletes check output changed no file. The tracked stamp rule is the same.
+  - The pointer uses the set with the flag. The main worktree keeps the files. The submodule reset (`git clean -ffd`) removes them in the submodule, as it resets the tracked set there.
+  - A Write or Edit target of a Claude run leaves the set, so none of the three hides Claude's own new file.
+  - The task DTO leaves out `made` and `madeNew`. The database keeps them. The web UI never read them.
+  - Limits:
+    - clean() reads the status of the main worktree only. Check output inside an edit submodule shows its gitlink as changed.
+    - The setup mark files still refuse the pointer, because madeSet does not hold them.
+    - The `large_repos` stop of a large build uses the set without the flag. New check files in a submodule still stop it.
 
 ## 5. C. Claude finds a fix (fallback)
 
@@ -267,6 +276,7 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - Facts: partRepoLines holds the part-repo facts of section 9. Every manifest gets them: build, fix, instruct, and repair runs, and the build-tool list of the interview and spec runs. The Bash lines come only with Bash. The HOME line comes only with Isolate home on.
 - commandChange: WP-FS4 adds no commandChange field to implementResult. So the JSON schema refuses it, and no note is needed. The prompt asks Claude to name a wrong command in summary. Claude gives its ID and the argument list or time limit that works. That outcome is "nothing usable", and the Log row shows the summary. WP-FS5 adds the field.
 - step.md: it lists the reason key, each failed command, its result, and its base result. It lists up to 200 changed paths since the part base, every approved command with its time limit, and partRepoLines. Setup never runs on the base. step.md is trusted, so it holds no reason text: a reason text can hold a quote from command output. failure.md is checkFailure of the check row.
+  - As built (WP-FS7): on question/red_before with no fresh base, the base result comes from the old base row (spec.md section 6.7, Baseline). Each such result ends with ", when another app version ran it with the same setup commands". failure.md keeps the fresh base only.
 - Check step: a reason that names a check row uses it. A red/check_env of a fix run names the fix row. The route then takes the check row with the same item before it (Q.checkBefore). The check row must hold a failed command.
 - Outcomes: the new reason keeps `step` = the check row. So "See why", "Change the time limit", and "Run setup again" act as before. The code line of setup has no "Continue runs the fixes", because Continue runs setup again. A cause whose quote the output lacks adds the note REPAIR_QUOTE_LOST. It counts as nothing usable. "Nothing usable" adds "Claude found no fix." to the reason text and to the row notes.
 - No pile-up: the repair row stores the reason that it left (repair.set). When the route sees that reason again, it takes the reason before that run. So the texts of three runs do not add up.
@@ -469,6 +479,11 @@ As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISC
   - base-checks.test.ts: check output on disk after a reset does not hide the reset patch. The new session gets the patch with Claude's file.
   - implement.test.ts: the patch of a full reset at the step end leaves out the app files. It keeps Claude's files. A reset with only app files left still saves a patch.
   - repos.test.ts: the same rule per repository (resetAll).
+- WP-FS7 (check output in three more places, the old base row in the repair run):
+  - base-checks.test.ts: check output on disk does not stop a stale baseline from running again. The task DTO has no `made` and no `madeNew`.
+  - base-checks.test.ts: a fix run whose Bash only rewrites check output gives check_env after one fix run.
+  - pointer.test.ts: new check files do not refuse the pointer. A new file that Claude wrote still refuses it. The submodule reset removes the check file there.
+  - base-checks.test.ts: the repair run on the red_before stop of an old row gets the base result with its mark. A row with other setup commands gives "not run". baseline.md names the old row.
 - WP-FS3 (folded into WP-FS1 by Q1): checkEnv adds no CI variable (checks.test.ts). No switch, Settings save, or capability line exists.
 - WP-FS4 (tests/tasks/machine.test.ts, which covers every state and event pair with the new guard; a new tests/tasks/repair.test.ts):
   - `red/setup`, then repair, then setup again before the baseline, and the baseline still runs.

@@ -72,9 +72,9 @@ export async function commitGitlink(i: {
   const path = fullPath(rows, i.sub);
   if (!tree?.wt || i.sub.parent !== rows.find((r) => r.role === "main")?.id)
     return { error: `${path} is not an editable submodule of ${t.project}/${t.repo}.` };
-  // fix-setup-checks.md section 4.2: the command-made set stays on disk and out of commits, so it does not count as a change. The pointer
-  // commit takes only the gitlink of the index.
-  const made = madeSet(i.db, part.id, main);
+  // fix-setup-checks.md section 4.2: the command-made set with the new files of the checks stays out of commits, so it does not count as
+  // a change. The pointer commit takes only the gitlink of the index. The submodule reset below removes them in the submodule.
+  const made = madeSet(i.db, part.id, main, { untracked: true });
   for (const w of [main, tree.wt])
     if (
       (await status(w)).some(
