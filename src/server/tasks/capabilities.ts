@@ -126,7 +126,8 @@ export function capabilityLines(m: Capabilities, readOnly = false): string[] {
       ? `Commands: ${SHELL_MODE_TEXT[m.mode]} (main repository ${m.repo}). It applies to every repository of the task.`
       : NO_COMMANDS_LINE,
     ...runs,
-    `Every mode refuses git and each command that names the Bitbucket or Jira host${hosts}.`,
+    "Every mode refuses each Bash command that starts with git. Git that a build script runs, and git on a build host over ssh, still run.",
+    `Every mode refuses each command that names the Bitbucket or Jira host${hosts}.`,
     "You have no CI token and no Jira or Bitbucket access.",
     readOnly
       ? "The Read tool works only in the run folder. You have no Edit or Write tool."

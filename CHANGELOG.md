@@ -4,6 +4,7 @@
 
 - Review profiles: the help of "Thorough review" now says that it applies to the first full review of a PR. A re-review after new commits and the own review of a Build task run once.
 - Build a Jira task: "See why" in the More menu now moves the focus to its step in the Log tab. Before, the focus could go back to the More button.
+- Build a Jira task: the plan no longer gives you false "run it yourself" steps for a remote build. Claude now knows that only its own git commands are refused, and that git in a build script or on a build host still runs. The tree copy to a build host now leaves out the `.git` link, so `git init` on the host works.
 - Build a Jira task: a check output that is longer than 64 KB now keeps its first error lines too. The Log tab shows them above the end of the output, and the fix run of Claude reads them. So a cause early in a large build log is no longer lost.
 - Build a Jira task: "Also red on the part base" now needs the same error lines as on the part base. A check that failed there for another reason is a new failure, and Claude tries to fix it. When the app version or the setup commands changed, the app does not compare with the checks on the part base. If the part has no work yet, those checks run again, also after a change of the check commands.
 - Build a Jira task: after an app update, checks that fail with the same errors as on the part base under the older app version now ask you once before any fix run. The app does not run the part base again.

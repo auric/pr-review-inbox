@@ -71,7 +71,10 @@ describe("AC-TB1: the manifest names exactly what shell.json denies", () => {
       expect(m.hosts).toEqual(HOSTS);
       const text = capabilityLines(m).join("\n");
       for (const p of m.denied) expect(text).toContain(p);
-      expect(text).toContain(`Every mode refuses git and each command that names the Bitbucket or Jira host (${HOSTS.join(", ")}).`);
+      expect(text).toContain(
+        "Every mode refuses each Bash command that starts with git. Git that a build script runs, and git on a build host over ssh, still run.",
+      );
+      expect(text).toContain(`Every mode refuses each command that names the Bitbucket or Jira host (${HOSTS.join(", ")}).`);
       expect(text).toContain("You have no CI token and no Jira or Bitbucket access.");
     });
 

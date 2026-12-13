@@ -1270,7 +1270,7 @@ describe("the prompt lines of the shell state", () => {
     const LIMIT =
       "Give each remote command a time limit. Use the time-limit method of its skill when the skill names one. Else wrap the command in `timeout <seconds>` on the build host.";
     const TAR =
-      "Local git is denied. To copy the tree to a remote machine, use `tar` (for example `tar -cf - -C repo . | ssh <host> 'tar -xf - -C <dir>'`), not `git archive`.";
+      "Local git is denied. To copy the tree to a remote machine, use `tar` (for example `tar -cf - -C repo --exclude=.git . | ssh <host> 'tar -xf - -C <dir>'`), not `git archive`. Run git init on the remote tree when a build there needs a repo.";
     const of = (mode: "allowlist" | "any" | "unrestricted") =>
       lines("implement", { mode, rules: ["echo *"], checks: [], bashTimeoutSec: 600 });
     for (const mode of ["any", "unrestricted"] as const) {
