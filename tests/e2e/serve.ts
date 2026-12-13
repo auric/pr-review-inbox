@@ -1013,6 +1013,19 @@ r[key("POST", "/__control/task-pr-merge")] = async () => {
   await app.sync.syncNow();
   return ok({ pr: pr.id });
 };
+// spec-pr-path.md SP-6: a colleague declines the open task PR from the source branch. One sync reads it. Answers the PR ID.
+r[key("POST", "/__control/task-pr-decline")] = async (req) => {
+  const { source } = (await req.json()) as { source?: string };
+  const pr = [...taskRepo.prs.values()].find((p) => p.state === "OPEN" && p.fromRef.id === `refs/heads/${source}`);
+  if (!pr) return NOT_FOUND;
+  pr.state = "DECLINED";
+  pr.open = false;
+  pr.closed = true;
+  pr.version++;
+  pr.updatedDate++;
+  await app.sync.syncNow();
+  return ok({ pr: pr.id });
+};
 // spec.md section 6.18.5 (WP-TU2): move adds one commit with the given files to a branch of the local remote, as a colleague's merge
 // into the base does. conflicted sets properties.mergeResult of every task PR, and one sync stores it. Answers the new head.
 const baseEnv = {

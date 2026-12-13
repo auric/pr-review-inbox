@@ -250,7 +250,9 @@ export async function control(
 export async function control(action: "state", change: Partial<Scenario>): Promise<void>;
 export async function control(action: "claude", change: ClaudeScenario): Promise<void>;
 export async function control(action: "plan-check" | "post-sync", change: { on: boolean }): Promise<void>;
-export async function control(action: string, change?: Partial<Scenario> | ClaudeScenario | { on: boolean }) {
+// spec-pr-path.md SP-6: a colleague declines the open task PR from this source branch.
+export async function control(action: "task-pr-decline", change: { source: string }): Promise<void>;
+export async function control(action: string, change?: Partial<Scenario> | ClaudeScenario | { on: boolean } | { source: string }) {
   const res = await fetch(`${FAKE_URL}/__control/${action}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${E2E_TOKEN}`, "Content-Type": "application/json" },

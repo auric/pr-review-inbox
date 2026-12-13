@@ -680,9 +680,11 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
       const s = await setup();
       // A declined A cannot go while B builds on it. A built part is no drop.
       s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pA });
-      expect((s.loop.drop(s.db, s.task, s.pA, version(s)) as ApiError).error).toBe("ABC-12 builds on ABC-11. Move or drop ABC-12 first.");
+      expect(((await s.loop.drop(s.db, s.task, s.pA, version(s))) as ApiError).error).toBe(
+        "ABC-12 builds on ABC-11. Move or drop ABC-12 first.",
+      );
       s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: s.pA });
-      expect((s.loop.drop(s.db, s.task, s.pB, version(s)) as ApiError).error).toBe(
+      expect(((await s.loop.drop(s.db, s.task, s.pB, version(s))) as ApiError).error).toBe(
         "Only a part that waits for its build or a declined PR can be dropped.",
       );
       // A planned part with nothing on top of it goes.
@@ -695,7 +697,7 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
           .get({ task: s.task }) as { id: number }
       ).id;
       s.db.query("UPDATE task SET settings_json = json_set(settings_json, '$.maxOpen', 2) WHERE id = $id").run({ id: s.task });
-      expect(s.loop.drop(s.db, s.task, d, version(s)).status).toBe(200);
+      expect((await s.loop.drop(s.db, s.task, d, version(s))).status).toBe(200);
       await s.loop.idle(s.task);
       expect(s.part(d).state).toBe("abandoned");
       expect(s.t().state).toBe("implementing");
@@ -722,7 +724,9 @@ describe("start now, drop, and the routes (spec.md sections 6.20.6, 6.20.7, and 
       const s = await setup({ openB: false });
       expect(s.part(s.pB).state).toBe("self_reviewed");
       s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: s.pA });
-      expect((s.loop.drop(s.db, s.task, s.pA, version(s)) as ApiError).error).toBe("ABC-12 builds on ABC-11. Move or drop ABC-12 first.");
+      expect(((await s.loop.drop(s.db, s.task, s.pA, version(s))) as ApiError).error).toBe(
+        "ABC-12 builds on ABC-11. Move or drop ABC-12 first.",
+      );
       expect([s.part(s.pA).state, s.part(s.pB).base_branch]).toEqual(["declined", A]);
     },
     SLOW,

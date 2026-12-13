@@ -205,4 +205,40 @@ test("a medium plan for a spec PR: the plan PR opens first, its approval builds 
   await expect(dialog).toBeHidden();
   expect((await taskRemote()).creates).toHaveLength(1);
   expect(UX2.exec(await screenText(page))).toBeNull();
+
+  // 6. spec-pr-path.md SP-6: code part 1 opens its PR on the spec branch. Then a colleague declines the spec PR.
+  await primary(page).click();
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect(dialog).toBeHidden();
+  // A sync can name the reviewer of the code PR in the row.
+  const inReview = /In review( by [^.]+)?\./;
+  await expect(codeRow(page)).toContainText(inReview, { timeout: 30_000 });
+  expect((await taskRemote()).creates.at(-1)).toMatchObject({ toRef: { id: `refs/heads/${SPEC_BRANCH}` } });
+  await control("task-pr-decline", { source: SPEC_BRANCH });
+  await expect(planRow(page)).toContainText("Declined.", { timeout: 30_000 });
+
+  // 7. Build without a spec PR names the code PR and the new target in its confirm. The click sends one PUT, and the PR targets the
+  // target branch.
+  type Part = { ord: number; state: string; baseBranch: string; remotePr: number | null };
+  const partsOf = async () => ((await api(page, "GET", `/api/tasks/${id}`)).json as { parts: Part[] }).parts;
+  const code = (await partsOf()).find((p) => p.ord === 1) as Part;
+  await planRow(page)
+    .getByRole("button", { name: `Build without a spec PR: ${KEY} (plan)` })
+    .click();
+  await expect(dialog.getByRole("heading")).toHaveText("Build without the spec PR?");
+  await expect(dialog).toContainText(
+    `Move PR #${code.remotePr} of ${KEY} from ${SPEC_BRANCH} to ${TARGET}? Bitbucket can remove its approvals. The PR then also holds the plan commit.`,
+  );
+  await dialog.getByRole("button", { name: `Move to ${TARGET}` }).click();
+  await expect(dialog).toBeHidden();
+  await expect(planRow(page)).toContainText("Dropped.", { timeout: 30_000 });
+  const bodies = (await taskRemote()).creates;
+  expect(bodies).toHaveLength(3);
+  expect(bodies.at(-1)).toMatchObject({ toRef: { id: `refs/heads/${TARGET}` } });
+  expect((await partsOf()).map((p) => [p.ord, p.state, p.baseBranch])).toEqual([
+    [0, "abandoned", TARGET],
+    [1, "pr_open", TARGET],
+  ]);
+  await expect(codeRow(page)).toContainText(inReview);
+  expect(UX2.exec(await screenText(page))).toBeNull();
 });

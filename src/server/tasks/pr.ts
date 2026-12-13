@@ -10,7 +10,7 @@
 import type { Database } from "bun:sqlite";
 import type { TaskDiffDto } from "../../shared/dto";
 import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
-import type { PullRequest } from "../../shared/types";
+import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { writeProblem } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
@@ -1000,6 +1000,48 @@ export function createPrOpener(deps: OpenPrDeps) {
       await Promise.all(running.values());
     },
   };
+}
+
+// spec-pr-path.md SP-6: "Build without a spec PR" moves the PR of code part 1 from the spec branch to the target, after the confirm. One
+// fresh read, then one PUT with its version (Gates G4 and G19). A 409 reads the PR once more. No PUT repeats. null: the PR targets `to`
+// now, also when it did before the click. name: "PR #12 of ABC-10".
+export async function moveSpecPr(
+  provider: ForgeProvider | null,
+  ref: PrRef,
+  name: string,
+  from: string,
+  to: string,
+): Promise<{ status: 409 | 502; error: string } | null> {
+  if (!provider) return { status: 409, error: "Configure the Bitbucket URL and token first." };
+  const fault = (e: unknown) => ({ status: 502 as const, error: `The app could not move ${name}: ${noUrl((e as Error).message)}` });
+  let pr: PullRequest;
+  try {
+    pr = await provider.getPullRequest(ref);
+  } catch (e) {
+    return fault(e);
+  }
+  if (pr.state !== "OPEN") return { status: 409, error: `${name} is not open on Bitbucket. The app moved nothing.` };
+  if (pr.targetBranch === to) return null;
+  if (pr.targetBranch !== from) return { status: 409, error: `${name} targets ${pr.targetBranch} now. The app moved nothing.` };
+  try {
+    await provider.updatePullRequest(ref, {
+      version: pr.version,
+      title: pr.title,
+      description: pr.description ?? "",
+      reviewers: pr.reviewers.map((r) => r.login),
+      toBranch: to,
+    });
+    return null;
+  } catch (e) {
+    if (!(e instanceof ForgeError) || e.status !== 409) return fault(e);
+    // Each change of the PR raises its version. Without a higher version, the 409 has another cause, and the error of the server shows.
+    const now = await provider.getPullRequest(ref).catch(() => null);
+    if (!now || now.version === pr.version) return { ...fault(e), status: 409 };
+    return {
+      status: 409,
+      error: `${name} changed on Bitbucket while the app moved it. It targets ${now.targetBranch}. Check the PR, then try again.`,
+    };
+  }
 }
 
 // GET /api/tasks/:id/parts/:part/diff: the diff of the part head against the base commit of the part, from the cache of the task. A part

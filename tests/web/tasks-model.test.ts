@@ -126,6 +126,7 @@ import {
   timedOutSetup,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
+  withoutSpecConfirm,
   withSetup,
 } from "../../src/web/tasks/model";
 import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
@@ -4175,6 +4176,45 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
         ["stop", "Stop", null],
       ],
     ]);
+  });
+
+  // spec-pr-path.md SP-6 (user answer 2026-12-12): code part 1 has an open PR on the spec branch. The confirm of Build without a spec PR
+  // names that PR and both branches, and the drop sends move true. Every other spec part keeps the plain confirm. A merged spec part
+  // with changed parts gives Stop only, and its server text names no other exit.
+  test("SP-6: the confirm moves the code PR on the spec branch, and a merged spec part waits with Stop only", () => {
+    const declined = spec({ state: "declined", remotePr: 40, prState: "DECLINED" });
+    const pr = code({ state: "pr_open", remotePr: 41, prState: "OPEN", head: "c".repeat(40), pushed: "c".repeat(40) });
+    expect(withoutSpecConfirm(specTask([declined, pr]), declined, "Forge")).toEqual({
+      title: "Build without the spec PR?",
+      text: "Move PR #41 of ABC-10 from task/ABC-10-spec to main? Forge can remove its approvals. The PR then also holds the plan commit. Colleagues will not review the plan.",
+      confirm: "Move to main",
+      move: true,
+    });
+    for (const state of ["changes_requested", "approved"] as const)
+      expect([state, withoutSpecConfirm(specTask([declined, { ...pr, state }]), declined, "Forge").move]).toEqual([state, true]);
+    // No PR, a declined code PR, a PR on another branch, an adopted PR, or a spec part that is not declined: the plain confirm.
+    const plain = [
+      [declined, code({ state: "self_reviewed", head: "c".repeat(40) })],
+      [declined, { ...pr, state: "declined" as const }],
+      [declined, { ...pr, baseBranch: "main" }],
+      [declined, { ...pr, adopted: true }],
+      [spec({ state: "planned" }), pr],
+    ];
+    for (const [s, c] of plain)
+      expect(withoutSpecConfirm(specTask([s as TaskPartDto, c as TaskPartDto]), s as TaskPartDto, "Forge")).toBe(WITHOUT_SPEC_CONFIRM);
+    // The plan part with the reason offers Build without a spec PR (drop), which opens this confirm.
+    const text = "Needs you: main changed the parts of the plan of ABC-10. Stop the task, or build without a spec PR.";
+    const v = focus(specTask([declined, pr], { blocked: { kind: "error", cause: "plan_parts", step: null, part: 30, text } }));
+    expect([v.status, v.primary?.kind, v.primary?.label, v.primary?.part]).toEqual([text, "drop", "Build without a spec PR", 30]);
+    // A merged spec part: the reason of SP-6 has no Build without a spec PR, and the view and the row give Stop only.
+    const merged = "Needs you: main changed the parts of the plan of ABC-10 after the spec PR merged. Stop the task.";
+    const m = specTask([open({ state: "merged", prState: "MERGED" }), waits], {
+      blocked: { kind: "error", cause: "plan_parts", step: null, part: 30, text: merged },
+    });
+    const mv = focus(m);
+    expect([mv.status, [mv.primary, ...mv.more].map((a) => a?.kind ?? null)]).toEqual([merged, ["stop"]]);
+    const row = subtaskRows(m, SUB_OPTS)[0];
+    expect([row?.text, row?.action]).toEqual([merged, null]);
   });
 
   test("self_reviewed: Open the spec PR first, with Build without a spec PR", () => {

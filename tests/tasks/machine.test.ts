@@ -647,6 +647,40 @@ describe("Hold, Skip, and Start again (ps4-plan.md WP-4)", () => {
   });
 });
 
+// spec-pr-path.md SP-6: Build without a spec PR with a code PR on the spec branch. The PUT of the target is no machine event. The spec part
+// takes declined ABANDON, code part 1 keeps its state, and the task takes LAST_PR_OPEN. A reset of the approvals on the server reaches the
+// code part through the sync as GATE_FAILED or CHANGES_REQUESTED, as for any PR.
+describe("SP-6: the move of the code PR (spec-pr-path.md SP-6)", () => {
+  test("the spec part: declined takes ABANDON only from the user; an open or merged spec part takes no ABANDON", () => {
+    expect(partStep("declined", "ABANDON")).toEqual({ can: true, to: "abandoned" });
+    for (const from of ["pr_open", "changes_requested", "approved", "merged"] as const)
+      expect([from, partStep(from, "ABANDON").can]).toEqual([from, false]);
+  });
+
+  test("code part 1: its PR states take no ABANDON and no RESTART, so the move keeps the state; the sync events after a reset", () => {
+    for (const from of ["pr_open", "changes_requested", "approved"] as const) {
+      expect([from, partStep(from, "ABANDON").can, partStep(from, "RESTART", { gate: true, unpushed: true }).can]).toEqual([
+        from,
+        false,
+        false,
+      ]);
+      expect([from, partStep(from, "MERGED"), partStep(from, "DECLINED")]).toEqual([
+        from,
+        { can: true, to: "merged" },
+        { can: true, to: "declined" },
+      ]);
+    }
+    expect(partStep("approved", "GATE_FAILED")).toEqual({ can: true, to: "pr_open" });
+    expect(partStep("approved", "CHANGES_REQUESTED")).toEqual({ can: true, to: "changes_requested" });
+    expect(partStep("pr_open", "GATE_FAILED").can).toBe(false);
+  });
+
+  test("the task: implementing takes LAST_PR_OPEN to ready, and ready stays ready on the drop", () => {
+    expect(taskStep("implementing", "LAST_PR_OPEN")).toEqual({ can: true, to: "ready" });
+    expect(taskStep("ready", "LAST_PR_OPEN").can).toBe(false);
+  });
+});
+
 // ps4-plan.md section 2.1, row Update (AC-B355 to AC-B357): the orders that driveUpdate and endUpdate send, from idle back to idle.
 describe("Update and resolve (ps4-plan.md WP-5)", () => {
   const walk = (steps: [PhaseEventType, Partial<PhaseContext>?][]) => {

@@ -123,6 +123,7 @@ import {
   partStepFile,
   tickDoc,
 } from "./plan";
+import { moveSpecPr } from "./pr";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
@@ -388,6 +389,10 @@ export const PLAN_PARTS = "Needs you: the plan edit changes the parts of the pla
 export const planMovedText = (target: string, key: string) =>
   `Needs you: ${target} changed the parts of the plan of ${key}. Stop the task, or build without a spec PR.`;
 export const PLAN_MOVED_GO = "Continue cannot take the changed parts of the plan. Stop the task, or build without a spec PR.";
+// spec-pr-path.md SP-6 (user answer 2026-12-12): a merged spec part takes no Drop and no Skip, so Stop is the only exit.
+export const planMergedText = (target: string, key: string) =>
+  `Needs you: ${target} changed the parts of the plan of ${key} after the spec PR merged. Stop the task.`;
+export const PLAN_MERGED_GO = "Continue cannot take the changed parts of the plan. Stop the task.";
 // spec-pr-path.md section 8 item 2: a spec part with no plan commit has no head, so its PR cannot open.
 export const specEmpty = (name: string, target: string) =>
   `Needs you: ${target} already holds the plan files of ${name}, so a spec PR has no change. Build without a spec PR, or stop the task.`;
@@ -692,6 +697,7 @@ type PartRow = {
   adopted: number;
   override: number;
   blocked_json: string | null;
+  remote_pr: number | null;
 };
 
 type Ctx = {
@@ -748,7 +754,7 @@ type Reset = boolean;
 
 const Q = {
   parts: `SELECT id, ord, kind, title, branch, base_branch, state, head, pushed, keys_json, start_mode, after_part, base_commit, spec_dir,
-    adopted, override, blocked_json FROM task_part WHERE task = $task ORDER BY ord`,
+    adopted, override, blocked_json, remote_pr FROM task_part WHERE task = $task ORDER BY ord`,
   // spec.md section 6.20.6, Start of a part: its branch, its base branch and commit, and the lease of Continue.
   partStart: `UPDATE task_part SET branch = $branch, base_branch = $base, base_commit = $commit, pushed = $pushed, updated_at = $now
     WHERE id = $id AND state = 'planned'`,
@@ -794,9 +800,11 @@ const Q = {
   partBase: "UPDATE task_part SET base_commit = $base, updated_at = $now WHERE id = $id",
   override: "UPDATE task_part SET override = 1, updated_at = $now WHERE id = $id AND state = 'planned'",
   // self-approved-plans.md section 5.8: the planned parts on top of a dropped part build on the part below it, else on the target.
-  // spec-pr-path.md SP-5: $early also moves a ready part with no PR yet. Its base commit stays.
+  // spec-pr-path.md SP-5: $early also moves a ready part with no PR yet. Its base commit stays. SP-6: $moved is the part whose PR the drop
+  // moved to the target on the server.
   repoint: `UPDATE task_part SET after_part = $to, base_branch = COALESCE((SELECT branch FROM task_part WHERE id = $to), $target),
-    updated_at = $now WHERE task = $task AND after_part = $from AND (state = 'planned' OR ($early = 1 AND state = 'self_reviewed'))`,
+    updated_at = $now WHERE task = $task AND after_part = $from
+    AND (state = 'planned' OR ($early = 1 AND state = 'self_reviewed') OR id = $moved)`,
   repoBase: "UPDATE task_repo SET base_commit = $base WHERE id = $id",
   repoPin: "UPDATE task_repo SET pinned = $pinned, base_commit = $base WHERE id = $id",
   prBase: "UPDATE task_pr SET base_commit = $base, head = $head WHERE part = $part AND task_repo = $repo",
@@ -2358,7 +2366,7 @@ export function createLoop(opts: LoopOptions) {
     }).catch(() => null);
     if (!wt) return null;
     const specDir = part.spec_dir ?? t.spec_dir;
-    const text = planMovedText(t.target_branch, t.key);
+    const text = (part.state === "merged" ? planMergedText : planMovedText)(t.target_branch, t.key);
     const blocked: TaskBlocked = { kind: "error", cause: "plan_parts", step: null, part: part.id, text };
     if (part.state === "merged") {
       const main = taskRepos(db, t).find((r) => r.role === "main") as TaskRepoRow;
@@ -4106,7 +4114,9 @@ export function createLoop(opts: LoopOptions) {
           : b?.kind === "question" && (db.query(Q.openLoop).all({ task: id }) as unknown[]).length
             ? "Answer the question first."
             : b?.kind === "error" && b.cause === "plan_parts"
-              ? PLAN_MOVED_GO
+              ? parts(db, id).find((p) => p.id === b.part)?.state === "merged"
+                ? PLAN_MERGED_GO
+                : PLAN_MOVED_GO
               : null;
 
   // spec.md section 6.18.2: a reason that the newest send left gives back the reason of the task before the send, once. Else the reason
@@ -4309,25 +4319,35 @@ export function createLoop(opts: LoopOptions) {
 
   // A started part on top of part, which drop and Skip refuse (spec.md section 6.20.7). spec-pr-path.md SP-5: a code part that started
   // early on the spec branch ("Start without approval") moves with the spec part (repoint) when it is ready, has no PR, and runs no step.
-  // A PR on the spec branch still refuses, because only a click on the server moves that PR.
-  function upperOf(db: Database, t: TaskRow, part: PartRow): string | null {
+  // A PR on the spec branch still refuses, except the part `moving`, whose PR the drop moves (SP-6).
+  function upperOf(db: Database, t: TaskRow, part: PartRow, moving: number | null = null): string | null {
     const all = parts(db, t.id);
     const names = partNames(t.key, all);
     const name = (p: PartRow) => names.get(p.id)?.text ?? t.key;
     const above = all.filter(
       (p) => p.after_part === part.id && p.base_commit !== null && p.base_branch === part.branch && STARTED.has(p.state),
     );
-    const upper = above.find((p) => part.kind !== "spec" || p.state !== "self_reviewed");
+    const upper = above.find((p) => p.id !== moving && (part.kind !== "spec" || p.state !== "self_reviewed"));
     if (upper) return `${name(upper)} builds on ${name(part)}. Move or drop ${name(upper)} first.`;
     return above.some((p) => !partIdle(db, t.id, p.id)) ? BUSY : null;
   }
 
+  // spec-pr-path.md SP-6 (user answer 2026-12-12): the code part on a declined spec part whose open PR targets the spec branch. Build
+  // without a spec PR moves that PR to the target. A declined code PR is not moved: the user drops that part first.
+  const prOnSpec = (all: PartRow[], part: PartRow) =>
+    part.kind === "spec" && part.state === "declined"
+      ? (all.find(
+          (p) =>
+            p.after_part === part.id && p.base_branch === part.branch && p.remote_pr !== null && p.adopted === 0 && HAS_PR.has(p.state),
+        ) ?? null)
+      : null;
+
   // self-approved-plans.md section 5.8 (D4): after a Skip or a Drop in a stack plan, each planned part on top of the part builds on the
   // part below it. A task with sub-tasks keeps the base start of spec.md section 6.20.7. In the transaction of ABANDON.
-  function repoint(db: Database, t: TaskRow, part: PartRow) {
+  function repoint(db: Database, t: TaskRow, part: PartRow, moved: number | null = null) {
     if (t.subtasks === 1 || !partsPlan(t)) return;
     const early = part.kind === "spec" ? 1 : 0;
-    db.query(Q.repoint).run({ task: t.id, from: part.id, to: part.after_part, target: t.target_branch, early, now: now() });
+    db.query(Q.repoint).run({ task: t.id, from: part.id, to: part.after_part, target: t.target_branch, early, moved, now: now() });
   }
 
   // Skip and Start again (part-session.md section 9.3.2): the reasons of the part go, from its row and from the task when the first reason
@@ -4446,7 +4466,9 @@ export function createLoop(opts: LoopOptions) {
     // POST /api/tasks/:id/parts/:part/drop (spec.md section 6.20.7): "Drop this sub-task" sends ABANDON for a planned or declined part. 409
     // while a started part builds on it. A planned part on top of it starts from the base (schedule.ts), or in a stack plan builds on the
     // part below it (repoint). The task is ready when no part waits for its PR, and done when every part merged or was dropped.
-    drop(db: Database, id: number, partId: number, input: { version: number }): TaskResult {
+    // spec-pr-path.md SP-6: move true is the confirm of the move of the code PR on a declined spec part (prOnSpec). The PUT goes first. A
+    // failed move changes nothing in the app.
+    async drop(db: Database, id: number, partId: number, input: { version: number; move?: true }): Promise<TaskResult> {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
@@ -4455,12 +4477,24 @@ export function createLoop(opts: LoopOptions) {
       if (!part) return { status: 404, error: "Part not found." };
       if (part.state !== "planned" && part.state !== "declined")
         return conflict(db, id, "Only a part that waits for its build or a declined PR can be dropped.");
-      const upper = upperOf(db, t, part);
+      const code = prOnSpec(all, part);
+      const upper = upperOf(db, t, part, code?.id);
       if (upper) return conflict(db, id, upper);
+      if (code) {
+        const pr = `PR #${code.remote_pr} of ${partNames(t.key, all).get(code.id)?.text ?? t.key}`;
+        if (!input.move) return conflict(db, id, `Confirm the move of ${pr} to ${t.target_branch} first.`);
+        const ref = { project: t.project, repo: t.repo, id: code.remote_pr as number };
+        const provider = await settings.provider().catch(() => null);
+        const failed = await partWork(id, code.id, () => moveSpecPr(provider, ref, pr, part.branch, t.target_branch));
+        if (failed) return failed.status === 409 ? conflict(db, id, failed.error) : failed;
+        log(`Task ${id}: ${pr} moved from ${part.branch} to ${t.target_branch}.`);
+      }
       const error = db.transaction((): string | null => {
-        const r = advancePart(db, { task: id, version: t.version, part: partId }, { type: "ABANDON" }, {}, now());
+        const cur = taskRow(db, id) as TaskRow;
+        if (cur.state !== "implementing" && cur.state !== "ready") return TASK_STATE_TEXT[cur.state];
+        const r = advancePart(db, { task: id, version: cur.version, part: partId }, { type: "ABANDON" }, {}, now());
         if (r.status !== 200) return r.error;
-        repoint(db, t, part);
+        repoint(db, cur, part, code?.id ?? null);
         // spec-pr-path.md SP-4: the reason of a declined spec part goes with the part, as at a Skip.
         partsDone(db, id, dropReasons(db, id, partId, r.version));
         return null;

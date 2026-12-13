@@ -643,7 +643,7 @@ describe("Skip and Drop in a stack plan (self-approved-plans.md section 5.8)", (
     "AC-SA11: a Drop of planned part 2 makes part 3 build on part 1",
     async () => {
       const s = await stacked({ b: "planned" });
-      expect(s.loop.drop(s.db, s.task, s.pB, s.v()).status).toBe(200);
+      expect((await s.loop.drop(s.db, s.task, s.pB, s.v())).status).toBe(200);
       expect([s.part(s.pB).state, s.part(s.pC).after_part, s.part(s.pC).base_branch]).toEqual(["abandoned", s.pA, s.A]);
       await s.loop.idle(s.task);
       expect(s.dto().parts.find((p) => p.id === s.pC)?.wait).toBe(`Waits for a review of ${KEY} (1 of 3).`);
@@ -675,7 +675,7 @@ describe("Skip and Drop in a stack plan (self-approved-plans.md section 5.8)", (
     async () => {
       const s = await stacked({ b: "planned", subtasks: true });
       s.db.query("UPDATE repo_task_settings SET commands_json = '[]'").run();
-      expect(s.loop.drop(s.db, s.task, s.pB, s.v()).status).toBe(200);
+      expect((await s.loop.drop(s.db, s.task, s.pB, s.v())).status).toBe(200);
       expect(s.part(s.pC).after_part).toBe(s.pB);
       await s.loop.idle(s.task);
       const c = s.part(s.pC);

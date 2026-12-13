@@ -95,6 +95,7 @@ import {
   ticks,
   timedOutSetup,
   WITHOUT_SPEC_CONFIRM,
+  withoutSpecConfirm,
   withSetup,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
@@ -308,13 +309,19 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         return setConfirm({ ...startNowConfirm(t, p), run: () => send({ kind: "start", part: p.id }) });
       case "wait-merge":
         return send({ kind: "wait-merge", part: p.id });
-      case "drop":
+      case "drop": {
+        if (p.kind === "spec") {
+          // spec-pr-path.md SP-6: each try, also after a failed move, goes through this confirm.
+          const { move, ...c } = withoutSpecConfirm(t, p, meta.forge.name);
+          return setConfirm({ ...c, run: () => send({ kind: "drop", part: p.id, ...(move && { move }) }) });
+        }
         return setConfirm({
-          ...(p.kind === "spec"
-            ? WITHOUT_SPEC_CONFIRM
-            : { title: `Drop ${name}?`, text: "The app builds no PR for it. An open PR stays open.", confirm: "Drop" }),
+          title: `Drop ${name}?`,
+          text: "The app builds no PR for it. An open PR stays open.",
+          confirm: "Drop",
           run: () => send({ kind: "drop", part: p.id }),
         });
+      }
       case "push":
         return send({ kind: "push", part: p.id });
       case "move": {

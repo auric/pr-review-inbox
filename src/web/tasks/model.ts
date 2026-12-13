@@ -2009,6 +2009,28 @@ export const WITHOUT_SPEC_CONFIRM = {
   confirm: BUILD_WITHOUT,
 } as const;
 
+// spec-pr-path.md SP-6 (user answer 2026-12-12): code part 1 on a declined spec part has an open PR on the spec branch. The drop then also
+// moves that PR to the target (loop.ts prOnSpec), so the confirm names the PR and both branches, and the drop sends move true. The approval
+// reset follows BSERV-12623 and is not verified on the server.
+export function withoutSpecConfirm(
+  t: TaskDto,
+  p: TaskPartDto,
+  forge: string,
+): { title: string; text: string; confirm: string; move?: true } {
+  const code =
+    p.kind === "spec" && p.state === "declined"
+      ? t.parts.find((x) => x.after === p.id && x.baseBranch === p.branch && x.remotePr !== null && !x.adopted && WITH_PR.has(x.state))
+      : undefined;
+  if (!code) return WITHOUT_SPEC_CONFIRM;
+  const to = t.targetBranch;
+  return {
+    title: WITHOUT_SPEC_CONFIRM.title,
+    text: `Move PR #${code.remotePr} of ${partName(t, code)} from ${p.branch} to ${to}? ${forge} can remove its approvals. The PR then also holds the plan commit. Colleagues will not review the plan.`,
+    confirm: `Move to ${to}`,
+    move: true,
+  };
+}
+
 // spec.md section 6.20.10: what a part whose lower part merged needs next. A squash or another merge needs the update first. A pushed
 // update goes to the server with the move.
 export function lowerAction(t: TaskDto, p: TaskPartDto): { status: string; action: Action } | null {

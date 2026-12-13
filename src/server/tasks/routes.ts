@@ -37,6 +37,7 @@ import {
   taskCommentsInput,
   taskCreateInput,
   taskDocInput,
+  taskDropInput,
   taskExternalInput,
   taskInstructionsInput,
   taskIssueInput,
@@ -489,13 +490,23 @@ export function createTaskRoutes(opts: {
         await loop.settle(id);
         return answer(c, loop.waitMerge(db, id, part, c.req.valid("json")));
       })
-      .post("/tasks/:id/parts/:part/drop", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
-        const db = openDb();
-        if (!db) return c.json(unconfigured, 409);
-        const { id, part } = c.req.valid("param");
-        await loop.settle(id);
-        return answer(c, loop.drop(db, id, part, c.req.valid("json")));
-      })
+      // spec-pr-path.md SP-6: move true also moves the PR of code part 1 from the spec branch to the target, only on this click.
+      .post(
+        "/tasks/:id/parts/:part/drop",
+        partParam,
+        body(taskDropInput, "Give the task version, and move true or nothing."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          const input = c.req.valid("json");
+          await loop.settle(id);
+          const r = await loop.drop(db, id, part, input);
+          if (r.status === 200 && input.move)
+            void opts.sync?.syncNow().catch((e) => log(`The sync after a PR move failed: ${noUrl((e as Error).message)}`));
+          return answer(c, r);
+        },
+      )
       // ps4-plan.md section 4: Hold, Skip, and Start again of one part.
       .post("/tasks/:id/parts/:part/hold", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
         const db = openDb();

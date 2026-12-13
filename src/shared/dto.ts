@@ -1911,6 +1911,8 @@ export type TaskResumeInput = z.infer<typeof taskResumeInput>;
 // spec.md section 6.20.12: "Start <key> now" overrides the review of the lower part. "Move" with push pushes first.
 export const taskStartInput = z.object({ version, override: z.literal(true) });
 export const taskMoveInput = z.object({ version, push: z.literal(true).optional() });
+// spec-pr-path.md SP-6: move is the confirm of "Build without a spec PR" that moves the PR of code part 1 from the spec branch.
+export const taskDropInput = z.object({ version, move: z.literal(true).optional() });
 // POST /api/tasks/:id/jira/:key/transitions (spec.md section 6.20.12): the transition that the user confirmed in "Move in Jira".
 export const taskTransitionInput = z.object({ id: z.string().regex(/^\d{1,10}$/) });
 // GET /api/tasks/:id/jira/:key/transitions. to: the status name after the move, null when Jira names none.

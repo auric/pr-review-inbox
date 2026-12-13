@@ -10,13 +10,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { currentDrafts } from "../../src/server/review/drafts";
 import { onlyText } from "../../src/server/tasks/implement";
-import { PLAN_MOVED_GO, PLAN_PARTS, planMovedText, specEmpty } from "../../src/server/tasks/loop";
+import { PLAN_MERGED_GO, PLAN_MOVED_GO, PLAN_PARTS, planMergedText, planMovedText, specEmpty } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { staleText } from "../../src/server/tasks/push";
 import { partDir } from "../../src/server/tasks/worktree";
 import type { ReplyPayload } from "../../src/shared/review";
 import { stepDetail } from "../../src/shared/task";
-import { forgeMerge } from "../support/fake-bitbucket";
+import { forgeMerge, key, type Reply } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
 import { endTest, KEY, LEVEL_FILES, NAMES, PLAN, partOf, planned, SLOW, SPEC, SPEC_BRANCH, spySpawn, TITLE } from "./spec-fixture";
 import { remoteCommit } from "./update-fixture";
@@ -555,18 +555,16 @@ describe("SP-5: an early code part and a merged spec PR (spec-pr-path.md SP-5)",
       expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
       await s.settle();
       expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", part: spec.id });
-      // The data guards stay: an open spec PR takes no Skip. A code part that has a PR on the spec branch or still builds holds the spec
-      // part, and so does a code part that runs a step.
+      // The data guards stay: an open spec PR takes no Skip. A code part that still builds holds the spec part, and so does a code part
+      // that runs a step. SP-6 tests a code part with a PR on the spec branch.
       expect(await s.post(`/parts/${spec.id}/skip`)).toMatchObject({ status: 409, body: { error: "This part has a PR." } });
       await s.sync1(partOf(opened.body, 0).pr as number, partOf(opened.body, 0).pushed as string, { state: "DECLINED" });
       expect([partOf(await s.get(), 0).state, blockedOf(s)?.cause]).toEqual(["declined", "plan_parts"]);
-      for (const state of ["pr_open", "implementing"]) {
-        s.db.query("UPDATE task_part SET state = $state WHERE id = $id").run({ id: code.id, state });
-        expect([state, await s.post(`/parts/${spec.id}/drop`)]).toMatchObject([
-          state,
-          { status: 409, body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` } },
-        ]);
-      }
+      s.db.query("UPDATE task_part SET state = 'implementing' WHERE id = $id").run({ id: code.id });
+      expect(await s.post(`/parts/${spec.id}/drop`)).toMatchObject({
+        status: 409,
+        body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` },
+      });
       s.db.query("UPDATE task_part SET state = 'self_reviewed' WHERE id = $id").run({ id: code.id });
       const run = s.db
         .query(
@@ -661,7 +659,10 @@ describe("SP-5: an early code part and a merged spec PR (spec-pr-path.md SP-5)",
       expect(blockedOf(s)).toBeNull();
       expect((await s.post("/resume")).status).toBe(200);
       const resumed = await s.settle();
-      expect(blockedOf(s)).toEqual({ kind: "error", cause: "plan_parts", step: null, part: spec.id, text: planMovedText("main", KEY) });
+      // SP-6 (user answer 2026-12-12): the text of a merged spec part offers Stop only.
+      const merged = planMergedText("main", KEY);
+      expect(merged).toBe("Needs you: main changed the parts of the plan of ABC-10 after the spec PR merged. Stop the task.");
+      expect(blockedOf(s)).toEqual({ kind: "error", cause: "plan_parts", step: null, part: spec.id, text: merged });
       expect([resumed.state, partOf(resumed, 1).state, s.claudeRuns(), docsNow(s).parsed.parts.length]).toEqual([
         "implementing",
         "planned",
@@ -670,7 +671,156 @@ describe("SP-5: an early code part and a merged spec PR (spec-pr-path.md SP-5)",
       ]);
       // A merged spec PR takes neither Skip nor Drop, and Continue answers 409. Stop is the exit.
       expect(await s.post(`/parts/${spec.id}/skip`)).toMatchObject({ status: 409, body: { error: "This part has a PR." } });
-      expect(await s.post("/resume")).toMatchObject({ status: 409, body: { error: PLAN_MOVED_GO } });
+      expect(await s.post(`/parts/${spec.id}/drop`)).toMatchObject({ status: 409 });
+      expect(PLAN_MERGED_GO).toBe("Continue cannot take the changed parts of the plan. Stop the task.");
+      expect(await s.post("/resume")).toMatchObject({ status: 409, body: { error: PLAN_MERGED_GO } });
+    },
+    SLOW,
+  );
+});
+
+// spec-pr-path.md SP-6 (user answer 1 of 2026-12-12): code part 1 started early and opened its PR on the spec branch. After a decline of
+// the spec PR, Build without a spec PR moves that PR to the target on the server, only on the confirm, and then in the app.
+describe("SP-6: Build without a spec PR moves the PR of an early code part (spec-pr-path.md SP-6)", () => {
+  test(
+    "the move: one PUT with the read version, a 409 asks again, a failure changes nothing, and the code part follows the target",
+    async () => {
+      const old = (MEDIUM.brief as string).replace("Echo: change the title line.", "Echo: keep the title line.");
+      const s = await planned({ size: "medium", main: { [BRIEF]: old } });
+      expect((await s.approve({ size: "medium", review: "spec-pr" })).status).toBe(200);
+      const spec = partOf(await s.settle(), 0);
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      expect([opened.status, partOf(opened.body, 0).state]).toEqual([200, "pr_open"]);
+      const code = partOf(opened.body, 1);
+      expect((await s.post(`/parts/${code.id}/start`, { override: true })).status).toBe(202);
+      const early = partOf(await s.settle(), 1);
+      expect([early.state, early.baseBranch]).toEqual(["self_reviewed", SPEC_BRANCH]);
+      // Code part 1 opens its PR on the spec branch. Then the target changes the parts, and colleagues decline the spec PR.
+      const codePr = await s.post(`/parts/${code.id}/pr`, { reviewers: [] });
+      expect([codePr.status, partOf(codePr.body, 1).state]).toEqual([200, "pr_open"]);
+      const remote = partOf(codePr.body, 1).remotePr as number;
+      const pr = s.w.prs.get(remote) as NonNullable<ReturnType<typeof s.w.prs.get>>;
+      expect(pr.toRef.id).toBe(`refs/heads/${SPEC_BRANCH}`);
+      await remoteCommit(s.r, "main", { [BRIEF]: `${old}${PART_FOUR}` }, "Add part four");
+      expect((await s.post(`/parts/${spec.id}/update`)).status).toBe(202);
+      await s.settle();
+      expect(blockedOf(s)).toMatchObject({ kind: "error", cause: "plan_parts", part: spec.id, text: planMovedText("main", KEY) });
+      await s.sync1(partOf(opened.body, 0).pr as number, partOf(opened.body, 0).pushed as string, { state: "DECLINED" });
+      expect(partOf(await s.get(), 0).state).toBe("declined");
+
+      const puts = () => s.w.writes.filter((w) => w.method === "PUT");
+      const name = `PR #${remote} of ${KEY}`;
+      const route = key("PUT", `${s.w.path}/pull-requests/${remote}`);
+      const put = s.fake.routes[route] as (req: Request) => Promise<Reply>;
+      // Nothing in the app moves after a refused click: both parts, the reason, and the PR on the server stay.
+      const unchanged = async () => {
+        const t = await s.get();
+        expect([partOf(t, 0).state, partOf(t, 1).state, partOf(t, 1).baseBranch, partOf(t, 1).after]).toEqual([
+          "declined",
+          "pr_open",
+          SPEC_BRANCH,
+          spec.id,
+        ]);
+        expect(blockedOf(s)?.cause).toBe("plan_parts");
+        expect(pr.toRef.id).toBe(`refs/heads/${SPEC_BRANCH}`);
+      };
+
+      // No move without the confirm.
+      expect(await s.post(`/parts/${spec.id}/drop`)).toMatchObject({
+        status: 409,
+        body: { error: `Confirm the move of ${name} to main first.` },
+      });
+      // A declined code PR and a code part that runs a step keep the 409 and send nothing.
+      s.db.query("UPDATE task_part SET state = 'declined' WHERE id = $id").run({ id: code.id });
+      expect(await s.post(`/parts/${spec.id}/drop`, { move: true })).toMatchObject({
+        status: 409,
+        body: { error: `${KEY} builds on ${PLAN}. Move or drop ${KEY} first.` },
+      });
+      s.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: code.id });
+      const run = s.db
+        .query(
+          "INSERT INTO task_step (task, part, kind, state, ord, started_at) VALUES ($t, $p, 'instruct', 'running', 99, 1) RETURNING id",
+        )
+        .get({ t: s.task, p: code.id }) as { id: number };
+      expect(await s.post(`/parts/${spec.id}/drop`, { move: true })).toMatchObject({
+        status: 409,
+        body: { error: "The build still ends its step. Try again when it ends." },
+      });
+      s.db.query("DELETE FROM task_step WHERE id = $id").run({ id: run.id });
+      expect(puts()).toEqual([]);
+      await unchanged();
+
+      // A PR that targets another branch on the server gets no PUT.
+      const toRef = pr.toRef;
+      pr.toRef = { ...toRef, id: "refs/heads/other", displayId: "other" };
+      expect(await s.post(`/parts/${spec.id}/drop`, { move: true })).toMatchObject({
+        status: 409,
+        body: { error: `${name} targets other now. The app moved nothing.` },
+      });
+      pr.toRef = toRef;
+      expect(puts()).toEqual([]);
+
+      // A colleague edits the PR between the read and the PUT. The stale version gives one PUT, one more read, and a 409 that asks
+      // again. The app sends no second PUT.
+      s.fake.routes[route] = (req) => {
+        s.fake.routes[route] = put;
+        pr.version++;
+        return put(req);
+      };
+      expect(await s.post(`/parts/${spec.id}/drop`, { move: true })).toMatchObject({
+        status: 409,
+        body: { error: `${name} changed on Bitbucket while the app moved it. It targets ${SPEC_BRANCH}. Check the PR, then try again.` },
+      });
+      expect(puts()).toHaveLength(1);
+      await unchanged();
+
+      // A 409 that leaves the version as it was has another cause. The error of the server shows, and no second PUT goes.
+      s.fake.routes[route] = async (req) => {
+        s.fake.routes[route] = put;
+        s.w.writes.push({ method: "PUT", path: new URL(req.url).pathname, body: await req.json() });
+        return { status: 409, body: { errors: [{ message: "Other.", exceptionName: "com.example.OtherConflictException" }] } };
+      };
+      const other = await s.post(`/parts/${spec.id}/drop`, { move: true });
+      expect(other.status).toBe(409);
+      expect(other.body.error).toStartWith(`The app could not move ${name}: server 409 OtherConflictException`);
+      expect(puts()).toHaveLength(2);
+      await unchanged();
+
+      // A server fault changes nothing in the app.
+      s.fake.routes[route] = async (req) => {
+        s.fake.routes[route] = put;
+        s.w.writes.push({ method: "PUT", path: new URL(req.url).pathname, body: await req.json() });
+        return { status: 500, body: { errors: [{ message: "Down." }] } };
+      };
+      const down = await s.post(`/parts/${spec.id}/drop`, { move: true });
+      expect([down.status, down.body.error?.startsWith(`The app could not move ${name}: `)]).toEqual([502, true]);
+      expect(puts()).toHaveLength(3);
+      await unchanged();
+
+      // The confirmed move: one PUT with the version of a fresh read and the target. The spec part goes, code part 1 follows the target
+      // with its PR and its work, the reason clears, the task is ready, and a sync reads the PR row again.
+      const syncs = s.syncs();
+      const version = pr.version;
+      const moved = await s.post(`/parts/${spec.id}/drop`, { move: true });
+      expect(moved.status).toBe(200);
+      expect(puts().at(-1)?.body).toMatchObject({ version, toRef: { id: "refs/heads/main" } });
+      expect(puts()).toHaveLength(4);
+      expect(pr.toRef.id).toBe("refs/heads/main");
+      const after = await s.settle();
+      expect([partOf(after, 0).state, partOf(after, 1).state, partOf(after, 1).baseBranch, partOf(after, 1).after]).toEqual([
+        "abandoned",
+        "pr_open",
+        "main",
+        null,
+      ]);
+      expect([partOf(after, 1).head, partOf(after, 1).remotePr, after.state, blockedOf(s), s.syncs()]).toEqual([
+        partOf(codePr.body, 1).head,
+        remote,
+        "ready",
+        null,
+        syncs + 1,
+      ]);
+      expect(docsNow(s).parsed.parts.length).toBe(3);
     },
     SLOW,
   );

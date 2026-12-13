@@ -157,7 +157,10 @@ export async function planned(o: {
   });
   const db = review.open() as Database;
   const sync = createSyncEngine({ settings, live });
-  sync.syncNow = async () => {};
+  let syncs = 0;
+  sync.syncNow = async () => {
+    syncs++;
+  };
   // The task part hook of the sync: the test calls it as a sync of the PR rows would.
   let synced: ((prs: number[]) => Promise<void> | void) | null = null;
   const onTaskPrs = sync.onTaskPrs.bind(sync);
@@ -257,7 +260,10 @@ export async function planned(o: {
     root,
     r,
     db,
+    fake,
     w,
+    // The calls of the sync after a route, such as the move of a PR (spec-pr-path.md SP-6).
+    syncs: () => syncs,
     base,
     task,
     json,
