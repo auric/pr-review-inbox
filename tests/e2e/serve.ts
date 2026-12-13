@@ -53,6 +53,9 @@ import {
 const dataDir = mkdtempSync(join(tmpdir(), "review-loop-e2e-"));
 process.env.REVIEW_LOOP_DATA_DIR = dataDir;
 process.env.REVIEW_LOOP_SECRETS = "memory";
+// The check children inherit this env. With GITHUB_ACTIONS set, bun test adds "::error" lines that hold the received value, so the error
+// lines of the part base and of the task differ. A user's computer has no such variable.
+delete process.env.GITHUB_ACTIONS;
 
 // The fake Claude Code CLI and the git remote of the reviews. Their folder stays outside the data folder, so a reset keeps them.
 const claudeDir = mkdtempSync(join(tmpdir(), "review-loop-e2e-claude-"));
