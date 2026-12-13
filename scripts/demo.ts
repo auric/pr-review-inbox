@@ -43,6 +43,9 @@ import { taskRepoSet } from "../tests/support/task-repos";
 const dataDir = mkdtempSync(join(tmpdir(), "review-loop-demo-"));
 process.env.REVIEW_LOOP_DATA_DIR = dataDir;
 process.env.REVIEW_LOOP_SECRETS = "memory";
+// The check children inherit this env. With GITHUB_ACTIONS set, bun test adds "::error" lines that hold the received value, so the error
+// lines of the part base and of the task differ. A user's computer has no such variable.
+delete process.env.GITHUB_ACTIONS;
 
 // Fix it (plan r3): the result of each fix run. It fixes threads 2000 and 2010 of PR 1004. Each old text is unique in the source
 // head (tests/support/review-fixture.ts). A fix run on another PR drops every edit as unrequested.
@@ -337,7 +340,7 @@ const TASK_FLUSH = [
 ].join("\n");
 
 const BENCH = "hyperfine 'bun run bench:flush'";
-// The test of the screenshot message. It fails, so the checks go red.
+// The test of the screenshot message. It fails, so the checks go red. Its matcher toBe gives the error line of the base test.
 const THROW_TEST = `import { expect, test } from "bun:test";
 
 test("flush releases the lock when write throws", () => {
@@ -614,7 +617,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
     ],
     "implement:fix": [{ writes: [{ path: "repo/src/cache/flush.ts", text: TASK_FLUSH }] }],
     // fix-setup-checks.md section 5.3: the message of scripts/screenshots.ts adds a test that fails. "bun test" also failed on the part
-    // base, which has no test, so the part stops at red_before with "Let Claude find a fix".
+    // base with the same error line (scripts/screenshots.ts LOCK_TEST), so the part stops at red_before with "Let Claude find a fix".
     "implement:instruct": [{ writes: [{ path: "repo/tests/throw.test.ts", text: THROW_TEST }] }],
     // fix-setup-checks.md section 5.2: "Let Claude find a fix" names a code cause and quotes the failed test of the output.
     "implement:repair": [

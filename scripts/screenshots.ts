@@ -85,7 +85,7 @@ const toTop = (l: Locator, gap = 0) =>
 
 // A colleague's commit on topic/sample-4, the base of the demo task. scripts/demo.ts keeps its git remote in
 // <temp>/review-loop-demo-claude-*/remote.git. git gets an empty config, so no signing or hook of the user runs.
-function moveDemoBase() {
+function moveDemoBase(files: Record<string, string>, message: string) {
   const dir = readdirSync(temp).find((n) => n.startsWith("review-loop-demo-claude-"));
   if (!dir) throw new Error("The git remote of the demo is missing.");
   const config = join(temp, "empty.gitconfig");
@@ -109,10 +109,19 @@ function moveDemoBase() {
   const ref = "refs/heads/topic/sample-4";
   const parent = git(["rev-parse", ref]);
   git(["read-tree", parent]);
-  const blob = git(["hash-object", "-w", "--stdin"], "Release notes.\n");
-  git(["update-index", "--add", "--cacheinfo", `100644,${blob},docs/release.md`]);
-  git(["update-ref", ref, git(["commit-tree", git(["write-tree"]), "-p", parent, "-m", "Add the release notes"]), parent]);
+  for (const [path, text] of Object.entries(files))
+    git(["update-index", "--add", "--cacheinfo", `100644,${git(["hash-object", "-w", "--stdin"], text)},${path}`]);
+  git(["update-ref", ref, git(["commit-tree", git(["write-tree"]), "-p", parent, "-m", message]), parent]);
 }
+
+// It fails on the flush code of the demo base and passes on the flush code of the build (scripts/demo.ts TASK_FLUSH).
+const LOCK_TEST = `import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+test("flush releases the lock in a finally block", () => {
+  expect(readFileSync("src/cache/flush.ts", "utf8").includes("} finally {")).toBe(true);
+});
+`;
 
 const row = (page: Page, title: string) => page.locator("[data-row]", { hasText: title }).first();
 const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
@@ -283,6 +292,9 @@ async function shots(browser: Browser) {
   await build.getByRole("button", { name: "Build this task" }).waitFor();
   await rest();
   await save(page, "task-form", page.locator("header", { has: build }));
+  // spec.md section 6.7, Baseline: the part base gets a red test, and the build makes it pass. The test of the Tell Claude message below
+  // fails with the same error line, so the part stops at red_before.
+  moveDemoBase({ "tests/lock.test.ts": LOCK_TEST }, "Add a test for the lock release");
   await build.getByRole("button", { name: "Build this task" }).click();
   const questions = page.locator("#task-questions");
   await questions.waitFor({ timeout: RUN_MS });
@@ -340,7 +352,7 @@ async function shots(browser: Browser) {
   await save(page, "task-shell-output");
   // The base of the task moves (spec.md section 6.18.5). The app checks the base at most once a minute when the view loads, so the page
   // loads again until the row shows "Update from <base>" with the Tell Claude box under it.
-  moveDemoBase();
+  moveDemoBase({ "docs/release.md": "Release notes.\n" }, "Add the release notes");
   const update = page.locator("[data-primary]", { hasText: "Update from topic/sample-4" });
   for (let i = 0; !(await update.isVisible()); i++) {
     if (i >= 15) throw new Error("The base check did not offer the update.");
