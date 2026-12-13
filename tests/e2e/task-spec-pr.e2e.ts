@@ -200,7 +200,7 @@ test("a medium plan for a spec PR: the plan PR opens first, its approval builds 
   await expect(primary(page)).toHaveText("Push and open the PR…");
   await primary(page).click();
   await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`^Push task/${KEY}-\\S+ and open a PR into ${SPEC_BRANCH}\\?$`));
-  await expect(dialog.getByText(new RegExp(`^Title: ${KEY}: `))).toBeVisible();
+  await expect(dialog.getByText(`${KEY}:`, { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect((await taskRemote()).creates).toHaveLength(1);

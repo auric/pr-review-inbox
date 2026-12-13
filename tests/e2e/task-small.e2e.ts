@@ -358,10 +358,20 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await page.getByRole("tab", { name: "Diff" }).click();
   await expect(page.getByRole("tabpanel").getByText("README.md", { exact: true })).toBeVisible();
 
-  // 6. Open the PR: one confirm, one push to the task branch, and one PR create.
+  // 6. Open the PR: one confirm, one push to the task branch, and one PR create. spec.md section 6.12: the open starts the run that
+  // writes the PR text from the change. The user edits its text, and the create keeps the key prefix and adds the app lines once.
   await primary(page).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText(/^Push task\/ABC-42-\S+ and open a PR into main\?$/);
+  await expect(dialog.getByText(`${JIRA_ISSUE}:`, { exact: true })).toBeVisible();
+  const prTitle = dialog.getByRole("textbox", { name: "Title" });
+  const prText = dialog.getByRole("textbox", { name: "Description (Markdown)" });
+  await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
+  await expect(prTitle).toHaveValue(/^Echo title [0-9a-f]{7}$/);
+  await expect(prText).toHaveValue(/^## What changed and why\n\nEcho: the change\./);
+  await prTitle.fill(`${JIRA_ISSUE}: Name the state in the README`);
+  await prText.fill("## What changed and why\n\nThe README names the state.");
+  await expect(dialog.getByRole("button", { name: /^Use the text of / })).toBeVisible();
   await dialog.getByRole("button", { name: "Push and open PR" }).click();
   await expect(dialog).toBeHidden();
   await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.");
@@ -372,10 +382,13 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   expect(after.heads[BASE]).toBe(before.heads[BASE]);
   expect(after.creates).toHaveLength(1);
   expect(after.creates[0]).toMatchObject({
-    title: `${JIRA_ISSUE}: ${TITLE}`,
+    title: `${JIRA_ISSUE}: Name the state in the README`,
     fromRef: { id: `refs/heads/${branch}` },
     toRef: { id: `refs/heads/${BASE}` },
   });
+  const created = String((after.creates[0] as { description?: unknown }).description);
+  expect(created).toMatch(/^🤖 ## What changed and why\n\nThe README names the state\.\n\nTasks:\n/);
+  expect(created.split("Tasks:")).toHaveLength(2);
 
   // 7. Close the task. The branch and the PR stay. spec.md section 6.35 (AC-B475): the toast offers Undo, F6 and Tab reach it, and Undo
   // and "Reopen the task" give back the state before Close.

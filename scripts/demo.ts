@@ -528,6 +528,44 @@ const DESCRIBE = {
   coverage: READ_FLUSH,
 };
 
+// spec.md section 6.12: the PR text of a task part, from the open-PR dialog. The sub-task part "Lock per entry" gets TASK_DESCRIBE,
+// and the task "Count the lock waits" gets MULTI_DESCRIBE (SCENARIO match on its context/pr.md).
+const TASK_DESCRIBE = {
+  title: "Take the cache lock for each entry",
+  description: [
+    "## What changed and why",
+    "",
+    "`flush()` takes the cache lock for each entry and releases it after the write. A slow write no longer blocks every reader.",
+    "",
+    "## How to test",
+    "",
+    "- Run `bun test tests/cache/flush.test.ts`.",
+    "- Flush a large batch and read the cache at the same time. The reads do not wait for the whole batch.",
+    "",
+    "## Risks",
+    "",
+    "- A reader can see a part of a batch. No caller relies on a whole batch today.",
+  ].join("\n"),
+  coverage: READ_FLUSH,
+};
+const MULTI_DESCRIBE = {
+  title: "Count each wait for the lock",
+  description: [
+    "## What changed and why",
+    "",
+    "`lock_waits()` counts each wait for the lock, so the cache can report long lock waits. The app repository points at the new lib commit.",
+    "",
+    "## How to test",
+    "",
+    "- Run `make test` in lib.",
+    "",
+    "## Risks",
+    "",
+    "None found.",
+  ].join("\n"),
+  coverage: { read: ["lib/lock.c"], skipped: [], unavailable: [], notChecked: [] },
+};
+
 // The verify phase of a review run gets one tool call and no subagent (docs/plans/review-v2/spec.md section 1.6).
 const NO_AGENTS = claudeStream(claudeDir, "check", "claude-synthetic/review-flat.jsonl");
 const SCENARIO: Parameters<typeof runner.write>[0] = {
@@ -539,6 +577,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   verify: VERIFY,
   explain: EXPLAIN,
   describe: DESCRIBE,
+  taskDescribe: TASK_DESCRIBE,
   discuss: DISCUSS,
   interview: TASK_INTERVIEW,
   spec: TASK_SPEC,
@@ -669,6 +708,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   match: [
     { when: "## Problems of the plan check", seq: { spec: [{ spec: TASK_REPAIRED }] } },
     { when: "# Plan check of ABC-10688", seq: { planCheck: [{ planCheck: CHECK_MAJOR }] } },
+    { when: "The app builds it for task ABC-10720 on the branch", seq: { describe: [{ taskDescribe: MULTI_DESCRIBE }] } },
   ],
   // The task runs and the re-check of posted findings get no subagent, as the verify phase.
   bySchema: Object.fromEntries(

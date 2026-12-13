@@ -36,6 +36,7 @@ import {
   taskCommandsInput,
   taskCommentsInput,
   taskCreateInput,
+  taskDescribeInput,
   taskDocInput,
   taskDropInput,
   taskExternalInput,
@@ -48,12 +49,12 @@ import {
   taskPlanAgainInput,
   taskPlanInput,
   taskPointerInput,
+  taskPrInput,
   taskProfileInput,
   taskPrsInput,
   taskRepoChoiceInput,
   taskRepoListInput,
   taskResumeInput,
-  taskReviewersInput,
   taskSizeInput,
   taskStartInput,
   taskTransitionInput,
@@ -71,6 +72,7 @@ import { lowerUnread, startable, syncParts } from "./gates";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
 import { createPrOpener, partDiff } from "./pr";
+import { type PrTextResult, prTextOf, startPrText } from "./pr-text";
 import { hostsOf, originsOf } from "./shell";
 import { partComments } from "./task-pr";
 import { createTaskService, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
@@ -215,6 +217,13 @@ export function createTaskRoutes(opts: {
     }
     for (const id of await tasks.syncStatuses(db)) kick(db, id);
   });
+
+  const textAnswer = (c: Context, r: PrTextResult) =>
+    "text" in r
+      ? c.json(r.text, r.status)
+      : r.running
+        ? c.json<RunConflict>({ error: r.error, running: r.running }, 409)
+        : c.json<ApiError>({ error: r.error }, r.status);
 
   function answer(c: Context, r: TaskResult) {
     if ("task" in r && r.status !== 409) return c.json(live(r.task), r.status);
@@ -432,14 +441,32 @@ export function createTaskRoutes(opts: {
         const db = openDb();
         return db ? answer(c, tasks.size(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
       })
-      // spec.md section 6.12, "Open the PR": the push of the part branch and one PR create, only on this click.
-      .post("/tasks/:id/parts/:part/pr", partParam, body(taskReviewersInput, "Give the task version and the reviewers."), async (c) => {
+      // spec.md section 6.12, the PR text: the open-PR dialog reads the text, and its open starts Claude's run once per head.
+      .get("/tasks/:id/parts/:part/describe", partParam, (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");
-        await loop.settle(id);
-        return answer(c, await prs.open(db, id, part, c.req.valid("json")));
+        return textAnswer(c, prTextOf(db, id, part));
       })
+      .post("/tasks/:id/parts/:part/describe", partParam, body(taskDescribeInput, "Give again as true or false."), (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, part } = c.req.valid("param");
+        return textAnswer(c, startPrText(db, { review, settings: opts.settings }, id, part, c.req.valid("json").again));
+      })
+      // spec.md section 6.12, "Open the PR": the push of the part branch and one PR create, only on this click.
+      .post(
+        "/tasks/:id/parts/:part/pr",
+        partParam,
+        body(taskPrInput, "Give the task version, the reviewers, and the PR text."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, await prs.open(db, id, part, c.req.valid("json")));
+        },
+      )
       // spec.md section 6.16.8: "Push and open N PRs" and "Try again" of one row. The pushes and the creates run after the 202.
       .post(
         "/tasks/:id/parts/:part/prs",

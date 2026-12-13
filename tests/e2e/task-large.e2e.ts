@@ -174,7 +174,10 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`^Push task/${KEY}-1-\\S+ and open a PR into ${TARGET}\\?$`));
   const branch1 = /^Push (\S+) and/.exec((await dialog.getByRole("heading").innerText()).trim())?.[1] as string;
-  await expect(dialog.getByText(`Title: ${KEY} (part 1 of 2): Flush before the write lock`)).toBeVisible();
+  // spec.md section 6.12: the title keeps the part prefix as fixed text, and the run fills the free text.
+  await expect(dialog.getByText(`${KEY} (part 1 of 2):`, { exact: true })).toBeVisible();
+  await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
+  await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(/^Echo title /);
   await dialog.getByRole("button", { name: "Push and open PR" }).click();
   await expect(dialog).toBeHidden();
   await expect(row(page, 1)).toContainText("In review.", { timeout: 30_000 });
@@ -194,7 +197,7 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   await expect(primary(page)).toHaveText("Push and open the PR…");
   await primary(page).click();
   await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`^Push task/${KEY}-2-\\S+ and open a PR into ${branch1}\\?$`));
-  await expect(dialog.getByText(`Title: ${KEY} (part 2 of 2): Measure the lock wait`)).toBeVisible();
+  await expect(dialog.getByText(`${KEY} (part 2 of 2):`, { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect((await taskRemote()).creates).toHaveLength(1);

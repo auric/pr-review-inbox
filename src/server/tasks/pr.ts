@@ -9,6 +9,7 @@
 // commits the gitlink of a merged submodule and pushes the parent, also only on its click.
 import type { Database } from "bun:sqlite";
 import type { TaskDiffDto } from "../../shared/dto";
+import { MAX_PR_TITLE } from "../../shared/review";
 import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
 import type { PrRef, PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
@@ -130,12 +131,43 @@ const Q = {
   clone: "SELECT path FROM repo_clone WHERE project = $project AND repo = $repo",
 };
 
-// The PR text of a task in two pieces. body: the text that the user and Claude may rewrite. tail: the app-owned lines that follow it.
-type TextParts = { title: string; body: string; tail: string };
+// The PR text of a task in pieces. The title is "<prefix>: <name>". prefix: the fixed key part. body: the text that the user and Claude
+// may rewrite. tail: the app-owned lines that follow it.
+export type TextParts = { prefix: string; name: string; body: string; tail: string };
 const joined = (p: TextParts, mark: boolean) => {
-  const description = `${p.body}\n${p.tail}`;
-  return { title: p.title, description: mark ? AI_MARK + description : description };
+  const description = p.body ? `${p.body}\n${p.tail}` : p.tail;
+  return { title: `${p.prefix}: ${p.name}`, description: mark ? AI_MARK + description : description };
 };
+
+// spec.md section 6.12, the PR text: the title and the description that the user or Claude wrote, without the app parts.
+export type OwnText = { title?: string | undefined; description?: string | undefined };
+
+const ROBOT = AI_MARK.trimEnd();
+const unmarked = (s: string) => (s.startsWith(ROBOT) ? s.slice(ROBOT.length).trimStart() : s);
+
+// The parts with an own title and description. A leading copy of the prefix or of a key leaves the title, as the prefix adds it again.
+// A key counts only as a whole token (spec.md section 6.20.2). The description loses the app lines, the related section, and the mark,
+// as keepTaskLines does. An empty title keeps the template title. An empty description leaves the app lines only. keys: the part keys
+// and the task key.
+export function ownParts(p: TextParts, keys: readonly string[], own: OwnText): TextParts {
+  let name = own.title?.trim() ?? "";
+  const lead = [p.prefix, ...keys].find((k) => name.startsWith(k) && !/^[0-9]/.test(name.slice(k.length)));
+  if (lead) name = name.slice(lead.length).replace(/^\s*[:\-\u2013\u2014]?\s*/, "");
+  const app = new Set(p.tail.split("\n").filter((l) => l.trim()));
+  const body =
+    own.description === undefined
+      ? p.body
+      : unmarked(splitRelated(own.description).body)
+          .split("\n")
+          .filter((l) => !app.has(l.trimEnd()))
+          .join("\n")
+          .trim();
+  return {
+    ...p,
+    name: name ? name.slice(0, Math.max(1, MAX_PR_TITLE - p.prefix.length - 2)) : p.name,
+    body: own.description === undefined || !body ? body : `${body}\n`,
+  };
+}
 
 // part-session.md section 2.19: the description of a card (small) is the card: the goal, acceptance, and tests, then the app-owned task
 // list, because git holds no plan file to link. A brief (medium) gives the goal and acceptance. The other levels link the file that Claude
@@ -151,7 +183,7 @@ function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, lev
     level === "card"
       ? ["Tasks:", ...plan.parts.flatMap((p) => p.tasks.map((x) => `- ${x.id} ${x.title}`))].join("\n")
       : `The plan: ${t.spec_dir.replace(/\/+$/, "")}/${tickDoc(level)}.md`;
-  return { title: `${t.key}: ${t.title}`, body: out.join("\n"), tail };
+  return { prefix: t.key, name: t.title, body: out.join("\n"), tail };
 }
 
 // spec.md section 6.9, the PR text: title "<KEY>: <title>", and a description with the goal, the acceptance criteria, and the tests of
@@ -209,9 +241,11 @@ export function subtaskPrText(db: Database, t: TaskRow, partId: number, mark: bo
 }
 
 // The PR text of a part: the text of its part of a parts plan, else the text of the task at the level of its docs.
-const partsOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs) =>
+export const partsOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs) =>
   (partsPlan(t) ? subtaskParts(db, t, part.id) : null) ?? prParts(t, docs.parsed, docsLevel(docs));
-const textOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs, mark: boolean) => joined(partsOf(db, t, part, docs), mark);
+// own: the text of the open-PR dialog (spec.md section 6.12). Absent: the template.
+const textOf = (db: Database, t: TaskRow, part: Pick<PartRow, "id" | "keys_json">, docs: Docs, mark: boolean, own: OwnText = {}) =>
+  joined(ownParts(partsOf(db, t, part, docs), [...keysOf(part), t.key], own), mark);
 
 // Write description on a live task PR: the app keeps its own lines. The text loses each line of the current tail. It also loses each
 // line of the old app block: the stored description from its plan link (or the "Tasks:" line of a card) on, as Claude reads it. Its
@@ -224,8 +258,6 @@ export function keepTaskLines(db: Database, pr: number, text: string, stored: st
   if (!live || !t || !docs) return text;
   const { tail } = partsOf(db, t, { id: live.part }, docs);
   const own = tail.split("\n");
-  const robot = AI_MARK.trimEnd();
-  const unmarked = (s: string) => (s.startsWith(robot) ? s.slice(robot.length).trimStart() : s);
   const before = splitRelated(stored ?? "");
   const old = unmarked(before.body).split("\n");
   const at = old.lastIndexOf(own[0] as string);
@@ -236,10 +268,10 @@ export function keepTaskLines(db: Database, pr: number, text: string, stored: st
   const body = unmarked(mine)
     .split("\n")
     .filter((l) => !app.has(l.trimEnd()))
-    .map((l) => (first.startsWith(robot) && l === first ? unmarked(l) : l))
+    .map((l) => (first.startsWith(ROBOT) && l === first ? unmarked(l) : l))
     .join("\n")
     .trim();
-  return (mine.startsWith(robot) ? AI_MARK : "") + (body ? `${body}\n\n${tail}` : tail) + before.related;
+  return (mine.startsWith(ROBOT) ? AI_MARK : "") + (body ? `${body}\n\n${tail}` : tail) + before.related;
 }
 
 // spec.md section 6.20.6: the PR target of a part with its own base, else the task base. The push guard takes the key of the part.
@@ -354,7 +386,12 @@ export function createPrOpener(deps: OpenPrDeps) {
     return { t, part, rows: prRows(db, t, part) };
   };
 
-  async function open(db: Database, id: number, partId: number, input: { version: number; reviewers: string[] }): Promise<TaskResult> {
+  async function open(
+    db: Database,
+    id: number,
+    partId: number,
+    input: { version: number; reviewers: string[] } & OwnText,
+  ): Promise<TaskResult> {
     const t = taskRow(db, id);
     if (!t) return { status: 404, error: "Task not found." };
     const part = db.query(Q.part).get({ part: partId, task: id }) as PartRow | null;
@@ -374,14 +411,14 @@ export function createPrOpener(deps: OpenPrDeps) {
     try {
       await matchBase(db, id, partId);
       const cur = db.query(Q.part).get({ part: partId, task: id }) as PartRow;
-      return await push(db, t, cur, docs, input.reviewers);
+      return await push(db, t, cur, docs, input.reviewers, { title: input.title, description: input.description });
     } finally {
       opening.delete(id);
       changed(id);
     }
   }
 
-  async function push(db: Database, t: TaskRow, part: PartRow, docs: Docs, reviewers: string[]): Promise<TaskResult> {
+  async function push(db: Database, t: TaskRow, part: PartRow, docs: Docs, reviewers: string[], own: OwnText): Promise<TaskResult> {
     const id = t.id;
     const head = part.head as string;
     const key = keyOf(t, part);
@@ -430,7 +467,8 @@ export function createPrOpener(deps: OpenPrDeps) {
 
     const prStep = insertStep(db, { task: id, part: part.id, kind: "pr", item: part.branch }, now());
     changed(id);
-    const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
+    // spec-pr-path.md section 4.7: the spec PR keeps its own text.
+    const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, part.kind === "spec" ? {} : own);
     let created: { prId: number; dropped: string[] };
     try {
       const provider = await deps.settings.provider();
@@ -493,12 +531,13 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // POST /api/tasks/:id/parts/:part/prs (spec.md section 6.16.8). The pre-flight runs first. Then all pushes, deepest first, and the
-  // creates, submodules first. One row is a retry, and a row with its PR gets no second create.
+  // creates, submodules first. One row is a retry, and a row with its PR gets no second create. The title and the description of input
+  // go to the PR of the main repository only (spec.md section 6.12).
   async function openRows(
     db: Database,
     id: number,
     partId: number,
-    input: { version: number; rows: { taskRepo: number; reviewers: string[] }[] },
+    input: { version: number; rows: { taskRepo: number; reviewers: string[] }[] } & OwnText,
   ): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
@@ -527,7 +566,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     }
     if (pf) return conflict(db, id, pf.text);
     const reviewers = new Map(input.rows.map((r) => [r.taskRepo, r.reviewers]));
-    start(id, () => runRows(db, id, partId, want, reviewers));
+    start(id, () => runRows(db, id, partId, want, reviewers, { title: input.title, description: input.description }));
     return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
@@ -572,7 +611,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     return first;
   }
 
-  async function runRows(db: Database, id: number, partId: number, want: number[], reviewers: Map<number, string[]>) {
+  async function runRows(db: Database, id: number, partId: number, want: number[], reviewers: Map<number, string[]>, own: OwnText) {
     const order = fresh(db, id, partId)
       .rows.filter((r) => want.includes(r.taskRepo))
       .map((r) => r.taskRepo);
@@ -590,7 +629,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       try {
         if (!provider) throw new Error("Configure the Bitbucket URL and token first.");
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
-        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
+        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, r.role === "main" ? own : {});
         const others = rows
           .filter((o) => o !== r && o.remotePr !== null)
           .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: urls.get(o.taskRepo) }));

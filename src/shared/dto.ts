@@ -1863,17 +1863,39 @@ export type BranchCheckDto = {
 // PUT /api/tasks/:id/base (spec.md section 6.16.3): 200, or 202 when the plan runs again on the new base. taskRepo: the repository of
 // the pick (task_repo.id). Absent: the main repository.
 export const taskBaseInput = z.object({ version, taskRepo: positiveInt.optional(), branch: branchName });
-// POST /api/tasks/:id/spec-pr and POST /api/tasks/:id/parts/:part/pr.
-export const taskReviewersInput = z.object({ version, reviewers: taskReviewers });
+// spec.md section 6.12, the PR text: the title and the description of the open-PR dialog, without the key prefix and the app lines. The
+// server adds them. Absent: the template text.
+const prOwnText = {
+  title: z.string().trim().min(1).max(MAX_PR_TITLE).optional(),
+  description: z.string().max(MAX_PR_DESCRIPTION).optional(),
+};
+// POST /api/tasks/:id/parts/:part/pr.
+export const taskPrInput = z.object({ version, reviewers: taskReviewers, ...prOwnText });
 // POST /api/tasks/:id/parts/:part/prs (spec.md section 6.16.8): the rows of "Push and open PRs". One row is a retry. The cap bounds the
-// request only.
+// request only. The title and the description go to the PR of the main repository.
 export const taskPrsInput = z.object({
   version,
   rows: z
     .array(z.object({ taskRepo: positiveInt, reviewers: taskReviewers }))
     .min(1)
     .max(100),
+  ...prOwnText,
 });
+// POST /api/tasks/:id/parts/:part/describe (spec.md section 6.12). again: a new run after a run that did not give a text.
+export const taskDescribeInput = z.object({ again: z.boolean() });
+// GET and POST /api/tasks/:id/parts/:part/describe: the PR text of the open-PR dialog. prefix: the fixed key part of the title. title
+// and description: the template text without the prefix and the app lines. proposal: the newest run at head, null before its start.
+export type TaskPrTextDto = {
+  head: string;
+  prefix: string;
+  title: string;
+  description: string;
+  proposal:
+    | { state: "running"; run: number }
+    | { state: "done"; run: number; title: string; description: string }
+    | { state: "failed"; run: number; error: string }
+    | null;
+};
 // POST /api/tasks/:id/repos/:taskRepo (spec.md section 6.16.5): Add (true) or Skip (false) of a proposed repository.
 export const taskRepoChoiceInput = z.object({ version, add: z.boolean() });
 // POST /api/tasks/:id/prs/:taskPr/pointer (spec.md section 6.16.8). newest: the user confirmed the newest base commit, because

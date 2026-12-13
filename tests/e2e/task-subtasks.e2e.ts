@@ -241,7 +241,8 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
   await primary(page).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText(new RegExp(`^Push task/ABC-13-\\S+ and open a PR into ${TARGET}\\?$`));
-  await expect(dialog.getByText("Title: ABC-13: Flush before the write lock")).toBeVisible();
+  await expect(dialog.getByText("ABC-13:", { exact: true })).toBeVisible();
+  await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
   await dialog.getByRole("button", { name: "Push and open PR" }).click();
   await expect(dialog).toBeHidden();
   await expect(row(page, "ABC-13")).toContainText("In review.", { timeout: 30_000 });
@@ -249,7 +250,7 @@ test("a task with sub-tasks: mode choice, plan with a tracked PR, one part built
   await expect(primary(page)).toHaveText("Go to the PR");
   const after = await taskRemote();
   expect(after.creates).toHaveLength(1);
-  expect(after.creates[0]).toMatchObject({ title: "ABC-13: Flush before the write lock" });
+  expect(String((after.creates[0] as { title?: string }).title)).toMatch(/^ABC-13: Echo title [0-9a-f]{7}$/);
   expect(String((after.creates[0] as { description?: string }).description)).toContain("Parent: ABC-10");
 
   // 5. "Move in Jira" (spec.md section 6.20.9, AC-B86): the dialog lists the moves. Cancel sends nothing; the confirm sends one move.

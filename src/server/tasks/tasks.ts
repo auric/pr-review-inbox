@@ -230,8 +230,9 @@ const SQL = {
   setPart: "UPDATE task_part SET state = $state, updated_at = $now WHERE id = $id",
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
   // The tasks that worked at the last stop: a running Claude step, a step that ran or waited for the run slot (checks and commits have
-  // no run), or a part that the loop built while no reason blocked it. A held part does not build.
-  running: `SELECT t.id, t.version FROM task t WHERE EXISTS (SELECT 1 FROM review_run r WHERE r.task = t.id AND r.status = 'running')
+  // no run), or a part that the loop built while no reason blocked it. A held part does not build. A describe run is no step of the task.
+  running: `SELECT t.id, t.version FROM task t WHERE EXISTS (SELECT 1 FROM review_run r WHERE r.task = t.id AND r.status = 'running'
+        AND r.kind <> 'describe')
       OR EXISTS (SELECT 1 FROM task_step s WHERE s.task = t.id AND s.state IN ('waiting', 'running'))
       OR (t.state = 'implementing' AND t.blocked_json IS NULL AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id
         AND p.state = 'implementing' AND json_extract(p.blocked_json, '$.kind') IS NOT 'held'))

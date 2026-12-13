@@ -141,6 +141,7 @@ import {
   SALVAGE_TIME_MS,
   salvageAgent,
   skillLines,
+  taskDescribeAgent,
   twice,
   twiceSmall,
   VERIFIER,
@@ -554,10 +555,11 @@ export type ImplementRunStart = {
 // docs/plans/review-v2/spec.md section 6.7, own review: the finder and verify phases of a review run on a sanitized snapshot of a part
 // commit of the cache. The change is base..head of the part. files: context/task.md (the task text and the plan files) and context/pr.md
 // (the text of the PR to come), with the UNTRUSTED banner. taskKey: the Jira key for the Metadata line. finish: as TaskRunStart. The
-// items of the run are in review_item before finish runs.
+// items of the run are in review_item before finish runs. kind describe (spec.md section 6.12, the PR text): the title and the
+// description of the PR to come. It stores describe_json, gets no subagent, and has no task step.
 export type TaskReviewStart = {
   task: number;
-  kind: "review";
+  kind: "review" | "describe";
   key: string;
   profile: Profile;
   project: string;
@@ -2602,6 +2604,49 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const skills = await taskSkills(j, join(ws.work, "skills"), taskSkillRepos(j.db, t.task));
     if (skills.lost) return skills.lost;
     const { folders, always } = skills;
+    const input: PromptInput = {
+      mergeBase: ws.mergeBase,
+      head: ws.sourceHead,
+      note: "",
+      profile,
+      pr: null,
+      task: t.taskKey,
+      tasks: [],
+      taskFile: true,
+      attachments: t.attachments.length > 0,
+      instructions: instructions.text,
+      ...(t.critic && { critic: true }),
+    };
+    if (t.kind === "describe") {
+      log(`Task run ${j.id}: PR text of task ${t.task}, ${t.base.slice(0, 12)}..${t.head.slice(0, 12)}, ${changed.length} changed files.`);
+      // No await between this check and run(), so a later Cancel reaches the process.
+      if (j.cancelled) return cancelledEnding();
+      const o = await j.runner.run(
+        {
+          cwd: ws.work,
+          appDir: ws.app,
+          prompt: buildDescribePrompt(input),
+          schema: describeJsonSchema(),
+          main: withMcp(withSkills(taskDescribeAgent(profile), folders, always, true), tools.used),
+          maxTurns: profile.maxTurns,
+          model: profile.model,
+          effort: profile.effort,
+          advisor: profile.advisor,
+          agents: {},
+          mcpServers,
+        },
+        (events) => {
+          j.db.transaction(() => upsertEvents(j.db, j.id, events))();
+          notify(j.id, undefined, t.task);
+        },
+      );
+      if (j.cancelled) return cancelledEnding(o);
+      const e = judgeDescribe(o, Object.keys(mcpServers), [...tools.gaps, ...skills.gaps]);
+      e.result?.summary.coverage.notChecked.push(...unreadAlways(o, skills.alwaysCopied));
+      if (!tools.unmarked) return e;
+      e.result?.summary.coverage.notChecked.push(tools.unmarked);
+      return { ...e, raw: `${tools.unmarked}\n\n${e.raw}` };
+    }
     const langs = profile.languageChecks ? languagesOf(changed) : [];
     const delegate = t.critic ? null : delegation(profile, changed);
     log(
@@ -2618,19 +2663,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       goal: true,
       prContext: false,
       notes: false,
-    };
-    const input: PromptInput = {
-      mergeBase: ws.mergeBase,
-      head: ws.sourceHead,
-      note: "",
-      profile,
-      pr: null,
-      task: t.taskKey,
-      tasks: [],
-      taskFile: true,
-      attachments: t.attachments.length > 0,
-      instructions: instructions.text,
-      ...(t.critic && { critic: true }),
     };
     j.phase = "finding";
     notify(j.id, undefined, t.task);
@@ -2742,7 +2774,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         summary: summary ? JSON.stringify(summary) : null,
         fix: null,
         explain: null,
-        describe: null,
+        describe: e.result?.describe ? JSON.stringify(e.result.describe) : null,
       });
       // Restart recovery can end the row first. Then the task stays as recoverTasks left it.
       if (!done.changes) return undefined;
@@ -2759,7 +2791,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     let e: Ending;
     try {
       if (t.kind === "implement") e = await implementSteps(j, t);
-      else if (t.kind === "review") e = await taskReviewSteps(j, t, held);
+      else if ("taskKey" in t) e = await taskReviewSteps(j, t, held);
       else {
         e = await taskSteps(j, t, held);
         if (e.result && t.keep)

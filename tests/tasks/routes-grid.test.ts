@@ -72,6 +72,8 @@ const ROUTES: Route[] = [
   { name: "size", method: "POST", pattern: "size", body: { size: "small" } },
   { name: "pr", method: "POST", pattern: "parts/:part/pr", body: { reviewers: [] } },
   { name: "prs", method: "POST", pattern: "parts/:part/prs", body: { rows: [{ taskRepo: 1, reviewers: [] }] } },
+  // spec.md section 6.12, the PR text: a side run for the open-PR dialog. It moves no version, so it carries none.
+  { name: "describe", method: "POST", pattern: "parts/:part/describe", body: { again: false }, versioned: false },
   { name: "push", method: "POST", pattern: "parts/:part/push", body: {} },
   { name: "move", method: "POST", pattern: "parts/:part/move", body: {} },
   { name: "start", method: "POST", pattern: "parts/:part/start", body: { override: true } },

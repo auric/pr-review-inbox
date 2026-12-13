@@ -196,9 +196,11 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       expect((await s.approve({ size: "large", review: "spec-pr" })).status).toBe(200);
       const built = await s.settle();
       const spec = partOf(built, 0);
-      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
+      // spec-pr-path.md section 4.7: the spec PR keeps its text, also when the request carries an own text (spec.md section 6.12).
+      const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [], title: "Own title", description: "Own text." });
       expect([opened.status, opened.body.state]).toEqual([200, "implementing"]);
       const specPr = s.w.prs.get(partOf(opened.body, 0).remotePr as number);
+      expect(specPr?.description).not.toContain("Own text.");
       expect([specPr?.fromRef.id, specPr?.toRef.id, specPr?.title]).toEqual([
         `refs/heads/${SPEC_BRANCH}`,
         "refs/heads/main",

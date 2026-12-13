@@ -109,6 +109,9 @@ export type FakeScenario = {
   // The structured output of the own review of a task part only: a review run whose stdin says "- Pull request: none yet.". Absent:
   // review. The demo keeps the fixture result for its PR reviews this way.
   taskReview?: unknown;
+  // The structured output of the PR text of a task part only: a describe run whose stdin says "- Pull request: none yet.". Absent:
+  // describe.
+  taskDescribe?: unknown;
   // part-session.md section 2.7: the structured output of a critic run (call key critic). Absent: a result with no findings.
   critic?: unknown;
   // docs/plans/review-v2/review-quality-2026.md E3, E4 (scripts/eval/label.ts): the matcher result (properties.candidates) and the judge
@@ -153,7 +156,8 @@ export type SchemaKind =
   | "review"
   | "matcher"
   | "judge"
-  | "recheck";
+  | "recheck"
+  | "describe";
 // The review v2 run kind that a --json-schema shape names, else null. A re-review has its own key (earlier), so it is no review.
 export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
   props.verdicts !== undefined
@@ -178,7 +182,9 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
                       ? "planCheck"
                       : props.rechecked !== undefined
                         ? "recheck"
-                        : null;
+                        : props.title !== undefined && props.description !== undefined
+                          ? "describe"
+                          : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -846,7 +852,10 @@ async function main() {
     if (props.replies !== undefined) return s.replies ?? echoReplies(stdin, { notes: s.notes, cites: s.cites });
     if (props.earlier !== undefined) return s.rereview ?? echoRereview(stdin, fixture);
     if (props.answer !== undefined) return s.answer ?? echoAnswer(stdin);
-    if (props.title !== undefined && props.description !== undefined) return s.describe ?? echoDescribe(stdin);
+    if (kind === "describe")
+      return s.taskDescribe !== undefined && stdin.includes("- Pull request: none yet.")
+        ? s.taskDescribe
+        : (s.describe ?? echoDescribe(stdin));
     if (props.edits !== undefined) return s.fix ?? echoFix(stdin);
     if (props.reasons !== undefined) return s.improve ?? echoImprove(stdin);
     if (props.answers !== undefined) return s.consult ?? echoConsult(stdin, props.fix !== undefined);

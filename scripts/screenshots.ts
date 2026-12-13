@@ -510,6 +510,8 @@ async function shots(browser: Browser) {
   await openPrs.waitFor({ timeout: 3 * RUN_MS });
   await openPrs.click();
   await m.getByRole("dialog").getByRole("button", { name: "Push and open 2 PRs" }).waitFor();
+  // spec.md section 6.12: the shot shows the PR text of the run, not the plan text before it.
+  await m.locator('[data-pr-text="done"]').waitFor({ timeout: RUN_MS });
   await calm();
   await save(m, "task-repos-prs");
   await multi.close();
@@ -552,6 +554,10 @@ async function shots(browser: Browser) {
   // spec.md section 6.12, Inbox (AC-UX9): the PR of the first part in My PRs, with the meta line of its task.
   await s.locator("[data-primary]", { hasText: "Open the PR" }).click();
   const opening = s.getByRole("dialog");
+  // spec.md section 6.12: the open-PR dialog with the title and the description that the run wrote from the change.
+  await opening.locator('[data-pr-text="done"]').waitFor({ timeout: RUN_MS });
+  await still();
+  await save(s, "task-open-pr");
   await opening.getByRole("button", { name: "Push and open PR" }).click();
   await opening.waitFor({ state: "hidden", timeout: RUN_MS });
   await s.locator("nav[aria-label='Views']").getByRole("button", { name: "My PRs" }).first().click();

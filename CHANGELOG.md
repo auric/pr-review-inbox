@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: Claude now writes the title and the description of a task PR from the change. The open-PR dialog starts the run, and you can edit both fields. The title keeps the key, and the app adds its own lines below your text. "Push and open PR" works at any time. Without Claude's text, the dialog sends the plan text as before.
 - Build a Jira task: a new build command now gets a time limit of 60 minutes by default, not 10. Saved commands keep their limits.
 - Review profiles: the help of "Thorough review" now says that it applies to the first full review of a PR. A re-review after new commits and the own review of a Build task run once.
 - Build a Jira task: "See why" in the More menu now moves the focus to its step in the Log tab. Before, the focus could go back to the More button.

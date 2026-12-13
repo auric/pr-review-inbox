@@ -80,7 +80,13 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
 
       const spy = spyGit();
       try {
-        const r = await op.openRows(s.db, s.task, s.part().id, { version: before.version, rows: allRows(before).reverse() });
+        // spec.md section 6.12: the text of the dialog goes to the main PR only. The key comes back, and a stale related section goes.
+        const r = await op.openRows(s.db, s.task, s.part().id, {
+          version: before.version,
+          rows: allRows(before).reverse(),
+          title: "Count the lock waits",
+          description: "## What changed and why\n\nThe lib counts each wait.\n\nRelated PRs:\n- PROJ/lib #1",
+        });
         expect(r.status).toBe(202);
         await op.idle(s.task);
       } finally {
@@ -113,10 +119,14 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       expect(appPr?.description).toContain(`Related PRs:\n- [PROJ/lib #101](${s.fake.url}/projects/PROJ/repos/lib/pull-requests/101)`);
       expect([libPr?.title, appPr?.title, libPr?.toRef.id, appPr?.fromRef.id]).toEqual([
         `${KEY}: Add the feature`,
-        `${KEY}: Add the feature`,
+        `${KEY}: Count the lock waits`,
         "refs/heads/main",
         `refs/heads/${BRANCH}`,
       ]);
+      expect(appPr?.description).toStartWith("🤖 ## What changed and why\n\nThe lib counts each wait.\n\n");
+      expect(appPr?.description?.split("Related PRs:")).toHaveLength(2);
+      expect(appPr?.description).not.toMatch(/^- PROJ\/lib #1$/m);
+      expect(libPr?.description).not.toContain("The lib counts each wait.");
       // Only the earlier PR got its links after the last create, with a fresh version.
       expect(s.m.forges.lib?.writes.map((w) => `${w.method} ${w.body.version ?? "-"}`)).toEqual(["POST -", "PUT 0"]);
       expect(s.m.forges.app?.writes.map((w) => w.method)).toEqual(["POST"]);

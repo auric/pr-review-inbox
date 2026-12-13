@@ -41,6 +41,7 @@ import { DiffTab } from "./DiffTab";
 import {
   acceptedReplies,
   checkTracker,
+  type PrOwnText,
   reopenTask,
   sortComments,
   type TaskAction,
@@ -279,7 +280,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   };
   // spec.md section 6.16.8: "Push and open N PRs" and "Try again" of some rows. The pushes and creates run after the 202, and the rows
   // show their progress from the task.
-  const sendRows = (list: PrRowInput[]) => {
+  const sendRows = (list: PrRowInput[], text?: PrOwnText) => {
     if (!part || !list.length) return;
     const at = Math.max(0, ...t.steps.map((s) => s.id));
     const inDialog = prOpen;
@@ -287,7 +288,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
     setErrorText(null);
     setSent((s) => ({ ...s, ...Object.fromEntries(list.map((r) => [r.taskRepo, at])) }));
     act.mutate(
-      { kind: "prs", part: part.id, rows: list },
+      { kind: "prs", part: part.id, rows: list, ...(text && { text }) },
       {
         onError: (e) => {
           setSent((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !list.some((r) => String(r.taskRepo) === k))));
@@ -1015,6 +1016,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       {part && several && (prOpen || openPrAction) && (
         <OpenPrsDialog
           t={t}
+          part={part}
+          runner={runner}
           rows={rows}
           open={prOpen}
           busy={busy}
@@ -1031,14 +1034,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           key={`${part.id}:${t.reviewers.join(",")}`}
           t={t}
           part={part}
+          runner={runner}
           open={prOpen}
           busy={busy}
           error={prError}
           onOpenChange={setPrOpen}
-          onConfirm={(reviewers) => {
+          onConfirm={(reviewers, text) => {
             setPrError(null);
             act.mutate(
-              { kind: "pr", part: part.id, reviewers },
+              { kind: "pr", part: part.id, reviewers, ...(text && { text }) },
               { onSuccess: () => setPrOpen(false), onError: (e) => setPrError(e.message) },
             );
           }}

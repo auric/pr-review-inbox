@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Server state of the tasks (docs/plans/review-v2/spec.md sections 6.11 and 6.18.6). Keys: ['tasks'], ['task', id],
-// ['task', id, 'diff', head], ['task', id, 'run', run], ['task', id, 'branch', prefix], ['task-settings', project, repo],
+// ['task', id, 'diff', head], ['task', id, 'run', run], ['task', id, 'branch', prefix], ['task', id, 'pr-text', part, head],
+// ['task-settings', project, repo],
 // ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,6 +26,7 @@ import type {
   TaskJiraMoveDto,
   TaskPlanInput,
   TaskProfileDto,
+  TaskPrTextDto,
   TaskRepoListDto,
   TaskRowDto,
   TaskTransitionsDto,
@@ -53,6 +55,30 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
     queryFn: async () =>
       read<TaskDiffDto>(await api.api.tasks[":id"].parts[":part"].diff.$get({ param: { id: String(id), part: String(part) } })),
   });
+
+// spec.md section 6.12, the PR text of the open-PR dialog. Reading starts no run.
+export const usePrText = (id: number, part: number, head: string | null, enabled: boolean) =>
+  useQuery({
+    queryKey: ["task", id, "pr-text", part, head],
+    enabled: enabled && head !== null,
+    queryFn: async () =>
+      read<TaskPrTextDto>(await api.api.tasks[":id"].parts[":part"].describe.$get({ param: { id: String(id), part: String(part) } })),
+  });
+
+// Starts the run of the PR text, once per head. again: a new run after a failed one. The answer replaces the read.
+export function useStartPrText(id: number, part: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (again: boolean) =>
+      read<TaskPrTextDto>(
+        await api.api.tasks[":id"].parts[":part"].describe.$post({
+          param: { id: String(id), part: String(part) },
+          json: { again },
+        }),
+      ),
+    onSuccess: (d) => qc.setQueryData(["task", id, "pr-text", part, d.head], d),
+  });
+}
 
 export const useTaskRun = (id: number, run: number | null) =>
   useQuery({
@@ -259,9 +285,10 @@ export type TaskAction =
   // The note of the next runner steps. An empty text removes the note.
   | { kind: "note"; note: string }
   | { kind: "change"; step: number; accept: boolean }
-  | { kind: "pr"; part: number; reviewers: string[] }
+  // spec.md section 6.12: text holds the title and the description of the dialog. Absent: the template text.
+  | { kind: "pr"; part: number; reviewers: string[]; text?: PrOwnText }
   // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit".
-  | { kind: "prs"; part: number; rows: { taskRepo: number; reviewers: string[] }[] }
+  | { kind: "prs"; part: number; rows: { taskRepo: number; reviewers: string[] }[]; text?: PrOwnText }
   | { kind: "pointer"; taskPr: number; newest?: true }
   | { kind: "fix"; part: number }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
@@ -286,6 +313,9 @@ export type TaskAction =
   | { kind: "comments"; part: number; threads: number[] }
   // ps6-ps7-plan.md section 3: the pasted end of the log of the failed build.
   | { kind: "ci"; part: number; log: string };
+
+// The title without the key prefix and the description without the app lines (spec.md section 6.12).
+export type PrOwnText = { title?: string; description: string };
 
 async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
   const param = id$(t.id);
@@ -339,10 +369,15 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       );
     case "pr":
       return read(
-        await tasks.parts[":part"].pr.$post({ param: { ...param, part: String(a.part) }, json: { version, reviewers: a.reviewers } }),
+        await tasks.parts[":part"].pr.$post({
+          param: { ...param, part: String(a.part) },
+          json: { version, reviewers: a.reviewers, ...a.text },
+        }),
       );
     case "prs":
-      return read(await tasks.parts[":part"].prs.$post({ param: { ...param, part: String(a.part) }, json: { version, rows: a.rows } }));
+      return read(
+        await tasks.parts[":part"].prs.$post({ param: { ...param, part: String(a.part) }, json: { version, rows: a.rows, ...a.text } }),
+      );
     case "pointer":
       return read(
         await tasks.prs[":taskPr"].pointer.$post({

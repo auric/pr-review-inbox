@@ -1329,6 +1329,33 @@ export function describeAgent(p: Profile, c: RunFiles = {}): AgentSpec {
   };
 }
 
+// spec.md section 6.12, the PR text of a task part: the PR does not exist yet, and the app adds the key prefix and its own lines.
+// tests/tasks/pr-text.test.ts checks the key lines.
+export const TASK_DESCRIBE_RULES = [
+  "You write the title and the description of a pull request that the app opens for a task. You cannot change files, and you post nothing.",
+  "The user reads your text and can edit it. The app opens the pull request only when the user clicks.",
+  "Read ./context/task.md first. It holds the task text and the plan.",
+  "Read ./context/pr.md. It names the task, the branch, and the goal of this part. The pull request does not exist yet.",
+  ...DESCRIBE_RULES.slice(4, 6),
+  "Write the title as one short line that tells what the change does. Do not start it with the task key. The app adds the key.",
+  ...DESCRIBE_RULES.slice(9, 14),
+  "Do not add the task list, the plan link, the part list, or links to other pull requests. The app adds them below your text.",
+  "Write in the language of the task text. Use short sentences of 20 words or fewer, in the active voice.",
+  "You are done when the title and the description are ready for the user to read.",
+];
+
+export function taskDescribeAgent(p: Profile): AgentSpec {
+  return {
+    description: "Read-only title and description for the pull request of a task part.",
+    prompt: [
+      ...TASK_DESCRIBE_RULES,
+      ...TRUST,
+      "In coverage, list what you read, what you skipped, and what was not available.",
+      ...docsRule(p),
+    ].join("\n"),
+  };
+}
+
 // ---------- Task runs (docs/plans/review-v2/spec.md section 6.6) ----------
 // The lines follow the spec tables. Lines of more than 20 words are split into shorter sentences (ASD-STE100).
 
