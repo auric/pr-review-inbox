@@ -296,7 +296,8 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
       {repair && <RepairLines d={d} runner={runner} />}
       {d.baseline && (
         <p className="m-0 text-xs text-ink-2">
-          The approved checks on the part base, before the first step of {runner}. The fix steps compare with this run.
+          The approved checks on the part base, before the first step of {runner}. The fix steps compare with this run while the app version
+          and the setup commands stay the same.
         </p>
       )}
       {d.diffStat && (

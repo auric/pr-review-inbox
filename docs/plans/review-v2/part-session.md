@@ -856,7 +856,7 @@ syncParts sends one event per changed PR and ignores a refusal (gates.ts:86-88).
 | Pause after each task | question with step null | loop.ts:1384 | Continue clears it |
 | Slot wait | soft reason slot, a waiting step row, slotWaits in memory | loop.ts:604, :755-803 | It goes on by itself |
 | Setup mark | file in the worktree | loop.ts setup | Setup runs when the mark is absent or stale. A mark with no hash keeps the setup files until the next green setup. |
-| Baseline | a check row with baseline, setupHash, and app | loop.ts baseRow | Once per part, and again on its own tree when it is changed |
+| Baseline | a check row with baseline, setupHash, and app | loop.ts baseRow | Once per part, and again on its own tree when it is changed. A row of another app build with the same setupHash is old: only the red_before stop reads it |
 | Green gate at HEAD | check row head and commandsHash | checksDone loop.ts:1142-1151 | Skips the final checks |
 | Continue rule | StepDetail.checked and patch marks | workOf loop.ts:554-566; settle :1776-1787 | Keeps or resets the work |
 | Cut cause | step state, error kind, error text | cutBy loop.ts:571-582 | The time limit is a text match (:580) |
@@ -1036,7 +1036,7 @@ purpose is a new field of StepDetail.session, which section 5.3 already adds. Th
 | firstCut | the run reached its turn cap or process cap, and no earlier cut of this purpose follows the last commit | new (2.2, Cut runs) |
 | continuesLeft | the build run left open tasks, this driver made fewer than AUTO_CONTINUES (2) automatic continues, and the part is under its cost limit | buildRun c.continues, partBudget (opus55-prompting.md section 9) |
 | afterUpdate | the gate runs after an update | loop.ts:2289-2294 |
-| redBefore | each failing command failed on the base with the same argv, and this item has no red-before row | loop.ts:1276-1280 |
+| redBefore | each failing command has the same failure (sameFailure) on the fresh baseline, or on an old baseline row when no fresh one exists; and this item has no red-before row | loop.ts greenOrFix |
 | triesLeft | the fix runs of this gate are fewer than "Test-fix tries" | loop.ts:1273-1274, :1290 |
 | unchanged | the run changed no file | loop.ts:1297, :2077 |
 | roundsLeft | the review rounds are fewer than REVIEW_FIX_TRIES | loop.ts:183, :1488 |

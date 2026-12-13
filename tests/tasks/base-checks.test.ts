@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/spec.md section 6.7 (Baseline, Fix stops) and fix-setup-checks.md section 4.2: a stale baseline runs again only
-// on the tree that it ran on, else it counts as not run; a failure is "Also red on the part base" only with the same error lines; a fix
+// on the tree that it ran on, else it counts as not run, but the same failure on a row of an older app build with the same setup commands
+// still asks once (red_before) with no fix run; a failure is "Also red on the part base" only with the same error lines; a fix
 // run that changes no file on such failures stops with check_env; the setup mark keeps the setup files when setup runs again, so
 // continue-diff.md and the commits leave them out. The fake CLI writes the files, and bun scripts stand in for the approved commands.
 import { afterEach, describe, expect, test } from "bun:test";
@@ -60,34 +61,88 @@ describe("the baseline against the app build and the commands (spec.md section 6
     SLOW,
   );
 
+  // A test command that fails with one error line before the test file exists, and with another error line until src/feature.ts works.
+  const preBuild = (s: S) => {
+    writeFileSync(
+      join(s.root, "pre-build.ts"),
+      `import { existsSync, readFileSync } from "node:fs";
+const tb = "Traceback (most recent call last):";
+if (!existsSync("tests/feature.test.ts")) { console.log(tb + "\\ngit.exc.InvalidGitRepositoryError: repo"); process.exit(1); }
+if (existsSync("src/feature.ts") && readFileSync("src/feature.ts", "utf8").includes("works")) { console.log("1 pass"); process.exit(0); }
+console.log(tb + "\\nPermissionError: [Errno 13] Permission denied: 'include/version_gen.h'");
+process.exit(1);
+`,
+    );
+    s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({
+      c: JSON.stringify([{ id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "pre-build.ts")], timeoutSec: 60 }]),
+    });
+  };
+  // A red build whose base row ages while the tree has changes, so the base does not run again.
+  const agedRed = async (o: Parameters<typeof setup>[0], age: (s: S) => unknown = ageBase, prep?: (s: S) => void) => {
+    const s = await setup({
+      mode: "red",
+      sessionGates: NO_RESUME,
+      ...o,
+      seq: {
+        "implement:build": [
+          { writes: [TEST_FILE, TODO], implement: QUESTION },
+          { writes: [TEST_FILE, TODO], ticks: TICK },
+        ],
+        ...o?.seq,
+      },
+    });
+    prep?.(s);
+    await s.build();
+    age(s);
+    await answer(s);
+    return s;
+  };
+  const setRow = (s: S, app: string | null, hash: string | null) =>
+    s.db
+      .query("UPDATE task_step SET detail_json = json_set(detail_json, '$.app', $app, '$.setupHash', $hash) WHERE id = $id")
+      .run({ id: (baseRows(s).at(-1) as Step).id, app, hash });
+  const redBefore = (s: S) => s.steps().some((x) => x.kind === "check" && detail(x).redBefore);
+
   test(
-    "a stale baseline on a changed tree counts as not run: no red_before stop, no mark in failure.md, and baseline.md says why",
+    "the same failure on a base row of an older app build asks once with no fix run; Continue starts the fixes with no base mark",
     async () => {
-      const fix = (n: number) => ({ writes: [{ path: "repo/src/feature.ts", text: `export const feature = 'try ${n}';\n` }] });
-      const s = await setup({
-        mode: "red",
-        sessionGates: NO_RESUME,
-        seq: {
-          "implement:build": [
-            { writes: [TEST_FILE, TODO], implement: QUESTION },
-            { writes: [TEST_FILE, TODO], ticks: TICK },
-          ],
-          "implement:fix": [fix(1), fix(2), fix(3)],
-        },
-      });
-      await s.build();
-      ageBase(s);
-      await answer(s);
+      const s = await agedRed({ seq: { "implement:fix": [{}] } });
       expect(baseRows(s)).toHaveLength(1);
-      expect(s.steps().some((x) => x.kind === "check" && detail(x).redBefore)).toBe(false);
-      expect(fixes(s)).toHaveLength(3);
-      expect(s.blocked()).toMatchObject({ kind: "red", cause: "checks" });
+      const check = s.steps().findLast((x) => x.kind === "check" && x.item !== "base") as Step;
+      expect(detail(check).redBefore).toBe(true);
+      expect(s.blocked()).toEqual({
+        kind: "question",
+        cause: "red_before",
+        step: check.id,
+        text: 'Needs you: the check "test" of part 1 failed with the same errors on the part base, when another app version ran it. The app did not run the part base again. See why.',
+      });
+      expect(fixes(s)).toHaveLength(0);
       const second = calls(s, "build")[1] as Call;
       expect(second.context["baseline.md"]).toContain("ran with another app version or other setup commands");
+      await resume(s);
+      expect(fixes(s)).toHaveLength(1);
+      expect(s.blocked()).toMatchObject({ kind: "question", cause: "no_change" });
       expect((calls(s, "fix")[0] as Call).context["failure.md"]).not.toContain("On the part base");
     },
     SLOW,
   );
+
+  for (const [name, age] of [
+    ["other setup commands", (s: S) => setRow(s, "0.0.0+old", "other")],
+    ["no app build and no setup hash (an older row)", (s: S) => setRow(s, null, null)],
+  ] as const)
+    test(
+      `a base row with ${name} counts as not run: no red_before stop, the fix runs`,
+      async () => {
+        const s = await agedRed({ runLimits: { testFixTries: 1 }, seq: { "implement:fix": [{ writes: [WORKS] }] } }, age);
+        expect(baseRows(s)).toHaveLength(1);
+        expect(redBefore(s)).toBe(false);
+        expect(fixes(s)).toHaveLength(1);
+        expect(s.blocked()).toMatchObject({ kind: "red", cause: "checks" });
+        expect((calls(s, "fix")[0] as Call).context["failure.md"]).not.toContain("On the part base");
+      },
+      SLOW,
+    );
 
   test(
     "a new time limit of a check keeps the baseline on a changed tree: the same failure still stops once with red_before",
@@ -115,26 +170,25 @@ describe("the baseline against the app build and the commands (spec.md section 6
     "a red check whose error lines differ from its red base run is new: no red_before stop, failure.md says so, and the fix runs",
     async () => {
       const s = await setup({ seq: { "implement:fix": [{ writes: [WORKS] }] } });
-      writeFileSync(
-        join(s.root, "pre-build.ts"),
-        `import { existsSync, readFileSync } from "node:fs";
-const tb = "Traceback (most recent call last):";
-if (!existsSync("tests/feature.test.ts")) { console.log(tb + "\\ngit.exc.InvalidGitRepositoryError: repo"); process.exit(1); }
-if (existsSync("src/feature.ts") && readFileSync("src/feature.ts", "utf8").includes("works")) { console.log("1 pass"); process.exit(0); }
-console.log(tb + "\\nPermissionError: [Errno 13] Permission denied: 'include/version_gen.h'");
-process.exit(1);
-`,
-      );
-      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({
-        c: JSON.stringify([
-          { id: "t", name: "test", kind: "test", argv: [process.execPath, join(s.root, "pre-build.ts")], timeoutSec: 60 },
-        ]),
-      });
+      preBuild(s);
       await s.build();
       expect(detail(baseRows(s)[0] as Step).commands[0].exit).toBe(1);
       expect(s.steps().some((x) => x.kind === "check" && detail(x).redBefore)).toBe(false);
       expect(fixes(s)).toHaveLength(1);
       expect((calls(s, "fix")[0] as Call).context["failure.md"]).toContain(`- On the part base: ${BASE_OTHER}`);
+      expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a red check whose error lines differ from a base row of an older app build gets no red_before stop, and the fix runs",
+    async () => {
+      const s = await agedRed({ mode: "feature", seq: { "implement:fix": [{ writes: [WORKS] }] } }, ageBase, preBuild);
+      expect(detail(baseRows(s)[0] as Step).commands[0].exit).toBe(1);
+      expect(redBefore(s)).toBe(false);
+      expect(fixes(s)).toHaveLength(1);
+      expect((calls(s, "fix")[0] as Call).context["failure.md"]).not.toContain("On the part base");
       expect([s.part().state, s.blocked()]).toEqual(["self_reviewed", null]);
     },
     SLOW,

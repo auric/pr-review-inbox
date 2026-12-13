@@ -4,6 +4,7 @@
 
 - Build a Jira task: a check output that is longer than 64 KB now keeps its first error lines too. The Log tab shows them above the end of the output, and the fix run of Claude reads them. So a cause early in a large build log is no longer lost.
 - Build a Jira task: "Also red on the part base" now needs the same error lines as on the part base. A check that failed there for another reason is a new failure, and Claude tries to fix it. When the app version or the setup commands changed, the app does not compare with the checks on the part base. If the part has no work yet, those checks run again, also after a change of the check commands.
+- Build a Jira task: after an app update, checks that fail with the same errors as on the part base under the older app version now ask you once before any fix run. The app does not run the part base again.
 - Build a Jira task: when a fix run changes no file and each failure is the same on the part base, the part now waits with "Needs you: the checks of part N also fail on the part base, and Claude changed no file." It shows the line of the output that Claude names. Claude's line can now skip text with "...".
 - Build a Jira task: on Windows, the file lock hint now also shows for a Python "[Errno 13] Permission denied" on a file, and for checks that also fail on the part base.
 - Build a Jira task: files that setup makes, such as `.venv/` and a pip cache, now stay out of the commits and out of the diff that a new Claude session reads. This is also true when setup runs again or fails first.

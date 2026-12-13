@@ -940,11 +940,12 @@ export const stepDetail = z.object({
   // The checks on the part base before the first Claude step of the part. The fix steps compare with them (spec.md section 6.7).
   baseline: z.boolean().default(false),
   // A baseline row (spec.md section 6.7, Baseline): the setupHash of the setup commands and APP_BUILD of the app that ran it. null: an
-  // older row. The row is stale when either value or commandsHash differs now.
+  // older row. The row is stale when either value differs now. A row of another app build with the same setupHash still serves the
+  // red_before ask (loop.ts greenOrFix).
   setupHash: z.string().nullable().default(null),
   app: z.string().nullable().default(null),
-  // The app stopped at these checks, because each failing command had the same failure on the part base. Continue then lets the fix
-  // steps run.
+  // The app stopped at these checks, because each failing command had the same failure on the part base, or on a base row of another
+  // app build with the same setup commands. Continue then lets the fix steps run.
   redBefore: z.boolean().default(false),
   // A check step that started on a clean worktree: its HEAD, and the setupHash of its command list. The final checks skip on a green
   // record with both equal (spec.md section 6.7). null: the worktree had changes, or the row is older.

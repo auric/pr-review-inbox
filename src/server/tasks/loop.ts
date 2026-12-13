@@ -2259,14 +2259,20 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // The newest baseline row of the part (spec.md section 6.7, Baseline). stale: another app build or setup list ran it. changed: stale,
-  // or another check list ran it. A changed check command is compared by its argv (onBase), so the rest of the row still counts. null:
-  // no baseline ran.
-  function baseRow(c: Ctx): { detail: StepDetail; stale: boolean; changed: boolean } | null {
+  // or another check list ran it. A changed check command is compared by its argv (onBase), so the rest of the row still counts. old:
+  // stale only by another app build, so only the red_before ask uses it. A row with no setupHash is not old. null: no baseline ran.
+  function baseRow(c: Ctx): { detail: StepDetail; stale: boolean; changed: boolean; old: boolean } | null {
     const r = c.db.query(Q.baseline).get({ part: c.part.id }) as { detail_json: string } | null;
     if (!r) return null;
     const detail = stepDetail.parse(JSON.parse(r.detail_json));
-    const stale = detail.app !== APP_BUILD || detail.setupHash !== checksHash(c, ["setup"]);
-    return { detail, stale, changed: stale || detail.commandsHash !== checksHash(c, CHECK_KINDS) };
+    const sameSetup = detail.setupHash === checksHash(c, ["setup"]);
+    const stale = detail.app !== APP_BUILD || !sameSetup;
+    return {
+      detail,
+      stale,
+      changed: stale || detail.commandsHash !== checksHash(c, CHECK_KINDS),
+      old: detail.app !== APP_BUILD && sameSetup,
+    };
   }
 
   // The checks on the part base (spec.md section 6.7, Baseline), or null before they ran. A stale run counts as not run.
@@ -2298,7 +2304,8 @@ export function createLoop(opts: LoopOptions) {
   // part-session.md section 2.6 items 3 and 4: the gate. Red checks start at most "Test-fix tries" fix runs (AC-B11). The value is read
   // when the checks first go red. check-fix.md items 1 and 3: red checks that all failed on the part base too, with the same failure
   // (sameFailure), stop once per item, and a fix run that changes no file stops too. The error lines do not tell the cause: a base with
-  // no test fails too. So Continue lets the fixes run. The phase is checking at the start and at the end. Returns the green check row.
+  // no test fails too. So Continue lets the fixes run. With no fresh base, the same failure on an old base row (baseRow) asks once too,
+  // and all other uses keep the fresh base only. The phase is checking at the start and at the end. Returns the green check row.
   async function greenOrFix(
     c: Ctx,
     item: string,
@@ -2307,22 +2314,27 @@ export function createLoop(opts: LoopOptions) {
     purpose: SessionPurpose = "checks",
   ) {
     const base = baselineOf(c);
+    const row = base ? null : baseRow(c);
+    const prior = row?.old ? baseRuns(row.detail.commands) : null;
     let k = await checks(c, item);
     const fixTries = runLimitsOf(settings.config()?.runLimits).testFixTries;
     for (let tries = 0; !k.green; tries++) {
       envStop(c, k, base);
       // A skipped command follows its build.
       const failed = k.commands.filter((x) => x.exit !== 0 && !x.skipped);
-      const old = failed.filter((x) => sameFailure(x, base));
-      const allOld = failed.length > 0 && old.length === failed.length;
-      if (allOld && !c.db.query(Q.redBeforeSeen).get({ part: c.part.id, item })) {
+      const allSame = (b: readonly BaseRun[] | null) => failed.length > 0 && failed.every((x) => sameFailure(x, b));
+      const allOld = allSame(base);
+      if ((allOld || allSame(prior)) && !c.db.query(Q.redBeforeSeen).get({ part: c.part.id, item })) {
         patchStep(c.db, k.step, { redBefore: true });
         send(c, { type: "CHECKS_RED" }, { redBefore: true });
+        const why = allOld
+          ? "also failed on the part base."
+          : "failed with the same errors on the part base, when another app version ran it. The app did not run the part base again.";
         block(c, {
           kind: "question",
           cause: "red_before",
           step: k.step,
-          text: `Needs you: ${checkList(old)} of part ${c.part.ord} also failed on the part base. See why.${fileLockHint(old, platform, "Continue")}`,
+          text: `Needs you: ${checkList(failed)} of part ${c.part.ord} ${why} See why.${fileLockHint(failed, platform, "Continue")}`,
         });
       }
       if (tries >= fixTries) {
