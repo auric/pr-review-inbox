@@ -185,7 +185,7 @@ Line numbers of loop.ts, implement.ts, stream.ts, context-files.ts, tasks.ts, an
 5. Work rules (build-redesign.md section 7, item 3):
    - "Never skip, delete, or loosen a test to make it pass."
    - "Change a test only when the test is wrong. Say so in notes."
-   - "./context/baseline.md lists the checks that fail on the part base. Do not fix them. Name such a failure in notes."
+   - "./context/baseline.md lists the checks that fail on the part base and their error lines. Do not fix those failures. Name them in notes. Fix a failure with other error lines."
    - "Stop each background process that you started before you end the run."
 6. Questions, allow requests, and plan changes: today's lines (implement.ts:356, :388-389, :441).
 7. Result: "End the run when every open task is ticked and its tests pass, or when you need the user. Set done to true only then. List the IDs that you ticked in ticked."
@@ -855,8 +855,8 @@ syncParts sends one event per changed PR and ignores a refusal (gates.ts:86-88).
 | Pause | question with step null and the text PAUSED, plus pauseAsked and gates in memory | loop.ts:602-603, :807-818, :2609 | text match |
 | Pause after each task | question with step null | loop.ts:1384 | Continue clears it |
 | Slot wait | soft reason slot, a waiting step row, slotWaits in memory | loop.ts:604, :755-803 | It goes on by itself |
-| Setup mark | file in the worktree | loop.ts:1706-1726 | Setup runs when the mark is absent or stale |
-| Baseline | a check row with baseline | loop.ts:1261-1264 | Once per part |
+| Setup mark | file in the worktree | loop.ts setup | Setup runs when the mark is absent or stale. A mark with no hash keeps the setup files until the next green setup. |
+| Baseline | a check row with baseline, setupHash, and app | loop.ts baseRow | Once per part, and again on its own tree when it is changed |
 | Green gate at HEAD | check row head and commandsHash | checksDone loop.ts:1142-1151 | Skips the final checks |
 | Continue rule | StepDetail.checked and patch marks | workOf loop.ts:554-566; settle :1776-1787 | Keeps or resets the work |
 | Cut cause | step state, error kind, error text | cutBy loop.ts:571-582 | The time limit is a text match (:580) |
@@ -1027,7 +1027,7 @@ purpose is a new field of StepDetail.session, which section 5.3 already adds. Th
 | Guard | True when | Today's source |
 |---|---|---|
 | setup | the setup mark is absent or stale | loop.ts:1706-1709 |
-| baseline | no baseline row exists, and no Claude run ran yet | loop.ts:1261-1264 |
+| baseline | no baseline row exists, and no Claude run ran yet; or the newest baseline row is changed (another app build, setup list, or check list ran it), HEAD equals its head, and the worktree has no change but the app files (spec.md section 6.7, Baseline). The new row holds the current values, so the fact ends. | loop.ts factsOf, baseAgain |
 | follow | a waiting row of this part with kind instruct, or kind fix with item points or pushback | the instruct row of a send (loop.ts:2930-2933) |
 | run | the part is implementing, and it has open tasks or a cut build run | cutBy loop.ts:571-582 |
 | checks | the worktree holds work, or no green gate exists at HEAD | checksDone loop.ts:1142-1151 |
@@ -1065,7 +1065,7 @@ App-only commits need no review: the plan commit, the line-end repair, a clean m
 | building, judging | RUN_DONE | none | checking | tick check; the path check already ran (loop) |
 | building | RUN_OPEN | continuesLeft | idle | the run ended normally with open tasks. Log note "Continued by the app (n of 2)." on the run row; the next GO picks the phase, as after Continue (loop) |
 | building | RUN_OPEN | none | idle | reason unfinished, set at idle, so no WAIT follows (loop) |
-| fixing, following | RUN_DONE | unchanged | idle | fixing: reason question/no_change. following: result no_change, and the earlier reason comes back (loop) |
+| fixing, following | RUN_DONE | unchanged | idle | fixing: reason question/no_change, or red/check_env when each failed check had the same failure on the part base (spec.md section 6.7, Fix stops). following: result no_change, and the earlier reason comes back (loop) |
 | fixing, following | RUN_DONE | none | checking | as building |
 | building, fixing, judging, following | RUN_CUT | firstCut | the same state | one run with "Continue where you stopped." (loop) |
 | building, fixing, judging, following | RUN_CUT | none | idle | reason stuck/turns or stuck/time (loop) |

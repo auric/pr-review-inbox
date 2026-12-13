@@ -34,11 +34,13 @@ import {
   BUILT_PARTS,
   type CommandKind,
   DEFAULT_TEST_GLOBS,
+  EXCERPT_CUT,
   FAILURE_TAIL,
   type ImplementResult,
   type InstructCi,
   type InstructComments,
   type InstructDetail,
+  keptOutput,
   LARGE_REPOS_TEXT,
   limitText,
   OUTPUT_TAIL,
@@ -65,6 +67,7 @@ import {
   type UpdateDetail,
   updateDetail,
 } from "../../shared/task";
+import { APP_BUILD } from "../build";
 import { foundOf } from "../context/task-file";
 import { buildOf } from "../inbox/builds";
 import type { Live } from "../live";
@@ -85,7 +88,7 @@ import { type BranchRemote, type ContextFile, cachePath, locked, longPath, noUrl
 import { branchPrefixesOf, type Settings } from "../settings";
 import { askRow, changeOf, insertAssumed, moveAsk } from "./asks";
 import { buildShell, manifest, partRepoLines } from "./capabilities";
-import { CHECK_KINDS, type ChecksResult, checkStep, envFault } from "./checks";
+import { CHECK_KINDS, type ChecksResult, checkStep, EXCERPT_MAX, envFault, errorLines, excerptOf } from "./checks";
 import { addExternal, movedTasks, type NewExternal } from "./external";
 import { movedReason } from "./gitstate";
 import {
@@ -215,6 +218,7 @@ import {
   branchName,
   cardPath,
   deepestFirst,
+  dropSetupMark,
   firstFree,
   freeBranch,
   headOf,
@@ -233,7 +237,6 @@ import {
   resetWorktree,
   savePatch,
   setupHash,
-  setupMark,
   status,
   takenBranches,
   takeRemoteBranch,
@@ -431,14 +434,33 @@ export function tickApply(head: string, disk: string, moved: ReadonlySet<string>
 // part-session.md section 2.19: the Log note of a run that changed the card beyond its ticks.
 export const CARD_DROPPED = `Claude changed ${CARD_TICK} beyond its ticks. The app kept only the ticks.`;
 
-// One command of the checks on the part base (StepDetail.baseline). red: it did not exit with 0. id: null in a row from before
-// task-builder-v2.md section 6.2.
-export type BaseRun = { id: string | null; name: string; argv: string[]; red: boolean; timedOut: boolean };
+// One command of the checks on the part base (StepDetail.baseline). red: it did not exit with 0. errors: the error lines of its kept
+// output (checks.ts errorLines). id: null in a row from before task-builder-v2.md section 6.2.
+export type BaseRun = {
+  id: string | null;
+  name: string;
+  argv: string[];
+  red: boolean;
+  timedOut: boolean;
+  exit: number | null;
+  errors: string[];
+};
 type RunCommand = { id: string | null; name: string; argv: readonly string[] };
+type RunOutput = RunCommand & { exit: number | null; tail: string; excerpt?: string | undefined };
 // The rows of the checks on the part base. task-builder-v2.md section 6.3: a skipped row has no result of its own, so the base has no
 // run of that command.
 export const baseRuns = (commands: StepDetail["commands"]): BaseRun[] =>
-  commands.filter((x) => !x.skipped).map((x) => ({ id: x.id, name: x.name, argv: x.argv, red: x.exit !== 0, timedOut: x.timedOut }));
+  commands
+    .filter((x) => !x.skipped)
+    .map((x) => ({
+      id: x.id,
+      name: x.name,
+      argv: x.argv,
+      red: x.exit !== 0,
+      timedOut: x.timedOut,
+      exit: x.exit,
+      errors: errorLines(keptOutput(x)),
+    }));
 
 // A command of a later check against the run on the part base, by command ID (check-order.md fix 3). A base row without an ID matches
 // by name. same: the base ran the same argv. null: the base run has no such command.
@@ -446,17 +468,34 @@ export function onBase(c: RunCommand, base: readonly BaseRun[] | null) {
   const b = base?.find((x) => (x.id === null ? x.name === c.name : x.id === c.id));
   if (!b) return null;
   const same = b.argv.length === c.argv.length && b.argv.every((a, i) => a === c.argv[i]);
-  return { red: b.red, same, argv: b.argv, timedOut: b.timedOut };
+  return { ...b, same };
 }
 
-function beforeLine(c: RunCommand, base: readonly BaseRun[] | null): string[] {
+// spec.md section 6.7, Baseline: a failure is the failure of the part base when the base ran the same argv and failed with the same
+// exit code, and the output of c holds no error line that the base output lacks. An output with no error line is new, so a wrong
+// verdict costs a fix run and never hides a new failure.
+export function sameFailure(c: RunOutput, base: readonly BaseRun[] | null): boolean {
+  const b = onBase(c, base);
+  if (!b?.red || !b.same || b.exit !== c.exit) return false;
+  const now = errorLines(keptOutput(c));
+  const was = new Set(b.errors);
+  return now.length > 0 && now.every((e) => was.has(e));
+}
+
+// The marks of failure.md (spec.md section 6.7). Claude can copy a mark into its quote, so quoteFound drops it.
+const ON_BASE = "- On the part base: ";
+export const BASE_SAME = "Also red on the part base.";
+export const BASE_OTHER = "New. It failed on the part base too, but not with the same errors.";
+const BASE_GREEN = "New. It passed on the part base.";
+const BASE_GREEN_ARGV = "New. The command passed on the part base.";
+const BASE_MARKS = [BASE_SAME, BASE_OTHER, BASE_GREEN, BASE_GREEN_ARGV];
+
+function beforeLine(c: RunOutput, base: readonly BaseRun[] | null): string[] {
   const b = onBase(c, base);
   if (!b) return [];
-  if (b.red && b.same) return ["- On the part base: Also red on the part base."];
-  if (b.red) return [`- On the part base: the command \`${oneLine(b.argv.join(" "))}\` also failed on the part base.`];
-  return [
-    b.same ? "- On the part base: New. It passed on the part base." : "- On the part base: New. The command passed on the part base.",
-  ];
+  if (b.red && b.same) return [ON_BASE + (sameFailure(c, base) ? BASE_SAME : BASE_OTHER)];
+  if (b.red) return [`${ON_BASE}the command \`${oneLine(b.argv.join(" "))}\` also failed on the part base.`];
+  return [ON_BASE + (b.same ? BASE_GREEN : BASE_GREEN_ARGV)];
 }
 
 // part-session.md section 2.2, Guard: the reason why a run starts a new session, or null when it can resume the kept transcript. gates:
@@ -549,8 +588,9 @@ const madeOf = (before: ReadonlySet<string>, after: Seen) =>
     .sort();
 
 // context/failure.md of a fix step after red checks: the failed commands with the end of their output, each marked against the checks on
-// the part base. All tails together stay within FAILURE_TAIL (spec.md section 0, OUTPUT_TAIL: 32 KB sent to Claude). A repair run gets
-// the commands of a stored check row (fix-setup-checks.md section 5.2).
+// the part base. All outputs together stay within FAILURE_TAIL (spec.md section 0, OUTPUT_TAIL: 32 KB sent to Claude). An output that
+// is longer than its share shows the excerpt of the part that its end leaves out above the end (spec.md section 6.7, Excerpt). The
+// excerpt takes at most a quarter of the share. A repair run gets the commands of a stored check row (fix-setup-checks.md section 5.2).
 export function checkFailure(
   r: Extract<ChecksResult, { status: "ran" }> | { commands: StepDetail["commands"] },
   base: readonly BaseRun[] | null = null,
@@ -561,13 +601,16 @@ export function checkFailure(
   const out = [
     "# Check output",
     "",
-    "The app ran the approved commands after your run. These commands failed. Each shows the end of its output.",
+    "The app ran the approved commands after your run. These commands failed. Each shows the end of its output. A long output shows its first error lines above the end.",
     ...(skipped.length ? [`The app did not run ${skipped.join(", ")}, because a build failed.`] : []),
     "",
   ];
   for (const c of failed) {
-    const tail = Buffer.from(c.tail);
-    const text = tail.length > each ? tail.subarray(tail.length - each).toString() : c.tail;
+    const room = Math.min(EXCERPT_MAX, Math.floor(each / 4));
+    const tail = tailText(c.tail, each - room);
+    const rest = c.tail.slice(0, c.tail.length - tail.length);
+    const head = Buffer.byteLength(c.tail) > each || c.excerpt ? excerptOf(keptOutput({ excerpt: c.excerpt, tail: rest }), room) : null;
+    const text = head ? `${head}\n${EXCERPT_CUT}\n${tailText(c.tail, each - Buffer.byteLength(head))}` : tailText(c.tail, each);
     out.push(`## ${oneLine(c.name)}: ${c.exit === null ? "no exit code" : `exit ${c.exit}`} after ${c.ms} ms`, "");
     out.push(`- Command: ${oneLine(c.argv.join(" "))}`, ...beforeLine(c, base), "", indentBlock(text.trimEnd() || "(no output)"), "");
   }
@@ -581,20 +624,51 @@ const checkList = (list: readonly { name: string }[]) => {
 };
 
 // task-builder-v2.md section 6.3: Claude's quote of a fault outside the code counts only when the output of a failed command that ran
-// holds it. Both sides get CRLF to LF and an ANSI strip, as the quote check of PS7a.
+// holds it. Both sides get CRLF to LF and an ANSI strip, as the quote check of PS7a. The output is the excerpt and the tail. A failure.md
+// mark at the end of the quote goes. A quote that one output holds as it is counts. Else a quote with "..." or "…" counts when each part,
+// of at least QUOTE_PART_MIN characters, is in one output in order.
 export const QUOTE_LOST =
   "Claude says that the checks fail outside the code, but the check output does not hold its quote. The fixes go on.";
-export function quoteFound(quote: string, commands: readonly { tail: string }[]): boolean {
+export const QUOTE_LOST_END = "Claude says that the checks fail outside the code, but the check output does not hold its quote.";
+export const QUOTE_PART_MIN = 8;
+export function quoteFound(quote: string, commands: readonly { tail: string; excerpt?: string | undefined }[]): boolean {
   const norm = (s: string) => Bun.stripANSI(s.replaceAll("\r\n", "\n"));
-  const q = norm(quote).trim();
-  return q !== "" && commands.some((c) => norm(c.tail).includes(q));
+  let q = norm(quote).trim();
+  for (const m of BASE_MARKS)
+    for (const end of [`(${m})`, m])
+      if (q.endsWith(end) && q.length > end.length) {
+        q = q.slice(0, -end.length).trim();
+        break;
+      }
+  if (!q) return false;
+  const texts = commands.map((c) => norm(keptOutput(c)));
+  if (texts.some((t) => t.includes(q))) return true;
+  const parts = q.split(/\.\.\.|…/).map((p) => p.trim());
+  const kept = parts.filter(Boolean);
+  if (parts.length < 2 || !kept.length || kept.some((p) => p.length < QUOTE_PART_MIN)) return false;
+  return texts.some((text) => {
+    let at = 0;
+    for (const p of kept) {
+      const i = text.indexOf(p, at);
+      if (i < 0) return false;
+      at = i + p.length;
+    }
+    return true;
+  });
 }
 
 // The error texts of a file that Windows holds locked: Win32 ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) as Python and
-// Windows print them, and the Node and Bun codes. Antivirus scans of new files cause them. A run again often passes.
-const FILE_LOCK = /access is denied|\bWinError (?:5|32)\b|being used by another process|\bEBUSY\b|EPERM: operation not permitted, rename/i;
-export function fileLockHint(commands: readonly { tail: string }[], platform: NodeJS.Platform, again: string): string {
-  if (platform !== "win32" || !commands.some((c) => FILE_LOCK.test(c.tail))) return "";
+// Windows print them, and the Node and Bun codes. Antivirus scans of new files cause them. A run again often passes. The C runtime maps
+// both Win32 codes to EACCES (errno 13), so a Python open() prints "[Errno 13] Permission denied: '<file>'". The plain C library text
+// counts only with a file: a quoted name after it, or a path with a slash before it. "git@host: Permission denied (publickey)" has none.
+const FILE_LOCK =
+  /access is denied|\bWinError (?:5|32)\b|being used by another process|\bEBUSY\b|EPERM: operation not permitted, rename|\[Errno 13\] Permission denied|Permission denied: ['"]|[\\/][^\s:'"]*: Permission denied/i;
+export function fileLockHint(
+  commands: readonly { tail: string; excerpt?: string | undefined }[],
+  platform: NodeJS.Platform,
+  again: string,
+): string {
+  if (platform !== "win32" || !commands.some((c) => FILE_LOCK.test(keptOutput(c)))) return "";
   return ` Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "${again}".`;
 }
 
@@ -1465,14 +1539,26 @@ export function createLoop(opts: LoopOptions) {
     return line ? { files, line } : null;
   }
 
-  // part-session.md section 2.3 item 5: context/baseline.md, the checks that failed on the part base.
+  // part-session.md section 2.3 item 5: context/baseline.md, the checks that failed on the part base, each with its first error lines
+  // (spec.md section 6.7, Baseline). A stale baseline counts as not run.
   function baselineFile(c: Ctx): ContextFile {
     const base = baselineOf(c);
     const red = (base ?? []).filter((b) => b.red);
     const lines = !base
-      ? ["The app did not run the checks on the part base."]
+      ? [
+          baseRow(c)
+            ? "The checks on the part base ran with another app version or other setup commands. The app does not compare with them."
+            : "The app did not run the checks on the part base.",
+        ]
       : red.length
-        ? red.map((b) => `- ${oneLine(b.name)}: \`${oneLine(b.argv.join(" "))}\``)
+        ? [
+            ...red.flatMap((b) => [
+              `- ${oneLine(b.name)}: \`${oneLine(b.argv.join(" "))}\``,
+              ...b.errors.slice(0, 3).map((e) => `  - Error on the part base: \`${oneLine(e)}\``),
+            ]),
+            "",
+            "A failure with other error lines is new.",
+          ]
         : ["No check failed on the part base."];
     return { name: "baseline.md", text: ["# Checks that fail on the part base", "", ...lines, ""].join("\n") };
   }
@@ -1909,7 +1995,13 @@ export function createLoop(opts: LoopOptions) {
         onChange: () => changed(c.id),
       });
       const made = r.status === "ran" ? madeOf(before, await seen(c.trees, true)) : [];
-      if (r.status === "ran") patchStep(c.db, r.step, { head, commandsHash: checksHash(c, kinds), made });
+      if (r.status === "ran")
+        patchStep(c.db, r.step, {
+          head,
+          commandsHash: checksHash(c, kinds),
+          made,
+          ...(baseline && { setupHash: checksHash(c, ["setup"]), app: APP_BUILD }),
+        });
       changed(c.id);
       if (r.status === "refused") block(c, { kind: "error", cause: "app", step: r.step, text: `Needs you: ${r.reason}` });
       if (r.commands.some((x) => x.stopped)) throw new Halt();
@@ -2166,11 +2258,28 @@ export function createLoop(opts: LoopOptions) {
     });
   }
 
-  // The checks on the part base (spec.md section 6.7, Baseline), or null before they ran.
-  function baselineOf(c: Ctx): BaseRun[] | null {
+  // The newest baseline row of the part (spec.md section 6.7, Baseline). stale: another app build or setup list ran it. changed: stale,
+  // or another check list ran it. A changed check command is compared by its argv (onBase), so the rest of the row still counts. null:
+  // no baseline ran.
+  function baseRow(c: Ctx): { detail: StepDetail; stale: boolean; changed: boolean } | null {
     const r = c.db.query(Q.baseline).get({ part: c.part.id }) as { detail_json: string } | null;
     if (!r) return null;
-    return baseRuns(stepDetail.parse(JSON.parse(r.detail_json)).commands);
+    const detail = stepDetail.parse(JSON.parse(r.detail_json));
+    const stale = detail.app !== APP_BUILD || detail.setupHash !== checksHash(c, ["setup"]);
+    return { detail, stale, changed: stale || detail.commandsHash !== checksHash(c, CHECK_KINDS) };
+  }
+
+  // The checks on the part base (spec.md section 6.7, Baseline), or null before they ran. A stale run counts as not run.
+  function baselineOf(c: Ctx): BaseRun[] | null {
+    const r = baseRow(c);
+    return r && !r.stale ? baseRuns(r.detail.commands) : null;
+  }
+
+  // spec.md section 6.7, Baseline: a changed baseline runs again only on the tree that it ran on: its HEAD with no change but the app
+  // files. The new row records the current values, so the fact ends.
+  async function baseAgain(c: Ctx): Promise<boolean> {
+    const r = baseRow(c);
+    return !!r?.changed && r.detail.head !== null && r.detail.head === (await headOf(c.wt)) && (await clean(c));
   }
 
   // task-builder-v2.md section 6.3 (app facts only): a check that did not start, or that reached its time limit on the part base too, is
@@ -2187,9 +2296,9 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // part-session.md section 2.6 items 3 and 4: the gate. Red checks start at most "Test-fix tries" fix runs (AC-B11). The value is read
-  // when the checks first go red. check-fix.md items 1 and 3: red checks that all failed on the part base too stop once per item, and a
-  // fix run that changes no file stops too. The base run tells only that the same argv failed, not why: a base with no test fails too.
-  // So Continue lets the fixes run. The phase is checking at the start and at the end. Returns the green check row.
+  // when the checks first go red. check-fix.md items 1 and 3: red checks that all failed on the part base too, with the same failure
+  // (sameFailure), stop once per item, and a fix run that changes no file stops too. The error lines do not tell the cause: a base with
+  // no test fails too. So Continue lets the fixes run. The phase is checking at the start and at the end. Returns the green check row.
   async function greenOrFix(
     c: Ctx,
     item: string,
@@ -2204,18 +2313,16 @@ export function createLoop(opts: LoopOptions) {
       envStop(c, k, base);
       // A skipped command follows its build.
       const failed = k.commands.filter((x) => x.exit !== 0 && !x.skipped);
-      const old = failed.filter((x) => {
-        const b = onBase(x, base);
-        return b?.red === true && b.same;
-      });
-      if (failed.length && old.length === failed.length && !c.db.query(Q.redBeforeSeen).get({ part: c.part.id, item })) {
+      const old = failed.filter((x) => sameFailure(x, base));
+      const allOld = failed.length > 0 && old.length === failed.length;
+      if (allOld && !c.db.query(Q.redBeforeSeen).get({ part: c.part.id, item })) {
         patchStep(c.db, k.step, { redBefore: true });
         send(c, { type: "CHECKS_RED" }, { redBefore: true });
         block(c, {
           kind: "question",
           cause: "red_before",
           step: k.step,
-          text: `Needs you: ${checkList(old)} of part ${c.part.ord} also failed on the part base. See why.`,
+          text: `Needs you: ${checkList(old)} of part ${c.part.ord} also failed on the part base. See why.${fileLockHint(old, platform, "Continue")}`,
         });
       }
       if (tries >= fixTries) {
@@ -2237,24 +2344,39 @@ export function createLoop(opts: LoopOptions) {
       });
       // task-builder-v2.md section 6.3: an env cause with a quote that the output holds stops the tries. An env report changes no file.
       const cause = r.result.checkCause;
+      const found = cause !== null && quoteFound(cause.quote, failed);
+      const lock = fileLockHint(failed, platform, "Run the checks again");
       if (cause?.cause === "env") {
-        if (quoteFound(cause.quote, failed))
+        if (found)
           block(c, {
             kind: "red",
             cause: "check_env",
             step: r.step,
-            text: `Needs you: Claude says that the checks of part ${c.part.ord} fail outside the code: "${oneLine(cause.quote)}". Fix the computer or the command, then run the checks again.${fileLockHint(failed, platform, "Run the checks again")}`,
+            text: `Needs you: Claude says that the checks of part ${c.part.ord} fail outside the code: "${oneLine(cause.quote)}". Fix the computer or the command, then run the checks again.${lock}`,
           });
-        patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, QUOTE_LOST] });
+        const goesOn = !r.unchanged && tries + 1 < fixTries;
+        patchStep(c.db, r.step, { notes: [...stepDetailOf(c.db, r.step).notes, goesOn ? QUOTE_LOST : QUOTE_LOST_END] });
       }
       if (r.unchanged) {
         send(c, { type: "RUN_DONE" }, { unchanged: true });
-        block(c, {
-          kind: "question",
-          cause: "no_change",
-          step: r.step,
-          text: `Needs you: the fix run of part ${c.part.ord} changed no file. See why.`,
-        });
+        // Each failure is the failure of the part base, so no code change of this part fixes it.
+        const says = found && cause ? ` Claude says: "${oneLine(cause.quote)}".` : "";
+        block(
+          c,
+          allOld
+            ? {
+                kind: "red",
+                cause: "check_env",
+                step: r.step,
+                text: `Needs you: the checks of part ${c.part.ord} also fail on the part base, and Claude changed no file.${says} Fix the computer or the command, then run the checks again.${lock}`,
+              }
+            : {
+                kind: "question",
+                cause: "no_change",
+                step: r.step,
+                text: `Needs you: the fix run of part ${c.part.ord} changed no file. See why.`,
+              },
+        );
       }
       send(c, { type: "RUN_DONE" });
       k = await checks(c, item);
@@ -2920,46 +3042,57 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // spec.md section 6.7: the setup commands run before the first step in a worktree, and again when the mark of the worktree does not
-  // hold the hash of the current list. A reset that removed a file of the green setup deletes the mark (resetWorktree), and so does a
-  // reset after a setup that changed a tracked path, and "Run setup again". A failed run leaves no mark, so the next build runs setup again.
+  // hold the hash of the current list. A reset that removed a file of the green setup drops the mark (resetWorktree), and so does a
+  // reset after a setup that changed a tracked path, and "Run setup again". A failed or stopped run leaves a mark with no hash, so the
+  // next build runs setup again. fix-setup-checks.md section 4.2: the mark keeps the new untracked files of each setup run while they
+  // exist. A run again finds the files of the run before it in git status at its start, so only the old mark names them.
   async function setup(c: Ctx) {
     const list = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
     const hash = setupHash(list);
-    if (readSetupMark(c.wt)?.hash === hash) return;
-    rmSync(setupMark(c.wt), { force: true });
+    const mark = readSetupMark(c.wt);
+    if (mark?.hash === hash) return;
+    const old = new Set(mark?.files ?? []);
+    dropSetupMark(c.wt);
     const untracked = async () => (await status(c.wt)).filter((e) => e.xy === "??").map((e) => e.path);
     const before = new Set(await untracked());
-    if (list.length) {
-      const r = await checks(c, "setup", ["setup"]);
-      // The Task view offers "Change the time limit" for a red setup step with a command that reached its time limit.
-      const late = r.status === "ran" ? r.commands.find((x) => x.timedOut) : undefined;
-      if (late)
-        block(c, {
-          kind: "red",
-          cause: "setup_time",
-          step: r.step,
-          text: `Needs you: the setup command "${oneLine(late.name)}" of part ${c.part.ord} reached its time limit of ${limitText(late.timeoutSec ?? 0)}.`,
-        });
-      if (!r.green)
-        block(c, {
-          kind: "red",
-          cause: "setup",
-          step: r.step,
-          text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.${fileLockHint(
-            r.commands.filter((x) => x.exit !== 0 && !x.skipped),
-            platform,
-            "Run setup again",
-          )}`,
-        });
+    const files = async () => (await untracked()).filter((p) => !before.has(p) || old.has(p));
+    let green = false;
+    try {
+      if (list.length) {
+        const r = await checks(c, "setup", ["setup"]);
+        // The Task view offers "Change the time limit" for a red setup step with a command that reached its time limit.
+        const late = r.status === "ran" ? r.commands.find((x) => x.timedOut) : undefined;
+        if (late)
+          block(c, {
+            kind: "red",
+            cause: "setup_time",
+            step: r.step,
+            text: `Needs you: the setup command "${oneLine(late.name)}" of part ${c.part.ord} reached its time limit of ${limitText(late.timeoutSec ?? 0)}.`,
+          });
+        if (!r.green)
+          block(c, {
+            kind: "red",
+            cause: "setup",
+            step: r.step,
+            text: `Needs you: the setup commands of part ${c.part.ord} failed. See why.${fileLockHint(
+              r.commands.filter((x) => x.exit !== 0 && !x.skipped),
+              platform,
+              "Run setup again",
+            )}`,
+          });
+      }
+      // A run again without a reset can write the same bytes, so its own made is empty. The setup rows after the restart mark still name
+      // the tracked paths that a reset would restore.
+      const dirtyNow = new Set(await dirty(c.trees));
+      const setupMade = (c.db.query(Q.setupMade).all({ part: c.part.id }) as { made: string | null }[]).flatMap((x) =>
+        x.made ? (JSON.parse(x.made) as string[]) : [],
+      );
+      const tracked = [...new Set(setupMade)].filter((p) => dirtyNow.has(p)).sort();
+      writeSetupMark(c.wt, { hash, files: await files(), changed: tracked });
+      green = true;
+    } finally {
+      if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
     }
-    // A run again without a reset can write the same bytes, so its own made is empty. The setup rows after the restart mark still name the
-    // tracked paths that a reset would restore.
-    const dirtyNow = new Set(await dirty(c.trees));
-    const setupMade = (c.db.query(Q.setupMade).all({ part: c.part.id }) as { made: string | null }[]).flatMap((x) =>
-      x.made ? (JSON.parse(x.made) as string[]) : [],
-    );
-    const tracked = [...new Set(setupMade)].filter((p) => dirtyNow.has(p)).sort();
-    writeSetupMark(c.wt, { hash, files: (await untracked()).filter((p) => !before.has(p)), changed: tracked });
   }
 
   // part-session.md sections 2.3 and 2.6: the build run of the open tasks. Done true with every open task ticked goes to the gate. Else
@@ -3014,7 +3147,7 @@ export function createLoop(opts: LoopOptions) {
       ...NO_FACTS,
       repair: c.db.query(Q.repair).get({ part: c.part.id }) !== null,
       setup: readSetupMark(c.wt)?.hash !== setupHash(setups),
-      baseline: !c.db.query(Q.started).get({ part: c.part.id }),
+      baseline: !c.db.query(Q.started).get({ part: c.part.id }) || (await baseAgain(c)),
       follow,
       run: c.part.state === "implementing" && openTasks(c).length > 0,
       checks: !(await gateDone(c)),
@@ -3264,7 +3397,10 @@ export function createLoop(opts: LoopOptions) {
       const b = kindOf.get(x.id ?? "") === "setup" ? null : onBase(x, base);
       if (!b) return "not run";
       if (!b.red) return "green";
-      return b.same ? "red with the same argument list" : `red with \`${JSON.stringify(b.argv)}\``;
+      if (!b.same) return `red with \`${JSON.stringify(b.argv)}\``;
+      return sameFailure(x, base)
+        ? "red with the same argument list and the same errors"
+        : "red with the same argument list, but not with the same errors";
     };
     const lines = [
       "# Find why a command fails",
@@ -4184,7 +4320,7 @@ export function createLoop(opts: LoopOptions) {
       cachePath(longPath(dataDir), { project: t.project, repo: t.repo, id }),
       join(partDir(dataDir, db, id, part.ord), "repo"),
     );
-    if (admin) rmSync(setupMark({ admin } as Worktree), { force: true });
+    if (admin) dropSetupMark({ admin } as Worktree);
     if (b) goOnReason(db, t, b, true);
     else {
       bump(db, id, t.version);

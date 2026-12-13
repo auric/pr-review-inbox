@@ -528,6 +528,14 @@ export function readSetupMark(wt: Worktree): SetupMark | null {
 export const writeSetupMark = (wt: Worktree, mark: { hash: string; files: string[]; changed?: string[] }) =>
   writeFileSync(setupMark(wt), JSON.stringify(mark));
 
+// Setup runs again, but its files stay app files: the mark keeps them with no hash (fix-setup-checks.md section 4.2). A reset that cleans
+// the worktree removes the mark instead, because git clean removed those files.
+export function dropSetupMark(wt: Worktree) {
+  const files = readSetupMark(wt)?.files ?? [];
+  if (files.length) writeSetupMark(wt, { hash: "", files });
+  else rmSync(setupMark(wt), { force: true });
+}
+
 // sha256 of the setup commands in run order, argv and timeout of each (spec.md section 6.7). A changed list runs setup again.
 export const setupHash = (list: readonly Pick<TaskCommand, "argv" | "timeoutSec">[]) =>
   createHash("sha256")

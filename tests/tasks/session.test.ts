@@ -301,7 +301,7 @@ describe("the build run (part-session.md sections 2.3, 2.4, and 2.6)", () => {
         "For each task, write or change its tests first. Then change the code.",
         "Never skip, delete, or loosen a test to make it pass.",
         "Change a test only when the test is wrong. Say so in notes.",
-        "./context/baseline.md lists the checks that fail on the part base. Do not fix them. Name such a failure in notes.",
+        "./context/baseline.md lists the checks that fail on the part base and their error lines. Do not fix those failures. Name them in notes. Fix a failure with other error lines.",
         "End the run when every open task is ticked and its tests pass, or when you need the user. Set done to true only then. List the IDs that you ticked in ticked.",
         "- Mode: build",
       ])

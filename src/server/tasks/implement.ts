@@ -85,6 +85,7 @@ import {
   clearNone,
   commitStep,
   deepestFirst,
+  dropSetupMark,
   gitFileOk,
   gitLinkOk,
   headOf,
@@ -99,6 +100,7 @@ import {
   partDir,
   patchFile,
   type RepoTree,
+  readSetupMark,
   removeUnder,
   removeWorktree,
   resetTrees,
@@ -108,7 +110,6 @@ import {
   type StatusEntry,
   savePatch,
   savePatchSync,
-  setupMark,
   status,
   statusSync,
   taskDir,
@@ -492,7 +493,7 @@ async function undoPaths(wt: Worktree, problems: readonly PathProblem[], ignored
     paths.filter((p) => !p.startsWith("../")),
   );
   const gone = new Set(ignored);
-  if (paths.some((p) => gone.has(p))) rmSync(setupMark(wt), { force: true });
+  if (paths.some((p) => gone.has(p))) dropSetupMark(wt);
 }
 
 // The full reset in every repository: saves a patch per changed worktree first, removes the files outside repo/, then resets deepest
@@ -1079,7 +1080,7 @@ export function implementPrompt(
     ? [
         "Never skip, delete, or loosen a test to make it pass.",
         "Change a test only when the test is wrong. Say so in notes.",
-        "./context/baseline.md lists the checks that fail on the part base. Do not fix them. Name such a failure in notes.",
+        "./context/baseline.md lists the checks that fail on the part base and their error lines. Do not fix those failures. Name them in notes. Fix a failure with other error lines.",
         ...(shell ? ["Stop each background process that you started before you end the run."] : []),
       ]
     : [];
@@ -1361,7 +1362,10 @@ export async function commitTask(i: {
   const found = i.asIs
     ? new Map<string, Awaited<ReturnType<typeof newFiles>>>()
     : await claimedFiles(i.db, i.part, i.wt.dir, trees ? deepestFirst(trees).flatMap((t) => (t.wt ? [t.wt] : [])) : [i.wt], i.own ?? []);
-  const add = new Map([...found].map(([repo, f]) => [repo, f.add] as const));
+  // fix-setup-checks.md section 4.2: a new file of the setup mark stays out, also when a Claude step wrote it.
+  const setupFiles = new Set(readSetupMark(i.wt)?.files ?? []);
+  const setupOut = found.get(i.wt.repo)?.add.filter((p) => setupFiles.has(p)) ?? [];
+  const add = new Map([...found].map(([repo, f]) => [repo, repo === i.wt.repo ? f.add.filter((p) => !setupFiles.has(p)) : f.add] as const));
   const check = trees
     ? (await treeCheck(trees, { allow: i.allow, add })).check
     : await pathCheck(i.wt, { allow: i.allow, add: add.get(i.wt.repo) ?? [] });
@@ -1415,6 +1419,7 @@ export async function commitTask(i: {
   const last = await headOf(i.wt);
   const made = await commitStep(i.wt, i.message, i.who, add.get(i.wt.repo) ?? [], !i.asIs, keepIn(""));
   if (!made && !subs.length) return { status: "empty" };
+  kept.push(...setupOut);
   kept.sort();
   const keptNote = kept.length
     ? `Not committed: ${kept.length} ${kept.length === 1 ? "file" : "files"} that your setup or check commands changed (${kept.slice(0, 3).join(", ")}${kept.length > 3 ? ` and ${kept.length - 3} more` : ""}).`

@@ -8,7 +8,15 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
-import { type CommandKind, limitText, OUTPUT_TAIL, type StepDetail, TASK_CACHE_ENV, type TaskCommand } from "../../shared/task";
+import {
+  type CommandKind,
+  EXCERPT_CUT,
+  limitText,
+  OUTPUT_TAIL,
+  type StepDetail,
+  TASK_CACHE_ENV,
+  type TaskCommand,
+} from "../../shared/task";
 import { log } from "../log";
 import { removePath } from "../remove";
 import { childEnv, contain, killTree, RUN_MARKER } from "../review/claude";
@@ -95,6 +103,148 @@ function tailBuffer(max: number) {
   };
 }
 
+// spec.md section 6.7, Excerpt: an error line of a command output, after errorKey. Each pattern follows a documented format: MSBuild
+// and VC "<origin>: error <code>: <text>", GCC, Clang, and Rust "error:" and "error[E0308]:", Node "Error:", git "fatal:", a Python
+// traceback with its last line "<Name>Error: <text>", GNU make "*** [<target>] Error <n>", pytest and ctest "FAILED", go test
+// "--- FAIL:", GoogleTest "[  FAILED  ]", Jest "FAIL <file>", the ESLint stylish "<line>:<col>  error", and the C library text of
+// EACCES. A bare "error" also matches "0 Error(s)", "-Werror", and file names.
+const ERROR_LINES = [
+  /\berror(?:\[[A-Z]\d+\]| [A-Za-z]+\d+)?\s*:/i,
+  /\*\*\* \[[^\]]*\] Error \d+/,
+  /^fatal:/,
+  /^Traceback \(most recent call last\):/,
+  /^(?:[A-Za-z_][\w.]*\.)?[A-Za-z_]*(?:Error|Exception)(?::|$)/,
+  /^(?:--- )?FAIL\b|\bFAILED\b/,
+  /^\d+:\d+\s+error\s/,
+  /\bPermission denied\b/,
+];
+// One output line without ANSI codes, the node prefix "<n>>" of a parallel MSBuild, runs of white space, and the time at the end of a
+// test result line: GoogleTest "(3 ms)", go test "(0.01s)", and Jest "(5.123 s)". The time changes from run to run.
+export const errorKey = (line: string) =>
+  Bun.stripANSI(line)
+    .trim()
+    .replace(/^\d+>\s*/, "")
+    .replace(/\s+/g, " ")
+    .replace(/ ?\(\d+(?:\.\d+)? ?m?s\)$/, "");
+export const isErrorLine = (line: string) => {
+  const k = errorKey(line);
+  return ERROR_LINES.some((r) => r.test(k));
+};
+// The distinct error lines of an output, as errorKey gives them.
+export const errorLines = (text: string) => [...new Set(text.replaceAll("\r\n", "\n").split("\n").filter(isErrorLine).map(errorKey))];
+
+export const EXCERPT_MAX = 8 * 1024;
+export const EXCERPT_WINDOWS = 3;
+export const EXCERPT_LINES = 20;
+
+// A line around an error line keeps at most this many bytes, so one long line does not take the room of the error lines.
+const CONTEXT_LINE_MAX = 1024;
+// text cut to max bytes.
+const cut = (text: string, max: number) => {
+  const b = Buffer.from(text);
+  return b.length <= max ? text : b.subarray(0, max).toString();
+};
+
+// The first EXCERPT_WINDOWS error lines of a stream of lines, each with EXCERPT_LINES lines before and after, within max bytes. An error
+// line inside a window keeps the window open. The error line that opens a window comes first, and the lines before it take the room that
+// is left. A window keeps the byte offset of its first line.
+export function excerptLines(max = EXCERPT_MAX) {
+  const windows: { at: number; lines: string[] }[] = [];
+  let ring: { at: number; text: string }[] = [];
+  let open: (typeof windows)[number] | null = null;
+  let after = 0;
+  let at = 0;
+  let room = max;
+  const take = (text: string, limit: number) => {
+    const t = cut(text, Math.min(limit, room));
+    room = Math.max(0, room - Buffer.byteLength(t) - 1);
+    return t;
+  };
+  return {
+    // bytes: the bytes of the line with its line end.
+    line(text: string, bytes: number) {
+      const start = at;
+      at += bytes;
+      if (room === 0) return;
+      const hit = isErrorLine(text);
+      if (open) {
+        open.lines.push(take(text, hit ? max : CONTEXT_LINE_MAX));
+        after = hit ? EXCERPT_LINES : after - 1;
+        if (after === 0) open = null;
+        return;
+      }
+      if (hit && windows.length < EXCERPT_WINDOWS) {
+        const own = take(text, max);
+        const before: string[] = [];
+        let first = start;
+        for (let k = ring.length - 1; k >= 0 && room > 0; k--) {
+          const r = ring[k] as (typeof ring)[number];
+          if (Math.min(Buffer.byteLength(r.text), CONTEXT_LINE_MAX) + 1 > room) break;
+          before.unshift(take(r.text, CONTEXT_LINE_MAX));
+          first = r.at;
+        }
+        open = { at: first, lines: [...before, own] };
+        windows.push(open);
+        ring = [];
+        after = EXCERPT_LINES;
+        return;
+      }
+      ring.push({ at: start, text });
+      if (ring.length > EXCERPT_LINES) ring.shift();
+    },
+    // true: no later line can go into the excerpt.
+    full: () => room === 0 || (windows.length >= EXCERPT_WINDOWS && open === null),
+    // The windows that start before the byte offset before, joined by EXCERPT_CUT. null: none.
+    text(before = Number.POSITIVE_INFINITY): string | null {
+      const kept = windows.filter((w) => w.at < before).map((w) => w.lines.join("\n"));
+      return kept.length ? kept.join(`\n${EXCERPT_CUT}\n`) : null;
+    },
+  };
+}
+
+// The excerpt of a text, as runCommand keeps it from a stream.
+export function excerptOf(text: string, max = EXCERPT_MAX): string | null {
+  const e = excerptLines(max);
+  for (const l of text.split("\n")) e.line(l.replace(/\r$/, ""), Buffer.byteLength(l) + 1);
+  return e.text();
+}
+
+// Feeds the lines of a byte stream to an excerpt. A line ends at LF. A line keeps at most EXCERPT_MAX bytes, so an output with no LF,
+// such as a progress bar with CR, holds no more memory. The splitter stops when the excerpt is full.
+function lineSplitter(e: ReturnType<typeof excerptLines>) {
+  let rest: Uint8Array[] = [];
+  let kept = 0;
+  let size = 0;
+  const decoder = new TextDecoder();
+  const part = (b: Uint8Array) => {
+    size += b.length;
+    if (kept >= EXCERPT_MAX) return;
+    const s = b.slice(0, EXCERPT_MAX - kept);
+    rest.push(s);
+    kept += s.length;
+  };
+  const flush = () => {
+    e.line(decoder.decode(Buffer.concat(rest)).replace(/\r$/, ""), size + 1);
+    rest = [];
+    kept = 0;
+    size = 0;
+  };
+  return {
+    add(c: Uint8Array) {
+      let from = 0;
+      for (let i = c.indexOf(10); i !== -1 && !e.full(); i = c.indexOf(10, from)) {
+        part(c.subarray(from, i));
+        flush();
+        from = i + 1;
+      }
+      if (!e.full() && from < c.length) part(c.subarray(from));
+    },
+    end() {
+      if (size && !e.full()) flush();
+    },
+  };
+}
+
 async function pump(stream: ReadableStream<Uint8Array>, add: (c: Uint8Array) => void) {
   const r = stream.getReader();
   for (let c = await r.read(); !c.done; c = await r.read()) add(c.value);
@@ -117,11 +267,19 @@ export async function runCommand(
 ): Promise<CommandResult> {
   const started = performance.now();
   const base = { id: cmd.id ?? null, name: cmd.name, argv: cmd.argv, running: false, skipped: false, timeoutSec: cmd.timeoutSec };
-  const done = (exit: number | null, tail: string, timedOut = false, stopped = false, notRun: string | null = null): CommandResult => ({
+  const done = (
+    exit: number | null,
+    tail: string,
+    timedOut = false,
+    stopped = false,
+    notRun: string | null = null,
+    excerpt: string | null = null,
+  ): CommandResult => ({
     ...base,
     exit,
     ms: Math.round(performance.now() - started),
     tail,
+    ...(excerpt !== null && { excerpt }),
     notRun,
     timedOut,
     stopped,
@@ -129,7 +287,11 @@ export async function runCommand(
   if (o.signal?.aborted) return done(null, "The app stopped the checks before this command.", false, true);
   const prog = program(cmd.argv[0] as string, o.cwd, o.env);
   if ("error" in prog) return done(null, prog.error, false, false, prog.reason);
-  const out = tailBuffer(o.tailBytes ?? OUTPUT_TAIL);
+  const max = o.tailBytes ?? OUTPUT_TAIL;
+  const out = tailBuffer(max);
+  const excerpt = excerptLines();
+  const lines = lineSplitter(excerpt);
+  let total = 0;
   const marker = crypto.randomUUID();
   const spawn = () =>
     Bun.spawn([prog.path, ...cmd.argv.slice(1)], {
@@ -163,6 +325,8 @@ export async function runCommand(
   let fresh = false;
   const add = (c: Uint8Array) => {
     out.add(c);
+    lines.add(c);
+    total += c.length;
     fresh = true;
   };
   const live = o.onOutput
@@ -191,7 +355,10 @@ export async function runCommand(
     : stopped
       ? "\n[The app stopped the command.]\n"
       : "";
-  return done(timedOut || stopped ? null : code, out.text() + note, timedOut, stopped);
+  lines.end();
+  // A window that starts inside the kept tail is in the tail already.
+  const head = total > max ? excerpt.text(total - max) : null;
+  return done(timedOut || stopped ? null : code, out.text() + note, timedOut, stopped, null, head);
 }
 
 export type ChecksInput = {

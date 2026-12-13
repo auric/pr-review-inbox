@@ -247,6 +247,11 @@ export const BASE_CHECK_AGE_MS = 60_000;
 export const MERGE_CONFLICTED = "CONFLICTED";
 export const OUTPUT_TAIL = 64 * 1024;
 export const FAILURE_TAIL = 32 * 1024;
+// spec.md section 6.7, Excerpt: the cut line between the excerpt windows and the tail of a command output.
+export const EXCERPT_CUT = "[The app cut the output here.]";
+// The kept output of a command: the excerpt above the tail.
+export const keptOutput = (c: { tail: string; excerpt?: string | undefined }) =>
+  c.excerpt ? `${c.excerpt}\n${EXCERPT_CUT}\n${c.tail}` : c.tail;
 
 export const sizeRank = (s: TaskSize) => TASK_SIZES.indexOf(s);
 
@@ -903,6 +908,9 @@ export const stepDetail = z.object({
         exit: z.number().int().nullable(),
         ms: z.number(),
         tail: z.string(),
+        // spec.md section 6.7, Excerpt: the first error lines of an output that is longer than OUTPUT_TAIL, from the part that tail does
+        // not hold. Absent: the tail holds the whole output, or the row is older.
+        excerpt: z.string().optional(),
         // The reason when the command never started, such as "Not found: .venv/bin/python". null: it started.
         notRun: z.string().nullable().default(null),
         // task-builder-v2.md section 6.2: the app did not start the command, because a build before it failed. notRun names the build.
@@ -931,7 +939,12 @@ export const stepDetail = z.object({
   expectRed: z.boolean().default(false),
   // The checks on the part base before the first Claude step of the part. The fix steps compare with them (spec.md section 6.7).
   baseline: z.boolean().default(false),
-  // The app stopped at these checks, because each failing command failed on the part base too. Continue then lets the fix steps run.
+  // A baseline row (spec.md section 6.7, Baseline): the setupHash of the setup commands and APP_BUILD of the app that ran it. null: an
+  // older row. The row is stale when either value or commandsHash differs now.
+  setupHash: z.string().nullable().default(null),
+  app: z.string().nullable().default(null),
+  // The app stopped at these checks, because each failing command had the same failure on the part base. Continue then lets the fix
+  // steps run.
   redBefore: z.boolean().default(false),
   // A check step that started on a clean worktree: its HEAD, and the setupHash of its command list. The final checks skip on a green
   // record with both equal (spec.md section 6.7). null: the worktree had changes, or the row is older.

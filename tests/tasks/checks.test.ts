@@ -12,11 +12,33 @@ import { join } from "node:path";
 import { writeConfig } from "../../src/server/config";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { CHECK_KINDS, checkEnv, checkStep, envFault, hostProgram, runChecks, runCommand } from "../../src/server/tasks/checks";
-import { type BaseRun, baseRuns, checkFailure, fileLockHint, onBase, quoteFound } from "../../src/server/tasks/loop";
+import {
+  CHECK_KINDS,
+  checkEnv,
+  checkStep,
+  EXCERPT_MAX,
+  EXCERPT_WINDOWS,
+  envFault,
+  errorLines,
+  excerptOf,
+  hostProgram,
+  runChecks,
+  runCommand,
+} from "../../src/server/tasks/checks";
+import {
+  BASE_OTHER,
+  BASE_SAME,
+  type BaseRun,
+  baseRuns,
+  checkFailure,
+  fileLockHint,
+  onBase,
+  quoteFound,
+  sameFailure,
+} from "../../src/server/tasks/loop";
 import { saveRepoSettings } from "../../src/server/tasks/tasks";
 import { openWorktree, taskDir, type Worktree } from "../../src/server/tasks/worktree";
-import { stepDetail, TASK_CACHE_ENV, type TaskCommand } from "../../src/shared/task";
+import { EXCERPT_CUT, FAILURE_TAIL, stepDetail, TASK_CACHE_ENV, type TaskCommand } from "../../src/shared/task";
 import { taskCache, taskRemote } from "./fixture";
 
 for (const m of ["checks", "loop"])
@@ -538,12 +560,17 @@ describe("kind order, skip after a failed build, and the env class (task-builder
 
   test("onBase matches by command ID, and a base row from before the ID matches by name; the skipped rows stay out of failure.md", () => {
     const base: BaseRun[] = [
-      { id: "b", name: "build", argv: ["make"], red: true, timedOut: false },
-      { id: null, name: "old", argv: ["x"], red: false, timedOut: true },
+      { id: "b", name: "build", argv: ["make"], red: true, timedOut: false, exit: 2, errors: ["make: *** [all] Error 2"] },
+      { id: null, name: "old", argv: ["x"], red: false, timedOut: true, exit: null, errors: [] },
     ];
-    expect(onBase({ id: "b", name: "renamed", argv: ["make"] }, base)).toEqual({ red: true, same: true, argv: ["make"], timedOut: false });
+    expect(onBase({ id: "b", name: "renamed", argv: ["make"] }, base)).toMatchObject({
+      red: true,
+      same: true,
+      argv: ["make"],
+      timedOut: false,
+    });
     expect(onBase({ id: "other", name: "build", argv: ["make"] }, base)).toBeNull();
-    expect(onBase({ id: "z", name: "old", argv: ["y"] }, base)).toEqual({ red: false, same: false, argv: ["x"], timedOut: true });
+    expect(onBase({ id: "z", name: "old", argv: ["y"] }, base)).toMatchObject({ red: false, same: false, argv: ["x"], timedOut: true });
     const row = { argv: ["make"], ms: 5, tail: "make: *** [all] Error 2", running: false, timedOut: false, timeoutSec: 60, stopped: false };
     const failure = checkFailure(
       {
@@ -620,5 +647,213 @@ describe("kind order, skip after a failed build, and the env class (task-builder
     expect(hint("PermissionError: [WinError 5] Access is denied", "linux")).toBe("");
     expect(hint("Error: EBUSY: resource busy or locked", "darwin")).toBe("");
     expect(fileLockHint([{ tail: "ok" }, { tail: "Access is denied." }], "win32", "Continue")).toContain('Click "Continue".');
+  });
+});
+
+// spec.md section 6.7 (Excerpt, Baseline) and fix-setup-checks.md: a C++ build whose parallel MSBuild pre-build step regenerates a header.
+// The step fails on a short Windows lock long before the end of a large log. The base run failed in the same step for another reason.
+const PRE_BUILD = (cause: string[]) => [
+  "  6>Generating include/version_gen.h",
+  "  6>Traceback (most recent call last):",
+  '  6>  File "tools\\gen_version.py", line 41, in <module>',
+  "  6>    out.write_text(text)",
+  ...cause.map((l) => `  6>${l}`),
+  '  6>C:\\work\\app\\app.vcxproj(120,5): error MSB3073: The command "python tools\\gen_version.py" exited with code 1. [C:\\work\\app\\app.vcxproj]',
+];
+const LOCK = "PermissionError: [Errno 13] Permission denied: 'C:\\work\\app\\include\\version_gen.h'";
+const LOCKED = [LOCK];
+const NO_OBJECTS = ["git.exc.InvalidGitRepositoryError: C:\\work\\app"];
+const noise = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `  ${(i % 7) + 1}>Compiling ${tag}_${i}.cpp ...`);
+const bigLog = (cause: string[]) => [...noise(1200, "a"), ...PRE_BUILD(cause), ...noise(4000, "b"), "Build FAILED.", ""].join("\n");
+
+describe("the error excerpt, the same failure on the part base, the quote, and the lock hint (spec.md section 6.7)", () => {
+  test("errorLines: each documented format counts; 0 Error(s), -Werror, file names, and warnings do not", () => {
+    const yes = [
+      "src\\a.cpp(12): error C2065: 'x': undeclared identifier",
+      "LINK : fatal error LNK1104: cannot open file 'a.lib'",
+      "12>C:\\p\\a.vcxproj(9,5): error MSB3073: The command exited with code 1.",
+      "src/a.c:3:5: error: unknown type name 'foo'",
+      "error[E0308]: mismatched types",
+      "Error: Cannot find module 'x'",
+      "fatal: not a git repository (or any of the parent directories): .git",
+      "Traceback (most recent call last):",
+      "PermissionError: [Errno 13] Permission denied: 'a.h'",
+      "git.exc.InvalidGitRepositoryError: C:\\work\\app",
+      "make: *** [Makefile:12: all] Error 2",
+      "FAILED tests/test_a.py::test_one - assert 1 == 2",
+      "--- FAIL: TestOne (0.00s)",
+      "FAIL src/a.test.ts",
+      "  3:1  error  'x' is defined but never used  no-unused-vars",
+      "cp: cannot create regular file 'out/a': Permission denied",
+      "\u001b[31merror\u001b[0m: aborting",
+    ];
+    const no = [
+      "    0 Error(s)",
+      "    2 Warning(s)",
+      "cl /c /Werror error.cpp",
+      "Compiling errors.cpp ...",
+      "src\\a.cpp(3): warning C4996: 'strerror': This function may be unsafe.",
+      "on_error: retry",
+      "ErrorHandler.cpp",
+      "1 failed, 2 passed",
+      "Build succeeded.",
+    ];
+    expect(yes.filter((l) => errorLines(l).length === 0)).toEqual([]);
+    expect(no.filter((l) => errorLines(l).length > 0)).toEqual([]);
+    // The node prefix of a parallel MSBuild, white space runs, and the time of a test result line do not count.
+    expect(errorLines("12>  Error:   a\n3>Error: a")).toEqual(["Error: a"]);
+    expect(errorLines("[  FAILED  ] Foo.Bar (3 ms)\n[  FAILED  ] Foo.Bar (4 ms)")).toEqual(["[ FAILED ] Foo.Bar"]);
+    expect(errorLines("--- FAIL: TestOne (0.01s)\n--- FAIL: TestOne (0.20s)")).toEqual(["--- FAIL: TestOne"]);
+    expect(errorLines("FAIL src/a.test.ts (5.123 s)")).toEqual(["FAIL src/a.test.ts"]);
+  });
+
+  test("excerptOf: at most 3 windows of 20 lines before and after the first error lines, within 8 KiB, with the cut line", () => {
+    const lines = [
+      ...noise(100, "a"),
+      "error: one",
+      ...noise(100, "b"),
+      "error: two",
+      ...noise(100, "c"),
+      "error: three",
+      ...noise(100, "d"),
+    ];
+    lines.push("error: four", ...noise(10, "e"));
+    const text = excerptOf(lines.join("\n")) as string;
+    const parts = text.split(`\n${EXCERPT_CUT}\n`);
+    expect(parts).toHaveLength(EXCERPT_WINDOWS);
+    expect(parts.map((p) => p.split("\n").length)).toEqual([41, 41, 41]);
+    expect(parts[0]).toContain("error: one");
+    expect(text).not.toContain("error: four");
+    // An error line inside a window keeps it open, so a traceback stays in one window.
+    const one = excerptOf(["error: a", "x", "error: b", ...noise(30, "f")].join("\n")) as string;
+    expect(one.split("\n")).toHaveLength(23);
+    // The byte cap.
+    const long = excerptOf([...noise(5, "g"), "error: big", ...Array.from({ length: 40 }, () => "y".repeat(1000))].join("\n")) as string;
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(EXCERPT_MAX);
+    expect(excerptOf(noise(50, "h").join("\n"))).toBeNull();
+  });
+
+  test("runCommand keeps the excerpt of an output over 64 KiB, and failure.md shows it above the tail", async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-excerpt-")));
+    dirs.push(dir);
+    mkdirSync(join(dir, "repo"));
+    writeFileSync(join(dir, "log.txt"), bigLog(LOCKED));
+    const code = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "log.txt"))}, "utf8")); process.exit(1)`;
+    const r = await runCommand({ name: "build", argv: [BUN, "-e", code], timeoutSec: 30 }, { cwd: join(dir, "repo"), env: checkEnv(null) });
+    expect(r.exit).toBe(1);
+    expect(r.tail).not.toContain("PermissionError");
+    expect(r.excerpt).toContain(LOCK);
+    expect(r.excerpt).toContain("Traceback (most recent call last):");
+    expect(Buffer.byteLength(r.excerpt ?? "")).toBeLessThanOrEqual(EXCERPT_MAX);
+    const failure = checkFailure({ status: "ran", green: false, notes: [], commands: [r] }).text;
+    expect(failure.indexOf(LOCK)).toBeGreaterThan(0);
+    expect(failure.indexOf(LOCK)).toBeLessThan(failure.indexOf(EXCERPT_CUT));
+    expect(failure).toContain("Build FAILED.");
+    // The share of FAILURE_TAIL holds the excerpt and the tail. indentBlock adds 4 spaces to each line.
+    expect(Buffer.byteLength(failure.replaceAll(/^ {4}/gm, ""))).toBeLessThan(FAILURE_TAIL + 1024);
+    expect(quoteFound(LOCK, [r])).toBe(true);
+    expect(fileLockHint([r], "win32", "Continue")).toContain("Windows refused access to a file.");
+    // A short output keeps no excerpt.
+    const small = await runCommand(
+      { name: "s", argv: [BUN, "-e", "console.log('error: x'); process.exit(1)"], timeoutSec: 30 },
+      {
+        cwd: join(dir, "repo"),
+        env: checkEnv(null),
+      },
+    );
+    expect(small.excerpt).toBeUndefined();
+    // A progress bar with CR and no LF is one long line: the excerpt keeps at most EXCERPT_MAX bytes of it.
+    writeFileSync(join(dir, "bar.txt"), `${"#".repeat(300_000)}\r\nerror: late\n${noise(4000, "c").join("\n")}\n`);
+    const barCode = `process.stdout.write(require("node:fs").readFileSync(${JSON.stringify(join(dir, "bar.txt"))}, "utf8")); process.exit(1)`;
+    const bar = await runCommand(
+      { name: "bar", argv: [BUN, "-e", barCode], timeoutSec: 30 },
+      { cwd: join(dir, "repo"), env: checkEnv(null) },
+    );
+    expect(bar.excerpt?.split("\n")).toContain("error: late");
+    expect(Buffer.byteLength(bar.excerpt ?? "")).toBeLessThanOrEqual(EXCERPT_MAX);
+  });
+
+  test("failure.md: a cause in the part of the stored tail that its share leaves out shows as an excerpt", () => {
+    const tail = [...noise(10, "a"), ...PRE_BUILD(LOCKED), ...noise(1500, "b"), "Build FAILED."].join("\n");
+    expect(Buffer.byteLength(tail)).toBeGreaterThan(FAILURE_TAIL);
+    const cmd = { id: "b", name: "build", argv: ["msbuild"], exit: 1, ms: 5, tail, notRun: null, skipped: false, running: false };
+    const failure = checkFailure({ commands: [{ ...cmd, timedOut: false, timeoutSec: 60 }] }).text;
+    expect(failure).toContain(LOCK);
+    expect(failure.indexOf(LOCK)).toBeLessThan(failure.indexOf(EXCERPT_CUT));
+  });
+
+  test("sameFailure: the same argv, exit code, and no error line that the base lacks; the lock after another base failure is new", () => {
+    const row = {
+      name: "build",
+      argv: ["msbuild", "/m"],
+      ms: 5,
+      running: false,
+      timedOut: false,
+      timeoutSec: 60,
+      notRun: null,
+      skipped: false,
+    };
+    const base = baseRuns([{ ...row, id: "b", exit: 1, tail: bigLog(NO_OBJECTS) }]);
+    const now = (tail: string, more: Partial<typeof row> & { exit?: number } = {}) => ({ ...row, id: "b", exit: 1, tail, ...more });
+    // The wrapper line of MSBuild and the traceback head are in both outputs. The root error differs.
+    expect(sameFailure(now(bigLog(LOCKED)), base)).toBe(false);
+    expect(sameFailure(now(bigLog(NO_OBJECTS)), base)).toBe(true);
+    // Fewer error lines than the base still match. Another exit code, another argv, or no error line does not.
+    expect(sameFailure(now(PRE_BUILD(NO_OBJECTS).slice(-1).join("\n")), base)).toBe(true);
+    expect(sameFailure(now(bigLog(NO_OBJECTS), { exit: 2 }), base)).toBe(false);
+    expect(sameFailure(now(bigLog(NO_OBJECTS), { argv: ["msbuild"] }), base)).toBe(false);
+    expect(sameFailure(now("1 failed"), baseRuns([{ ...row, id: "b", exit: 1, tail: "1 failed" }]))).toBe(false);
+    const failure = (tail: string) => checkFailure({ commands: [{ ...now(tail) }] }, base).text;
+    expect(failure(bigLog(LOCKED))).toContain(`- On the part base: ${BASE_OTHER}`);
+    expect(failure(bigLog(LOCKED))).not.toContain(BASE_SAME);
+    expect(failure(bigLog(NO_OBJECTS))).toContain(`- On the part base: ${BASE_SAME}`);
+  });
+
+  test("quoteFound: parts split at ... or … count in order in one output; a failure.md mark at the end goes; tiny parts never count", () => {
+    const c = [{ tail: "Build FAILED.\n", excerpt: PRE_BUILD(LOCKED).join("\n") }];
+    const cause = "PermissionError: [Errno 13] Permission denied";
+    expect(quoteFound(cause, c)).toBe(true);
+    expect(quoteFound(`Traceback (most recent call last): ... ${cause} ... exited with code 1`, c)).toBe(true);
+    expect(quoteFound(`Traceback (most recent call last):…${cause}`, c)).toBe(true);
+    expect(quoteFound(`${cause} ... error MSB3073 (${BASE_SAME})`, c)).toBe(true);
+    expect(quoteFound(`${cause} ${BASE_SAME}`, c)).toBe(true);
+    // Across the excerpt and the tail.
+    expect(quoteFound(`${cause} ... Build FAILED.`, c)).toBe(true);
+    // The order counts, and every part must be there.
+    expect(quoteFound(`exited with code 1 ... ${cause}`, c)).toBe(false);
+    expect(quoteFound(`${cause} ... Connection refused by host`, c)).toBe(false);
+    expect(quoteFound("...", c)).toBe(false);
+    expect(quoteFound("Per ... ion ... den", c)).toBe(false);
+    expect(quoteFound(" … ", c)).toBe(false);
+    // A short quote with no ellipsis keeps the old rule, and so does a quote that the output holds as it is.
+    expect(quoteFound("Errno 13", c)).toBe(true);
+    expect(quoteFound("Downloading foo... done", [{ tail: "Downloading foo... done\n" }])).toBe(true);
+    // The parts must be in one output.
+    expect(quoteFound(`${cause} ... all tests pass now`, [...c, { tail: "all tests pass now" }])).toBe(false);
+  });
+
+  test("fileLockHint: Python errno 13 and Permission denied with a file count; SSH and HTTP denials do not; the excerpt counts", () => {
+    const hint = (tail: string) => fileLockHint([{ tail }], "win32", "Continue");
+    for (const tail of [
+      LOCK,
+      "OSError: [Errno 13] Permission denied",
+      'open failed: Permission denied: "C:\\work\\app\\a.h"',
+      "/c/work/app/include/version_gen.h: Permission denied",
+      "C:\\work\\app\\a.obj: Permission denied",
+    ])
+      expect([tail, hint(tail)]).toEqual([
+        tail,
+        ' Windows refused access to a file. Antivirus or another program can hold new files for a short time. Click "Continue".',
+      ]);
+    for (const tail of [
+      "git@host: Permission denied (publickey).",
+      "remote: Permission denied to user.",
+      "HTTP 403: Permission denied",
+      "ERROR: Permission denied",
+      "HTTP 403: Access denied",
+    ])
+      expect([tail, hint(tail)]).toEqual([tail, ""]);
+    expect(fileLockHint([{ tail: "Build FAILED.", excerpt: LOCK }], "win32", "Continue")).toContain('Click "Continue".');
+    expect(fileLockHint([{ tail: LOCK }], "linux", "Continue")).toBe("");
   });
 });

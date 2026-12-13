@@ -12,7 +12,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
-import { limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
+import { keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
@@ -443,14 +443,14 @@ function CommandRow({ c, look }: { c: StepDetail["commands"][number]; look: Step
         </span>
         <span className="text-muted-foreground">{seconds(c.ms)}</span>
         <CopyButton
-          text={c.tail}
+          text={keptOutput(c)}
           select={pre}
           label={`Copy the output of ${c.name}`}
-          title={`Copy the output. The app keeps only the last ${OUTPUT_TAIL / 1024} KB of it.`}
+          title={`Copy the output. The app keeps only the last ${OUTPUT_TAIL / 1024} KB of it, and the first error lines before them.`}
         />
       </summary>
       <pre ref={pre} translate="no" className="m-0 mt-1 max-h-72 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
-        {c.tail.trimEnd() || (live ? "(no output yet)" : "(no output)")}
+        {keptOutput(c).trimEnd() || (live ? "(no output yet)" : "(no output)")}
       </pre>
     </details>
   );

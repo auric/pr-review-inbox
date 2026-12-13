@@ -158,7 +158,7 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 | exit not 0, green or absent on the base; or timedOut, green on the base | code | Fix run, up to "Test-fix tries" |
 | A fix run returns `checkCause: { cause: "env", quote }`, and the quote is in the output | env | Ask `check_env`. The tries stop |
 
-- `implementResult.checkCause` takes the form of `ci` (shared/task.ts:1027-1030). The quote check is the substring check of PS7a after CRLF-to-LF and an ANSI strip. No output regex classifies a failure (check-order.md item 5).
+- `implementResult.checkCause` takes the form of `ci` (shared/task.ts:1027-1030). The quote check is the substring check of PS7a after CRLF-to-LF and an ANSI strip, on the excerpt and the tail of each failed command (spec.md section 6.7, Excerpt). A failure.md mark at the end of the quote, such as "(Also red on the part base.)", goes. A quote with "..." or "…" counts when each part, of at least 8 characters, is in one output in order (2026-12-13). The same rule checks the quote of a ci run and of a repair run. No output regex classifies a failure as env or code (check-order.md item 5). The error lines of spec.md section 6.7 only compare a failure with its run on the part base.
 
 ### 6.4 Remote checks
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Build a Jira task: a check output that is longer than 64 KB now keeps its first error lines too. The Log tab shows them above the end of the output, and the fix run of Claude reads them. So a cause early in a large build log is no longer lost.
+- Build a Jira task: "Also red on the part base" now needs the same error lines as on the part base. A check that failed there for another reason is a new failure, and Claude tries to fix it. When the app version or the setup commands changed, the app does not compare with the checks on the part base. If the part has no work yet, those checks run again, also after a change of the check commands.
+- Build a Jira task: when a fix run changes no file and each failure is the same on the part base, the part now waits with "Needs you: the checks of part N also fail on the part base, and Claude changed no file." It shows the line of the output that Claude names. Claude's line can now skip text with "...".
+- Build a Jira task: on Windows, the file lock hint now also shows for a Python "[Errno 13] Permission denied" on a file, and for checks that also fail on the part base.
+- Build a Jira task: files that setup makes, such as `.venv/` and a pip cache, now stay out of the commits and out of the diff that a new Claude session reads. This is also true when setup runs again or fails first.
 - Project instructions: a folder of a changed file that has no CLAUDE.md now gives its AGENTS.md to the run, as Claude Code does. The file applies only to the files in that folder.
 - Build a Jira task: "Build without a spec PR" on a declined spec PR now also works when the code part has its own pull request on the spec branch. After your confirm, the app moves that pull request to the target branch. The confirm names the pull request and both branches. Bitbucket can remove its approvals. When a merged spec PR changed the parts of the plan, the task now offers only Stop.
 - Jira: the task text of reviews and Build a Jira task now holds the full text of up to 3 Duplicate and Clone links of each issue: the status, the description, and the newest 10 comments. Other linked issues keep one line each.
