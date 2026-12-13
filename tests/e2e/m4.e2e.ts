@@ -1004,10 +1004,10 @@ test("Advanced: the fold starts closed with a summary, opens by keyboard, and na
   const twice = page.getByRole("group", { name: /^Uses more of your .+ usage of profile 1$/ });
   await expect(twice).toContainText("Thorough review");
   await expect(twice).toContainText("Not measured.");
-  await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(/Full reviews only\. Not measured\./);
+  await expect(field(page, "Thorough review", 1)).toHaveAccessibleDescription(/the own review of a Build task run once\. Not measured\./);
   // The tooltip of the switch row shows the full help on hover.
   await field(page, "Thorough review", 1).hover();
-  await expect(page.locator("[data-slot='tooltip-content']")).toContainText("Full reviews only. Not measured.");
+  await expect(page.locator("[data-slot='tooltip-content']")).toContainText("the own review of a Build task run once. Not measured.");
   await page.mouse.move(0, 0);
   await summary.focus();
   await page.keyboard.press("Enter");

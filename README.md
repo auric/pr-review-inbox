@@ -110,7 +110,7 @@ The checks add checklists to the review: Security, Threads and races, Performanc
 
 "Stacked PRs" and "Submodule changes" are off by default. With "Stacked PRs" on, a review run of a PR that is stacked on another open PR gets the parent and child PRs and can read the parent change. With "Submodule changes" on, a review run of a PR that moves a submodule gets the commits of the moved submodule. Both apply to review runs only.
 
-"Thorough review" is off by default. With it on, a full review runs twice at once and merges the findings. When both runs raise the same point, the app shows it once and hides the other copy. Run setup shows "Thorough review: 2 runs at once" and the number of hidden copies. It uses about twice the Claude usage. A re-review, Explain, and every other run kind run once.
+"Thorough review" is off by default. With it on, the first full review of a PR runs twice at once and merges the findings. When both runs raise the same point, the app shows it once and hides the other copy. Run setup shows "Thorough review: 2 runs at once" and the number of hidden copies. It uses about twice the Claude usage. A re-review after new commits, the own review of a Build task, Explain, and every other run kind run once.
 
 One profile is open at a time. Settings opens the first profile, or the profile of "Edit <profile>" in the review brief. A click on the header of a profile opens it and closes the open one. A closed profile shows its kind, its shipped badge, its note, and one summary line. The summary names the model, effort, opt-in context, skills, MCP servers, and Experimental switches that are on. A closed profile also names a field that is not saved and a missing skill or MCP server.
 

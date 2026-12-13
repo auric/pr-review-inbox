@@ -327,7 +327,7 @@ export const SWITCHES: readonly Switch[] = (
     [
       "twice",
       "Thorough review",
-      "Runs the review twice at once and merges the findings. About twice the usage. Full reviews only.",
+      "Runs the first full review of a PR twice at once and merges the findings. About twice the usage. A re-review after new commits and the own review of a Build task run once.",
       "more-usage",
       false,
     ],
