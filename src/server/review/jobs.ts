@@ -174,6 +174,7 @@ import { type Connector, listConnectors } from "./connectors";
 import {
   askConversation,
   candidatesFile,
+  descriptionAskFile,
   discussionFile,
   earlierItem,
   findingFile,
@@ -192,6 +193,7 @@ import {
   salvageNotesFile,
 } from "./context-files";
 import { runEffort } from "./defaults";
+import { recordDescriptionHead } from "./description-head";
 import { parseDiff } from "./diffmap";
 import { applyDiscuss, type DiscussStart, discussTurns, earlierTurns, findingItem, planDiscuss, postedThread, turnCount } from "./discuss";
 import { currentDrafts, placeReplies, replyOutcome, revisions, touched, withRevision } from "./drafts";
@@ -1295,6 +1297,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(history ? [history] : []),
       ...(fixState ? [fixState] : []),
       ...(questions?.file ? [questions.file] : []),
+      ...(j.kind === "describe" && pr.description_ask ? [descriptionAskFile(pr.description_ask)] : []),
       ...(d && talked
         ? [
             d.kind === "question" ? questionFile(talked) : findingFile(talked, d.thread?.thread ?? null, d.thread?.shared === true),
@@ -3460,8 +3463,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         const kept = keepTaskLines(db, id, input.description, pr.description);
         const description = (settings.config()?.markAi ?? true) && kept.trim() ? markedDescription(kept) : kept;
         const done = await provider.updatePullRequest(ref, { version: input.version, title: input.title, description });
+        // The head that the text was written for: the head of the describe run, else the head on screen.
+        const ran =
+          input.run === undefined ? null : (db.query(SQL.describeHead).get({ id: input.run, pr: id }) as { source_head: string } | null);
         db.transaction(() => {
           store(done);
+          recordDescriptionHead(db, id, ran?.source_head ?? pr.source_head);
           if (input.run !== undefined) db.query(SQL.describeClose).run({ id: input.run, pr: id });
         })();
         return { status: 200, version: done.version };

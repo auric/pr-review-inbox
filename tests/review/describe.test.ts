@@ -12,7 +12,7 @@ import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { AI_MARK } from "../../src/server/publish/plan";
-import { DESCRIBE_RULES, describeAgent, type Profile, SHIPPED_PROFILES } from "../../src/server/review/catalog";
+import { DESCRIBE_ASK_RULE, DESCRIBE_RULES, describeAgent, type Profile, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { createReviewJobs, DESCRIBE_OPEN_ONLY, DESCRIBE_OWN_ONLY } from "../../src/server/review/jobs";
 import { buildDescribePrompt, type PromptInput } from "../../src/server/review/prompt";
 import { createSecrets } from "../../src/server/secrets";
@@ -20,7 +20,7 @@ import { createSettings } from "../../src/server/settings";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { subtaskPrText } from "../../src/server/tasks/pr";
 import { type TaskRow, taskRow } from "../../src/server/tasks/tasks";
-import type { ApiError, DescribeDto, DescriptionConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import type { ApiError, DescribeDto, DescriptionConflict, PrDetail, RunDetail, RunDto } from "../../src/shared/dto";
 import { describeJsonSchema, describeResult } from "../../src/shared/review";
 import { specResult } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -107,6 +107,17 @@ describe("describe schema and prompt", () => {
     expect(prompt).not.toMatch(/at most \d+ (words|lines|characters)/);
   });
 });
+
+// The pr_description row of a PR as columns; no row gives nulls.
+const record = (db: Database, pr: number) =>
+  (db.query("SELECT head AS description_head, ask AS description_ask FROM pr_description WHERE pr = $pr").get({ pr }) as {
+    description_head: string | null;
+    description_ask: string | null;
+  } | null) ?? { description_head: null, description_ask: null };
+const setRecord = (db: Database, pr: number, col: "head" | "ask", v: string | null) =>
+  db
+    .query(`INSERT INTO pr_description (pr, ${col}) VALUES ($pr, $v) ON CONFLICT (pr) DO UPDATE SET ${col} = excluded.${col}`)
+    .run({ pr, v });
 
 async function setup(role: "AUTHOR" | "REVIEWER", state = "OPEN", markAi?: boolean) {
   const root = mkdtempSync(join(tmpdir(), "rl-desc-"));
@@ -331,6 +342,76 @@ describe("describe runs", () => {
         expect((await on.update({ version, title: "T", description: text })).status).toBe(200);
         expect(on.forge.writes.at(-1)?.body.description).toBe(`${ROBOT}\n\n## What changed`);
       }
+    },
+    SLOW,
+  );
+
+  test(
+    "Update on Bitbucket records the head of the describe run, or the PR head without a run, and clears a reviewer request",
+    async () => {
+      const h = await setup("AUTHOR");
+      const source = (h.db.query("SELECT source_head FROM pull_request WHERE id = $id").get({ id: h.pr }) as { source_head: string })
+        .source_head;
+      expect(record(h.db, h.pr).description_head).toBeNull();
+      setRecord(h.db, h.pr, "ask", "List the new flag.");
+      expect((await h.update({ version: 0, title: "T", description: "Plain." })).status).toBe(200);
+      expect(record(h.db, h.pr)).toEqual({ description_head: source, description_ask: null });
+      const started = await h.start();
+      const d = await h.finish(started.body.id);
+      // The PR moved after the run read it: the record keeps the head of the run.
+      h.db.query("UPDATE pull_request SET source_head = $s WHERE id = $id").run({ id: h.pr, s: "f".repeat(40) });
+      expect((await h.update({ version: 1, title: "T", description: "Run text.", run: d.run.id })).status).toBe(200);
+      expect(record(h.db, h.pr).description_head).toBe(d.run.sourceHead);
+      // A refused update records nothing.
+      h.fake.routes[key("PUT", `${h.forge.path}/pull-requests/101`)] = { status: 409, body: { errors: [{ message: "Closed." }] } };
+      setRecord(h.db, h.pr, "ask", "x");
+      expect((await h.update({ version: 2, title: "T", description: "Other." })).status).toBe(502);
+      expect(record(h.db, h.pr)).toEqual({ description_head: d.run.sourceHead, description_ask: "x" });
+    },
+    SLOW,
+  );
+
+  test(
+    "Description may be out of date: no chip without a record, a chip on new commits or a reviewer request, and Keep as is clears it",
+    async () => {
+      const h = await setup("AUTHOR");
+      const stale = async () => (await h.json<PrDetail>(`/api/prs/${h.pr}`)).body.descriptionStale;
+      expect(await stale()).toBeNull();
+      const source = (h.db.query("SELECT source_head FROM pull_request WHERE id = $id").get({ id: h.pr }) as { source_head: string })
+        .source_head;
+      setRecord(h.db, h.pr, "head", source);
+      expect(await stale()).toBeNull();
+      setRecord(h.db, h.pr, "head", "e".repeat(40));
+      expect(await stale()).toEqual({ why: "commits", text: "" });
+      setRecord(h.db, h.pr, "ask", "Please list the new flag.");
+      expect(await stale()).toEqual({ why: "ask", text: "Please list the new flag." });
+      const kept = await h.json(`/api/prs/${h.pr}/description/keep`, { body: {} });
+      expect(kept.status).toBe(200);
+      expect(await stale()).toBeNull();
+      expect(record(h.db, h.pr)).toEqual({ description_head: source, description_ask: null });
+      expect(h.forge.writes).toEqual([]);
+      expect((await h.json("/api/prs/999999/description/keep", { body: {} })).status).toBe(404);
+      // A merged PR shows no chip.
+      setRecord(h.db, h.pr, "head", "e".repeat(40));
+      h.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: h.pr });
+      expect(await stale()).toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "a stored reviewer request goes to the describe run as context/description-ask.md, and the rules apply reviewer requests",
+    async () => {
+      const h = await setup("AUTHOR");
+      expect(DESCRIBE_RULES).toContain(DESCRIBE_ASK_RULE);
+      setRecord(h.db, h.pr, "ask", "Please list the new flag.");
+      const started = await h.start();
+      await h.finish(started.body.id);
+      const call = h.runCalls().at(-1) as Call & { context: Record<string, string> };
+      expect(call.context["description-ask.md"]).toContain("Please list the new flag.");
+      const plain = await setup("AUTHOR");
+      await plain.finish((await plain.start()).body.id);
+      expect((plain.runCalls().at(-1) as Call & { context: Record<string, string> }).context["description-ask.md"]).toBeUndefined();
     },
     SLOW,
   );

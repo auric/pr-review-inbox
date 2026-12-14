@@ -22,6 +22,7 @@ import type { Live } from "../live";
 import { log } from "../log";
 import { AI_MARK, markedDescription, unmarked } from "../publish/plan";
 import { identity } from "../review/clone";
+import { recordDescriptionHead } from "../review/description-head";
 import { parseDiff } from "../review/diffmap";
 import { git } from "../review/git";
 import { titleFormatOf } from "../review/instructions";
@@ -64,6 +65,9 @@ const RELATED = "Related PRs:";
 const BUSY = "Claude is still working on this task. Wait for the step to end.";
 // spec.md section 6.20.10: a lower branch deleted at its merge declines the PR on top of it (Gate G5), and the move opens it again.
 const MOVABLE: ReadonlySet<string> = new Set([...BUILT_PARTS, "declined"]);
+
+// A PR that the app created. head: the pushed commit that its description was written for, null for a PR that existed before.
+type Created = { prId: number; dropped: string[]; head: string | null };
 
 type PartRow = {
   id: number;
@@ -501,12 +505,12 @@ export function createPrOpener(deps: OpenPrDeps) {
     changed(id);
     // spec-pr-path.md section 4.7: the spec PR keeps its own text.
     const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, part.kind === "spec" ? {} : own);
-    let created: { prId: number; dropped: string[] };
+    let created: Created;
     try {
       const provider = await deps.settings.provider();
       if (!provider) return fail(409, "Configure the Bitbucket URL and token first.", prStep);
       const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to: targetOf(t, part), reviewers });
-      created = { prId: res.pr.ref.id, dropped: res.status === "created" ? res.dropped : [] };
+      created = { prId: res.pr.ref.id, dropped: res.status === "created" ? res.dropped : [], head: res.status === "created" ? head : null };
     } catch (e) {
       // The step must end in every case, or the task stays busy.
       log(`Task ${id}: the PR create of ${part.branch} failed: ${noUrl((e as Error).message)}`);
@@ -518,11 +522,12 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // The PR of the main repository: the task follows it, so the sync reads it (spec.md section 6.10), and the part and the task move.
-  function linkMain(db: Database, t: TaskRow, part: PartRow, created: { prId: number; dropped: string[] }, prStep: number) {
+  function linkMain(db: Database, t: TaskRow, part: PartRow, created: Created, prStep: number) {
     const id = t.id;
     const row = followKey(db, { project: t.project, repo: t.repo, pr_id: created.prId });
     const error = db.transaction((): string | null => {
       db.query(Q.linked).run({ id: part.id, pr: row.id, remote: created.prId, now: now() });
+      if (created.head) recordDescriptionHead(db, row.id, created.head);
       const dropped = created.dropped.length ? [`Bitbucket did not add these reviewers: ${created.dropped.join(", ")}.`] : [];
       endStep(db, prStep, "ok", { notes: [`Opened PR #${created.prId} into ${targetOf(t, part)}.`, ...dropped] }, now());
       const cur = taskRow(db, id) as TaskRow;
@@ -673,7 +678,11 @@ export function createPrOpener(deps: OpenPrDeps) {
           reviewers: reviewers.get(r.taskRepo) ?? [],
         });
         if (res.pr.webUrl) urls.set(r.taskRepo, res.pr.webUrl);
-        const created = { prId: res.pr.ref.id, dropped: res.status === "created" ? res.dropped : [] };
+        const created = {
+          prId: res.pr.ref.id,
+          dropped: res.status === "created" ? res.dropped : [],
+          head: res.status === "created" ? r.head : null,
+        };
         opened++;
         if (r.role === "main") linkMain(db, t, part, created, step);
         else linkSub(db, id, r, created, step);
@@ -692,10 +701,11 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // The PR of a submodule or an added repository (spec.md section 6.16.9, task_pr).
-  function linkSub(db: Database, id: number, r: PrRow, created: { prId: number; dropped: string[] }, step: number) {
+  function linkSub(db: Database, id: number, r: PrRow, created: Created, step: number) {
     const row = followKey(db, { project: r.project, repo: r.repo, pr_id: created.prId });
     db.transaction(() => {
       db.query(Q.subLinked).run({ part: r.part, repo: r.taskRepo, pr: row.id, remote: created.prId });
+      if (created.head) recordDescriptionHead(db, row.id, created.head);
       const dropped = created.dropped.length ? [`Bitbucket did not add these reviewers: ${created.dropped.join(", ")}.`] : [];
       endStep(db, step, "ok", { notes: [`Opened PR #${created.prId} into ${r.baseBranch} of ${nameOf(r)}.`, ...dropped] }, now());
     })();
@@ -1038,7 +1048,9 @@ export function createPrOpener(deps: OpenPrDeps) {
           const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true);
           const reviewers = pr.reviewers.map((r) => r.login);
           const res = await provider.createPullRequest(t.project, t.repo, { ...text, from: part.branch, to, reviewers });
-          reopened(followKey(db, { project: t.project, repo: t.repo, pr_id: res.pr.ref.id }).id, res.pr.ref.id);
+          const row = followKey(db, { project: t.project, repo: t.repo, pr_id: res.pr.ref.id });
+          reopened(row.id, res.pr.ref.id);
+          if (res.status === "created") recordDescriptionHead(db, row.id, part.pushed);
           return end(null, `Opened PR #${res.pr.ref.id} into ${to}.`);
         }
         reopened(part.pr as number, ref.id);

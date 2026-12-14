@@ -3,7 +3,7 @@
 
 // Write description server state. Key ['pr', pr, 'describe']: live.ts invalidates it with the PR when a run starts or ends.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DescribeDto, DescribeUpdateInput, DescriptionConflict } from "../../shared/dto";
+import type { DescribeDto, DescribeUpdateInput, DescriptionConflict, DescriptionStale } from "../../shared/dto";
 import { api } from "../api";
 import { started, useStart } from "../review/data";
 import { ApiError, read } from "../shell/data";
@@ -60,5 +60,20 @@ export function useUpdateDescription(pr: number) {
       void qc.invalidateQueries({ queryKey: describeKey(pr) });
       void qc.invalidateQueries({ queryKey: ["pr", pr] });
     },
+  });
+}
+
+export const STALE_LABEL = "Description may be out of date";
+
+// The tooltip of the chip: why the description may be out of date.
+export const staleWhy = (s: DescriptionStale) =>
+  s.why === "ask" ? `A reviewer asked: ${s.text}` : "The PR has new commits since the app posted this description.";
+
+// POST /api/prs/:id/description/keep: Keep as is. Nothing goes to the forge.
+export function useKeepDescription(pr: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => read<{ ok: true }>(await api.api.prs[":id"].description.keep.$post(param(pr))),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["pr", pr] }),
   });
 }

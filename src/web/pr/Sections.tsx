@@ -60,7 +60,7 @@ export function Description(props: {
         <h2 id="h-desc" className={h2}>
           Description
         </h2>
-        {describe && <WriteDescriptionButton pr={pr.id} {...describe} />}
+        {describe && <WriteDescriptionButton pr={pr.id} {...describe} stale={detail.descriptionStale} />}
       </div>
       {!pr.followed && (
         <p className="m-0 text-muted-foreground">Not followed. PR Review Inbox does not check this pull request for new comments.</p>

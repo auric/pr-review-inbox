@@ -256,6 +256,8 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
       // The task follows its PR, so the sync reads it; the dropped reviewer is in the step notes.
       const row = s.db.query("SELECT id, followed FROM pull_request WHERE pr_id = 101").get() as { id: number; followed: number };
       expect([after.pr, row.followed]).toEqual([row.id, 1]);
+      // The posted description was written for the pushed head.
+      expect(s.db.query("SELECT head, ask FROM pr_description WHERE pr = $id").get({ id: row.id })).toEqual({ head: part.head, ask: null });
       expect(s.syncs()).toBe(1);
       const prStep = r.body.steps.find((x) => x.kind === "pr");
       expect(prStep?.detail.notes).toEqual(["Opened PR #101 into main.", `Bitbucket did not add these reviewers: ${FAKE_USER}.`]);

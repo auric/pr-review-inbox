@@ -1420,6 +1420,11 @@ db?.query("INSERT INTO repo_clone (project, repo, path, updated_at) VALUES ('PRO
   path: cloneDir,
   now: Date.now(),
 });
+// "Description may be out of date" on PR 1004: a task comment run found a reviewer request about the PR text.
+db?.query(
+  `INSERT INTO pr_description (pr, head, ask) SELECT id, source_head, $ask FROM pull_request
+  WHERE project = 'PROJ1' AND repo = 'sample-repo-4' AND pr_id = 1004`,
+).run({ ask: "Name the lock timeout in the description." });
 // The clone of PROJ1/app gives the commits of ABC-10720 their identity. It sits in the folder of the fake CLI, which the stop removes.
 const appClone = join(claudeDir, "app-clone");
 await git(["clone", "-q", "--no-checkout", multi.app.remote, appClone], { env: cloneEnv });

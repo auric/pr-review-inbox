@@ -28,6 +28,7 @@ import {
   riskDraftInput,
 } from "../../shared/dto";
 import type { Live } from "../live";
+import { keepDescription } from "./description-head";
 import { riskDraft } from "./explain-draft";
 import { threadHistory } from "./history";
 import { triage } from "./items";
@@ -234,6 +235,15 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
         return r.status === 404 ? c.json({ error: r.error }, 404) : c.json({ error: r.error }, 502);
       },
     )
+    .post("/prs/:id/description/keep", prParam, (c) => {
+      // Keep as is: the current head counts as described, and a reviewer request closes. Nothing goes to Bitbucket.
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const id = c.req.valid("param").id;
+      if (!keepDescription(db, id)) return c.json(notFound("Pull request"), 404);
+      live.broadcast("changed", { prs: [id] });
+      return c.json({ ok: true as const }, 200);
+    })
     .get("/prs/:id/asks", prParam, (c) => {
       const db = review.open();
       if (!db) return c.json([], 200);

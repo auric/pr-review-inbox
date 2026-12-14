@@ -24,6 +24,7 @@ import { rowStatus } from "../../shared/task-status";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import type { Reviewer, Role, User } from "../../shared/types";
 import { byArchive, byInbox } from "../../shared/views";
+import { DESCRIPTION_COLUMNS, type DescriptionRow, descriptionStale } from "../review/description-head";
 import { prReadRepos } from "../review/instructions";
 import { OPEN_FINDINGS } from "../review/run-rows";
 import { liveTaskPart } from "../tasks/task-pr";
@@ -109,7 +110,7 @@ const SQL = {
   cleanupTask: `DELETE FROM task_event WHERE claimed_at IS NOT NULL AND claimed_at < $cutoff
     AND ((SELECT closed_at FROM task WHERE id = task_event.task) IS NOT NULL
       OR (kind = 'needs_you' AND id < (SELECT MAX(e.id) FROM task_event e WHERE e.task = task_event.task AND e.kind = 'needs_you')))`,
-  description: "SELECT description, source_head FROM pull_request WHERE id = $id",
+  description: `SELECT p.description, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
   // Plan v3 WP13: confirmed outbox rows link a remote comment to its source.
   posted: "SELECT remote_id, run IS NOT NULL AS run, kind FROM post WHERE pr = $pr AND state = 'confirmed' AND remote_id IS NOT NULL",
   checkpoint: "SELECT last_complete_at, incomplete_reason, last_error FROM sync_checkpoint WHERE scope = $scope",
@@ -377,13 +378,23 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
       ...(by && { posted: by }),
     };
   });
-  const { description, source_head } = db.query(SQL.description).get({ id }) as { description: string | null; source_head: string | null };
+  const d = db.query(SQL.description).get({ id }) as DescriptionRow & { description: string | null };
   const commits = db.query(SQL.commits).all({ pr: id }) as CommitDto[];
   const files = db.query(SQL.files).all({ pr: id }) as ChangedFile[];
   const live = liveTaskPart(db, id);
   const task = live && { id: live.task, key: live.key, part: live.part };
   const read = prReadRepos(db, { id, project: pr.project, repo: pr.repo });
-  return { pr, description, sourceHead: source_head, comments, files, commits, task, read };
+  return {
+    pr,
+    description: d.description,
+    sourceHead: d.source_head,
+    descriptionStale: descriptionStale(d),
+    comments,
+    files,
+    commits,
+    task,
+    read,
+  };
 }
 
 // null for an unknown PR.

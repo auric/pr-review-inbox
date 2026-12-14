@@ -29,6 +29,7 @@ export type PrRow = {
   target_branch: string | null;
   web_url: string | null;
   updated_date: number | null;
+  description_ask: string | null;
 };
 
 export type Heads = PrRow & { source_head: string; target_head: string };
@@ -152,7 +153,8 @@ export const OPEN_FINDINGS = `(SELECT COUNT(*) FROM review_item i WHERE i.run = 
 
 export const SQL = {
   pr: `SELECT id, project, repo, pr_id, title, description, author_slug, author_name, my_role, state, pr_version, source_head, target_head, source_branch,
-      target_branch, web_url, updated_date FROM pull_request WHERE id = $id`,
+      target_branch, web_url, updated_date, (SELECT ask FROM pr_description WHERE pr = pull_request.id) AS description_ask
+      FROM pull_request WHERE id = $id`,
   comments: `SELECT comment_id, version, parent_id, root_id, author_slug, author_name, author_login, text, anchor_json, thread_resolved, created_at,
       updated_at, excerpt_json, severity, task_state FROM comment WHERE pr = $pr AND tombstoned_at IS NULL`,
   tasks: "SELECT key, source, url FROM pr_task WHERE pr = $pr ORDER BY ord",
@@ -240,6 +242,7 @@ export const SQL = {
   // Write description: the newest describe run, its result, and the end of its proposal.
   describeNewest: "WHERE r.pr = $pr AND r.kind = 'describe' ORDER BY r.id DESC LIMIT 1",
   describeJson: "SELECT describe_json FROM review_run WHERE id = $id",
+  describeHead: "SELECT source_head FROM review_run WHERE id = $id AND pr = $pr AND kind = 'describe'",
   describeClose: "UPDATE review_run SET describe_json = NULL WHERE id = $id AND pr = $pr AND kind = 'describe'",
   prText: "UPDATE pull_request SET title = $title, description = $description, pr_version = $version WHERE id = $id",
   historyAsks:

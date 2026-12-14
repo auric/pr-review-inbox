@@ -993,7 +993,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
               onSave={(doc, text) => send({ kind: "docs", doc, text }, () => setEditing(null))}
             />
           )}
-          {shown === "plan" && <PlanParts t={t} runner={runner} />}
+          {shown === "plan" && <PlanParts t={t} runner={runner} onPr={onPr} />}
           {shown === "log" && (
             <LogTab
               t={t}

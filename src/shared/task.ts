@@ -1429,6 +1429,8 @@ export const implementResult = z.object({
     )
     .max(MAX_FINDINGS)
     .default([]),
+  // "Description may be out of date": a comment run names a reviewer request about the PR title or description.
+  descriptionAsk: z.string().max(300).default("").describe("A reviewer request about the PR title or description. Empty when none."),
   ci: z
     .object({ cause: z.enum(CI_CAUSES), quote: z.string().max(500) })
     .nullable()

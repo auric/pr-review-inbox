@@ -103,3 +103,27 @@ test("a PR of another author shows no Write description", async ({ page }) => {
   await expect(page.locator("#desc")).toBeVisible();
   await expect(page.getByRole("button", { name: "Write description" })).toHaveCount(0);
 });
+
+test("Description may be out of date: new commits show the chip, and Keep as is clears it without a post", async ({ page }) => {
+  await connect(page, OWN);
+  await control("description-head", { pr: 1004, head: "e".repeat(40), ask: null });
+  await page.reload();
+  const chip = page.getByRole("button", { name: /^Description may be out of date\. The PR has new commits/ });
+  await expect(chip).toBeVisible();
+  await page.getByRole("button", { name: "Keep as is" }).click();
+  await expect(chip).toBeHidden();
+  expect(await writes()).toEqual([]);
+});
+
+test("a reviewer request shows the chip; its click runs Write description, and Update on Bitbucket clears it", async ({ page }) => {
+  await connect(page, OWN);
+  await control("description-head", { pr: 1004, head: null, ask: "List the new lock flag." });
+  await page.reload();
+  const chip = page.getByRole("button", { name: /A reviewer asked: List the new lock flag\./ });
+  await chip.click();
+  await expect(form(page)).toBeVisible({ timeout: RUN_MS });
+  await form(page).getByRole("button", { name: "Update on Bitbucket" }).click();
+  await expect(form(page)).toBeHidden();
+  await expect(chip).toBeHidden();
+  expect(await writes()).toEqual([PUT]);
+});

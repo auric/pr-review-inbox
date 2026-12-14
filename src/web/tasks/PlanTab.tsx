@@ -30,6 +30,8 @@ import {
   type TaskCommand,
   type TaskSize,
 } from "../../shared/task";
+import type { PrRef } from "../lib/route";
+import { STALE_LABEL, staleWhy } from "../pr/describe";
 import { useSettings } from "../shell/data";
 import { AllowEditor, type ShellAsk, ShellDialog, useShellNames } from "./AllowEditor";
 import { type AllowDraft, allowDraftProblem, planAllow, planModeText, toAllowDraft } from "./allow";
@@ -1049,7 +1051,8 @@ function PlanQuality({ t, runner }: { t: TaskDto; runner: string }) {
   );
 }
 
-export function PlanParts({ t, runner }: { t: TaskDto; runner: string }) {
+// onPr: opens the PR view, where the chip "Description may be out of date" starts Write description.
+export function PlanParts({ t, runner, onPr }: { t: TaskDto; runner: string; onPr?: (ref: PrRef) => void }) {
   const quality = t.plan ? <PlanQuality t={t} runner={runner} /> : null;
   const parts = codeParts(t);
   const tasks = plannedTasks(t);
@@ -1102,6 +1105,22 @@ export function PlanParts({ t, runner }: { t: TaskDto; runner: string }) {
                 <Badge variant="quiet">{PART_STATE_TEXT[p.state]}</Badge>
                 {stage && <Badge variant="quiet">{stage}</Badge>}
                 {p.remotePr !== null && <span className="text-ink-2">PR #{p.remotePr}</span>}
+                {p.remotePr !== null && p.descriptionStale ? (
+                  <Badge
+                    variant="warn"
+                    title={staleWhy(p.descriptionStale)}
+                    aria-label={`${STALE_LABEL}. ${staleWhy(p.descriptionStale)}`}
+                    render={
+                      <button
+                        type="button"
+                        className="cursor-pointer"
+                        onClick={() => onPr?.({ project: t.project, repo: t.repo, id: p.remotePr as number })}
+                      />
+                    }
+                  >
+                    {STALE_LABEL}
+                  </Badge>
+                ) : null}
               </div>
               <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-ink-2">
                 <span translate="no" className="font-mono">

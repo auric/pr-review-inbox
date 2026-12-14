@@ -78,6 +78,7 @@ import { removePathSync } from "../remove";
 import { DEFAULT_PROFILE, type Profile, SHIPPED_PROFILES } from "../review/catalog";
 import { identity } from "../review/clone";
 import { commentsFile, continueDiffFile, continueFile, pushbackHistory } from "../review/context-files";
+import { storeDescriptionAsk } from "../review/description-head";
 import { currentDrafts, writeThreadDraft } from "../review/drafts";
 import { fold } from "../review/edits";
 import { git } from "../review/git";
@@ -2245,6 +2246,8 @@ export function createLoop(opts: LoopOptions) {
       const d = stepDetailOf(c.db, r.step);
       const info = d.instruct as InstructDetail;
       patchStep(c.db, r.step, { instruct: { ...info, comments: { ...k, verdicts } }, notes: [...d.notes, ...notes] });
+      const ask = r.result.descriptionAsk.trim();
+      if (ask) storeDescriptionAsk(c.db, k.pr, ask);
       const drafts = currentDrafts(c.db, k.pr);
       for (const v of verdicts)
         if (v.verdict === "pushback")
@@ -2258,6 +2261,7 @@ export function createLoop(opts: LoopOptions) {
             resolveEvidence: null,
           });
     })();
+    if (r.result.descriptionAsk.trim()) live.broadcast("changed", { prs: [k.pr] });
   }
 
   // AC-B401 and AC-B404: Claude's cause of the red build, kept in the run row. The quote counts only when ci-log.md holds it.

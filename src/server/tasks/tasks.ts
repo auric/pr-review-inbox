@@ -110,6 +110,7 @@ import { followKey } from "../inbox/queries";
 import type { Live } from "../live";
 import { log } from "../log";
 import { interviewAgent, type Profile, planCheckAgent, profileOf, specAgent } from "../review/catalog";
+import { DESCRIPTION_COLUMNS, type DescriptionRow, descriptionStale } from "../review/description-head";
 import { gitEnv } from "../review/git";
 import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs, TaskRunStart } from "../review/jobs";
@@ -640,7 +641,7 @@ const Q = {
   storeContext: `INSERT INTO task_context (pr, key, source, json, fetched_at) VALUES ($pr, $key, 'jira', $json, $at)
     ON CONFLICT (pr, key) DO UPDATE SET source = excluded.source, json = excluded.json, fetched_at = excluded.fetched_at`,
   parts: "SELECT * FROM task_part WHERE task = $id ORDER BY ord",
-  partPr: "SELECT state, reviewers_json FROM pull_request WHERE id = $id",
+  partPr: `SELECT p.reviewers_json, ${DESCRIPTION_COLUMNS} FROM pull_request p WHERE p.id = $id`,
   ciRow: `SELECT id, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
     AND json_extract(detail_json, '$.instruct.purpose') = 'ci' ORDER BY id DESC LIMIT 1`,
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
@@ -1697,7 +1698,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     const lower = lowerOf(db, t, p, partRows);
     const how = lower && lowerHowOf(db, p.id);
     const synced =
-      p.pr === null ? null : (db.query(Q.partPr).get({ id: p.pr }) as { state: string | null; reviewers_json: string | null } | null);
+      p.pr === null ? null : (db.query(Q.partPr).get({ id: p.pr }) as (DescriptionRow & { reviewers_json: string | null }) | null);
     const reviewers = synced?.reviewers_json ? (JSON.parse(synced.reviewers_json) as { name: string; status: string }[]) : [];
     return {
       id: p.id,
@@ -1730,6 +1731,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       instructRun: null,
       comments: null,
       ci: partCi(db, p.id),
+      descriptionStale: synced && descriptionStale(synced),
     };
   });
   const docs = docsOf(t);

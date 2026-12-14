@@ -1281,6 +1281,18 @@ r[key("POST", "/__control/run-agents")] = () => {
   return ok({ prompts: Object.fromEntries(Object.entries(agents).map(([name, a]) => [name, a.prompt])) });
 };
 // Lets the running cycle end, changes the scenario, then runs one full cycle.
+// "Description may be out of date": the stored record of a PR, as a task PR create or a task comment run leaves it.
+r[key("POST", "/__control/description-head")] = async (req) => {
+  const c = (await req.json()) as { pr: number; head: string | null; ask: string | null };
+  const changes = app.settings
+    .db()
+    ?.query(
+      `INSERT INTO pr_description (pr, head, ask) SELECT id, $head, $ask FROM pull_request WHERE pr_id = $pr
+      ON CONFLICT (pr) DO UPDATE SET head = excluded.head, ask = excluded.ask`,
+    )
+    .run({ pr: c.pr, head: c.head, ask: c.ask }).changes;
+  return changes ? ok({}) : NOT_FOUND;
+};
 r[key("POST", "/__control/state")] = async (req) => {
   const change = (await req.json()) as Partial<Scenario>;
   await app.sync.syncNow();

@@ -351,6 +351,14 @@ export function findingFile(r: HeadedRow, thread: number | null, shared = false)
   };
 }
 
+// context/description-ask.md of a describe run: the request of a reviewer about the PR text, as a task comment run read it.
+export function descriptionAskFile(ask: string): ContextFile {
+  return {
+    name: "description-ask.md",
+    text: ["# Reviewer request about the PR text", "", indentBlock(ask.trim()), ""].join("\n"),
+  };
+}
+
 // docs/plans/review-v2/spec.md section 2.20: context/question.md of a talk about a question item. The current text, the text of the
 // run when the user edited it, why the author must answer, and the state. A question has no place in the code.
 export function questionFile(r: FindingRow): ContextFile {

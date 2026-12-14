@@ -9,9 +9,10 @@ import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { currentDrafts } from "../../src/server/review/drafts";
 import { UNTRUSTED } from "../../src/server/review/workspace";
+import { DESCRIPTION_ASK_LINE } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
 import { groupsOf, NO_TASK_PR, partComments } from "../../src/server/tasks/task-pr";
-import { HELD_TELL } from "../../src/server/tasks/tasks";
+import { HELD_TELL, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep } from "../../src/server/tasks/worktree";
 import { type TaskDto, taskCommentsInput } from "../../src/shared/dto";
 import { shortHash } from "../../src/shared/outcome";
@@ -313,6 +314,45 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       }
     },
     SLOW * 2,
+  );
+
+  test(
+    "a reviewer request about the PR text: descriptionAsk goes to the PR row, and the part shows Description may be out of date",
+    async () => {
+      const ask = "Alex asks to list the renamed flag in the description.";
+      const h = await prTask({
+        seq: {
+          "implement:comments": [
+            { implement: { ...result([{ id: 101, verdict: "pushback", reason: "Fine as it is." }]), descriptionAsk: ` ${ask} ` } },
+          ],
+        },
+      });
+      const { s } = h;
+      // The head that the posted description was written for, so only the request counts.
+      s.db.query("INSERT INTO pr_description (pr, head) SELECT id, source_head FROM pull_request WHERE id = $id").run({ id: h.pr });
+      const stale = () => taskDto(s.db, s.t()).parts[0]?.descriptionStale;
+      expect(stale()).toBeNull();
+      expect(h.send([101]).status).toBe(202);
+      await s.loop.idle(s.task);
+      const call = s.runCalls().find((c) => s.modeOf(c) === "comments") as Call;
+      expect(call.stdin).toContain(DESCRIPTION_ASK_LINE);
+      expect(s.db.query("SELECT ask FROM pr_description WHERE pr = $id").get({ id: h.pr })).toEqual({ ask });
+      expect(stale()).toEqual({ why: "ask", text: ask });
+    },
+    SLOW,
+  );
+
+  test(
+    "an empty descriptionAsk stores no request",
+    async () => {
+      const h = await prTask({
+        seq: { "implement:comments": [{ implement: result([{ id: 101, verdict: "pushback", reason: "Fine as it is." }]) }] },
+      });
+      expect(h.send([101]).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      expect(h.s.db.query("SELECT ask FROM pr_description WHERE pr = $id").get({ id: h.pr })).toBeNull();
+    },
+    SLOW,
   );
 });
 

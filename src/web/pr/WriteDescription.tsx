@@ -5,25 +5,37 @@
 import { LoaderCircle, PenLine } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import type { DescribeDto, RunDto } from "../../shared/dto";
+import type { DescribeDto, DescriptionStale, RunDto } from "../../shared/dto";
 import { MAX_PR_DESCRIPTION, MAX_PR_TITLE } from "../../shared/review";
 import { useCancelRun } from "../review/data";
 import { useSlots } from "../review/useSlots";
 import { failText } from "../shell/model";
-import { StaleDescription, useDescribe, useDiscardDescribe, useStartDescribe, useUpdateDescription } from "./describe";
+import {
+  STALE_LABEL,
+  StaleDescription,
+  staleWhy,
+  useDescribe,
+  useDiscardDescribe,
+  useKeepDescription,
+  useStartDescribe,
+  useUpdateDescription,
+} from "./describe";
 
 // runner, forge: the product names from GET /api/meta.
 export type DescribeProps = { pr: number; runner: string; forge: string; announce: (text: string) => void };
 
 const linkish = "rl-hit inline-flex w-fit cursor-pointer items-center gap-1 rounded text-sm font-medium text-pen hover:underline";
 
-// The button beside the Description heading. It starts a new run; a new result replaces the open proposal.
-export function WriteDescriptionButton({ pr, runner, announce }: DescribeProps) {
+// The button beside the Description heading. It starts a new run; a new result replaces the open proposal. stale: the chip
+// "Description may be out of date". Its click starts the same run. Keep as is clears it.
+export function WriteDescriptionButton({ pr, runner, announce, stale }: DescribeProps & { stale?: DescriptionStale | null }) {
+  const keep = useKeepDescription(pr);
   const q = useDescribe(pr);
   const start = useStartDescribe(pr);
   const { note: busy, refused } = useSlots(pr, runner, { own: (run) => run === q.data?.run.id });
@@ -41,10 +53,32 @@ export function WriteDescriptionButton({ pr, runner, announce }: DescribeProps) 
     });
   };
   return (
-    <Button type="button" variant="outline" size="sm" disabled={start.isPending || running} onClick={begin}>
-      <PenLine data-icon="inline-start" />
-      Write description
-    </Button>
+    <>
+      <Button type="button" variant="outline" size="sm" disabled={start.isPending || running} onClick={begin}>
+        <PenLine data-icon="inline-start" />
+        Write description
+      </Button>
+      {stale ? (
+        <span className="inline-flex items-center gap-2">
+          <Badge
+            variant="warn"
+            title={staleWhy(stale)}
+            aria-label={`${STALE_LABEL}. ${staleWhy(stale)}`}
+            render={<button type="button" className="cursor-pointer" disabled={start.isPending || running} onClick={begin} />}
+          >
+            {STALE_LABEL}
+          </Badge>
+          <button
+            type="button"
+            className={linkish}
+            disabled={keep.isPending}
+            onClick={() => keep.mutate(undefined, { onError: (e) => toast.add({ title: "Keep as is failed", description: failText(e) }) })}
+          >
+            Keep as is
+          </button>
+        </span>
+      ) : null}
+    </>
   );
 }
 

@@ -557,10 +557,15 @@ export type CommentDto = {
 
 // sourceHead: the source head of the last sync. null before the first sync. task: the live task part of the PR (AC-B397), with the
 // task_part ID as part. null: no live task part. read: the linked repositories (linked-repos.md section 8).
+// "Description may be out of date" on an own open PR. commits: the source head moved past the head that the posted description was
+// written for; text is "". ask: a task comment run found a reviewer request about the PR text; text holds it.
+export type DescriptionStale = { why: "commits" | "ask"; text: string };
+
 export type PrDetail = {
   pr: PrRow;
   description: string | null;
   sourceHead: string | null;
+  descriptionStale: DescriptionStale | null;
   comments: CommentDto[];
   files?: ChangedFile[];
   commits?: CommitDto[];
@@ -2135,7 +2140,8 @@ export type TaskPartDto = {
   // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the
   // log holds the quote. changed: true when the run committed its change, false when it changed no file, null otherwise (waiting,
   // running, stopped, failed, or red checks).
-  ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null;
+  ci: { step: number; head: string; cause: CiCause | null; quote: string | null; found: boolean; changed: boolean | null } | null; // The PR of the part: "Description may be out of date". null: no PR or no chip.
+  descriptionStale: DescriptionStale | null;
 };
 
 // A repository of the task (spec.md section 6.16.5). path: from the main repository root, null for main. project and repo: null for a

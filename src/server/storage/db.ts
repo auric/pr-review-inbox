@@ -66,6 +66,7 @@ import m064_task_workflow from "./migrations/064_task_workflow.sql" with { type:
 import m065_task_question_ask from "./migrations/065_task_question_ask.sql" with { type: "text" };
 import m066_task_note from "./migrations/066_task_note.sql" with { type: "text" };
 import m067_title_format from "./migrations/067_title_format.sql" with { type: "text" };
+import m068_pr_description from "./migrations/068_pr_description.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -136,6 +137,7 @@ const MIGRATIONS = [
   m065_task_question_ask,
   m066_task_note,
   m067_title_format,
+  m068_pr_description,
 ];
 
 const tables = (db: Database) =>
