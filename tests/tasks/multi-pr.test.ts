@@ -123,7 +123,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         "refs/heads/main",
         `refs/heads/${BRANCH}`,
       ]);
-      expect(appPr?.description).toStartWith("🤖 ## What changed and why\n\nThe lib counts each wait.\n\n");
+      expect(appPr?.description).toStartWith("🤖\n\n## What changed and why\n\nThe lib counts each wait.\n\n");
       expect(appPr?.description?.split("Related PRs:")).toHaveLength(2);
       expect(appPr?.description).not.toMatch(/^- PROJ\/lib #1$/m);
       expect(libPr?.description).not.toContain("The lib counts each wait.");

@@ -73,6 +73,8 @@ describe("ownParts (spec.md section 6.12)", () => {
   test("the description loses the app lines, the related section, and the mark; empty leaves the app lines only", () => {
     const text = `${AI_MARK}What changed.\n\nTasks:\n- T1.1 Write it\nMore.\n\nRelated PRs:\n- lib #4`;
     expect(ownParts(card, [], { description: text }).body).toBe("What changed.\n\nMore.\n");
+    const ownLine = text.replace(AI_MARK, `${AI_MARK.trimEnd()}\n\n`);
+    expect(ownParts(card, [], { description: ownLine }).body).toBe("What changed.\n\nMore.\n");
     expect(ownParts(card, [], { description: "\n\nTasks:\n" }).body).toBe("");
   });
 });
@@ -315,11 +317,15 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
       expect(s.writes.writes).toHaveLength(1);
       const body = s.writes.writes[0]?.body as { title: string; description: string };
       expect(body.title).toBe(`${KEY}: Add the feature flag`);
-      expect(body.description).toBe(`${AI_MARK}${own.description}\n\n${TAIL}`);
+      expect(body.description).toBe(`${AI_MARK.trimEnd()}\n\n${own.description}\n\n${TAIL}`);
       // Write description on the PR later keeps one copy of the app line.
       const pr = (s.db.query("SELECT pr FROM task_part WHERE id = $id").get({ id: s.part.id }) as { pr: number }).pr;
       const kept = keepTaskLines(s.db, pr, body.description, body.description);
       expect(kept.split(TAIL)).toHaveLength(2);
+      expect(kept).toBe(body.description);
+      // A text with the old "🤖 text" mark gets one mark on its own line.
+      const old = `${AI_MARK}${own.description}\n\n${TAIL}`;
+      expect(keepTaskLines(s.db, pr, old, old)).toBe(body.description);
 
       // A new head has no text yet.
       s.db.query("UPDATE task_part SET head = $head WHERE id = $id").run({ id: s.part.id, head: "0".repeat(40) });

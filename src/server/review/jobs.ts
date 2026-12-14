@@ -89,7 +89,7 @@ import { type AutoRead, autoFetch, MAX_KEYS } from "../context/task-fetch";
 import { TASK_FILE, type TaskParents, taskContext, taskParents } from "../context/task-file";
 import type { Live } from "../live";
 import { log } from "../log";
-import { marked } from "../publish/plan";
+import { markedDescription } from "../publish/plan";
 import { removePathSync } from "../remove";
 import type { Settings } from "../settings";
 import { OUTPUT_MS } from "../tasks/checks";
@@ -3451,7 +3451,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       try {
         // The AI mark and the task lines follow the rules of the posted comments and the task PR create.
         const kept = keepTaskLines(db, id, input.description, pr.description);
-        const description = (settings.config()?.markAi ?? true) && kept.trim() ? marked(kept) : kept;
+        const description = (settings.config()?.markAi ?? true) && kept.trim() ? markedDescription(kept) : kept;
         const done = await provider.updatePullRequest(ref, { version: input.version, title: input.title, description });
         db.transaction(() => {
           store(done);

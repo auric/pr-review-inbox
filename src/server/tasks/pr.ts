@@ -19,7 +19,7 @@ import { foundOf } from "../context/task-file";
 import { followKey } from "../inbox/queries";
 import type { Live } from "../live";
 import { log } from "../log";
-import { AI_MARK } from "../publish/plan";
+import { AI_MARK, markedDescription, unmarked } from "../publish/plan";
 import { identity } from "../review/clone";
 import { parseDiff } from "../review/diffmap";
 import { git } from "../review/git";
@@ -136,14 +136,13 @@ const Q = {
 export type TextParts = { prefix: string; name: string; body: string; tail: string };
 const joined = (p: TextParts, mark: boolean) => {
   const description = p.body ? `${p.body}\n${p.tail}` : p.tail;
-  return { title: `${p.prefix}: ${p.name}`, description: mark ? AI_MARK + description : description };
+  return { title: `${p.prefix}: ${p.name}`, description: mark ? markedDescription(description) : description };
 };
 
 // spec.md section 6.12, the PR text: the title and the description that the user or Claude wrote, without the app parts.
 export type OwnText = { title?: string | undefined; description?: string | undefined };
 
 const ROBOT = AI_MARK.trimEnd();
-const unmarked = (s: string) => (s.startsWith(ROBOT) ? s.slice(ROBOT.length).trimStart() : s);
 
 // The parts with an own title and description. A leading copy of the prefix or of a key leaves the title, as the prefix adds it again.
 // A key counts only as a whole token (spec.md section 6.20.2). The description loses the app lines, the related section, and the mark,
@@ -271,7 +270,8 @@ export function keepTaskLines(db: Database, pr: number, text: string, stored: st
     .map((l) => (first.startsWith(ROBOT) && l === first ? unmarked(l) : l))
     .join("\n")
     .trim();
-  return (mine.startsWith(ROBOT) ? AI_MARK : "") + (body ? `${body}\n\n${tail}` : tail) + before.related;
+  const rest = (body ? `${body}\n\n${tail}` : tail) + before.related;
+  return mine.startsWith(ROBOT) ? markedDescription(rest) : rest;
 }
 
 // spec.md section 6.20.6: the PR target of a part with its own base, else the task base. The push guard takes the key of the part.

@@ -26,8 +26,13 @@ export type PlanInput = {
 };
 
 export const AI_MARK = "🤖 ";
+const ROBOT = AI_MARK.trimEnd();
 // A body that already starts with the robot emoji gets no second mark.
-export const marked = (body: string) => (body.startsWith(AI_MARK.trimEnd()) ? body : AI_MARK + body);
+export const marked = (body: string) => (body.startsWith(ROBOT) ? body : AI_MARK + body);
+// A PR description. unmarked removes the old "🤖 text" form and the own-line form.
+export const unmarked = (s: string) => (s.startsWith(ROBOT) ? s.slice(ROBOT.length).trimStart() : s);
+// The mark has its own line, so a leading Markdown heading stays a heading. An existing mark is not doubled.
+export const markedDescription = (description: string) => `${ROBOT}\n\n${unmarked(description)}`;
 
 const SEVERITY: Record<Finding["severity"], string> = {
   blocker: "**Blocker:** ",

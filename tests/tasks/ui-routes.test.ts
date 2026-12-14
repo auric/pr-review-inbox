@@ -247,7 +247,7 @@ describe("Open the PR (spec.md sections 6.8, 6.9, and 6.12)", () => {
         toRef: { id: "refs/heads/main" },
         reviewers: [{ user: { name: "asmith" } }, { user: { name: FAKE_USER } }],
       });
-      expect(body?.description).toStartWith("🤖 The feature works.");
+      expect(body?.description).toStartWith("🤖\n\nThe feature works.");
       expect(body?.description).toContain("- A1.1 The feature works.");
       // part-session.md section 2.19: the description of a small PR is the card, with the task list at its end.
       expect(body?.description).toContain("- T1.1 Write the feature");

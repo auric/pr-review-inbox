@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- PR descriptions that Claude writes now have the 🤖 mark on its own line. A heading at the start of the text shows as a heading in Bitbucket and in the app.
 - Build a Jira task: Claude now writes the title and the description of a task PR from the change. The open-PR dialog starts the run, and you can edit both fields. The title keeps the key, and the app adds its own lines below your text. "Push and open PR" works at any time. Without Claude's text, the dialog sends the plan text as before.
 - Build a Jira task: a new build command now gets a time limit of 60 minutes by default, not 10. Saved commands keep their limits.
 - Review profiles: the help of "Thorough review" now says that it applies to the first full review of a PR. A re-review after new commits and the own review of a Build task run once.

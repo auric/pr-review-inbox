@@ -25,6 +25,7 @@ import type { Hints } from "../shell/Hint";
 import { HintTrigger } from "../shell/Hint";
 import { ago } from "../shell/model";
 import { CheckBanner } from "../states";
+import { foldBlocks } from "./description";
 import { fullTime, Text } from "./Thread";
 import type { ThreadModel } from "./threads";
 import { DescribePanel, WriteDescriptionButton } from "./WriteDescription";
@@ -46,7 +47,7 @@ export function Description(props: {
   const describe = pr.role === "AUTHOR" && pr.state === "OPEN" ? props.describe : undefined;
   const [more, setMore] = useState(false);
   const text = description?.trim() ?? "";
-  const blocks = text.split(/\n\s*\n/);
+  const blocks = foldBlocks(text);
   const long = blocks.length > 1;
   return (
     // minmax(0, 1fr): a long word must not widen the column past the pane.

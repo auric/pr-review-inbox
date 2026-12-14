@@ -387,7 +387,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
     toRef: { id: `refs/heads/${BASE}` },
   });
   const created = String((after.creates[0] as { description?: unknown }).description);
-  expect(created).toMatch(/^🤖 ## What changed and why\n\nThe README names the state\.\n\nTasks:\n/);
+  expect(created).toMatch(/^🤖\n\n## What changed and why\n\nThe README names the state\.\n\nTasks:\n/);
   expect(created.split("Tasks:")).toHaveLength(2);
 
   // 7. Close the task. The branch and the PR stay. spec.md section 6.35 (AC-B475): the toast offers Undo, F6 and Tab reach it, and Undo

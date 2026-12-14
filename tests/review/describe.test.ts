@@ -32,6 +32,7 @@ for (const m of ["review/jobs", "review/catalog", "review/prompt", "tasks/pr", "
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
 const SLOW = 120_000;
+const ROBOT = AI_MARK.trimEnd();
 const PORT = 7317;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const SESSION = "s".repeat(64);
@@ -190,9 +191,9 @@ describe("describe runs", () => {
       expect(ok.status).toBe(200);
       expect(ok.body.version).toBe(1);
       expect(h.forge.writes.map((w) => [w.method, w.path, w.body.version, w.body.title, w.body.description])).toEqual([
-        ["PUT", `${h.forge.path}/pull-requests/101`, 0, "Edited title", `${AI_MARK}Edited text.`],
+        ["PUT", `${h.forge.path}/pull-requests/101`, 0, "Edited title", `${ROBOT}\n\nEdited text.`],
       ]);
-      expect(h.row()).toEqual({ title: "Edited title", description: `${AI_MARK}Edited text.`, pr_version: 1 });
+      expect(h.row()).toEqual({ title: "Edited title", description: `${ROBOT}\n\nEdited text.`, pr_version: 1 });
       // The proposal closes after the update.
       expect((await h.get()).body?.result).toBeNull();
     },
@@ -291,14 +292,23 @@ describe("describe runs", () => {
   );
 
   test(
-    "the AI mark follows the markAi setting: off adds none, and a text that has the mark keeps one",
+    "the AI mark follows the markAi setting: off adds none, on puts one mark on its own line",
     async () => {
       const off = await setup("AUTHOR", "OPEN", false);
       expect((await off.update({ version: 0, title: "T", description: "Plain." })).status).toBe(200);
       expect(off.forge.writes.at(-1)?.body.description).toBe("Plain.");
       const on = await setup("AUTHOR");
       expect((await on.update({ version: 0, title: "T", description: `${AI_MARK}Marked.` })).status).toBe(200);
-      expect(on.forge.writes.at(-1)?.body.description).toBe(`${AI_MARK}Marked.`);
+      expect(on.forge.writes.at(-1)?.body.description).toBe(`${ROBOT}\n\nMarked.`);
+      // The mark has its own line, so a leading heading stays a heading. The old and the new form of the mark are not doubled.
+      for (const [version, text] of [
+        [1, "## What changed"],
+        [2, `${AI_MARK}## What changed`],
+        [3, `${ROBOT}\n\n## What changed`],
+      ] as const) {
+        expect((await on.update({ version, title: "T", description: text })).status).toBe(200);
+        expect(on.forge.writes.at(-1)?.body.description).toBe(`${ROBOT}\n\n## What changed`);
+      }
     },
     SLOW,
   );
@@ -356,7 +366,7 @@ describe("describe runs", () => {
       expect((await h.update({ version: 0, title: "T", description: text })).status).toBe(200);
       const put = h.forge.writes.at(-1)?.body.description as string;
       const count = (x: string) => put.split(x).length - 1;
-      expect(put.startsWith(`${AI_MARK}## What changed and why\n\nTwo parts.`)).toBe(true);
+      expect(put.startsWith(`${ROBOT}\n\n## What changed and why\n\nTwo parts.`)).toBe(true);
       expect(put.endsWith(`\n\n${tail}${related}`)).toBe(true);
       for (const x of ["Tasks:", "- T1.1 Write one", "Parent: ABC-10", "ABC-11: this PR", "Related PRs:", "#7](", AI_MARK.trimEnd()])
         expect([x, count(x)]).toEqual([x, 1]);
