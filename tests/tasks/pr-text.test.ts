@@ -253,9 +253,10 @@ async function built(describe: Partial<FakeScenario>[]) {
       id: number;
       status: string;
     }[];
+  // A hang run also writes a { childPid } record without argv.
   const calls = () =>
-    readRecords<{ argv: string[]; stdin: string; context?: Record<string, string> }>(join(root, "calls.jsonl")).filter(
-      (c) => callKey(c.argv, c.stdin) === "describe",
+    readRecords<{ argv?: string[]; stdin: string; context?: Record<string, string> }>(join(root, "calls.jsonl")).filter(
+      (c) => Array.isArray(c.argv) && callKey(c.argv, c.stdin) === "describe",
     );
   return { db, task, part, path, json, get, text, runs, calls, writes };
 }
