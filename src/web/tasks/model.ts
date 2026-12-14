@@ -26,6 +26,7 @@ import {
   type TaskStepDto,
 } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
+import { formatPrTitle } from "../../shared/pr-title";
 import {
   BUILT_PARTS,
   branchName,
@@ -1746,24 +1747,20 @@ const WITH_PR = new Set<TaskPartDto["state"]>(["pr_open", "changes_requested", "
 export const partName = (t: Pick<TaskDto, "key" | "parts">, p: Pick<TaskPartDto, "id" | "keys">) =>
   p.keys.length ? p.keys.join(", ") : partLabel(t, p);
 
-// The PR title of a part, as the server writes it (pr.ts subtaskPrText): "ABC-12: <title>", "ABC-13 (part 2 of 2): <title>" for a
-// split sub-task, "ABC-15, ABC-16: <title>" for two sub-tasks, "ABC-10 (plan): <title>" for the spec part. A task without sub-tasks:
-// "<KEY>: <task title>".
+// The PR title of a part, as the server writes it (pr.ts subtaskPrText), in the title format of the repository: {key} is "ABC-12", or
+// "ABC-15, ABC-16" for two sub-tasks. {part} is "part 2 of 2" for a split sub-task, "plan" for the spec part, else empty. A task without
+// sub-tasks: the task key and title.
 export function prTitle(
-  t: Pick<TaskDto, "key" | "title" | "parts" | "subtasks" | "size" | "settings">,
+  t: Pick<TaskDto, "key" | "title" | "parts" | "subtasks" | "size" | "settings" | "titleFormat">,
   p: Pick<TaskPartDto, "id" | "keys" | "title">,
 ) {
-  if (!partsPlan(t)) return `${t.key}: ${t.title}`;
-  if (isSpec(t, p)) return `${t.key} (plan): ${p.title}`;
+  const title = (key: string, part: string, text: string) => formatPrTitle(t.titleFormat, { key, part, title: text });
+  if (!partsPlan(t)) return title(t.key, "", t.title);
+  if (isSpec(t, p)) return title(t.key, "plan", p.title);
   const key = p.keys[0] ?? t.key;
   const twins = codeParts(t).filter((x) => (x.keys[0] ?? t.key) === key);
-  const name =
-    p.keys.length > 1
-      ? p.keys.join(", ")
-      : twins.length > 1
-        ? `${key} (part ${twins.findIndex((x) => x.id === p.id) + 1} of ${twins.length})`
-        : key;
-  return `${name}: ${p.title}`;
+  if (p.keys.length > 1) return title(p.keys.join(", "), "", p.title);
+  return title(key, twins.length > 1 ? `part ${twins.findIndex((x) => x.id === p.id) + 1} of ${twins.length}` : "", p.title);
 }
 
 // "ABC-12 (2 of 4)": the part k of n of the task (spec.md section 6.20.13). The spec part is "ABC-10 (plan)", and the one code part of a

@@ -7,6 +7,7 @@
 // prefix and the app lines to the text that the dialog sends (pr.ts ownParts).
 import type { Database } from "bun:sqlite";
 import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
+import { titleEnds } from "../../shared/pr-title";
 import { describeResult } from "../../shared/review";
 import type { PartKind } from "../../shared/task";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
@@ -74,7 +75,16 @@ function textOf(db: Database, f: Found): TaskPrTextDto {
       ? { state: "done", run: row.id, title: own.name, description: own.body.trimEnd() }
       : { state: "failed", run: row.id, error: row.error_text ?? NO_TEXT };
   }
-  return { head: part.head, prefix: parts.prefix, title: parts.name, description: parts.body.trimEnd(), proposal };
+  const ends = titleEnds(parts.head);
+  return {
+    head: part.head,
+    prefix: parts.prefix,
+    before: ends.prefix,
+    after: ends.suffix,
+    title: parts.name,
+    description: parts.body.trimEnd(),
+    proposal,
+  };
 }
 
 // GET /api/tasks/:id/parts/:part/describe. Reading starts no run.

@@ -9,6 +9,7 @@
 // commits the gitlink of a merged submodule and pushes the parent, also only on its click.
 import type { Database } from "bun:sqlite";
 import type { TaskDiffDto } from "../../shared/dto";
+import { DEFAULT_TITLE_FORMAT, fillTitle, stripTitleKey, titleHead } from "../../shared/pr-title";
 import { MAX_PR_TITLE } from "../../shared/review";
 import { BUILT_PARTS, type PartKind, type PartState, TASK_STATE_TEXT } from "../../shared/task";
 import type { PrRef, PullRequest } from "../../shared/types";
@@ -23,6 +24,7 @@ import { AI_MARK, markedDescription, unmarked } from "../publish/plan";
 import { identity } from "../review/clone";
 import { parseDiff } from "../review/diffmap";
 import { git } from "../review/git";
+import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs } from "../review/jobs";
 import { type BranchRemote, cachePath, diffArgs, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
@@ -131,12 +133,13 @@ const Q = {
   clone: "SELECT path FROM repo_clone WHERE project = $project AND repo = $repo",
 };
 
-// The PR text of a task in pieces. The title is "<prefix>: <name>". prefix: the fixed key part. body: the text that the user and Claude
-// may rewrite. tail: the app-owned lines that follow it.
-export type TextParts = { prefix: string; name: string; body: string; tail: string };
+// The PR text of a task in pieces. prefix: the key part, "ABC-13 (part 2 of 2)". head: the title format of the repository with the key
+// and the part filled (shared/pr-title.ts titleHead). name: the {title} text. body: the text that the user and Claude may rewrite. tail:
+// the app-owned lines that follow it.
+export type TextParts = { prefix: string; head: string; name: string; body: string; tail: string };
 const joined = (p: TextParts, mark: boolean) => {
   const description = p.body ? `${p.body}\n${p.tail}` : p.tail;
-  return { title: `${p.prefix}: ${p.name}`, description: mark ? markedDescription(description) : description };
+  return { title: fillTitle(p.head, p.name), description: mark ? markedDescription(description) : description };
 };
 
 // spec.md section 6.12, the PR text: the title and the description that the user or Claude wrote, without the app parts.
@@ -149,9 +152,7 @@ const ROBOT = AI_MARK.trimEnd();
 // as keepTaskLines does. An empty title keeps the template title. An empty description leaves the app lines only. keys: the part keys
 // and the task key.
 export function ownParts(p: TextParts, keys: readonly string[], own: OwnText): TextParts {
-  let name = own.title?.trim() ?? "";
-  const lead = [p.prefix, ...keys].find((k) => name.startsWith(k) && !/^[0-9]/.test(name.slice(k.length)));
-  if (lead) name = name.slice(lead.length).replace(/^\s*[:\-\u2013\u2014]?\s*/, "");
+  const name = stripTitleKey(own.title?.trim() ?? "", [p.prefix, ...keys]);
   const app = new Set(p.tail.split("\n").filter((l) => l.trim()));
   const body =
     own.description === undefined
@@ -163,7 +164,7 @@ export function ownParts(p: TextParts, keys: readonly string[], own: OwnText): T
           .trim();
   return {
     ...p,
-    name: name ? name.slice(0, Math.max(1, MAX_PR_TITLE - p.prefix.length - 2)) : p.name,
+    name: name ? name.slice(0, Math.max(1, MAX_PR_TITLE - (p.head.length - "{title}".length))) : p.name,
     body: own.description === undefined || !body ? body : `${body}\n`,
   };
 }
@@ -171,7 +172,7 @@ export function ownParts(p: TextParts, keys: readonly string[], own: OwnText): T
 // part-session.md section 2.19: the description of a card (small) is the card: the goal, acceptance, and tests, then the app-owned task
 // list, because git holds no plan file to link. A brief (medium) gives the goal and acceptance. The other levels link the file that Claude
 // ticks.
-function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, level: PlanLevel): TextParts {
+function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, level: PlanLevel, head: string): TextParts {
   const out: string[] = [];
   for (const p of plan.parts) {
     out.push(plan.parts.length > 1 ? `Part ${p.n}: ${p.goal}` : p.goal, "");
@@ -182,20 +183,26 @@ function prParts(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, lev
     level === "card"
       ? ["Tasks:", ...plan.parts.flatMap((p) => p.tasks.map((x) => `- ${x.id} ${x.title}`))].join("\n")
       : `The plan: ${t.spec_dir.replace(/\/+$/, "")}/${tickDoc(level)}.md`;
-  return { prefix: t.key, name: t.title, body: out.join("\n"), tail };
+  return { prefix: t.key, head, name: t.title, body: out.join("\n"), tail };
 }
 
-// spec.md section 6.9, the PR text: title "<KEY>: <title>", and a description with the goal, the acceptance criteria, and the tests of
-// the plan. The mark follows the markAi setting.
-export function prText(t: Pick<TaskRow, "key" | "title" | "spec_dir">, plan: Plan, mark: boolean, level: PlanLevel) {
-  return joined(prParts(t, plan, level), mark);
+// spec.md section 6.9, the PR text: the title in the format of the repository, and a description with the goal, the acceptance
+// criteria, and the tests of the plan. The mark follows the markAi setting.
+export function prText(
+  t: Pick<TaskRow, "key" | "title" | "spec_dir">,
+  plan: Plan,
+  mark: boolean,
+  level: PlanLevel,
+  format = DEFAULT_TITLE_FORMAT,
+) {
+  return joined(prParts(t, plan, level, titleHead(format, t.key, "")), mark);
 }
 
 // spec.md section 6.20.6: the PR text of a part of a parts plan. The title and the plan link name the part. The description adds the
 // parent key of a task with sub-tasks, one line with the PR of each part, and a keep-branch sentence for each part that builds on this one
 // (section 6.9).
 // null: the part has no plan part.
-function subtaskParts(db: Database, t: TaskRow, partId: number): TextParts | null {
+function subtaskParts(db: Database, t: TaskRow, partId: number, format: string): TextParts | null {
   const rows = db.query(Q.list).all({ task: t.id }) as ListRow[];
   const part = rows.find((p) => p.id === partId);
   const docs = part ? partDocsOf(db, t, part) : null;
@@ -206,6 +213,11 @@ function subtaskParts(db: Database, t: TaskRow, partId: number): TextParts | nul
     { key: names.get(part.id)?.commit ?? t.key, title: part.title, spec_dir: part.spec_dir ?? t.spec_dir },
     docs.parsed,
     docsLevel(docs),
+    titleHead(
+      format,
+      keysOf(part).length > 1 ? keysOf(part).join(", ") : (names.get(part.id)?.key ?? t.key),
+      names.get(part.id)?.part ?? "",
+    ),
   );
   const stateOf = (p: ListRow) => {
     if (p.id === part.id) return "this PR";
@@ -234,17 +246,37 @@ function subtaskParts(db: Database, t: TaskRow, partId: number): TextParts | nul
   return { ...own, tail };
 }
 
-export function subtaskPrText(db: Database, t: TaskRow, partId: number, mark: boolean): { title: string; description: string } | null {
-  const p = subtaskParts(db, t, partId);
+export function subtaskPrText(
+  db: Database,
+  t: TaskRow,
+  partId: number,
+  mark: boolean,
+  format = DEFAULT_TITLE_FORMAT,
+): { title: string; description: string } | null {
+  const p = subtaskParts(db, t, partId, format);
   return p && joined(p, mark);
 }
 
-// The PR text of a part: the text of its part of a parts plan, else the text of the task at the level of its docs.
-export const partsOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs) =>
-  (partsPlan(t) ? subtaskParts(db, t, part.id) : null) ?? prParts(t, docs.parsed, docsLevel(docs));
+type RepoKey = { project: string; repo: string };
+
+// The PR text of a part: the text of its part of a parts plan, else the text of the task at the level of its docs. repo: the repository
+// of the PR, whose title format applies.
+export const partsOf = (db: Database, t: TaskRow, part: { id: number }, docs: Docs, repo: RepoKey = t) => {
+  const format = titleFormatOf(db, repo);
+  return (
+    (partsPlan(t) ? subtaskParts(db, t, part.id, format) : null) ?? prParts(t, docs.parsed, docsLevel(docs), titleHead(format, t.key, ""))
+  );
+};
 // own: the text of the open-PR dialog (spec.md section 6.12). Absent: the template.
-const textOf = (db: Database, t: TaskRow, part: Pick<PartRow, "id" | "keys_json">, docs: Docs, mark: boolean, own: OwnText = {}) =>
-  joined(ownParts(partsOf(db, t, part, docs), [...keysOf(part), t.key], own), mark);
+const textOf = (
+  db: Database,
+  t: TaskRow,
+  part: Pick<PartRow, "id" | "keys_json">,
+  docs: Docs,
+  mark: boolean,
+  own: OwnText = {},
+  repo: RepoKey = t,
+) => joined(ownParts(partsOf(db, t, part, docs, repo), [...keysOf(part), t.key], own), mark);
 
 // Write description on a live task PR: the app keeps its own lines. The text loses each line of the current tail. It also loses each
 // line of the old app block: the stored description from its plan link (or the "Tasks:" line of a card) on, as Claude reads it. Its
@@ -629,7 +661,7 @@ export function createPrOpener(deps: OpenPrDeps) {
       try {
         if (!provider) throw new Error("Configure the Bitbucket URL and token first.");
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
-        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, r.role === "main" ? own : {});
+        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, r.role === "main" ? own : {}, r);
         const others = rows
           .filter((o) => o !== r && o.remotePr !== null)
           .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: urls.get(o.taskRepo) }));

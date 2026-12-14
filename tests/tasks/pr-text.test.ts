@@ -15,6 +15,7 @@ import { createLive } from "../../src/server/live";
 import { AI_MARK } from "../../src/server/publish/plan";
 import { DESCRIBE_RULES, TASK_DESCRIBE_RULES } from "../../src/server/review/catalog";
 import { git } from "../../src/server/review/git";
+import { saveTitleFormat } from "../../src/server/review/instructions";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { SQL as RUN_SQL } from "../../src/server/review/run-rows";
 import { createSecrets } from "../../src/server/secrets";
@@ -25,6 +26,7 @@ import { renderDocs, toPlan } from "../../src/server/tasks/plan";
 import { keepTaskLines, ownParts, type TextParts } from "../../src/server/tasks/pr";
 import { recoverTasks, taskRow } from "../../src/server/tasks/tasks";
 import type { TaskDto, TaskPrTextDto } from "../../src/shared/dto";
+import { fillTitle } from "../../src/shared/pr-title";
 import { MAX_PR_TITLE } from "../../src/shared/review";
 import { specResult } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
@@ -46,7 +48,13 @@ const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 const TAIL = `The plan: specs/${KEY}/brief.md`;
 
 describe("ownParts (spec.md section 6.12)", () => {
-  const card: TextParts = { prefix: "ABC-13 (part 2 of 2)", name: "Flush", body: "Goal.\n", tail: "Tasks:\n- T1.1 Write it" };
+  const card: TextParts = {
+    prefix: "ABC-13 (part 2 of 2)",
+    head: "ABC-13 (part 2 of 2): {title}",
+    name: "Flush",
+    body: "Goal.\n",
+    tail: "Tasks:\n- T1.1 Write it",
+  };
 
   test("the template stays without own text, and the prefix stays with it", () => {
     expect(ownParts(card, ["ABC-13", "ABC-10"], {})).toEqual(card);
@@ -58,6 +66,7 @@ describe("ownParts (spec.md section 6.12)", () => {
     expect(name("ABC-13 (part 2 of 2): Flush once")).toBe("Flush once");
     expect(name("ABC-13: Flush once")).toBe("Flush once");
     expect(name("ABC-10 - Flush once")).toBe("Flush once");
+    expect(name("[ABC-13] Flush once")).toBe("Flush once");
     expect(name("ABC-130 is not this key")).toBe("ABC-130 is not this key");
     expect(name("UTF-8: keep it")).toBe("UTF-8: keep it");
     // An empty title after the strip keeps the template title.
@@ -67,7 +76,7 @@ describe("ownParts (spec.md section 6.12)", () => {
 
   test("the title fits MAX_PR_TITLE with its prefix", () => {
     const p = ownParts(card, [], { title: "x".repeat(400) });
-    expect(`${p.prefix}: ${p.name}`).toHaveLength(MAX_PR_TITLE);
+    expect(fillTitle(p.head, p.name)).toHaveLength(MAX_PR_TITLE);
   });
 
   test("the description loses the app lines, the related section, and the mark; empty leaves the app lines only", () => {
@@ -373,6 +382,31 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
       expect(body.description).toContain("Acceptance:\n- A1.1 ");
       expect(body.description.split(TAIL)).toHaveLength(2);
       expect(s.runs().map((x) => x.status)).toEqual(["failed", "running"]);
+    },
+    SLOW,
+  );
+});
+
+describe("the PR title format of the repository (Settings > Project instructions)", () => {
+  test(
+    "the dialog and the create use the detected form, then the set format; a key copy of the text goes",
+    async () => {
+      const s = await built([]);
+      for (const n of [1, 2, 3])
+        s.db
+          .query(
+            `INSERT INTO pull_request (project, repo, pr_id, title, description, author_slug, author_name, my_role, state, updated_date,
+              on_dashboard, followed) VALUES ('PROJ', 'repo', $n, $title, '', 'asmith', 'Alex Smith', 'REVIEWER', 'MERGED', 1, 0, 0)`,
+          )
+          .run({ n: 900 + n, title: `[ABC-${n}] Earlier change ${n}` });
+      expect(await s.text()).toMatchObject({ before: `[${KEY}] `, after: "", title: "Add the feature" });
+      saveTitleFormat(s.db, { project: "PROJ", repo: "repo" }, "{title} ({key})");
+      expect(await s.text()).toMatchObject({ before: "", after: ` (${KEY})` });
+      const t = await s.get();
+      const url = `/api/tasks/${s.task}/parts/${s.part.id}/pr`;
+      const r = await s.json<TaskDto>(url, { version: t.version, reviewers: [], title: `[${KEY}] Flag it` });
+      expect(r.status).toBe(200);
+      expect((s.writes.writes[0]?.body as { title: string } | undefined)?.title).toBe(`Flag it (${KEY})`);
     },
     SLOW,
   );

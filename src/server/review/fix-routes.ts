@@ -37,6 +37,7 @@ import {
   type ReadRepo,
   readRefInput,
   readReposInput,
+  titleFormatInput,
 } from "../../shared/dto";
 import { type FixNote, parseFixNotes, type ReplyPayload } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
@@ -70,6 +71,7 @@ import {
 import { currentDrafts, writeThreadDraft } from "./drafts";
 import { GitError, git } from "./git";
 import {
+  detectedTitleFormat,
   GLOBAL_FILE,
   instructionSettings,
   projectInstructions,
@@ -78,6 +80,8 @@ import {
   saveInstructionSettings,
   saveReadRef,
   saveReadRepos,
+  saveTitleFormat,
+  storedTitleFormat,
   treeReader,
 } from "./instructions";
 import type { ReviewJobs } from "./jobs";
@@ -198,6 +202,10 @@ const readReposBody = validator("json", (v, c) => {
   if (r.success) return r.data;
   const rule = r.error.issues.some((i) => i.path.at(-1) === "rule");
   return c.json<ApiError>({ error: rule ? "Invalid branch rule." : "Invalid repository name." }, 400);
+});
+const titleFormatBody = validator("json", (v, c) => {
+  const r = titleFormatInput.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: r.error.issues[0]?.message ?? "Invalid PR title format." }, 400);
 });
 const readRefBody = validator("json", (v, c) => {
   const r = readRefInput.safeParse(v);
@@ -704,7 +712,15 @@ export function createFixRoutes(opts: {
       const rows = db.query(SQL.repos).all() as Omit<InstructionRepoDto, "settings">[];
       c.header("Cache-Control", "no-store");
       return c.json(
-        rows.map((r): InstructionRepoDto => ({ ...r, settings: instructionSettings(db, r), read: readRepos(db, r.project, r.repo) })),
+        rows.map(
+          (r): InstructionRepoDto => ({
+            ...r,
+            settings: instructionSettings(db, r),
+            read: readRepos(db, r.project, r.repo),
+            titleFormat: storedTitleFormat(db, r),
+            titleDetected: detectedTitleFormat(db, r),
+          }),
+        ),
         200,
       );
     })
@@ -746,6 +762,13 @@ export function createFixRoutes(opts: {
       if (!db.query(SQL.known).get(k)) return c.json(notFound("Repository"), 404);
       saveInstructionSettings(db, k, c.req.valid("json"));
       return c.json<InstructionsInput>(instructionSettings(db, k), 200);
+    })
+    .put("/repos/:project/:repo/title-format", repoParam, knownRepo, titleFormatBody, (c) => {
+      const db = review.open();
+      if (!db) return c.json(unconfigured, 409);
+      const k = c.req.valid("param");
+      saveTitleFormat(db, k, c.req.valid("json").format);
+      return c.json<{ format: string }>({ format: storedTitleFormat(db, k) }, 200);
     })
     .put("/repos/:project/:repo/read-repos", repoParam, knownRepo, readReposBody, async (c) => {
       const db = review.open();

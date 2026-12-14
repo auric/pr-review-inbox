@@ -4,6 +4,7 @@
 // API request and response shapes shared by server and UI.
 import { z } from "zod";
 import type { BuildCounts, BuildState, BuildStatus } from "./build";
+import { TITLE_FORMAT_MAX, titleFormatError } from "./pr-title";
 import {
   type Anchor,
   type AnchoredFinding,
@@ -1514,7 +1515,18 @@ export type InstructionRepoDto = {
   clone: string | null;
   settings: InstructionsInput;
   read: ReadRepo[];
+  // titleFormat: the PR title format of task PRs that the user set. Empty: the app uses titleDetected, the form of recent PR titles or
+  // the default format.
+  titleFormat: string;
+  titleDetected: string;
 };
+// PUT /api/repos/:project/:repo/title-format. An empty format clears it.
+export const titleFormatInput = z.object({
+  format: z
+    .string()
+    .trim()
+    .refine((f) => f === "" || titleFormatError(f) === null, `Use {key}, one {title}, and at most ${TITLE_FORMAT_MAX} characters.`),
+});
 // The project key and slug rule of the repository routes.
 export const REPO_NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
 export const READ_REPOS_MAX = 10;
@@ -1889,6 +1901,9 @@ export const taskDescribeInput = z.object({ again: z.boolean() });
 export type TaskPrTextDto = {
   head: string;
   prefix: string;
+  // The formatted title around the title field (shared/pr-title.ts titleEnds).
+  before: string;
+  after: string;
   title: string;
   description: string;
   proposal:
@@ -2326,6 +2341,8 @@ export type TaskDto = TaskRowDto & {
   workflow: string | null;
   // The note of the user for every Claude step. null: no note.
   note: string | null;
+  // The PR title format of the task repository (shared/pr-title.ts), set or detected.
+  titleFormat: string;
   stoppedFrom: TaskState | null;
   sizeBy: SizeSource | null;
   targetBranch: string;

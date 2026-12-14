@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 63;
+const LATEST = 64;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2093,7 +2093,7 @@ test("migration from a version-57 database keeps the instruction settings; read_
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(before.map((r) => ({ ...r, read_json: "[]" })));
+    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(before.map((r) => ({ ...r, read_json: "[]", title_format: "" })));
   } finally {
     db.close();
   }
@@ -2118,7 +2118,7 @@ test("migration from a version-58 database keeps the PR and instruction rows; pr
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM pull_request ORDER BY id").all()).toEqual(prs);
-    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(instructions);
+    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(instructions.map((r) => ({ ...r, title_format: "" })));
     expect(db.query("SELECT * FROM pr_read_ref").all()).toEqual([]);
     expect(columns(db, "pr_read_ref")).toEqual(["pr", "project", "repo", "branch"]);
     db.exec(`INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES (1, 'PROJ', 'app', 'feature/x'), (2, 'PROJ', 'app', 'dev')`);
@@ -2217,6 +2217,27 @@ test("migration from a version-62 database keeps the task rows with note null, a
     expect(db.query("SELECT * FROM task").all()).toEqual(tasks.map((t) => ({ ...t, note: null })));
     db.query("UPDATE task SET note = $note WHERE id = 1").run({ note: "Read the ponytail skill first." });
     expect(db.query("SELECT note FROM task WHERE id = 1").get()).toEqual({ note: "Read the ponytail skill first." });
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- The PR title format of a repository (067_title_format.sql) ----------
+
+test("migration from a version-63 database keeps the instruction rows with an empty title format", () => {
+  const path = join(dir, "v63.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "067");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 63");
+  old.exec(`INSERT INTO repo_instructions (project, repo, target, local_json, extra, updated_at) VALUES ('PROJ', 'app', 1, '[]', 'x', 1)`);
+  const rows = old.query("SELECT * FROM repo_instructions").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(rows.map((r) => ({ ...r, title_format: "" })));
   } finally {
     db.close();
   }

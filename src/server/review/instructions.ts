@@ -19,6 +19,7 @@ import {
   readReposInput,
   TARGET_AGENTS_FILES,
 } from "../../shared/dto";
+import { DEFAULT_TITLE_FORMAT, DETECT_SAMPLE, detectTitleFormat, titleFormatError } from "../../shared/pr-title";
 import { cwdName } from "./claude";
 import { blobBytes } from "./clone";
 import { GitError, git, userGitEnv } from "./git";
@@ -447,6 +448,13 @@ const SQL = {
   read: "SELECT read_json FROM repo_instructions WHERE project = $project AND repo = $repo",
   saveRead: `INSERT INTO repo_instructions (project, repo, read_json, updated_at) VALUES ($project, $repo, $read, $now)
     ON CONFLICT (project, repo) DO UPDATE SET read_json = excluded.read_json, updated_at = excluded.updated_at`,
+  format: "SELECT title_format FROM repo_instructions WHERE project = $project AND repo = $repo",
+  saveFormat: `INSERT INTO repo_instructions (project, repo, title_format, updated_at) VALUES ($project, $repo, $format, $now)
+    ON CONFLICT (project, repo) DO UPDATE SET title_format = excluded.title_format, updated_at = excluded.updated_at`,
+  // The app's own task PRs follow the app format, so they do not count.
+  titles: `SELECT title FROM pull_request WHERE project = $project AND repo = $repo AND title IS NOT NULL
+    AND id NOT IN (SELECT pr FROM task_part WHERE pr IS NOT NULL UNION SELECT pr FROM task_pr WHERE pr IS NOT NULL)
+    ORDER BY pr_id DESC LIMIT $limit`,
   refs: "SELECT project, repo, branch FROM pr_read_ref WHERE pr = $pr",
   saveRef: `INSERT INTO pr_read_ref (pr, project, repo, branch) VALUES ($pr, $project, $repo, $branch)
     ON CONFLICT (pr, project, repo) DO UPDATE SET branch = excluded.branch`,
@@ -483,6 +491,27 @@ export function readRepos(db: Database, project: string, repo: string): ReadRepo
 export function saveReadRepos(db: Database, k: RepoKey, list: readonly ReadRepo[], now = Date.now()) {
   const read = JSON.stringify(list.map((r) => ({ project: r.project, repo: r.repo, rule: r.rule })));
   db.query(SQL.saveRead).run({ project: k.project, repo: k.repo, read, now });
+}
+
+// The PR title format that the user set. Empty: none.
+export const storedTitleFormat = (db: Database, k: RepoKey) =>
+  (db.query(SQL.format).get({ project: k.project, repo: k.repo }) as { title_format: string } | null)?.title_format ?? "";
+
+// Only the title-format route writes title_format. The instructions upsert keeps it.
+export function saveTitleFormat(db: Database, k: RepoKey, format: string, now = Date.now()) {
+  db.query(SQL.saveFormat).run({ project: k.project, repo: k.repo, format, now });
+}
+
+// The form of the recent PR titles of the repository, else the default format.
+export function detectedTitleFormat(db: Database, k: RepoKey): string {
+  const rows = db.query(SQL.titles).all({ project: k.project, repo: k.repo, limit: DETECT_SAMPLE }) as { title: string }[];
+  return detectTitleFormat(rows.map((r) => r.title)) ?? DEFAULT_TITLE_FORMAT;
+}
+
+// The format of task PR titles in the repository. A stored value that fails the check counts as empty.
+export function titleFormatOf(db: Database, k: RepoKey): string {
+  const stored = storedTitleFormat(db, k);
+  return stored && titleFormatError(stored) === null ? stored : detectedTitleFormat(db, k);
 }
 
 // linked-repos.md section 8: the branch overrides of one PR, keyed by project/slug. A row of a removed entry stays and applies again

@@ -7,7 +7,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,6 +26,7 @@ import {
   type ReadRule,
   TARGET_AGENTS_FILES,
 } from "../../shared/dto";
+import { formatPrTitle, TITLE_FORMAT_MAX, titleFormatError } from "../../shared/pr-title";
 import { api } from "../api";
 import { CloneDialog } from "../fix/CloneDialog";
 import { useMeta } from "../meta";
@@ -312,11 +314,81 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
               onBlur={() => void saver.flush()}
             />
           </Field>
+          <TitleFormat r={r} id={id} />
           <Preview p={p} error={preview.error} />
           <ReadRepos r={r} known={known} id={id} open={open} />
         </div>
       </details>
     </li>
+  );
+}
+
+// The PR title format of task PRs. An invalid format shows its error and does not save. Empty: the detected form applies.
+export function TitleFormat({ r, id }: { r: InstructionRepoDto; id: string }) {
+  const qc = useQueryClient();
+  const [format, setFormat] = useState(r.titleFormat);
+  const latest = useRef(format);
+  const saved = useRef(r.titleFormat);
+  const param = { project: r.project, repo: r.repo };
+  const { state, saver } = useSaver(
+    () => {
+      const f = latest.current.trim();
+      return f === saved.current || (f !== "" && titleFormatError(f) !== null) ? null : f;
+    },
+    async (f: string) => {
+      const res = await read<{ format: string }>(
+        await api.api.repos[":project"][":repo"]["title-format"].$put({ param, json: { format: f } }),
+      );
+      saved.current = res.format;
+      void qc.invalidateQueries({ queryKey: reposKey });
+    },
+  );
+  const trimmed = format.trim();
+  const error = trimmed ? titleFormatError(trimmed) : null;
+  const used = trimmed && !error ? trimmed : r.titleDetected;
+  const sample = (part: string) => formatPrTitle(used, { key: "ABC-42", part, title: "Add the export button" });
+  return (
+    <Field data-title-format>
+      <FieldLabel htmlFor={`${id}-title-format`}>PR title format of task PRs</FieldLabel>
+      <Input
+        id={`${id}-title-format`}
+        translate="no"
+        className="h-8 font-mono"
+        value={format}
+        maxLength={TITLE_FORMAT_MAX}
+        placeholder={r.titleDetected}
+        aria-invalid={error !== null}
+        aria-describedby={`${id}-title-format-help ${id}-title-format-status`}
+        onChange={(e) => {
+          latest.current = e.target.value;
+          setFormat(e.target.value);
+          saver.request(TYPING_MS);
+        }}
+        onBlur={() => void saver.flush()}
+      />
+      {error ? (
+        <FieldError id={`${id}-title-format-help`}>{error}</FieldError>
+      ) : (
+        <FieldDescription id={`${id}-title-format-help`}>
+          Use {"{key}"}, {"{title}"}, and optional {"{part}"}. Empty: the app uses <code translate="no">{r.titleDetected}</code>, from
+          recent PR titles or the default. Example:{" "}
+          <span translate="no" className="font-mono">
+            {sample("")}
+          </span>
+          , part 2:{" "}
+          <span translate="no" className="font-mono">
+            {sample("part 2 of 3")}
+          </span>
+        </FieldDescription>
+      )}
+      <SaveStatus
+        id={`${id}-title-format-status`}
+        state={state}
+        problem={null}
+        saved="Saved. The next task PR uses it."
+        onRetry={() => saver.request(0)}
+      />
+    </Field>
   );
 }
 

@@ -240,6 +240,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     profile: "general",
     workflow: null,
     note: null,
+    titleFormat: "{key}: {title}",
     stoppedFrom: null,
     sizeBy: null,
     targetBranch: "main",
@@ -2304,6 +2305,10 @@ describe("the plan of a task with sub-tasks (spec.md sections 6.20.1 and 6.20.5)
       "ABC-14, ABC-15: Measure",
     ]);
     expect(prTitle(task(), part())).toBe("ABC-12: Trim spaces in user names");
+    // The title format of the repository applies, as the server writes it.
+    const b2 = { ...t, titleFormat: "[{key}] [{part}] {title}" };
+    expect([prTitle(b2, a), prTitle(b2, c)]).toEqual(["[ABC-13] [part 1 of 2] Flush first", "[ABC-14, ABC-15] Measure"]);
+    expect(prTitle({ ...task(), titleFormat: "[{key}] {title}" }, part())).toBe("[ABC-12] Trim spaces in user names");
   });
 });
 

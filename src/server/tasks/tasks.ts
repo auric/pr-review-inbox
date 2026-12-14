@@ -111,6 +111,7 @@ import type { Live } from "../live";
 import { log } from "../log";
 import { interviewAgent, type Profile, planCheckAgent, profileOf, specAgent } from "../review/catalog";
 import { gitEnv } from "../review/git";
+import { titleFormatOf } from "../review/instructions";
 import type { ReviewJobs, TaskRunStart } from "../review/jobs";
 import { type Ending, judgeTask } from "../review/judge";
 import { buildInterviewPrompt, buildPlanCheckPrompt, buildSpecPrompt } from "../review/prompt";
@@ -1321,7 +1322,8 @@ const HAS_PR = new Set<PartState>(["pr_open", "changes_requested", "approved"]);
 
 export const keysOf = (p: { keys_json: string | null }): string[] => (p.keys_json === null ? [] : (JSON.parse(p.keys_json) as string[]));
 
-export type PartName = { key: string; text: string; commit: string };
+// part: "part 2 of 2", "plan", or empty, for the {part} of the PR title format (shared/pr-title.ts).
+export type PartName = { key: string; text: string; commit: string; part: string };
 
 // The names of each part. key: the first sub-task key, else the task key. text: the name in a sentence, "ABC-13 (2 of 2)" for part k of
 // a sub-task in n parts. commit: the name in commit messages and the PR title, "ABC-13 (part 2 of 2)" for a split part. Combined
@@ -1335,7 +1337,7 @@ export function partNames(
   const code = rows.filter((x) => x.kind !== "spec");
   for (const p of rows) {
     if (p.kind === "spec") {
-      out.set(p.id, { key: taskKey, text: `${taskKey} (plan)`, commit: `${taskKey} (plan)` });
+      out.set(p.id, { key: taskKey, text: `${taskKey} (plan)`, commit: `${taskKey} (plan)`, part: "plan" });
       continue;
     }
     const keys = keysOf(p);
@@ -1343,12 +1345,13 @@ export function partNames(
     const twins = code.filter((x) => (keysOf(x)[0] ?? taskKey) === key).sort((a, b) => a.ord - b.ord);
     const k = twins.findIndex((x) => x.id === p.id) + 1;
     const split = twins.length > 1;
-    if (keys.length > 1) out.set(p.id, { key, text: keys.join(", "), commit: keys.join(", ") });
+    if (keys.length > 1) out.set(p.id, { key, text: keys.join(", "), commit: keys.join(", "), part: "" });
     else
       out.set(p.id, {
         key,
         text: split ? `${key} (${k} of ${twins.length})` : key,
         commit: split ? `${key} (part ${k} of ${twins.length})` : key,
+        part: split ? `part ${k} of ${twins.length}` : "",
       });
   }
   return out;
@@ -1756,6 +1759,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     profile: t.profile,
     workflow: pinOf(t.workflow_json)?.name ?? null,
     note: t.note,
+    titleFormat: titleFormatOf(db, t),
     stoppedFrom: t.stopped_from,
     sizeBy: t.size_by,
     targetBranch: t.target_branch,

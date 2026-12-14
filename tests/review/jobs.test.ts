@@ -2576,7 +2576,9 @@ describe("project instructions", () => {
       expect(p.body).toMatchObject({ target: "read", found: ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"], onTarget: ["CLAUDE.md"] });
       expect(p.body.text).toContain("TARGET-RULES-CANARY");
       const list = await h.json<InstructionRepoDto[]>("/api/instructions");
-      expect(list.body).toEqual([{ project: "PROJ", repo: "repo", pr: h.pr, clone, settings: put.body, read: [] }]);
+      expect(list.body).toEqual([
+        { project: "PROJ", repo: "repo", pr: h.pr, clone, settings: put.body, read: [], titleFormat: "", titleDetected: "{key}: {title}" },
+      ]);
     },
     SLOW,
   );

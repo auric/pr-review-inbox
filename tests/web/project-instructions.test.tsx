@@ -3,14 +3,15 @@
 
 // Settings, project instructions: the file list of the preview and the hint for an unticked clone file. Static markup.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { InstructionPreviewDto } from "../../src/shared/dto";
+import type { InstructionPreviewDto, InstructionRepoDto } from "../../src/shared/dto";
 
 // src/web/api.ts reads the session token from the page when it loads. The component file imports it, so it loads under this stub.
 const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
-const { CloneHints, Preview } = await import("../../src/web/settings/ProjectInstructions");
+const { CloneHints, Preview, TitleFormat } = await import("../../src/web/settings/ProjectInstructions");
 if (stub) delete g.document;
 
 console.log(
@@ -82,5 +83,36 @@ describe("clone hint", () => {
     ]);
     expect(hints(preview({ found, target: "off" }))).toEqual([]);
     expect(hints(preview({ found, target: "no-cache" }))).toEqual([]);
+  });
+});
+
+describe("PR title format", () => {
+  const field = (titleFormat: string) => {
+    const r: InstructionRepoDto = {
+      project: "PROJ",
+      repo: "app",
+      pr: 1,
+      clone: null,
+      settings: { target: true, local: [], extra: "" },
+      read: [],
+      titleFormat,
+      titleDetected: "{key}: {title}",
+    };
+    return text(
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <TitleFormat r={r} id="t" />
+        </QueryClientProvider>,
+      ),
+    );
+  };
+
+  test("a set format shows its preview, an empty one the detected form, and an invalid one its error", () => {
+    expect(field("[{key}] [{part}] {title}")).toContain(
+      "Example: [ABC-42] Add the export button, part 2: [ABC-42] [part 2 of 3] Add the export button",
+    );
+    expect(field("")).toContain("Example: ABC-42: Add the export button, part 2: ABC-42 (part 2 of 3): Add the export button");
+    expect(field("{title}")).toContain("Add {key}.");
+    expect(field("{title}")).not.toContain("Example:");
   });
 });

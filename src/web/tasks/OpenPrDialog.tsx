@@ -96,18 +96,23 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
         <FieldLabel htmlFor={`${id}-title`}>Title</FieldLabel>
         <div className="flex min-w-0 items-center gap-2">
           <span id={`${id}-prefix`} translate="no" className="shrink-0 font-mono text-xs text-ink-2">
-            {d.prefix}:
+            {d.before.trimEnd()}
           </span>
           <Input
             id={`${id}-title`}
-            aria-describedby={`${id}-prefix`}
+            aria-describedby={d.after ? `${id}-prefix ${id}-suffix` : `${id}-prefix`}
             value={draft.title}
-            // The whole title "<prefix>: <title>" fits MAX_PR_TITLE (pr.ts ownParts).
-            maxLength={MAX_PR_TITLE - d.prefix.length - 2}
+            // The whole title in the repository format fits MAX_PR_TITLE (pr.ts ownParts).
+            maxLength={MAX_PR_TITLE - d.before.length - d.after.length}
             disabled={disabled}
             className="h-8"
             onChange={(e) => draft.setTitle(e.target.value)}
           />
+          {d.after && (
+            <span id={`${id}-suffix`} translate="no" className="shrink-0 font-mono text-xs text-ink-2">
+              {d.after.trimStart()}
+            </span>
+          )}
         </div>
       </Field>
       <Field className="gap-1.5">
