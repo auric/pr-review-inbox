@@ -1540,20 +1540,21 @@ export const readRefInput = z.object({
 // the user picked for this PR. null: the rule applies.
 export type PrReadRepoDto = ReadRepo & { override: string | null };
 // path: from the repository or clone root. Empty for the settings text.
-// path: from the config folder for the global source.
+// path: from the config folder for the global source. The file name in the memory folder for a feedback memory.
 // scope: the folder of a CLAUDE.md of a changed folder on the target branch. The file applies to <scope>/** only. Absent: all files.
 // importedBy: the path of the file that imports this file. Absent: a root file.
 export type InstructionFileDto = {
-  source: "global" | "target" | "clone" | "settings";
+  source: "global" | "target" | "clone" | "settings" | "memory";
   path: string;
   bytes: number;
   scope?: string;
   importedBy?: string;
 };
-// GET and PUT /api/instructions/global: the switch for the global instruction file of the runner config folder. It applies to every repository.
+// GET and PUT /api/instructions/global: the switches for the global instruction file of the runner config folder (on) and for the
+// feedback memories of each clone (memories). They apply to every repository. A PUT changes only the switches that it names.
 // path: the file that runs read when the switch is on.
-export const globalInstructionsInput = z.object({ on: z.boolean() });
-export type GlobalInstructionsDto = { on: boolean; path: string };
+export const globalInstructionsInput = z.object({ on: z.boolean().optional(), memories: z.boolean().optional() });
+export type GlobalInstructionsDto = { on: boolean; path: string; memories: boolean };
 // GET /api/prs/:id/instructions/preview. found: the clone files that exist now. target "no-cache": no run fetched the target branch yet.
 // onTarget: the found files that exist at the same path on the target branch head. Empty unless target is "read".
 export type InstructionPreviewDto = {

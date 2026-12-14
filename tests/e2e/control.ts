@@ -332,8 +332,9 @@ const auth = { Authorization: `Bearer ${E2E_TOKEN}`, "Content-Type": "applicatio
 export type CloneState = { head: string; branch: string | null; subject: string; status: string };
 
 // A temp clone of the fake remote on the source branch of the PR, at the PR source head. pr: the Bitbucket PR ID. A reset deletes it.
-export async function makeClone(pr: number): Promise<string> {
-  const res = await fetch(`${FAKE_URL}/__control/clone`, { method: "POST", headers: auth, body: JSON.stringify({ pr }) });
+// memories: file name and text of each file in the memory folder of the clone, under the fixture config folder.
+export async function makeClone(pr: number, memories?: Record<string, string>): Promise<string> {
+  const res = await fetch(`${FAKE_URL}/__control/clone`, { method: "POST", headers: auth, body: JSON.stringify({ pr, memories }) });
   if (!res.ok) throw new Error(`control clone: ${res.status}`);
   return ((await res.json()) as { path: string }).path;
 }

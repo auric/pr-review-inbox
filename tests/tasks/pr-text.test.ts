@@ -80,7 +80,12 @@ describe("ownParts (spec.md section 6.12)", () => {
 });
 
 test("the task rules keep the shared describe lines and drop the lines about the current PR text", () => {
-  for (const i of [4, 5, 9, 13]) expect(TASK_DESCRIBE_RULES).toContain(DESCRIBE_RULES[i] as string);
+  for (const i of [4, 5, 9, 10, 11, 12, 13]) expect(TASK_DESCRIBE_RULES).toContain(DESCRIBE_RULES[i] as string);
+  // User decision 2026-12-14: the PR text of a task part also follows the pull request rules of the project instructions first.
+  const text = TASK_DESCRIBE_RULES.join("\n");
+  expect(text).toContain("Follow the pull request rules of the project instructions when they give a format or a length");
+  expect(text.indexOf("Follow the pull request rules")).toBeLessThan(text.indexOf("Else write the description as Markdown"));
+  expect(text).toContain("When you cannot confirm a fact, leave it out or mark it as not confirmed.");
   expect(TASK_DESCRIBE_RULES.join("\n")).not.toContain("current description");
   expect(TASK_DESCRIBE_RULES.join("\n")).toContain("Do not start it with the task key.");
 });

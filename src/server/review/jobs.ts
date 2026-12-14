@@ -1002,12 +1002,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       { project: ref.project, repo: ref.repo },
       { cache: ws.cache, env: gitEnv("/dev/null"), commit: ws.targetHead, paths },
       settings.globalInstructions() ? (opts.claudeConfigDir ?? claudeConfigDir()) : null,
+      settings.feedbackMemories() ? (opts.claudeConfigDir ?? claudeConfigDir()) : null,
     );
     if (instructions.text) writeFileSync(join(ws.work, "CLAUDE.md"), instructions.text);
     j.db
       .query(SQL.instructions)
       .run({ id: j.id, json: JSON.stringify({ files: instructions.files, bytes: instructions.bytes, notLoaded: instructions.notLoaded }) });
     for (const g of instructions.notLoaded) log(`Review run ${j.id}: project instructions not loaded: ${g}.`);
+    if (instructions.skipped.length) log(`Review run ${j.id}: feedback memories skipped: ${instructions.skipped.join("; ")}.`);
     if (instructions.files.length)
       log(
         `Review run ${j.id} project instructions: ${instructions.files
@@ -1026,6 +1028,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const files: InstructionFileDto[] = [];
     let bytes = 0;
     const notLoaded: string[] = [];
+    const skipped: string[] = [];
     for (const [k, r] of repos.entries()) {
       const b = await projectInstructions(
         j.db,
@@ -1037,11 +1040,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           paths: r.paths,
         },
         k === 0 && settings.globalInstructions() ? (opts.claudeConfigDir ?? claudeConfigDir()) : null,
+        // Each repository has its own clone and so its own memory folder.
+        settings.feedbackMemories() ? (opts.claudeConfigDir ?? claudeConfigDir()) : null,
       );
       const where = r.path === null ? "" : `${r.path}/`;
       files.push(...b.files.map((f) => ({ ...f, path: f.source === "target" ? `${where}${f.path}` : f.path })));
       bytes += b.bytes;
       notLoaded.push(...b.notLoaded.map((g) => (r.path === null ? g : `${r.project}/${r.repo}: ${g}`)));
+      skipped.push(...b.skipped.map((g) => (r.path === null ? g : `${r.project}/${r.repo}: ${g}`)));
       if (!b.text) continue;
       const body = b.text.slice(head.length);
       parts.push(
@@ -1052,6 +1058,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     }
     j.db.query(SQL.instructions).run({ id: j.id, json: JSON.stringify({ files, bytes, notLoaded }) });
     for (const g of notLoaded) log(`Task run ${j.id}: project instructions not loaded: ${g}.`);
+    if (skipped.length) log(`Task run ${j.id}: feedback memories skipped: ${skipped.join("; ")}.`);
     if (files.length)
       log(
         `Task run ${j.id} project instructions: ${files

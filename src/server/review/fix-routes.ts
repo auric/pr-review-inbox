@@ -261,6 +261,11 @@ export function createFixRoutes(opts: {
   // GET and PUT: no network. The synced source head stands for the live head.
   const cloneState = (db: Database, pr: PrRow): Promise<CloneDto> =>
     checkClone(cloneOf(db, pr), { branch: pr.source_branch ?? "", ...(pr.source_head ? { live: pr.source_head } : {}) });
+  const globalDto = (): GlobalInstructionsDto => ({
+    on: settings.globalInstructions(),
+    path: join(review.configDir(), GLOBAL_FILE),
+    memories: settings.feedbackMemories(),
+  });
   // Reads the sources as a run does, with no network. The target branch comes from the cache at head.
   async function instructionPreview(
     db: Database,
@@ -274,6 +279,7 @@ export function createFixRoutes(opts: {
       k,
       cached ? { cache, env: env(), commit: head } : null,
       settings.globalInstructions() ? review.configDir() : null,
+      settings.feedbackMemories() ? review.configDir() : null,
     );
     const isFile = (p: string) => {
       try {
@@ -704,7 +710,7 @@ export function createFixRoutes(opts: {
     })
     .get("/instructions/global", (c) => {
       c.header("Cache-Control", "no-store");
-      return c.json<GlobalInstructionsDto>({ on: settings.globalInstructions(), path: join(review.configDir(), GLOBAL_FILE) }, 200);
+      return c.json<GlobalInstructionsDto>(globalDto(), 200);
     })
     .put(
       "/instructions/global",
@@ -713,8 +719,8 @@ export function createFixRoutes(opts: {
         return r.success ? r.data : c.json<ApiError>({ error: "Invalid global instructions switch." }, 400);
       }),
       async (c) => {
-        if (!(await settings.saveGlobalInstructions(c.req.valid("json").on))) return c.json(unconfigured, 409);
-        return c.json<GlobalInstructionsDto>({ on: settings.globalInstructions(), path: join(review.configDir(), GLOBAL_FILE) }, 200);
+        if (!(await settings.saveGlobalInstructions(c.req.valid("json")))) return c.json(unconfigured, 409);
+        return c.json<GlobalInstructionsDto>(globalDto(), 200);
       },
     )
     .put("/prs/:id/instructions", prParam, instructionsBody, (c) => {

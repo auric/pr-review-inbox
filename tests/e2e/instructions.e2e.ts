@@ -168,3 +168,46 @@ test("Settings: the global switch adds the global file to every preview and to t
     "Project instructions: global CLAUDE.md, global rules/locks.md",
   );
 });
+
+// User decision 2026-12-14: the feedback memories of the clone, on by default. The fixture config folder of serve.ts holds them.
+test("Settings: the memory switch is on; the preview lists only the feedback memories of the clone; off removes them after a reload too", async ({
+  page,
+}) => {
+  await connect(page);
+  const clone = await makeClone(1004, {
+    "MEMORY.md": "- [Locks](feedback_locks.md) INDEX-E2E-CANARY\n",
+    "feedback_locks.md": "---\nname: locks\nmetadata:\n  type: feedback\n---\n\nMEMORY-E2E-CANARY: name each lock.\n",
+    "project_notes.md": "---\nname: notes\ntype: project\n---\n\nPROJECT-E2E-CANARY\n",
+  });
+  await page.locator("nav[aria-label='Views']").getByRole("button", { name: "Settings" }).click();
+  const section = page.getByRole("region", { name: "Instructions and linked repositories" });
+  const memories = section.getByRole("switch", { name: "Use your feedback memories" });
+  await expect(memories).toBeChecked();
+  await expect(section.locator("[data-instructions-memories]")).toContainText("Runs read the memories of type feedback");
+  const row = section.locator(`[data-instructions='${REPO}']`);
+  await row.locator("summary").click();
+  await row.getByRole("button", { name: `Set a clone folder… of ${REPO}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Your clone of ${REPO}` });
+  await dialog.getByLabel("Clone folder").fill(clone);
+  await dialog.getByRole("button", { name: "Save folder" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const preview = row.locator("[data-instructions-preview]");
+  const files = preview.locator("[data-instructions-files]");
+  await expect(files.locator("li")).toHaveText([/^Feedback memory\s*feedback_locks\.md/]);
+  await expect(row.locator("summary").first()).toContainText("feedback memories");
+  await preview.getByText("Show the text").click();
+  const pre = preview.locator("pre");
+  await expect(pre).toContainText("## From your feedback memories: feedback_locks.md (applies to all files)");
+  await expect(pre).toContainText("MEMORY-E2E-CANARY: name each lock.");
+  for (const t of ["PROJECT-E2E-CANARY", "INDEX-E2E-CANARY", "metadata:"]) await expect(pre).not.toContainText(t);
+
+  await memories.click();
+  await expect(memories).not.toBeChecked();
+  await expect(preview).toContainText("no project instructions");
+  await page.reload();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(
+    page.getByRole("region", { name: "Instructions and linked repositories" }).getByRole("switch", { name: "Use your feedback memories" }),
+  ).not.toBeChecked();
+});

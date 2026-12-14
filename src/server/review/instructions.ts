@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Project instructions: the global CLAUDE.md of the Claude config folder, CLAUDE.md or else AGENTS.md from the target branch, the ticked files of the user's clone, and the settings text.
+// Project instructions: the global CLAUDE.md of the Claude config folder, CLAUDE.md or else AGENTS.md from the target branch, the ticked files of the user's clone, the settings text,
+// and the feedback memories of the clone.
 // Gate B15 (CLI 2.1.296): the runner flags do not load work/CLAUDE.md. A run gets the text in the stdin prompt and in the rl-reviewer prompt.
 // work/CLAUDE.md keeps a copy. No file content goes to a log or to SQLite.
 import type { Database } from "bun:sqlite";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import {
   CLONE_INSTRUCTION_FILES,
   type InstructionFileDto,
@@ -18,8 +19,9 @@ import {
   readReposInput,
   TARGET_AGENTS_FILES,
 } from "../../shared/dto";
+import { cwdName } from "./claude";
 import { blobBytes } from "./clone";
-import { GitError, git } from "./git";
+import { GitError, git, userGitEnv } from "./git";
 import { inside } from "./paths";
 import type { RuleSource } from "./validate";
 
@@ -101,6 +103,37 @@ function folderReader(folder: string, where: { name: string; gone: string }, hom
 }
 
 export const cloneReader = (clone: string) => folderReader(clone, { name: "the clone", gone: "the clone folder does not exist" });
+
+// code.claude.com/docs/en/memory, "Storage location": <config dir>/projects/<project>/memory/. All worktrees of one repository share
+// one folder. Outside a git repository, the folder itself is the project.
+// shortcut: a common git folder that is not named .git (a separate git folder) gives the clone folder. Check the CLI when a user has one.
+export async function memoryFolder(configDir: string, clone: string): Promise<string> {
+  const common = await git(["rev-parse", "--git-common-dir"], { cwd: clone, env: userGitEnv(), timeoutMs: 30_000 }).then(
+    (out) => resolve(clone, out.trim()),
+    () => null,
+  );
+  return join(configDir, "projects", cwdName(common && basename(common) === ".git" ? dirname(common) : clone), "memory");
+}
+
+// The index file of the memory folder. It lists every memory type, so it does not load.
+export const MEMORY_INDEX = "MEMORY.md";
+
+// The body of a feedback memory without its front matter, null for another type, or the reason to skip the file.
+// The type is metadata.type in newer files and a top-level type in older files.
+export function feedbackBody(text: string): string | null | { skip: string } {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return { skip: "the file has no front matter" };
+  const map = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  let meta: Record<string, unknown> | null;
+  try {
+    meta = map(Bun.YAML.parse(m[1] as string));
+  } catch {
+    meta = null;
+  }
+  if (!meta) return { skip: "the front matter is not valid YAML" };
+  return (map(meta.metadata)?.type ?? meta.type) === "feedback" ? text.slice(m[0].length).trim() : null;
+}
+
 // The Claude config folder: CLAUDE_CONFIG_DIR or ~/.claude. "~/" imports resolve from the home folder, as in Claude Code.
 export const configReader = (dir: string) =>
   folderReader(dir, { name: "the config folder", gone: "the config folder does not exist" }, homedir());
@@ -227,8 +260,21 @@ export function scan(text: string): { text: string; imports: string[] } {
 }
 
 // sources: the text of each loaded file as the prompt shows it, with its scope. The rule check of validate.ts reads it.
-export type Built = { text: string; files: InstructionFileDto[]; bytes: number; notLoaded: string[]; sources: RuleSource[] };
-const FROM = { global: "your global Claude Code settings", target: "the target branch", clone: "your clone" } as const;
+// skipped: memory files and folders that did not load for another reason than the total cap. They go to the log only.
+export type Built = {
+  text: string;
+  files: InstructionFileDto[];
+  bytes: number;
+  notLoaded: string[];
+  sources: RuleSource[];
+  skipped: string[];
+};
+const FROM = {
+  global: "your global Claude Code settings",
+  target: "the target branch",
+  clone: "your clone",
+  memory: "your feedback memories",
+} as const;
 const ALL = "(applies to all files)";
 
 // docs/plans/review-v2/spec.md section 1.3: the folders of the changed paths that hold a CLAUDE.md or an AGENTS.md at the commit, root first.
@@ -259,8 +305,9 @@ export async function changedFolders(cache: string, env: Record<string, string>,
   }
 }
 
-// Order: the global file, the target branch, the clone files in the ticked order, the settings text. An import follows its file.
+// Order: the global file, the target branch, the clone files in the ticked order, the settings text, the feedback memories. An import follows its file.
 // global: null when the global switch is off. scoped: folders whose <folder>/CLAUDE.md, or else <folder>/AGENTS.md, the target reader loads after the root files.
+// memory: the memory folder of the clone, or null. The memories come last, so the total cap drops them before a source that the user chose.
 export async function buildInstructions(o: {
   global?: Reader | null;
   target: Reader | null;
@@ -268,11 +315,13 @@ export async function buildInstructions(o: {
   clone: Reader | null;
   local: readonly string[];
   extra: string;
+  memory?: string | null;
 }): Promise<Built> {
   const parts: string[] = [];
   const files: InstructionFileDto[] = [];
   const sources: RuleSource[] = [];
   const notLoaded: string[] = [];
+  const skipped: string[] = [];
   let total = 0;
   const gap = (what: string, why: string) => notLoaded.push(`${what} (${why})`);
   const fits = (bytes: number, what: string) => {
@@ -350,12 +399,41 @@ export async function buildInstructions(o: {
       parts.push(`## From PR Review Inbox settings ${ALL}\n\n${text.trimEnd()}\n`);
     }
   }
+  if (o.memory) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(o.memory)
+        .filter((n) => n.endsWith(".md") && n !== MEMORY_INDEX)
+        .sort();
+    } catch (e) {
+      skipped.push(`the folder ${o.memory} ${(e as NodeJS.ErrnoException).code === "ENOENT" ? "does not exist" : "cannot be read"}`);
+    }
+    const r = folderReader(o.memory, { name: "the memory folder", gone: "the memory folder does not exist" });
+    for (const name of names) {
+      const f: Loaded = await r.load(null, name).catch(() => ({ error: "the file cannot be read" }));
+      const text = "error" in f ? null : decode(f.bytes);
+      const body = "error" in f ? { skip: f.error } : text === null ? { skip: "the file is not UTF-8 text" } : feedbackBody(text);
+      if (typeof body !== "string") {
+        if (body) skipped.push(`${name} (${body.skip})`);
+        continue;
+      }
+      if (!body) continue;
+      const bytes = Buffer.byteLength(body);
+      if (!fits(bytes, `${name} from ${FROM.memory}`)) continue;
+      // Imports of a memory do not load. scan() puts each @ token into a code span for work/CLAUDE.md.
+      const s = scan(body).text;
+      files.push({ source: "memory", path: name, bytes });
+      sources.push({ scope: null, text: s });
+      parts.push(`## From ${FROM.memory}: ${name} ${ALL}\n\n${s}\n`);
+    }
+  }
   return {
     text: parts.length ? `# Project instructions\n\n${INSTRUCTIONS_TRUST}\n\n${parts.join("\n")}` : "",
     files,
     bytes: total,
     notLoaded,
     sources,
+    skipped,
   };
 }
 
@@ -433,12 +511,14 @@ export const clonePathOf = (db: Database, k: RepoKey) =>
   (db.query(SQL.clone).get({ project: k.project, repo: k.repo }) as { path: string } | null)?.path ?? null;
 
 // target: the cache clone and the target head, or null when no cache has the commit. paths: the changed files of a run, whose folders
-// can add a CLAUDE.md. global: the config folder, or null when the switch is off. Reads every source again.
+// can add a CLAUDE.md. global: the config folder, or null when the switch is off. memories: the config folder, or null when the
+// feedback memory switch is off. Reads every source again.
 export async function projectInstructions(
   db: Database,
   k: RepoKey,
   target: { cache: string; env: Record<string, string>; commit: string; paths?: readonly string[] } | null,
   global: string | null = null,
+  memories: string | null = null,
 ): Promise<Built & { settings: InstructionsInput; clone: string | null }> {
   const settings = instructionSettings(db, k);
   const clone = clonePathOf(db, k);
@@ -450,6 +530,7 @@ export async function projectInstructions(
     clone: clone ? cloneReader(clone) : null,
     local: settings.local,
     extra: settings.extra,
+    memory: memories !== null && clone ? await memoryFolder(memories, clone) : null,
   });
   return { ...built, settings, clone };
 }

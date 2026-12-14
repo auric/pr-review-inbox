@@ -450,6 +450,7 @@ export function createSettings(
             jira: prev?.jira,
             jenkins: prev?.jenkins,
             globalInstructions: prev?.globalInstructions,
+            feedbackMemories: prev?.feedbackMemories,
             sessions: input.sessions === undefined ? prev?.sessions : input.sessions || undefined,
             usageResume: input.usageResume === undefined ? prev?.usageResume : input.usageResume || undefined,
             askAttachments: input.askAttachments === undefined ? prev?.askAttachments : input.askAttachments ? undefined : false,
@@ -593,16 +594,22 @@ export function createSettings(
     saveJira,
     // The global instruction switch. Off without a config.
     globalInstructions: () => current()?.globalInstructions === true,
+    // The feedback memory switch. On without a config.
+    feedbackMemories: () => current()?.feedbackMemories !== false,
     // The opt-in of "Ask your session" (docs/plans/session-consult.md part C). Off without a config.
     sessions: () => current()?.sessions === true,
     // "Resume by itself after a usage limit". Off without a config.
     usageResume: () => current()?.usageResume === true,
-    // false: no config yet.
-    saveGlobalInstructions: (on: boolean) =>
+    // false: no config yet. An absent switch keeps its value.
+    saveGlobalInstructions: (s: { on?: boolean; memories?: boolean }) =>
       serial(async () => {
         const prev = current();
         if (!prev) return false;
-        config = { ...prev, globalInstructions: on || undefined };
+        config = {
+          ...prev,
+          ...(s.on !== undefined && { globalInstructions: s.on || undefined }),
+          ...(s.memories !== undefined && { feedbackMemories: s.memories ? undefined : false }),
+        };
         writeConfig(dir, config);
         return true;
       }),

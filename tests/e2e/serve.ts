@@ -12,7 +12,7 @@ import { serveStatic } from "hono/bun";
 import { createLive } from "../../src/server/live";
 import { startServer } from "../../src/server/main";
 import { createOutbox } from "../../src/server/publish/outbox";
-import { SESSION_GATES } from "../../src/server/review/claude";
+import { cwdName, SESSION_GATES } from "../../src/server/review/claude";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
@@ -689,8 +689,9 @@ for (const [id, p] of Object.entries(PRS)) {
 }
 
 // Makes a clone of the fake remote on the PR source branch at the PR source head. Answers { path }.
+// memories: files for the memory folder that the CLI keeps for the clone in the fixture config folder.
 r[key("POST", "/__control/clone")] = async (req) => {
-  const { pr } = (await req.json()) as { pr: number };
+  const { pr, memories } = (await req.json()) as { pr: number; memories?: Record<string, string> };
   const p = PRS[pr];
   if (!p) return NOT_FOUND;
   mkdirSync(clonesDir, { recursive: true });
@@ -699,6 +700,11 @@ r[key("POST", "/__control/clone")] = async (req) => {
   await inClone(path, ["fetch", "-q", "origin", `+refs/pull-requests/${pr}/from:refs/remotes/origin/pr/${pr}`]);
   await inClone(path, ["checkout", "-q", "-B", p.pr.fromRef.displayId, p.pr.fromRef.latestCommit]);
   for (const [k, v] of CLONE_CONFIG) await inClone(path, ["config", k, v]);
+  const memory = join(claudeConfig, "projects", cwdName(path), "memory");
+  for (const [name, text] of Object.entries(memories ?? {})) {
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(memory, name), text);
+  }
   return ok({ path });
 };
 // The clone state: HEAD, the branch (null when detached), the subject of HEAD, and `git status --porcelain`.

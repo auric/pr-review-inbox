@@ -84,6 +84,28 @@ describe("describe schema and prompt", () => {
     expect(stdin).toContain("./context/pr.md holds the pull request text");
     expect(stdin).toContain("./context/task.md holds the text of the linked tasks");
   });
+
+  // User decision 2026-12-14: the pull request rules of the project instructions win. The three sections are the default only.
+  test("the project rules for the description come first; the three sections, the test line, and the risk line are the default only", () => {
+    const prompt = describeAgent(SHIPPED_PROFILES[0] as Profile).prompt;
+    const follow = prompt.indexOf(
+      "Follow the pull request rules of the project instructions when they give a format or a length for the description.",
+    );
+    const fallback = prompt.indexOf("Else write the description as Markdown with three default sections:");
+    expect(follow).toBeGreaterThan(-1);
+    expect(fallback).toBeGreaterThan(follow);
+    // The trust line of the project instructions names the required output format. That format is the JSON result, not the layout.
+    expect(prompt).toContain("The required output format is the JSON result, and it stays.");
+    // The test and risk lines name a default section, so project rules with their own format drop them too.
+    expect(prompt).not.toContain("In How to test,");
+    expect(prompt).not.toContain("In Risks,");
+    expect(prompt).toContain(
+      "In the default How to test section, name the added or changed tests, or say that there are none. In that section, also give the steps",
+    );
+    expect(prompt).not.toContain("\nSay so when the change has no tests.\n");
+    expect(prompt).toContain('In the default Risks section, name what the change can break and where. There, write "None found."');
+    expect(prompt).not.toMatch(/at most \d+ (words|lines|characters)/);
+  });
 });
 
 async function setup(role: "AUTHOR" | "REVIEWER", state = "OPEN", markAi?: boolean) {

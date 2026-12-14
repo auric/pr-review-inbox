@@ -1307,10 +1307,12 @@ export const DESCRIBE_RULES = [
   "Keep each part of the current description that is still true. The author wrote it, and it can hold facts that the code does not show.",
   "Change or remove a statement of the author only when the change shows that it is wrong.",
   "Write the title as one short line. Keep the task key at the start when the current title has one.",
-  "Write the description as Markdown with three sections: ## What changed and why, ## How to test, and ## Risks.",
-  "In How to test, name the tests that the change adds or changes. Give the steps that a reviewer can follow.",
-  "Say so when the change has no tests.",
-  'In Risks, name what the change can break and where. Write "None found." when you found no risk.',
+  // User decision 2026-12-14: the pull request rules of the project instructions win, with no length cap of the app.
+  // The trust line of the project instructions keeps the required output format, so the next line says what that format is.
+  "Follow the pull request rules of the project instructions when they give a format or a length for the description. These rules set the layout of the description text. The required output format is the JSON result, and it stays.",
+  "Else write the description as Markdown with three default sections: ## What changed and why, ## How to test, and ## Risks.",
+  "In the default How to test section, name the added or changed tests, or say that there are none. In that section, also give the steps that a reviewer can follow.",
+  'In the default Risks section, name what the change can break and where. There, write "None found." when you found no risk.',
   "When you cannot confirm a fact, leave it out or mark it as not confirmed.",
   "Write in the language of the current description. Use short, plain sentences.",
   "You are done when the title and the description are ready for the author to read.",

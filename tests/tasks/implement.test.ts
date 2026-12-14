@@ -5,7 +5,7 @@
 // worktree, the path check after the step, the reset with the patch, the blocked reason, the stop after a failed run, and the part
 // budget. The fake CLI writes real files. No test starts the real CLI or reaches a forge.
 import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -39,6 +39,7 @@ import { git } from "../../src/server/review/git";
 import {
   IMPLEMENT_TRUST,
   INSTRUCTIONS_TRUST,
+  memoryFolder,
   saveInstructionSettings,
   TASK_NOTE_TRUST,
   withTaskNote,
@@ -451,6 +452,39 @@ describe("implement run", () => {
         ["settings", ""],
       ]);
       expect(row.instructions_json).not.toContain("CANARY");
+    },
+    SLOW,
+  );
+
+  // User decision 2026-12-14: an implement step also gets the feedback memories of the user's clone. A temp config folder only.
+  test(
+    "an implement step gets the feedback memories of the clone after the other sources, and its log line names them",
+    async () => {
+      const config = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-impl-memory-")));
+      dirs.push(config);
+      const s = await setup({ claudeConfigDir: config });
+      s.db.query("INSERT INTO repo_clone (project, repo, path, updated_at) VALUES ('PROJ', 'repo', $path, 0)").run({ path: s.clone });
+      const folder = await memoryFolder(config, s.clone);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "feedback_tabs.md"), "---\nmetadata:\n  type: feedback\n---\n\nIMPLEMENT-MEMORY-CANARY\n");
+      writeFileSync(join(folder, "project_notes.md"), "---\ntype: project\n---\n\nPROJECT-MEMORY-CANARY\n");
+      const lines: string[] = [];
+      const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => void lines.push(l.map(String).join(" ")));
+      try {
+        s.scenario({ writes: [] });
+        await s.step();
+      } finally {
+        spy.mockRestore();
+      }
+      const call = s.runCalls().at(-1) as Call;
+      const section = call.stdin.slice(call.stdin.indexOf("# Project instructions"));
+      expect(section.startsWith(`# Project instructions\n\n${IMPLEMENT_TRUST}\n\n`)).toBe(true);
+      expect(section.indexOf("## From the target branch: CLAUDE.md")).toBeLessThan(
+        section.indexOf("## From your feedback memories: feedback_tabs.md"),
+      );
+      expect(section).toContain("IMPLEMENT-MEMORY-CANARY");
+      expect(section).not.toContain("PROJECT-MEMORY-CANARY");
+      expect(lines.some((l) => /^Task run \d+ project instructions: .*feedback_tabs\.md from memory \(\d+ bytes\)\.$/.test(l))).toBe(true);
     },
     SLOW,
   );

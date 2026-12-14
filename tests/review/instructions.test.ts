@@ -3,9 +3,10 @@
 
 // Project instructions: source detection, @path imports, caps, and the combined text. Temp folders and a temp bare repository only.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { cwdName } from "../../src/server/review/claude";
 import { git, gitEnv } from "../../src/server/review/git";
 import {
   buildInstructions,
@@ -16,6 +17,7 @@ import {
   FILE_CAP,
   INSTRUCTIONS_TRUST,
   instructionSettings,
+  memoryFolder,
   projectInstructions,
   prReadRepos,
   readRefs,
@@ -27,8 +29,11 @@ import {
   TOTAL_CAP,
   treeReader,
 } from "../../src/server/review/instructions";
+import { claudeConfigDir } from "../../src/server/review/skills";
 import { openDb } from "../../src/server/storage/db";
-import { CLONE_INSTRUCTION_FILES } from "../../src/shared/dto";
+import { CLONE_INSTRUCTION_FILES, type InstructionFileDto } from "../../src/shared/dto";
+import { instructionsText } from "../../src/web/review/model";
+import { sizeText } from "../../src/web/review/tasks";
 
 console.log(`instructions.test.ts imported from ${Bun.resolveSync("../../src/server/review/instructions", import.meta.dir)}`);
 
@@ -533,6 +538,164 @@ describe("global file", () => {
     const b = await buildInstructions({ global: configReader(dir), target: null, clone: null, local: [], extra: "" });
     expect(b.text).not.toContain("GLOBAL-SECRET-CANARY");
     expect(b.notLoaded.join("\n")).toContain("a link points outside the config folder");
+  });
+});
+
+// User decision 2026-12-14: the feedback memories that Claude Code keeps for the clone of a repository. Temp folders only: the preload
+// sets CLAUDE_CONFIG_DIR to a temp path, and no test reads the real config folder.
+describe("feedback memories", () => {
+  const front = (meta: string, body: string) => `---\n${meta}\n---\n\n${body}`;
+  const MEMORIES = {
+    "MEMORY.md": "- [A](feedback_a.md) INDEX-CANARY\n",
+    "feedback_a.md": front(
+      "name: a\nmetadata:\n  node_type: memory\n  type: feedback",
+      "FEEDBACK-A-CANARY. Ask @team and see @docs/x.md\n",
+    ),
+    "feedback_old.md": front("name: old\ntype: feedback", "FEEDBACK-OLD-CANARY\n"),
+    "project_x.md": front("name: x\nmetadata:\n  type: project", "PROJECT-CANARY\n"),
+    "reference_y.md": front("name: y\ntype: reference", "REFERENCE-CANARY\n"),
+    "user_z.md": front("name: z\nmetadata:\n  type: user", "USER-CANARY\n"),
+    "no_front.md": "NO-FRONT-CANARY\n",
+    "bad_yaml.md": "---\nmetadata: [open\n---\nBAD-YAML-CANARY\n",
+    "notes.txt": front("type: feedback", "TXT-CANARY\n"),
+  };
+  const config = () => join(root, `config-${n++}`);
+  // A memory folder at the path that the CLI uses for dir.
+  const memories = (configDir: string, dir: string, files: Record<string, string>) => {
+    const folder = join(configDir, "projects", cwdName(dir), "memory");
+    for (const [p, v] of Object.entries(files)) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, p), v);
+    }
+    return folder;
+  };
+
+  test("the CLI folder name: each character that is not a letter or digit becomes -", () => {
+    expect(cwdName("D:/dev/x")).toBe("D--dev-x");
+    expect(cwdName("D:\\dev\\x")).toBe("D--dev-x");
+    expect(cwdName("/home/u/my.repo")).toBe("-home-u-my-repo");
+  });
+
+  test("the config folder is CLAUDE_CONFIG_DIR, else .claude in the home folder", () => {
+    const before = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      process.env.CLAUDE_CONFIG_DIR = join(root, "env-config");
+      expect(claudeConfigDir()).toBe(join(root, "env-config"));
+      delete process.env.CLAUDE_CONFIG_DIR;
+      expect(claudeConfigDir()).toBe(join(homedir(), ".claude"));
+    } finally {
+      process.env.CLAUDE_CONFIG_DIR = before;
+    }
+  });
+
+  test("a folder outside git and a clone use their own folder; a linked worktree uses the folder of the main worktree", async () => {
+    const c = config();
+    const plain = clone({ "a.md": "x" });
+    expect(await memoryFolder(c, plain)).toBe(join(c, "projects", cwdName(plain), "memory"));
+    const main = join(root, `main-${n++}`);
+    mkdirSync(main);
+    const empty = join(root, `empty-${n++}.gitconfig`);
+    writeFileSync(empty, "");
+    const env = { ...gitEnv(empty), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid" };
+    const g = (args: string[], cwd = main) =>
+      git(args, { cwd, env: { ...env, GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } });
+    await g(["init", "-q", "--template="]);
+    await g(["commit", "-q", "--allow-empty", "-m", "init"]);
+    const linked = join(root, `linked-${n++}`);
+    await g(["worktree", "add", "-q", "--detach", linked]);
+    const want = join(c, "projects", cwdName(realpathSync.native(main)), "memory");
+    expect(await memoryFolder(c, realpathSync.native(main))).toBe(want);
+    expect(await memoryFolder(c, realpathSync.native(linked))).toBe(want);
+  }, 60_000);
+
+  test("only feedback memories load, both front matter forms, without the front matter, after every other source", async () => {
+    const c = config();
+    const dir = clone({ "CLAUDE.md": "CLONE-RULES\n" });
+    const folder = memories(c, dir, MEMORIES);
+    const b = await buildInstructions({ target: null, clone: cloneReader(dir), local: ["CLAUDE.md"], extra: "EXTRA", memory: folder });
+    expect(b.files.map((f) => [f.source, f.path])).toEqual([
+      ["clone", "CLAUDE.md"],
+      ["settings", ""],
+      ["memory", "feedback_a.md"],
+      ["memory", "feedback_old.md"],
+    ]);
+    const heads = b.text.split("\n").filter((l) => l.startsWith("## "));
+    expect(heads.slice(-2)).toEqual([
+      "## From your feedback memories: feedback_a.md (applies to all files)",
+      "## From your feedback memories: feedback_old.md (applies to all files)",
+    ]);
+    expect(b.text.indexOf("EXTRA")).toBeLessThan(b.text.indexOf("FEEDBACK-A-CANARY"));
+    for (const t of ["FEEDBACK-A-CANARY", "FEEDBACK-OLD-CANARY"]) expect(b.text).toContain(t);
+    for (const t of ["INDEX-CANARY", "PROJECT-CANARY", "REFERENCE-CANARY", "USER-CANARY", "NO-FRONT", "BAD-YAML", "TXT-CANARY"])
+      expect(b.text).not.toContain(t);
+    for (const t of ["node_type", "name: a", "type: feedback"]) expect(b.text).not.toContain(t);
+    // No import of a memory loads, and work/CLAUDE.md gets each @ token in a code span.
+    expect(b.text).toContain("Ask `@team` and see `@docs/x.md`");
+    expect(b.files.find((f) => f.path === "feedback_a.md")?.bytes).toBe(
+      Buffer.byteLength("FEEDBACK-A-CANARY. Ask @team and see @docs/x.md"),
+    );
+    // A file without front matter or with bad YAML is skipped for the log, not a warning of the run.
+    expect(b.notLoaded).toEqual([]);
+    expect(b.skipped).toEqual(["bad_yaml.md (the front matter is not valid YAML)", "no_front.md (the file has no front matter)"]);
+    expect(b.sources.map((s) => s.text).join("\n")).toContain("FEEDBACK-OLD-CANARY");
+  });
+
+  test("a missing folder and an oversized file are skipped for the log; the total cap drops memories after the other sources", async () => {
+    const gone = await buildInstructions({ target: null, clone: null, local: [], extra: "", memory: join(root, "no-memory") });
+    expect(gone.text).toBe("");
+    expect(gone.files).toEqual([]);
+    expect(gone.notLoaded).toEqual([]);
+    expect(gone.skipped).toEqual([`the folder ${join(root, "no-memory")} does not exist`]);
+
+    const c = config();
+    const dir = clone({ "CLAUDE.md": "x".repeat(60_000) });
+    const folder = memories(c, dir, {
+      "feedback_big.md": front("type: feedback", "x".repeat(FILE_CAP + 1)),
+      "feedback_one.md": front("type: feedback", "y".repeat(50_000)),
+      "feedback_two.md": front("type: feedback", "z".repeat(20_000)),
+    });
+    const b = await buildInstructions({ target: null, clone: cloneReader(dir), local: ["CLAUDE.md"], extra: "", memory: folder });
+    expect(b.files.map((f) => f.path)).toEqual(["CLAUDE.md", "feedback_one.md"]);
+    expect(b.bytes).toBeLessThanOrEqual(TOTAL_CAP);
+    expect(b.notLoaded).toEqual(["feedback_two.md from your feedback memories (the instructions are over 120,000 bytes)"]);
+    expect(b.skipped).toEqual(["feedback_big.md (the file is over 64 KB)"]);
+  });
+
+  test("the run line counts the memories; the long text names each one", () => {
+    const files: InstructionFileDto[] = [
+      { source: "target", path: "CLAUDE.md", bytes: 10 },
+      ...["feedback_a.md", "feedback_b.md", "feedback_c.md"].map((path) => ({ source: "memory" as const, path, bytes: 1000 })),
+    ];
+    const t = instructionsText({ instructions: { files, bytes: 3010 } });
+    expect(t?.short).toBe(`CLAUDE.md, 3 feedback memories (${sizeText(3010)})`);
+    expect(t?.long.split("\n")).toEqual([
+      `CLAUDE.md from the target branch, ${sizeText(10)}`,
+      ...["a", "b", "c"].map((x) => `feedback_${x}.md from your feedback memories, ${sizeText(1000)}`),
+    ]);
+    const one = instructionsText({ instructions: { files: [{ source: "memory", path: "feedback_a.md", bytes: 5 }], bytes: 5 } });
+    expect(one?.short).toBe(`1 feedback memory (${sizeText(5)})`);
+  });
+
+  test("projectInstructions reads the memories of the clone only when the switch passes the config folder", async () => {
+    const c = config();
+    const dir = clone({ "x.md": "x" });
+    memories(c, dir, MEMORIES);
+    const db = openDb(":memory:");
+    const k = { project: "P", repo: "mem" };
+    // No clone folder: no memory folder.
+    expect((await projectInstructions(db, k, null, null, c)).files).toEqual([]);
+    db.query("INSERT INTO repo_clone (project, repo, path, updated_at) VALUES ('P', 'mem', $path, 1)").run({ path: dir });
+    const on = await projectInstructions(db, k, null, null, c);
+    expect(on.files.map((f) => [f.source, f.path])).toEqual([
+      ["memory", "feedback_a.md"],
+      ["memory", "feedback_old.md"],
+    ]);
+    expect(on.text.startsWith(`# Project instructions\n\n${INSTRUCTIONS_TRUST}\n\n`)).toBe(true);
+    // The switch off.
+    const off = await projectInstructions(db, k, null, null, null);
+    expect(off.files).toEqual([]);
+    expect(off.skipped).toEqual([]);
+    db.close();
   });
 });
 

@@ -519,14 +519,21 @@ export function instructionsText(
   const missed = run.instructions?.notLoaded ?? [];
   if (!files.length && !missed.length) return null;
   const label = (f: InstructionFileDto) => (f.source === "settings" ? "your text" : f.source === "global" ? `global ${f.path}` : f.path);
+  // A project can have many memories, so the short line counts them. long names each one.
+  const memories = files.filter((f) => f.source === "memory").length;
+  const labels = [
+    ...new Set(files.filter((f) => f.source !== "memory").map(label)),
+    ...(memories ? [`${memories} feedback ${memories > 1 ? "memories" : "memory"}`] : []),
+  ];
   const from = {
     global: "from your global settings",
     target: "from the target branch",
     clone: "from your clone",
     settings: "from PR Review Inbox settings",
+    memory: "from your feedback memories",
   } as const;
   return {
-    short: files.length ? `${[...new Set(files.map(label))].join(", ")} (${sizeText(run.instructions?.bytes ?? 0)})` : null,
+    short: files.length ? `${labels.join(", ")} (${sizeText(run.instructions?.bytes ?? 0)})` : null,
     long: files.map((f) => `${f.source === "settings" ? "Text" : f.path} ${from[f.source]}, ${sizeText(f.bytes)}`).join("\n"),
     notLoaded: missed.length ? `Not loaded: ${missed.join("; ")}` : null,
   };

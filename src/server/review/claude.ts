@@ -418,7 +418,7 @@ export async function killTree(pid: number, end = false): Promise<KillReport> {
 }
 
 // Gate B4: --no-session-persistence still writes these per-cwd folders. Their name is the cwd with each non-alphanumeric character replaced by "-".
-const cwdName = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
+export const cwdName = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 export function removeCwdFolders(cwd: string, projectsDir: string) {
   const name = cwdName(cwd);
   for (const dir of [join(projectsDir, name), join(tmpdir(), "claude", name)])

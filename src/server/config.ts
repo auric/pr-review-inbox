@@ -41,6 +41,8 @@ const config = z.object({
   jenkins: z.object({ baseUrl: z.string(), user: z.string(), caFile: z.string().optional() }).optional().catch(undefined),
   // Absent: off. On: each run reads the global CLAUDE.md of the Claude config folder (src/server/review/instructions.ts).
   globalInstructions: z.boolean().optional().catch(undefined),
+  // Absent: on. Off: runs do not read the feedback memories that the CLI keeps for the clone of a repository (instructions.ts).
+  feedbackMemories: z.boolean().optional().catch(undefined),
   // Absent: off. On: "Ask your session" lists the transcripts of the Claude config folder (src/server/review/sessions.ts).
   sessions: z.boolean().optional().catch(undefined),
   // Absent: off. On: a new usage reason of a task starts armed, so the build resumes at the reset time (part-session.md section 9.4).

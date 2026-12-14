@@ -32,6 +32,7 @@ import {
   SUBMODULE_LINES,
   SUBMODULE_VERIFY,
 } from "../../src/server/review/catalog";
+import { cwdName } from "../../src/server/review/claude";
 import { CONNECTOR_PREFIX } from "../../src/server/review/connectors";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs } from "../../src/server/review/jobs";
@@ -43,6 +44,7 @@ import { createSettings } from "../../src/server/settings";
 import type { SyncEngine } from "../../src/server/sync/engine";
 import type {
   BriefDto,
+  GlobalInstructionsDto,
   InstructionPreviewDto,
   InstructionRepoDto,
   InstructionsInput,
@@ -2613,10 +2615,10 @@ describe("project instructions", () => {
       writeFileSync(join(top, "escape.md"), "GLOBAL-ESCAPE-CANARY\n");
       const h = await setup({ claudeConfigDir: config });
       const path = join(config, "CLAUDE.md");
-      expect(await h.json("/api/instructions/global")).toEqual({ status: 200, body: { on: false, path } });
+      expect(await h.json("/api/instructions/global")).toEqual({ status: 200, body: { on: false, path, memories: true } });
       expect(await h.json("/api/instructions/global", { method: "PUT", body: { on: true } })).toEqual({
         status: 200,
-        body: { on: true, path },
+        body: { on: true, path, memories: true },
       });
       expect((await h.json("/api/instructions/global", { method: "PUT", body: { on: "yes" } })).status).toBe(400);
       // The app config stores the switch, never the file text.
@@ -2657,7 +2659,11 @@ describe("project instructions", () => {
       // A settings save keeps the switch. Off: the next run gets no global text.
       expect((await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, notifications: true } })).status).toBe(200);
       expect((await h.json<{ on: boolean }>("/api/instructions/global")).body.on).toBe(true);
-      expect((await h.json("/api/instructions/global", { method: "PUT", body: { on: false } })).body).toEqual({ on: false, path });
+      expect((await h.json("/api/instructions/global", { method: "PUT", body: { on: false } })).body).toEqual({
+        on: false,
+        path,
+        memories: true,
+      });
       h.scenario({ fixture: subagentRun() });
       const second = await h.start();
       const e = await h.finish(second.body.id);
@@ -2668,6 +2674,100 @@ describe("project instructions", () => {
       expect(last.stdin).not.toContain("GLOBAL-RULES-CANARY");
       expect(last.stdin).toContain("## From the target branch: CLAUDE.md");
       expect(e.run.instructions?.files.some((f) => f.source === "global")).toBe(false);
+    },
+    SLOW,
+  );
+
+  // User decision 2026-12-14: the feedback memories of the clone, default on. A temp config folder only.
+  test(
+    "the memory switch is on by default; the preview, the run, and its log name the feedback memories; a settings save keeps the switch off",
+    async () => {
+      const top = mkdtempSync(join(tmpdir(), "rl-memory-"));
+      dirs.push(top);
+      const config = join(top, "config");
+      const h = await setup({ claudeConfigDir: config });
+      // A clone folder outside git uses its own folder name (code.claude.com/docs/en/memory, "Storage location").
+      const clone = join(h.root, "clone");
+      mkdirSync(clone, { recursive: true });
+      h.db.query("INSERT INTO repo_clone (project, repo, path, updated_at) VALUES ('PROJ', 'repo', $path, 1)").run({ path: clone });
+      const folder = join(config, "projects", cwdName(clone), "memory");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "MEMORY.md"), "- [Locks](feedback_locks.md) MEMORY-INDEX-CANARY\n");
+      writeFileSync(join(folder, "feedback_locks.md"), "---\nname: locks\nmetadata:\n  type: feedback\n---\n\nFEEDBACK-MEMORY-CANARY\n");
+      writeFileSync(join(folder, "project_notes.md"), "---\ntype: project\n---\nPROJECT-MEMORY-CANARY\n");
+      writeFileSync(join(folder, "broken.md"), "No front matter.\n");
+      const path = join(config, "CLAUDE.md");
+      expect(await h.json("/api/instructions/global")).toEqual({ status: 200, body: { on: false, path, memories: true } });
+
+      const p = await h.json<InstructionPreviewDto>(`/api/prs/${h.pr}/instructions/preview`);
+      expect(p.body.files.at(-1)).toEqual({
+        source: "memory",
+        path: "feedback_locks.md",
+        bytes: Buffer.byteLength("FEEDBACK-MEMORY-CANARY"),
+      });
+      expect(p.body.text).toContain("## From your feedback memories: feedback_locks.md (applies to all files)\n\nFEEDBACK-MEMORY-CANARY");
+      for (const t of ["PROJECT-MEMORY-CANARY", "MEMORY-INDEX-CANARY", "No front matter"]) expect(p.body.text).not.toContain(t);
+      expect(p.body.notLoaded).toEqual([]);
+
+      const lines: string[] = [];
+      const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => {
+        lines.push(l.map(String).join(" "));
+      });
+      try {
+        h.scenario({ fixture: subagentRun() });
+        const first = await h.start();
+        const d = await h.finish(first.body.id);
+        const c = h.runCall() as Call;
+        const section = stdinSection(c.stdin, "Project instructions") ?? "";
+        expect(section.indexOf("## From the target branch: CLAUDE.md")).toBeLessThan(section.indexOf("## From your feedback memories"));
+        expect(section).toContain("FEEDBACK-MEMORY-CANARY");
+        expect(section).not.toContain("PROJECT-MEMORY-CANARY");
+        expect(d.run.instructions?.files.at(-1)).toMatchObject({ source: "memory", path: "feedback_locks.md" });
+        expect(lines.find((l) => l.startsWith(`Review run ${first.body.id} project instructions:`))).toContain(
+          "feedback_locks.md from memory (22 bytes)",
+        );
+        expect(lines).toContain(`Review run ${first.body.id}: feedback memories skipped: broken.md (the file has no front matter).`);
+        // SQLite holds paths and sizes, never the text.
+        const row = h.db.query("SELECT instructions_json FROM review_run WHERE id = $id").get({ id: first.body.id }) as {
+          instructions_json: string;
+        };
+        expect(row.instructions_json).not.toContain("CANARY");
+      } finally {
+        spy.mockRestore();
+      }
+
+      // Off is stored as false. A settings save keeps it. The next run and the preview get no memory.
+      expect(await h.json("/api/instructions/global", { method: "PUT", body: { memories: false } })).toEqual({
+        status: 200,
+        body: { on: false, path, memories: false },
+      });
+      expect(JSON.parse(readFileSync(join(h.dir, "config.json"), "utf8")).feedbackMemories).toBe(false);
+      expect((await h.json("/api/instructions/global", { method: "PUT", body: { memories: "no" } })).status).toBe(400);
+      expect((await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, notifications: true } })).status).toBe(200);
+      expect((await h.json<GlobalInstructionsDto>("/api/instructions/global")).body.memories).toBe(false);
+      // A save with a token checks the connection and builds the config again. The switch stays off.
+      h.fake.routes[key("GET", "/rest/api/1.0/dashboard/pull-requests")] = { status: 200, body: {} };
+      expect(
+        (await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, token: FAKE_TOKEN, notifications: true } })).status,
+      ).toBe(200);
+      expect((await h.json<GlobalInstructionsDto>("/api/instructions/global")).body.memories).toBe(false);
+      h.scenario({ fixture: subagentRun() });
+      const second = await h.start();
+      const e = await h.finish(second.body.id);
+      expect(e.run.instructions?.files.some((f) => f.source === "memory")).toBe(false);
+      const last = h
+        .calls()
+        .filter((x) => x.argv?.includes("-p"))
+        .at(-1) as Call;
+      expect(last.stdin).not.toContain("FEEDBACK-MEMORY-CANARY");
+      expect(last.stdin).toContain("## From the target branch: CLAUDE.md");
+      expect((await h.json<InstructionPreviewDto>(`/api/prs/${h.pr}/instructions/preview`)).body.text).not.toContain("FEEDBACK-MEMORY");
+      // The global switch alone leaves the memory switch as it is.
+      expect((await h.json("/api/instructions/global", { method: "PUT", body: { on: true } })).body).toEqual({
+        on: true,
+        path,
+        memories: false,
+      });
     },
     SLOW,
   );

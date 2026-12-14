@@ -83,16 +83,17 @@ export function ProjectInstructions() {
   );
 }
 
-// One switch for every repository. The app config stores it.
+// Two switches for every repository: the global file and the feedback memories. The app config stores them.
 function GlobalSwitch() {
   const qc = useQueryClient();
+  const runner = useMeta().data?.runner.short ?? "";
   const q = useQuery({ queryKey: globalKey, queryFn: async () => read<GlobalInstructionsDto>(await api.api.instructions.global.$get()) });
   const [problem, setProblem] = useState<string | null>(null);
-  const set = async (on: boolean) => {
+  const set = async (json: { on?: boolean; memories?: boolean }) => {
     setProblem(null);
     try {
-      qc.setQueryData(globalKey, await read<GlobalInstructionsDto>(await api.api.instructions.global.$put({ json: { on } })));
-      // Every preview reads the global file.
+      qc.setQueryData(globalKey, await read<GlobalInstructionsDto>(await api.api.instructions.global.$put({ json })));
+      // Every preview reads the global file and the memories.
       void qc.invalidateQueries({ queryKey: reposKey });
     } catch (e) {
       setProblem((e as Error).message);
@@ -107,25 +108,42 @@ function GlobalSwitch() {
       </p>
     );
   return (
-    <Field orientation="horizontal" data-instructions-global>
-      <Switch id="instr-global" aria-describedby="instr-global-help" checked={q.data.on} onCheckedChange={(on) => void set(on)} />
-      <div className="grid gap-px">
-        <FieldLabel htmlFor="instr-global">Use your global {MAIN}</FieldLabel>
-        <FieldDescription id="instr-global-help">
-          For all repositories. Runs read{" "}
-          <code translate="no" className="font-mono text-xs [overflow-wrap:anywhere]">
-            {q.data.path}
-          </code>{" "}
-          and its imports before the other sources.
-        </FieldDescription>
-        {problem && (
-          <p role="alert" className="m-0 flex items-start gap-1.5 text-xs text-destructive">
-            <CircleAlert aria-hidden className="mt-px size-[13px] shrink-0" />
-            Cannot save the switch. {problem}
-          </p>
-        )}
-      </div>
-    </Field>
+    <>
+      <Field orientation="horizontal" data-instructions-global>
+        <Switch id="instr-global" aria-describedby="instr-global-help" checked={q.data.on} onCheckedChange={(on) => void set({ on })} />
+        <div className="grid gap-px">
+          <FieldLabel htmlFor="instr-global">Use your global {MAIN}</FieldLabel>
+          <FieldDescription id="instr-global-help">
+            For all repositories. Runs read{" "}
+            <code translate="no" className="font-mono text-xs [overflow-wrap:anywhere]">
+              {q.data.path}
+            </code>{" "}
+            and its imports before the other sources.
+          </FieldDescription>
+        </div>
+      </Field>
+      <Field orientation="horizontal" data-instructions-memories>
+        <Switch
+          id="instr-memories"
+          aria-describedby="instr-memories-help"
+          checked={q.data.memories}
+          onCheckedChange={(memories) => void set({ memories })}
+        />
+        <div className="grid gap-px">
+          <FieldLabel htmlFor="instr-memories">Use your feedback memories</FieldLabel>
+          <FieldDescription id="instr-memories-help">
+            For repositories with a clone folder. Runs read the memories of type feedback that {runner} keeps for the clone, after the other
+            sources. Other memories stay out.
+          </FieldDescription>
+        </div>
+      </Field>
+      {problem && (
+        <p role="alert" className="m-0 flex items-start gap-1.5 text-xs text-destructive">
+          <CircleAlert aria-hidden className="mt-px size-[13px] shrink-0" />
+          Cannot save the switch. {problem}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -171,6 +189,7 @@ function RepoRow({ r, known }: { r: InstructionRepoDto; known: InstructionRepoDt
     s.target && "target branch",
     s.local.length > 0 && `${s.local.length} clone ${s.local.length > 1 ? "files" : "file"}`,
     s.extra.trim() && "your text",
+    p?.files.some((f) => f.source === "memory") && "feedback memories",
     r.read.length > 0 && `reads ${r.read.length} other ${r.read.length > 1 ? "repositories" : "repository"}`,
   ]
     .filter(Boolean)
@@ -448,7 +467,7 @@ export function CloneHints({ p, local }: { p: InstructionPreviewDto; local: read
 const sourceName = (f: InstructionFileDto) =>
   f.scope !== undefined
     ? `Changed folder ${f.scope}`
-    : { global: "Global", target: "Target branch", clone: "Clone", settings: "Your text" }[f.source];
+    : { global: "Global", target: "Target branch", clone: "Clone", settings: "Your text", memory: "Feedback memory" }[f.source];
 
 export function Preview({ p, error }: { p: InstructionPreviewDto | undefined; error: Error | null }) {
   if (error)
