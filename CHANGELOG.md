@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: "Write the text again" in the open-PR dialog now also shows after Claude wrote the PR text. Use it after you change your project instructions or feedback memories. The fields keep the last text until the new text comes.
 - PR descriptions that Claude writes now have the 🤖 mark on its own line. A heading at the start of the text shows as a heading in Bitbucket and in the app.
 - Project instructions: runs now also read the feedback memories that Claude Code keeps for the clone of a repository. Project, reference, and user memories stay out. Settings lists each loaded memory, and "Use your feedback memories" turns them off for all repositories. "Write description" and the PR text of a task part now follow the pull request rules of your project instructions for a format or a length. The sections What changed and why, How to test, and Risks are only the default now.
 - Build a Jira task: Claude now writes the title and the description of a task PR from the change. The open-PR dialog starts the run, and you can edit both fields. The title keeps the key, and the app adds its own lines below your text. "Push and open PR" works at any time. Without Claude's text, the dialog sends the plan text as before.

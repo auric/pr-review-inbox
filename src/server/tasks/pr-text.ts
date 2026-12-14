@@ -3,7 +3,7 @@
 
 // The PR text of a task part (docs/plans/review-v2/spec.md section 6.12): Claude writes the title and the description from the change.
 // The open-PR dialog starts the run. It reads a snapshot of the part head, has no task step, and moves no task state, so "Push and open
-// PR" works while it runs. The newest run at a head stays, so the dialog starts no second run at the same head. The server adds the key
+// PR" works while it runs. The newest run at a head stays, so the dialog starts a second run at the same head only on "Write the text again". The server adds the key
 // prefix and the app lines to the text that the dialog sends (pr.ts ownParts).
 import type { Database } from "bun:sqlite";
 import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
@@ -84,7 +84,7 @@ export function prTextOf(db: Database, id: number, partId: number): PrTextResult
 }
 
 // POST /api/tasks/:id/parts/:part/describe: starts the run at the part head, unless a run at this head exists. again: a new run after a
-// run that failed. A full run pool gives 409 with its oldest run.
+// run that ended, so changed rules reach the text. A full run pool gives 409 with its oldest run.
 export function startPrText(
   db: Database,
   deps: { review: ReviewJobs; settings: Settings },
@@ -97,7 +97,7 @@ export function startPrText(
   // The run serves the open-PR dialog only, as pr.ts open() checks.
   if (f.part.state !== "self_reviewed" || f.part.remote_pr !== null) return { status: 409, error: "This part is not ready for its PR." };
   const now = textOf(db, f);
-  if (now.proposal && (now.proposal.state !== "failed" || !again)) return { status: 200, text: now };
+  if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };
   const s = deps.review.taskRun(db, describeRun(db, f, deps));
   if (s.status === 409) return { status: 409, error: s.conflict.error, running: s.conflict.running };
   return { status: 202, text: textOf(db, f) };

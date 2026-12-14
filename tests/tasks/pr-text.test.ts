@@ -272,7 +272,7 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
   test(
     "the dialog run writes the text once per head; the create keeps the key prefix and adds the app line once",
     async () => {
-      const s = await built([{ taskDescribe: WRITTEN }]);
+      const s = await built([{ taskDescribe: WRITTEN }, { taskDescribe: { ...WRITTEN, title: `${KEY}: Add the new flag` } }]);
       const before = await s.get();
       const first = await s.text();
       expect(first).toMatchObject({ head: s.part.head, prefix: KEY, title: "Add the feature", proposal: null });
@@ -303,6 +303,12 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
       const again = await s.json<TaskPrTextDto>(s.path, { again: false });
       expect([again.status, again.body.proposal]).toEqual([200, done]);
       expect(s.runs()).toHaveLength(1);
+      // "Write the text again" after a done run starts a new run, and the dialog reads its text.
+      const rewrite = await s.json<TaskPrTextDto>(s.path, { again: true });
+      expect([rewrite.status, rewrite.body.proposal?.state]).toEqual([202, "running"]);
+      await until(async () => (await s.text()).proposal?.state === "done");
+      expect((await s.text()).proposal).toMatchObject({ state: "done", title: "Add the new flag" });
+      expect(s.runs().map((x) => x.status)).toEqual(["completed", "completed"]);
       // The run has no step and moves no task state.
       const after = await s.get();
       expect([after.state, after.version, after.steps.length]).toEqual([before.state, before.version, before.steps.length]);
@@ -355,6 +361,9 @@ describe("the PR text run of a task part (spec.md section 6.12)", () => {
       const second = await s.json<TaskPrTextDto>(s.path, { again: true });
       expect([second.status, second.body.proposal?.state]).toEqual([202, "running"]);
       await until(async () => s.calls().length === 2);
+      // again while a run works gives that run.
+      expect((await s.json<TaskPrTextDto>(s.path, { again: true })).status).toBe(200);
+      expect(s.runs()).toHaveLength(2);
 
       const t = await s.get();
       const r = await s.json<TaskDto>(`/api/tasks/${s.task}/parts/${s.part.id}/pr`, { version: t.version, reviewers: [] });

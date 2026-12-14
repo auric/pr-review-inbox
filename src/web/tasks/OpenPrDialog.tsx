@@ -41,7 +41,11 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
   const edits = kept.head === part.head ? kept : {};
   const d = q.data?.head === part.head ? q.data : undefined;
   const proposal = d?.proposal ?? null;
-  const done = proposal?.state === "done" ? proposal : null;
+  // The last text of the runner at this head. It stays in the fields while "Write the text again" runs or after that run fails.
+  const [last, setLast] = useState<{ head: string; done: Extract<typeof proposal, { state: "done" }> } | null>(null);
+  if (d && proposal?.state === "done" && (last?.head !== d.head || last.done.run !== proposal.run))
+    setLast({ head: d.head, done: proposal });
+  const done = proposal?.state === "done" ? proposal : d && last?.head === d.head ? last.done : null;
   const title = edits.title ?? done?.title ?? d?.title ?? "";
   const description = edits.description ?? done?.description ?? d?.description ?? "";
   const text: PrOwnText | undefined = d && { ...(title.trim() && { title: title.trim() }), description };
@@ -49,8 +53,12 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
     d,
     proposal,
     // A start that the server refused, such as a full run pool, while no run exists.
-    refused: !proposal && start.error ? failText(start.error) : null,
+    refused: (!proposal || start.variables === true) && start.error ? failText(start.error) : null,
     starting: start.isPending,
+    rewriting: start.isPending && start.variables === true,
+    // A runner text from an older run stays while the newest run runs or failed.
+    fromRunner: done !== null,
+    older: done !== null && (proposal?.state !== "done" || (start.isPending && start.variables === true)),
     title,
     description,
     edited: done !== null && (edits.title !== undefined || edits.description !== undefined),
@@ -58,7 +66,10 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
     setTitle: (v: string) => setEdits((e) => ({ ...(e.head === part.head && e), head: part.head, title: v })),
     setDescription: (v: string) => setEdits((e) => ({ ...(e.head === part.head && e), head: part.head, description: v })),
     takeRun: () => setEdits({}),
-    again: () => mutate(true),
+    again: () => {
+      setEdits({});
+      mutate(true);
+    },
   };
 }
 type PrDraft = ReturnType<typeof usePrDraft>;
@@ -68,15 +79,17 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
   const id = useId();
   const { d, proposal } = draft;
   if (!d) return null;
-  const failed = proposal?.state === "failed" ? proposal.error : draft.refused;
-  const status =
-    proposal?.state === "running" || (draft.starting && !proposal)
-      ? `${runner} writes the title and the description…`
-      : proposal?.state === "done"
-        ? `${runner} wrote this text from the change. Check it before you open the PR.`
-        : failed
-          ? `${runner} did not write the text: ${failed} The fields keep the plan text.`
-          : "";
+  const failed = draft.refused ?? (proposal?.state === "failed" ? proposal.error : null);
+  const running = proposal?.state === "running" || (draft.starting && !proposal) || draft.rewriting;
+  const status = running
+    ? draft.older
+      ? `${runner} writes a new title and description. The fields keep the last text until then…`
+      : `${runner} writes the title and the description…`
+    : proposal?.state === "done"
+      ? `${runner} wrote this text from the change. Check it before you open the PR.`
+      : failed
+        ? `${runner} did not write the text: ${failed} The fields keep the ${draft.fromRunner ? "last text" : "plan text"}.`
+        : "";
   return (
     <div className="grid gap-3">
       <Field className="gap-1.5">
@@ -126,8 +139,8 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
           {status.endsWith("…") && <LoaderCircle aria-hidden className="mt-px size-3.5 shrink-0 motion-safe:animate-spin" />}
           <span className="min-w-0 [overflow-wrap:anywhere]">{status}</span>
         </p>
-        {failed && !disabled && (
-          <Button type="button" variant="outline" size="sm" onClick={draft.again}>
+        {(proposal || failed) && !disabled && (
+          <Button type="button" variant="outline" size="sm" disabled={running} onClick={draft.again}>
             Write the text again
           </Button>
         )}

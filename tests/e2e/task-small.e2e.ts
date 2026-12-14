@@ -369,6 +369,8 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await expect(dialog.locator("[data-pr-text]")).toHaveAttribute("data-pr-text", "done", { timeout: 60_000 });
   await expect(prTitle).toHaveValue(/^Echo title [0-9a-f]{7}$/);
   await expect(prText).toHaveValue(/^## What changed and why\n\nEcho: the change\./);
+  // A done run also offers a new run, so changed rules reach the text.
+  await expect(dialog.getByRole("button", { name: "Write the text again" })).toBeEnabled();
   await prTitle.fill(`${JIRA_ISSUE}: Name the state in the README`);
   await prText.fill("## What changed and why\n\nThe README names the state.");
   await expect(dialog.getByRole("button", { name: /^Use the text of / })).toBeVisible();

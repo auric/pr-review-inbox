@@ -65,7 +65,7 @@ export const usePrText = (id: number, part: number, head: string | null, enabled
       read<TaskPrTextDto>(await api.api.tasks[":id"].parts[":part"].describe.$get({ param: { id: String(id), part: String(part) } })),
   });
 
-// Starts the run of the PR text, once per head. again: a new run after a failed one. The answer replaces the read.
+// Starts the run of the PR text, once per head. again: a new run after a run that ended. The answer replaces the read.
 export function useStartPrText(id: number, part: number) {
   const qc = useQueryClient();
   return useMutation({
