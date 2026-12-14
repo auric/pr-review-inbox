@@ -1933,12 +1933,13 @@ export const taskNoteInput = z.object({ version, note: z.string().trim().max(MAX
 // POST /api/tasks/:id/resume (build-redesign.md section 2.2). Absent option: Continue applies the Continue rule. ps4-plan.md section 4:
 // "leave" restores the reason before a follow-up in ready, "disarm" cancels an armed usage resume, and part names a held part.
 // ps5-plan.md D3: "without" is "Go on without these fixes" of the reason blocker. D2: "setup" is "Run setup again" of the part in part.
-// fix-setup-checks.md section 5.3: "repair" is "Let Claude find a fix" of the part in part.
+// fix-setup-checks.md section 5.3: "repair" is "Let Claude find a fix" of the part in part. "checks" is "Run the checks again" of a reason
+// in CHECK_STOPS: the checks run, and no fix run starts.
 const PART_OPTIONS = new Set(["setup", "repair"]);
 export const taskResumeInput = z
   .object({
     version,
-    option: z.enum(["leave", "disarm", "without", "setup", "repair"]).optional(),
+    option: z.enum(["leave", "disarm", "without", "setup", "repair", "checks"]).optional(),
     part: z.number().int().positive().optional(),
   })
   .refine((v) => !PART_OPTIONS.has(v.option ?? "") || v.part !== undefined, { message: "Give the part of the option." })

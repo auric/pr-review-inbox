@@ -30,7 +30,7 @@ import {
 } from "../../src/server/tasks/loop";
 import { pushTaskBranch, staleText } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
-import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, status } from "../../src/server/tasks/worktree";
+import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, setupMark, status } from "../../src/server/tasks/worktree";
 import type { ProfileInput, RunConflict, RunSummary, TaskAllowInput, TaskDto } from "../../src/shared/dto";
 import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
@@ -2200,6 +2200,111 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
       expect(setups(s)).toBe(3);
       expect(s.part().state).toBe("self_reviewed");
       expect(s.flow().filter((x) => x.startsWith("check:setup:"))).toEqual(["check:setup:ok", "check:setup:ok", "check:setup:ok"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: before the first Claude step, setup names the files of an earlier setup run that no mark names",
+    async () => {
+      const s = await setup();
+      withSetup(s, "venv");
+      writeFileSync(join(s.root, "setup-mode.txt"), "fail");
+      await s.build();
+      expect(s.flow().filter((x) => x.startsWith("implement:") || x.startsWith("check:"))).toEqual(["check:setup:failed"]);
+      // An earlier setup run that the app cut: its files are there, and no mark names them.
+      const w = await s.wt();
+      rmSync(setupMark(w), { force: true });
+      writeFileSync(join(w.repo, ".venv", "pyvenv.cfg"), "home = x\n");
+      writeFileSync(join(s.root, "setup-mode.txt"), "ok");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(setups(s)).toBe(2);
+      expect(s.part().state).toBe("self_reviewed");
+      const mark = readSetupMark(w);
+      expect([...(mark?.files ?? [])].sort()).toEqual([".venv/bin/python", ".venv/pyvenv.cfg", "build/out.bin"]);
+      expect(mark?.complete).toBe(true);
+      const files = (await git([`--git-dir=${w.admin}`, "log", "--name-only", "--format=", `${s.base}..HEAD`], { env: w.env }))
+        .split("\n")
+        .filter(Boolean);
+      expect(files).toContain("src/feature.ts");
+      expect(files.filter((p) => p.startsWith(".venv/") || p.startsWith("build/"))).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: after a Claude step, setup never names an older untracked file; the reset saves it in the patch",
+    async () => {
+      const s = await setup({ mode: "late-red", runLimits: { testFixTries: 1 } });
+      await s.build();
+      expect(s.blocked()?.text).toBe("Needs you: the checks of part 1 stay red after 1 try.");
+      // A file that a Bash command of Claude wrote. No record names it, as for the files past BASH_FILES_MAX.
+      const w = await s.wt();
+      writeFileSync(join(w.repo, "notes.txt"), "Claude's notes\n");
+      withSetup(s, "venv");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(setups(s)).toBe(1);
+      const mark = readSetupMark(w);
+      expect([...(mark?.files ?? [])].sort()).toEqual([".venv/bin/python", "build/out.bin"]);
+      expect(mark?.complete).toBe(false);
+      expect(existsSync(join(w.repo, "notes.txt"))).toBe(true);
+      // A reset: the newest fix row reads unchecked, so Continue saves the work in its patch and goes back to the last commit.
+      const fix = s
+        .steps()
+        .filter((x) => x.kind === "fix")
+        .at(-1) as Step;
+      s.db.query("UPDATE task_step SET detail_json = json_set(detail_json, '$.checked', json('false')) WHERE id = $id").run({ id: fix.id });
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      const patch = readFileSync(join(w.dir, "..", "patches", `${fix.id}.patch`), "utf8");
+      expect(patch).toContain("Claude's notes");
+      expect(patch).not.toContain(".venv");
+      expect(patch).not.toContain("build/out.bin");
+      expect(existsSync(join(w.repo, "notes.txt"))).toBe(false);
+      // The reset removed the setup files too, so setup ran again.
+      expect(setups(s)).toBe(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "CHECK_STOPS: Run setup again on a check_env stop of an implementing part keeps Claude's work, runs setup and the checks, and no fix run",
+    async () => {
+      const s = await setup({ seq: { "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }] } });
+      // The setup makes TOOL, a copy of bun that git does not ignore, only once tool-on.txt exists. The check runs check.ts with TOOL.
+      const tool = process.platform === "win32" ? ".venv/bin/tool.exe" : ".venv/bin/tool";
+      const script = join(s.root, "tool-setup.ts");
+      writeFileSync(
+        script,
+        `import { appendFileSync, copyFileSync, existsSync, mkdirSync } from "node:fs";\nimport { join } from "node:path";\nappendFileSync(join(import.meta.dir, "setups.log"), "run\\n");\nif (existsSync(join(import.meta.dir, "tool-on.txt"))) {\n  mkdirSync(".venv/bin", { recursive: true });\n  copyFileSync(process.execPath, ${JSON.stringify(tool)});\n}\n`,
+      );
+      const commands = [
+        { id: "s", name: "venv", kind: "setup", argv: [process.execPath, script], timeoutSec: 60 },
+        { id: "t", name: "test", kind: "test", argv: [tool, join(s.root, "check.ts")], timeoutSec: 60 },
+      ];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+      await s.build();
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "check_env" });
+      const row = s.steps().find((x) => x.id === s.blocked()?.step) as Step;
+      expect([row.kind, JSON.parse(row.detail_json).commands[0].notRun]).toEqual(["check", `Not found: ${tool}`]);
+      expect(s.flow().filter((x) => x.startsWith("commit:build"))).toEqual([]);
+      writeFileSync(join(s.root, "tool-on.txt"), "1\n");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "setup", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(setups(s)).toBe(2);
+      expect(s.blocked()).toBeNull();
+      expect(s.part().state).toBe("self_reviewed");
+      expect(s.runCalls().filter((c) => s.modeOf(c) === "fix")).toEqual([]);
+      const w = await s.wt();
+      expect(existsSync(join(w.dir, "..", "patches"))).toBe(false);
+      const files = (await git([`--git-dir=${w.admin}`, "log", "--name-only", "--format=", `${s.base}..HEAD`], { env: w.env }))
+        .split("\n")
+        .filter(Boolean);
+      expect(files).toContain("src/feature.ts");
+      expect(files).toContain("tests/feature.test.ts");
+      expect(files.filter((p) => p.startsWith(".venv/"))).toEqual([]);
     },
     SLOW,
   );

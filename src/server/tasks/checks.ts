@@ -12,6 +12,7 @@ import {
   type CommandKind,
   EXCERPT_CUT,
   limitText,
+  notFound,
   OUTPUT_TAIL,
   type StepDetail,
   TASK_CACHE_ENV,
@@ -64,7 +65,7 @@ export function program(
       : resolve(cwd, argv0)
     : Bun.which(argv0, { PATH: env[pathKey] ?? "", cwd });
   if (!path || !statSync(path, { throwIfNoEntry: false })?.isFile())
-    return { error: `The command ${argv0} is not found.`, reason: `Not found: ${argv0}`, refused: false };
+    return { error: `The command ${argv0} is not found.`, reason: notFound(argv0), refused: false };
   if (process.platform === "win32" && [".cmd", ".bat"].includes(extname(path).toLowerCase()))
     return {
       error: `${argv0} is a ${extname(path)} script, which runs through cmd.exe. Use the program itself, such as node.exe with the script.`,

@@ -241,6 +241,20 @@ export const REPAIR_REASONS = [
   "red/checks",
   "question/red_before",
 ] as const;
+// The reasons of red checks of a part. Each one offers "Run the checks again", which runs the checks and starts no fix run (StepDetail
+// rerun). A check row of such a reason with a command that setup can make and that was not found offers "Run setup again" too.
+export const CHECK_STOPS = ["red/checks", "red/check_env", "red/check_time", "red/update", "question/red_before"] as const;
+// checks.ts program(): the reason of a command that it did not find.
+export const notFound = (argv0: string) => `Not found: ${argv0}`;
+// checks.ts hostProgram: an argv[0] path relative to the worktree can name a file that setup makes. Returns the first such argv[0] of a
+// command that did not start because program() did not find it.
+export function setupMissing(commands: readonly Pick<StepDetail["commands"][number], "argv" | "notRun" | "skipped">[]): string | null {
+  for (const c of commands) {
+    const a = c.argv[0] ?? "";
+    if (!c.skipped && c.notRun === notFound(a) && /[\\/]/.test(a) && !/^([a-zA-Z]:)?[\\/]/.test(a)) return a;
+  }
+  return null;
+}
 // fix-setup-checks.md sections 5.2 and 6.3: the command changes of one repair run, and the states of the decision of one change.
 export const COMMAND_CHANGES_MAX = 3;
 export const PROPOSAL_DECISIONS = ["open", "approved", "discarded"] as const;
@@ -558,6 +572,8 @@ const PLAIN = { primary: CONTINUE, other: [STOP] };
 // fix-setup-checks.md section 5.3: the resume option repair with the part. It hides at REPAIR_MAX.
 const REPAIR = exit("Let Claude find a fix", "POST /tasks/:id/resume", { option: "repair" });
 const CONTINUE_COMMANDS = exit("Continue", "POST /tasks/:id/commands/:step");
+// CHECK_STOPS: the resume option checks runs the checks and starts no fix run.
+const RERUN = exit("Run the checks again", "POST /tasks/:id/resume", { option: "checks" });
 
 // Key: "<kind>/<cause>", or "<kind>" for a kind without a cause. "usage/armed" is the usage reason with armed true.
 export const REASON_EXITS = {
@@ -565,11 +581,11 @@ export const REASON_EXITS = {
     primary: exit("Answer", "POST /tasks/:id/answers"),
     other: [exit("Use the recommended answers", "POST /tasks/:id/answers"), STOP],
   },
-  "question/red_before": { primary: REPAIR, other: [CONTINUE, SEE_WHY, STOP, LEAVE] },
+  "question/red_before": { primary: REPAIR, other: [CONTINUE, RERUN, SEE_WHY, STOP, LEAVE] },
   "question/no_change": RUN_ENDS,
   "question/task_done": PLAIN,
   "question/paused": PLAIN,
-  "red/checks": { primary: CONTINUE, other: [REPAIR, AGAIN, SEE_WHY, STOP, LEAVE] },
+  "red/checks": { primary: CONTINUE, other: [RERUN, REPAIR, AGAIN, SEE_WHY, STOP, LEAVE] },
   // task-builder-v2.md section 6.3: Continue runs the checks again and starts no fix run.
   "red/check_env": { primary: exit("Run the checks again", "POST /tasks/:id/resume"), other: [REPAIR, SEE_WHY, STOP, LEAVE] },
   // spec.md section 6.7: "Run the checks again" runs the checks and starts no fix run.
@@ -585,6 +601,7 @@ export const REASON_EXITS = {
   "red/update": {
     primary: CONTINUE,
     other: [
+      RERUN,
       exit("Undo the update", "POST /tasks/:id/parts/:part/update/undo"),
       SEE_WHY,
       exit("Tell Claude", "POST /tasks/:id/instructions"),

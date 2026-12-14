@@ -315,11 +315,11 @@ describe("commit and setup mark (spec.md section 6.7)", () => {
       writeFileSync(join(wt.repo, "new.txt"), "x\n");
       await resetWorktree(wt, last);
       expect(existsSync(setupMark(wt))).toBe(false);
-      // The form {hash, files}: a removed file that setup did not make keeps the mark.
-      writeSetupMark(wt, { hash, files: [] });
+      // The form {hash, files, complete}: a removed file that setup did not make keeps a complete mark.
+      writeSetupMark(wt, { hash, files: [], complete: true });
       writeFileSync(join(wt.repo, "claude.txt"), "x\n");
       await resetWorktree(wt, last);
-      expect(readSetupMark(wt)).toEqual({ hash, files: [] });
+      expect(readSetupMark(wt)).toEqual({ hash, files: [], complete: true });
       expect(existsSync(join(wt.repo, "claude.txt"))).toBe(false);
       // A removed file that setup made deletes the mark.
       mkdirSync(join(wt.repo, "gen"), { recursive: true });
@@ -336,6 +336,27 @@ describe("commit and setup mark (spec.md section 6.7)", () => {
       expect(setupHash([a, b])).not.toBe(setupHash([b, a]));
       expect(setupHash([a])).not.toBe(setupHash([{ ...a, timeoutSec: 61 }]));
       expect(setupHash([a])).toBe(setupHash([{ ...a }]));
+    },
+    SLOW,
+  );
+
+  test(
+    "fix-setup-checks.md section 4.2: an empty files list that is not complete goes when the reset removes a path, and stays when it removes none",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      const last = await headOf(wt);
+      const hash = setupHash([{ argv: ["python", "-m", "venv", ".venv"], timeoutSec: 600 }]);
+      writeSetupMark(wt, { hash, files: [], changed: [] });
+      await resetWorktree(wt, last);
+      expect(readSetupMark(wt)).toEqual({ hash, files: [], changed: [] });
+      // A venv of an earlier setup run that the mark does not name, as after an interrupted run.
+      mkdirSync(join(wt.repo, ".venv", "Scripts"), { recursive: true });
+      writeFileSync(join(wt.repo, ".venv", "pyvenv.cfg"), "home = x\n");
+      writeFileSync(join(wt.repo, ".venv", "Scripts", "python.exe"), "x");
+      await resetWorktree(wt, last);
+      expect(existsSync(join(wt.repo, ".venv"))).toBe(false);
+      expect(readSetupMark(wt)).toBeNull();
     },
     SLOW,
   );

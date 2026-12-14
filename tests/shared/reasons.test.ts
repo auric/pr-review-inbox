@@ -73,7 +73,8 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     expect(exits.filter((e) => "planned" in e && e.planned)).toEqual([]);
     const options = new Set(exits.flatMap((e) => ("option" in e && e.option ? [e.option] : [])));
     // fix-setup-checks.md section 5.3: repair is "Let Claude find a fix", built with WP-FS4, so it is no planned exit.
-    expect([...options].sort()).toEqual(["disarm", "leave", "part", "repair", "without"]);
+    // CHECK_STOPS: checks is "Run the checks again", which starts no fix run.
+    expect([...options].sort()).toEqual(["checks", "disarm", "leave", "part", "repair", "without"]);
     // part is the input field part, which names a task_part ID. repair takes the part of its reason.
     for (const option of options) {
       const input = option === "part" ? { part: 1 } : option === "repair" ? { option, part: 1 } : { option };
@@ -89,7 +90,7 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     expect(ok({ part: 2 })).toBe(true);
     // ps5-plan.md section 11 item 8: the option start-step-again is gone.
     expect(ok({ option: "start-step-again" })).toBe(false);
-    for (const option of ["leave", "disarm", "without"]) {
+    for (const option of ["leave", "disarm", "without", "checks"]) {
       expect([option, ok({ option })]).toEqual([option, true]);
       expect([option, ok({ option, part: 2 })]).toEqual([option, false]);
     }

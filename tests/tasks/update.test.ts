@@ -114,6 +114,115 @@ describe("Update from the base branch (spec.md section 6.18.3)", () => {
   );
 
   test(
+    "fix-setup-checks.md section 4.2: the reset at the update start removes a venv that the mark does not name, so setup runs before the checks",
+    async () => {
+      const s = await builtTask();
+      const script = join(s.root, "setup.ts");
+      writeFileSync(
+        script,
+        'import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nappendFileSync(join(import.meta.dir, "setups.log"), "run\\n");\nmkdirSync(".venv", { recursive: true });\nwriteFileSync(".venv/tool.txt", "made by setup\\n");\n',
+      );
+      const check = join(s.root, "venv-check.ts");
+      writeFileSync(check, 'import { existsSync } from "node:fs";\nprocess.exit(existsSync(".venv/tool.txt") ? 0 : 1);\n');
+      const venv = { id: "s", name: "venv", kind: "setup", argv: [process.execPath, script], timeoutSec: 60 };
+      const commands = [venv, { id: "t", name: "test", kind: "test", argv: [process.execPath, check], timeoutSec: 60 }];
+      s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+      // The user's mark: a setup run again lost the venv of an earlier run, so the list is empty and not complete.
+      const w = await s.wt();
+      await write(w, { ".venv/tool.txt": "made by setup\n" });
+      writeSetupMark(w, { hash: setupHash([venv]), files: [], changed: [] });
+      await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+      expect((await update(s)).status).toBe(202);
+      expect(s.flow()).toEqual(["update:U1:ok", "check:setup:ok", "check:U1:ok"]);
+      expect(readFileSync(join(s.root, "setups.log"), "utf8").split("\n").filter(Boolean)).toHaveLength(1);
+      expect(readSetupMark(w)).toMatchObject({ files: [".venv/tool.txt"], complete: true });
+      expect(s.blocked()).toBeNull();
+    },
+    SLOW,
+  );
+
+  // The user's stop: the mark has an empty list that is not complete, and the venv is gone. The setup copies bun to TOOL, a path that
+  // git does not ignore, and the check runs check.ts with TOOL. No Claude run starts on these stops.
+  const TOOL = process.platform === "win32" ? ".venv/bin/tool.exe" : ".venv/bin/tool";
+  const venvStop = async () => {
+    const s = await builtTask();
+    const script = join(s.root, "setup.ts");
+    writeFileSync(
+      script,
+      `import { appendFileSync, copyFileSync, mkdirSync } from "node:fs";\nimport { join } from "node:path";\nappendFileSync(join(import.meta.dir, "setups.log"), "run\\n");\nmkdirSync(".venv/bin", { recursive: true });\ncopyFileSync(process.execPath, ${JSON.stringify(TOOL)});\n`,
+    );
+    const venv = { id: "s", name: "venv", kind: "setup", argv: [process.execPath, script], timeoutSec: 60 };
+    const commands = [venv, { id: "t", name: "test", kind: "test", argv: [TOOL, join(s.root, "check.ts")], timeoutSec: 60 }];
+    s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify(commands) });
+    const w = await s.wt();
+    writeSetupMark(w, { hash: setupHash([venv]), files: [], changed: [] });
+    await remoteCommit(s.r, "main", { "src/other.ts": "export const other = 1;\n" });
+    expect((await update(s)).status).toBe(202);
+    expect(s.flow()).toEqual(["update:U1:ok", "check:U1:failed"]);
+    expect(s.blocked()).toMatchObject({ kind: "red", cause: "update", text: "Needs you: the tests fail after the update from main." });
+    const row = s.steps().at(-1);
+    expect(row?.detail.commands[0]?.notRun).toBe(`Not found: ${TOOL}`);
+    const setups = () =>
+      existsSync(join(s.root, "setups.log")) ? readFileSync(join(s.root, "setups.log"), "utf8").split("\n").filter(Boolean).length : 0;
+    return { s, w, setups };
+  };
+
+  test(
+    "a red update check with a command that setup makes and that is not found: Continue stops at check_env with no Claude run",
+    async () => {
+      const { s, setups } = await venvStop();
+      // Continue runs the checks again. The command still does not start, so the part waits with check_env and no fix run.
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "check_env" });
+      expect(s.flow().slice(-1)).toEqual(["check:checks:failed"]);
+      expect([setups(), s.runCalls().length]).toEqual([0, 0]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Run the checks again on red update checks runs the checks once more and starts no fix run",
+    async () => {
+      const s = await builtTask();
+      // A baseline row of another setup list, so the part runs no baseline and no red_before stop comes first. Continue would start
+      // the fix runs here.
+      endStep(s.db, insertStep(s.db, { task: s.task, part: s.part().id, kind: "check", item: "base", state: "running" }), "ok", {});
+      await remoteCommit(s.r, "main", { "README.md": "new readme\n" });
+      s.mode("red");
+      expect((await update(s)).status).toBe(202);
+      expect(s.blocked()).toMatchObject({ kind: "red", cause: "update" });
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "checks" }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(s.blocked()).toMatchObject({
+        kind: "red",
+        cause: "checks",
+        text: expect.stringContaining("still red after the checks ran again"),
+      });
+      expect(s.flow().slice(-1)).toEqual(["check:checks:failed"]);
+      expect(s.runCalls()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Run setup again on a red update check with a command that setup makes and that is not found: setup runs, then the checks, no Claude run",
+    async () => {
+      const { s, w, setups } = await venvStop();
+      // The stop of a part from before this rule has the same rows, so the option reads the failure from the check row.
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version, option: "setup", part: s.part().id }).status).toBe(202);
+      await s.loop.idle(s.task);
+      expect(setups()).toBe(1);
+      // The part has no baseline row yet, so GO runs it after setup.
+      expect(s.flow()).toEqual(["update:U1:ok", "check:U1:failed", "check:setup:ok", "check:base:ok", "check:checks:ok"]);
+      expect(s.blocked()).toBeNull();
+      expect(readSetupMark(w)?.files).toEqual([TOOL]);
+      expect(s.runCalls()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
     "AC-B58, AC-B59: the picked release/2.1 base, fetched by name; before the first push a rebase with no merge commit",
     async () => {
       const s = await builtTask({ base: "release/2.1" });

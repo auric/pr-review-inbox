@@ -504,11 +504,17 @@ export function ignoredChanges(before: IgnoredSnapshot, after: IgnoredSnapshot):
 
 // The setup commands ran in this worktree. The mark lives in the git folder of the worktree, so a new worktree has none. It holds the
 // setupHash of the list that ran and files: the new paths that git does not ignore, which the green setup made. changed: the tracked
-// paths that the green setup changed (fix-setup-checks.md section 4.2). A mark from before WP-R1a holds the plain hash; its files are
-// null.
+// paths that the green setup changed (fix-setup-checks.md section 4.2). complete: files names each untracked path that a setup run can
+// have made. Without it, an empty list can miss the files of an earlier run. A mark from before WP-R1a holds the plain hash; its files
+// are null.
 export const setupMark = (wt: Worktree) => join(wt.admin, "rl-setup-done");
-export type SetupMark = { hash: string; files: string[] | null; changed?: string[] };
-const setupMarkJson = z.object({ hash: z.string(), files: z.array(z.string()), changed: z.array(z.string()).optional() });
+export type SetupMark = { hash: string; files: string[] | null; changed?: string[]; complete?: boolean };
+const setupMarkJson = z.object({
+  hash: z.string(),
+  files: z.array(z.string()),
+  changed: z.array(z.string()).optional(),
+  complete: z.boolean().optional(),
+});
 
 export function readSetupMark(wt: Worktree): SetupMark | null {
   let text: string;
@@ -525,7 +531,7 @@ export function readSetupMark(wt: Worktree): SetupMark | null {
   }
 }
 
-export const writeSetupMark = (wt: Worktree, mark: { hash: string; files: string[]; changed?: string[] }) =>
+export const writeSetupMark = (wt: Worktree, mark: { hash: string; files: string[]; changed?: string[]; complete?: boolean }) =>
   writeFileSync(setupMark(wt), JSON.stringify(mark));
 
 // Setup runs again, but its files stay app files: the mark keeps them with no hash (fix-setup-checks.md section 4.2). A reset that cleans
@@ -610,7 +616,7 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
 // Returns the worktree to commit last (spec.md section 6.8): links go first, so no later step follows them out of repo/. Then
 // `git reset --hard` and `git clean -ffd`. git-clean(1): the second -f also removes nested repositories, and each removed path prints
 // a "Removing" line. Ignored files stay. The setup mark goes when a path that setup made is gone, or when setup changed a tracked path,
-// because the reset restores it. An old mark without files goes when the clean removed any path.
+// because the reset restores it. A mark without files, and an empty list that is not complete, go when the clean removed any path.
 // git status clears the skip-worktree bit of a hidden file that is present (git 2.37, sparse.expectFilesOutsideOfPatterns), so
 // `sparse-checkout reapply` hides those paths again.
 export async function resetWorktree(wt: Worktree, last: string, links: string[] = []) {
@@ -625,8 +631,8 @@ export async function resetWorktree(wt: Worktree, last: string, links: string[] 
   if (wt.repo === join(wt.dir, "repo")) await rm(cardPath(wt), { force: true });
   const removed = (await wtGit(wt, ["clean", "-ffd"])).trim() !== "";
   const mark = readSetupMark(wt);
-  const lost =
-    !!mark?.changed?.length || (mark?.files ? mark.files.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
+  const named = mark && (mark.files?.length || mark.complete) ? (mark.files ?? []) : null;
+  const lost = !!mark?.changed?.length || (named ? named.some((f) => !lstatSync(join(wt.repo, f), { throwIfNoEntry: false })) : removed);
   if (lost) rmSync(setupMark(wt), { force: true });
   await wtGit(wt, ["sparse-checkout", "reapply"]);
 }

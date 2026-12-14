@@ -32,6 +32,7 @@ import {
   asksOf,
   BASE_CHECK_AGE_MS,
   BUILT_PARTS,
+  CHECK_STOPS,
   type CommandKind,
   DEFAULT_TEST_GLOBS,
   EXCERPT_CUT,
@@ -58,6 +59,7 @@ import {
   type StartMode,
   type StepDetail,
   type StepMode,
+  setupMissing,
   stepDetail,
   TASK_STATE_TEXT,
   type TaskBlocked,
@@ -278,6 +280,8 @@ const SETUP_WAITS = "This part waits for you. Act on the first reason first.";
 const NO_POINTS = "No point waits for a fix.";
 // fix-setup-checks.md sections 5.2 and 5.3: the 409 texts of "Let Claude find a fix", and the notes of a repair run.
 const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
+// The 409 of "Run the checks again" (resume option checks) without a reason in CHECK_STOPS.
+const NO_RERUN = "No red check waits for you.";
 const NO_CHECK_STEP = "The reason names no failed setup or check step.";
 export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Repository commands and rules.`;
 export const NO_FIX = "Claude found no fix.";
@@ -3088,17 +3092,25 @@ export function createLoop(opts: LoopOptions) {
   // hold the hash of the current list. A reset that removed a file of the green setup drops the mark (resetWorktree), and so does a
   // reset after a setup that changed a tracked path, and "Run setup again". A failed or stopped run leaves a mark with no hash, so the
   // next build runs setup again. fix-setup-checks.md section 4.2: the mark keeps the new untracked files of each setup run while they
-  // exist. A run again finds the files of the run before it in git status at its start, so only the old mark names them.
+  // exist. A run again finds the files of the run before it in git status at its start, so only the old mark names them. Before the
+  // first Claude step of the part, only a setup run can have made the other untracked paths that the run keeps, so the mark names them
+  // too, but not the command-made set and the plan files. After a Claude step such a path can be Claude's work, and its records can be
+  // incomplete (BASH_FILES_MAX, a cut run). So the mark leaves it out and is not complete, and the next reset that removes a path drops
+  // the mark (resetWorktree).
   async function setup(c: Ctx) {
     const list = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
     const hash = setupHash(list);
     const mark = readSetupMark(c.wt);
     if (mark?.hash === hash) return;
     const old = new Set(mark?.files ?? []);
+    const fresh = c.db.query(Q.claudeAfter).get({ part: c.part.id, id: 0 }) === null;
+    const known = fresh ? madeSet(c.db, c.part.id, c.wt, { untracked: true }) : new Set<string>();
+    const plan = `${c.specDir.replace(/\/+$/, "")}/`;
     dropSetupMark(c.wt);
     const untracked = async () => (await status(c.wt)).filter((e) => e.xy === "??").map((e) => e.path);
     const before = new Set(await untracked());
-    const files = async () => (await untracked()).filter((p) => !before.has(p) || old.has(p));
+    const kept = (p: string) => !before.has(p) || old.has(p) || (fresh && !known.has(p) && !p.startsWith(plan));
+    const files = async () => (await untracked()).filter(kept);
     let green = false;
     try {
       if (list.length) {
@@ -3131,7 +3143,8 @@ export function createLoop(opts: LoopOptions) {
         x.made ? (JSON.parse(x.made) as string[]) : [],
       );
       const tracked = [...new Set(setupMade)].filter((p) => dirtyNow.has(p)).sort();
-      writeSetupMark(c.wt, { hash, files: await files(), changed: tracked });
+      const after = await untracked();
+      writeSetupMark(c.wt, { hash, files: after.filter(kept), changed: tracked, complete: fresh || after.every(kept) });
       green = true;
     } finally {
       if (!green) writeSetupMark(c.wt, { hash: "", files: await files().catch(() => [...old]) });
@@ -4347,9 +4360,14 @@ export function createLoop(opts: LoopOptions) {
     return { status: 200, task: dto(db, t.id) };
   }
 
+  // A reason in CHECK_STOPS that names its step.
+  const checkStop = (b: TaskBlocked | null): b is TaskBlocked & { step: number } =>
+    !!b && b.step !== null && (CHECK_STOPS as readonly string[]).includes(b.cause ? `${b.kind}/${b.cause}` : b.kind);
+
   // ps5-plan.md D2 and section 5: option setup is "Run setup again" of a part (build-redesign.md Q6). The setup mark of the part goes,
-  // so the next GO of the part runs setup first. A red setup of the part left no mark, so its reason takes Continue. Any other reason
-  // comes first. The refusals are those of the old route /parts/:part/setup.
+  // so the next GO of the part runs setup first. A red setup of the part left no mark, so its reason takes Continue. A check stop of the
+  // part whose check row has a command that setup can make and that was not found (setupMissing) takes Continue too, and the checks
+  // after setup start no fix run. Any other reason comes first. The refusals are those of the old route /parts/:part/setup.
   function setupAgainOf(db: Database, t: TaskRow, partId: number): TaskResult {
     const id = t.id;
     if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
@@ -4363,8 +4381,13 @@ export function createLoop(opts: LoopOptions) {
     if (part.blocked_json !== null) return conflict(db, id, SETUP_WAITS);
     const b = blockedOf(t);
     const of = partOf(db, b);
-    const item = b?.step == null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null)?.item;
-    if (b && !(b.kind === "red" && item === "setup" && of === partId))
+    const row = b?.step == null ? null : (db.query(Q.step).get({ id: b.step, task: id }) as StepRow | null);
+    const missing =
+      checkStop(b) &&
+      of === partId &&
+      row?.kind === "check" &&
+      setupMissing(stepDetail.parse(JSON.parse(row.detail_json)).commands) !== null;
+    if (b && !(b.kind === "red" && row?.item === "setup" && of === partId) && !missing)
       return conflict(db, id, of !== null && of !== partId ? WAITING : SETUP_WAITS);
     // The mark lives in the git folder of the worktree (worktree.ts setupMark). No worktree: a new one has no mark.
     const admin = adminOf(
@@ -4372,7 +4395,7 @@ export function createLoop(opts: LoopOptions) {
       join(partDir(dataDir, db, id, part.ord), "repo"),
     );
     if (admin) dropSetupMark({ admin } as Worktree);
-    if (b) goOnReason(db, t, b, true);
+    if (b) goOnReason(db, t, b, true, missing && row ? () => patchStep(db, row.id, { rerun: true }) : undefined);
     else {
       bump(db, id, t.version);
       goOn(db, id, partId, false);
@@ -4885,6 +4908,7 @@ export function createLoop(opts: LoopOptions) {
       if (drivers.has(id)) return conflict(db, id, BUSY);
       if (input.option === "leave") return leaveReason(db, t, b);
       if (input.option === "without") return withoutFixes(db, t, b);
+      if (input.option === "checks" && !checkStop(b)) return conflict(db, id, NO_RERUN);
       if (t.state === "stopped") {
         if (t.stopped_from !== "implementing" && t.stopped_from !== "ready") return conflict(db, id, TASK_STATE_TEXT.stopped);
         const error = db.transaction((): string | null => {
@@ -4927,7 +4951,9 @@ export function createLoop(opts: LoopOptions) {
         const other = all.some((p) => (p.state === "implementing" && !onHold(db, p.id)) || (partsPlan(t) && p.state === "planned"));
         if (held && !other) return conflict(db, id, HELD_GO(partWord(t, held)));
       }
-      const step = b?.kind === "red" && (b.cause === "check_env" || b.cause === "check_time") ? b.step : null;
+      // CHECK_STOPS: option checks, and Continue of check_env and check_time, run the checks with no fix run.
+      const rerun = input.option === "checks" || (b?.kind === "red" && (b.cause === "check_env" || b.cause === "check_time"));
+      const step = rerun ? (b?.step ?? null) : null;
       goOnReason(db, t, b, true, step === null ? undefined : () => patchStep(db, step, { rerun: true }));
       return { status: 200, task: dto(db, id) };
     },

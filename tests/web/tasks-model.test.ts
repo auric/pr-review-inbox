@@ -438,6 +438,65 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(at(running)).toEqual(["Hold", "Stop"]);
   });
 
+  test("CHECK_STOPS: a red check stop offers Run the checks again; a command that setup makes and that was not found adds Run setup again", () => {
+    const tool = ".venv/Scripts/python.exe";
+    const cmd = (argv0: string) => ({
+      name: "test",
+      argv: [argv0, "-m", "pytest"],
+      exit: null,
+      ms: 1,
+      tail: "",
+      notRun: `Not found: ${argv0}`,
+    });
+    const red = (argv0: string, owner = 7) =>
+      building({
+        blocked: { kind: "red", cause: "update", step: 5, text: "Needs you: the tests fail after the update from main." },
+        steps: [
+          step({ id: 5, kind: "check", part: owner, item: "U1", state: "failed", detail: stepDetail.parse({ commands: [cmd(argv0)] }) }),
+        ],
+        canSetup: true,
+      });
+    const shape2 = (t: TaskDto) => {
+      const v = withSetup(t, t.parts[0] ?? null, view(t));
+      return { primary: v.primary?.label, more: v.more.map((a) => a.label), detail: v.detail };
+    };
+    // The user's stop, also one from before this rule: the rows hold the failure.
+    expect(shape2(red(tool))).toEqual({
+      primary: "Continue",
+      more: ["Run the checks again", "See why", "Run setup again", "Stop"],
+      detail: `The check did not find ${tool}. If setup makes this file, click “Run setup again”.`,
+    });
+    expect(sendOf("rerun", null)).toEqual({ kind: "resume", option: "checks" });
+    // A bare name, an absolute path, a skipped command, another part, and a repository with no setup command get no Run setup again.
+    for (const t of [
+      red("python"),
+      red("C:/Python/python.exe"),
+      red("/usr/bin/python3"),
+      red(tool, 8),
+      { ...red(tool), canSetup: false },
+      {
+        ...red(tool),
+        steps: [
+          step({
+            id: 5,
+            kind: "check",
+            part: 7,
+            item: "U1",
+            state: "failed",
+            detail: stepDetail.parse({ commands: [{ ...cmd(tool), skipped: true }] }),
+          }),
+        ],
+      },
+    ])
+      expect(shape2(t)).toMatchObject({ more: ["Run the checks again", "See why", "Stop"], detail: null });
+    // The check_env stop that Continue gives on the same row gets the button too.
+    const env = { ...red(tool), blocked: { kind: "red" as const, cause: "check_env" as const, step: 5, text: "Needs you: x." } };
+    expect(shape2(env)).toMatchObject({
+      primary: "Run the checks again",
+      more: ["Let Claude find a fix", "See why", "Run setup again", "Stop"],
+    });
+  });
+
   test("implementing, ready while the loop works between steps: no Open the PR", () => {
     const v = view(building({ parts: [part({ state: "self_reviewed" })], working: true }));
     expect(v.primary).toBeNull();
@@ -3138,7 +3197,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
 
   test("the Needs-you row: Continue, then Start this part again while unpushed, See why when the reason names a step, and Stop", () => {
     const at = (key: string) => seeded(key).more.map((a) => a.kind);
-    expect(at("red/checks")).toEqual(["repair", "restart", "see-why", "stop"]);
+    expect(at("red/checks")).toEqual(["rerun", "repair", "restart", "see-why", "stop"]);
     // task-builder-v2.md section 6.3: a check that cannot run here offers no fix run and no restart.
     expect(seeded("red/check_env").primary).toEqual({ kind: "resume", label: "Run the checks again" });
     expect(at("red/check_env")).toEqual(["repair", "see-why", "stop"]);
@@ -3160,7 +3219,7 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
     }
     const before = seeded("question/red_before");
     expect(before.primary).toEqual(fix);
-    expect(before.more.map((a) => a.kind)).toEqual(["resume", "see-why", "stop"]);
+    expect(before.more.map((a) => a.kind)).toEqual(["resume", "rerun", "see-why", "stop"]);
     for (const key of Object.keys(REASON_EXITS).filter((k) => !(REPAIR_REASONS as readonly string[]).includes(k)))
       expect([key, all(seeded(key)).some((a) => a?.kind === "repair")]).toEqual([key, false]);
     // A reason with no step has no check step, so the server refuses it.

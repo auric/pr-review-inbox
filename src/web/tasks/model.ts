@@ -30,6 +30,7 @@ import { formatPrTitle } from "../../shared/pr-title";
 import {
   BUILT_PARTS,
   branchName,
+  CHECK_STOPS,
   type CiCause,
   type FoundItem,
   PART_STATE_TEXT,
@@ -42,6 +43,7 @@ import {
   type RepoAccess,
   START_MODES,
   type StartMode,
+  setupMissing,
   subtaskTally,
   TASK_DOCS,
   type TaskBlocked,
@@ -103,6 +105,8 @@ export type ActionKind =
   | "reopen"
   // spec.md section 6.7: "Run setup again" on the part that the view shows. ps5-plan.md D2: the resume option setup with the part.
   | "setup"
+  // CHECK_STOPS: "Run the checks again", the resume option checks. No fix run starts.
+  | "rerun"
   // spec.md section 6.7: "Change the time limit" of a setup command that reached its time limit.
   | "time-limit"
   // spec.md section 6.21.4: "Continue" sends the choice for each command that the step asks to allow.
@@ -160,6 +164,8 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
       return { kind: "resume", option: kind };
     case "cancel-resume":
       return { kind: "resume", option: "disarm" };
+    case "rerun":
+      return { kind: "resume", option: "checks" };
     case "continue-part":
       return part === null ? null : { kind: "resume", part };
     case "setup":
@@ -208,17 +214,24 @@ const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_review
 
 // spec.md section 6.7: "Run setup again" for a part with a worktree while nothing runs. It stands before Stop and Close the task.
 // spec.md section 6.25.5: a part with a waiting reason gets no "Run setup again". loop.ts setupAgainOf refuses a reason of the task,
-// except a red setup of this part.
+// except a red setup of this part, and a check stop of this part whose check row has a command that setup can make and that was not
+// found (setupMissing). That stop gets a detail line too.
 // spec-pr-path.md section 3.4: the spec part runs no setup.
 export function withSetup(t: Pick<TaskDto, "canSetup" | "blocked" | "steps">, part: TaskPartDto | null, v: TaskView): TaskView {
   if (!t.canSetup || v.running || !part || part.adopted || part.blocked || part.kind === "spec" || !HAS_WORKTREE.has(part.state)) return v;
   const b = t.blocked;
-  if (b && !(b.kind === "red" && blockedPart(t) === part.id && t.steps.find((s) => s.id === b.step)?.item === "setup")) return v;
+  const row = b ? t.steps.find((s) => s.id === b.step) : undefined;
+  const mine = blockedPart(t) === part.id;
+  const missing = b && mine && row?.kind === "check" && CHECK_STOP_KEYS.has(reasonKey(b)) ? setupMissing(row.detail.commands) : null;
+  if (b && !(b.kind === "red" && mine && row?.item === "setup") && !missing) return v;
   const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
   const more = [...v.more];
   more.splice(at < 0 ? more.length : at, 0, { kind: "setup", label: "Run setup again" });
-  return { ...v, more };
+  if (!missing) return { ...v, more };
+  return { ...v, more, detail: [setupLine(missing), v.detail].filter(Boolean).join(" ") };
 }
+// The detail line of a check stop whose command setup can make.
+export const setupLine = (path: string) => `The check did not find ${path}. If setup makes this file, click “Run setup again”.`;
 
 // The elapsed time of a step in plain words. The app has no estimate of the time left, so it says the time so far.
 export function elapsed(ms: number): string {
@@ -371,6 +384,7 @@ export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
   ).length;
 }
 const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
+const CHECK_STOP_KEYS = new Set<string>(CHECK_STOPS);
 // The detail line of a reason at REPAIR_MAX.
 export const REPAIR_CAP_LINE = "Change the commands in Settings, Repository commands and rules.";
 
@@ -1189,6 +1203,8 @@ export function taskView(
     const repairable = REPAIR_KEYS.has(reasonKey(b)) && b.step !== null && !!owner;
     const capped = repairable && repairsOf(t, owner.id) >= REPAIR_MAX;
     const fix: Action[] = repairable && !capped ? [{ kind: "repair", label: `Let ${R} find a fix`, part: owner.id }] : [];
+    // CHECK_STOPS: "Run the checks again" with no fix run. check_env and check_time have it as their resume.
+    const rerun: Action[] = CHECK_STOP_KEYS.has(reasonKey(b)) && b.step !== null ? [{ kind: "rerun", label: "Run the checks again" }] : [];
     const blocked = (primary: Action | null, more: Action[], screen: Screen = "build"): TaskView => ({
       ...base,
       status: b.text,
@@ -1211,6 +1227,7 @@ export function taskView(
         if (b.cause === "check_env") return blocked({ kind: "resume", label: "Run the checks again" }, [...fix, ...why, STOP, ...leave]);
         // spec.md section 6.18.3, Checks: red checks after an update offer "Undo the update".
         return blocked(go, [
+          ...rerun,
           ...fix,
           ...(t.canUndoUpdate ? [{ kind: "undo-update", label: "Undo the update" } as const] : []),
           ...again,
@@ -1225,8 +1242,8 @@ export function taskView(
         // question has its point.
         const open = openQuestions(t, "loop");
         // fix-setup-checks.md section 5.3: on red_before, the repair button is the main button, and Continue moves to More.
-        if (!open.length && fix[0]) return blocked(fix[0], [go, ...again, ...why, STOP, ...leave]);
-        if (!open.length) return blocked(go, [...again, ...why, STOP, ...leave]);
+        if (!open.length && fix[0]) return blocked(fix[0], [go, ...rerun, ...again, ...why, STOP, ...leave]);
+        if (!open.length) return blocked(go, [...rerun, ...again, ...why, STOP, ...leave]);
         const judge = open.every((q) => q.point !== null);
         const label = !judge ? "Answer the question" : open.length === 1 ? "Judge the push-back" : `Judge ${open.length} push-backs`;
         return blocked({ kind: "answer", label }, [STOP], "questions");
