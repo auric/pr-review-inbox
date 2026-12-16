@@ -3,7 +3,7 @@
 
 // Run record (plan pr-view-v4 2.6, prototype/pr-view-v4 reviewRecord): the newest run of each kind in one block with an ink rule.
 // The review comes first: its result, the summary, a ledger of the open drafts, and what it read and did not check.
-// Every other kind is one line. Each row opens "Not checked" and "Run setup" in place. Only Log opens the run log.
+// Every other kind is one line. Each row opens "Not checked" and "Details" in place. Only Log opens the run log.
 // Failed, usage-limit, and cancelled runs are one line each. A re-review names its range (plan r2 UI-RR).
 import { Braces, Check, ChevronRight, CircleAlert, CircleStop, LoaderCircle, ScrollText, TriangleAlert, Undo2 } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
@@ -502,7 +502,7 @@ function RunRow({
                     </code>
                   </span>
                 ),
-                // docs/plans/review-v2/spec.md section 1.1: the time of each phase. Run setup also names their tokens.
+                // docs/plans/review-v2/spec.md section 1.1: the time of each phase. Details also names their tokens.
                 ...phases.map((p) => (
                   <span key={p} data-phase-time>
                     {p}
@@ -520,7 +520,7 @@ function RunRow({
             </button>
           )}
           <button type="button" className={linkish} aria-expanded={setup.on} aria-controls={setup.id} onClick={setup.flip}>
-            Run setup<span className="sr-only"> of the {KIND_LABEL[run.kind].toLowerCase()} run</span>
+            Details<span className="sr-only"> of the {KIND_LABEL[run.kind].toLowerCase()} run</span>
           </button>
           {/* R3: no tooltip, so the focus after a start does not leave one open. The help sheet names the key. */}
           <button

@@ -120,8 +120,8 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await runLine(page).getByRole("button", { name: "1 more" }).click();
   await expect(page.getByRole("article", { name: /^Draft from Claude\. Nit\. README\.md:1\./ })).toBeFocused();
   await expect(heads.nth(2)).toHaveAttribute("aria-expanded", "true");
-  // Run setup opens in place with the inputs of the run.
-  const setup = runRow(page).getByRole("button", { name: "Run setup of the review run" });
+  // Details opens in place with the inputs of the run.
+  const setup = runRow(page).getByRole("button", { name: "Details of the review run" });
   await expect(page.getByText(`Your note: ${NOTE}`)).toBeHidden();
   await setup.click();
   await expect(setup).toHaveAttribute("aria-expanded", "true");
@@ -150,7 +150,7 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(heads.last()).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("The description does not say if a reader may see a partial batch.")).toBeVisible();
 
-  // Run setup names the subagents of the run. The run defined only rl-reviewer, so the refused others are built-in.
+  // Details names the subagents of the run. The run defined only rl-reviewer, so the refused others are built-in.
   await expect(runRow(page).locator("[data-run-subagents]")).toHaveText(
     "Subagents: general-purpose ×1 (built-in), user-agent-5 ×1 (built-in), rl-reviewer ×1 (claude-haiku-5-5)",
   );

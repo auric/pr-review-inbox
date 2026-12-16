@@ -882,7 +882,7 @@ test("the run setup saves model, effort, and reviewer agents; the run row and th
   // The brief shows the run setup of the profile before the run.
   await page.keyboard.press("Shift+R");
   await expect(page.locator("#brief-setup")).toHaveText(
-    "Run setup: claude-opus-5-5, xhigh effort. Reviewer agents: Always. No skills or MCP servers.",
+    "Profile: claude-opus-5-5, xhigh effort. Reviewer agents: Always. No skills or MCP servers.",
   );
   await page.getByLabel("Your note").press("Control+Enter");
   // The fake CLI init event names claude-haiku-5-5, the model that ran. Only the new run has xhigh, so a slow start cannot match the
@@ -1082,7 +1082,7 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   await brief.getByRole("radio", { name: /^Security/ }).check();
   // Security sets no effort flag. The hidden variant style55 does not count.
   await expect(page.locator("#brief-setup")).toHaveText(
-    "Run setup: default model, default effort. Reviewer agents: Auto. No skills or MCP servers. Stacked PRs, Thorough review. 2 experimental switches.",
+    "Profile: default model, default effort. Reviewer agents: Auto. No skills or MCP servers. Stacked PRs, Thorough review. 2 experimental switches.",
   );
   const edit = brief.getByRole("link", { name: "Edit Security" });
   await expect(edit).toHaveAttribute("href", "/settings/profiles/security");
@@ -1120,7 +1120,7 @@ test("every review start opens the brief first; Cancel and Esc start nothing; th
   // The Review button opens the brief with the run setup of the brief profile. Cancel starts nothing.
   await reviewButton(page).click();
   await expect(note).toBeFocused();
-  await expect(setup).toHaveText("Run setup: default model, medium effort. Reviewer agents: Auto. No skills or MCP servers.");
+  await expect(setup).toHaveText("Profile: default model, medium effort. Reviewer agents: Auto. No skills or MCP servers.");
   // No stored brief and no profile used yet: the default profile, without the mark.
   await expect(radio("Review")).toBeChecked();
   await expect(lastUsed).toHaveCount(0);

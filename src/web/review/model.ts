@@ -783,7 +783,7 @@ export function restoredNote(it: ReviewItemDto): string | null {
 // docs/plans/review-v2/thorough-review.md D2: mergeRuns marks a hidden copy with verify.by "app", not the check.
 export const runCopy = (it: ReviewItemDto) => (it.payload as FindingPayload).verify?.by === "app";
 
-// thorough-review.md D5: the Run setup line of a Thorough review. null: a one-run review.
+// thorough-review.md D5: the Details line of a Thorough review. null: a one-run review.
 export const runsText = (s: RunSummary | null | undefined) =>
   s?.runs ? `${s.runs.count} runs at once. ${plural(s.runs.copies, "repeated finding")} hidden.` : null;
 

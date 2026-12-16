@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reviews: the button "Run setup" on each run line is now "Details", and the line "Run setup" in the review brief is now "Profile". Both work as before.
 - Write description: the chip "Description may be out of date" shows on your own pull request and on its task part row. It shows after new commits, or when a reviewer asks for a change to the PR text. Click it to write the text again, or click "Keep as is".
 - Build a Jira task: "Write the text again" in the open-PR dialog now also shows after Claude wrote the PR text. Use it after you change your project instructions or feedback memories. The fields keep the last text until the new text comes.
 - Build a Jira task: each repository has a PR title format for task PRs, such as `[{key}] {title}`, in Settings, Project instructions. When it is empty, the app uses the key form of recent PR titles.

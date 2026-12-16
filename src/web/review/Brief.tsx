@@ -868,7 +868,7 @@ export function BriefComposer(props: {
               <p className="m-0 flex items-start gap-1.5">
                 <Cpu aria-hidden className="mt-px size-[13px] shrink-0" />
                 <span>
-                  <span className="font-medium text-ink-2">Run setup:</span> {profileSetupText(chosen, meta.runner.defaults)}
+                  <span className="font-medium text-ink-2">Profile:</span> {profileSetupText(chosen, meta.runner.defaults)}
                 </span>
               </p>
             )}

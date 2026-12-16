@@ -277,14 +277,14 @@ describe("ledger and refuted line", () => {
     );
   });
 
-  test("the Run setup line of a Thorough review counts its hidden copies (thorough-review.md D5)", () => {
+  test("the Details line of a Thorough review counts its hidden copies (thorough-review.md D5)", () => {
     expect(runsText(summary({ runs: { count: 2, copies: 3 } }))).toBe("2 runs at once. 3 repeated findings hidden.");
     expect(runsText(summary({ runs: { count: 2, copies: 1 } }))).toBe("2 runs at once. 1 repeated finding hidden.");
     expect(runsText(summary())).toBeNull();
     expect(runsText(null)).toBeNull();
   });
 
-  test("a stored run of the removed variant second-look still shows its Run setup line (experimental-switches.md ES1)", () => {
+  test("a stored run of the removed variant second-look still shows its Details line (experimental-switches.md ES1)", () => {
     expect(secondLookText(summary({ secondLook: { found: 1, costUsd: 0.01 } }))).toBe(
       "The second run found 1 more candidate before the check.",
     );

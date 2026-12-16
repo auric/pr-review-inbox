@@ -317,7 +317,7 @@ test("a failed fetch shows in its file row with Try again, and the focus stays o
   expect(await writes()).toEqual([]);
 });
 
-test("Run setup lists the changed file that no agent read, and its path opens that file in Files", async ({ page }) => {
+test("Details lists the changed file that no agent read, and its path opens that file in Files", async ({ page }) => {
   await connect(page);
   await review(page);
   await page.keyboard.press("g");
@@ -328,7 +328,7 @@ test("Run setup lists the changed file that no agent read, and its path opens th
 
   // The fake CLI opens no repository file, so the one changed file stays unread.
   const row = page.locator("#runline [data-run-kind='review']");
-  await row.getByRole("button", { name: "Run setup of the review run" }).click();
+  await row.getByRole("button", { name: "Details of the review run" }).click();
   const unread = row.locator("[data-run-unread]");
   await expect(unread).toContainText("Coverage: 1 changed file that no agent read.");
   const list = unread.getByRole("list", { name: "Changed files that no agent read" });

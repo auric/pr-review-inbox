@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/thorough-review.md: "Thorough review" in Settings runs the review twice at once. The Run setup line names both
+// docs/plans/review-v2/thorough-review.md: "Thorough review" in Settings runs the review twice at once. The Details line names both
 // runs and the hidden copies, the Drafts list keeps the survivor of each copy pair (D2), and a failed second run leaves its gap line.
 // Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake Claude Code CLI, which answers arm 2 by its run folder
 // "<id>-2". tests/review/twice.test.ts covers the runs and the merge.
@@ -85,7 +85,7 @@ async function review(page: Page) {
   await page.getByLabel("Your note").press("Control+Enter");
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await runRow(page)
-    .getByRole("button", { name: /^Run setup/ })
+    .getByRole("button", { name: /^Details/ })
     .click();
 }
 

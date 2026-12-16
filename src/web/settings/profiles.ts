@@ -701,7 +701,7 @@ export const setupSummary = (d: Draft, label: string) =>
     .join("")}`;
 // ux-review S6: the fields in the Advanced fold of a profile. The fold summary names a problem in one of them.
 export const ADVANCED_FIELDS: readonly Field[] = ["advisor", "verifierModel", "maxTurns"];
-// The opt-in context and cost switches, by name, for the closed row and the Run setup line of the review brief.
+// The opt-in context and cost switches, by name, for the closed row and the Profile line of the review brief.
 export const OPT_INS: readonly (readonly [Variant, string])[] = [
   ...SWITCHES.filter((s) => s[3] === "context" || s[3] === "more-usage").map(([v, l]) => [v, l] as const),
   ["git-history", "Git history"],

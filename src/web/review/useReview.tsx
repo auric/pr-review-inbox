@@ -134,7 +134,7 @@ export function useReview(
     showInDiff: (card: Card) => void;
     // Opens the Explain page: "Open the walkthrough" on the Explain row of the run record.
     openExplain: () => void;
-    // Opens a changed file in the Files diff: the unread files of Run setup.
+    // Opens a changed file in the Files diff: the unread files of Details.
     openFile: (path: string) => void;
     // AC-B397: opens the Task view of the live task part of the PR. null: the PR has none.
     onTask: (() => void) | null;
