@@ -13,7 +13,7 @@ import { usePostPlan } from "../publish/data";
 import { usePr } from "../shell/data";
 import { modeOf, type TriageState } from "./Drafts";
 import { getRun, replyKey } from "./data";
-import { plural, replyCard, replyOf } from "./model";
+import { liveProposal, plural, replyCard, replyOf } from "./model";
 import { type Conflict, conflictText, findingConflict, findingConflictText, threadOutcome } from "./outcome";
 import { ConflictNote, OutcomeLine, type ReplyCtx, ReplyDraftCard } from "./ReplyDraft";
 import type { TriageAction } from "./Triage";
@@ -102,7 +102,7 @@ export function useThreadCards(
     const out = new Map<number, ReactNode>();
     const drafted = new Set<number>();
     for (const t of threads) {
-      const card = replyCard(byThread.get(t.id), t.last?.id ?? null, !!pending?.threads.includes(t.id));
+      const card = replyCard(byThread.get(t.id), t.last?.id ?? null, !!pending?.threads.includes(t.id), t.turn === "resolved");
       if (card?.kind === "draft" || card?.kind === "pending") drafted.add(t.id);
       const fixCard = fixCards.get(t.id);
       if (!card && !fixCard) continue;
@@ -168,5 +168,9 @@ export function useThreadCards(
     return out;
   }, [fixFindingCards, ds, fixes, ticks, triage.busy, onTriage]);
 
-  return { cards, drafted, findingCards, need };
+  const codeGone = useMemo(
+    () => new Set([...byThread].flatMap(([id, it]) => (liveProposal(it) && replyOf(it).recheck?.verdict === "outdated" ? [id] : []))),
+    [byThread],
+  );
+  return { cards, drafted, codeGone, findingCards, need };
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Re-check of posted findings: when Claude no longer finds the code of a finding, the card now names the checked commit and has two buttons. "Resolve thread" resolves the thread at once. "Keep open" hides the card, and a later re-check can still propose a resolve. The thread reads "Resolve proposed", not "Settled".
 - Re-check of posted findings: a finding that Claude calls still open no longer gets a resolve proposal that says "The code of the finding is gone." The next re-check that finds the point still open removes such a card, unless you accepted or changed it.
 - Reviews: the button "Run setup" on each run line is now "Details", and the line "Run setup" in the review brief is now "Profile". Both work as before.
 - Reply drafts from a review: the app now looks for Claude's quote in the thread message that Claude names. The card shows "Quote found in message N." or "Quote not found in message N.", not "Unverified." "Resolve after posting" starts ticked only when the app found the quote. You can still tick it yourself. A reply draft from a talk shows its reason without "Unverified."

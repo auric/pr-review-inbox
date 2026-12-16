@@ -39,9 +39,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { MetaDto, NoteDto, ReviewItemDto } from "../../shared/dto";
-import type { Judgement, ReplyOrigin, ReplyPayload } from "../../shared/review";
+import { codeGone, type Judgement, type ReplyOrigin, type ReplyPayload } from "../../shared/review";
 import type { Turn } from "../../shared/turn";
 import { askerSide, JUDGEMENT } from "../fix/model";
 import { useNarrow } from "../lib/media";
@@ -58,8 +59,10 @@ import {
   type ReplyCard,
   repliesButton,
   replyOf,
+  shortHash,
   touchedDraft,
   turnedStale,
+  undecidedGone,
 } from "./model";
 import { asksFix, type ConflictText, MARKER, type Outcome, type OutcomeKind } from "./outcome";
 import { Acts, Editor, RestoreButton, type TriageCtx, type TriageMode } from "./Triage";
@@ -219,6 +222,7 @@ function Origin({ p, runner }: { p: ReplyPayload; runner: string }) {
 const OUTCOME: Record<OutcomeKind, { icon: LucideIcon; tone: string }> = {
   open: { icon: CircleDot, tone: "text-ink-2" },
   answered: { icon: MessageSquareReply, tone: "text-foreground" },
+  "resolve-proposed": { icon: CircleHelp, tone: "text-turn" },
   "to-fix": { icon: Wrench, tone: "text-turn" },
   proposed: { icon: FileDiff, tone: "text-turn" },
   fixed: { icon: GitCommitHorizontal, tone: "text-ok" },
@@ -298,6 +302,15 @@ export function ConflictNote({ c, busy, onKeep, onFix }: { c: ConflictText; busy
   );
 }
 
+// The Resolve button of the thread footer (Thread.tsx useResolve) makes the write and shows its progress and errors. It takes the
+// focus, because the card leaves after the resolve. An open post confirm in the reply box hides it.
+function resolveThread(thread: number) {
+  const button = document.querySelector<HTMLButtonElement>(`#t-${thread} [data-resolve-thread]`);
+  if (!button) return void toast.add({ title: "Post or cancel your reply first. Then resolve the thread." });
+  button.focus({ preventScroll: true });
+  button.click();
+}
+
 // thread: the root comment ID. mine: the user started the thread. to: the author of the message that the draft answers.
 // mode: the open editor of this draft. busy: a triage request of this draft is out.
 // waiting: the short hash of a "Fixed in" commit that the PR commits do not list yet. gone: the post plan says that the clone branch
@@ -351,7 +364,11 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
   const session = !!it.payload.session;
   const who = session ? "Your session" : short;
   if (card.kind === "discarded") {
-    const line = it.body.trim() ? `Discarded reply draft: ${mdSnippet(it.body, 140)}` : "Discarded resolve proposal";
+    const line = codeGone(p, it.edited)
+      ? `You kept this thread open. ${short} did not find its code.`
+      : it.body.trim()
+        ? `Discarded reply draft: ${mdSnippet(it.body, 140)}`
+        : "Discarded resolve proposal";
     return (
       <article
         ref={focus.ref}
@@ -444,6 +461,58 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
       </article>
     );
   }
+  if (undecidedGone(it) && props.mode !== "edit")
+    return (
+      <article
+        ref={focus.ref}
+        id={id}
+        data-item={it.id}
+        data-reply-draft={thread}
+        tabIndex={-1}
+        aria-label={`${short} no longer finds this code.`}
+        onFocus={focus.onFocus}
+        className={box}
+      >
+        <Head meta={ctx.meta} who={`${short} no longer finds this code`} />
+        <p className="rl-indent m-0 mt-px text-ink-2 [overflow-wrap:anywhere]">
+          {p.recheck?.head && (
+            <>
+              Checked at{" "}
+              <code translate="no" className="font-mono">
+                {shortHash(p.recheck.head)}
+              </code>
+              .{" "}
+            </>
+          )}
+          <Inline text={p.reason} />
+        </p>
+        {stale}
+        <div className="rl-indent mt-2.5 flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            title="Key: x"
+            aria-keyshortcuts="x"
+            disabled={props.busy}
+            onClick={() => resolveThread(thread)}
+          >
+            <CircleCheck aria-hidden data-icon="inline-start" />
+            Resolve thread
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            title="Key: d"
+            aria-keyshortcuts="d"
+            disabled={props.busy}
+            onClick={() => ctx.triage.act(it, "discard")}
+          >
+            <CircleDot aria-hidden data-icon="inline-start" />
+            Keep open
+          </Button>
+        </div>
+      </article>
+    );
   const accepted = it.status === "accepted";
   const text = it.body.trim() !== "";
   const resolves = p.resolveTick === true;

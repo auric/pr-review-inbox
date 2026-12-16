@@ -566,6 +566,53 @@ describe("the re-check phase of a review run", () => {
   );
 
   test(
+    "Keep open writes no post; the same head gives no second outdated proposal; a later fixed proposes, and so does outdated at a new head",
+    async () => {
+      const h = await setup();
+      const seed = h.seedRun();
+      const [a, b, c] = [301, 302, 303].map((t) => h.seedFinding(seed, t)) as [number, number, number];
+      // A decline of another proposal blocks every later one.
+      h.draft(seed, 303, { status: "discarded", payload: { origin: "resolve", recheck: { verdict: "fixed" }, discardedBy: "user" } });
+      // A card from before the payload held the checked head: the run of the card gives it.
+      const old = {
+        origin: "resolve",
+        action: "none",
+        body: "",
+        resolve: true,
+        resolveTick: false,
+        recheck: { verdict: "outdated" },
+      } as const;
+      h.draft(seed, 302, { status: "discarded", payload: { ...old, discardedBy: "user" } });
+      const verdicts = async (va: string, vb: string) => {
+        h.runner.write({
+          fixture: h.stream(EMPTY),
+          rereview: { ...EMPTY, earlier: [] },
+          recheck: { rechecked: [R(a, va), R(b, vb), R(c, "outdated")] },
+        });
+        return replies(await h.run("review")).map((i) => [payload(i).thread, payload(i).recheck]);
+      };
+      expect(await verdicts("outdated", "outdated")).toEqual([[301, { verdict: "outdated", head: h.s1 }]]);
+      const posts = () => (h.db.query("SELECT COUNT(*) AS n FROM post").get() as { n: number }).n;
+      const before = posts();
+      const [card] = (await h.json<ReviewItemDto[]>(`/api/prs/${h.pr}/reply-drafts`)).body.filter((i) => payload(i).thread === 301);
+      if (!card) throw new Error("a card on thread 301 expected");
+      const act = (action: string, revision: number) => h.json<ReviewItemDto>(`/api/items/${card.id}`, { action, revision });
+      const kept = await act("discard", card.revision);
+      expect([kept.status, kept.body.status]).toEqual([200, "discarded"]);
+      expect(posts()).toBe(before);
+      expect((await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.posts).toEqual([]);
+      expect(await verdicts("outdated", "outdated")).toEqual([]);
+      await h.push(h.s2);
+      const at2 = { head: h.s2 };
+      expect((await verdicts("fixed", "outdated")).sort()).toEqual([
+        [301, { verdict: "fixed", ...at2 }],
+        [302, { verdict: "outdated", ...at2 }],
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
     "table 4.3, row by row: the current draft of each thread decides what an open and a closing verdict write",
     async () => {
       const h = await setup();

@@ -4,7 +4,7 @@
 // Thread history (docs/plans/thread-outcome.md section 10): the stored facts of GET /api/prs/:id/threads/:thread/history and the
 // thread messages as one time-ordered list. No DOM access, so bun test runs it directly.
 import type { ReviewItemDto, RunKind, ThreadHistoryDto } from "../../shared/dto";
-import type { ReplyOrigin, ReplyPayload } from "../../shared/review";
+import { codeGone, type ReplyOrigin, type ReplyPayload } from "../../shared/review";
 import { WHY } from "../fix/model";
 import { plural, shortHash } from "../review/model";
 import { mdSnippet, type Person, snippet, type ThreadModel } from "./threads";
@@ -202,7 +202,7 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       const by = d.replacedBy === null ? undefined : byItem.get(d.replacedBy);
       if (used) tags.push(`Replaced by ${replacer(used.item)}`);
       else if (by) tags.push(`Replaced by ${replacer(by.item)}`);
-      else if (p.discardedBy === "user") tags.push("Discarded by you");
+      else if (p.discardedBy === "user") tags.push(codeGone(p, it.edited) ? "Kept open by you" : "Discarded by you");
       else if (p.declined && !declined.has(it.id)) tags.push("Decline undone");
       // recheck-findings.md table 4.3: an open verdict of a later run removes an untouched re-check proposal.
       else if (p.discardedBy === "ai" && o === "resolve") tags.push("Removed: a later re-check says the point is still open");

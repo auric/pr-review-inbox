@@ -5,7 +5,7 @@
 import type { Database } from "bun:sqlite";
 import type { ReviewItemDto } from "../../shared/dto";
 import { isMe } from "../../shared/me";
-import type { ReplyOrigin, ReplyPayload } from "../../shared/review";
+import { codeGone, type ReplyOrigin, type ReplyPayload } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
 import { type ItemRow, type NewItem, RUN_COLS, toItemDto } from "./run-rows";
 
@@ -52,14 +52,20 @@ export function withRevision(r: ItemRow, revs: Map<number, ItemRow>): ReviewItem
 // An open draft that the user edited or accepted. A writer that would replace it stores a revision instead (docs/plans/thread-outcome.md).
 export const touched = (r: ItemRow | undefined) => !!r && (r.status === "accepted" || (r.status === "new" && r.edited === 1));
 
+// Keep open on a proposal whose code the re-check did not find.
+export const keptOpen = (r: ItemRow) =>
+  r.status === "discarded" &&
+  (JSON.parse(r.payload_json) as ReplyPayload).discardedBy === "user" &&
+  codeGone(JSON.parse(r.payload_json) as ReplyPayload, r.edited === 1);
+
 // A draft that no writer replaces: the user edited or accepted it, declined it (the current draft is discarded), or declined the fix
 // with it ("Won't fix"). declined false: the user asked for a new draft of this thread, so a discarded draft does not block it.
-// A draft that a reply run discarded (discardedBy ai) is no decline.
+// A draft that a reply run discarded (discardedBy ai) is no decline. Keep open is none either: it declines only the resolve.
 export const userDraft = (r: ItemRow | undefined, declined: boolean) =>
   touched(r) ||
   (!!r &&
     ((r.status === "new" && !!(JSON.parse(r.payload_json) as ReplyPayload).declined) ||
-      (declined && r.status === "discarded" && (JSON.parse(r.payload_json) as ReplyPayload).discardedBy !== "ai")));
+      (declined && r.status === "discarded" && (JSON.parse(r.payload_json) as ReplyPayload).discardedBy !== "ai" && !keptOpen(r))));
 
 export const keptText = (thread: number) => `Thread ${thread}: kept your draft. The new draft was not stored.`;
 export const revisedText = (thread: number) =>

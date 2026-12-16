@@ -25,7 +25,7 @@ import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
-import { kindRuns, latestExplain, latestReview, liveProposal, removedProposal, replyMap, replyOf, withQuestions } from "./model";
+import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
 import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
@@ -84,6 +84,8 @@ export type ReviewUi = {
   talks: ReadonlyMap<number, ThreadTalkEntry>;
   // The threads with a reply draft that the user can accept, or one on the way. Their footer has no Draft reply.
   drafted: ReadonlySet<number>;
+  // The threads with an open re-check proposal whose code the re-check did not find. Their excerpt is old code.
+  codeGone: ReadonlySet<number>;
   sheet: ReactNode;
   api: ReviewApi;
   // Plan r2 UI-DIFF: the finding drafts, the source head of their run, and the reply draft of each thread. checked: the run had the
@@ -358,25 +360,28 @@ export function useReview(
     [meta, o.hints, o.announce, triageCtx, onTriage, author, notes, cite],
   );
   const byThread = useMemo(() => replyMap(replies.data), [replies.data]);
-  // The reply drafts with a card, in screen order. A removed re-check proposal has no card (replyCard).
+  // The reply drafts with a card, in screen order. A removed or settled re-check proposal has no card (noCard).
   const replyRows = ordered(o.threads, false).flatMap((t) => {
     const it = byThread.get(t.id);
-    return it && !removedProposal(it) ? [{ thread: t.id, it }] : [];
+    return it && !noCard(it, t.turn === "resolved") ? [{ thread: t.id, it }] : [];
   });
   const goReply = (thread: number, id: number) => {
     o.reveal(thread);
     focusAfter({ id: `rd-${id}`, block: "start", flash: true });
   };
   // recheck-findings.md section 7: a live re-check proposal opens its thread once, so a thread that the user closes stays closed.
-  const { show } = o;
+  const { show, threads } = o;
   const shownProposals = useRef(new Set<number>());
   useEffect(() => {
-    const fresh = [...byThread.values()].filter((it) => liveProposal(it) && !shownProposals.current.has(it.id));
+    const fresh = threads.flatMap((t) => {
+      const it = byThread.get(t.id);
+      return it && liveProposal(it) && !noCard(it, t.turn === "resolved") && !shownProposals.current.has(it.id) ? [it] : [];
+    });
     if (!fresh.length) return;
     for (const it of fresh) shownProposals.current.add(it.id);
     show(fresh.map((it) => replyOf(it).thread));
-  }, [byThread, show]);
-  const { cards, drafted, findingCards, need } = useThreadCards(pr, {
+  }, [threads, byThread, show]);
+  const { cards, drafted, codeGone, findingCards, need } = useThreadCards(pr, {
     threads: o.threads,
     commits: o.commits,
     byThread,
@@ -543,6 +548,7 @@ export function useReview(
     cards,
     talks,
     drafted,
+    codeGone,
     sheet: log && (
       <RunLog
         detail={details.find((d) => d && d.run.id === runLog.logRun)}

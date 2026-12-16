@@ -594,6 +594,7 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // cites: the other threads whose decision the reply relies on (spec.md section 2.9). Absent in older drafts: read it as [].
 // quote: origin review only, the check of the quote in reason (review/quote.ts). Absent: the app did not check it.
 // recheck: the verdict of the re-check phase that wrote the proposal (docs/plans/review-v2/recheck-findings.md). Absent: another writer.
+// head: the PR head that the phase checked. Absent in proposals stored before 2026-12-16.
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
@@ -613,8 +614,13 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   discardedBy?: "ai" | "user";
   touchedAt?: number;
   revisionOf?: number;
-  recheck?: { verdict: RecheckVerdict };
+  recheck?: { verdict: RecheckVerdict; head?: string };
 };
+
+// recheck-findings.md section 7: the re-check did not find the code, and you gave the proposal no text and no tick. Its card has only
+// Resolve thread and Keep open, so a discard of it means Keep open.
+export const codeGone = (p: ReplyPayload, edited: boolean) =>
+  p.origin === "resolve" && p.recheck?.verdict === "outdated" && !edited && !p.resolveTick;
 
 export const replyJsonSchema = (): Record<string, unknown> => aiJsonSchema(replyResult);
 

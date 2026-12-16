@@ -772,6 +772,7 @@ export function PrDetail({
                 targets={targets}
                 cards={review.cards}
                 drafted={review.drafted}
+                codeGone={review.codeGone}
                 talks={review.talks}
                 outbox={<PostsGroup posts={outbox.rest} comments={comments} forge={forge} web={web} hints={hints} ctx={outbox.ctx} />}
                 onNeedMe={setNeedMe}

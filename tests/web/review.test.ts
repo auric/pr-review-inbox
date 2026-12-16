@@ -703,6 +703,23 @@ describe("reply drafts", () => {
     expect(proposalLedger([])).toEqual([]);
   });
 
+  test("an undecided outdated proposal has no card in a resolved thread; one that you accepted keeps its card", () => {
+    const gone = {
+      action: "none",
+      body: "",
+      origin: "resolve",
+      resolve: true,
+      resolveTick: false,
+      recheck: { verdict: "outdated" },
+    } as const;
+    const open = reply(1, 101, 105, { body: "" }, gone);
+    expect(replyCard(open, 105, false, false)).toEqual({ kind: "draft", it: open, stale: false });
+    expect(replyCard(open, 105, false, true)).toBeNull();
+    const accepted = reply(2, 101, 105, { body: "", status: "accepted" }, { ...gone, resolveTick: true });
+    expect(replyCard(accepted, 105, false, true)).toEqual({ kind: "draft", it: accepted, stale: false });
+    expect(triageText(open, { ...open, status: "discarded" }, "discard")).toBe("Kept open.");
+  });
+
   test("card focus: a lost focus goes to Draft again when the card went out of date, else to the card; a new pending line takes it", () => {
     const draft = { kind: "draft", stale: false } as const;
     const stale = { kind: "draft", stale: true } as const;

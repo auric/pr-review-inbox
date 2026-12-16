@@ -8,7 +8,7 @@ import { isMe } from "../../shared/me";
 import { shortHash } from "../../shared/outcome";
 import type { Carried, ReplyPayload } from "../../shared/review";
 import { newestLive, type TurnMsg } from "../../shared/turn";
-import { currentDrafts, keptText, touched, userDraft } from "./drafts";
+import { currentDrafts, keptOpen, keptText, touched, userDraft } from "./drafts";
 import { type ItemRow, type NewItem, NO_ANCHOR, SQL } from "./run-rows";
 import type { CheckedEarlier, CheckedRecheck } from "./validate";
 
@@ -116,9 +116,11 @@ export function recheckProposals(
       if (!own && !open) out.notes.push(keptText(thread));
       if (!own || open) continue;
     }
-    // The user chose Keep open.
     if (open || userDraft(cur, true)) continue;
     const outdated = c.verdict === "outdated";
+    // Keep open answers the outdated verdict of one head.
+    if (outdated && cur && keptOpen(cur) && ((JSON.parse(cur.payload_json) as ReplyPayload).recheck?.head ?? cur.run_head) === head)
+      continue;
     const body = c.verdict === "fixed" ? `Fixed at ${shortHash(head)}. Thanks.` : c.reply;
     const payload: ReplyPayload = {
       thread,
@@ -133,7 +135,7 @@ export function recheckProposals(
       resolveTick: !outdated,
       threadOpen: true,
       origin: "resolve",
-      recheck: { verdict: c.verdict },
+      recheck: { verdict: c.verdict, head },
     };
     out.items.push({ kind: "reply", payload_json: JSON.stringify(payload), body, ...NO_ANCHOR, status: "new", thread, edited: 0 });
   }

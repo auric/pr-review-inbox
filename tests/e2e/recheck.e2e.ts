@@ -15,6 +15,7 @@ const A = "/rest/api/1.0/projects/PROJ1/repos/sample-repo-2/pull-requests/1001";
 const FIRST = 4_000_001;
 const REASON = "src/cache/flush.ts:3 takes the lock for one entry on purpose.";
 const REPLY = "I checked this again. The lock covers one entry on purpose, so readers wait less. My earlier point was wrong. Thanks.";
+const GONE = "The flush loop left src/cache/flush.ts.";
 const REMOVED = "Removed: a later re-check says the point is still open";
 
 test.beforeEach(async () => {
@@ -173,4 +174,58 @@ test("a later run with an open verdict removes the untouched re-check card; the 
   await page.getByRole("menuitem", { name: "Show history" }).click();
   await expect(thread(page, mine.root).getByRole("region", { name: "Thread history" })).toContainText(REMOVED);
   expect(await posts()).toHaveLength(1);
+});
+
+test("code that Claude no longer finds: Keep open writes nothing and holds on the same head; Resolve thread resolves with one write", async ({
+  page,
+}) => {
+  // Three review runs, each bounded by RUN_MS.
+  test.setTimeout(4 * RUN_MS);
+  await connect(page);
+  const [mine] = await postFindings(page, 1);
+  if (!mine) throw new Error("one posted finding expected");
+  const outdated = { rechecked: [{ id: mine.item, verdict: "outdated", reason: GONE, reply: "" }] };
+  await control("claude", { stream: "tree", recheck: outdated });
+  await review(page);
+  await expect(runLine(page)).toContainText("1 posted thread to resolve");
+  await openThread(page, mine.root);
+  const t = thread(page, mine.root);
+  const c = card(page, mine.root);
+  await expect(c).toContainText(/no longer finds this code/);
+  await expect(c).toContainText(/Checked at [0-9a-f]{7}\./);
+  await expect(c.getByText(GONE)).toHaveCount(1);
+  await expect(c.getByRole("button")).toHaveText(["Resolve thread", "Keep open"]);
+  await expect(t.locator("[data-outcome='resolve-proposed']")).toContainText("Resolve proposed");
+  // The fake stores no hunk for a comment that the app posted.
+  await expect(t).toContainText("The code changed after this comment.");
+
+  // The key a has nothing to accept here.
+  const before = await writes();
+  await c.focus();
+  await page.keyboard.press("a");
+  await expect(page.getByText("This card has nothing to accept.")).toBeVisible();
+  await expect(c.getByRole("button")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Ready to post: 0", exact: true })).toBeVisible();
+
+  await c.getByRole("button", { name: "Keep open" }).click();
+  await expect(c).toContainText("You kept this thread open");
+  await expect(t.locator("[data-outcome='waiting']")).toBeVisible();
+  // The same head gives no second card.
+  await review(page);
+  await expect(runLine(page)).not.toContainText("posted thread");
+  await openThread(page, mine.root);
+  await expect(c).toContainText("You kept this thread open");
+  expect(await writes()).toEqual(before);
+
+  await c.getByRole("button", { name: "Restore" }).click();
+  await c.getByRole("button", { name: "Resolve thread" }).click();
+  await expect.poll(async () => (await writes()).slice(before.length)).toEqual([`PUT ${A}/comments/${mine.root}`]);
+  // The thread folds into the Resolved group. Open again, it has no card.
+  await page.getByRole("button", { name: "Show 1 resolved" }).click();
+  await expect(t.locator("[data-resolved]")).toContainText("Resolved by you");
+  await openThread(page, mine.root);
+  await expect(c).toHaveCount(0);
+  // No later Post: the card holds nothing that posts.
+  await expect(page.getByRole("button", { name: "Ready to post: 0", exact: true })).toBeVisible();
+  expect((await writes()).slice(before.length)).toHaveLength(1);
 });

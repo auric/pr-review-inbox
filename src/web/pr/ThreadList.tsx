@@ -35,6 +35,8 @@ export function Threads(props: {
   cards?: ReadonlyMap<number, ReactNode>;
   // The threads with a reply draft to accept, or one on the way.
   drafted: ReadonlySet<number>;
+  // The threads with a re-check proposal whose code the re-check did not find.
+  codeGone: ReadonlySet<number>;
   // The threads of posted findings, with the talk about the finding (docs/plans/review-v2/spec.md section 2.1).
   talks?: ReadonlyMap<number, ThreadTalkEntry>;
   // The posts group above the threads.
@@ -119,6 +121,7 @@ export function Threads(props: {
                 target={props.targets.get(t.id)}
                 draft={props.cards?.get(t.id)}
                 drafted={props.drafted.has(t.id)}
+                codeGone={props.codeGone.has(t.id)}
                 talk={props.talks?.get(t.id)}
                 ctx={props.ctx}
               />

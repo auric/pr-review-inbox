@@ -232,7 +232,7 @@ const placeOf = (t: ThreadModel) =>
 // A collapsed thread is one line that sums it up. An open thread shows the same facts in its messages, so the line drops them.
 // posts: my replies on the way. target: the message that the reply box answers. draft: the AI reply draft card (WP18).
 // drafted: the thread has a reply draft to accept, or one on the way, so the footer has no Draft reply. talk: the thread of a posted
-// finding.
+// finding. codeGone: a re-check proposal says that the code is gone.
 export const Thread = memo(function Thread({
   t,
   open,
@@ -243,6 +243,7 @@ export const Thread = memo(function Thread({
   target,
   draft,
   drafted,
+  codeGone,
   talk,
   ctx,
 }: {
@@ -255,6 +256,7 @@ export const Thread = memo(function Thread({
   target?: ReplyTarget;
   draft?: ReactNode;
   drafted: boolean;
+  codeGone: boolean;
   talk?: ThreadTalkEntry;
   ctx: ThreadCtx;
 }) {
@@ -330,6 +332,7 @@ export const Thread = memo(function Thread({
         {open && (
           <Body
             t={t}
+            codeGone={codeGone}
             spine={spine}
             branches={branches}
             ctx={ctx}
@@ -559,7 +562,15 @@ function Lines({ lines }: { lines: ExcerptLine[] }) {
 
 // An inline thread splits its excerpt after the commented line. The discussion sits in the gap.
 // after: my replies on the way, the draft card, and the reply box, under the tree.
-function Body(props: { t: ThreadModel; spine: boolean; branches: ReadonlySet<number>; ctx: ThreadCtx; after: ReactNode }) {
+// codeGone: the forge keeps the hunk of the comment time, and the anchor can still read as current.
+function Body(props: {
+  t: ThreadModel;
+  codeGone: boolean;
+  spine: boolean;
+  branches: ReadonlySet<number>;
+  ctx: ThreadCtx;
+  after: ReactNode;
+}) {
   const { t, spine, branches, ctx } = props;
   const tree = (
     <>
@@ -573,10 +584,11 @@ function Body(props: { t: ThreadModel; spine: boolean; branches: ReadonlySet<num
   );
   const a = t.anchor;
   const lines = t.root.excerpt;
+  const old = a?.orphaned || props.codeGone;
   if (!a || !lines?.length) {
     return (
       <>
-        {a?.orphaned && <p className="m-0 mb-1 text-xs text-muted-foreground">The code changed after this comment.</p>}
+        {old && <p className="m-0 mb-1 text-xs text-muted-foreground">The code changed after this comment.</p>}
         <div className="rl-disc">{tree}</div>
       </>
     );
@@ -587,9 +599,9 @@ function Body(props: { t: ThreadModel; spine: boolean; branches: ReadonlySet<num
     <>
       <figure
         className={cn("rl-code m-0", tail.length > 0 && "rl-head")}
-        aria-label={`Code at ${at}${a.orphaned ? ", as it was when the comment was written" : ""}`}
+        aria-label={`Code at ${at}${old ? ", as it was when the comment was written" : ""}`}
       >
-        {a.orphaned && (
+        {old && (
           <p className="m-0 px-2.5 pt-1.5 text-xs text-muted-foreground">
             Code as it was when the comment was written. The file changed after that.
           </p>

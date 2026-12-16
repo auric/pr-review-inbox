@@ -60,7 +60,7 @@ General comments stay out of scope. One general comment holds many items, and qu
 | unsure | The agent cannot decide. It gives open. | None. | None. | None. | Nothing new. |
 | fixed | The code changed after the post, and the problem is gone. | Reply draft with resolve. | The app text "Fixed at <short hash>. Thanks." (Q2 (b)). The hash is the head commit of the run: the phase checks ./repo at that commit (confirmed in WP-RK2). | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | invalid | The finding was wrong when the user posted it. | Reply draft with resolve. | AI text in the user's voice, at most three sentences, for example: "I checked this again. `path:line` already handles X. My earlier point was wrong. Thanks." | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
-| outdated | Claude says that the code of the finding is gone (2026-12-16: only Claude gives this verdict, section 6.7). | Resolve proposal (Q3). | None. | Off. | "Resolve proposal · from the re-check" with the box unticked. |
+| outdated | Claude says that the code of the finding is gone (2026-12-16: only Claude gives this verdict, section 6.7). | Resolve proposal (Q3). | None. | Off. | "Claude no longer finds this code", the checked commit, the reason, and the buttons "Resolve thread" and "Keep open" (2026-12-16, section 7.1). |
 
 ### 4.3 Draft transitions at the run end
 
@@ -70,7 +70,8 @@ General comments stay out of scope. One general comment holds many items, and qu
 | Untouched re-check proposal (origin resolve, status new, edited 0) | Discard it, discardedBy ai. | Replace it (SUPERSEDE). |
 | Untouched draft of a higher writer (drafts.ts:71, rank 1 to 4) | Keep it. | Keep it. Add keptText (drafts.ts:63). |
 | Draft that the user edited or accepted (drafts.ts:52) | Keep it. Add "Thread N: the re-check says the point is still open. Your draft stays." | Keep it. Add keptText. |
-| Current draft discarded by the user (drafts.ts:57-61, not discardedBy ai) | Keep it. | Keep it. Make no proposal: the user chose Keep open. |
+| Current draft discarded by the user (drafts.ts userDraft, not discardedBy ai) | Keep it. | Keep it. Make no proposal. |
+| Outdated proposal that the user kept open (drafts.ts keptOpen) | Keep it. | New proposal. Exception: outdated at the same head as the kept proposal gives nothing. |
 | Posted draft, and the thread is still open | Nothing. | New proposal. |
 | Thread resolved, or root deleted | Nothing. | Nothing. |
 
@@ -78,7 +79,7 @@ User actions on a proposal:
 - a accepts it.
 - e edits it.
 - The box ticks or unticks the resolve.
-- d discards it. A user discard blocks later proposals until a newer draft exists.
+- d discards it. A user discard blocks later proposals until a newer draft exists. On an undecided outdated proposal, d is Keep open and blocks only the same verdict at the same head (section 7.1).
 - Post moves it to posted.
 - After the post, the outbox resolve step goes pending, then done or failed. "Resolve again" restarts a failed step.
 
@@ -196,7 +197,7 @@ They are written in the run-end transaction, after the answer drafts, by table 4
 | invalid | reply | the reply | settled (as discuss.ts:134-137) | on the user's own thread |
 | outdated | none | empty | null | off |
 
-outcome.ts:248-251 then reads Settled for all three.
+outcome.ts then reads Settled for fixed and invalid, and Resolve proposed for an undecided outdated proposal. Each proposal stores the checked head in recheck.head.
 
 ### 6.10 Usage
 
@@ -267,6 +268,17 @@ As built (WP-RK3):
   - A bulk accept of public withdrawal texts would post text that the user did not read.
 - New commits after the run: the Code changed marker shows when the anchor turns orphaned (stale.ts:26-36). The inbox New commits chip asks for a run, and the next run replaces or discards untouched proposals (table 4.3).
 - A new message before the post: the draft is out of date. Confirm leaves it out, and "Reply to the newest as is" exists (thread-outcome.md section 8).
+
+### 7.1 The card of an outdated finding (2026-12-16)
+
+- Reason: the old card had an unticked box, and Accept without the tick gave an error. It showed the reason two times.
+- The card applies to an outdated proposal with status new, no edit, and no tick (shared/review.ts codeGone). A proposal that the user accepted, edited, or ticked keeps the old controls.
+- Text: "Claude no longer finds this code", "Checked at <short hash>.", and the reason one time. A proposal without recheck.head shows no hash.
+- Resolve thread (x) clicks the Resolve button of the thread footer. So it makes one write, with the same confirm and errors. The resolved thread hides the card and reads Resolved. The proposal keeps status new, as each untouched draft of a resolved thread does, and a Post never takes it. A reopened thread shows the card again.
+- Keep open (d) discards the proposal and writes nothing to Bitbucket. The card folds to one line with Restore. Table 4.3 gives the rule for later proposals. An answer draft of a review can also follow.
+- a and e do nothing on this card. A message names the keys x and d.
+- The outcome line reads "Resolve proposed".
+- The excerpt says "Code as it was when the comment was written.", also when Bitbucket does not mark the anchor as outdated.
 
 ## 8. Safety and failures
 

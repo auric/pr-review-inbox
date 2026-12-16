@@ -136,7 +136,7 @@ describe("outcome", () => {
 
   // docs/plans/review-v2/recheck-findings.md sections 4.2, 4.3, and 6.9: the proposals of the re-check phase in the user's own thread,
   // where the user wrote the newest message.
-  test("re-check proposals: fixed, invalid, and outdated state Settled; a proposal that a later open verdict removed leaves the turn", () => {
+  test("re-check proposals: fixed and invalid state Settled, an undecided outdated one Resolve proposed; a proposal that a later open verdict removed leaves the turn", () => {
     const wait = { turn: "wait" as const, author: false };
     const proposal = (
       verdict: "fixed" | "invalid" | "outdated",
@@ -159,8 +159,19 @@ describe("outcome", () => {
       );
     expect(of({ ...wait, draft: proposal("fixed", "Fixed at eeeeeee. Thanks.") })).toMatchObject({ kind: "settled", label: "Settled" });
     expect(line({ ...wait, draft: proposal("invalid", "I checked this again. My earlier point was wrong. Thanks.") })).toBe("Settled");
-    // The outdated proposal has no text and no tick. It still proposes the resolve.
-    expect(line({ ...wait, draft: proposal("outdated", "") })).toBe("Settled");
+    // The outdated proposal has no text and no tick: nobody decided it yet.
+    const gone = proposal("outdated", "");
+    expect(line({ ...wait, draft: gone })).toBe("Resolve proposed");
+    expect(of({ turn: "resolved", author: false, draft: gone })).toMatchObject({ kind: "resolved", label: "Resolved", markers: [] });
+    // A card of before 2026-12-16 that you ticked or accepted keeps the old outcome.
+    expect(line({ ...wait, draft: proposal("outdated", "", { status: "accepted" }, { resolveTick: true }) })).toBe("Settled");
+    expect(line({ ...wait, draft: proposal("outdated", "", {}, { resolveTick: true }) })).toBe("Settled");
+    // Keep open: the thread waits on them. After their answer, Draft replies takes the thread again.
+    const kept = proposal("outdated", "", { status: "discarded" }, { discardedBy: "user" });
+    expect(of({ ...wait, draft: kept })).toMatchObject({ kind: "waiting", needsReply: false });
+    expect(of({ turn: "your", newest: NEWEST + 1, draft: kept }).needsReply).toBe(true);
+    const declined = proposal("fixed", "Fixed at eeeeeee. Thanks.", { status: "discarded" }, { discardedBy: "user" });
+    expect(of({ turn: "your", newest: NEWEST + 1, draft: declined }).needsReply).toBe(false);
     // A proposal waits for your accept: Draft replies has nothing to answer in your own turn.
     expect(of({ ...wait, draft: proposal("invalid", "Thanks.") }).needsReply).toBe(false);
     // rereview.ts DISCARD_PROPOSAL: the thread is back to the turn.

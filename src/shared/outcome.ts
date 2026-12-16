@@ -5,7 +5,7 @@
 // draft and the fix result disagree. The UI and the PR context file (docs/plans/review-v2/spec.md section 2.8) use the same words.
 // Pure functions only, so the server and bun test run them directly.
 import type { CommitDto, FixCommitDto, FixDto, FixEditDto, ReviewItemDto, RunDto } from "./dto";
-import type { FixWhy, ReplyPayload } from "./review";
+import { codeGone, type FixWhy, type ReplyPayload } from "./review";
 import { staleReasons } from "./stale";
 import type { Turn } from "./turn";
 
@@ -165,6 +165,7 @@ export type OutcomeKind =
   | "decide"
   | "followup"
   | "settled"
+  | "resolve-proposed"
   | "waiting"
   | "resolved";
 
@@ -215,6 +216,8 @@ export type OutcomeInput = {
 
 const replyOf = (it: ReviewItemDto) => it.payload as ReplyPayload;
 const isOpen = (it: ReviewItemDto) => it.status === "new" || it.status === "accepted";
+// recheck-findings.md section 7: the card with Resolve thread and Keep open waits for you.
+export const undecidedGone = (it: ReviewItemDto) => it.kind === "reply" && it.status === "new" && codeGone(replyOf(it), it.edited);
 // replyCard: a draft has a body, or it proposes or ticks a resolve. Else it says that no reply is needed.
 const posts = (it: ReviewItemDto) => {
   const p = replyOf(it);
@@ -243,6 +246,7 @@ const FOLLOWUP: Base = { kind: "followup", label: "Follow-up asked" };
 // The outcome that a reply draft states. nofix: the why of the fix note that made it.
 function fromDraft(it: ReviewItemDto, nofix: FixWhy | null, author: boolean): Base {
   const p = replyOf(it);
+  if (undecidedGone(it)) return { kind: "resolve-proposed", label: "Resolve proposed" };
   if (p.origin === "nofix" && nofix) return WHY_OUTCOME[nofix];
   if (asksFix(it, author)) return { kind: "to-fix", label: "To fix" };
   if (p.judgement === "settled") return SETTLED;
@@ -274,7 +278,8 @@ const doneOf = (fixes: FixDto[] | undefined, target: FixTarget) => {
 export function threadOutcome(i: OutcomeInput): { outcome: Outcome; conflict: Conflict | null } {
   const { thread: t, draft: cur } = i;
   const p = cur ? replyOf(cur) : null;
-  const live = cur && isOpen(cur) && posts(cur) ? cur : null;
+  // A resolve of the thread settles an undecided proposal.
+  const live = cur && isOpen(cur) && posts(cur) && !(t.turn === "resolved" && undecidedGone(cur)) ? cur : null;
   // validate.ts stores a reply-run draft with action none as discarded. A session accept without a reply stays new. Both show.
   const none = cur && !posts(cur) ? cur : null;
   const shown = live ?? none;
@@ -329,12 +334,12 @@ export function threadOutcome(i: OutcomeInput): { outcome: Outcome; conflict: Co
   if (live?.revised) markers.push("revision");
 
   // drafts.ts writer priority: Draft replies replaces only an open, untouched draft of a reply, review, session, or resolve writer, and
-  // a draft that a reply run discarded as "No reply needed". It revises an open draft that you edited or accepted, unless a waiting
+  // a draft that a reply run discarded as "No reply needed" or that you kept open. It revises an open draft that you edited or accepted, unless a waiting
   // revision answers the newest message already.
   const replaceable =
     !!cur &&
     ((cur.status === "new" && !cur.edited && !p?.fix && !p?.declined && p?.origin !== "nofix" && p?.origin !== "user") ||
-      (cur.status === "discarded" && p?.discardedBy === "ai"));
+      (cur.status === "discarded" && (p?.discardedBy === "ai" || (p?.discardedBy === "user" && codeGone(p, cur.edited)))));
   const revisable = !!cur && touchedDraft(cur) && !(cur.revised && replyOf(cur.revised).replyTo === t.newest);
   const needsReply = t.turn === "your" && t.newest !== null && ((!cur && base.kind === "open") || (stale && (replaceable || revisable)));
 

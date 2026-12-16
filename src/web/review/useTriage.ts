@@ -13,7 +13,7 @@ import { planKey } from "../publish/data";
 import { failText } from "../shell/model";
 import { draftDomId, type TriageState } from "./Drafts";
 import { replyKey, sendItem } from "./data";
-import { draftGroups, drafts, isPreexisting, questions, replyCard, replyOf, triageText } from "./model";
+import { draftGroups, drafts, isPreexisting, questions, replyCard, replyOf, triageText, undecidedGone } from "./model";
 import { storedEdit, type TriageAction, type TriageCtx, writeEdit } from "./Triage";
 import type { Focus } from "./useReview";
 
@@ -241,6 +241,11 @@ export function useTriage(
     const c = t && replyCard(it, t.last?.id ?? null, false);
     if (c?.kind === "draft" && c.stale && (key === "edit" || (key === "accept" && it.status !== "accepted"))) {
       toast.add({ title: "New messages arrived after this draft. Draft it again, or reply to the newest as is." });
+      return;
+    }
+    // recheck-findings.md section 7: this card has only Resolve thread (x) and Keep open (d).
+    if (undecidedGone(it) && key !== "discard") {
+      toast.add({ title: "This card has nothing to accept. Press x to resolve the thread, or d to keep it open." });
       return;
     }
     // The card of a pre-existing finding has no Accept and no Edit (Acts noPost). items.ts refuses them too.

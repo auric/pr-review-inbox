@@ -46,8 +46,9 @@ Already landed: 0fe5659 keeps drafts that the user edited or accepted on AI runs
 | Needs your decision | A fix note with why decision or risk, or why dropped. |
 | Follow-up asked | Judgement unsettled or followup, or a fix note with why unclear. |
 | Settled | Judgement settled, with or without a resolve proposal. |
+| Resolve proposed | The re-check no longer finds the code of a posted finding, and the user did not decide yet (review-v2/recheck-findings.md section 7.1). |
 | Waiting on them | My message is the newest, and no draft is open. |
-| Resolved | The thread is resolved and no draft is open. |
+| Resolved | The thread is resolved, and no draft is open except an undecided Resolve proposed. |
 
 Markers on the outcome line:
 - Out of date: newer messages arrived after the draft, or its parent is deleted.

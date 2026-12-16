@@ -25,7 +25,7 @@ import {
   sharesPr,
   type Volume,
 } from "../../shared/dto";
-import { plural, shortHash, touchedDraft } from "../../shared/outcome";
+import { plural, shortHash, touchedDraft, undecidedGone } from "../../shared/outcome";
 import {
   type Anchor,
   type AnchoredFinding,
@@ -48,7 +48,7 @@ import { matches } from "../shell/model";
 import { sizeText } from "./tasks";
 
 // src/shared/outcome.ts holds these, so the PR context file of a run uses the same words.
-export { plural, shortHash, touchedDraft };
+export { plural, shortHash, touchedDraft, undecidedGone };
 
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const lineText = (a: { line: number; lineEnd: number }) => (a.lineEnd > a.line ? `${a.line}–${a.lineEnd}` : `${a.line}`);
@@ -1040,7 +1040,7 @@ export function triageText(before: ReviewItemDto, after: ReviewItemDto, action: 
     case "accept":
       return "Accepted.";
     case "discard":
-      return "Discarded.";
+      return undecidedGone(before) ? "Kept open." : "Discarded.";
     case "restore":
       return before.status === "accepted" ? "Accept undone." : "Restored.";
     case "edit":
@@ -1112,13 +1112,16 @@ export const removedProposal = (it: ReviewItemDto) =>
 export const liveProposal = (it: ReviewItemDto) =>
   it.kind === "reply" && replyOf(it).origin === "resolve" && (it.status === "new" || it.status === "accepted");
 
+// A draft without a card. resolved: the thread is resolved, which settles an undecided proposal.
+export const noCard = (it: ReviewItemDto, resolved: boolean) => removedProposal(it) || (resolved && undecidedGone(it));
+
 // newest: the newest live message of the thread. pending: a reply run that this page started for the thread runs now.
-export function replyCard(it: ReviewItemDto | undefined, newest: number | null, pending: boolean): ReplyCard | null {
+export function replyCard(it: ReviewItemDto | undefined, newest: number | null, pending: boolean, resolved = false): ReplyCard | null {
   const stale = !!it && newest !== null && replyOf(it).replyTo !== newest;
   if (pending) return { kind: "pending", revise: !!it && stale && touchedDraft(it), id: it?.id ?? null };
   if (!it) return null;
   const p = replyOf(it);
-  if (removedProposal(it)) return null;
+  if (noCard(it, resolved)) return null;
   if (!it.body.trim() && !p.resolve && !p.resolveTick) return { kind: "none", it, stale };
   return it.status === "discarded" ? { kind: "discarded", it } : { kind: "draft", it, stale };
 }
