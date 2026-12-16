@@ -177,3 +177,72 @@ test("PR view: pick a branch for one PR, use the rule again, and a review names 
   );
   await expect(runRow).not.toContainText("Other repositories");
 });
+
+test("PR view: an open PR of a note picks the read copy; the header follows each note change, and a pick of a branch wins", async ({
+  page,
+}) => {
+  await connect(page);
+  expect(await putList(page, [{ project: "PROJ1", repo: "app" }])).toBe(200);
+  await page.reload();
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  const line = page.locator("section[aria-label='Details'] header [data-read-repo='PROJ1/app']");
+  await expect(line).toHaveText(/^PROJ1\/app at: default branch/);
+
+  // A link in the note text fills the field. A cleared field stays empty.
+  const block = page.locator("#s-notes");
+  const add = block.getByRole("button", { name: "Add a note" });
+  const text = block.getByLabel("Note", { exact: true });
+  const waits = block.getByLabel("Waits for PR");
+  const link = `${FAKE_URL}/projects/PROJ1/repos/app/pull-requests/12`;
+  await add.click();
+  await text.fill(`Merge after ${link}.`);
+  await expect(waits).toHaveValue("PROJ1/app#12");
+  await waits.fill("");
+  await text.press("End");
+  await text.pressSequentially(" Then tell QA.");
+  await expect(waits).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await add.click();
+  await text.fill(`Merge after ${link}.`);
+  await expect(waits).toHaveValue("PROJ1/app#12");
+  await block.getByRole("button", { name: "Save" }).click();
+  await expect(line).toHaveText(/^PROJ1\/app at: PR #12 \(from your note\)$/);
+
+  // Edit: without the link, the rule applies. With it again, the PR does.
+  const note = block.locator("li").filter({ hasText: "Merge after" });
+  for (const [value, at] of [
+    ["", /^PROJ1\/app at: default branch$/],
+    ["PROJ1/app#12", /^PROJ1\/app at: PR #12 \(from your note\)$/],
+  ] as const) {
+    await note.getByRole("button", { name: "Edit" }).click();
+    await waits.fill(value);
+    await block.getByRole("button", { name: "Save" }).click();
+    await expect(line).toHaveText(at);
+  }
+  // Delete and Undo.
+  await note.getByRole("button", { name: "Delete" }).click();
+  await expect(line).toHaveText(/^PROJ1\/app at: default branch$/);
+  await block.getByRole("button", { name: "Undo" }).click();
+  await expect(line).toHaveText(/^PROJ1\/app at: PR #12 \(from your note\)$/);
+
+  // A pick of a branch wins, and "Use the note" goes back.
+  await line.getByRole("button", { name: "Branch of PROJ1/app: PR #12" }).click();
+  const search = page.getByRole("combobox", { name: "Search the branches of PROJ1/app" });
+  await search.fill("ma");
+  await expect(page.getByRole("option", { name: /^main/ })).toBeVisible();
+  await search.press("Enter");
+  await expect(line).toContainText("main (picked for this pull request)");
+  await line.getByRole("button", { name: "Use the note for PROJ1/app" }).click();
+  await expect(line).toHaveText(/^PROJ1\/app at: PR #12 \(from your note\)$/);
+
+  // The run log names the PR.
+  await control("claude", { stream: "tree" });
+  await page.keyboard.press("Shift+R");
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(page.locator("#runline [data-run-kind='review']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await page.keyboard.press("3");
+  await expect(page.getByRole("dialog", { name: "Review run log" }).locator("footer [data-run-related]")).toHaveText(
+    /^Other repositories: PROJ1\/app at [0-9a-f]{7} \(PR #12\) · from your note$/,
+  );
+  expect(await writes()).toEqual([]);
+});

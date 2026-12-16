@@ -4,8 +4,8 @@
 // docs/plans/review-v2/linked-repos.md sections 7.1 and 8: the list edits of Settings, the choices of its search field, and the value of
 // each PR view line.
 import { describe, expect, test } from "bun:test";
-import type { ReadRepo } from "../../src/shared/dto";
-import { addRead, dropRead, RULE_NAME, readAt, readChoices, readEmpty, ruleRead, ruleText } from "../../src/web/pr/read-repos";
+import type { NoteDto, ReadRepo } from "../../src/shared/dto";
+import { addRead, dropRead, notedPr, RULE_NAME, readAt, readChoices, readEmpty, ruleRead, ruleText } from "../../src/web/pr/read-repos";
 import { repoMatches } from "../../src/web/tasks/model";
 
 const app: ReadRepo = { project: "PROJ", repo: "app", rule: "sameBranch" };
@@ -62,9 +62,23 @@ describe("search field choices", () => {
 
 describe("PR view line", () => {
   test("an override shows the branch, else the rule name in a sentence", () => {
-    expect(readAt({ rule: "sameBranch", override: "feature/x" })).toEqual({ branch: "feature/x", text: "feature/x" });
-    expect(readAt({ rule: "default", override: null })).toEqual({ branch: null, text: "default branch" });
+    expect(readAt({ rule: "sameBranch", override: "feature/x" })).toEqual({ branch: "feature/x", pr: null, text: "feature/x" });
+    expect(readAt({ rule: "default", override: null })).toEqual({ branch: null, pr: null, text: "default branch" });
     expect(readAt({ rule: "jiraKey", override: null }).text).toBe("only branch that names a task ID of the pull request");
+  });
+
+  test("the open PR of the newest kept note shows before the rule and after a pick; a suggestion and a closed PR do not count", () => {
+    const note = (id: number, prId: number, o: Partial<NoteDto> = {}, state: string | null = "OPEN") =>
+      ({ id, createdAt: id, state: "kept", ref: { project: "PROJ", repo: "app", prId, title: "T", state }, ...o }) as NoteDto;
+    expect(notedPr([note(1, 12)], app)).toBe(12);
+    expect(notedPr([note(1, 12)], { project: "proj", repo: "APP" })).toBe(12);
+    expect(notedPr([note(1, 12)], lib)).toBeNull();
+    expect(notedPr([note(1, 12, { state: "proposed" })], app)).toBeNull();
+    for (const s of ["MERGED", "DECLINED", "MISSING", null]) expect(notedPr([note(1, 12, {}, s)], app)).toBeNull();
+    expect(notedPr([note(1, 12), note(2, 9)], app)).toBe(9);
+    expect(notedPr([note(1, 12), note(2, 9, {}, "MERGED"), note(3, 5, { ref: null })], app)).toBe(12);
+    expect(readAt({ rule: "default", override: null }, 12)).toEqual({ branch: null, pr: 12, text: "PR #12" });
+    expect(readAt({ rule: "default", override: "dev" }, 12)).toEqual({ branch: "dev", pr: null, text: "dev" });
   });
 
   test("every rule has a name, and the sentence form keeps the rest of the name", () => {

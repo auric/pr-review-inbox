@@ -3,7 +3,8 @@
 
 // Linked repositories (docs/plans/review-v2/linked-repos.md sections 7.1 and 8): the rule names, the edits of the Settings list, the
 // choices of its search field, and the value of each PR view line.
-import type { PrReadRepoDto, ReadRepo, ReadRule } from "../../shared/dto";
+import type { NoteDto, PrReadRepoDto, ReadRepo, ReadRule } from "../../shared/dto";
+import { notedRefs } from "../../shared/noted-pr";
 import { type RepoChoice, repoChoices } from "../tasks/model";
 
 // The rule jiraKey reads the task IDs of the PR (pr_task), which Settings > Task IDs finds.
@@ -55,7 +56,19 @@ export function readEmpty(text: string, self: string, list: ReadRepo[]): string 
 // The rule name inside a sentence. Only the first letter changes, so "ID" stays.
 export const ruleText = (rule: ReadRule) => RULE_NAME[rule].charAt(0).toLowerCase() + RULE_NAME[rule].slice(1);
 
-// The value of a PR view line: the branch picked for this PR, or the rule.
-export function readAt(r: Pick<PrReadRepoDto, "rule" | "override">): { branch: string | null; text: string } {
-  return r.override !== null ? { branch: r.override, text: r.override } : { branch: null, text: ruleText(r.rule) };
+// The open PR of a linked repository that the newest kept note names. null: none. A suggestion does not count. The run reads the state
+// again, so a PR that merged since the last read does not decide there.
+export const notedPr = (notes: readonly NoteDto[], r: { project: string; repo: string }): number | null =>
+  notedRefs(
+    notes.filter((n) => n.state === "kept"),
+    r,
+  ).find((x) => x.state === "OPEN")?.prId ?? null;
+
+// The value of a PR view line: the branch picked for this PR, else the open PR of a note, else the rule. noted: notedPr.
+export function readAt(
+  r: Pick<PrReadRepoDto, "rule" | "override">,
+  noted: number | null = null,
+): { branch: string | null; pr: number | null; text: string } {
+  if (r.override !== null) return { branch: r.override, pr: null, text: r.override };
+  return { branch: null, pr: noted, text: noted === null ? ruleText(r.rule) : `PR #${noted}` };
 }

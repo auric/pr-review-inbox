@@ -5,7 +5,8 @@
 // changes of the routes, and the PR links. Only kept notes reach a run (context-files.ts notesFile).
 import type { Database } from "bun:sqlite";
 import type { NoteCreateInput, NoteDto, NoteRef, NoteUpdateInput } from "../../shared/dto";
-import { foldCase, isMe } from "../../shared/me";
+import { isMe } from "../../shared/me";
+import { notedRefs, sameRepo } from "../../shared/noted-pr";
 import type { NoteProposal } from "../../shared/review";
 import { byThread, type TurnMsg } from "../../shared/turn";
 import type { PrRef, PullRequest } from "../../shared/types";
@@ -268,9 +269,7 @@ async function resolveLink(
 ): Promise<Link | { status: 400 | 404; error: string }> {
   const project = ref.project ?? pr.project;
   const repo = ref.repo ?? pr.repo;
-  // Bitbucket project keys and repository slugs ignore case.
-  if (foldCase(project) === foldCase(pr.project) && foldCase(repo) === foldCase(pr.repo) && ref.prId === pr.pr_id)
-    return { status: 400, error: "A note cannot wait for its own PR." };
+  if (sameRepo({ project, repo }, pr) && ref.prId === pr.pr_id) return { status: 400, error: "A note cannot wait for its own PR." };
   const base = { project, repo, prId: ref.prId };
   const stored = db.query(NOTE_SQL.stored).get(base) as { title: string | null; state: string | null } | null;
   if (stored) return { ...base, title: stored.title, state: refState(stored.state), checkedAt: now };
@@ -284,27 +283,75 @@ async function resolveLink(
   }
 }
 
+// Reads one linked PR and stores its title and state in the notes ids. A 404 stores MISSING and gives null. Another failure throws.
+async function readLink(db: Database, ids: readonly number[], l: Link, read: NonNullable<ReadPr>, now: number, signal?: AbortSignal) {
+  const save = (title: string | null, state: RefState | null) => {
+    for (const id of ids) db.query(NOTE_SQL.refreshed).run({ id, title, state, now });
+  };
+  try {
+    const p = await within(read({ project: l.project, repo: l.repo, id: l.prId }), signal);
+    save(p.title, refState(p.state));
+    return p;
+  } catch (e) {
+    if (!notFound(e)) throw e;
+    save(null, "MISSING");
+    return null;
+  }
+}
+
+// A PR of a linked repository that a kept note names. head: its source head. error: the failure of the read, or null.
+export type NotedPr = {
+  project: string;
+  repo: string;
+  prId: number;
+  title: string | null;
+  open: boolean;
+  head: string | null;
+  error: unknown;
+};
+
+// docs/plans/review-v2/linked-repos.md section 8: the PRs of repos that the kept notes of pr name, per repository the newest note first.
+// Each call reads every PR again, without LINK_AGE_MS and LINK_READS, because the state picks the commit of a read copy.
+export async function notedPrs(
+  db: Database,
+  pr: number,
+  repos: readonly { project: string; repo: string }[],
+  read: ReadPr,
+  now: number,
+  signal: AbortSignal,
+): Promise<NotedPr[]> {
+  const kept = keptNotes(db, pr);
+  const links = repos.flatMap((r) => notedRefs(kept, r).map((l) => ({ r, l: l as Link })));
+  return Promise.all(
+    links.map(async ({ r, l }) => {
+      const ids = kept.filter((n) => n.ref?.prId === l.prId && sameRepo(n.ref, r)).map((n) => n.id);
+      const out = { project: r.project, repo: r.repo, prId: l.prId, title: l.title, open: false, head: null, error: null };
+      try {
+        if (!read) throw new Error("no Bitbucket connection");
+        const p = await readLink(db, ids, l, read, now, signal);
+        return p ? { ...out, title: p.title, open: p.state === "OPEN", head: p.sourceHead } : out;
+      } catch (error) {
+        return { ...out, error };
+      }
+    }),
+  );
+}
+
 // Reads the links older than LINK_AGE_MS, at most LINK_READS. A 404 gives MISSING. Another failure keeps the old state.
 // Without Bitbucket, a stored pull_request row gives the state. signal: the deadline of the caller.
 export async function refreshLinks(db: Database, pr: number, read: ReadPr, now: number, signal?: AbortSignal) {
   for (const r of db.query(NOTE_SQL.stale).all({ pr, before: now - LINK_AGE_MS }) as NoteRow[]) {
     if (signal?.aborted) return;
     const l = linkOf(r) as Link;
-    const save = (title: string | null, state: RefState | null) => db.query(NOTE_SQL.refreshed).run({ id: r.id, title, state, now });
     if (!read) {
       const s = db.query(NOTE_SQL.stored).get({ project: l.project, repo: l.repo, prId: l.prId }) as {
         title: string | null;
         state: string;
       } | null;
-      if (s) save(s.title, refState(s.state));
+      if (s) db.query(NOTE_SQL.refreshed).run({ id: r.id, title: s.title, state: refState(s.state), now });
       continue;
     }
-    try {
-      const p = await within(read({ project: l.project, repo: l.repo, id: l.prId }), signal);
-      save(p.title, refState(p.state));
-    } catch (e) {
-      if (notFound(e)) save(null, "MISSING");
-    }
+    await readLink(db, [r.id], l, read, now, signal).catch(() => null);
   }
 }
 

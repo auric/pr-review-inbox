@@ -12,6 +12,7 @@ import {
   WAITS_BAD,
   WAITS_NO_SERVER,
   WAITS_OTHER_SERVER,
+  waitsFill,
   waitsText,
 } from "../../src/web/pr/notes-model";
 import { buildThreads } from "../../src/web/pr/threads";
@@ -101,5 +102,39 @@ describe("notes model", () => {
     expect(waitsText({ ...own, prId: 45 }, own)).toBe("45");
     expect(waitsText({ project: "OTHER", repo: "api", prId: 3 }, own)).toBe("OTHER/api#3");
     expect(chipText({ project: "proj", repo: "REPO", prId: 45, title: null, state: null }, own)).toBe("PR #45");
+  });
+
+  test("a PR link in the note text fills the empty field until the user changes the field", () => {
+    const base = "https://git.example.test/bb";
+    const url = (n: number, repo = "api") => `${base}/projects/OTHER/repos/${repo}/pull-requests/${n}`;
+    const self = { ...own, prId: 2 };
+    const fill = (text: string, o: { field?: string; was?: string; waits?: string; touched?: boolean; base?: string | null } = {}) =>
+      waitsFill(
+        o.field ?? "",
+        text,
+        { text: o.was ?? "", waits: o.waits ?? "" },
+        o.touched ?? false,
+        self,
+        o.base === undefined ? base : o.base,
+      );
+    expect(fill(`Ship after ${url(45)}.`)).toBe("OTHER/api#45");
+    expect(fill(`(see ${url(45)}/overview), then go`)).toBe("OTHER/api#45");
+    expect(fill(`[the rename](${url(45)})`)).toBe("OTHER/api#45");
+    expect(fill(`${base}/projects/PROJ/repos/repo/pull-requests/45`)).toBe("45");
+    // Typing the number digit by digit updates the filled value.
+    expect(fill(url(45), { field: "OTHER/api#4" })).toBe("OTHER/api#45");
+    expect(fill("No link", { field: "OTHER/api#45" })).toBe("");
+    // The first link to another PR of this server counts. The server refuses a wait for the own PR.
+    expect(fill(`${base}/projects/PROJ/repos/repo/pull-requests/2 and ${url(3)}`)).toBe("OTHER/api#3");
+    for (const t of ["PROJ/api#3", "https://elsewhere.example.test/projects/OTHER/repos/api/pull-requests/3", `${base}/projects/OTHER`])
+      expect(fill(t)).toBe("");
+    expect(fill(url(3), { base: null })).toBe("");
+    // A typed value and a cleared field stay.
+    expect(fill(url(3), { field: "77", touched: true })).toBe("77");
+    expect(fill(url(3), { field: "", touched: true })).toBe("");
+    // An edit of a stored note: a stored wait stays, and a link that the text already had fills nothing.
+    expect(fill(url(3), { field: "77", waits: "77" })).toBe("77");
+    expect(fill(`${url(3)} soon`, { was: url(3) })).toBe("");
+    expect(fill(url(4), { was: url(3) })).toBe("OTHER/api#4");
   });
 });

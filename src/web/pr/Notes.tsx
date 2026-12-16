@@ -18,7 +18,7 @@ import { useMeta } from "../meta";
 import { replyKey } from "../review/data";
 import type { Focus } from "../review/useReview";
 import { useSettings } from "../shell/data";
-import { chipText, fromText, parseWaitsFor, THREAD_DELETED, WAITS_HELP, type WaitsFor, waitsText } from "./notes-model";
+import { chipText, fromText, parseWaitsFor, THREAD_DELETED, WAITS_HELP, type WaitsFor, waitsFill, waitsText } from "./notes-model";
 import type { ThreadModel } from "./threads";
 
 const param = (id: number) => ({ param: { id: String(id) } });
@@ -96,7 +96,7 @@ type Edit = { id: number | "new"; opener: string };
 // pr, own: the PR and its repository. threads: the threads of the PR, for the "From the thread of" line. jump: opens and focuses a thread.
 export function Notes(props: {
   pr: number;
-  own: { project: string; repo: string };
+  own: { project: string; repo: string; prId: number };
   threads: readonly ThreadModel[];
   jump: (thread: number) => void;
   announce: (text: string) => void;
@@ -399,7 +399,7 @@ function Deleted(props: { n: NoteDto; busy: boolean; undo: () => void; error: Re
 function NoteBox(props: {
   text: string;
   waits: string;
-  own: { project: string; repo: string };
+  own: { project: string; repo: string; prId: number };
   baseUrl: string | null;
   busy: boolean;
   error: string | null;
@@ -410,6 +410,7 @@ function NoteBox(props: {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(props.text);
   const [pr, setPr] = useState(props.waits);
+  const touched = useRef(false);
   useEffect(() => {
     const ta = ref.current;
     ta?.focus();
@@ -445,7 +446,10 @@ function NoteBox(props: {
         rows={3}
         value={text}
         className="field-sizing-fixed min-h-[5em] resize-y bg-pane leading-normal"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setPr(waitsFill(pr, e.target.value, { text: props.text, waits: props.waits }, touched.current, props.own, props.baseUrl));
+        }}
         onKeyDown={keys}
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -462,7 +466,10 @@ function NoteBox(props: {
           value={pr}
           aria-invalid={!!bad || undefined}
           aria-describedby={bad ? `${id}-help ${id}-bad` : `${id}-help`}
-          onChange={(e) => setPr(e.target.value)}
+          onChange={(e) => {
+            touched.current = true;
+            setPr(e.target.value);
+          }}
           onKeyDown={keys}
         />
         <span id={`${id}-help`} className="text-xs text-muted-foreground">

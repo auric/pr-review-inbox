@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The linked repositories of a PR (docs/plans/review-v2/linked-repos.md section 8): one line per entry with the branch that its runs
-// read. The picker sets a branch for this PR, and "Use the rule" clears it. Only a set branch reads the forge, with one branch search.
+// read. The picker sets a branch for this PR, and "Use the rule" or "Use the note" clears it. The notes query gives the open PR of a note. Only a set branch reads the forge, with one branch search.
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleAlert, FolderGit2 } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useRef, useState } from "react";
@@ -17,21 +17,23 @@ import { read } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { useBranches } from "../tasks/data";
 import { branchesError, branchNote } from "../tasks/model";
-import { RULE_NAME, readAt, repoKey, ruleText } from "./read-repos";
+import { useNotes } from "./Notes";
+import { notedPr, RULE_NAME, readAt, repoKey, ruleText } from "./read-repos";
 
 export function ReadRepos({ pr, read: list }: { pr: PrRow; read: PrReadRepoDto[] }) {
   const runner = useMeta().data?.runner.short ?? "";
+  const notes = useNotes(pr.id).data ?? [];
   if (!list.length) return null;
   return (
     <ul aria-label={`Repositories ${runner} may read`} className="m-0 grid list-none gap-0.5 p-0 text-sm text-ink-2">
       {list.map((r) => (
-        <ReadLine key={repoKey(r)} pr={pr} r={r} />
+        <ReadLine key={repoKey(r)} pr={pr} r={r} noted={notedPr(notes, r)} />
       ))}
     </ul>
   );
 }
 
-function ReadLine({ pr, r }: { pr: PrRow; r: PrReadRepoDto }) {
+function ReadLine({ pr, r, noted }: { pr: PrRow; r: PrReadRepoDto; noted: number | null }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,8 @@ function ReadLine({ pr, r }: { pr: PrRow; r: PrReadRepoDto }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const key = repoKey(r);
-  const at = readAt(r);
+  const at = readAt(r, noted);
+  const use = noted === null ? "Use the rule" : "Use the note";
   const id = `read-${key}`.replace(/[^A-Za-z0-9_-]/g, "_");
   const put = async (branch: string | null) => {
     setBusy(true);
@@ -91,16 +94,22 @@ function ReadLine({ pr, r }: { pr: PrRow; r: PrReadRepoDto }) {
           <ChevronDown aria-hidden className="size-3.5 shrink-0" />
         </PopoverTrigger>
         <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)]" initialFocus={search}>
-          <BranchSearch id={id} r={r} input={search} busy={busy} error={error} onPick={(b) => void pick(b)} />
+          <BranchSearch id={id} r={r} noted={noted} input={search} busy={busy} error={error} onPick={(b) => void pick(b)} />
         </PopoverContent>
       </Popover>
+      {at.pr !== null && (
+        <>
+          {" "}
+          <span className="text-muted-foreground">(from your note)</span>
+        </>
+      )}
       {at.branch && (
         <>
           {" "}
           <span className="text-muted-foreground">(picked for this pull request)</span>{" "}
-          <Hint label={`Use the rule: ${RULE_NAME[r.rule]}`}>
-            <Button variant="ghost" size="xs" aria-label={`Use the rule for ${key}`} onClick={() => void clear()}>
-              Use the rule
+          <Hint label={`${use}: ${noted === null ? RULE_NAME[r.rule] : `PR #${noted}`}`}>
+            <Button variant="ghost" size="xs" aria-label={`${use} for ${key}`} onClick={() => void clear()}>
+              {use}
             </Button>
           </Hint>
         </>
@@ -120,6 +129,7 @@ function ReadLine({ pr, r }: { pr: PrRow; r: PrReadRepoDto }) {
 function BranchSearch(props: {
   id: string;
   r: PrReadRepoDto;
+  noted: number | null;
   input: RefObject<HTMLInputElement | null>;
   busy: boolean;
   error: string | null;
@@ -151,7 +161,8 @@ function BranchSearch(props: {
           Branch of <span translate="no">{key}</span> for this pull request
         </PopoverTitle>
         <PopoverDescription>
-          Runs of this pull request read the head of the branch you pick. Without a pick, the rule applies: {ruleText(r.rule)}.
+          Runs of this pull request read the head of the branch you pick. Without a pick,{" "}
+          {props.noted === null ? `the rule applies: ${ruleText(r.rule)}` : `they read PR #${props.noted}, which your note names`}.
         </PopoverDescription>
       </PopoverHeader>
       <Input

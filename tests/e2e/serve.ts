@@ -585,6 +585,11 @@ const multi = await taskRepoSet(claudeDir, fake, "PROJ1", {
   app: { "README.md": "# App\n", "src/app.ts": "export const app = 1;\n" },
   lib: { "lib.c": "int lib = 1;\n" },
 });
+// linked-repos.md section 8.1: an open PR of PROJ1/app from a fork. Only its pull request ref holds the source head.
+const APP_PR = makePr("PROJ1", "app", 12, "Rename the export call", alex, "UNAPPROVED");
+APP_PR.pr.fromRef.latestCommit = await multi.app.commit({ "src/app.ts": "export const renamed = 1;\n" }, {}, multi.app.base);
+await multi.app.g(["update-ref", "refs/pull-requests/12/from", APP_PR.pr.fromRef.latestCommit]);
+fake.routes[key("GET", APP_PR.path)] = { status: 200, body: APP_PR.pr };
 // Linked repositories (docs/plans/review-v2/linked-repos.md section 7.2): PROJ1/retired is in the list of readable repositories, but its
 // repository GET gives 404, as for a repository removed after the list read. So Add gives the 409 sentence. It cannot take a push, so
 // the Build form does not list it.

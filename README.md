@@ -194,7 +194,7 @@ The post confirm lists the drafts that cannot post now in groups by reason: out 
 
 ### PR notes
 
-The Notes block under the description holds your notes for the pull request, such as "No retry in the client" or "Ship after the scheduler PR". "Add a note" opens a box with an optional "Waits for PR" field. It takes a number such as 45, "PROJ/repo#45" for a pull request of another repository, or a pull request link of your Bitbucket server. A note has no length limit, and a pull request can hold any number of notes. A linked PR shows a chip with its state: open, merged, declined, or not found. Delete asks no confirm and offers Undo for 10 seconds. Claude reads your notes before each review, reply, fix, and Ask run, and follows them. It says so when the code or a newer message contradicts a note.
+The Notes block under the description holds your notes for the pull request, such as "No retry in the client" or "Ship after the scheduler PR". "Add a note" opens a box with an optional "Waits for PR" field. It takes a number such as 45, "PROJ/repo#45" for a pull request of another repository, or a pull request link of your Bitbucket server. When the note text holds such a link, the app fills the empty field with it, and you can clear it. A note has no length limit, and a pull request can hold any number of notes. A linked PR shows a chip with its state: open, merged, declined, or not found. Delete asks no confirm and offers Undo for 10 seconds. Claude reads your notes before each review, reply, fix, and Ask run, and follows them. It says so when the code or a newer message contradicts a note.
 
 ![The Notes block with a kept note that waits for a merged PR, and a suggestion with Keep, Edit, and Dismiss](docs/screenshots/notes.webp)
 
@@ -446,6 +446,8 @@ Each entry has a branch rule: the default branch, the same branch name as the pu
 ![Settings, Instructions and linked repositories: Repositories Claude may read, with the branch rule of each entry](docs/screenshots/settings-read-repos.webp)
 
 The pull request view shows one line per linked repository, such as "PROJ1/app at: same branch name as the pull request". Select the value to search the branches and pick one for this pull request only. "Use the rule" goes back to the rule. The run log footer names each copy with its branch and commit.
+
+When your pull request waits for an open pull request of a linked repository, add a note with "Waits for PR". Runs then read the code of that pull request, also when it comes from a fork. The line shows "PROJ1/app at: PR #12 (from your note)". The app tells Claude that the pull request is not merged. A branch that you pick for this pull request still wins. When the pull request is merged or declined, runs use the rule again. With two open ones, the newest note wins.
 
 ![The pull request header with a branch picked for one linked repository](docs/screenshots/pr-read-repos.webp)
 

@@ -182,6 +182,7 @@ import {
   fixStateFile,
   historyFile,
   notesFile,
+  PEER_READ_MS,
   planSection,
   postedFile,
   prContextFile,
@@ -241,7 +242,7 @@ import {
   verdictRun,
 } from "./judge";
 import { languagesOf, withLanguages } from "./languages";
-import { liveThreads, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
+import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
 import { loadPrContext } from "./pr-context";
 import {
   buildAskPrompt,
@@ -825,15 +826,30 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     return subs;
   }
 
+  // linked-repos.md section 8: the PRs of the linked repositories that the kept notes name. Call it before prContext, so notes.md shows
+  // the same states as the copies. A failed read stays in its entry, and Cancel ends the wait.
+  async function notedLinks(j: Job, pr: Heads): Promise<NotedPr[]> {
+    const list = readRepos(j.db, pr.project, pr.repo);
+    if (!list.length) return [];
+    j.abort = new AbortController();
+    try {
+      const provider = await settings.provider().catch(() => null);
+      const signal = AbortSignal.any([j.abort.signal, AbortSignal.timeout(PEER_READ_MS)]);
+      return await notedPrs(j.db, j.pr, list, provider ? (ref) => provider.getPullRequest(ref) : null, now(), signal);
+    } finally {
+      j.abort = undefined;
+    }
+  }
+
   // docs/plans/review-v2/linked-repos.md section 7.3: the read copies of a PR run. A PR repository without entries reads nothing, so the
   // run keeps its snapshot and its prompt (LD6). signal: Cancel, which throws. Section 8: the rules read the source branch, the task
   // keys, and the overrides of the PR.
-  async function linkedCopies(j: Job, pr: Heads, signal: AbortSignal) {
+  async function linkedCopies(j: Job, pr: Heads, noted: NotedPr[], signal: AbortSignal) {
     const list = readRepos(j.db, pr.project, pr.repo);
     if (!list.length) return null;
     const provider = () => settings.provider().catch(() => null);
     const keys = (j.db.query(SQL.tasks).all({ pr: j.pr }) as PrTask[]).map((t) => t.key);
-    const facts = { source: pr.source_branch, keys, refs: readRefs(j.db, j.pr) };
+    const facts = { source: pr.source_branch, keys, refs: readRefs(j.db, j.pr), noted };
     return readCopies({ dataDir, provider, remote: taskRemote, timeoutMs: RUN_TIMEOUT_MS }, list, signal, facts);
   }
 
@@ -1304,6 +1320,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           ]
         : []),
     ];
+    const linkedPrs = await notedLinks(j, pr);
+    if (j.cancelled) return cancelled();
     const ctx = await prContext(j, pr);
     if (ctx) extra.push(ctx.file);
     // stacked-prs.md section 5.4: only a review run with a parent gets the parent fetch and PARENT_BASE.
@@ -1313,7 +1331,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     let read: Awaited<ReturnType<typeof linkedCopies>> = null;
     try {
       if (j.cancelled) return cancelled();
-      read = await linkedCopies(j, pr, j.abort.signal);
+      read = await linkedCopies(j, pr, linkedPrs, j.abort.signal);
       ws = await prepareWorkspace({
         dataDir,
         runId: String(j.id),
@@ -2254,11 +2272,12 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!c.ok) return failure(c.kind === "auth" ? "auth" : "process", c.message);
     if (j.cancelled) return cancelledEnding();
     await prune();
+    const linkedPrs = await notedLinks(j, pr);
     j.abort = new AbortController();
     let read: Awaited<ReturnType<typeof linkedCopies>> = null;
     try {
       if (j.cancelled) return cancelledEnding();
-      read = await linkedCopies(j, pr, j.abort.signal);
+      read = await linkedCopies(j, pr, linkedPrs, j.abort.signal);
       held.ws = await prepareWorkspace({
         dataDir,
         runId: String(j.id),

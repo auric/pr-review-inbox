@@ -3,15 +3,13 @@
 
 // The words of the Notes block (docs/plans/review-v2/spec.md section 2.7). No DOM access, so bun test runs them directly.
 import type { NoteDto, NoteRef } from "../../shared/dto";
-import { foldCase } from "../../shared/me";
+import { sameRepo } from "../../shared/noted-pr";
 import { parsePrUrl } from "../../shared/pr-url";
 import type { ThreadModel } from "./threads";
 
 const STATE: Record<NonNullable<NoteRef["state"]>, string> = { OPEN: "open", MERGED: "merged", DECLINED: "declined", MISSING: "not found" };
 
 type Own = { project: string; repo: string };
-// The forge ignores case in project keys and repository slugs.
-const sameRepo = (r: Own, own: Own) => foldCase(r.project) === foldCase(own.project) && foldCase(r.repo) === foldCase(own.repo);
 
 // "PR #45 merged". own: the repository of this PR. A link to another repository names it.
 export function chipText(r: NoteRef, own: Own): string {
@@ -70,4 +68,31 @@ export function parseWaitsFor(input: string, own: Own, baseUrl: string | null): 
     }
   } else return { error: WAITS_BAD };
   return { ref: sameRepo(r, own) ? { prId: r.prId } : r };
+}
+
+// The field text for the first link in a note text to another PR of the connected server. Empty: no such link.
+function linkIn(text: string, own: Own & { prId: number }, baseUrl: string | null): string {
+  for (const [url] of text.matchAll(/https?:\/\/[^\s<>"'()[\]]+\/pull-requests\/\d+(?!\w)/gi)) {
+    const r = parseWaitsFor(url, own, baseUrl);
+    // The server refuses a note that waits for its own PR.
+    if ("ref" in r && r.ref && (r.ref.project || r.ref.prId !== own.prId))
+      return waitsText({ project: own.project, repo: own.repo, ...r.ref }, own);
+  }
+  return "";
+}
+
+// The field after an edit of the note text: it follows a PR link that the edit brings in. first: the text and the field when the box
+// opened. touched: the user changed the field, so the app never fills it again. A link that the stored note already had fills nothing,
+// because the user can have cleared the field before.
+export function waitsFill(
+  field: string,
+  text: string,
+  first: { text: string; waits: string },
+  touched: boolean,
+  own: Own & { prId: number },
+  baseUrl: string | null,
+): string {
+  if (touched || first.waits) return field;
+  const link = linkIn(text, own, baseUrl);
+  return link === linkIn(first.text, own, baseUrl) ? "" : link;
 }
