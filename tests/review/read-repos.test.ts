@@ -1076,7 +1076,7 @@ describe("the open PR of a kept note picks the copy", () => {
       const link = { project: "PROJ", repo: "app", prId: pr.id, title: pr.title, state: "OPEN" as const, checkedAt: null };
       const line = async () => {
         const { d, recs } = await w.done(() => w.review.review(w.db, w.pr), { fixture: w.result(REVIEW_RESULT) });
-        return { text: d.run.related?.[0]?.text, rec: recs[0] as Rec };
+        return { text: d.run.related?.find((x) => x.label === READ_LABEL)?.text, rec: recs[0] as Rec };
       };
       // An undecided suggestion.
       const [id] = storeProposals(w.db, w.pr, null as unknown as number, [{ text: "Wait for the rename.", thread: 101, ref: link }], 1);

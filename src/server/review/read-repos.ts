@@ -14,7 +14,7 @@ import { ForgeError } from "../bitbucket/client";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { ADDED_ROOT, baseOf, type RepoDeps, type RepoProvider, readGitlinks } from "../tasks/repos";
 import { git } from "./git";
-import { type NotedPr, within } from "./notes";
+import { NOTED_PRS_MAX, type NotedPr, within } from "./notes";
 import { type ContextFile, fetchInto, gitSetup, longData, noUrl, REF, type SnapshotRepo, WorkspaceError } from "./workspace";
 
 export const REPOS_FILE = "repos.md";
@@ -42,7 +42,14 @@ export type ReadDeps = Pick<RepoDeps, "dataDir" | "remote"> & { provider: () => 
 
 // Section 8: the facts of the PR that the rules read. source: the source branch. keys: the task keys of pr_task. refs: the overrides
 // of the PR, keyed by project/slug. noted: the PRs of the kept notes, as notes.ts notedPrs reads them at the run start.
-export type ReadPr = { source: string | null; keys: readonly string[]; refs: ReadonlyMap<string, string>; noted: readonly NotedPr[] };
+// background: the run gets context/noted-prs.md, so the fetch of the copy also brings the commits of its diffs.
+export type ReadPr = {
+  source: string | null;
+  keys: readonly string[];
+  refs: ReadonlyMap<string, string>;
+  noted: readonly NotedPr[];
+  background?: boolean;
+};
 const NO_PR: ReadPr = { source: null, keys: [], refs: new Map(), noted: [] };
 
 // One listed repository. branch and commit: the copy. reason: why the run has no copy. gitlinks: the empty submodule folders of the
@@ -58,6 +65,8 @@ export type ReadCopy = ReadRepo & {
   why: string[];
   pr: NotedPr | null;
   lacks: NotedPr[];
+  // The fetched commits of open noted PRs, for the diffs of context/noted-prs.md. target: the head of the target branch.
+  heads?: { prId: number; cache: string; head: string; target: string }[];
 };
 type Head = { cache: string; commit: string };
 
@@ -174,13 +183,30 @@ export async function readCopies(
       if (!p) throw new WorkspaceError("Configure the Bitbucket URL and token first.");
       await within(p.repository(e.project, e.repo), signal);
       const remote = await within(deps.remote(e.project, e.repo), signal);
-      const fetchHead = async (from: string, ref: string, name: string): Promise<Head> => {
-        const cache = await fetchInto(dataDir, e.project, e.repo, remote, [`+${from}:${ref}`], long);
+      const commitOf = async (cache: string, ref: string, name: string) => {
         const commit = (await git([`--git-dir=${cache}`, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env, ...long })).trim();
         if (!HASH.test(commit)) throw new WorkspaceError(`${name} has no commit.`);
-        return { cache, commit };
+        return commit;
       };
-      const noted = pr.noted.filter((n) => sameRepo(n, e));
+      let noted = pr.noted.filter((n) => sameRepo(n, e));
+      let also = noted.flatMap((n) => {
+        const target = n.pull?.targetBranch ?? "";
+        return pr.background && n.open && REF.test(`refs/heads/${target}`) && !target.startsWith("-") ? [{ prId: n.prId, target }] : [];
+      });
+      const fetchHead = async (from: string, ref: string, name: string): Promise<Head> => {
+        const own = `+${from}:${ref}`;
+        const more = also
+          .slice(0, NOTED_PRS_MAX)
+          .flatMap((a) => [`+refs/pull-requests/${a.prId}/from:${readPrRef(a.prId)}`, `+refs/heads/${a.target}:${readRef(a.target)}`]);
+        const get = (specs: string[]) => fetchInto(dataDir, e.project, e.repo, remote, specs, long);
+        const cache = await get([...new Set([own, ...more])]).catch((err) => {
+          if (!more.length || signal.aborted || (err instanceof WorkspaceError && err.stopped)) throw err;
+          // git refuses the whole fetch before any transfer when one ref is gone. The copy goes first.
+          also = [];
+          return get([own]);
+        });
+        return { cache, commit: await commitOf(cache, ref, name) };
+      };
       const fetchPr = (id: number) => fetchHead(`refs/pull-requests/${id}/from`, readPrRef(id), prName(id));
       const picked = await pick(p, e, pr, noted, fetchPr, c.why, signal);
       c.via = picked?.via ?? (c.why.length ? "default branch" : null);
@@ -197,6 +223,14 @@ export async function readCopies(
       const { cache, commit } = picked?.head ?? (await fetchHead(`refs/heads/${branch}`, readRef(branch), branch));
       c.gitlinks = (await readGitlinks(cache, env, commit)).map((l) => oneLine(l.path));
       c.commit = commit;
+      const heads: NonNullable<ReadCopy["heads"]> = [];
+      for (const { prId, target } of also.slice(0, NOTED_PRS_MAX)) {
+        const head = picked?.head && prName(prId) === branch ? commit : await commitOf(cache, readPrRef(prId), prName(prId));
+        heads.push({ prId, cache, head, target: await commitOf(cache, readRef(target), target) });
+      }
+      if (heads.length) c.heads = heads;
+      // A push after the read of the PR moves its head. The fetched head counts for the copy and for the diff.
+      noted = noted.map((n) => ({ ...n, head: heads.find((h) => h.prId === n.prId)?.head ?? n.head }));
       // The user can pick the branch of the PR, and the copy then holds the PR too.
       const holds = (n: NotedPr) => (picked?.head ? prName(n.prId) === branch : n.open && n.head === commit);
       c.pr = noted.find(holds) ?? null;

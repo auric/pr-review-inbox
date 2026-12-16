@@ -242,6 +242,7 @@ import {
   verdictRun,
 } from "./judge";
 import { languagesOf, withLanguages } from "./languages";
+import { notedBackground, notedRun } from "./noted-prs";
 import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
 import { loadPrContext } from "./pr-context";
 import {
@@ -780,7 +781,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       log(
         `Review run ${j.id} context: pr-context.md ${kb} KB, ${file.threads} threads${file.left ? ` (${file.left} left out)` : ""}, ${file.peers} other PRs, build ${c.build ? "read" : "not read"}${c.stack === null ? "" : `, stack: ${c.stack}`}; ${notes ? `notes.md ${c.notes.length} notes` : "no notes.md"}.`,
       );
-      return { file, notes, stack: c.input.stack, related };
+      return { file, notes, kept: c.notes, stack: c.input.stack, related };
     } finally {
       j.abort = undefined;
     }
@@ -849,8 +850,29 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!list.length) return null;
     const provider = () => settings.provider().catch(() => null);
     const keys = (j.db.query(SQL.tasks).all({ pr: j.pr }) as PrTask[]).map((t) => t.key);
-    const facts = { source: pr.source_branch, keys, refs: readRefs(j.db, j.pr), noted };
+    const facts = { source: pr.source_branch, keys, refs: readRefs(j.db, j.pr), noted, background: notedRun(j.kind, j.profile) };
     return readCopies({ dataDir, provider, remote: taskRemote, timeoutMs: RUN_TIMEOUT_MS }, list, signal, facts);
+  }
+
+  // spec.md section 2.8, "The noted PRs". Call it after linkedCopies: a linked repository gives its diff from the fetch of the copy.
+  // related: the parts that prContext stored. The submodule step writes the column again with them first.
+  async function background(
+    j: Job,
+    pr: Heads,
+    ctx: NonNullable<Awaited<ReturnType<typeof prContext>>>,
+    copies: ReadCopy[],
+    read: NotedPr[],
+    signal: AbortSignal,
+  ) {
+    const provider = notedRun(j.kind, j.profile) ? await settings.provider().catch(() => null) : null;
+    if (!provider) return null;
+    const me = settings.config()?.userSlug ?? null;
+    const noted = await notedBackground({ notes: ctx.kept, own: pr, me, dataDir, provider, remote, copies, read, signal });
+    if (!noted) return null;
+    ctx.related.push(...noted.related);
+    j.db.query(SQL.related).run({ id: j.id, json: JSON.stringify(ctx.related) });
+    log(`Review run ${j.id} noted PRs: ${noted.related.map((r) => r.text).join("; ")}.`);
+    return noted;
   }
 
   // Section 7.6: the run line parts and the log line. related_json writes replace the column, so the parts go after the stored ones.
@@ -1329,16 +1351,18 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // Cancel stops the fetch and `worktree add`. A large repository can take as long as the run may take.
     j.abort = new AbortController();
     let read: Awaited<ReturnType<typeof linkedCopies>> = null;
+    let notedBg: Awaited<ReturnType<typeof background>> = null;
     try {
       if (j.cancelled) return cancelled();
       read = await linkedCopies(j, pr, linkedPrs, j.abort.signal);
+      notedBg = ctx && (await background(j, pr, ctx, read?.copies ?? [], linkedPrs, j.abort.signal));
       ws = await prepareWorkspace({
         dataDir,
         runId: String(j.id),
         pr: toPullRequest(pr),
         comments: commentsOf(j.db, j.pr),
         remote: await remote({ project: pr.project, repo: pr.repo, id: pr.pr_id }),
-        files: [...files, ...extra, ...(read ? [reposFile(read.copies)] : [])],
+        files: [...files, ...extra, ...(notedBg ? [notedBg.file] : []), ...(read ? [reposFile(read.copies)] : [])],
         attachments,
         ...(carry && { since: carry.since }),
         ...(parentTarget !== undefined && { parentTarget }),
@@ -1404,6 +1428,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       goal: !!pr.description?.trim() || taskFile,
       prContext: !!ctx,
       notes: !!ctx?.notes,
+      ...(notedBg && { noted: true }),
+      ...(notedBg?.lacks && { notedLacks: true }),
       plan: plan !== null,
       // stacked-prs.md K3 and K18: no key without a stack.
       ...(ctx?.stack && {

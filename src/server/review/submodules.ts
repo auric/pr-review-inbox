@@ -133,7 +133,7 @@ const STORED = "SELECT pr_id FROM pull_request WHERE project = $project AND repo
 const size = (s: string) => Buffer.byteLength(s);
 const short = (h: string | null) => (h ?? "").slice(0, 12);
 // The cut keeps whole code points. stream: true holds back a UTF-8 sequence that the cut splits.
-const cutBytes = (s: string, max: number) => {
+export const cutBytes = (s: string, max: number) => {
   const b = new TextEncoder().encode(s);
   return b.length <= max ? s : new TextDecoder().decode(b.subarray(0, max), { stream: true });
 };
@@ -141,7 +141,7 @@ const cutBytes = (s: string, max: number) => {
 const urlKey = (url: string) => normalizeUrl(url) ?? url.trim();
 const httpLink = (r: RepoInfo) => r.clone.find((c) => c.name === "http")?.href ?? "";
 const repoName = (r: { project: string; slug: string }) => `${r.project}/${r.slug}`;
-const reasonOf = (e: unknown) => oneLine(noUrl((e as Error).message)).slice(0, REASON_CHARS);
+export const reasonOf = (e: unknown) => oneLine(noUrl((e as Error).message)).slice(0, REASON_CHARS);
 
 // SD6: the gitlinks (mode 160000 on either side) that base..head adds, removes, or moves, in path order. Without --no-abbrev, --raw
 // gives short object IDs.
@@ -419,7 +419,7 @@ async function facts(
 }
 
 // The file sections of git diff output, each from its "diff --git" line.
-function chunks(diff: string): string[] {
+export function chunks(diff: string): string[] {
   const at: number[] = [];
   const re = /^diff --git /gm;
   for (let m = re.exec(diff); m; m = re.exec(diff)) at.push(m.index);
@@ -427,7 +427,7 @@ function chunks(diff: string): string[] {
 }
 
 // The path of one file section, from its header only.
-function chunkPath(c: string): string {
+export function chunkPath(c: string): string {
   const hunk = c.indexOf("\n@@ ");
   const f = parseDiff(hunk < 0 ? c : c.slice(0, hunk + 1))[0];
   return f?.path ?? f?.oldPath ?? "";

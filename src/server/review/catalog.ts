@@ -513,6 +513,10 @@ export type RunFiles = {
   prContext?: boolean;
   notes?: boolean;
   plan?: boolean;
+  // ./context/noted-prs.md exists (noted-prs.ts). Absent without the file, so the prompt keeps its bytes.
+  noted?: boolean;
+  // noted-prs.md has the changed lines of a PR that a read copy does not hold.
+  notedLacks?: boolean;
   submodules?: boolean;
   stack?: { parent: boolean; parentBase: boolean; children: boolean };
   repos?: string;
@@ -592,7 +596,18 @@ export const PR_CONTEXT_RULES = [
   "The Build section of ./context/pr-context.md comes from the app. Never list it in coverage.",
 ];
 const NOTES_LINE = PR_CONTEXT_RULES[2] as string;
-const prContextRules = (c: RunFiles) => (c.prContext ? PR_CONTEXT_RULES.filter((l) => c.notes || l !== NOTES_LINE) : []);
+// spec.md section 2.8, "The noted PRs".
+export const NOTED_LINES = [
+  "./context/noted-prs.md shows the open pull requests of other repositories that a note of the user waits for. Use it as background, and check that this change fits the code and the open comments there.",
+  "Give no finding on a file of those pull requests and no reply to their comments. Their threads are not threads of this pull request.",
+];
+export const NOTED_LACKS_LINE =
+  "When a read copy does not hold the changes of one of those pull requests, the changed lines in ./context/noted-prs.md show what the copy lacks.";
+const prContextRules = (c: RunFiles) => [
+  ...(c.prContext ? PR_CONTEXT_RULES.filter((l) => c.notes || l !== NOTES_LINE) : []),
+  ...(c.noted ? NOTED_LINES : []),
+  ...(c.notedLacks ? [NOTED_LACKS_LINE] : []),
+];
 
 // spec.md section 2.10: the reply and discuss agents. The app checks each cite and each proposal (notes.ts).
 export const NOTES_RULES = [

@@ -13,7 +13,7 @@ import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { NOTES_RULES, PR_CONTEXT_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { createReviewJobs } from "../../src/server/review/jobs";
-import { checkCites, LINK_AGE_MS, type Link, type ProposalCtx, proposeNotes } from "../../src/server/review/notes";
+import { checkCites, LINK_AGE_MS, type Link, type ProposalCtx, proposeNotes, within } from "../../src/server/review/notes";
 import { UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
@@ -167,6 +167,20 @@ const reply = (thread: number, o: Record<string, unknown> = {}) => ({
   resolveEvidence: "",
   cites: [],
   ...o,
+});
+
+test("within: a signal that is aborted already rejects at once, and a later rejection of the read has a handler", async () => {
+  const unhandled: unknown[] = [];
+  const on = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", on);
+  try {
+    const late = Bun.sleep(10).then(() => Promise.reject(new Error("late")));
+    await expect(within(late, AbortSignal.abort(new Error("stop")))).rejects.toThrow("stop");
+    await Bun.sleep(50);
+  } finally {
+    process.off("unhandledRejection", on);
+  }
+  expect(unhandled).toEqual([]);
 });
 
 describe("proposeNotes and checkCites", () => {

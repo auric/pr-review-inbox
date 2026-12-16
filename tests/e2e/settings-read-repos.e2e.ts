@@ -235,14 +235,15 @@ test("PR view: an open PR of a note picks the read copy; the header follows each
   await line.getByRole("button", { name: "Use the note for PROJ1/app" }).click();
   await expect(line).toHaveText(/^PROJ1\/app at: PR #12 \(from your note\)$/);
 
-  // The run log names the PR.
+  // The run log names the PR: once as background of the note, once as the read copy.
   await control("claude", { stream: "tree" });
   await page.keyboard.press("Shift+R");
   await page.getByLabel("Your note").press("Control+Enter");
   await expect(page.locator("#runline [data-run-kind='review']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await page.keyboard.press("3");
-  await expect(page.getByRole("dialog", { name: "Review run log" }).locator("footer [data-run-related]")).toHaveText(
+  await expect(page.getByRole("dialog", { name: "Review run log" }).locator("footer [data-run-related]")).toHaveText([
+    /^PRs of your notes: PROJ1\/app#12(?!.*not read)/,
     /^Other repositories: PROJ1\/app at [0-9a-f]{7} \(PR #12\) · from your note$/,
-  );
+  ]);
   expect(await writes()).toEqual([]);
 });

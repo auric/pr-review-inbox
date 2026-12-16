@@ -299,6 +299,9 @@ async function readLink(db: Database, ids: readonly number[], l: Link, read: Non
   }
 }
 
+// The PRs that context/noted-prs.md holds at most.
+export const NOTED_PRS_MAX = 3;
+
 // A PR of a linked repository that a kept note names. head: its source head. error: the failure of the read, or null.
 export type NotedPr = {
   project: string;
@@ -308,6 +311,8 @@ export type NotedPr = {
   open: boolean;
   head: string | null;
   error: unknown;
+  // The PR as it was read. Absent without a successful read. noted-prs.ts uses it, so the run reads the PR one time.
+  pull?: PullRequest;
 };
 
 // docs/plans/review-v2/linked-repos.md section 8: the PRs of repos that the kept notes of pr name, per repository the newest note first.
@@ -329,7 +334,7 @@ export async function notedPrs(
       try {
         if (!read) throw new Error("no Bitbucket connection");
         const p = await readLink(db, ids, l, read, now, signal);
-        return p ? { ...out, title: p.title, open: p.state === "OPEN", head: p.sourceHead } : out;
+        return p ? { ...out, title: p.title, open: p.state === "OPEN", head: p.sourceHead, pull: p } : out;
       } catch (error) {
         return { ...out, error };
       }
@@ -358,7 +363,11 @@ export async function refreshLinks(db: Database, pr: number, read: ReadPr, now: 
 // Ends the wait on abort. The request itself ends at its client timeout.
 export function within<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return p;
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    // Nobody reads p, so its later rejection needs a handler.
+    p.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason);
     signal.addEventListener("abort", stop, { once: true });
