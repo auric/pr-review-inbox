@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Re-check of posted findings: a finding that Claude calls still open no longer gets a resolve proposal that says "The code of the finding is gone." The next re-check that finds the point still open removes such a card, unless you accepted or changed it.
 - Reviews: the button "Run setup" on each run line is now "Details", and the line "Run setup" in the review brief is now "Profile". Both work as before.
 - Reply drafts from a review: the app now looks for Claude's quote in the thread message that Claude names. The card shows "Quote found in message N." or "Quote not found in message N.", not "Unverified." "Resolve after posting" starts ticked only when the app found the quote. You can still tick it yourself. A reply draft from a talk shows its reason without "Unverified."
 - Write description: the chip "Description may be out of date" shows on your own pull request and on its task part row. It shows after new commits, or when a reviewer asks for a change to the PR text. Click it to write the text again, or click "Keep as is".

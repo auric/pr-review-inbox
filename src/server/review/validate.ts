@@ -406,30 +406,20 @@ export function validateEarlier(
 // ---------- Re-check of posted findings (docs/plans/review-v2/recheck-findings.md section 6.7) ----------
 
 // runHead: the head of the run that found the finding. The post anchors at that head.
-export type RecheckItem = { id: number; finding: StoredFinding; runHead: string };
-// reply: the trimmed reply of an invalid verdict, else empty. anchor: null when the code of the finding is not at the head.
-export type CheckedRecheck = {
-  id: number;
-  verdict: RecheckVerdict;
-  reason: string;
-  reply: string;
-  finding: StoredFinding;
-  anchor: Anchor | null;
-};
+export type RecheckItem = { id: number; runHead: string };
+// reply: the trimmed reply of an invalid verdict, else empty.
+export type CheckedRecheck = { id: number; verdict: RecheckVerdict; reason: string; reply: string };
 
 export const NO_RECHECK = "The re-check gave no verdict.";
 export const NO_NEWER_COMMIT = "No commit came after the post.";
 
 // One case per item. Each change of an entry writes one line to notChecked. These lines never make the run incomplete.
+// Only Claude gives outdated: a quote that does not match the file is no proof that the code is gone.
 // head: the PR head of the run.
-export function validateRechecked(
-  input: Pick<ValidateInput, "diff" | "newFiles" | "oldFiles"> & {
-    rechecked: readonly RecheckEntry[];
-    items: readonly RecheckItem[];
-    head: string;
-  },
-): { checked: CheckedRecheck[]; notChecked: string[] } {
-  const { anchor } = anchorer(input);
+export function validateRechecked(input: { rechecked: readonly RecheckEntry[]; items: readonly RecheckItem[]; head: string }): {
+  checked: CheckedRecheck[];
+  notChecked: string[];
+} {
   const ids = new Set(input.items.map((i) => i.id));
   const got = new Map<number, RecheckEntry>();
   const notChecked: string[] = [];
@@ -438,10 +428,8 @@ export function validateRechecked(
     else if (got.has(e.id)) notChecked.push(`Re-check entry for finding ${e.id} dropped: a second entry for the finding.`);
     else got.set(e.id, e);
   }
-  const checked = input.items.map(({ id, finding, runHead }): CheckedRecheck => {
+  const checked = input.items.map(({ id, runHead }): CheckedRecheck => {
     const e = got.get(id);
-    const a = anchor(finding);
-    const at = typeof a === "string" ? null : a;
     const reply = e?.verdict === "invalid" ? e.reply.trim() : "";
     const open = (why: string, reason: string) => {
       notChecked.push(why);
@@ -457,9 +445,7 @@ export function validateRechecked(
               e.reason,
             )
           : { verdict: e.verdict, reason: e.reason, reply };
-    if (v.verdict !== "open" || at !== null) return { id, ...v, finding, anchor: at };
-    notChecked.push(`Posted finding ${id}: open changed to outdated. ${CODE_GONE}`);
-    return { id, verdict: "outdated", reason: CODE_GONE, reply: "", finding, anchor: null };
+    return { id, ...v };
   });
   return { checked, notChecked };
 }

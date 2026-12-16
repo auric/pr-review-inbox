@@ -60,7 +60,7 @@ General comments stay out of scope. One general comment holds many items, and qu
 | unsure | The agent cannot decide. It gives open. | None. | None. | None. | Nothing new. |
 | fixed | The code changed after the post, and the problem is gone. | Reply draft with resolve. | The app text "Fixed at <short hash>. Thanks." (Q2 (b)). The hash is the head commit of the run: the phase checks ./repo at that commit (confirmed in WP-RK2). | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
 | invalid | The finding was wrong when the user posted it. | Reply draft with resolve. | AI text in the user's voice, at most three sentences, for example: "I checked this again. `path:line` already handles X. My earlier point was wrong. Thanks." | On, own thread. | "Reply draft · from the re-check" with the text, "Resolve after posting", and the proof line. |
-| outdated | The code that the finding names is gone. | Resolve proposal (Q3). | None. | Off. | "Resolve proposal · from the re-check" with the box unticked. |
+| outdated | Claude says that the code of the finding is gone (2026-12-16: only Claude gives this verdict, section 6.7). | Resolve proposal (Q3). | None. | Off. | "Resolve proposal · from the re-check" with the box unticked. |
 
 ### 4.3 Draft transitions at the run end
 
@@ -168,16 +168,18 @@ The read-only lead line, contextBlock, then these rules:
 
 ### 6.7 Validation (validate.ts validateRechecked)
 
-It uses the anchorer of validateEarlier. Each rule writes one line to coverage.notChecked:
+Each rule writes one line to coverage.notChecked:
 - An unknown ID or a second entry drops.
 - A missing entry reads as open.
-- open without an anchor at the head becomes outdated (as validate.ts:398).
+- open stays open, also when the quote of the finding is not at the head (changed on 2026-12-16, see below).
 - fixed when the PR head equals run_head of the finding becomes open. The post anchors at the run head (plan.ts:118, provider.ts:170-172), so no commit came after the post.
 - invalid with an empty reply, or a reply longer than MAX_NOTE, becomes open.
 
 The judge sets the run status before end() (judge.ts:263-267). So a re-check line never makes a run incomplete.
 
-As built (WP-RK1): validateRechecked takes the items with their run head and the PR head, and returns {checked, notChecked}. The caller adds notChecked to coverage.notChecked. The anchor rule runs last, so an entry that another rule changed to open can still become outdated. Every verdict except invalid gets an empty reply.
+As built (WP-RK1): validateRechecked takes the items with their run head and the PR head, and returns {checked, notChecked}. The caller adds notChecked to coverage.notChecked. Every verdict except invalid gets an empty reply.
+
+Change of 2026-12-16: the app no longer changes open to outdated. The old rule did this when the anchorer did not find the quote at the head. One edited word, a file that is too large or not readable, or a missing entry was enough. The card then said "The code of the finding is gone.", although Claude said that the problem is still open. The user could resolve a thread whose problem still exists. Claude gets the quote, the lines, and their commit in posted.md, and its rule for outdated covers moved code. So the prompt did not change. The next re-check that says open removes an untouched card of the old rule (table 4.3). validateEarlier keeps the rule, because a carried finding needs an anchor.
 
 ### 6.8 Failure
 

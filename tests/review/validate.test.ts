@@ -10,7 +10,6 @@ import { type DiffFile, parseDiff } from "../../src/server/review/diffmap";
 import {
   type AskedThread,
   anchorer,
-  CODE_GONE,
   MAX_FILE_CHARS,
   NO_NEWER_COMMIT,
   NO_RECHECK,
@@ -852,20 +851,10 @@ describe("answered questions (thread outcome section 9)", () => {
 describe("re-check of posted findings (recheck-findings.md section 6.7)", () => {
   const HEAD_SHA = "h".repeat(40);
   const OLD_SHA = "o".repeat(40);
-  const LIVE = F({ line: 10, anchorText: "const a10 = 100;" });
-  const GONE = F({ path: "src/gone.ts", line: 1, anchorText: "bye();" });
-  const item = (id: number, finding = LIVE, runHead = OLD_SHA): RecheckItem => ({ id, finding, runHead });
+  const item = (id: number, runHead = OLD_SHA): RecheckItem => ({ id, runHead });
   const E = (id: number, verdict: RecheckEntry["verdict"], reply = ""): RecheckEntry => ({ id, verdict, reason: `reason ${id}`, reply });
-  const check = (rechecked: RecheckEntry[], items: RecheckItem[]) =>
-    validateRechecked({
-      diff,
-      newFiles: new Map(Object.entries(HEAD)),
-      oldFiles: new Map(Object.entries(BASE)),
-      rechecked,
-      items,
-      head: HEAD_SHA,
-    });
-  const rows = (v: ReturnType<typeof check>) => v.checked.map((c) => [c.id, c.verdict, c.reason, c.reply, c.anchor?.line ?? null]);
+  const check = (rechecked: RecheckEntry[], items: RecheckItem[]) => validateRechecked({ rechecked, items, head: HEAD_SHA });
+  const rows = (v: ReturnType<typeof check>) => v.checked.map((c) => [c.id, c.verdict, c.reason, c.reply]);
 
   test("an unknown ID and a second entry drop; a missing entry reads as open", () => {
     const v = check([E(1, "fixed"), E(1, "open"), E(9, "fixed")], [item(1), item(2)]);
@@ -875,37 +864,28 @@ describe("re-check of posted findings (recheck-findings.md section 6.7)", () => 
       "Posted finding 2 has no re-check entry. It stays open.",
     ]);
     expect(rows(v)).toEqual([
-      [1, "fixed", "reason 1", "", 10],
-      [2, "open", NO_RECHECK, "", 10],
+      [1, "fixed", "reason 1", ""],
+      [2, "open", NO_RECHECK, ""],
     ]);
   });
 
-  test("open without an anchor at the head becomes outdated; fixed and outdated keep their verdict", () => {
-    const v = check([E(1, "open"), E(2, "fixed"), E(3, "outdated"), E(4, "open")], [item(1, GONE), item(2, GONE), item(3, GONE), item(4)]);
-    expect(v.notChecked).toEqual([`Posted finding 1: open changed to outdated. ${CODE_GONE}`]);
+  // The quote of the finding plays no part: recheck.test.ts pins a quote with one edited word.
+  test("open, fixed, and outdated keep the verdict and the reason of Claude", () => {
+    const v = check([E(1, "open"), E(2, "fixed"), E(3, "outdated")], [item(1), item(2), item(3)]);
+    expect(v.notChecked).toEqual([]);
     expect(rows(v)).toEqual([
-      [1, "outdated", CODE_GONE, "", null],
-      [2, "fixed", "reason 2", "", null],
-      [3, "outdated", "reason 3", "", null],
-      [4, "open", "reason 4", "", 10],
+      [1, "open", "reason 1", ""],
+      [2, "fixed", "reason 2", ""],
+      [3, "outdated", "reason 3", ""],
     ]);
-  });
-
-  test("a missing entry on gone code becomes open, then outdated, with one line per rule", () => {
-    const v = check([], [item(1, GONE)]);
-    expect(v.notChecked).toEqual([
-      "Posted finding 1 has no re-check entry. It stays open.",
-      `Posted finding 1: open changed to outdated. ${CODE_GONE}`,
-    ]);
-    expect(rows(v)).toEqual([[1, "outdated", CODE_GONE, "", null]]);
   });
 
   test("fixed when the PR head equals the run head of the finding becomes open", () => {
-    const v = check([E(1, "fixed"), E(2, "fixed")], [item(1, LIVE, HEAD_SHA), item(2, LIVE, OLD_SHA)]);
+    const v = check([E(1, "fixed"), E(2, "fixed")], [item(1, HEAD_SHA), item(2, OLD_SHA)]);
     expect(v.notChecked).toEqual([`Posted finding 1: fixed changed to open. ${NO_NEWER_COMMIT}`]);
     expect(rows(v)).toEqual([
-      [1, "open", NO_NEWER_COMMIT, "", 10],
-      [2, "fixed", "reason 2", "", 10],
+      [1, "open", NO_NEWER_COMMIT, ""],
+      [2, "fixed", "reason 2", ""],
     ]);
   });
 
@@ -925,9 +905,9 @@ describe("re-check of posted findings (recheck-findings.md section 6.7)", () => 
       `Posted finding 2: invalid changed to open. The reply is longer than ${MAX_NOTE} characters.`,
     ]);
     expect(rows(v).slice(0, 3)).toEqual([
-      [1, "open", "reason 1", "", 10],
-      [2, "open", "reason 2", "", 10],
-      [3, "invalid", "reason 3", "My point was wrong. Thanks.", 10],
+      [1, "open", "reason 1", ""],
+      [2, "open", "reason 2", ""],
+      [3, "invalid", "reason 3", "My point was wrong. Thanks."],
     ]);
     expect(v.checked[3]?.verdict).toBe("invalid");
   });

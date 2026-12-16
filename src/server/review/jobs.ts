@@ -230,7 +230,6 @@ import {
   type PlacedObligations,
   placeAnswers,
   placeObligations,
-  readBlobs,
   recheckTargets,
   type StoredRisk,
   salvaged,
@@ -1467,7 +1466,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // docs/plans/review-v2/recheck-findings.md section 6.2: the re-check runs once, before the folder of arm 2 exists, so no finder
     // gets posted.md.
     if (finder && j.posted.length) {
-      const cut = await recheckPhase(j, ws, { profile, context, input, folders, always, used, mcpServers, gitlinks: subs?.gitlinks });
+      const cut = await recheckPhase(j, ws, { profile, context, input, folders, always, used, mcpServers });
       if (cut) return cut;
     }
     // docs/plans/review-v2/thorough-review.md D1: arm 2 gets its snapshot and servers before either finder starts. An index sets the
@@ -1933,7 +1932,6 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       always: string[];
       used: McpUse[];
       mcpServers: Record<string, McpServerSpec>;
-      gitlinks?: Gitlinks;
     },
   ): Promise<Ending | null> {
     const { profile } = r;
@@ -2002,13 +2000,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         log(`Review run ${j.id}: the re-check result does not match its schema. ${issuesText(parsed.error.issues)}`);
         return failed("schema");
       }
-      const items = posted.map((p) => ({ id: p.id, finding: earlierItem(p).finding, runHead: p.run_head }));
-      const blobs = await readBlobs(
-        ws,
-        items.map((i) => i.finding),
-        r.gitlinks,
-      );
-      const v = validateRechecked({ rechecked: parsed.data.rechecked, items, head, diff: ws.diff, ...blobs });
+      const items = posted.map((p) => ({ id: p.id, runHead: p.run_head }));
+      const v = validateRechecked({ rechecked: parsed.data.rechecked, items, head });
       return set(v.checked, v.notChecked);
     } catch (e) {
       if (j.cancelled) return cancelledEnding();

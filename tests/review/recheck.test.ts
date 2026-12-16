@@ -477,7 +477,7 @@ describe("the re-check phase of a review run", () => {
 
       // Q2 (b): the app writes the reply of a fixed finding. Q3 (a): an outdated finding gets a resolve proposal with the box unticked.
       const byThread = new Map(replies(d).map((i) => [payload(i).thread, i]));
-      expect([...byThread.keys()].sort()).toEqual([9001, 9003, 9004]);
+      expect([...byThread.keys()].sort()).toEqual([9001, 9004]);
       const fixed = byThread.get(9001) as ReviewItemDto;
       expect([fixed.status, fixed.body]).toEqual(["new", `Fixed at ${h.s2.slice(0, 7)}. Thanks.`]);
       expect(payload(fixed)).toMatchObject({
@@ -490,25 +490,19 @@ describe("the re-check phase of a review run", () => {
         origin: "resolve",
         recheck: { verdict: "fixed" },
       });
-      // Section 6.7: line 20 went back, so the open verdict has no code at the head.
-      const gone = byThread.get(9003) as ReviewItemDto;
       const outdated = byThread.get(9004) as ReviewItemDto;
-      for (const [it, reason] of [
-        [gone, CODE_GONE],
-        [outdated, "The loop is gone."],
-      ] as const) {
-        expect([it.status, it.body]).toEqual(["new", ""]);
-        expect(payload(it)).toMatchObject({
-          action: "none",
-          judgement: null,
-          resolve: true,
-          resolveEvidence: reason,
-          resolveTick: false,
-          origin: "resolve",
-          recheck: { verdict: "outdated" },
-        });
-      }
-      expect(d.run.summary?.coverage.notChecked).toContain(`Posted finding ${at(20).id}: open changed to outdated. ${CODE_GONE}`);
+      expect([outdated.status, outdated.body]).toEqual(["new", ""]);
+      expect(payload(outdated)).toMatchObject({
+        action: "none",
+        judgement: null,
+        resolve: true,
+        resolveEvidence: "The loop is gone.",
+        resolveTick: false,
+        origin: "resolve",
+        recheck: { verdict: "outdated" },
+      });
+      // Section 6.7: line 20 went back, so its quote is not at the head. The open verdict stays and makes no proposal.
+      expect(d.run.summary?.coverage.notChecked.filter((l) => l.startsWith("Posted finding"))).toEqual([]);
       // The posted findings keep their status. Only the carried ones get a copy.
       expect(d.items.filter((i) => i.kind === "finding").map((i) => carriedOf(i)?.from)).toEqual([at(10).id, at(35).id]);
       expect(d.run.summary?.phases?.map((p) => p.name).slice(0, 2)).toEqual(["recheck", "find"]);
@@ -516,7 +510,7 @@ describe("the re-check phase of a review run", () => {
       // The user accepts the fixed proposal. An outdated proposal has no text, so it needs its tick before the accept.
       const act = (it: ReviewItemDto, body: object) => h.json<ReviewItemDto & { error?: string }>(`/api/items/${it.id}`, body);
       expect((await act(fixed, { action: "accept", revision: fixed.revision })).body.status).toBe("accepted");
-      const refused = await act(gone, { action: "accept", revision: gone.revision });
+      const refused = await act(outdated, { action: "accept", revision: outdated.revision });
       expect([refused.status, refused.body.error]).toEqual([400, "Write the reply first, or tick Resolve after posting."]);
       const ticked = (await act(outdated, { action: "resolve", revision: outdated.revision, resolve: true })).body;
       expect(payload(ticked).resolveTick).toBe(true);
@@ -525,6 +519,47 @@ describe("the re-check phase of a review run", () => {
       expect(plan.map((p) => [p.destination, p.body, p.resolve])).toEqual([
         [{ kind: "reply", parentId: 9004 }, "", 9004],
         [{ kind: "reply", parentId: 9001 }, `Fixed at ${h.s2.slice(0, 7)}. Thanks.`, 9001],
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a quote with one edited word stays open and makes no proposal; an untouched card of the old rule ends, a touched one stays",
+    async () => {
+      const h = await setup();
+      const seed = h.seedRun();
+      const card: Partial<ReplyPayload> = {
+        origin: "resolve",
+        action: "none",
+        body: "",
+        resolve: true,
+        resolveEvidence: CODE_GONE,
+        resolveTick: false,
+        recheck: { verdict: "outdated" },
+      };
+      const findings = [201, 202, 203, 204, 205].map((t) => h.seedFinding(seed, t)) as [number, number, number, number, number];
+      // The file has "line 3 changed".
+      h.db
+        .query("UPDATE review_item SET payload_json = json_set(payload_json, '$.anchorText', 'line 3 was changed') WHERE run = $seed")
+        .run({ seed });
+      const untouched = h.draft(seed, 201, { payload: card });
+      const accepted = h.draft(seed, 202, { status: "accepted", payload: card });
+      const edited = h.draft(seed, 203, { edited: 1, payload: card });
+      const [a, b, c, missing, fixed] = findings;
+      h.runner.write({
+        fixture: h.stream(EMPTY),
+        recheck: { rechecked: [R(a, "open"), R(b, "open"), R(c, "open"), R(fixed, "fixed")] },
+      });
+      const d = await h.run("review");
+      expect(d.run.status).toBe("completed");
+      expect(replies(d)).toEqual([]);
+      expect(h.item(untouched)).toMatchObject({ status: "discarded", payload: { discardedBy: "ai" } });
+      expect(h.item(accepted)).toMatchObject({ status: "accepted", revision: 0 });
+      expect(h.item(edited)).toMatchObject({ status: "new", edited: 1, revision: 0 });
+      expect(d.run.summary?.coverage.notChecked.filter((l) => l.startsWith("Posted finding")).sort()).toEqual([
+        `Posted finding ${missing} has no re-check entry. It stays open.`,
+        `Posted finding ${fixed}: fixed changed to open. ${NO_NEWER_COMMIT}`,
       ]);
     },
     SLOW,
