@@ -382,6 +382,8 @@ test("a posted finding: More opens the talk under its thread; the answer makes a
   await expect(card).toContainText("from your talk with Claude");
   await expect(card).toContainText("You are right. The timer takes the lock in tick(), so I withdraw this point.");
   await expect(card.getByLabel("Resolve after posting")).toBeChecked();
+  await expect(card).toContainText("Claude proposes it.");
+  await expect(card).not.toContainText(/Unverified|quote/i);
   await expect(turns.first().locator("[data-talk-outcome]")).toContainText(
     "Claude drafted a reply in this thread. Nothing posts until you accept it.",
   );

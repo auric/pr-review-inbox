@@ -228,7 +228,7 @@ Answered questions in a review (b7013d1):
 
 3. (real CLI) Press r and start a review with the Review profile. Wait for the end. Expect the run line to end with "N answered threads", with N = 3 (the general comment, F1, and F2). Expect no schema error in the run row. [ ] pass [ ] fail
 4. Press 3. Click "Show raw output". Expect the key `answered` in the structured output, with one entry per answered question. Expect each entry to have `thread`, `question`, `outcome`, `evidence`, `reply`, and `finding`. Record the count of entries and the outcome of each. Record no text. [ ] pass [ ] fail
-5. Open the F1 thread. Expect a reply draft "from the review" with the chip "Settled", a short thanks, and "Resolve after posting" ticked, because you started the thread. Expect "Claude proposes it:" with a quote of the answer as proof. [ ] pass [ ] fail
+5. Open the F1 thread. Expect a reply draft "from the review" with the chip "Settled", a short thanks, and "Quote found in message N." with the quote of the answer. Expect "Resolve after posting" ticked, because you started the thread and the app found the quote. With "Quote not found in message N.", expect the box not ticked. [ ] pass [ ] fail
 6. Open the general comment thread. Expect one reply draft for both questions, with the chip "Follow-up question". Expect the reply to ask the open part of question 2. Expect "Resolve after posting" not ticked. [ ] pass [ ] fail
 7. Open the F2 thread. Expect a new finding in Drafts for the defect, and a reply draft in the F2 thread that points to it. Expect the box not ticked. [ ] pass [ ] fail
 8. Open the F3 thread. Expect no reply draft. [ ] pass [ ] fail

@@ -85,6 +85,7 @@ import { git } from "../review/git";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
 import type { Ending } from "../review/judge";
 import { contextThreads } from "../review/pr-context";
+import { quoteIn } from "../review/quote";
 import { TIME_LIMIT_TEXT } from "../review/stream";
 import { repoPath } from "../review/validate";
 import { type BranchRemote, type ContextFile, cachePath, locked, longPath, noUrl } from "../review/workspace";
@@ -631,12 +632,10 @@ const checkList = (list: readonly { name: string }[]) => {
 
 // task-builder-v2.md section 6.3: Claude's quote of a fault outside the code counts only when the output of a failed command that ran
 // holds it. Both sides get CRLF to LF and an ANSI strip, as the quote check of PS7a. The output is the excerpt and the tail. A failure.md
-// mark at the end of the quote goes. A quote that one output holds as it is counts. Else a quote with "..." or "…" counts when each part,
-// of at least QUOTE_PART_MIN characters, is in one output in order.
+// mark at the end of the quote goes. review/quote.ts quoteIn compares the rest.
 export const QUOTE_LOST =
   "Claude says that the checks fail outside the code, but the check output does not hold its quote. The fixes go on.";
 export const QUOTE_LOST_END = "Claude says that the checks fail outside the code, but the check output does not hold its quote.";
-export const QUOTE_PART_MIN = 8;
 export function quoteFound(quote: string, commands: readonly { tail: string; excerpt?: string | undefined }[]): boolean {
   const norm = (s: string) => Bun.stripANSI(s.replaceAll("\r\n", "\n"));
   let q = norm(quote).trim();
@@ -646,21 +645,10 @@ export function quoteFound(quote: string, commands: readonly { tail: string; exc
         q = q.slice(0, -end.length).trim();
         break;
       }
-  if (!q) return false;
-  const texts = commands.map((c) => norm(keptOutput(c)));
-  if (texts.some((t) => t.includes(q))) return true;
-  const parts = q.split(/\.\.\.|…/).map((p) => p.trim());
-  const kept = parts.filter(Boolean);
-  if (parts.length < 2 || !kept.length || kept.some((p) => p.length < QUOTE_PART_MIN)) return false;
-  return texts.some((text) => {
-    let at = 0;
-    for (const p of kept) {
-      const i = text.indexOf(p, at);
-      if (i < 0) return false;
-      at = i + p.length;
-    }
-    return true;
-  });
+  return quoteIn(
+    q,
+    commands.map((c) => norm(keptOutput(c))),
+  );
 }
 
 // The error texts of a file that Windows holds locked: Win32 ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) as Python and

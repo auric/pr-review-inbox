@@ -665,6 +665,17 @@ export const EVIDENCE: Record<AnchoredFinding["evidenceStatus"], string> = {
   reproduced: "Reproduced",
   unverified: "Unverified",
 };
+// The words before the reason of a reply draft. docs/plans/thread-outcome.md section 9: an answer draft shows its quote check. A talk draft
+// and a fix-run note have no evidence status of their own.
+export function evidenceLead(p: Pick<ReplyPayload, "origin" | "quote" | "evidenceStatus">): string {
+  if (p.origin === "nofix" || p.origin === "discuss") return "";
+  if (p.origin !== "review") return `${EVIDENCE[p.evidenceStatus]}. `;
+  if (!p.quote) return "The app did not check the quote. ";
+  const { found, messages } = p.quote;
+  if (!messages.length) return "No message quote found. ";
+  const many = messages.length > 1;
+  return `${many ? "Quotes" : "Quote"} ${found ? "found" : "not found"} in ${many ? "messages" : "message"} ${messages.join(", ")}. `;
+}
 // review.ts DropReason.
 export const DROP_REASON: Record<DropReason, string> = {
   path: "The path is outside the snapshot.",

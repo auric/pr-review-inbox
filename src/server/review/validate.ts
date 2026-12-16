@@ -27,6 +27,7 @@ import type {
 import { type DiffFile, parseDiff } from "./diffmap";
 import { checkCites } from "./notes";
 import type { ReplyThread } from "./prompt";
+import { checkQuotes, type ThreadMessage } from "./quote";
 
 export const CONTEXT_LINES = 3;
 // ponytail: fixed caps that bound the scan per finding and the excerpt size. Raise them if real reviews hit them.
@@ -535,10 +536,11 @@ export function validateReplies(
 // ---------- Answered questions of a review run (docs/plans/thread-outcome.md section 9) ----------
 
 // A thread with the questions that the user posted from earlier runs. questions: their count. The question numbers count from 1.
-export type AskedThread = ReplyThread & { questions: number };
+// messages: the messages of other people in questions.md, for the quote check.
+export type AskedThread = ReplyThread & { questions: number; messages: ThreadMessage[] };
 
 // One unaccepted reply draft per thread. Only a thread whose questions are all settled proposes resolve. A question without an entry
-// stays open. Every drop goes to skipped. kept: validate().kept, for the finding of an issue.
+// stays open. The tick of the resolve proposal needs a quote that the app found (quote.ts). Every drop goes to skipped. kept: validate().kept, for the finding of an issue.
 export function validateAnswered(
   answered: readonly AnsweredQuestion[],
   asked: readonly AskedThread[],
@@ -594,6 +596,10 @@ export function validateAnswered(
       .map((a) => collapse(a.evidence))
       .filter(Boolean)
       .join(" ");
+    const quote = checkQuotes(
+      list.map((a) => a.evidence),
+      t.messages,
+    );
     replies.push({
       payload: {
         thread: t.thread,
@@ -601,11 +607,12 @@ export function validateAnswered(
         body,
         reason: evidence,
         evidenceStatus: "unverified",
+        quote,
         judgement: settled ? "settled" : list.some((a) => a.outcome === "followup") ? "followup" : "unsettled",
         replyTo: t.replyTo,
         resolve: settled,
         resolveEvidence: settled ? evidence : "",
-        resolveTick: settled && !!t.mine,
+        resolveTick: settled && !!t.mine && quote.found,
         origin: "review",
       },
       status: "new",

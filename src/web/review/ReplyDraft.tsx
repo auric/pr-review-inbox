@@ -50,7 +50,17 @@ import { CopyButton, Text } from "../pr/Thread";
 import { mdSnippet } from "../pr/threads";
 import { Hint, type Hints } from "../shell/Hint";
 import { AiAvatar, Inline } from "./Drafts";
-import { type CardState, cardFocus, EVIDENCE, plural, type ReplyCard, repliesButton, replyOf, touchedDraft, turnedStale } from "./model";
+import {
+  type CardState,
+  cardFocus,
+  evidenceLead,
+  plural,
+  type ReplyCard,
+  repliesButton,
+  replyOf,
+  touchedDraft,
+  turnedStale,
+} from "./model";
 import { asksFix, type ConflictText, MARKER, type Outcome, type OutcomeKind } from "./outcome";
 import { Acts, Editor, RestoreButton, type TriageCtx, type TriageMode } from "./Triage";
 
@@ -483,8 +493,8 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
             </p>
           )}
           <p className="rl-indent m-0 mt-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {/* The head names the fix-run writer. A fix-run note has no evidence status of its own. */}
-            {session ? "From your session. " : p.origin === "nofix" ? "" : `${EVIDENCE[p.evidenceStatus]}. `}
+            {/* The head names the writer of a fix-run note and of a talk draft. */}
+            {session ? "From your session. " : evidenceLead(p)}
             {/* A session draft without reply text holds the reason as its body. */}
             {!(session && p.reason.trim() === it.body.trim()) && <Inline text={p.reason} />}
           </p>
@@ -662,6 +672,8 @@ function Revision(props: { it: ReviewItemDto; rev: ReviewItemDto; who: string; b
 function ResolveTick(props: { it: ReviewItemDto; p: ReplyPayload; mine: boolean; who: string; busy: boolean; ctx: ReplyCtx }) {
   const { it, p } = props;
   const proof = p.resolve && p.resolveEvidence ? p.resolveEvidence : null;
+  // The proof of an answer or talk draft is the reason, which the card shows above.
+  const shown = p.origin === "review" || p.origin === "discuss";
   return (
     <div className="rl-indent mt-2 text-sm">
       <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
@@ -679,7 +691,8 @@ function ResolveTick(props: { it: ReviewItemDto; p: ReplyPayload; mine: boolean;
         <p className="m-0 mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {proof && (
             <>
-              {props.who} proposes it: <Inline text={proof} />{" "}
+              {props.who} proposes it{shown ? "." : ": "}
+              {!shown && <Inline text={proof} />}{" "}
             </>
           )}
           {!props.mine && "Another person started this thread."}

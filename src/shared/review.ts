@@ -592,7 +592,9 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // touchedAt: the time (ms) of the last accept, edit, plain, reply-to-newest, or use-revision. Absent: no such action since it existed.
 // revisionOf: on a used revision, the ID of the user's draft that it revised (items.ts takeRevision).
 // cites: the other threads whose decision the reply relies on (spec.md section 2.9). Absent in older drafts: read it as [].
+// quote: origin review only, the check of the quote in reason (review/quote.ts). Absent: the app did not check it.
 // recheck: the verdict of the re-check phase that wrote the proposal (docs/plans/review-v2/recheck-findings.md). Absent: another writer.
+export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
   judgement?: Judgement | null;
@@ -604,6 +606,7 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   resolveTick?: boolean;
   threadOpen?: boolean;
   origin?: ReplyOrigin;
+  quote?: QuoteCheck;
   declined?: { run: number } | null;
   revises?: number;
   dropped?: true;

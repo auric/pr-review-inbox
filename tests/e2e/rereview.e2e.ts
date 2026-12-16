@@ -313,7 +313,7 @@ test("thread outcome section 9: the next review reads the answer to your posted 
         thread: root,
         question: null,
         outcome: "settled",
-        evidence: "Alex: a reader must never see a partial batch.",
+        evidence: 'Message 4900001: "A reader must never see a partial batch."',
         reply: "Thanks, clear.",
         finding: null,
       },
@@ -333,6 +333,9 @@ test("thread outcome section 9: the next review reads the answer to your posted 
   await expect(card.locator("[data-origin='review']")).toHaveText("from the review");
   await expect(thread.locator("[data-outcome='settled']")).toContainText("Settled");
   await expect(card.getByRole("checkbox", { name: "Resolve after posting" })).toBeChecked();
+  await expect(card).toContainText("Quote found in message 4900001.");
+  await expect(card).toContainText("Claude proposes it.");
+  await expect(card).not.toContainText("Unverified");
   // Nothing posts before Accept.
   expect(await posts()).toHaveLength(1);
 });

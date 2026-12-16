@@ -32,6 +32,7 @@ import {
   closedLabel,
   countText,
   draftExcerpt,
+  evidenceLead,
   kindRuns,
   latestByPr,
   latestReview,
@@ -1061,4 +1062,19 @@ describe("slotBusy", () => {
     // An ended run of this PR does not hide the run of another PR.
     expect(slotBusy(slots(1, slot(6, 9)), ended, 7)).toMatchObject({ kind: "full" });
   });
+});
+
+// docs/plans/thread-outcome.md section 9.
+test("evidenceLead: the quote check of an answer draft; an old one says that the app did not check; a talk draft has no words", () => {
+  const lead = (p: Partial<ReplyPayload>) => evidenceLead({ evidenceStatus: "unverified", ...p });
+  const origin = "review";
+  expect(lead({ origin, quote: { found: true, messages: [9] } })).toBe("Quote found in message 9. ");
+  expect(lead({ origin, quote: { found: true, messages: [8, 9] } })).toBe("Quotes found in messages 8, 9. ");
+  expect(lead({ origin, quote: { found: false, messages: [9] } })).toBe("Quote not found in message 9. ");
+  expect(lead({ origin, quote: { found: false, messages: [] } })).toBe("No message quote found. ");
+  expect(lead({ origin })).toBe("The app did not check the quote. ");
+  expect(lead({ origin: "discuss" })).toBe("");
+  expect(lead({ origin: "nofix" })).toBe("");
+  for (const o of ["reply", "resolve", undefined] as const) expect(lead({ origin: o })).toBe("Unverified. ");
+  expect(lead({ origin: "reply", evidenceStatus: "code" })).toBe("Shown in code. ");
 });

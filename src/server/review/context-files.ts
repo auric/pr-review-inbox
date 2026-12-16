@@ -732,6 +732,7 @@ export function questionsFile(
         replyTo: last.id,
         mine: mineMsg(root),
         questions: items.length,
+        messages: msgs.filter((m) => m.id !== p.root && !mineMsg(m)).map((m) => ({ id: m.id, text: m.text })),
         ...(stale && cur && { revise: cur.id }),
       },
       lines,

@@ -680,7 +680,48 @@ describe("answered questions (thread outcome section 9)", () => {
     replyTo: thread + 100,
     mine: true,
     questions,
+    messages: [{ id: 5, text: "Yes, it is intended." }],
     ...o,
+  });
+
+  const M = (id: number, text: string) => ({ id, text });
+
+  test("the quote check: the tick follows it, and the resolve proposal stays", () => {
+    const fixed = "**Fixed** in `e56ed6c`.\r\n\r\nThanks!\nThe cut moved from `a_b` to `c`,\nafter sorting.";
+    const check = (evidence: string) => {
+      const p = validateAnswered(
+        [A({ evidence })],
+        [T(1, 1, { messages: [M(5, fixed), M(6, "Same here.")] }), T(2, 1, { messages: [M(9, "Other thread text.")] })],
+        [],
+      ).replies[0]?.payload;
+      expect([p?.resolve, p?.resolveTick]).toEqual([true, p?.quote?.found]);
+      return p?.quote;
+    };
+    const yes = { found: true, messages: [5] };
+    const no = { found: false, messages: [5] };
+    expect(check('Message 5: "Thanks!"')).toEqual(yes);
+    expect(check('Message 5: "Fixed in e56ed6c. ... The cut moved from `a_b` to `c`, after sorting"')).toEqual(yes);
+    expect(check("message #5 says “Fixed in *e56ed6c*. … after sorting.”")).toEqual(yes);
+    expect(check('"Fixed in e56ed6c." and "after sorting" (message 5)')).toEqual(yes);
+    expect(check("5: 'Thanks!'")).toEqual(yes);
+    // An invented quote, parts out of order, and a quote with no text.
+    expect(check('Message 5: "Fixed in 1234567."')).toEqual(no);
+    expect(check('Message 5: "The cut moved ... Fixed in e56ed6c."')).toEqual(no);
+    for (const empty of ["Message 5.", 'Message 5: ""', 'Message 5: "`**`"', 'Message 5: "..."']) expect(check(empty)).toEqual(no);
+    // A message of another thread, a wrong message of this thread, and no message number.
+    expect(check('Message 9: "Other thread text."')).toEqual({ found: false, messages: [9] });
+    expect(check('Message 6: "Thanks!"')).toEqual({ found: false, messages: [6] });
+    expect(check('Alex: "Thanks!"')).toEqual({ found: false, messages: [] });
+    expect(check("")).toEqual({ found: false, messages: [] });
+  });
+
+  test("the quote check of several entries: found only when each is found; the result names the messages that miss", () => {
+    const r = validateAnswered(
+      [A({ question: 1, evidence: 'Message 7: "no"' }), A({ question: 2, evidence: 'Message 8: "invented"' })],
+      [T(1, 2, { messages: [M(7, "no"), M(8, "yes")] })],
+      [],
+    );
+    expect(r.replies[0]?.payload).toMatchObject({ resolve: true, resolveTick: false, quote: { found: false, messages: [8] } });
   });
 
   test("settled: an unaccepted draft with the resolve proposal, ticked only in a thread that the user started", () => {
@@ -695,6 +736,7 @@ describe("answered questions (thread outcome section 9)", () => {
           body: "Thanks, clear.",
           reason: "Message 5: it is intended.",
           evidenceStatus: "unverified",
+          quote: { found: true, messages: [5] },
           judgement: "settled",
           replyTo: 101,
           resolve: true,
@@ -766,7 +808,7 @@ describe("answered questions (thread outcome section 9)", () => {
         A({ question: 2, evidence: "Message 8: yes.", reply: "" }),
         A({ question: 1, evidence: "Message 7: no.", reply: "Thanks, both clear." }),
       ],
-      [T(1, 2)],
+      [T(1, 2, { messages: [M(7, "I say no."), M(8, "And yes.")] })],
       [],
     );
     expect(all.replies).toHaveLength(1);
@@ -776,6 +818,7 @@ describe("answered questions (thread outcome section 9)", () => {
       resolve: true,
       resolveTick: true,
       resolveEvidence: "Message 7: no. Message 8: yes.",
+      quote: { found: true, messages: [7, 8] },
     });
     // Question 3 has no answer: no resolve, and the reply names it.
     const open = validateAnswered(

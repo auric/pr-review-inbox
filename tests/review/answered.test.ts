@@ -232,11 +232,18 @@ describe("answered questions in a review run", () => {
       const q = questionsFile(h.db, h.pr, FAKE_USER);
       expect(q.left).toBe(0);
       expect(q.threads).toEqual([
-        { thread: 9100, replyTo: 9101, mine: true, questions: 2 },
-        { thread: 9200, replyTo: 9201, mine: true, questions: 1 },
-        { thread: 9300, replyTo: 9301, mine: true, questions: 1 },
-        { thread: 9600, replyTo: 9601, mine: true, questions: 1 },
-        { thread: 9700, replyTo: 9702, mine: true, questions: 1, revise: mine9700 },
+        { thread: 9100, replyTo: 9101, mine: true, questions: 2, messages: [expect.objectContaining({ id: 9101 })] },
+        { thread: 9200, replyTo: 9201, mine: true, questions: 1, messages: [expect.objectContaining({ id: 9201 })] },
+        { thread: 9300, replyTo: 9301, mine: true, questions: 1, messages: [expect.objectContaining({ id: 9301 })] },
+        { thread: 9600, replyTo: 9601, mine: true, questions: 1, messages: [expect.objectContaining({ id: 9601 })] },
+        {
+          thread: 9700,
+          replyTo: 9702,
+          mine: true,
+          questions: 1,
+          messages: [expect.objectContaining({ id: 9701 }), { id: 9702, text: "ANSWER-9702 Done now: the loop ends here." }],
+          revise: mine9700,
+        },
       ]);
       const text = q.file?.text ?? "";
       expect(text).toContain(
@@ -291,7 +298,7 @@ describe("answered questions in a review run", () => {
             thread: 9200,
             question: null,
             outcome: "settled",
-            evidence: "Message 9201: on purpose.",
+            evidence: 'Message 9201: "the lock per entry ... on purpose".',
             reply: "Thanks, clear.",
             finding: null,
           },
@@ -342,8 +349,9 @@ describe("answered questions in a review run", () => {
         judgement: "settled",
         replyTo: 9201,
         resolve: true,
-        resolveEvidence: "Message 9201: on purpose.",
+        resolveEvidence: 'Message 9201: "the lock per entry ... on purpose".',
         resolveTick: true,
+        quote: { found: true, messages: [9201] },
         threadOpen: true,
         origin: "review",
       });
@@ -361,6 +369,11 @@ describe("answered questions in a review run", () => {
         [9300, "review"],
         [9600, "mine"],
         [9700, "mine"],
+      ]);
+      // The read keeps the quote check: "only the worker" is not the text of message 9101.
+      expect(drafts.slice(0, 2).map((i) => payload(i).quote)).toEqual([
+        { found: false, messages: [9101] },
+        { found: true, messages: [9201] },
       ]);
       expect(drafts.find((i) => i.id === mine9600)).toMatchObject({ status: "accepted", body: "MY-DRAFT-9600 Thanks." });
       expect(drafts.find((i) => i.id === mine9700)?.revised?.body).toBe("REVISED-9700 Thanks.");
@@ -410,8 +423,15 @@ describe("answered questions in a review run", () => {
           findings: [],
           earlier: earlier.map((id) => ({ id, status: "open", reason: `Verdict ${id}.`, path: null, line: null })),
           answered: [
-            { thread: 9100, question: 2, outcome: "settled", evidence: "Message 9102: only the worker.", reply: "", finding: null },
-            { thread: 9100, question: 1, outcome: "settled", evidence: "Message 9101: yes.", reply: "Thanks, both clear.", finding: null },
+            { thread: 9100, question: 2, outcome: "settled", evidence: "Message 9102: Only the worker.", reply: "", finding: null },
+            {
+              thread: 9100,
+              question: 1,
+              outcome: "settled",
+              evidence: "Message 9101: Yes, atomic.",
+              reply: "Thanks, both clear.",
+              finding: null,
+            },
             { thread: 9200, question: null, outcome: "settled", evidence: "Message 9201.", reply: "Thanks, clear.", finding: null },
           ],
         },
@@ -437,9 +457,15 @@ describe("answered questions in a review run", () => {
         resolve: true,
         resolveTick: true,
         replyTo: 9102,
-        resolveEvidence: "Message 9101: yes. Message 9102: only the worker.",
+        resolveEvidence: "Message 9101: Yes, atomic. Message 9102: Only the worker.",
       });
-      expect(replies[1]?.payload).toMatchObject({ resolve: true, resolveTick: true, replyTo: 9201 });
+      // The evidence "Message 9201." holds no quote.
+      expect(replies[1]?.payload).toMatchObject({
+        resolve: true,
+        resolveTick: false,
+        replyTo: 9201,
+        quote: { found: false, messages: [9201] },
+      });
 
       // P9: a newer message makes the answer draft out of date. Accept is refused.
       h.comment(9202, 9200, "asmith", 22, "ANSWER-9202 One more thing.");
