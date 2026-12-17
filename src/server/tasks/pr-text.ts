@@ -163,6 +163,26 @@ async function subsFile(db: Database, dataDir: string, f: Found): Promise<Contex
   };
 }
 
+// context/task.md of a read-only task run: the task text and the plan files, as the own review gets them (loop.ts reviewRun).
+// spec.md section 6.20.3: a part of a task with sub-tasks gets the files of its own sub-task keys only.
+export function taskPlanFile(
+  db: Database,
+  dataDir: string,
+  t: TaskRow,
+  part: Parameters<typeof partDocsOf>[2],
+  fallback: Docs,
+): { file: ContextFile; attachments: TaskReviewStart["attachments"]; docs: Docs } {
+  const task = taskFilesOf(db, dataDir, t, t.subtasks === 1 ? { keys: keysOf(part) } : {});
+  const issue = task.files.map((x) => x.text).join("\n\n");
+  const docs = partDocsOf(db, t, part) ?? fallback;
+  const plans = levelDocs(docsLevel(docs)).flatMap((n) => (docs[n] ? [`## ${n}.md\n\n${docs[n]}`] : []));
+  return {
+    file: { name: "task.md", text: `${issue || "(no task text)"}\n\n# The plan of the task\n\n${plans.join("\n\n")}\n` },
+    attachments: task.attachments,
+    docs,
+  };
+}
+
 // The context of the run: task.md with the task text and the plan files, as the own review gets them (loop.ts reviewRun), and pr.md
 // with the goals of the part. pr.md holds no template title or body, so the run does not copy them.
 function describeRun(
@@ -172,12 +192,8 @@ function describeRun(
   subs: ContextFile | null = null,
 ): TaskReviewStart {
   const { t, part } = f;
-  // spec.md section 6.20.3: a part of a task with sub-tasks gets the files of its own sub-task keys only.
-  const task = taskFilesOf(db, deps.review.dataDir, t, t.subtasks === 1 ? { keys: keysOf(part) } : {});
-  const issue = task.files.map((x) => x.text).join("\n\n");
-  const docs = partDocsOf(db, t, part) ?? f.docs;
-  const plans = levelDocs(docsLevel(docs)).flatMap((n) => (docs[n] ? [`## ${n}.md\n\n${docs[n]}`] : []));
-  const goals = docs.parsed.parts.map((p) => `- ${p.goal}`).join("\n");
+  const task = taskPlanFile(db, deps.review.dataDir, t, part, f.docs);
+  const goals = task.docs.parsed.parts.map((p) => `- ${p.goal}`).join("\n");
   return {
     task: t.id,
     kind: "describe",
@@ -189,7 +205,7 @@ function describeRun(
     head: part.head,
     taskKey: t.key,
     files: [
-      { name: "task.md", text: `${issue || "(no task text)"}\n\n# The plan of the task\n\n${plans.join("\n\n")}\n` },
+      task.file,
       {
         name: "pr.md",
         text: `# ${f.parts.prefix}\n\nThis change has no pull request yet. The app builds it for task ${t.key} on the branch ${part.branch}.\n\n## Goal\n\n${goals}\n${subs ? "\nThe change also moves submodules. ./context/submodules.md lists their changes.\n" : ""}`,

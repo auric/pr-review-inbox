@@ -21,6 +21,7 @@ import {
   type RepoTaskSettingsInput,
   type RunConflict,
   type RunUsage,
+  type TaskAdviceDto,
   type TaskAnswersInput,
   type TaskCreateInput,
   type TaskDto,
@@ -232,9 +233,10 @@ const SQL = {
   setPart: "UPDATE task_part SET state = $state, updated_at = $now WHERE id = $id",
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
   // The tasks that worked at the last stop: a running Claude step, a step that ran or waited for the run slot (checks and commits have
-  // no run), or a part that the loop built while no reason blocked it. A held part does not build. A describe run is no step of the task.
+  // no run), or a part that the loop built while no reason blocked it. A held part does not build. A describe run is no step of the task, and
+  // neither is a second opinion (pushback.md section 6.23.12).
   running: `SELECT t.id, t.version FROM task t WHERE EXISTS (SELECT 1 FROM review_run r WHERE r.task = t.id AND r.status = 'running'
-        AND r.kind <> 'describe')
+        AND r.kind NOT IN ('describe', 'advice'))
       OR EXISTS (SELECT 1 FROM task_step s WHERE s.task = t.id AND s.state IN ('waiting', 'running'))
       OR (t.state = 'implementing' AND t.blocked_json IS NULL AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id
         AND p.state = 'implementing' AND json_extract(p.blocked_json, '$.kind') IS NOT 'held'))
@@ -1076,7 +1078,53 @@ type StepRow = {
   started_at: number;
   ended_at: number | null;
 };
-type FullQuestionRow = AskDbRow & { point: number | null; asked_at: number; answered_at: number | null };
+type FullQuestionRow = AskDbRow & { point: number | null; advice_json: string | null; asked_at: number; answered_at: number | null };
+
+// pushback.md section 6.23.12: the key of a second opinion names its part and its push-back questions. A new push-back stop has new
+// questions, so its key differs, and the advice of the old stop is no longer current.
+export const adviceKey = (task: number, part: number, questions: readonly number[]) =>
+  `task:${task}:part:${part}:advice:${questions.join(",")}`;
+
+const ADVICE = {
+  // The open push-back questions with the part of their fix step, in question order.
+  open: `SELECT q.id, s.part FROM task_question q JOIN task_step s ON s.id = q.step
+    WHERE q.task = $id AND q.source = 'loop' AND q.state = 'open' AND q.point IS NOT NULL AND s.part IS NOT NULL ORDER BY q.id`,
+  runs: `SELECT id, idem_key, status, error_text, started_at, finished_at FROM review_run WHERE task = $id AND kind = 'advice'
+    ORDER BY id DESC`,
+};
+
+// The open push-back questions of each part, in question order.
+export function openPushbacks(db: Database, task: number): Map<number, number[]> {
+  const out = new Map<number, number[]>();
+  for (const r of db.query(ADVICE.open).all({ id: task }) as { id: number; part: number }[])
+    out.set(r.part, [...(out.get(r.part) ?? []), r.id]);
+  return out;
+}
+
+function adviceRuns(db: Database, task: number): TaskAdviceDto[] {
+  const open = openPushbacks(db, task);
+  const rows = db.query(ADVICE.runs).all({ id: task }) as {
+    id: number;
+    idem_key: string;
+    status: TaskAdviceDto["status"];
+    error_text: string | null;
+    started_at: number;
+    finished_at: number | null;
+  }[];
+  return rows.map((r) => {
+    const part = Number(/^task:\d+:part:(\d+):advice:/.exec(r.idem_key)?.[1] ?? 0);
+    const now = open.get(part);
+    return {
+      run: r.id,
+      part,
+      status: r.status,
+      error: r.error_text,
+      current: !!now && r.idem_key === adviceKey(task, part, now),
+      startedAt: r.started_at,
+      finishedAt: r.finished_at,
+    };
+  });
+}
 
 export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
   const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
@@ -1685,6 +1733,7 @@ const questionDto = (db: Database, q: FullQuestionRow): TaskQuestionDto => ({
   state: q.state,
   step: q.step,
   point: q.point === null ? null : pushbackOf(db, q.point),
+  advice: q.advice_json === null ? null : (JSON.parse(q.advice_json) as TaskQuestionDto["advice"]),
   askedAt: q.asked_at,
   answeredAt: q.answered_at,
 });
@@ -1786,6 +1835,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       ),
     questions: asks.filter((q) => q.blocking === 1).map((q) => questionDto(db, q)),
     assumptions: asks.filter((q) => q.blocking === 0).map((q) => questionDto(db, q)),
+    advice: adviceRuns(db, t.id),
     steps,
     createdAt: t.created_at,
     interview: interviewOf(db, t.id),

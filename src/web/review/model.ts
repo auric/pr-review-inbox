@@ -193,7 +193,7 @@ function proposalParts(own: ReviewItemDto[]): string[] {
 // Refuted and duplicate findings stay in the run record only, so they do not count.
 export function countText(items: ReviewItemDto[], incomplete: boolean, kind: RunKind = "review", checked = false) {
   // An ask run has no items. Its answer shows in the Ask panel. A fix run keeps its edits apart from the items.
-  if (kind === "ask" || kind === "fix" || kind === "describe") return "";
+  if (kind === "ask" || kind === "fix" || kind === "describe" || kind === "advice") return "";
   if (kind === "reply") {
     const p = (i: ReviewItemDto) => i.payload as ReplyPayload;
     const r = items.filter((i) => p(i).action !== "none").length;
@@ -277,6 +277,8 @@ export function newCommits(r: RunDto, commits: CommitDto[] | undefined): number 
 function doneText(r: RunDto, items: ReviewItemDto[] | undefined, edits: number | undefined, profiles: ProfileDto[]): string {
   if (r.kind === "ask") return "Answered";
   if (r.kind === "describe") return "Wrote a description";
+  // judge.ts judgeAdvice: "N recommendations".
+  if (r.kind === "advice") return r.summary?.summary ?? "";
   // judge.ts judgeSession: "N answers".
   if (r.kind === "session") return r.summary?.summary ?? "";
   if (r.kind === "fix") return edits === undefined ? "" : edits ? plural(edits, "edit") : "No edits";
@@ -354,6 +356,13 @@ export const RUN_TEXT: Record<RunKind, { running: string; failed: string; cancel
     cancelled: "the reply drafts",
     doing: "drafting replies for",
     now: "drafting replies",
+  },
+  advice: {
+    running: "Judging the push-backs…",
+    failed: "The second opinion failed.",
+    cancelled: "the second opinion",
+    doing: "judging the push-backs of",
+    now: "judging push-backs",
   },
   describe: {
     running: "Writing the description…",
@@ -470,6 +479,7 @@ export const KIND_LABEL: Record<RunKind, string> = {
   interview: "Questions",
   spec: "Plan",
   implement: "Build step",
+  advice: "Second opinion",
 };
 
 // The newest run of each kind, newest first. Asks and talks run side by side (spec.md section 6.26.1), so each running one shows too.

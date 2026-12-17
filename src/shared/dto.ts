@@ -746,7 +746,7 @@ export type Obligations = Record<ObligationOutcome, number> & {
 // explain: an Explain this PR run. discuss: one turn of a talk about a finding or a question (docs/plans/review-v2/spec.md sections 2 and 3).
 // interview, spec, implement: the runs of a task (spec.md section 6.2). They have pr NULL, so no PR route gives them.
 // describe: Write description, a proposed title and description for an own pull request.
-export type RunKind = "review" | "reply" | "ask" | "fix" | "session" | "explain" | "discuss" | "describe" | TaskRunKind;
+export type RunKind = "review" | "reply" | "ask" | "fix" | "session" | "explain" | "discuss" | "describe" | "advice" | TaskRunKind;
 // docs/plans/review-v2/spec.md section 6.26.1: an ask run and a discuss run share a pull request with each other. Every other run of a
 // pull request holds it alone.
 export const sharesPr = (a: RunKind, b: RunKind) => (a === "ask" || a === "discuss") && (b === "ask" || b === "discuss");
@@ -2076,6 +2076,16 @@ export type RepoTaskSettingsDto = Omit<
   runChecks: boolean;
 };
 
+export type TaskAdviceDto = {
+  run: number;
+  part: number;
+  status: "running" | "completed" | "incomplete" | "failed" | "cancelled";
+  error: string | null;
+  current: boolean;
+  startedAt: number;
+  finishedAt: number | null;
+};
+
 export type TaskQuestionDto = {
   id: number;
   source: QuestionSource;
@@ -2093,6 +2103,8 @@ export type TaskQuestionDto = {
   // A push-back question (ps4-plan.md section 5, ps5-plan.md section 4.4): the review_item, the reason of its check step, Claude's
   // reason, the proof, and whether the app found the place of the proof. null for other questions and after the item is gone.
   point: { id: number; check: string | null; reason: string; cite: string; citeFound: boolean } | null;
+  // pushback.md section 6.23.12: the second opinion on a push-back question. null: none yet. It never answers the question.
+  advice: { recommend: "accept" | "fix"; reason: string; cite: string; run: number } | null;
   askedAt: number;
   answeredAt: number | null;
 };
@@ -2380,6 +2392,9 @@ export type TaskDto = TaskRowDto & {
   // The rows of each built part (spec.md section 6.16.8).
   prs: TaskPrDto[];
   questions: TaskQuestionDto[];
+  // pushback.md section 6.23.12: the second-opinion runs of the task, newest first. current: the run covers the open push-backs of
+  // its part now. The Log tab lists every run, and the Questions form reads the newest current run of a part.
+  advice: TaskAdviceDto[];
   // docs/plans/task-builder-v2.md section 7.3: the details and choices that Claude decided itself, with Confirm and Change.
   assumptions: TaskQuestionDto[];
   steps: TaskStepDto[];

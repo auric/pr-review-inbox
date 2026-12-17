@@ -57,6 +57,8 @@ export type FakeScenario = {
   recheck?: unknown;
   // Write description (properties.title and properties.description). Absent: the echo.
   describe?: unknown;
+  // pushback.md section 6.23.12: the second opinion on push-backs (properties.advice). Absent: the echo, "fix" for each push-back.
+  advice?: unknown;
   // Part 6 (spec.md section 6.5): interview (properties.done and properties.questions) and spec (properties.map) results. Absent: the
   // echo.
   interview?: unknown;
@@ -157,7 +159,8 @@ export type SchemaKind =
   | "matcher"
   | "judge"
   | "recheck"
-  | "describe";
+  | "describe"
+  | "advice";
 // The review v2 run kind that a --json-schema shape names, else null. A re-review has its own key (earlier), so it is no review.
 export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
   props.verdicts !== undefined
@@ -184,7 +187,9 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
                         ? "recheck"
                         : props.title !== undefined && props.description !== undefined
                           ? "describe"
-                          : null;
+                          : props.advice !== undefined
+                            ? "advice"
+                            : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -332,6 +337,17 @@ export const echoExplain = () => ({
   risks: [],
   glossary: [],
   questions: [],
+  coverage: NO_COVERAGE,
+});
+
+// A second opinion: "fix" for each "## Push-back <id>:" heading of ./context/pushbacks.md, with a reason that names the ID.
+export const echoAdvice = (pushbacks: string) => ({
+  advice: [...pushbacks.matchAll(/^## Push-back (\d+):/gm)].map((m) => ({
+    id: Number(m[1]),
+    recommend: "fix",
+    reason: `Echo: the code still shows point ${m[1]}.`,
+    cite: "README.md:1",
+  })),
   coverage: NO_COVERAGE,
 });
 
@@ -852,6 +868,7 @@ async function main() {
     if (props.replies !== undefined) return s.replies ?? echoReplies(stdin, { notes: s.notes, cites: s.cites });
     if (props.earlier !== undefined) return s.rereview ?? echoRereview(stdin, fixture);
     if (props.answer !== undefined) return s.answer ?? echoAnswer(stdin);
+    if (kind === "advice") return s.advice ?? echoAdvice(context["pushbacks.md"] ?? "");
     if (kind === "describe")
       return s.taskDescribe !== undefined && stdin.includes("- Pull request: none yet.")
         ? s.taskDescribe

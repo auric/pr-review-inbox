@@ -30,6 +30,7 @@ import {
 import { plural } from "../../shared/outcome";
 import {
   type AnchoredFinding,
+  adviceResult,
   askResult,
   type Check,
   checkOf,
@@ -1762,6 +1763,32 @@ export function judgeDescribe(o: RunOutcome, servers: string[], gaps: string[]):
       },
       items: [],
       describe: { ...describe, coverage },
+    },
+    [...parsed.cuts, ...down],
+  );
+}
+
+// pushback.md section 6.23.12: a second opinion on the open push-backs. It makes no items. result.task holds the advice list, and the
+// finish of the run stores it on the questions.
+export function judgeAdvice(o: RunOutcome, servers: string[], gaps: string[]): Ending {
+  const raw = rawOutput(o);
+  if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
+  const parsed = parseCut(adviceResult, o.result?.structured_output);
+  if (!parsed.success) return schemaFailure(parsed.error.issues, "second opinion", raw, o);
+  const { coverage, advice } = parsed.data;
+  const down = unavailable(o, servers, gaps);
+  return ended(
+    raw,
+    o,
+    {
+      summary: {
+        summary: plural(advice.length, "recommendation"),
+        risks: [],
+        coverage: { ...coverage, skipped: [...parsed.cuts, ...coverage.skipped], unavailable: [...coverage.unavailable, ...down] },
+        dropped: [],
+      },
+      items: [],
+      task: advice,
     },
     [...parsed.cuts, ...down],
   );

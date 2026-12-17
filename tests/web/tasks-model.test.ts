@@ -202,6 +202,7 @@ const question = (o: Partial<TaskQuestionDto> = {}): TaskQuestionDto => ({
   state: "open",
   step: 1,
   point: null,
+  advice: null,
   askedAt: NOW,
   answeredAt: null,
   ...o,
@@ -255,6 +256,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     repos: [],
     prs: [],
     questions: [],
+    advice: [],
     assumptions: [],
     steps: [],
     createdAt: NOW - 30 * MIN,
@@ -3583,11 +3585,13 @@ describe("ps5-plan.md section 3: push-back questions in the status row", () => {
   const asked = (questions: TaskQuestionDto[]) =>
     view(building({ blocked: { kind: "question", cause: "claude", step: 4, text: "Needs you: x." }, questions }));
 
-  test("Judge the push-back, Judge N push-backs, or Answer the question when one question has no point", () => {
+  // pushback.md AC-B114 (user decision 2026-12-17): the primary sends the form, for one push-back or many. The status keeps "Judge them".
+  test("Send decisions submits the push-back form; Answer the question when one question has no point", () => {
     const pb = (id: number) => question({ id, source: "loop", step: 4, point: { ...card, id }, recommended: null });
-    expect(asked([pb(1)]).primary).toEqual({ kind: "answer", label: "Judge the push-back" });
-    expect(asked([pb(1), pb(2)]).primary?.label).toBe("Judge 2 push-backs");
-    expect(asked([pb(1), question({ id: 2, source: "loop", step: 4 })]).primary?.label).toBe("Answer the question");
+    expect(asked([pb(1)]).primary).toEqual({ kind: "send-answers", label: "Send decisions" });
+    expect(asked([pb(1), pb(2)]).primary).toEqual({ kind: "send-answers", label: "Send decisions" });
+    expect(asked([pb(1), pb(2)]).screen).toBe("questions");
+    expect(asked([pb(1), question({ id: 2, source: "loop", step: 4 })]).primary).toEqual({ kind: "answer", label: "Answer the question" });
   });
 });
 

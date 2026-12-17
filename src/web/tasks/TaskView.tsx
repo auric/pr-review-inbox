@@ -45,6 +45,7 @@ import {
   reopenTask,
   sortComments,
   type TaskAction,
+  useAdvice,
   useSortRun,
   useTask,
   useTaskAction,
@@ -1108,6 +1109,7 @@ function Content(props: {
   onHold: (reason: string | null) => void;
 }) {
   const { t, runner, screen, busy, part } = props;
+  const advice = useAdvice(t.id);
   const b = t.blocked;
   const step = b?.step ? t.steps.find((s) => s.id === b.step) : undefined;
   const box = (children: ReactNode, label: string, id?: string) => (
@@ -1180,6 +1182,18 @@ function Content(props: {
             busy={busy}
             onSend={(answers, done) => props.onSend({ kind: "answers", input: { answers } }, done)}
             onRecommended={(done) => props.onSend({ kind: "answers", input: { answers: [], recommended: true } }, done)}
+            advice={
+              loop
+                ? {
+                    partOf: (q) => t.steps.find((s) => s.id === q.step)?.part ?? null,
+                    runs: t.advice,
+                    pending: advice.start.isPending || advice.stop.isPending,
+                    error: (advice.start.error ?? advice.stop.error)?.message ?? null,
+                    onStart: (p) => advice.start.mutate(p),
+                    onStop: (r) => advice.stop.mutate(r),
+                  }
+                : undefined
+            }
           />
         )}
       </div>

@@ -269,7 +269,9 @@ test("a usage limit with a past reset offers Resume, and the click runs the buil
   await expect(status(page)).toHaveText(READY, { timeout: 180_000 });
 });
 
-test("a push-back of the judging run asks without recommended answers, and Accept goes on to ready", async ({ page }) => {
+test("a push-back stop: Send decisions needs a choice, the second opinion advises without a pick, and Accept goes on to ready", async ({
+  page,
+}) => {
   test.setTimeout(600_000);
   await startBuild(page, {
     ...CLAUDE,
@@ -280,21 +282,39 @@ test("a push-back of the judging run asks without recommended answers, and Accep
       "implement:fix": [
         { ...FIXES[0], pointVerdicts: [{ verdict: "pushback", why: "plan", reason: "The plan names this title.", cite: "README.md:1" }] },
       ],
+      // The second opinion is slow, so the page shows its running state.
+      advice: [{ delayMs: 2500 }],
     },
   });
 
-  // 1. AC-B373: the push-back waits as a question with its point. The primary opens it.
-  await expect(primary(page)).toHaveText("Judge the push-back", { timeout: 180_000 });
-  await primary(page).click();
+  // 1. AC-B373, AC-B114: the push-back waits as a question with its point. The status says to judge, and the primary sends the form.
+  await expect(primary(page)).toHaveText("Send decisions", { timeout: 180_000 });
+  await expect(status(page)).toHaveText(/Judge it\.$/);
   const form = page.getByRole("form", { name: "Questions" });
-  await expect(form).toBeVisible();
   await expect(form).toContainText("Reason: The plan names this title.");
   await expect(page.getByRole("button", { name: "Use the recommended answers" })).toHaveCount(0);
   await expect(form.getByText("Recommended", { exact: true })).toHaveCount(0);
 
-  // 2. Accept the push-back: the point closes, and the part goes on to ready.
+  // 2. Send decisions with no choice shows the error line and focuses the first option. Nothing goes to the server.
+  await primary(page).click();
+  await expect(form.getByRole("alert")).toHaveText("Pick one option.");
+  await expect(form.getByRole("radio", { name: /^Accept the push-back/ })).toBeFocused();
+
+  // 3. The second opinion runs once, then shows its advice under the push-back. It picks no option.
+  await form.getByRole("button", { name: "Ask for a second opinion" }).click();
+  await expect(form.getByRole("button", { name: "Getting a second opinion…" })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  const advice = form.locator("[data-advice]");
+  await expect(advice).toHaveText(/^Second opinion: Fix it anyway — Echo: the code still shows point \d+\. README\.md:1$/, {
+    timeout: 120_000,
+  });
+  await expect(form.getByRole("button", { name: "Ask for a second opinion" })).toBeEnabled();
+  for (const r of await form.getByRole("radio").all()) await expect(r).not.toBeChecked();
+  await expect(primary(page)).toHaveText("Send decisions");
+
+  // 4. Accept the push-back against the advice: the point closes, and the part goes on to ready.
   await form.getByRole("radio", { name: /^Accept the push-back/ }).check();
-  await form.getByRole("button", { name: "Send answers" }).click();
+  await primary(page).click();
   await expect(status(page)).toHaveText(READY, { timeout: 180_000 });
 });
 

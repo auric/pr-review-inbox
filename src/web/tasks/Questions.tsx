@@ -4,15 +4,16 @@
 // The Questions form (docs/plans/review-v2/spec.md sections 6.12 and 7.1, AC-UX5): each question with "Why it matters", radio
 // buttons with the recommended option preselected and labeled, an optional note, "Send answers", and "Use the recommended answers"
 // after the user changes a choice.
-// The answered questions of earlier rounds show below as a read-only list.
-import { Check, Copy, Download, TriangleAlert } from "lucide-react";
+// The answered questions of earlier rounds show below as a read-only list. A push-back form can ask for a second opinion
+// (pushback.md section 6.23.12). The advice shows under each push-back and never picks an option.
+import { Check, Copy, Download, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { MAX_TASK_ANSWER, type TaskAnswersInput, type TaskQuestionDto } from "../../shared/dto";
+import { MAX_TASK_ANSWER, type TaskAdviceDto, type TaskAnswersInput, type TaskQuestionDto } from "../../shared/dto";
 import { copyText, useCopied } from "../lib/clipboard";
 import { loadAnswer, saveAnswer } from "./drafts";
 import { questionsMarkdown, recommendedOf } from "./model";
@@ -46,6 +47,18 @@ export function answersOf(qs: TaskQuestionDto[], picks: Record<number, Pick>): T
 export const changedPicks = (qs: TaskQuestionDto[], picks: Record<number, Pick>) =>
   qs.some((q) => q.kind === "choice" && recommendedOf(q) !== null && (picks[q.id]?.choice ?? null) !== recommendedOf(q));
 
+// The second opinion of the push-back form. partOf: the part of a push-back question. runs: TaskDto.advice. error: a refused start or stop.
+export type AdviceProps = {
+  partOf: (q: TaskQuestionDto) => number | null;
+  runs: TaskAdviceDto[];
+  pending: boolean;
+  error: string | null;
+  onStart: (part: number) => void;
+  onStop: (run: number) => void;
+};
+
+export const ADVICE_LABEL = { accept: "Accept the push-back", fix: "Fix it anyway" } as const;
+
 export function QuestionsForm(props: {
   task: { id: number; key: string; title: string };
   // The interview summary that the screen shows above the form. The Markdown export includes it.
@@ -57,6 +70,7 @@ export function QuestionsForm(props: {
   // done: the server took the answers. The stored drafts then go.
   onSend: (answers: TaskAnswersInput["answers"], done: () => void) => void;
   onRecommended: (done: () => void) => void;
+  advice?: AdviceProps;
 }) {
   const { questions } = props;
   const task = props.task.id;
@@ -112,7 +126,7 @@ export function QuestionsForm(props: {
               {q.text}
             </FieldLegend>
             {q.point ? (
-              <PointLines id={why} point={q.point} />
+              <PointLines id={why} point={q.point} advice={q.advice} />
             ) : (
               <FieldDescription id={why} className="m-0 text-sm">
                 Why it matters: {q.why}
@@ -182,7 +196,7 @@ export function QuestionsForm(props: {
       <div className="flex flex-wrap items-center gap-2">
         {/* spec.md section 7.1, AC-UX1: the header holds the one primary button. In the interview it is "Send answers" too. */}
         <Button type="submit" variant="outline" disabled={props.busy}>
-          Send answers
+          {questions.every((q) => q.point !== null) ? "Send decisions" : "Send answers"}
         </Button>
         {!noRecommended && changedPicks(questions, picks) && (
           <Button type="button" variant="outline" disabled={props.busy} onClick={() => props.onRecommended(clear)}>
@@ -190,7 +204,49 @@ export function QuestionsForm(props: {
           </Button>
         )}
       </div>
+      {props.advice && <SecondOpinion questions={questions} {...props.advice} />}
     </form>
+  );
+}
+
+// One "Ask for a second opinion" per part with open push-backs, with the state of its newest current run.
+function SecondOpinion({ questions, partOf, runs, pending, error, onStart, onStop }: AdviceProps & { questions: TaskQuestionDto[] }) {
+  const parts = [...new Set(questions.flatMap((q) => (q.point === null ? [] : [partOf(q)])).filter((p): p is number => p !== null))];
+  if (!parts.length) return null;
+  return (
+    <div className="grid gap-2">
+      {parts.map((part) => {
+        const run = runs.find((r) => r.part === part && r.current) ?? null;
+        const running = run?.status === "running";
+        const failed = run?.status === "failed";
+        return (
+          <div key={part} className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" disabled={pending || running} onClick={() => onStart(part)}>
+              {running && <LoaderCircle data-icon="inline-start" aria-hidden className="motion-safe:animate-spin" />}
+              {running ? "Getting a second opinion…" : failed ? "Try again" : "Ask for a second opinion"}
+            </Button>
+            {running && run && (
+              <Button type="button" variant="ghost" disabled={pending} onClick={() => onStop(run.run)}>
+                Stop
+              </Button>
+            )}
+            {failed && (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                The second opinion failed: {run?.error ?? "no reason given."}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      {error && (
+        <p role="alert" className="m-0 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <p className="m-0 text-xs text-muted-foreground">
+        A second read-only run judges each push-back. Its advice picks no option. You decide.
+      </p>
+    </div>
   );
 }
 
@@ -234,7 +290,15 @@ function ExportBar({ markdown, file }: { markdown: () => string; file: string })
 }
 
 // ps5-plan.md section 4.4 (AC-B373): the card lines of a push-back question. The radios point at them with aria-describedby.
-function PointLines({ id, point }: { id: string; point: NonNullable<TaskQuestionDto["point"]> }) {
+function PointLines({
+  id,
+  point,
+  advice,
+}: {
+  id: string;
+  point: NonNullable<TaskQuestionDto["point"]>;
+  advice: TaskQuestionDto["advice"];
+}) {
   return (
     <div id={id} className="grid gap-0.5 text-sm text-muted-foreground">
       {point.check && <p className="m-0">Check: {point.check}</p>}
@@ -249,6 +313,19 @@ function PointLines({ id, point }: { id: string; point: NonNullable<TaskQuestion
         <p className="m-0 flex items-center gap-1.5 text-foreground">
           <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
           The app did not find this place in the code or the plan.
+        </p>
+      )}
+      {advice && (
+        <p data-advice className="m-0 text-foreground">
+          Second opinion: {ADVICE_LABEL[advice.recommend]} — {advice.reason}
+          {advice.cite && (
+            <>
+              {" "}
+              <code translate="no" className="break-all text-muted-foreground">
+                {advice.cite}
+              </code>
+            </>
+          )}
         </p>
       )}
     </div>

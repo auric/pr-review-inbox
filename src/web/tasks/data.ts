@@ -80,6 +80,23 @@ export function useStartPrText(id: number, part: number) {
   });
 }
 
+// pushback.md section 6.23.12: start or stop the second opinion on the push-backs of a part. The task read shows its state and advice.
+export function useAdvice(id: number) {
+  const qc = useQueryClient();
+  const done = () => qc.invalidateQueries({ queryKey: ["task", id] });
+  const start = useMutation({
+    mutationFn: async (part: number) =>
+      read<{ run: number }>(await api.api.tasks[":id"].parts[":part"].advice.$post({ param: { id: String(id), part: String(part) } })),
+    onSettled: done,
+  });
+  const stop = useMutation({
+    mutationFn: async (run: number) =>
+      read<{ cancelling: boolean }>(await api.api.tasks[":id"].runs[":run"].cancel.$post({ param: { id: String(id), run: String(run) } })),
+    onSettled: done,
+  });
+  return { start, stop };
+}
+
 export const useTaskRun = (id: number, run: number | null) =>
   useQuery({
     queryKey: ["task", id, "run", run],

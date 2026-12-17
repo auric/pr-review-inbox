@@ -835,6 +835,29 @@ export type DescribeResult = z.infer<typeof describeResult>;
 
 export const describeJsonSchema = (): Record<string, unknown> => aiJsonSchema(describeResult);
 
+// ---------- Second opinion on push-backs (pushback.md section 6.23.12) ----------
+
+export const ADVICE_REASON_MAX = 500;
+export const ADVICE_CITE_MAX = 300;
+
+export const adviceEntry = z.object({
+  id: z.number().int().describe("The push-back ID from a '## Push-back <id>:' heading of ./context/pushbacks.md."),
+  recommend: z
+    .enum(["accept", "fix"])
+    .describe("accept: the push-back is right, and the point can close. fix: the point is right, and Claude must fix it."),
+  reason: z.string().trim().min(1).max(ADVICE_REASON_MAX).describe("Your reason in one or two short sentences."),
+  cite: z.string().trim().max(ADVICE_CITE_MAX).describe("The proof: path:line in ./repo, or spec/<file>.md#<heading>. Empty when none."),
+});
+export type AdviceEntry = z.infer<typeof adviceEntry>;
+
+export const adviceResult = z.object({
+  advice: z.array(adviceEntry).max(MAX_FINDINGS).describe("One entry for each push-back of ./context/pushbacks.md."),
+  coverage,
+});
+export type AdviceResult = z.infer<typeof adviceResult>;
+
+export const adviceJsonSchema = (): Record<string, unknown> => aiJsonSchema(adviceResult);
+
 // ---------- Improve prompt ----------
 
 // The server extends prompt with the profile prompt rule of dto.ts. dto.ts imports this module, so this module cannot import it.

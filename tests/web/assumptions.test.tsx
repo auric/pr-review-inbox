@@ -31,6 +31,7 @@ const row = (id: number, o: Partial<TaskQuestionDto> = {}): TaskQuestionDto => (
   state: "assumed",
   step: 3,
   point: null,
+  advice: null,
   askedAt: 1,
   answeredAt: null,
   ...o,

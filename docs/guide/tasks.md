@@ -252,6 +252,17 @@ The task stops and says why when it needs you:
 
 After the PR opened, a reason such as red tests or a review blocker has "Leave it". It brings back the reason before your instructions, or clears it.
 
+### Push-backs
+
+Claude can decline to fix a point of its own review. It gives a reason and a proof. The task then stops with "Judge it" or "Judge them".
+
+- Each push-back shows the point, the check, Claude's reason, and the proof. No option is picked for you.
+- Pick "Accept the push-back" or "Fix it anyway" for each one. Then click "Send decisions". A push-back with no pick shows "Pick one option."
+- "Ask for a second opinion" starts one read-only Claude run. It reads the change, the task, and the plan, and judges all open push-backs of the part.
+- The advice shows under each push-back, for example "Second opinion: Fix it anyway — <reason>", with its proof. It never picks an option, and you still decide.
+- While it runs, the button shows "Getting a second opinion…", and Stop ends it. When it fails, the form shows the reason and "Try again".
+- You can send your decisions while it runs. The Log tab lists each second opinion with its run log and usage.
+
 ### Let Claude find a fix
 
 When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. It is in More of a failed setup or failed checks. When the failing checks also failed on the part base, it is the main button.

@@ -1244,9 +1244,9 @@ export function taskView(
         // fix-setup-checks.md section 5.3: on red_before, the repair button is the main button, and Continue moves to More.
         if (!open.length && fix[0]) return blocked(fix[0], [go, ...rerun, ...again, ...why, STOP, ...leave]);
         if (!open.length) return blocked(go, [...rerun, ...again, ...why, STOP, ...leave]);
-        const judge = open.every((q) => q.point !== null);
-        const label = !judge ? "Answer the question" : open.length === 1 ? "Judge the push-back" : `Judge ${open.length} push-backs`;
-        return blocked({ kind: "answer", label }, [STOP], "questions");
+        // pushback.md AC-B114: the primary of a push-back stop sends the form. A missing choice shows its error line in the form.
+        if (open.every((q) => q.point !== null)) return blocked({ kind: "send-answers", label: "Send decisions" }, [STOP], "questions");
+        return blocked({ kind: "answer", label: "Answer the question" }, [STOP], "questions");
       }
       case "size":
         // loop.ts commit() sets size/large_repos for a large task only, and no large task builds yet (G13, WP-B8). So Stop is its only

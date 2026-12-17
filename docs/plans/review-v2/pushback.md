@@ -113,8 +113,21 @@ Replaced: the reservation AC-B105 to AC-B115 is void. PS4 builds this design und
 7. AC-B111. The next own review holds history.md with "discarded by the user". The finder and verify prompts hold the history lines (tests/review/jobs.test.ts or tests/review/history.test.ts).
 8. AC-B112. "Fix these too" judges its points in the same way (loop.test.ts).
 9. AC-B113. A PR run on a task-created PR holds the plan section, and the fix and reply prompts hold the plan lines. Other PRs get neither (tests/review/*).
-10. AC-B114. The push-back card shows the point, the check, Claude's reason, the cite, and the cite warning. No option is preselected. The primary button says "Judge the push-backs". One notification fires (tests/e2e/task-pushback.e2e.ts).
+10. AC-B114. The push-back card shows the point, the check, Claude's reason, the cite, and the cite warning. No option is preselected. The primary button says "Send decisions" for one or more push-backs and submits the form (user decision of 2026-12-17). A missing choice shows "Pick one option." and moves the focus to that radio. The status keeps "Judge it" or "Judge them". One notification fires (tests/web/tasks-model.test.ts, tests/e2e/task-session.e2e.ts).
 11. AC-B115. Push-back answers send no request to the fake Bitbucket or the fake Jira (task-pushback.e2e.ts).
+
+**6.23.12 Second opinion (user decision of 2026-12-17).**
+- The push-back form has one "Ask for a second opinion" button per part with open push-backs. POST /api/tasks/:id/parts/:part/advice starts one read-only run of kind advice. It moves no task state.
+- Input: context/task.md with the task text and the plan files (pr-text.ts taskPlanFile), and context/pushbacks.md. pushbacks.md holds each open push-back question: the point text, place, severity, check reason, Claude's why, reason, and proof. The run reads the diff of the part head on a snapshot, as the PR text run does. It gets the read-only tools, no subagent, and the task profile.
+- Output (src/shared/review.ts adviceResult): per push-back {id, recommend: accept or fix, reason (500), cite (300)}, and the coverage. An entry with an ID outside the run drops.
+- Storage: task_question.advice_json {recommend, reason, cite, run} (069_pushback_advice.sql). A new push-back stop has new question rows, so old advice does not show.
+- The run key is task:<id>:part:<part>:advice:<question IDs>. A running run of the part gives 409 "A second opinion runs already for this part." A full run pool gives 409 too. TaskDto.advice lists the runs; current marks a run for the open push-backs now.
+- Limit: the run gets the plan inside task.md only, and no answers.md. A cite of spec/<file>.md#<heading> maps to a plan section of task.md. A cite of answers.md cannot be checked.
+- The form shows "Second opinion: <option> — <reason>" and the cite under each push-back. It never picks an option and never answers.
+- While it runs, the button shows "Getting a second opinion…" and is off. Stop sends POST /api/tasks/:id/runs/:run/cancel, which cancels only an advice run. The task Stop and Hold of the part cancel it too. A failed run shows its reason and "Try again".
+- Task machine: no new state or event. The run has no task step, and the restart recovery does not count it as work. The answers stay allowed while it runs and cancel nothing. A run that ends after the answers stores advice on answered questions only, which shows nowhere.
+- The Log tab lists each second opinion with its result and its run log, which shows the usage.
+- Tests: tests/tasks/advice.test.ts, tests/storage/db.test.ts, tests/web/tasks-model.test.ts, tests/e2e/task-session.e2e.ts.
 
 ## 3. tasks.md wave WPB (run in this order, one implementer at a time)
 

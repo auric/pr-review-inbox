@@ -46,6 +46,7 @@ import { isMe } from "../../shared/me";
 import { plural } from "../../shared/outcome";
 import {
   type AnchoredFinding,
+  adviceJsonSchema,
   askJsonSchema,
   type Carried,
   describeJsonSchema,
@@ -101,6 +102,7 @@ import { liveCard, liveTaskPart, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
 import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
+  adviceAgent,
   alwaysLines,
   askAgent,
   changedLineCount,
@@ -226,6 +228,7 @@ import {
   type Gitlinks,
   issuesText,
   judge,
+  judgeAdvice,
   judgeAsk,
   judgeDescribe,
   judgeDiscuss,
@@ -256,6 +259,7 @@ import { notedBackground, notedRun } from "./noted-prs";
 import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
 import { loadPrContext } from "./pr-context";
 import {
+  buildAdvicePrompt,
   buildAskPrompt,
   buildCheckSalvagePrompt,
   buildDescribePrompt,
@@ -569,10 +573,11 @@ export type ImplementRunStart = {
 // commit of the cache. The change is base..head of the part. files: context/task.md (the task text and the plan files) and context/pr.md
 // (the text of the PR to come), with the UNTRUSTED banner. taskKey: the Jira key for the Metadata line. finish: as TaskRunStart. The
 // items of the run are in review_item before finish runs. kind describe (spec.md section 6.12, the PR text): the title and the
-// description of the PR to come. It stores describe_json, gets no subagent, and has no task step.
+// description of the PR to come. It stores describe_json, gets no subagent, and has no task step. kind advice (pushback.md section
+// 6.23.12): a second opinion on the open push-backs of a part. Its finish gets the advice list in result.task. No subagent, no task step.
 export type TaskReviewStart = {
   task: number;
-  kind: "review" | "describe";
+  kind: "review" | "describe" | "advice";
   key: string;
   profile: Profile;
   project: string;
@@ -2687,17 +2692,20 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       instructions: instructions.text,
       ...(t.critic && { critic: true }),
     };
-    if (t.kind === "describe") {
-      log(`Task run ${j.id}: PR text of task ${t.task}, ${t.base.slice(0, 12)}..${t.head.slice(0, 12)}, ${changed.length} changed files.`);
+    if (t.kind === "describe" || t.kind === "advice") {
+      const advice = t.kind === "advice";
+      log(
+        `Task run ${j.id}: ${advice ? "second opinion" : "PR text"} of task ${t.task}, ${t.base.slice(0, 12)}..${t.head.slice(0, 12)}, ${changed.length} changed files.`,
+      );
       // No await between this check and run(), so a later Cancel reaches the process.
       if (j.cancelled) return cancelledEnding();
       const o = await j.runner.run(
         {
           cwd: ws.work,
           appDir: ws.app,
-          prompt: buildDescribePrompt(input),
-          schema: describeJsonSchema(),
-          main: withMcp(withSkills(taskDescribeAgent(profile), folders, always, true), tools.used),
+          prompt: advice ? buildAdvicePrompt(input) : buildDescribePrompt(input),
+          schema: advice ? adviceJsonSchema() : describeJsonSchema(),
+          main: withMcp(withSkills(advice ? adviceAgent(profile) : taskDescribeAgent(profile), folders, always, true), tools.used),
           maxTurns: profile.maxTurns,
           model: profile.model,
           effort: profile.effort,
@@ -2711,7 +2719,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         },
       );
       if (j.cancelled) return cancelledEnding(o);
-      const e = judgeDescribe(o, Object.keys(mcpServers), [...tools.gaps, ...skills.gaps]);
+      const e = (advice ? judgeAdvice : judgeDescribe)(o, Object.keys(mcpServers), [...tools.gaps, ...skills.gaps]);
       e.result?.summary.coverage.notChecked.push(...unreadAlways(o, skills.alwaysCopied));
       if (!tools.unmarked) return e;
       e.result?.summary.coverage.notChecked.push(tools.unmarked);
@@ -3775,6 +3783,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
     // part-session.md section 2.12, Hold: cancels only the runs of one part, by the key prefix task:<id>:part:<part>: of its steps and
     // own reviews (implement.ts startStep, loop.ts reviewRun).
+    // pushback.md section 6.23.12: Stop of a second opinion cancels only that run of the task.
+    cancelTaskRun(db: Database, task: number, run: number): boolean {
+      return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task && j.id === run);
+    },
+
     cancelPart(db: Database, task: number, part: number): boolean {
       return cancelWhere((j) => j.pr === null && j.db === db && j.t.task === task && j.key.startsWith(`task:${task}:part:${part}:`));
     },

@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 65;
+const LATEST = 66;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -1913,7 +1913,7 @@ test("AC-B338: migration from a version-51 database keeps the question rows and 
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     // 065_task_question_ask.sql adds the ask columns. Row 5 has an answer, so it is answered.
-    const ask = { cause: null, part: null, blocking: 1, payload_json: null };
+    const ask = { cause: null, part: null, blocking: 1, payload_json: null, advice_json: null };
     expect(db.query("SELECT * FROM task_question ORDER BY id").all()).toEqual([
       { ...(before[0] as object), point: null, ...ask, state: "open" },
       { ...(before[1] as object), point: null, ...ask, state: "answered" },
@@ -2181,12 +2181,12 @@ test("migration from a version-61 database keeps the question rows; an answered 
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    const ask = { cause: null, part: null, blocking: 1, payload_json: null };
+    const ask = { cause: null, part: null, blocking: 1, payload_json: null, advice_json: null };
     expect(db.query("SELECT * FROM task_question ORDER BY id").all()).toEqual([
       { ...(before[0] as object), ...ask, state: "open" },
       { ...(before[1] as object), ...ask, state: "answered" },
     ]);
-    expect(columns(db, "task_question").slice(-5)).toEqual(["cause", "state", "part", "blocking", "payload_json"]);
+    expect(columns(db, "task_question").slice(-6, -1)).toEqual(["cause", "state", "part", "blocking", "payload_json"]);
     expect(() => db.run("UPDATE task_question SET state = 'closed' WHERE id = 4")).toThrow(/CHECK/);
     expect(() => db.run("UPDATE task_question SET blocking = 2 WHERE id = 4")).toThrow(/CHECK/);
     db.run("UPDATE task_question SET part = 2, state = 'assumed', blocking = 0 WHERE id = 4");
@@ -2238,6 +2238,43 @@ test("migration from a version-63 database keeps the instruction rows with an em
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM repo_instructions").all()).toEqual(rows.map((r) => ({ ...r, title_format: "" })));
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- Second opinion on push-backs (069_pushback_advice.sql) ----------
+
+// The rebuild keeps every run row with its ID, its describe_json, and its log_cleared_at, and takes kind advice.
+test("migration from a version-65 database keeps the run rows, takes kind advice, and adds task_question.advice_json as NULL", () => {
+  const path = join(dir, "v65.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "069");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 65");
+  old.exec(`INSERT INTO pull_request (id, project, repo, pr_id) VALUES (1, 'P', 'r', 2);
+    INSERT INTO review_run (id, pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, describe_json, log_cleared_at)
+    VALUES (7, 1, 'describe', 'general', '', 'k', 'h', 't', 'completed', 1, '{"title":"T"}', 5);
+    INSERT INTO run_event (run, id, seq, tool, target, status, started_at) VALUES (7, 'e1', 1, 'Read', 'a.ts', 'done', 1);`);
+  const before = old.query("SELECT * FROM review_run").all() as object[];
+  const events = old.query("SELECT * FROM run_event").all();
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM review_run").all()).toEqual(before);
+    expect(db.query("SELECT * FROM run_event").all()).toEqual(events);
+    expect(columns(db, "task_question").at(-1)).toBe("advice_json");
+    db.exec(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+      VALUES (1, 'advice', 'general', '', 'a', 'h', 't', 'running', 2)`);
+    expect(() =>
+      db.exec(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+        VALUES (1, 'other', 'general', '', 'o', 'h', 't', 'running', 2)`),
+    ).toThrow();
+    expect(db.query("SELECT name FROM sqlite_master WHERE tbl_name = 'review_run' AND type = 'index' ORDER BY name").all()).toEqual(
+      ["review_run_item", "review_run_parent", "review_run_pr", "review_run_running", "review_run_task"].map((name) => ({ name })),
+    );
   } finally {
     db.close();
   }

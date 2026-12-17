@@ -89,14 +89,68 @@ export function LogTab({
 }) {
   if (!t.steps.length) return <p className="m-0 text-sm text-muted-foreground">No step has run yet.</p>;
   return (
-    <ol aria-label="Steps, newest first" className="m-0 grid list-none gap-2 p-0">
-      {sessionRows(logRows(t.steps)).map((r) =>
-        "rows" in r ? (
-          <SessionRow key={`session-${firstId(r)}`} t={t} g={r} task={t.id} runner={runner} onRunLog={onRunLog} onDiff={onDiff} />
-        ) : (
-          <LogItem key={rowId(r)} r={r} task={t.id} runner={runner} onRunLog={onRunLog} onDiff={onDiff} />
-        ),
-      )}
+    <>
+      {t.advice.length > 0 && <AdviceRuns t={t} onRunLog={onRunLog} />}
+      <ol aria-label="Steps, newest first" className="m-0 grid list-none gap-2 p-0">
+        {sessionRows(logRows(t.steps)).map((r) =>
+          "rows" in r ? (
+            <SessionRow key={`session-${firstId(r)}`} t={t} g={r} task={t.id} runner={runner} onRunLog={onRunLog} onDiff={onDiff} />
+          ) : (
+            <LogItem key={rowId(r)} r={r} task={t.id} runner={runner} onRunLog={onRunLog} onDiff={onDiff} />
+          ),
+        )}
+      </ol>
+    </>
+  );
+}
+
+const ADVICE_LOOK: Record<TaskDto["advice"][number]["status"], StepLook> = {
+  running: "running",
+  completed: "ok",
+  incomplete: "ok",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+const ADVICE_RESULT: Record<TaskDto["advice"][number]["status"], string> = {
+  running: "Judging the push-backs.",
+  completed: "Gave its advice.",
+  incomplete: "Gave its advice. It could not read everything.",
+  failed: "Failed.",
+  cancelled: "Stopped.",
+};
+
+// pushback.md section 6.23.12: the second-opinion runs, newest first. They are no steps of the task. The run log shows the usage.
+function AdviceRuns({ t, onRunLog }: { t: TaskDto; onRunLog: (run: number) => void }) {
+  return (
+    <ol aria-label="Second opinions, newest first" className="m-0 mb-2 grid list-none gap-2 p-0">
+      {t.advice.map((r) => {
+        const look = ADVICE_LOOK[r.status];
+        const Icon = ICON[look].icon;
+        return (
+          <li
+            key={r.run}
+            data-task-item
+            tabIndex={-1}
+            className="grid gap-1.5 rounded-md border bg-card px-3 py-2 outline-offset-2 focus-visible:outline-2"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <Icon aria-hidden className={cn("size-4 shrink-0", ICON[look].className)} />
+              <span className="font-semibold">Second opinion</span>
+              <time dateTime={new Date(r.startedAt).toISOString()} className="text-xs text-muted-foreground">
+                {new Date(r.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              </time>
+              <Button variant="ghost" size="xs" className="ml-auto" onClick={() => onRunLog(r.run)}>
+                <ScrollText aria-hidden data-icon="inline-start" />
+                Run log
+              </Button>
+            </div>
+            <p className={cn("m-0 text-sm", r.status === "failed" ? "text-destructive" : "text-ink-2")}>
+              {ADVICE_RESULT[r.status]}
+              {r.status === "failed" && r.error ? ` ${r.error}` : ""}
+            </p>
+          </li>
+        );
+      })}
     </ol>
   );
 }

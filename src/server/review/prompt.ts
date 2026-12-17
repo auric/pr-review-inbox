@@ -314,6 +314,17 @@ export function buildDescribePrompt(i: PromptInput): string {
   ].join("\n");
 }
 
+// pushback.md section 6.23.12: the second opinion on the open push-backs of a task part. The caller passes an empty note.
+export function buildAdvicePrompt(i: PromptInput): string {
+  return [
+    "# Task",
+    "",
+    `Judge each push-back in ./context/pushbacks.md against the change ${i.mergeBase}..${i.head} in ./repo. Give one recommendation for each push-back, and the coverage.`,
+    "",
+    ...common(i),
+  ].join("\n");
+}
+
 // docs/plans/review-v2/spec.md section 2.4: one turn of a talk about a finding. The message of the user is the only content of
 // "Your instructions", as the question of Ask. The finding and the earlier turns stay in ./context. question: the talk is about a
 // question item (spec.md section 2.20).

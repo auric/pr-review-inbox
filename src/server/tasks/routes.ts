@@ -69,6 +69,7 @@ import { log } from "../log";
 import type { ReviewJobs } from "../review/jobs";
 import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
+import { startAdvice } from "./advice";
 import { lowerUnread, startable, syncParts } from "./gates";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
@@ -450,6 +451,25 @@ export function createTaskRoutes(opts: {
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");
         return textAnswer(c, await startPrText(db, { review, settings: opts.settings }, id, part, c.req.valid("json").again));
+      })
+      // pushback.md section 6.23.12: "Ask for a second opinion" on the open push-backs of a part. It moves no task state.
+      .post("/tasks/:id/parts/:part/advice", partParam, (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, part } = c.req.valid("param");
+        const r = startAdvice(db, { review, settings: opts.settings }, id, part);
+        return r.status === 202 ? c.json({ run: r.run }, 202) : c.json<ApiError>({ error: r.error }, r.status);
+      })
+      // Stop of a second opinion. Other task runs stop with the task Stop or Hold only.
+      .post("/tasks/:id/runs/:run/cancel", runParam, (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, run } = c.req.valid("param");
+        const row = db.query("SELECT kind FROM review_run WHERE id = $run AND task = $id").get({ run, id }) as { kind: string } | null;
+        if (row?.kind !== "advice") return c.json<ApiError>({ error: "Run not found." }, 404);
+        return review.cancelTaskRun(db, id, run)
+          ? c.json({ cancelling: true }, 202)
+          : c.json<ApiError>({ error: "The run is not running." }, 409);
       })
       // spec.md section 6.12, "Open the PR": the push of the part branch and one PR create, only on this click.
       .post(
