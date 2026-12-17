@@ -5,6 +5,7 @@
 - The README is now short. The user guide is in docs/guide/.
 - Build a Jira task: the Diff tab now shows the changed files of each changed submodule under its own heading, not only the "Subproject commit" line. The PR description of the main repository can name the submodule change.
 - Build a Jira task: the own review of a part no longer reads the task again through a Jira tool of the profile. The task text, its acceptance criteria, and the plan are in the review context. Claude uses a Jira tool only for a linked issue that the context does not hold.
+- Build a Jira task: the points of the own review now have "Fix all (N)", which fixes them in one run. Clear the check box of a point to leave it out ("Fix selected (N)").
 - Build a Jira task: the note for Claude now takes long documents, such as a pasted spec, up to 512 KB. Before, the Build form cut a pasted note at 4,000 characters. A note over 512 KB shows its size and cannot be saved. Claude reads a note over 8 KB from a file in each step.
 - Settled answers: the quote check now finds a quote of a bulleted message without its list markers, accepts a short last part after "...", and ignores a quoted file line after a file citation. "Resolve after posting" is then ticked as expected.
 - Re-check of posted findings: when Claude no longer finds the code of a finding, the card now names the checked commit and has two buttons. "Resolve thread" resolves the thread at once. "Keep open" hides the card, and a later re-check can still propose a resolve. The thread reads "Resolve proposed", not "Settled".

@@ -3206,6 +3206,36 @@ describe("Fix these too judges its points (pushback.md section 6.23)", () => {
     },
     SLOW,
   );
+
+  test(
+    "Fix selected: one run gets only the picked points; a second click while it runs and an unknown point are refused",
+    async () => {
+      const other = { ...point("minor"), path: "src/other.ts", body: "Another point." };
+      const s = await setup({
+        seq: {
+          "implement:build": [{ writes: [TEST_FILE, WORKS], ticks: TICK }],
+          "implement:fix": [{ writes: [FIXED], pointVerdicts: [{ verdict: "fixed" }] }],
+          review: [{ review: review([point("minor"), other, { ...point("minor"), path: "src/third.ts" }]) }, { review: CLEAN }],
+        },
+      });
+      await s.build();
+      const [first, second, third] = taskDto(s.db, s.t()).points.map((p) => p.id) as [number, number, number];
+      const v = s.t().version;
+      expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: v, points: [first, 999_999] }).status).toBe(400);
+      expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: v, points: [second, third] }).status).toBe(202);
+      expect(s.loop.fixPoints(s.db, s.task, s.part().id, { version: s.t().version }).status).toBe(409);
+      await s.loop.idle(s.task);
+      expect(s.steps().filter((x) => x.kind === "fix" && x.item === "points")).toHaveLength(1);
+      const call = s.runCalls().find((c) => c.stdin.includes("- Mode: fix")) as Call;
+      const failure = call.context["failure.md"] ?? "";
+      expect([
+        failure.includes(`## Point ${first}:`),
+        failure.includes(`## Point ${second}:`),
+        failure.includes(`## Point ${third}:`),
+      ]).toEqual([false, true, true]);
+    },
+    SLOW,
+  );
 });
 
 // ps5-plan.md D5 (AC-B368, AC-B380): the tick and try facts. A build, fix, or instruct run lists its new ticks, and a commit row the

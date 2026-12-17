@@ -1939,7 +1939,9 @@ export const taskPushInput = z.object({ version, force: z.literal(true).optional
 export const taskSizeInput = z.object({ version, size: taskSize });
 // POST /api/tasks/:id/spec-change/:step.
 export const specChangeInput = z.object({ version, accept: z.boolean() });
-// POST /api/tasks/:id/stop, /close, /parts/:part/fix ("Fix these too"), /parts/:part/update, /parts/:part/update/undo (spec.md section
+// POST /api/tasks/:id/parts/:part/fix: "Fix all" or "Fix selected" of the own review points. points: the picked open points. Absent: all.
+export const taskFixInput = z.object({ version, points: z.array(z.number().int().positive()).min(1).max(500).optional() });
+// POST /api/tasks/:id/stop, /close, /parts/:part/update, /parts/:part/update/undo (spec.md section
 // 6.18.6), and the other part actions.
 export const taskVersionInput = z.object({ version });
 // PUT /api/tasks/:id/note: the note of the user for the next Claude steps. An empty text removes the note.
@@ -2203,7 +2205,7 @@ export type TaskPrDto = {
 };
 
 // A point of the newest own review of a part that the loop does not fix: not a confirmed blocker or major (spec.md section 6.7).
-// "Fix these too" fixes them.
+// "Fix all" or "Fix selected" fixes them.
 export type TaskPointDto = { id: number; severity: string; path: string; line: number | null; text: string };
 
 // GET /api/tasks/:id/parts/:part/diff: the part diff from the base commit to the part head. more: the rows that the answer leaves out.
@@ -2385,7 +2387,7 @@ export type TaskDto = TaskRowDto & {
   // The reviewers that the open-PR confirm starts with (spec.md section 6.9): settings.reviewers, else the reviewers of your newest
   // PR in this repository.
   reviewers: string[];
-  // The points that "Fix these too" fixes. Empty after the commit of their fix.
+  // The points that "Fix all" fixes. Empty after the commit of their fix.
   points: TaskPointDto[];
   // The build loop works on the task now, also between two steps.
   working: boolean;

@@ -338,7 +338,7 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   expect(without).toMatchObject({ option: "without" });
   await expect(status(page)).toHaveText(READY, { timeout: 180_000 });
   await expect(page.getByText(/^\S+'s own review left 1 point:$/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Fix these too" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fix the point" })).toBeVisible();
 
   // 2. Open the PR pushes the branch for the first time.
   await primary(page).click();
@@ -368,6 +368,56 @@ test("Go on without these fixes keeps the points listed; Leave it in ready gives
   const pushed = await taskRemote();
   expect(pushed.heads[branch]).not.toBe(opened.heads[branch]);
   expect(pushed.updates[branch]).toEqual([...(opened.updates[branch] ?? []), [opened.heads[branch], pushed.heads[branch]]]);
+});
+
+// Three minor points that the loop does not fix. Each anchors on its own line of the build diff.
+const MINORS = [
+  { line: 1, path: "README.md", anchorText: "# Sample works", body: "Say what works in the title." },
+  {
+    line: 1,
+    path: "tests/readme.test.ts",
+    anchorText: 'import { expect, test } from "bun:test";',
+    body: "Import only what the test uses.",
+  },
+  { line: 3, path: "tests/readme.test.ts", anchorText: README_TEST.split("\n")[2] as string, body: "Name the test after the rule." },
+].map((p) => ({ ...BLOCKER, ...p, severity: "minor", category: "Maintainability" }));
+
+test("Fix all lists the points with boxes; Fix selected sends one run with the ticked points, and a second fix waits for its end", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  await startBuild(page, {
+    ...CLAUDE,
+    seq: {
+      "implement:build": [BUILD],
+      review: [{ review: { ...CLEAN, findings: MINORS } }, { review: CLEAN }],
+      "implement:fix": [{ ...FIXES[0], delayMs: 1500 }],
+    },
+  });
+  await expect(status(page)).toHaveText(READY, { timeout: 180_000 });
+  await expect(page.getByText(/^\S+'s own review left 3 points:$/)).toBeVisible();
+  const fix = page.getByRole("button", { name: "Fix all (3)" });
+  await expect(fix).toBeEnabled();
+  const boxes = page.getByRole("list", { name: "Points of the own review" }).getByRole("checkbox");
+  await expect(boxes).toHaveCount(3);
+  await boxes.nth(1).uncheck();
+  const selected = page.getByRole("button", { name: "Fix selected (2)" });
+  await expect(selected).toBeVisible();
+  const task = `/api/tasks/${new URL(page.url()).pathname.split("/").pop()}`;
+  const ids = ((await api(page, "GET", task)).json as { points: { id: number }[] }).points.map((p) => p.id);
+  const sent = page.waitForRequest((r) => /\/parts\/\d+\/fix$/.test(r.url()) && r.method() === "POST");
+  await selected.click();
+  expect((await sent).postDataJSON()).toMatchObject({ points: [ids[0], ids[2]] });
+  // The run shows in the status line, and a second fix of the part is refused while it works.
+  await expect(status(page)).toHaveText(/^\S+ fixes the listed points/, { timeout: 30_000 });
+  const t = (await api(page, "GET", task)).json as { version: number; parts: { id: number }[] };
+  const again = await api(page, "POST", `${task}/parts/${t.parts[0]?.id}/fix`, { version: t.version });
+  expect(again.status).toBe(409);
+  // One run fixed both points, and the own review of its commit is clean.
+  await expect(status(page)).toHaveText(READY, { timeout: 180_000 });
+  await expect(page.getByText(/^\S+'s own review left/)).toHaveCount(0);
+  const steps = ((await api(page, "GET", task)).json as { steps: { kind: string; item: string }[] }).steps;
+  expect(steps.filter((s) => s.kind === "fix" && s.item === "points")).toHaveLength(1);
 });
 
 test("with the live gate off, a Tell message during the build run waits for the run end, then runs", async ({ page }) => {

@@ -410,7 +410,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     expect(shape(v)).toEqual({
       status: "Your change is ready: 80 lines.",
       primary: "Push and open the PR…",
-      more: ["Show the diff", "Fix these too", "Start this part again"],
+      more: ["Show the diff", "Fix the point", "Start this part again"],
       screen: "ready",
     });
   });
@@ -3541,7 +3541,7 @@ describe("part-session.md section 2.17: the ready row", () => {
     const points = [{ id: 3, severity: "minor" as const, path: "src/a.ts", line: 2, text: "Name the lock." }];
     expect(ready({}, { points }).more.map((a) => [a.kind, a.label])).toEqual([
       ["show-diff", "Show the diff"],
-      ["fix-points", "Fix these too"],
+      ["fix-points", "Fix the point"],
       ["restart", "Start this part again"],
     ]);
     expect(ready({ pushed: "b".repeat(40) }).more.map((a) => a.kind)).toEqual(["show-diff"]);

@@ -40,6 +40,7 @@ import {
   taskDocInput,
   taskDropInput,
   taskExternalInput,
+  taskFixInput,
   taskInstructionsInput,
   taskIssueInput,
   taskLimitInput,
@@ -638,7 +639,7 @@ export function createTaskRoutes(opts: {
         await loop.settle(id);
         return answer(c, await loop.undoUpdate(db, id, part, c.req.valid("json")));
       })
-      .post("/tasks/:id/parts/:part/fix", partParam, body(taskVersionInput, "Give the task version."), async (c) => {
+      .post("/tasks/:id/parts/:part/fix", partParam, body(taskFixInput, "Give the task version and the open points."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");

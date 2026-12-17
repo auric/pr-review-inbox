@@ -1357,7 +1357,7 @@ export function taskView(
     const n = prs.length;
     const more: Action[] = [
       { kind: "show-diff", label: "Show the diff" },
-      ...(t.points.length ? [{ kind: "fix-points" as const, label: "Fix these too" }] : []),
+      ...(t.points.length ? [{ kind: "fix-points" as const, label: fixPointsLabel(t.points.length) }] : []),
       ...againOf(t, part),
     ];
     // The open-pr click opens the confirm dialog. Only its "Push and open PR" pushes (OpenPrDialog.tsx).
@@ -2149,6 +2149,10 @@ const beforeStop = (more: Action[], a: Action): Action[] => {
   const at = more.findIndex((x) => x.kind === "stop");
   return at < 0 ? [...more, a] : [...more.slice(0, at), a, ...more.slice(at)];
 };
+
+// The label of the fix button of the own review points. picked: the ticked points, fewer than all when the user leaves some out.
+export const fixPointsLabel = (all: number, picked = all) =>
+  picked < all ? `Fix selected (${picked})` : all === 1 ? "Fix the point" : `Fix all (${all})`;
 
 // spec-pr-path.md sections 3.3 and 7: the view of the spec part, from the view of a code part in its state. The words name the plan.
 // "Build without a spec PR" shows where the server drops or skips the part, and "Start without approval" starts code part 1 while

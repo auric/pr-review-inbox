@@ -325,7 +325,7 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await expect(primary(page)).toHaveText("Push and open the PR…");
   await expect(primary(page)).toBeFocused();
   await expect(page.getByText("Say what works in the title.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Fix these too" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fix the point" })).toBeVisible();
   // AC-B242: the part that waits for its PR gives one note of its own, and no "open the PR" wait note.
   await expect
     .poll(async () => (await notes(page)).filter((n) => n.body === "Part 1 of 1 is ready for its PR."), { timeout: 30_000 })

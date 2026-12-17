@@ -290,7 +290,7 @@ export type TaskAction =
   // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit".
   | { kind: "prs"; part: number; rows: { taskRepo: number; reviewers: string[] }[]; text?: PrOwnText }
   | { kind: "pointer"; taskPr: number; newest?: true }
-  | { kind: "fix"; part: number }
+  | { kind: "fix"; part: number; points?: number[] }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
   | { kind: "allow"; step: number; decisions: TaskAllowInput["decisions"]; shellWarning?: true }
   // fix-setup-checks.md section 7: Approve or Discard for each command change of the repair step (202 after an Approve).
@@ -386,7 +386,12 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
         }),
       );
     case "fix":
-      return read(await tasks.parts[":part"].fix.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
+      return read(
+        await tasks.parts[":part"].fix.$post({
+          param: { ...param, part: String(a.part) },
+          json: { version, ...(a.points && { points: a.points }) },
+        }),
+      );
     case "allow":
       return read(
         await tasks.allow.$post({

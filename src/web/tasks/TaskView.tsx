@@ -101,6 +101,7 @@ import {
   withSetup,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
+import { OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
 import { AnsweredList, QuestionsForm } from "./Questions";
 import { SpecDocs } from "./SpecDocs";
@@ -1341,31 +1342,14 @@ function Content(props: {
             )}
           </div>
         )}
-        {screen === "ready" && t.points.length > 0 && (
-          <div className="grid gap-2">
-            <p className="m-0 text-sm">
-              {runner}'s own review left {t.points.length === 1 ? "1 point" : `${t.points.length} points`}:
-            </p>
-            <ul className="m-0 grid list-none gap-1.5 p-0 text-sm">
-              {t.points.map((p) => (
-                <li key={p.id} className="grid gap-0.5">
-                  <span className="text-xs text-ink-2">
-                    <span className="font-medium capitalize">{p.severity}</span>{" "}
-                    <code translate="no" className="font-mono">
-                      {p.path}
-                      {p.line === null ? "" : `:${p.line}`}
-                    </code>
-                  </span>
-                  <span className="line-clamp-3 whitespace-pre-wrap">{p.text}</span>
-                </li>
-              ))}
-            </ul>
-            <div>
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => props.onRun("fix-points")}>
-                Fix these too
-              </Button>
-            </div>
-          </div>
+        {screen === "ready" && t.points.length > 0 && part && (
+          <OwnPoints
+            points={t.points}
+            runner={runner}
+            busy={busy}
+            working={t.working}
+            onFix={(points) => props.onSend({ kind: "fix", part: part.id, ...(points && { points }) })}
+          />
         )}
       </>,
       "Build",

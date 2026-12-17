@@ -718,6 +718,10 @@ export const CRITIC_HEAD =
   "A quick second Claude run reviewed the added lines of this part. Judge each point against the code and the plan.";
 
 // context/failure.md of a judging run: the points with path:line, and the check reason and evidence of each checked point.
+// The points of "Fix selected": the open points in ids. No ids: all open points.
+const picked = <T extends { id: number }>(points: T[], ids: readonly number[]) =>
+  ids.length ? points.filter((p) => ids.includes(p.id)) : points;
+
 export function reviewFailure(points: Point[], head = REVIEW_HEAD): ContextFile {
   const out = ["# Review points", "", head, ""];
   for (const { id, payload: f } of points) {
@@ -3270,7 +3274,7 @@ export function createLoop(opts: LoopOptions) {
             const row = c.db.query(Q.item).get({ id }) as { payload_json: string } | null;
             return row ? [{ id, payload: JSON.parse(row.payload_json) as FindingPayload }] : [];
           })
-        : openPoints(c.db, c.id);
+        : picked(openPoints(c.db, c.id), stepDetailOf(c.db, f.id).findings);
     if (!info && !points.length) {
       endStep(c.db, f.id, "cancelled", { notes: [NO_POINTS] }, now());
       send(c, { type: "RUN_DONE" }, { unchanged: true });
@@ -3742,8 +3746,8 @@ export function createLoop(opts: LoopOptions) {
           ci: info.ci && { ...info.ci, result: null },
         },
       });
-    // pushback.md section 6.23.6: the points of "Fix it anyway".
-    if (r.item === "pushback") patchStep(db, next, { findings });
+    // pushback.md section 6.23.6: the points of "Fix it anyway". The points of "Fix selected" stay too.
+    if (r.item === "pushback" || r.item === "points") patchStep(db, next, { findings });
     return next;
   };
   const lastBefore = (db: Database, part: number, row: number) =>
@@ -5120,18 +5124,23 @@ export function createLoop(opts: LoopOptions) {
       return { status: 200, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/fix: "Fix these too" for the listed points of a part that waits for its PR. ps4-plan.md section
-    // 2.2: a waiting fix row with item points is the follow-up of the part.
-    fixPoints(db: Database, id: number, partId: number, input: { version: number }): TaskResult {
+    // POST /api/tasks/:id/parts/:part/fix: "Fix all" or "Fix selected" for the listed points of a part that waits for its PR. ps4-plan.md
+    // section 2.2: a waiting fix row with item points is the follow-up of the part. points: the picked open points in the findings of
+    // the row. Absent: all open points.
+    fixPoints(db: Database, id: number, partId: number, input: { version: number; points?: number[] }): TaskResult {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
       if (t.state !== "implementing" || t.blocked_json !== null) return conflict(db, id, TASK_STATE_TEXT[t.state]);
       if (drivers.has(id)) return conflict(db, id, BUSY);
       if (parts(db, id).find((p) => p.id === partId)?.state !== "self_reviewed")
         return conflict(db, id, "This part does not wait for its PR.");
-      if (!openPoints(db, id).length) return conflict(db, id, NO_POINTS);
+      const open = new Set(openPoints(db, id).map((p) => p.id));
+      if (!open.size) return conflict(db, id, NO_POINTS);
+      const bad = input.points?.find((p) => !open.has(p));
+      if (bad !== undefined) return { status: 400, error: `Point ${bad} does not wait for a fix.` };
       const attempt = (db.query(Q.attempt).get({ part: partId, kind: "fix", item: "points" }) as { n: number }).n;
-      insertStep(db, { task: id, part: partId, kind: "fix", item: "points", attempt, state: "waiting" }, now());
+      const row = insertStep(db, { task: id, part: partId, kind: "fix", item: "points", attempt, state: "waiting" }, now());
+      if (input.points) patchStep(db, row, { findings: [...new Set(input.points)] });
       goPart(db, id, partId);
       changed(id);
       return { status: 202, task: dto(db, id) };

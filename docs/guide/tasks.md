@@ -166,6 +166,16 @@ The task view always says in one sentence who must act, with one main button.
 
 ![The change is ready and checked by Claude, with Push and open the PR, the build progress, the decisions Claude made with their reasons and Change, the Outside Claude checklist, and the Log tab](../screenshots/task-build.webp)
 
+### Points of the own review
+
+The loop fixes only the blocker and major points that its check confirms. The other points of the own review show under "Your change" when the part is ready.
+
+- "Fix all (N)" sends all listed points to Claude in one fix run.
+- With 2 or more points, each point has a check box. Clear the box of a point to leave it out. The button then says "Fix selected (N)".
+- Claude fixes each point, or pushes back with a reason. A push-back waits as a question.
+- The app runs your commands, commits the fix, and runs its own review again.
+- While a run works on the task, the button is disabled and says why.
+
 ### Hold, Stop, and Continue
 
 | Button | Effect |
@@ -234,7 +244,7 @@ The task stops and says why when it needs you:
 - The tests stay red after 3 fixes.
 - A failing check also failed before the task.
 - A fix step changed no file.
-- Its own review still finds a point after 2 fixes. "Fix the small points too" fixes the minor points of its own review.
+- Its own review still finds a point after 2 fixes. "Go on without these fixes" lists the points under [Points of the own review](#points-of-the-own-review).
 - The change is over your line limit: "Keep one PR" or "Change the limit".
 - Claude asks a question.
 - Claude wants to change the plan.
