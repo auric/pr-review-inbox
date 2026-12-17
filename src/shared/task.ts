@@ -265,6 +265,19 @@ export const CONTINUE_DIFF_MAX = 2 * 1024 * 1024;
 // update, and the least time between two base checks of one task.
 export const MAX_INSTRUCTION = MAX_QUESTION;
 export const RESOLVE_STOPS = 10;
+// The note of a task holds whole documents, such as a spec. The cap counts UTF-8 bytes after the trim.
+export const TASK_NOTE_MAX_BYTES = 512 * 1024;
+export const textBytes = (s: string) => new TextEncoder().encode(s).length;
+// Rounds up, so a note one byte over the cap never reads as the cap.
+const kb = (bytes: number) => `${(Math.ceil((bytes * 10) / 1024) / 10).toLocaleString("en-US")} KB`;
+// The size line of the note editors, and the error when the note passes the cap. null: the note fits.
+export const taskNoteSize = (note: string) => `${kb(textBytes(note.trim()))} of ${kb(TASK_NOTE_MAX_BYTES)}`;
+export function taskNoteOver(note: string): string | null {
+  const bytes = textBytes(note.trim());
+  return bytes > TASK_NOTE_MAX_BYTES
+    ? `The note has ${kb(bytes)}. The limit is ${kb(TASK_NOTE_MAX_BYTES)}. Make the note shorter, or attach the document to the Jira task.`
+    : null;
+}
 export const BASE_CHECK_AGE_MS = 60_000;
 // spec.md section 6.18.5: properties.mergeResult.outcome of a PR with conflicts. Gate G18 has not verified this value.
 export const MERGE_CONFLICTED = "CONFLICTED";

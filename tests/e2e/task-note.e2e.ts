@@ -40,8 +40,8 @@ async function api(page: Page, method: string, path: string, body?: unknown): Pr
   );
 }
 
-test("the Build form sends the note, the Task header shows it, and Edit saves a new note", async ({ page }) => {
-  test.setTimeout(180_000);
+// Opens the Build form for JIRA_ISSUE on REPO and returns it with its note field.
+async function buildForm(page: Page) {
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
   await page.getByLabel("Access token").fill(E2E_TOKEN);
@@ -59,7 +59,17 @@ test("the Build form sends the note, the Task header shows it, and Edit saves a 
   const form = page.getByRole("form", { name: "Build a Jira task" });
   await form.getByLabel("Jira key").fill(JIRA_ISSUE);
   await pickRepo(form, REPO);
-  const note = form.getByLabel(/^Note for \S+ \(optional\)$/);
+  return { form, note: form.getByLabel(/^Note for \S+ \(optional\)$/) };
+}
+
+const taskNote = async (page: Page) => {
+  const taskId = Number(new URL(page.url()).pathname.split("/").pop());
+  return ((await api(page, "GET", `/api/tasks/${taskId}`)).json as { note: unknown }).note;
+};
+
+test("the Build form sends the note, the Task header shows it, and Edit saves a new note", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { form, note } = await buildForm(page);
   await expect(note).toHaveAccessibleDescription(/ reads this note in every step of the task\. /);
   await note.fill("  Read the ponytail skill first.  ");
   await form.getByRole("button", { name: "Read the task" }).click();
@@ -67,8 +77,7 @@ test("the Build form sends the note, the Task header shows it, and Edit saves a 
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
   const header = page.locator("header [data-task-note]");
   await expect(header).toContainText(/^Note for \S+: Read the ponytail skill first\.Edit the note$/);
-  const taskId = Number(new URL(page.url()).pathname.split("/").pop());
-  expect(((await api(page, "GET", `/api/tasks/${taskId}`)).json as { note: unknown }).note).toBe("Read the ponytail skill first.");
+  expect(await taskNote(page)).toBe("Read the ponytail skill first.");
 
   await header.getByRole("button", { name: "Edit the note" }).click();
   const box = page.locator("header").getByLabel(/^Note for \S+$/);
@@ -78,5 +87,34 @@ test("the Build form sends the note, the Task header shows it, and Edit saves a 
   await page.locator("header").getByRole("button", { name: "Save the note" }).click();
   await expect(header).toContainText(/^Note for \S+: Use tabs for indents\.Edit the note$/);
   await expect(header.getByRole("button", { name: "Edit the note" })).toBeFocused();
-  expect(((await api(page, "GET", `/api/tasks/${taskId}`)).json as { note: unknown }).note).toBe("Use tabs for indents.");
+  expect(await taskNote(page)).toBe("Use tabs for indents.");
+});
+
+test("a pasted document of over 25,300 characters keeps every character, and a note over 512 KB shows its size and cannot be saved", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(180_000);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP });
+  const { form, note } = await buildForm(page);
+  const doc = Array.from({ length: 400 }, (_, i) => `Line ${i + 1}: the design says that the cache keeps one entry per key.`).join("\n");
+  expect(doc.length).toBeGreaterThan(25_300);
+  await page.evaluate((t) => navigator.clipboard.writeText(t), doc);
+  await note.focus();
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(note).toHaveValue(doc);
+  await form.getByRole("button", { name: "Read the task" }).click();
+  await form.getByRole("button", { name: "Build this task" }).click();
+  await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  expect(await taskNote(page)).toBe(doc);
+
+  const header = page.locator("header [data-task-note]");
+  await header.getByRole("button", { name: "Edit the note" }).click();
+  const box = page.locator("header").getByLabel(/^Note for \S+$/);
+  await box.fill("x".repeat(513 * 1024));
+  await expect(page.locator("header").getByRole("alert")).toHaveText(
+    "The note has 513 KB. The limit is 512 KB. Make the note shorter, or attach the document to the Jira task.",
+  );
+  await expect(page.locator("header").getByRole("button", { name: "Save the note" })).toBeDisabled();
+  expect(await taskNote(page)).toBe(doc);
 });

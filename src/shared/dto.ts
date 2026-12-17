@@ -99,6 +99,7 @@ import {
   TEST_GLOB_MAX,
   TEST_GLOBS_MAX,
   taskCommand,
+  taskNoteOver,
 } from "./task";
 import type { ExcerptLine, IncompleteReason, Reviewer, Role, User } from "./types";
 
@@ -1756,6 +1757,14 @@ const taskSize = z.enum(TASK_SIZES);
 // POST /api/tasks. 201 with the new task, or 200 with the open task of the same key. files: the attachment IDs that Claude gets
 // (spec.md section 6.17). Absent: every file that can go to runs when the setting askAttachments is off, else none. profile: the
 // review profile of every step (spec.md section 6.2). Absent: the preselection of GET /api/tasks/profile.
+// The note of a task: one custom issue, so the 400 body names the size (routes.ts body).
+const taskNoteText = z
+  .string()
+  .trim()
+  .superRefine((s, ctx) => {
+    const over = taskNoteOver(s);
+    if (over) ctx.addIssue({ code: "custom", message: over });
+  });
 export const taskCreateInput = z.object({
   project: repoName,
   repo: repoName,
@@ -1773,7 +1782,7 @@ export const taskCreateInput = z.object({
   // docs/plans/review-v2/writing-subagents.md R6: the workflow that the task pins, such as "preset". Absent: App steps.
   workflow: z.string().min(1).max(64).optional(),
   // The note of the user for every Claude step of the task. Empty or absent: no note.
-  note: z.string().trim().max(MAX_INSTRUCTION).optional(),
+  note: taskNoteText.optional(),
 });
 // GET /api/tasks/profile: the profile that the Build form preselects for a repository (spec.md section 6.2).
 export const taskProfileInput = z.object({ project: repoName, repo: repoName });
@@ -1934,7 +1943,7 @@ export const specChangeInput = z.object({ version, accept: z.boolean() });
 // 6.18.6), and the other part actions.
 export const taskVersionInput = z.object({ version });
 // PUT /api/tasks/:id/note: the note of the user for the next Claude steps. An empty text removes the note.
-export const taskNoteInput = z.object({ version, note: z.string().trim().max(MAX_INSTRUCTION) });
+export const taskNoteInput = z.object({ version, note: taskNoteText });
 // POST /api/tasks/:id/resume (build-redesign.md section 2.2). Absent option: Continue applies the Continue rule. ps4-plan.md section 4:
 // "leave" restores the reason before a follow-up in ready, "disarm" cancels an armed usage resume, and part names a held part.
 // ps5-plan.md D3: "without" is "Go on without these fixes" of the reason blocker. D2: "setup" is "Run setup again" of the part in part.

@@ -14,7 +14,7 @@ import { store, taskFileDir } from "../../src/server/context/attachments";
 import { DEFAULT_PROFILE, obligationRules, profileOf, RISK_BLOCK_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/context-files";
 import { git, gitEnv } from "../../src/server/review/git";
-import { TASK_NOTE_TRUST } from "../../src/server/review/instructions";
+import { TASK_NOTE_FILE, TASK_NOTE_POINTER, TASK_NOTE_TRUST } from "../../src/server/review/instructions";
 import { cachePath, gitSetup, longPath } from "../../src/server/review/workspace";
 import { snapGit, stopGit } from "../../src/server/tasks/gitstate";
 import { cutJson, madeSet, mainPath, PATCH_LOST, type StepOutcome, startStep } from "../../src/server/tasks/implement";
@@ -32,7 +32,7 @@ import { pushTaskBranch, staleText } from "../../src/server/tasks/push";
 import { PAUSED, recoverTasks, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, openWorktree, patchFile, readSetupMark, setupMark, status } from "../../src/server/tasks/worktree";
 import type { ProfileInput, RunConflict, RunSummary, TaskAllowInput, TaskDto } from "../../src/shared/dto";
-import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, type TaskBlocked } from "../../src/shared/task";
+import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, TASK_NOTE_MAX_BYTES, type TaskBlocked } from "../../src/shared/task";
 import { rowStatus } from "../../src/shared/task-status";
 import { callKey, readRecords } from "../support/fake-claude";
 import { logOf, pngOf } from "../support/fake-jira";
@@ -140,6 +140,45 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       for (const c of calls) expect(c.stdin).toContain(section);
       // The own review keeps "Your instructions" for the PR note, which a task part does not have.
       expect(calls[3]?.stdin).toContain(`${section}\n\n# Your instructions`);
+    },
+    SLOW,
+  );
+
+  test(
+    "a 200 KB note saves through PUT /api/tasks/:id/note and reaches each run as context/task-note.md with a pointer line; a note over 512 KB gets 400",
+    async () => {
+      const s = await setup();
+      const SESSION = "s".repeat(64);
+      const ORIGIN = "http://127.0.0.1:7317";
+      const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
+      const put = async (note: string) => {
+        const res = await app.request(`${ORIGIN}/api/tasks/${s.task}/note`, {
+          method: "PUT",
+          headers: { host: "127.0.0.1:7317", origin: ORIGIN, "x-rl-session": SESSION, "content-type": "application/json" },
+          body: JSON.stringify({ version: s.t().version, note }),
+        });
+        return { status: res.status, body: (await res.json()) as TaskDto & { error?: string } };
+      };
+      const over = await put("x".repeat(TASK_NOTE_MAX_BYTES + 1));
+      expect([over.status, over.body.error]).toEqual([
+        400,
+        "The note has 512.1 KB. The limit is 512 KB. Make the note shorter, or attach the document to the Jira task.",
+      ]);
+      const line = "The design keeps one cache entry per key and drops the oldest entry first.\n";
+      const doc = `# Design\n\n${line.repeat(Math.ceil((200 * 1024) / line.length))}`.trim();
+      expect((await put(` ${doc}\n`)).status).toBe(200);
+      expect(s.t().note).toBe(doc);
+      await s.build();
+      const calls = s.runCalls();
+      expect(calls.map(s.modeOf)).toEqual(["build", "fix", "review", "review"]);
+      const section = `## Note from the user for this task\n\n${TASK_NOTE_TRUST}\n\n${TASK_NOTE_POINTER}`;
+      for (const c of calls) {
+        expect(c.stdin).toContain(section);
+        expect(c.stdin).not.toContain(line);
+        expect(c.context[TASK_NOTE_FILE]).toBe(doc);
+      }
+      // The path check accepts the note file, so the build commits.
+      expect(s.part().state).toBe("self_reviewed");
     },
     SLOW,
   );

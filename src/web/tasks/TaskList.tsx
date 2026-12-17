@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
-import { MAX_INSTRUCTION, subtasksCutText, subtasksFirst, subtasksKept, taskProfileId } from "../../shared/task";
+import { subtasksCutText, subtasksFirst, subtasksKept, taskNoteOver, taskProfileId } from "../../shared/task";
 import { useMeta } from "../meta";
 import { RunnerNote } from "../review/RunnerNote";
 import { useMinute } from "../shell/ListPane";
@@ -172,6 +172,7 @@ function NewTask(props: {
   // writing-subagents.md R8: the select starts at App steps. The preselect comes with AW3.
   const [workflow, setWorkflow] = useState("");
   const [note, setNote] = useState("");
+  const noteOver = taskNoteOver(note);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issue, setIssue] = useState<TaskIssueDto | null>(null);
@@ -251,6 +252,7 @@ function NewTask(props: {
       onSubmit={async (e) => {
         e.preventDefault();
         if (!TASK_KEY.test(k)) return setError(`Type a key such as ABC-12.`);
+        if (noteOver) return document.getElementById("new-task-note")?.focus();
         if (!chosen) {
           setError("Pick a repository.");
           return document.getElementById("new-task-repo")?.focus();
@@ -383,7 +385,7 @@ function NewTask(props: {
           rows={2}
           spellCheck
           value={note}
-          maxLength={MAX_INSTRUCTION}
+          aria-invalid={!!noteOver || undefined}
           aria-describedby="new-task-note-help"
           className="field-sizing-fixed resize-y bg-pane text-sm leading-normal"
           onChange={(e) => setNote(e.target.value)}
@@ -391,6 +393,11 @@ function NewTask(props: {
         <FieldDescription id="new-task-note-help" className="text-xs">
           {noteHelp(props.runner, props.tracker)} You can change the note on the task screen later.
         </FieldDescription>
+        {noteOver && (
+          <p role="alert" className="m-0 text-sm text-destructive">
+            {noteOver}
+          </p>
+        )}
       </Field>
       <p aria-live="polite" className="sr-only">
         {read ? `${read.key}: ${rows.length === 1 ? "1 attachment" : `${rows.length} attachments`}.` : ""}

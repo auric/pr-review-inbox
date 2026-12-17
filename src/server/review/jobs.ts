@@ -202,7 +202,17 @@ import { prFixes } from "./fix-routes";
 import { gitEnv } from "./git";
 import { gitMcpServer } from "./git-mcp";
 import { createImprover } from "./improve";
-import { IMPLEMENT_TRUST, INSTRUCTIONS_TRUST, projectInstructions, readRefs, readRepos, treeReader, withTaskNote } from "./instructions";
+import {
+  IMPLEMENT_TRUST,
+  INSTRUCTIONS_TRUST,
+  projectInstructions,
+  readRefs,
+  readRepos,
+  TASK_NOTE_FILE,
+  treeReader,
+  withTaskNote,
+  writeTaskNote,
+} from "./instructions";
 import {
   addUsage,
   type CandidateLink,
@@ -2449,6 +2459,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     ].filter((r, i, all) => all.findIndex((x) => x.cache === r.cache) === i);
     const skills = await taskSkills(j, join(ws.work, "skills"), repos);
     if (skills.lost) return skills.lost;
+    const note = taskRow(j.db, t.task)?.note;
+    writeTaskNote(ws.context, note);
     log(`Task run ${j.id}: ${t.kind} of task ${t.task} at ${ws.sourceHead.slice(0, 12)}.`);
     // No await between this check and run(), so a later Cancel reaches the process.
     if (j.cancelled) return cancelledEnding();
@@ -2456,7 +2468,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: t.prompt(ws.sourceHead, withTaskNote(instructions.text, taskRow(j.db, t.task)?.note)),
+        prompt: t.prompt(ws.sourceHead, withTaskNote(instructions.text, note)),
         schema: t.schema,
         main: withMcp(withSkills(t.explorer ? withExplorer(t.agent) : t.agent, skills.folders, skills.always, true), tools.used),
         maxTurns: t.maxTurns,
@@ -2543,6 +2555,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
             always: alwaysLines(skills.always, IMPLEMENT_SKILLS),
             mcp: [...IMPLEMENT_MCP_LINES, ...(j.profile.docs ? [DOCS_RULE] : []), ...mcpLines(tools.used)],
           };
+          const note = taskRow(j.db, t.task)?.note ?? null;
+          // The path check compares context/ with t.context, so the note file goes into both.
+          const noteFile = writeTaskNote(join(cwd, "context"), note);
+          if (noteFile !== null) t.context.set(TASK_NOTE_FILE, noteFile);
           // No await between the cancel check and run(), so a later Cancel reaches the process.
           if (j.cancelled) early = cancelledEnding();
           else
@@ -2552,7 +2568,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 cwd,
                 appDir: join(run, "app"),
                 mcpServers,
-                prompt: t.prompt(instructions, lines, taskRow(j.db, t.task)?.note ?? null),
+                prompt: t.prompt(instructions, lines, note),
                 schema: implementJsonSchema(),
                 maxTurns: t.maxTurns,
                 model: j.profile.model,
@@ -2643,7 +2659,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       changed.flatMap((f) => [f.path, f.oldPath].filter((p): p is string => p !== null)),
     );
     // The note goes to the prompts only. The "Project rules" module still needs project instructions.
-    const instructions = { ...loaded, text: withTaskNote(loaded.text, taskRow(j.db, t.task)?.note) };
+    const note = taskRow(j.db, t.task)?.note;
+    writeTaskNote(ws.context, note);
+    const instructions = { ...loaded, text: withTaskNote(loaded.text, note) };
     if (j.cancelled) return cancelledEnding();
     const profile = j.profile;
     const tools = await profileServers(j, profile, ws.repo, t);

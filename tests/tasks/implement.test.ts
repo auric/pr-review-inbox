@@ -41,8 +41,12 @@ import {
   INSTRUCTIONS_TRUST,
   memoryFolder,
   saveInstructionSettings,
+  TASK_NOTE_FILE,
+  TASK_NOTE_INLINE,
+  TASK_NOTE_POINTER,
   TASK_NOTE_TRUST,
   withTaskNote,
+  writeTaskNote,
 } from "../../src/server/review/instructions";
 import { createReviewJobs, IMPLEMENT_MCP_LINES, type ImplementRunStart } from "../../src/server/review/jobs";
 import { CRITIC_TASK } from "../../src/server/review/prompt";
@@ -1485,6 +1489,16 @@ describe("the note of a task in the implement prompt", () => {
     expect(withTaskNote("", "  ")).toBe("");
     expect(withTaskNote(`${PROJECT}\n`, NOTE)).toBe(`${PROJECT}\n\n${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${NOTE}`);
     expect(withTaskNote("", NOTE)).toBe(`# Project instructions\n\n${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${NOTE}`);
+    // A note over TASK_NOTE_INLINE bytes goes to context/TASK_NOTE_FILE, and the prompt holds the pointer line.
+    const root = mkdtempSync(join(tmpdir(), "rl-task-note-"));
+    dirs.push(root);
+    const fits = "x".repeat(TASK_NOTE_INLINE);
+    expect([writeTaskNote(join(root, "a"), fits), existsSync(join(root, "a"))]).toEqual([null, false]);
+    expect(withTaskNote("", fits)).toContain(`\n\n${fits}`);
+    const long = "\u20ac".repeat(Math.ceil(TASK_NOTE_INLINE / 3));
+    expect(writeTaskNote(join(root, "b"), ` ${long}\n`)).toBe(long);
+    expect(readFileSync(join(root, "b", TASK_NOTE_FILE), "utf8")).toBe(long);
+    expect(withTaskNote(PROJECT, long)).toBe(`${PROJECT}\n\n${HEAD}\n\n${TASK_NOTE_TRUST}\n\n${TASK_NOTE_POINTER}`);
   });
 });
 

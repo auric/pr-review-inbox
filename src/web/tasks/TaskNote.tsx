@@ -7,10 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { MAX_INSTRUCTION } from "../../shared/task";
+import { taskNoteOver, taskNoteSize } from "../../shared/task";
 import { noteEditHelp, noteFolds } from "./model";
-
-const count = (n: number) => n.toLocaleString("en-US");
 
 // note: null shows only the add action. editable: false hides the actions (a closed task). onSave: PUT /api/tasks/:id/note; it rejects
 // with the sentence of a 409.
@@ -27,8 +25,7 @@ export function TaskNote(props: { note: string | null; runner: string; editable:
   };
   if (!note && !props.editable) return null;
   if (text !== null) {
-    const size = text.trim().length;
-    const over = size > MAX_INSTRUCTION;
+    const over = taskNoteOver(text);
     const save = async () => {
       if (over || saving) return;
       setSaving(true);
@@ -62,7 +59,7 @@ export function TaskNote(props: { note: string | null; runner: string; editable:
             autoFocus
             spellCheck
             value={text}
-            aria-invalid={over || undefined}
+            aria-invalid={!!over || undefined}
             aria-describedby="task-note-help task-note-count"
             className="field-sizing-fixed resize-y bg-pane leading-normal"
             onChange={(e) => {
@@ -78,16 +75,21 @@ export function TaskNote(props: { note: string | null; runner: string; editable:
           </FieldDescription>
         </Field>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <Button type="submit" size="sm" variant="outline" disabled={over || saving}>
+          <Button type="submit" size="sm" variant="outline" disabled={!!over || saving}>
             Save the note
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={close}>
             Cancel
           </Button>
           <span id="task-note-count" className={cn("text-xs text-muted-foreground tabular-nums", over && "font-medium text-destructive")}>
-            {size > 0 ? `${count(size)} of ${count(MAX_INSTRUCTION)} characters` : ""}
+            {text.trim() ? taskNoteSize(text) : ""}
           </span>
         </div>
+        {over && (
+          <p role="alert" className="m-0 text-sm text-destructive">
+            {over}
+          </p>
+        )}
         {error && (
           <p role="alert" className="m-0 text-sm text-destructive">
             {error}

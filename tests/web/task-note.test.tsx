@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { taskCreateInput, taskNoteInput } from "../../src/shared/dto";
-import { MAX_INSTRUCTION } from "../../src/shared/task";
+import { TASK_NOTE_MAX_BYTES, taskNoteOver, taskNoteSize } from "../../src/shared/task";
 import { NOTE_FOLD, noteEditable, noteFolds, noteHelp } from "../../src/web/tasks/model";
 import { TaskNote } from "../../src/web/tasks/TaskNote";
 
@@ -16,11 +16,26 @@ const html = (note: string | null, editable = true) =>
   renderToStaticMarkup(<TaskNote note={note} runner="Claude" editable={editable} onSave={async () => {}} />);
 
 describe("the note of a task in the web", () => {
-  test("the Build form input takes a note up to MAX_INSTRUCTION characters after the trim, and the help names the use", () => {
+  test("the Build form input takes a note up to TASK_NOTE_MAX_BYTES UTF-8 bytes after the trim, and the help names the use", () => {
     const base = { project: "P", repo: "r", key: "ABC-1" };
     expect(taskCreateInput.parse({ ...base, note: "  Read the ponytail skill first. " }).note).toBe("Read the ponytail skill first.");
-    expect(taskCreateInput.safeParse({ ...base, note: "x".repeat(MAX_INSTRUCTION) }).success).toBe(true);
-    expect(taskCreateInput.safeParse({ ...base, note: "x".repeat(MAX_INSTRUCTION + 1) }).success).toBe(false);
+    // A pasted document of 25,300 characters, the size of the user report.
+    expect(taskCreateInput.parse({ ...base, note: "d".repeat(25_300) }).note).toHaveLength(25_300);
+    expect(taskCreateInput.safeParse({ ...base, note: ` ${"x".repeat(TASK_NOTE_MAX_BYTES)} ` }).success).toBe(true);
+    const over = taskNoteInput.safeParse({ version: 1, note: "x".repeat(TASK_NOTE_MAX_BYTES + 1) });
+    expect(over.success ? null : over.error.issues.map((i) => [i.code, i.message])).toEqual([
+      ["custom", "The note has 512.1 KB. The limit is 512 KB. Make the note shorter, or attach the document to the Jira task."],
+    ]);
+    // The cap counts bytes: a 3-byte character under the character count still passes the cap.
+    const wide = "\u20ac".repeat(TASK_NOTE_MAX_BYTES / 3 + 1);
+    expect(wide.length).toBeLessThan(TASK_NOTE_MAX_BYTES);
+    expect(taskCreateInput.safeParse({ ...base, note: wide }).success).toBe(false);
+    expect(taskNoteOver("x".repeat(513 * 1024))).toBe(
+      "The note has 513 KB. The limit is 512 KB. Make the note shorter, or attach the document to the Jira task.",
+    );
+    expect(taskNoteOver("x".repeat(TASK_NOTE_MAX_BYTES))).toBeNull();
+    expect(taskNoteSize(` ${"x".repeat(25_600)} `)).toBe("25 KB of 512 KB");
+    expect(taskNoteSize("x".repeat(TASK_NOTE_MAX_BYTES))).toBe("512 KB of 512 KB");
     expect(taskNoteInput.safeParse({ version: 1, note: "" }).success).toBe(true);
     expect(taskNoteInput.safeParse({ note: "a" }).success).toBe(false);
     expect(noteHelp("Claude", "Jira")).toBe(
