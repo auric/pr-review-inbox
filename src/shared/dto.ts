@@ -2207,10 +2207,14 @@ export type TaskPrDto = {
 export type TaskPointDto = { id: number; severity: string; path: string; line: number | null; text: string };
 
 // GET /api/tasks/:id/parts/:part/diff: the part diff from the base commit to the part head. more: the rows that the answer leaves out.
+// subs: each changed submodule with access edit, from the old to the new commit of its gitlink. path: the folder in the main
+// repository. error: the cache cannot give the diff. A part without a changed submodule has no subs.
+export type TaskDiffFileDto = Omit<DiffFileDto, "rows"> & { rows: DiffRowDto[]; more: number };
 export type TaskDiffDto = {
   base: string;
   head: string;
-  files: (Omit<DiffFileDto, "rows"> & { rows: DiffRowDto[]; more: number })[];
+  files: TaskDiffFileDto[];
+  subs?: { path: string; project: string; repo: string; base: string; head: string; files: TaskDiffFileDto[]; error?: string }[];
 };
 
 export type TaskStepDto = {

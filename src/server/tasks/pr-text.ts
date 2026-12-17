@@ -10,10 +10,14 @@ import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
 import { titleEnds } from "../../shared/pr-title";
 import { describeResult } from "../../shared/review";
 import type { PartKind } from "../../shared/task";
+import { log } from "../log";
+import { git } from "../review/git";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
+import { type ContextFile, cachePath, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { type Docs, docsLevel, levelDocs } from "./plan";
-import { ownParts, partsOf, type TextParts } from "./pr";
+import { movedSubs, ownParts, partsOf, type TextParts } from "./pr";
+import { taskRepos } from "./repos";
 import { docsOf, keysOf, partDocsOf, type TaskRow, taskFilesOf, taskProfile, taskRow } from "./tasks";
 
 const Q = {
@@ -40,6 +44,11 @@ export type PrTextResult =
   | { status: 404 | 409; error: string; running?: RunConflict["running"] };
 
 const NO_TEXT = "The run ended without a text.";
+// Caps of submodules.md per submodule.
+const SUB_COMMITS = 30;
+const SUB_FILES = 50;
+const SUBJECT_MAX = 200;
+const SUB_MS = 60_000;
 
 const runKey = (task: number, part: number, head: string) => `task:${task}:part:${part}:describe:${head}`;
 
@@ -95,27 +104,73 @@ export function prTextOf(db: Database, id: number, partId: number): PrTextResult
 
 // POST /api/tasks/:id/parts/:part/describe: starts the run at the part head, unless a run at this head exists. again: a new run after a
 // run that ended, so changed rules reach the text. A full run pool gives 409 with its oldest run.
-export function startPrText(
+export async function startPrText(
   db: Database,
   deps: { review: ReviewJobs; settings: Settings },
   id: number,
   partId: number,
   again = false,
-): PrTextResult {
-  const f = find(db, id, partId);
+): Promise<PrTextResult> {
+  const gate = (): Found | PrTextResult => {
+    const f = find(db, id, partId);
+    if ("status" in f) return f;
+    // The run serves the open-PR dialog only, as pr.ts open() checks.
+    if (f.part.state !== "self_reviewed" || f.part.remote_pr !== null) return { status: 409, error: "This part is not ready for its PR." };
+    const now = textOf(db, f);
+    if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };
+    return f;
+  };
+  const first = gate();
+  if ("status" in first) return first;
+  const subs = await subsFile(db, deps.review.dataDir, first).catch((e: unknown) => {
+    log(`The submodule facts of task ${id} part ${partId} are missing: ${noUrl((e as Error).message)}`);
+    return null;
+  });
+  // The check and the start stay in one synchronous block, so a second click starts no second run.
+  const f = gate();
   if ("status" in f) return f;
-  // The run serves the open-PR dialog only, as pr.ts open() checks.
-  if (f.part.state !== "self_reviewed" || f.part.remote_pr !== null) return { status: 409, error: "This part is not ready for its PR." };
-  const now = textOf(db, f);
-  if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };
-  const s = deps.review.taskRun(db, describeRun(db, f, deps));
+  const s = deps.review.taskRun(db, describeRun(db, f, deps, f.part.head === first.part.head ? subs : null));
   if (s.status === 409) return { status: 409, error: s.conflict.error, running: s.conflict.running };
   return { status: 202, text: textOf(db, f) };
 }
 
+// submodules.md: the git facts of each Edit submodule that the part moves. The main PR moves only the gitlink, so without these facts
+// its text cannot name the submodule change. The submodule PR gets the text of its own run.
+async function subsFile(db: Database, dataDir: string, f: Found): Promise<ContextFile | null> {
+  const { t, part, base } = f;
+  const dir = longPath(dataDir);
+  const { env } = gitSetup(dir);
+  const cache = cachePath(dir, { project: t.project, repo: t.repo, id: t.id });
+  const subs = await movedSubs(dir, env, t.id, taskRepos(db, t), cache, base, part.head);
+  if (!subs.length) return null;
+  const blocks: string[] = [];
+  for (const s of subs) {
+    const g = (args: string[]) => git([`--git-dir=${s.cache}`, ...args], { env, timeoutMs: SUB_MS });
+    const subjects = (await g(["log", `-n${SUB_COMMITS + 1}`, "--format=%s", `${s.base}..${s.head}`])).split("\n").filter(Boolean);
+    const stat = (await g(["diff", "--stat=200", s.base, s.head])).split("\n").filter(Boolean);
+    // The last line of --stat is the total.
+    const files =
+      stat.length > SUB_FILES + 1 ? [...stat.slice(0, SUB_FILES), `(${stat.length - 1 - SUB_FILES} more files)`, ...stat.slice(-1)] : stat;
+    const commits = subjects.slice(0, SUB_COMMITS).map((x) => `- ${x.slice(0, SUBJECT_MAX)}`);
+    if (subjects.length > SUB_COMMITS) commits.push("- (more commits)");
+    blocks.push(
+      `## ${s.full}: ${s.project}/${s.repo}\n\nThe gitlink moves from ${s.base} to ${s.head}.\n\n### Commits\n\n${commits.join("\n") || "(none)"}\n\n### Files\n\n\`\`\`\n${files.join("\n")}\n\`\`\``,
+    );
+  }
+  return {
+    name: "submodules.md",
+    text: `# Submodule changes\n\nThe app wrote these facts from git. This PR moves the gitlink of each submodule below. Each submodule has its own PR with the change itself.\n\n${blocks.join("\n\n")}\n`,
+  };
+}
+
 // The context of the run: task.md with the task text and the plan files, as the own review gets them (loop.ts reviewRun), and pr.md
 // with the goals of the part. pr.md holds no template title or body, so the run does not copy them.
-function describeRun(db: Database, f: Found, deps: { review: ReviewJobs; settings: Settings }): TaskReviewStart {
+function describeRun(
+  db: Database,
+  f: Found,
+  deps: { review: ReviewJobs; settings: Settings },
+  subs: ContextFile | null = null,
+): TaskReviewStart {
   const { t, part } = f;
   // spec.md section 6.20.3: a part of a task with sub-tasks gets the files of its own sub-task keys only.
   const task = taskFilesOf(db, deps.review.dataDir, t, t.subtasks === 1 ? { keys: keysOf(part) } : {});
@@ -137,8 +192,9 @@ function describeRun(db: Database, f: Found, deps: { review: ReviewJobs; setting
       { name: "task.md", text: `${issue || "(no task text)"}\n\n# The plan of the task\n\n${plans.join("\n\n")}\n` },
       {
         name: "pr.md",
-        text: `# ${f.parts.prefix}\n\nThis change has no pull request yet. The app builds it for task ${t.key} on the branch ${part.branch}.\n\n## Goal\n\n${goals}\n`,
+        text: `# ${f.parts.prefix}\n\nThis change has no pull request yet. The app builds it for task ${t.key} on the branch ${part.branch}.\n\n## Goal\n\n${goals}\n${subs ? "\nThe change also moves submodules. ./context/submodules.md lists their changes.\n" : ""}`,
       },
+      ...(subs ? [subs] : []),
     ],
     attachments: task.attachments,
     started: () => {},

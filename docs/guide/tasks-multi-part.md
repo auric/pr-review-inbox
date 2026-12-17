@@ -161,12 +161,17 @@ The plan can also need another repository that your token can push to. Then the 
 
 ![The plan screen of a task with a submodule: each repository with its access, a base branch for each one that can change, and a proposal with Add and Skip](../screenshots/task-repos-plan.webp)
 
+### See the change in a submodule
+
+The Diff tab of the task shows one group of files per repository. The main repository comes first, then each submodule that the part changes. The gitlink row of the main repository has "See the changes in <path>", which moves to the group of that submodule.
+
 ### Push and open the pull requests
 
 When the build changes several repositories, "Push and open 2 PRs…" opens one dialog with a row per repository, the submodules first.
 
 - Each row shows the branch, the base, the file and line counts, and its own reviewers.
 - The title and the description of Claude go to the pull request of the main repository.
+- Claude gets the commits and the files of each changed submodule, so the main description can name the submodule change.
 - "Push and open 2 PRs" pushes every branch first. Then it opens the pull requests, the submodules first.
 - Each description links the other pull requests.
 - The rows show "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.

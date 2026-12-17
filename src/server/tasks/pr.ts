@@ -34,7 +34,7 @@ import { type Docs, docsLevel, type Plan, type PlanLevel, tickDoc } from "./plan
 import { commitGitlink, noMergeText, pointerTarget } from "./pointer";
 import { type PreflightDeps, preflight } from "./preflight";
 import { failedText, type PushResult, pushTaskBranch } from "./push";
-import { fullPath, type PrRow, prRows, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
+import { fullPath, type PrRow, prRows, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { liveTaskPart } from "./task-pr";
 import {
   ADOPTED,
@@ -1129,13 +1129,79 @@ export async function moveSpecPr(
 
 // GET /api/tasks/:id/parts/:part/diff: the diff of the part head against the base commit of the part, from the cache of the task. A part
 // of a task with sub-tasks has its own base commit (spec.md section 6.20.6); else the task base commit.
-export async function partDiff(dataDir: string, t: TaskRow, partHead: string | null, base = t.base_commit): Promise<TaskDiffDto | null> {
+// rows: the repositories of the task (taskRepos). Each gitlink change to an Edit submodule adds the diff of that submodule from its
+// own cache. The answer reads the local caches only.
+export async function partDiff(
+  dataDir: string,
+  t: TaskRow,
+  partHead: string | null,
+  base = t.base_commit,
+  rows: readonly TaskRepoRow[] = [],
+): Promise<TaskDiffDto | null> {
   if (!base || !partHead) return null;
   const dir = longPath(dataDir);
   const { env } = gitSetup(dir);
   const cache = cachePath(dir, { project: t.project, repo: t.repo, id: t.id });
-  const text = await git([`--git-dir=${cache}`, "diff", ...diffArgs, base, partHead], { env, timeoutMs: DIFF_MS });
-  const files = parseDiff(text).map((f) => {
+  const files = await diffFiles(cache, env, base, partHead);
+  const subs: NonNullable<TaskDiffDto["subs"]> = [];
+  for (const s of await movedSubs(dir, env, t.id, rows, cache, base, partHead)) {
+    const { full: path, project, repo } = s;
+    try {
+      subs.push({ path, project, repo, base: s.base, head: s.head, files: await diffFiles(s.cache, env, s.base, s.head) });
+    } catch (e) {
+      subs.push({ path, project, repo, base: s.base, head: s.head, files: [], error: noUrl((e as Error).message) });
+    }
+  }
+  return subs.length ? { base, head: partHead, files, subs } : { base, head: partHead, files };
+}
+
+type SubChange = { row: TaskRepoRow; full: string; project: string; repo: string; cache: string; base: string; head: string };
+
+// The gitlinks that base..head moves in cache. git-diff(1) --raw: mode 160000 on both sides is a gitlink. A new or removed submodule
+// has no old or new commit, so it stays out.
+async function gitlinkMoves(cache: string, env: Record<string, string>, base: string, head: string) {
+  const out = await git([`--git-dir=${cache}`, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head], {
+    env,
+    timeoutMs: DIFF_MS,
+  });
+  const f = out.split("\0");
+  const moves: { path: string; base: string; head: string }[] = [];
+  for (let i = 0; i + 1 < f.length; i += 2) {
+    const m = /^:160000 160000 ([0-9a-f]+) ([0-9a-f]+) M$/.exec(f[i] as string);
+    if (m) moves.push({ path: f[i + 1] as string, base: m[1] as string, head: m[2] as string });
+  }
+  return moves;
+}
+
+// The Edit submodules that base..head of the main cache moves, each parent before its nested submodules.
+export async function movedSubs(
+  dir: string,
+  env: Record<string, string>,
+  task: number,
+  rows: readonly TaskRepoRow[],
+  cache: string,
+  base: string,
+  head: string,
+): Promise<SubChange[]> {
+  const main = rows.find((r) => r.role === "main");
+  const out: SubChange[] = [];
+  const walk = async (parent: TaskRepoRow, at: string, from: string, to: string) => {
+    for (const l of await gitlinkMoves(at, env, from, to)) {
+      const row = rows.find((r) => r.role === "submodule" && r.parent === parent.id && r.path === l.path && r.access === "edit");
+      const src = row && sourceOf(rows, row);
+      if (!row || !src?.project || !src.repo) continue;
+      const c = cachePath(dir, { project: src.project, repo: src.repo, id: task });
+      out.push({ row, full: fullPath(rows, row), project: src.project, repo: src.repo, cache: c, base: l.base, head: l.head });
+      await walk(row, c, l.base, l.head).catch(() => undefined);
+    }
+  };
+  if (main) await walk(main, cache, base, head);
+  return out;
+}
+
+async function diffFiles(cache: string, env: Record<string, string>, base: string, head: string): Promise<TaskDiffDto["files"]> {
+  const text = await git([`--git-dir=${cache}`, "diff", ...diffArgs, base, head], { env, timeoutMs: DIFF_MS });
+  return parseDiff(text).map((f) => {
     let added = 0;
     let removed = 0;
     for (const r of f.rows) {
@@ -1145,5 +1211,4 @@ export async function partDiff(dataDir: string, t: TaskRow, partHead: string | n
     const rows = f.rows.slice(0, MAX_ROWS).map((r) => (r.text.length > MAX_LINE ? { ...r, text: r.text.slice(0, MAX_LINE) } : r));
     return { path: f.path, oldPath: f.oldPath, binary: f.binary, added, removed, rows, more: f.rows.length - rows.length };
   });
-  return { base, head: partHead, files };
 }

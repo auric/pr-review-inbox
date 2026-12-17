@@ -73,6 +73,7 @@ import { outFile } from "./implement";
 import { createLoop } from "./loop";
 import { createPrOpener, partDiff } from "./pr";
 import { type PrTextResult, prTextOf, startPrText } from "./pr-text";
+import { taskRepos } from "./repos";
 import { hostsOf, originsOf } from "./shell";
 import { partComments } from "./task-pr";
 import { createTaskService, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
@@ -443,11 +444,11 @@ export function createTaskRoutes(opts: {
         const { id, part } = c.req.valid("param");
         return textAnswer(c, prTextOf(db, id, part));
       })
-      .post("/tasks/:id/parts/:part/describe", partParam, body(taskDescribeInput, "Give again as true or false."), (c) => {
+      .post("/tasks/:id/parts/:part/describe", partParam, body(taskDescribeInput, "Give again as true or false."), async (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, part } = c.req.valid("param");
-        return textAnswer(c, startPrText(db, { review, settings: opts.settings }, id, part, c.req.valid("json").again));
+        return textAnswer(c, await startPrText(db, { review, settings: opts.settings }, id, part, c.req.valid("json").again));
       })
       // spec.md section 6.12, "Open the PR": the push of the part branch and one PR create, only on this click.
       .post(
@@ -682,7 +683,7 @@ export function createTaskRoutes(opts: {
         } | null;
         if (!t || !p) return c.json<ApiError>({ error: "Part not found." }, 404);
         try {
-          const d = await partDiff(review.dataDir, t, p.head, p.base_commit ?? t.base_commit);
+          const d = await partDiff(review.dataDir, t, p.head, p.base_commit ?? t.base_commit, taskRepos(db, t));
           return d ? c.json(d, 200) : c.json<ApiError>({ error: "This part has no commit yet." }, 409);
         } catch (e) {
           return c.json<ApiError>({ error: `Cannot read the diff: ${noUrl((e as Error).message)}` }, 502);

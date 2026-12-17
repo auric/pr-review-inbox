@@ -151,6 +151,17 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await expect(primary(page)).toHaveText("Push and open 2 PRs…");
   const before = await taskRepos();
   expect([Object.keys(before.heads.app), Object.keys(before.heads.lib), before.creates]).toEqual([["main"], ["main"], []]);
+  // The Diff tab groups the files per repository: the gitlink row of app points at the lib group, which holds the lines of lib.c.
+  await page.getByRole("tab", { name: "Diff" }).click();
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.getByRole("heading", { level: 3 })).toHaveText([MAIN, `${LIB} submodule at lib`]);
+  const libFiles = panel.getByRole("list", { name: `Changed files in ${LIB}` });
+  await expect(libFiles.getByText("lib.c", { exact: true })).toBeVisible();
+  const mainFiles = panel.getByRole("list", { name: `Changed files in ${MAIN}` });
+  await mainFiles.getByRole("button", { name: "See the changes in lib" }).click();
+  await expect(panel.getByRole("heading", { name: `${LIB} submodule at lib` })).toBeFocused();
+  await libFiles.getByText("lib.c", { exact: true }).click();
+  await expect(libFiles.getByText("int lib = 2;")).toBeVisible();
 
   // 3. AC-B38, AC-B39: one dialog with a row per repository, the submodule first. The create of lib is refused once: its row says why
   // and has its own Try again; the PR of app opens.

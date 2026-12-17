@@ -1009,7 +1009,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
               }
             />
           )}
-          {shown === "diff" && <DiffTab task={t.id} part={part} />}
+          {shown === "diff" && <DiffTab task={t.id} part={part} repo={`${t.project}/${t.repo}`} />}
         </div>
       </section>
 
