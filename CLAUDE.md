@@ -9,7 +9,7 @@ Status: Releases 1, 2, and 3 are code complete. Project instructions, always-use
 | File | Role |
 |---|---|
 | `BRIEF.md` | The spec and the source of truth. If another file disagrees, BRIEF.md wins. |
-| `README.md` | User documentation. Its images in `docs/screenshots/` come from `bun run screenshots`. |
+| `README.md` and `docs/guide/` | User documentation: README.md is the short front page, and `docs/guide/` is the user guide. Their images in `docs/screenshots/` come from `bun run screenshots`. |
 | `LICENSE`, `NOTICE.md`, `THIRD_PARTY_NOTICES.md` | AGPL-3.0-or-later text, the copyright and section 7 terms, and the generated third-party notices. `third-party-licenses/` holds texts that no package ships. The app shows all three in the Settings footer. |
 | `prototype/index.html` | Visual spec for the UI: three panes, color tokens, keyboard model. Sample data only. It is also a published artifact. |
 | `docs/plans/` | Milestone plans: m1.md, v3.md (M2, M3), replies.md, m4.md, r2.md (Release 2), r3.md (Release 3), pr-view-v4.md (PR detail layout, URL, panels), fix-ux.md (Fix list, Fix for findings), session-consult.md (consult the implementation session), thread-outcome.md (one outcome per thread, thread history, out-of-date draft alerts). |
@@ -52,7 +52,7 @@ Commands:
 - `bun run test:serial`: run all tests in one process with a 30 s timeout.
 - `bun run release`: make a tested release in `dist/release/<version>-<commit>/`. It runs check, e2e, compile for all targets, and the compiled-binary test, then writes SHA256SUMS. It refuses a dirty tree unless `--allow-dirty`. `--skip-e2e` skips the e2e tests.
 - `bun run notices`: regenerate `THIRD_PARTY_NOTICES.md` from the Vite source maps, the Bun metafile of the server, the CSS imports, the Bun runtime, and `skills-lock.json`. It fails on a license that is not GPL-compatible. `bun run release` runs it with `--check`. Run it after each dependency or skill change.
-- `bun run screenshots`: build the UI, start the demo on `SHOTS_PORT` (default 7419) in its own temp folder, and write the README images to `docs/screenshots/`. Check each image for real names, hosts, and paths.
+- `bun run screenshots`: build the UI, start the demo on `SHOTS_PORT` (default 7419) in its own temp folder, and write the README and guide images to `docs/screenshots/`. Check each image for real names, hosts, and paths.
 - `bun run test:e2e`: build the UI, then run the Playwright suite `tests/e2e/*.e2e.ts` with Node. `tests/e2e/serve.ts` starts the fake Bitbucket on `E2E_FAKE_PORT` (default 7398), the fake Jira on `E2E_JIRA_PORT` (default 7397), and the app on `E2E_APP_PORT` (default 7399). Stop `bun run demo` first, because it uses port 7399.
 
 ## Skills

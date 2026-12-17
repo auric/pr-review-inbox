@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The README is now short. The user guide is in docs/guide/.
 - Settled answers: the quote check now finds a quote of a bulleted message without its list markers, accepts a short last part after "...", and ignores a quoted file line after a file citation. "Resolve after posting" is then ticked as expected.
 - Re-check of posted findings: when Claude no longer finds the code of a finding, the card now names the checked commit and has two buttons. "Resolve thread" resolves the thread at once. "Keep open" hides the card, and a later re-check can still propose a resolve. The thread reads "Resolve proposed", not "Settled".
 - Re-check of posted findings: a finding that Claude calls still open no longer gets a resolve proposal that says "The code of the finding is gone." The next re-check that finds the point still open removes such a card, unless you accepted or changed it.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The README screenshots of the demo (scripts/demo.ts): synthetic data, a fake Bitbucket, a fake Jira, and the fake CLI.
+// The screenshots of the README and docs/guide/, from the demo (scripts/demo.ts): synthetic data, a fake Bitbucket, a fake Jira, and the fake CLI.
 // Usage: bun run screenshots. It builds the UI, starts the demo on SHOTS_PORT (default 7419), and writes WebP files to docs/screenshots/.
 // SHOTS_OUT sets another output folder, for a check run that keeps the committed images.
 // The demo gets its own temp folder, so the script can delete every file that the demo makes. The run log shows paths in it.
@@ -21,7 +21,7 @@ const START_MS = 300_000;
 const RUN_MS = 300_000;
 const WIDE = { width: 1440, height: 900 };
 const NARROW = { width: 400, height: 860 };
-// The browser takes the locale and the time zone of this computer by default. The README shots use English text and one zone.
+// The browser takes the locale and the time zone of this computer by default. The shots use English text and one zone.
 const LOCALE = { locale: "en-US", timezoneId: "UTC" } as const;
 
 // Starts the demo and resolves when it prints its URL.

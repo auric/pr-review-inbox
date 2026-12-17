@@ -1,0 +1,182 @@
+# Large and multi-part tasks
+
+This page covers tasks with more than one pull request: medium and large plans, Jira sub-tasks, and several repositories. Read [Build a Jira task](tasks.md) first.
+
+## Medium and large plans
+
+The app builds small, medium, and large tasks.
+
+- Small and medium give one pull request with the code in each changed repository.
+- A small pull request lists the tasks of its card below the dialog text.
+- A medium pull request links the brief.
+- A large plan changes one repository only.
+
+A medium or large plan shows "Plan review" under its size, with two choices.
+
+### I approve the plan myself
+
+"I approve the plan myself. Colleagues review only the code PRs." builds a large plan as stacked part pull requests, one after another.
+
+- Part 1 starts from the target branch.
+- Each later part builds on the branch of the part before it. Its pull request targets that branch.
+- A part waits for the review of the part below it. "Start now" overrides the wait.
+- Each part gets the task card of its own part of the plan. Its pull request lists the tasks of that card.
+- The Task view lists the parts, such as "ABC-10 (2 of 3)", under "Parts: 3, one PR each".
+
+### Colleagues review the plan first
+
+"Colleagues review the plan first, in a spec PR." first commits the plan files on the branch `<prefix><KEY>-spec`.
+
+1. The Task view lists it as "ABC-10 (plan)" above the code parts.
+2. "Open the spec PR…" pushes it and opens its pull request into the target branch.
+3. Colleagues comment on the plan there. "Tell Claude" or the PR comments change only the plan files.
+4. The approvals that the repository needs start code part 1 on the spec branch. Its pull request targets that branch.
+
+Other ways to start:
+
+- "Start without approval" starts code part 1 before the approvals.
+- "Build without a spec PR" builds it on the target branch instead. An open spec PR needs a decline in Bitbucket first.
+- When code part 1 already has its pull request on the spec branch, "Build without a spec PR" moves that pull request to the target branch after your confirm. Bitbucket can remove its approvals.
+
+When an update from the target branch changes the parts of the plan, the spec part waits with "Needs you: main changed the parts of the plan of ABC-10.". Stop the task, or build without a spec PR. When the spec PR merged and the target branch changed the parts, Stop is the only exit.
+
+![A medium task that colleagues review first: the plan part ABC-10740 (plan) is in review as a spec PR, and the code part waits for its approval](../screenshots/task-spec-pr.webp)
+
+## Jira sub-tasks
+
+A Jira task with sub-tasks builds each sub-task as its own branch and pull request.
+
+### Start
+
+"Read the task" says how many sub-tasks the issue has, such as "ABC-10 has 4 sub-tasks: 2 open, 1 in progress, 1 done.".
+
+- "Build the sub-tasks, one PR each" starts selected when one sub-task is not done.
+- "Build ABC-10 as one task" keeps the normal flow.
+- The form lists the attachments of each open sub-task with a box each.
+- The Attachments tab groups the files by issue: the parent first, then each sub-task in plan order. Each group shows the key, the summary, and the file count. A sub-task without files has no group.
+
+### The plan
+
+Claude writes one plan for all sub-tasks. The plan screen has one row per sub-task in Jira order.
+
+| Row | Meaning |
+|---|---|
+| "Done in Jira. The app skips it." | The sub-task is done. |
+| "In review outside the app: PR #41 from <branch>. The app tracks it." | The app follows that pull request and never pushes to its branch. With two open pull requests, you pick the one that the app tracks. |
+| Other rows | The line count, the branch, and a "Starts" select. |
+
+The "Starts" select:
+
+- From the base, on top of another sub-task, or after another sub-task merges.
+- Claude says why under each row.
+- A sub-task starts from the base only when Claude says why it touches no code of the earlier sub-tasks. Else it starts on top of the sub-task before it in Jira order, and a line under the list says so.
+- You can change each select.
+
+Limits on the plan screen:
+
+| Field | Range | Effect |
+|---|---|---|
+| Open PRs at once | 1 to 20 | How many pull requests of the task can be open. Claude proposes a number with its reason. |
+| Parts that build at once | 1 to 3, default 2 | How many sub-tasks Claude builds at the same time. 1 builds one sub-task after the other. |
+
+"Ask Claude again" in More writes the plan again with your text. The approval pushes nothing.
+
+![The plan screen of a task with sub-tasks: a done sub-task, and three sub-tasks with their start, the reason of Claude, and the branch](../screenshots/task-subtasks-plan.webp)
+
+### The build
+
+The build makes sub-tasks that do not wait for each other at the same time, up to "Parts that build at once".
+
+- A sub-task on top of another one waits for the pull request of that sub-task.
+- With 2 or more, each build runs beside your reviews, so a review never waits for a build.
+- The Tasks list names each part that builds, such as "Building parts 2 and 3 of 4".
+
+When one sub-task needs you:
+
+- The other builds halt after their current step.
+- A sub-task that needs you too keeps its reason, and its row says so with "Who acts: You".
+- You act on the reasons one after another. One "Send answers" answers the questions of all sub-tasks.
+- The build goes on when no reason is left. Continue goes on with all of them. Stop stops every build of the task.
+
+### The task view
+
+The task view lists every sub-task with one sentence, who acts, and its Jira status, such as "Ready. Open its PR.", "In review by Anna.", or "Waits for ABC-12 to merge.".
+
+- The status, the main button, and the Tell Claude box belong to the sub-task that the view shows. A click on a row shows that sub-task.
+- A part that waits for a review of the part below has "Start now", after one confirm.
+- New commits after the push go to the server with "Push to <branch>".
+
+![The task view of a task with sub-tasks: the shown sub-task is ready, and the list gives each sub-task with its sentence, who acts, and its Jira status](../screenshots/task-subtasks.webp)
+
+### When the part below merges
+
+The view says what comes next:
+
+- After a merge commit: "Move ABC-13 to develop".
+- After a squash merge: "Update from develop" first, then "Push and move to develop".
+
+Each step asks one confirm before it changes a pull request. The app never force-pushes.
+
+### Jira status
+
+- A row says when Jira does not fit the pull request, such as "Jira says To Do, but the PR is open.".
+- "Move in Jira…" in the More menu of each row lists the moves that Jira offers. The status changes only when you click "Move in Jira" in that dialog.
+- "Read Jira again" reads the texts and statuses again.
+- The app reads the Jira statuses when you open the task and during the sync, at most every 5 minutes.
+
+### Sub-tasks added or removed in Jira
+
+A sub-task that someone adds in Jira after the approval gets the row "ABC-17 is new in Jira." with "Add to plan".
+
+1. Click "Add to plan" and confirm.
+2. Claude plans a pull request for the new sub-task only.
+3. The view shows the changed plan with "Approve the changed plan".
+
+The app adds the part only after that approval. The other parts stay as they are.
+
+A sub-task that Jira no longer lists says "Removed in Jira.". A part that waits for its build then has "Drop". An open pull request stays open: close it in Bitbucket.
+
+## Several repositories
+
+A task can change more than one repository.
+
+### Submodules
+
+When the main repository has submodules, the plan screen lists each repository of the task. Each row says what Claude may do there, with the reason:
+
+| Access | When |
+|---|---|
+| Can change | A first-level submodule on the same Bitbucket server, when your token can push to it. |
+| Read only | A nested submodule. |
+| Not available | A submodule of another server. It stays an empty folder. |
+
+Each repository that the task changes has its own "Base branch".
+
+### Another repository
+
+The plan can also need another repository that your token can push to. Then the plan screen says "Claude proposes another repository: <name>." with the reason.
+
+- "Add" takes it into the task and writes the plan again.
+- "Skip" keeps it out.
+
+![The plan screen of a task with a submodule: each repository with its access, a base branch for each one that can change, and a proposal with Add and Skip](../screenshots/task-repos-plan.webp)
+
+### Push and open the pull requests
+
+When the build changes several repositories, "Push and open 2 PRs…" opens one dialog with a row per repository, the submodules first.
+
+- Each row shows the branch, the base, the file and line counts, and its own reviewers.
+- The title and the description of Claude go to the pull request of the main repository.
+- "Push and open 2 PRs" pushes every branch first. Then it opens the pull requests, the submodules first.
+- Each description links the other pull requests.
+- The rows show "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
+- A failed row has its own "Try again". A retry never opens a second pull request.
+
+![The dialog that pushes and opens the pull requests of a repository and its submodule, with the title and the description of Claude, and one row each with its reviewers](../screenshots/task-repos-prs.webp)
+
+### When a submodule pull request merges
+
+The view says that the main repository still points at the task branch commit. It offers "Point <repository> at the merged commit".
+
+- The click commits the new pointer and pushes the main branch with a lease.
+- When Bitbucket does not name the merge commit, the view asks to point at the newest commit of the submodule base instead.

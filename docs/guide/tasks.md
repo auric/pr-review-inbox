@@ -1,0 +1,413 @@
+# Build a Jira task
+
+Build a Jira task turns a Jira issue into a tested change and a pull request. Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy of the repository that the app owns. The pull request opens only when you click.
+
+This page covers a task in one repository and one pull request. For sub-tasks, several repositories, and large plans, see [Large and multi-part tasks](tasks-multi-part.md). For limits, commands, and rules, see the [Task reference](tasks-reference.md).
+
+## Start a task
+
+1. Open Tasks in the sidebar.
+2. In "Build a Jira task", enter the Jira key.
+3. Pick the "Main repository". Type to search it.
+4. Check the "Profile" and the "Workflow".
+5. Optional: write a "Note for Claude".
+6. Click "Read the task". It shows the summary and the attachments of the issue.
+7. Tick the attachments that Claude may read.
+8. Click "Build this task".
+
+![The Build form with the key, the main repository, the profile, the Workflow select on Lead and agents, and the Note for Claude box](../screenshots/task-form.webp)
+
+### Form fields
+
+| Field | Rule |
+|---|---|
+| Main repository | Lists the repositories of your pull requests and tasks first, then every repository that your token can push to. The list stops at 1000 repositories. Past it, type 2 or more characters, and the app searches all repositories on Bitbucket. No repository starts picked. |
+| Profile | Starts on the profile of your last task in that repository, else your default profile. Every step of the task uses its model and the MCP tools that you ticked. |
+| Workflow | "App steps" (the default): Claude makes each change itself. "Lead and agents": Claude gives the build, fix, and message work to agents of the app. |
+| Note for Claude | Rules that the Jira task does not hold, such as "Read the ponytail skill first." |
+
+About "Lead and agents":
+
+- These agents write files and run commands.
+- Most of these agents use Opus, so a step can cost more.
+- The Task view header then shows "Workflow: Lead and agents".
+
+About the note:
+
+- Claude reads the note in every step of the task, after the project instructions.
+- The note never lifts the limits of a step.
+- The Task view header shows the note with "Edit the note". An edit applies from the next step that starts.
+
+### What every step gets
+
+- The [project instructions](review-context.md#project-instructions).
+- All your skills, and the skills in `.claude/skills` of the repository, from the base branch. A repository skill wins over your skill with the same name. Claude reads a skills index and opens only the skills that apply.
+- The ticked attachments.
+- The steps that write code also get the read-only git tools and no web tools. They run only the [commands Claude may run](tasks-reference.md#commands-claude-may-run).
+- A CodeGraph server in the profile indexes the task worktree before each step.
+
+### Attachments
+
+Claude gets the ticked files in every step:
+
+- Images and PDFs up to 5 MB, and text files.
+- Office files and archives stay listed by name only.
+
+With "Ask before Claude reads a Jira attachment" off in Settings, Jira, every box starts ticked. Else the first tick asks you to confirm your company AI policy.
+
+"Build this task" downloads the ticked files into the task. The Attachments tab of the task has the same boxes and "Include all". A change applies from the next step.
+
+## Answer the questions
+
+Claude reads the task and the code, then asks a few questions.
+
+- Each question says why it matters and offers options. The recommended option starts selected.
+- "Send answers" sends your choices.
+- After you change a choice, the form also shows "Use the recommended answers". It sends the recommended options instead.
+- "Copy as Markdown" and "Save .md" above the questions give you the open questions as Markdown. Paste them into your own Claude Code session for a deeper answer, then answer in the app.
+
+![The Task view with the step strip, the status sentence, and the questions with the recommended options](../screenshots/task-questions.webp)
+
+Claude asks only when a choice changes behavior that users see, a contract, data, or the scope. Such a question waits in the Questions form. Other details it decides itself (see [Decisions Claude made](#decisions-claude-made)).
+
+A new task of the same Jira key reads the answers of the earlier tasks of that key.
+
+## Review and approve the plan
+
+Then Claude writes the plan. Its form follows the size.
+
+| Size | Plan | Where it goes |
+|---|---|---|
+| Small | A task card: the goal, acceptance, tests, and tasks. | Stays out of the repository and becomes the pull request description. |
+| Medium | One short brief in `specs/<KEY>/brief.md`: the code to change with file and line, the pattern to copy, the tests to extend, and the tasks. | Goes into the pull request with the code. |
+| Large | `design.md`, `spec.md`, and `tasks.md`. | See [Large and multi-part tasks](tasks-multi-part.md#medium-and-large-plans). |
+
+The plan screen shows the size, the line count, the branch that the task will use, and the commands that the plan proposes.
+
+When the estimate is over your line limit, only large fits. "Change the limit" then sets a higher limit for this task, and the smaller sizes unlock.
+
+![The plan screen with the size, the branch type chips, the base branch, and the commands that the app runs, each with Runs here](../screenshots/task-plan.webp)
+
+### Branch
+
+- "Branch type" chips pick the branch prefix of this task from your list in Settings, Task defaults. The default list is `feature/`, `bugfix/`, `hotfix/`. The first one starts selected. "Other…" takes any prefix that git accepts.
+- Branch names use the full Jira summary, cut at a word boundary over 100 characters.
+- "Base branch" starts at your last pick in that repository, else at its default branch on Bitbucket. Type in it to search the branches of the repository.
+- A new base after the plan exists asks once. Then it writes the plan again and keeps your answers.
+
+When the branch already exists on the server, you pick one:
+
+- "Continue on" it (the default). The app builds on top of its commits and never overwrites them.
+- "Start a new branch" with the next free name, such as `-2`.
+
+### Commands that the app runs
+
+The plan takes the setup, build, test, and lint commands from your project instructions first, else from the repository files. It knows the operating system of your machine.
+
+You can:
+
+- Pick the commands.
+- Edit a name, kind, time limit, or command line.
+- Move a command up or down, remove it, or add one.
+
+Rules:
+
+- The commands show in run order: setup, build, test, then lint.
+- Inside a kind, the saved commands of the repository come first, then the new ones of the plan. A move keeps a command inside its kind.
+- Each row says "Runs here" or "Not found on this computer". A path in the repository, such as `build/unittests`, gets its check when it runs.
+- The approval refuses a ticked command that this computer does not have, and two commands with the same name.
+- A saved command that Claude did not use starts unticked.
+- A placeholder such as `<dir>` gets a warning.
+- Claude proposes a longer time limit only for a command that downloads or builds much. The row shows its reason.
+
+See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the defaults. Settings, Repository commands and rules edits the saved commands of each repository.
+
+The plan screen also lists the [commands Claude may run](tasks-reference.md#commands-claude-may-run) that the plan proposes.
+
+Edit changes a plan file before the approval. Then approve the plan.
+
+### The plan check
+
+Before you see a new plan, a second read-only Claude run checks it. It uses the code at the base commit of the plan.
+
+- The task row shows "Checking the plan", and the plan waits until the check ends.
+- A blocker or major problem starts one more plan run that fixes the plan. That run starts no further check.
+- The plan screen then says what the check found, for example "Claude wrote the plan again to fix 1 problem of the check."
+- Problems never block the approval. A failed or stopped check says "You can still approve the plan."
+- The Log tab names the runs "Plan check" and "Plan again after the check".
+
+The Plan tab lists the contracts and risks of the plan, and the app checks. It also lists each problem of the check with its fix and the answer of the repair. In a task with sub-tasks, a problem shows the key of its sub-task.
+
+To skip the check, turn off "Check each plan with a second Claude run" in Settings, Task defaults.
+
+![The Plan tab with the contracts and risks, the plan check with the answer of the repair, and the app checks](../screenshots/task-plan-check.webp)
+
+### The Spec tab
+
+The Spec tab shows the plan files. Each file has a Copy button. "Copy all" copies every file under its file name, such as `# card.md`.
+
+Set "Task link" in Settings, Task IDs. Then the task key in the task header opens the Jira issue in a new tab.
+
+![The Spec tab with card.md, its Copy button, and Copy all](../screenshots/task-spec.webp)
+
+## The build
+
+One Claude run builds the open tasks of a part.
+
+1. Claude writes the tests of each task first, then the code, and ticks the task in the plan file.
+2. The app runs your approved commands. The Log tab shows each exit code and output.
+3. When checks fail, Claude gets their output in a fix run.
+4. Green checks give one commit with your name and email, with the ticked tasks in its message.
+5. At the end, Claude reviews its own change and fixes the points that its check confirms.
+
+A part that changed no test file gets the note "Claude added or changed no test file." A part over its line budget gets a note on the commit and does not stop. For the details of checks, commits, and setup, see [Checks and commits](tasks-reference.md#checks-and-commits).
+
+The task view always says in one sentence who must act, with one main button.
+
+![The change is ready and checked by Claude, with Push and open the PR, the build progress, the decisions Claude made with their reasons and Change, the Outside Claude checklist, and the Log tab](../screenshots/task-build.webp)
+
+### Hold, Stop, and Continue
+
+| Button | Effect |
+|---|---|
+| Hold | Stops a part while Claude builds or fixes it, and keeps its work. Continue on the part row goes on. |
+| Stop | Works at any step. |
+| Continue | Goes on from where the build stopped and keeps the work. The next Claude run reads the earlier work in context/continue.md. A task that Claude ticked is not built again. |
+
+These runs wait on their part with Continue, and the task does not stop:
+
+- A failed run.
+- A run that reached its turn cap twice. A run at its turn cap goes on once by itself.
+- A run that sent nothing for 15 minutes.
+
+After an app restart, each part that worked waits with "Needs you: the app restarted" in the Tasks list. The task view says "Needs you: the app stopped during the work on part 1. Continue goes on from there." Continue keeps the work when the git state and the files pass the app checks. Else Continue starts the step again from the last commit and keeps the dropped changes as a patch file.
+
+After a step changed a path that Claude may not change, the app undoes only that file and keeps the other work. Continue goes on from there.
+
+### Files from Claude
+
+- A long command output can go to the ./scratch folder of the part.
+- A file that Claude leaves for you in the ./out folder of the part stays. The app keeps a copy of up to 20 files per run, each up to 10 MB, and never copies a link.
+- The Log tab lists them under "Files from Claude" with a Download link, and names the files that it did not keep.
+
+![The Log tab with a Code run that left one file in ./out, listed under Files from Claude with its size and Download](../screenshots/task-files.webp)
+
+### The Log tab
+
+- The Log tab lists the commands that Claude ran with the Bash tool. Each command shows the end of its output folded, with a Copy button. The list updates while Claude works.
+- The app keeps the last 4 KB of the output of each Claude command.
+- Each command row of your approved checks has a Copy button too. It copies the last 64 KB of its output.
+- The output of a running command shows while it runs.
+
+![The Log tab with the commands that Claude ran, one output open, and its Copy button](../screenshots/task-shell-output.webp)
+
+### Plan changes
+
+When Claude changes the plan, "Review the change" shows it.
+
+- "Accept the change" commits it.
+- "Reject" runs the step again and tells Claude that you rejected the change.
+
+### Outside Claude
+
+Claude never plans a step that it cannot do in its sandbox. Examples are a merge, a Jira move, a CI job, or a secret. The plan file lists these steps under "Outside Claude", each with its owner: you or the app.
+
+- After the approval, the Task view shows them in a checklist.
+- A build run can find that an open task needs you or the app. Then the app marks the task `[-]` in the plan file and adds it to the checklist. The part goes on without it.
+- Click Done or Waive on each step, or Reopen to undo.
+- The task ends when its PRs merged and each step is done or waived.
+
+### Decisions Claude made
+
+Claude decides a small detail itself when the code, the plan, or your answers settle it. It also decides when a later change is cheap. It goes on and lists each such detail under "Decisions Claude made" on the Task view.
+
+- Each row shows Claude's reason and the other way.
+- Nothing waits for your answer.
+- To disagree, click Change. It opens the other options and a note, and sends your choice to Claude as a Tell Claude message.
+- Change works while Claude builds the task and when the task is ready.
+- Claude also lists each answer of an earlier task of the same key that it uses.
+
+## When the task stops
+
+The task stops and says why when it needs you:
+
+- The tests stay red after 3 fixes.
+- A failing check also failed before the task.
+- A fix step changed no file.
+- Its own review still finds a point after 2 fixes. "Fix the small points too" fixes the minor points of its own review.
+- The change is over your line limit: "Keep one PR" or "Change the limit".
+- Claude asks a question.
+- Claude wants to change the plan.
+- A step wrote a file that the app does not commit.
+
+After the PR opened, a reason such as red tests or a review blocker has "Leave it". It brings back the reason before your instructions, or clears it.
+
+### Let Claude find a fix
+
+When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. It is in More of a failed setup or failed checks. When the failing checks also failed on the part base, it is the main button.
+
+- Claude reads the output and may run the failing command.
+- It changes no file, because it has no Edit or Write tool.
+- The app puts back each file that a Bash command of the run changed. It removes each new file of the run. It keeps a patch file of those changes and notes it in the Log tab. After an app restart in the run, the app does the same before Continue.
+- When the output holds the line that Claude quotes, the task says the cause. The cause is a fault of this computer, or the change of the part. Else the task says "Claude found no fix."
+- The Log tab shows the run as "Find a fix", with the cause, the quote, and what Claude says.
+- A part gets three of these runs after its last start. Then the button goes, and the task says "Change the commands in Settings, Repository commands and rules."
+
+![Let Claude find a fix as the main button, and a Find a fix row with its cause in the Log tab](../screenshots/task-repair.webp)
+
+### Command changes that Claude proposes
+
+Claude can find that an approved command is wrong, such as its argument list or its time limit. Then it proposes a new command, and the task says "Claude proposes a command change."
+
+The panel shows:
+
+- The old and the new argument list. Each removed item is struck through, and each added item is marked.
+- The time limits, and each variable that an `env` command sets.
+- Why Claude proposes the change.
+
+To decide:
+
+1. Pick Approve or Discard for each change.
+2. Click Continue.
+
+Rules:
+
+- The app saves a command only after you approve it. It runs nothing before that.
+- The change applies to every task of the repository, as in Settings, Repository commands and rules.
+- After an Approve, the part goes on and runs the changed commands.
+- When you discard each change, the task asks you again as before.
+- A change goes when you stop the task or start the part again.
+- Approve gives an error when the command changed in Settings after Claude proposed it.
+
+The app drops these proposals with a note in the Log tab:
+
+- A command that names a path in the folders scratch, context, or out of the task.
+- A program that is a file of the repository that the task added or changed, or that git does not track.
+- An `env` command that sets the variable CI.
+- A removed command, or an added command other than a setup command.
+
+The app never changes your repository to make a command work.
+
+![The panel of a command change with the old and the new argument list, the time limits, and Approve or Discard](../screenshots/task-command.webp)
+
+## Open the pull request
+
+When the change is ready, click "Push and open the PR…". The dialog shows the branch, the target, the reviewers, and the line count. Claude then writes the title and the description.
+
+- Claude reads the diff, the commit messages, the task text, and the plan.
+- It follows the pull request rules of the project instructions, as "Write description" does.
+- It runs on a sanitized snapshot with read-only tools.
+- While it writes, the fields hold the plan text.
+- The title keeps the key, such as "ABC-12:", as fixed text. The key text follows the [PR title format](tasks-reference.md#pr-title-format) of the repository.
+- Edit the title and the description as you like.
+- "Push and open PR" works at any time and sends the text that the fields show.
+- Below your text, the app adds the plan link or the task list, and the related pull requests.
+- If Claude cannot write the text, the dialog says why.
+- The dialog keeps the text of Claude for each commit, so a second open starts no new run.
+- "Write the text again" starts a new run, for example after you change the project instructions. It drops your edits. The fields keep the last text of Claude until the new text comes.
+- The spec pull request of a plan keeps its plan text.
+
+"Push and open PR" pushes the branch and opens the pull request.
+
+![The open-PR dialog of a task part: the key as fixed text before the title that Claude wrote, the description with What changed and why, How to test, and Risks, and the reviewers](../screenshots/task-open-pr.webp)
+
+In My PRs, the row of a task pull request names the task, the part, and the task status. An example is "Task ABC-42: part 2 of 4 · waiting for review". A status that needs you is bold, with a mark. The pull request of a spec has no part number.
+
+![My PRs with the pull request of a task part: the row names the task, the part, and the task status](../screenshots/task-pr-row.webp)
+
+## After the pull request opened
+
+A commit after the pull request opened stays local until you click "Push to <branch>" or "Push and post N replies". Such commits come from "Tell Claude", the PR comments, or an update.
+
+### Build status
+
+While the task waits for the review, the status also gives the Bitbucket build: "The build runs." or "The build passed.". A build line under the status links to the build page.
+
+When the build fails, the status says "The build of your PR failed: <name>." and the task needs you. To let Claude fix it:
+
+1. Click "Let Claude fix the build".
+2. Paste the end of the build log into the dialog. The app keeps only the last 64 KB of the log.
+3. Click "Send to Claude".
+
+The app reads no build server. Claude reads the log as data in the session of the part and finds the cause.
+
+- When the code is at fault, Claude fixes it. The app runs your commands, commits the fix, and runs its own review. Then the view offers "Push to <branch>". Nothing pushes before that click.
+- When the cause is outside the code, Claude changes no file. The view says "Claude says the build failed outside the code: <line>." with "Go to the build", which opens the build page in your browser.
+- The Log shows the cause and the line that Claude quotes. It says when the app did not find that line in the log.
+
+### Tell Claude
+
+Each wait after the build started has the box "Tell Claude" under the main button.
+
+1. Write what Claude should change.
+2. Click "Send to Claude", or press `Ctrl+Enter`.
+
+Claude makes one change step. The app then runs your commands, commits the change, runs its own review, and waits for you again.
+
+- When you ask a question, Claude answers it in the Log tab and changes no file.
+- The box keeps your text and waits while a step runs.
+- Stop ends the step, puts the files back at the last commit, and puts your text back in the box.
+- The app never runs a command from the text, such as "push" or "rebase". Pushes and other git actions stay buttons. When you ask to rebase, merge, or update from the base, the box shows "Update from <base>" and "Send to Claude anyway".
+- The Log tab shows each send as one group "Your instructions" with your text, the result, and its steps.
+
+### Comments of colleagues
+
+When colleagues comment on the pull request of a task, the view tells you. An example is "3 comments on the PR wait for you." with "Sort the comments".
+
+1. Click "Sort the comments". Claude drafts a reply for each thread and puts threads with one cause into one group.
+2. For each group, pick Fix, Push back, or Reply only. The defaults: Fix for a valid comment, Push back for a comment that is not valid, Reply only for a question.
+3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
+4. Claude fixes each thread or pushes back with a reason. The app runs your commands, commits the fix, and runs its own review, as for "Tell Claude".
+5. Accept or edit the drafts in the pull request as usual.
+6. Click "Push and post 2 replies". One confirm shows the branch and each reply. The app pushes first, then posts the replies.
+
+- Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". Each push-back gets Claude's reason as its draft.
+- A "Fixed in" reply waits until Bitbucket shows its commit.
+- The comment text never goes into the Tell Claude box, and Stop does not put it there.
+- When a comment asks for a change to the PR text, the part row in the Plan tab shows "Description may be out of date". Its click opens the pull request, where the chip starts "Write description".
+
+### Update from the base branch
+
+When the base branch has new commits since the branch point, the view says how many. It offers "Update from <base>", for example "Update from release/2.1".
+
+The view also offers the update in these cases:
+
+- Bitbucket reports conflicts in the pull request.
+- Claude says that a change needs the newest base.
+
+The app checks the base when a build or a send ends and when you open the task. It also checks at "Push and open the PR…". When the base moved, "Push and open the PR…" shows the update first. "Push and open the PR as is…" in More still opens the dialog.
+
+How the update works:
+
+- It always uses the base that you picked for the task, never the default branch.
+- Before the first push, it rebases the task branch on the new base.
+- After the first push, it merges the base into the branch, so the next push needs no force.
+- Claude resolves conflicts in a step that may change only the files with conflicts.
+- When a conflict marker stays, or Claude cannot resolve a file, the update stops and says "The branch is as it was." with "Try again".
+- When your tests fail after the update, "Undo the update" in More puts the branch back.
+- A failed update puts every repository of the task back at its commit before the update.
+- The update pushes nothing.
+
+![The change is ready, the base branch has a new commit, and the Tell Claude box waits under Update from the base](../screenshots/task-update.webp)
+
+### The base branch was deleted
+
+The base branch of a task can be deleted on the server. Then the build stops with "Needs you: develop no longer exists in PROJ/repo." and "Pick a base branch".
+
+1. Pick another branch in the field under the status. This works until the first push or PR of that repository.
+2. Before the first part, the build starts from the new branch.
+3. After that, the view says "The base branch is now main." and the PR waits for "Update from main".
+
+The update moves only your commits onto the new branch, also when it is behind the old one.
+
+## Close a task
+
+- "Close the task" ends it. Its branch and pull request stay.
+- A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
+- A closed task shows "Reopen the task".
+- Undo and "Reopen the task" put the task back in the state before Close, with its plan, its work, and its reason. Each part then starts a new Claude session.
+- A task whose pull requests merged cannot open again. A new build of the same key makes a new task.
+
+## Safety
+
+Claude edits files only in a worktree that the app owns, and the app pushes only on your click. See [Safety and privacy](safety-and-privacy.md#build-a-jira-task).

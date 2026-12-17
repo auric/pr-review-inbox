@@ -3,12 +3,15 @@
 
 name: CI
 
-# A change only to these files skips the workflow. Tests read README.md, NOTICE.md, THIRD_PARTY_NOTICES.md, and LICENSE, so they are not here.
+# A change only to these files skips the workflow. Tests read docs/guide/, NOTICE.md, THIRD_PARTY_NOTICES.md, and LICENSE, so they are not here.
 on:
   push:
     branches: [main]
     paths-ignore: &docs
-      - "docs/**"
+      - "docs/*.md"
+      - "docs/eval/**"
+      - "docs/plans/**"
+      - "docs/screenshots/**"
       - "prototype/**"
       - "BRIEF.md"
       - "CHANGELOG.md"

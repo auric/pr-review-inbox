@@ -8,7 +8,7 @@ Report bugs and ideas in the issues: https://github.com/auric/pr-review-inbox/is
 
 1. Install Bun 1.x, Node 22 or later, and `git`.
 2. Clone https://github.com/auric/pr-review-inbox and run `bun install`.
-3. Run `bun run dev`. Open the Vite URL, http://127.0.0.1:5173.
+3. Run `bun run dev`. It starts Hono with `--watch` on 127.0.0.1:7317 and Vite on 127.0.0.1:5173. Open the Vite URL, http://127.0.0.1:5173.
 
 You do not need a Bitbucket server or the `claude` CLI for development. `bun run demo` serves the built UI on 127.0.0.1:7399 with a fake Bitbucket, a fake Jira, a fake CLI, and synthetic data. Run `bun run build` first.
 
@@ -19,10 +19,23 @@ You do not need a Bitbucket server or the `claude` CLI for development. `bun run
 | `bun run check` | Typecheck with TypeScript 7 and 5, Biome lint, and `bun test` with 8 parallel workers. Each change must pass it. `bun run test:serial` runs the tests in one process. |
 | `bun run test:e2e` | Build the UI and run the Playwright suite against the fakes. Stop `bun run demo` first, because both use port 7399. |
 | `bun run lint` | Biome lint and format checks. `bun run format` applies the fixes. |
-| `bun run screenshots` | Regenerate `docs/screenshots/` from the demo. Run it after a visible UI change. |
-| `bun run notices` | Regenerate `THIRD_PARTY_NOTICES.md`. Run it after a dependency change. |
+| `bun run screenshots` | Regenerate the images of the README and `docs/guide/` in `docs/screenshots/` from the demo. Run it after a visible UI change. |
+| `bun run notices` | Regenerate `THIRD_PARTY_NOTICES.md` from the web bundle and the server bundle. Run it after a dependency change. |
 
 Run e2e only through `bun run test:e2e`. A plain `npx playwright` can use a global Playwright of another version. Install the browser once with `node node_modules/@playwright/test/cli.js install chromium`.
+
+## Build
+
+| Command | Effect |
+|---|---|
+| `bun run build` | Build the UI into `dist/web`. |
+| `bun run compile` | Build one self-contained binary for this host in `dist/bin/pr-review-inbox-<os>-<arch>`. |
+| `bun run release` | Run check, e2e, and compile for all targets. Write the binaries, `SHA256SUMS`, and the license files to `dist/release/`. |
+
+## Docs
+
+- `README.md` is the short front page. The user guide is in `docs/guide/`. A change that a user sees updates the guide page of its feature.
+- `BRIEF.md` is the spec. `docs/plans/` holds the plans. `docs/smoke-*.md` hold the manual smoke tests.
 
 ## Rules
 
@@ -41,7 +54,7 @@ Run e2e only through `bun run test:e2e`. A plain `npx playwright` can use a glob
 - `CHANGELOG.md` lists only changes that a user of the app sees.
 - After a dependency change, commit `bun.lock` and the new `THIRD_PARTY_NOTICES.md` together.
 
-`BRIEF.md` is the spec. `CLAUDE.md` holds the full project rules.
+`CLAUDE.md` holds the full project rules.
 
 ## License of contributions
 
