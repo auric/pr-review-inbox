@@ -8,7 +8,8 @@ export type Theme = "system" | "light" | "dark";
 
 const THEME = "rl-theme";
 const DENSITY = "rl-density";
-const media = window.matchMedia("(prefers-color-scheme: dark)");
+// Read on use, so the module also loads where no window exists (unit tests).
+const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
 // The values without storage. They last until the page reloads.
 let memory: { theme: Theme; compact: boolean } = { theme: "system", compact: false };
@@ -38,7 +39,7 @@ const compact = () => (read(DENSITY) ?? (memory.compact ? "compact" : null)) ===
 function apply() {
   const t = theme();
   const root = document.documentElement;
-  root.classList.toggle("dark", t === "dark" || (t === "system" && media.matches));
+  root.classList.toggle("dark", t === "dark" || (t === "system" && media().matches));
   if (compact()) root.dataset.density = "compact";
   else delete root.dataset.density;
   for (const fn of listeners) fn();
@@ -46,7 +47,7 @@ function apply() {
 
 export function initTheme() {
   apply();
-  media.addEventListener("change", apply);
+  media().addEventListener("change", apply);
 }
 
 // prototype/v3: system, then light, then dark.

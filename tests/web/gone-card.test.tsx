@@ -11,17 +11,15 @@ import type { ThreadCtx } from "../../src/web/pr/Thread";
 import { buildThreads, type ThreadModel } from "../../src/web/pr/threads";
 import type { ReplyCtx } from "../../src/web/review/ReplyDraft";
 
-// src/web/api.ts reads the session token, and src/web/theme.ts the color scheme, when they load. The components import it, so they load under this stub.
+// src/web/api.ts reads the session token when it loads. The components import it, so they load under this stub.
 // The stub goes after the load, because the test files share one global object.
-const g = globalThis as { document?: unknown; window?: unknown };
-const was = { document: g.document, window: g.window };
+const g = globalThis as { document?: unknown };
+const was = { document: g.document };
 g.document ??= { querySelector: () => null };
-g.window ??= { matchMedia: () => ({ matches: false, addEventListener: () => {} }) };
 const { Thread } = await import("../../src/web/pr/Thread");
 const { createHints } = await import("../../src/web/shell/Hint");
 const { ReplyDraftCard } = await import("../../src/web/review/ReplyDraft");
 if (was.document === undefined) delete g.document;
-if (was.window === undefined) delete g.window;
 
 const REASON = "The flush loop left the file.";
 const item = (p: Partial<ReplyPayload> = {}, o: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
