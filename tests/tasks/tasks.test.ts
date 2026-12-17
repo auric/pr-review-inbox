@@ -58,7 +58,7 @@ import {
   type TaskRowDto,
   taskResumeInput,
 } from "../../src/shared/dto";
-import type { RunLimits } from "../../src/shared/task";
+import { type RunLimits, TASK_NOTE_MAX_BYTES } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../support/fake-jira";
@@ -371,7 +371,7 @@ describe("the note of a task", () => {
       const h = await setup();
       await h.connectJira();
       const body = { project: "PROJ", repo: "repo", key: ISSUE_KEY, originPr: h.pr };
-      expect((await h.create({ ...body, note: "x".repeat(4001) })).status).toBe(400);
+      expect((await h.create({ ...body, note: "x".repeat(TASK_NOTE_MAX_BYTES + 1) })).status).toBe(400);
       expect(h.db.query("SELECT COUNT(*) AS n FROM task").get()).toEqual({ n: 0 });
       const c = await h.create({ ...body, note: "  Read the ponytail skill first.\n" });
       expect([c.status, c.body.note]).toEqual([201, "Read the ponytail skill first."]);
@@ -383,7 +383,7 @@ describe("the note of a task", () => {
       const t = await h.get(c.body.id);
       const put = (version: number, note: string) =>
         h.json<TaskDto & ApiError>(`/api/tasks/${t.id}/note`, { method: "PUT", body: { version, note } });
-      expect((await put(t.version, "y".repeat(4001))).status).toBe(400);
+      expect((await put(t.version, "y".repeat(TASK_NOTE_MAX_BYTES + 1))).status).toBe(400);
       const stale = await put(t.version - 1, "Old");
       expect([stale.status, stale.body.error]).toEqual([409, TASK_CHANGED]);
       // The answers start the spec run. Its workspace waits for the remote, so the step runs while the note changes.
