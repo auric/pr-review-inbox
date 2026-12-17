@@ -2138,7 +2138,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       seq: e.seq + offset,
     });
     const verifier = withInstructions(
-      withMcp(withSkills(verifierAgent(profile, context, asked > 0, risks > 0), folders, always, task), used, true),
+      withMcp(withSkills(verifierAgent(profile, context, asked > 0, risks > 0), folders, always, task), used, task ? "task" : true),
       r.instructions.text,
     );
     // No await between this check and run(), so a later Cancel reaches the new process.
@@ -2151,7 +2151,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         prompt: buildVerifyPrompt({ ...r.input, count: written, asked, risks, ...(obligations && { obligations }), rereview: r.rereview }),
         schema: verifyJsonSchema(obligations),
         main: withVerifyDelegation(
-          withMcp(withSkills(verifyAgent(profile, context, asked > 0, risks > 0, obligations), folders, always, task), used, true),
+          withMcp(
+            withSkills(verifyAgent(profile, context, asked > 0, risks > 0, obligations), folders, always, task),
+            used,
+            task ? "task" : true,
+          ),
           split,
           asked > 0,
           r.group === true,
@@ -2217,7 +2221,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           appDir: ws.app,
           prompt: buildCheckSalvagePrompt({ ...r.input, count: written, asked, risks, rereview: r.rereview }, cut),
           schema: verifyJsonSchema(),
-          main: withMcp(checkSalvageAgent(profile, context, asked > 0, risks > 0, cut), used, true),
+          main: withMcp(checkSalvageAgent(profile, context, asked > 0, risks > 0, cut), used, task ? "task" : true),
           maxTurns: SALVAGE_MAX_TURNS,
           model: profile.verifier.model ?? profile.model,
           effort: verifierEffort(profile),
@@ -2262,7 +2266,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         parent: e.parent === null ? null : `${pre}recheck:${e.parent}`,
         seq: e.seq + next,
       });
-      const main = withMcp(withSkills(recheckAgent(profile, context, plain), folders, always, task), used, true);
+      const main = withMcp(withSkills(recheckAgent(profile, context, plain), folders, always, task), used, task ? "task" : true);
       // No await since the cancel check above, so a later Cancel reaches the new process.
       const o3 = await (r.runner ?? j.runner).run(
         {
@@ -2742,7 +2746,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         prompt: buildPrompt(input),
         schema: reviewJsonSchema(false),
         main: withDelegation(
-          withMcp(withSkills(withLanguages(mainAgent(profile, context), langs), folders, always, true), tools.used, true),
+          withMcp(withSkills(withLanguages(mainAgent(profile, context), langs), folders, always, true), tools.used, "task"),
           delegate,
           handoff(profile),
         ),
@@ -2753,7 +2757,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         agents: delegate
           ? {
               [REVIEWER]: withInstructions(
-                withMcp(withSkills(withLanguages(reviewerAgent(profile, context), langs), folders, always, true), tools.used, true),
+                withMcp(withSkills(withLanguages(reviewerAgent(profile, context), langs), folders, always, true), tools.used, "task"),
                 instructions.text,
               ),
             }

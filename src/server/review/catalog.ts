@@ -1706,9 +1706,13 @@ export const ISSUE_LINES = [
 // The variant "handoff" (delegation-gaps.md fix 4): rl-reviewer has no Metadata section, so its line 1 names the files only.
 export const ISSUE_FILES_LINE = "The files ./context/pr-context.md and ./context/task.md name the tasks.";
 export const ISSUE_REMOTE_RULE = "The one exception is a task key of this change in a query to an issue tool.";
+// spec.md section 6.7: the own review of a task part. loop.ts reviewRun writes the stored Jira text of the task into task.md.
+export const ISSUE_TASK_LINE =
+  "Find the tools in this list that read issues from the issue tracker. ./context/task.md already holds the task of this change, its acceptance criteria, and its plan. Do not read that task again with these tools. Use them only for a linked issue that task.md does not hold, or when task.md has no task text.";
 
 // issues: the run is a review, an explain run, a verify phase, or a salvage run (ISSUE_LINES). "files": rl-reviewer under "handoff".
-export function mcpLines(used: McpUse[], issues: boolean | "files" = false): string[] {
+// "task": the own review of a task part (ISSUE_TASK_LINE).
+export function mcpLines(used: McpUse[], issues: boolean | "files" | "task" = false): string[] {
   const remote = used.filter((u) => u.remote).map((u) => u.server);
   return [
     ...(used.length
@@ -1717,12 +1721,14 @@ export function mcpLines(used: McpUse[], issues: boolean | "files" = false): str
     ...(remote.length
       ? [`These MCP servers are remote: ${remote.join(", ")}. ${REMOTE_RULE}${issues ? ` ${ISSUE_REMOTE_RULE}` : ""}`]
       : []),
-    ...(used.length && issues ? ISSUE_LINES.map((l, i) => (issues === "files" && i === 1 ? ISSUE_FILES_LINE : l)) : []),
+    ...(used.length && issues
+      ? ISSUE_LINES.map((l, i) => (issues === "files" && i === 1 ? ISSUE_FILES_LINE : issues === "task" && i === 0 ? ISSUE_TASK_LINE : l))
+      : []),
   ];
 }
 
 // Adds the user MCP tools to the prompt of an agent.
-export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "files" = false): AgentSpec =>
+export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "files" | "task" = false): AgentSpec =>
   used.length ? { ...a, prompt: [a.prompt, ...mcpLines(used, issues)].join("\n") } : a;
 
 // model and effort are agent definition fields (code.claude.com/docs/en/sub-agents). Gate B13 (2.1.301): the CLI accepts both, and

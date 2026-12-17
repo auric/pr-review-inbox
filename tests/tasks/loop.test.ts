@@ -11,7 +11,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { store, taskFileDir } from "../../src/server/context/attachments";
-import { DEFAULT_PROFILE, obligationRules, profileOf, RISK_BLOCK_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
+import {
+  DEFAULT_PROFILE,
+  ISSUE_LINES,
+  ISSUE_TASK_LINE,
+  obligationRules,
+  profileOf,
+  RISK_BLOCK_RULES,
+  SHIPPED_PROFILES,
+} from "../../src/server/review/catalog";
 import { CONTINUE_PATHS_MAX, continueFile } from "../../src/server/review/context-files";
 import { git, gitEnv } from "../../src/server/review/git";
 import { TASK_NOTE_FILE, TASK_NOTE_POINTER, TASK_NOTE_TRUST } from "../../src/server/review/instructions";
@@ -284,6 +292,59 @@ describe("the loop of one part (spec.md section 6.7)", () => {
         .query("SELECT DISTINCT profile, profile_name FROM review_run WHERE task = $task AND idem_key NOT LIKE '%:critic:%'")
         .all({ task: s.task });
       expect(runs).toEqual([{ profile: "strict", profile_name: "Strict" }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "spec.md section 6.7: the own review gets the Jira text of the task in task.md, and its issue tool lines do not read that task again",
+    async () => {
+      const config = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-loop-config-")));
+      dirs.push(config);
+      const FAKE_MCP = join(import.meta.dir, "../support/fake-mcp.ts");
+      writeFileSync(
+        join(config, ".claude.json"),
+        JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [FAKE_MCP], env: {} } } }),
+      );
+      const tracker = {
+        ...SHIPPED_PROFILES[0],
+        id: "tracker",
+        name: "Tracker",
+        mcp: [{ server: "fake", tools: ["search"] }],
+      } as ProfileInput;
+      // A minor point in each review run starts the verify phase.
+      const minor = { review: review([point("minor")]) };
+      const s = await setup({ config, profiles: [...SHIPPED_PROFILES, tracker], profile: "tracker", seq: { review: [minor, minor] } });
+      const issue = {
+        key: KEY,
+        summary: "SUMMARY-CANARY add the feature",
+        status: "Open",
+        description: "DESCRIPTION-CANARY",
+        comments: [],
+        commentsTotal: 0,
+        truncated: false,
+        texts: [{ id: "customfield_10001", name: "Acceptance criteria", text: "AC-CANARY: the feature works." }],
+      };
+      s.db.query("UPDATE task SET issue_json = $json WHERE id = $id").run({ json: JSON.stringify(issue), id: s.task });
+      await s.build();
+      expect(s.part().state).toBe("self_reviewed");
+      const own = s.runCalls().filter((c) => s.modeOf(c) === "review" && callKey(c.argv, c.stdin) !== "critic");
+      expect(own.length).toBe(1);
+      const task = own[0]?.context["task.md"] ?? "";
+      for (const t of ["SUMMARY-CANARY", "DESCRIPTION-CANARY", "AC-CANARY", "# The plan of the task"]) expect(task).toContain(t);
+      const prompt = own[0]?.agents?.["rl-main"]?.prompt ?? "";
+      expect(prompt).toContain("The user added these MCP tools: mcp__fake__search.");
+      expect(prompt).toContain(ISSUE_TASK_LINE);
+      // The verify phase of the own review gets the same line.
+      const verify = s.runCalls().filter((c) => s.modeOf(c) === "verify");
+      expect(verify.length).toBeGreaterThan(0);
+      for (const c of [...own, ...verify]) {
+        const all = Object.values(c.agents ?? {})
+          .map((a) => a.prompt)
+          .join("\n");
+        expect(all).not.toContain(ISSUE_LINES[0] as string);
+      }
+      expect(verify[0]?.agents?.["rl-main"]?.prompt).toContain(ISSUE_TASK_LINE);
     },
     SLOW,
   );
