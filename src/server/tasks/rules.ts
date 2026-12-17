@@ -55,8 +55,11 @@ export function createTaskRunner(opts: { budgetMs?: number; retryBudgetMs?: numb
     const w = new Worker(WORKER_URL);
     // An idle worker must not keep the process alive. The DOM Worker type has no unref().
     (w as unknown as { unref(): void }).unref();
+    const ms = opts.startMs ?? START_MS;
     ready = new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new TaskWorkerStartError()), opts.startMs ?? START_MS);
+      // A zero limit fails at once: a zero timer can lose the race against a fast "ready".
+      if (ms <= 0) return reject(new TaskWorkerStartError());
+      const t = setTimeout(() => reject(new TaskWorkerStartError()), ms);
       // Bun's types can resolve Worker.onmessage to a constructor type under the DOM lib.
       (w as EventTarget).addEventListener("message", (e) => {
         const data = (e as MessageEvent<WorkerReply | "ready">).data;

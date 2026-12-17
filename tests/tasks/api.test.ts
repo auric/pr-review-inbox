@@ -268,7 +268,7 @@ describe("POST /api/settings/task-rules/preview", () => {
   });
 
   test("a worker that does not start gives 503 with a plain message; the next preview starts a new worker", async () => {
-    // startMs 0: the start timer fires before the worker can report ready. The runner reads startMs at each start.
+    // startMs 0: the start fails at once. The runner reads startMs at each start.
     const budget = { ...SLOW, startMs: 0 };
     const s = await setup(budget);
     const body = { rules: [{ source: "title", pattern: ID }], sample: { title: "[ABC-10145] Fix of foobar" }, prs: [] };
