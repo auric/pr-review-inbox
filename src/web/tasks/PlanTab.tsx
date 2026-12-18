@@ -348,6 +348,10 @@ export function PlanApproval(props: {
       {others && <p className="m-0 text-sm text-ink-2">{others}</p>}
       <FieldSet className="gap-1.5">
         <FieldLegend className="text-sm font-semibold">Commands that the app runs after each step</FieldLegend>
+        <FieldDescription className="text-sm">
+          The ticked commands run for this task only. A new command also joins the list for new tasks of {t.project}/{t.repo}. An unticked
+          command stays in that list.
+        </FieldDescription>
         {plan.commands.length === 0 && (
           <p className="m-0 text-sm text-ink-2">The plan names no command. Add a test command, or ask for a plan with one.</p>
         )}

@@ -2024,10 +2024,16 @@ export const taskCommandsInput = z.object({
     )
     .min(1)
     .max(COMMAND_CHANGES_MAX),
+  // task-commands.md R8: "Also save it for new tasks of <repo>".
+  defaults: z.boolean().optional(),
 });
 export type TaskCommandsInput = z.infer<typeof taskCommandsInput>;
-// PUT /api/tasks/:id/commands (task-commands.md R3): the whole command list of the task.
-export const taskCommandListInput = z.object({ version, commands: z.array(taskCommand).max(MAX_TASK_COMMANDS) });
+// PUT /api/tasks/:id/commands (task-commands.md R3): the whole command list of the task. defaults: R8, as above.
+export const taskCommandListInput = z.object({
+  version,
+  commands: z.array(taskCommand).max(MAX_TASK_COMMANDS),
+  defaults: z.boolean().optional(),
+});
 export type TaskCommandListInput = z.infer<typeof taskCommandListInput>;
 // POST /api/tasks/:id/limit: lineBudget, "Change the limit" for this task (ps5-plan.md D1).
 export const taskLimitInput = z.object({ version, lineBudget: z.number().int().min(1).max(100_000) });

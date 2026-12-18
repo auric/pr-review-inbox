@@ -109,6 +109,8 @@ export type ActionKind =
   | "rerun"
   // spec.md section 6.7: "Change the time limit" of a setup command that reached its time limit.
   | "time-limit"
+  // task-commands.md section 3.4: "Commands of this task" opens the command list of the task.
+  | "task-commands"
   // spec.md section 6.21.4: "Continue" sends the choice for each command that the step asks to allow.
   | "allow"
   // fix-setup-checks.md section 7: "Continue" sends Approve or Discard for each command change.
@@ -164,8 +166,9 @@ export function sendOf(kind: ActionKind, part: number | null): TaskAction | null
       return { kind: "resume", option: kind };
     case "cancel-resume":
       return { kind: "resume", option: "disarm" };
+    // task-commands.md section 3.5: with a part, "Run the checks again" of a built part. The caller gives no part for a red check reason.
     case "rerun":
-      return { kind: "resume", option: "checks" };
+      return part === null ? { kind: "resume", option: "checks" } : { kind: "resume", option: "checks", part };
     case "continue-part":
       return part === null ? null : { kind: "resume", part };
     case "setup":
@@ -212,23 +215,42 @@ const REOPEN: Action = { kind: "reopen", label: "Reopen the task" };
 // The part states with a worktree (server tasks.ts HAS_WORKTREE).
 const HAS_WORKTREE = new Set<TaskPartDto["state"]>(["implementing", "self_reviewed", "pr_open", "changes_requested", "approved"]);
 
-// spec.md section 6.7: "Run setup again" for a part with a worktree while nothing runs. It stands before Stop and Close the task.
+// The part states with a finished build (server loop.ts BUILT_PARTS).
+const BUILT = new Set<TaskPartDto["state"]>(["self_reviewed", "pr_open", "changes_requested", "approved"]);
+
+// The More items of the task and of the shown part. Each one stands before Stop and Close the task.
+// task-commands.md section 3.4: "Commands of this task" while the task builds or is ready and nothing runs. loop.ts saveCommands
+// refuses the other cases with 409.
+// task-commands.md section 3.5: "Run the checks again" for a built part that is not the spec part, while no reason waits and the list
+// of the task has a check command (canChecks). It stands before "Run setup again".
+// spec.md section 6.7: "Run setup again" for a part with a worktree while nothing runs.
 // spec.md section 6.25.5: a part with a waiting reason gets no "Run setup again". loop.ts setupAgainOf refuses a reason of the task,
 // except a red setup of this part, and a check stop of this part whose check row has a command that setup can make and that was not
 // found (setupMissing). That stop gets a detail line too.
 // spec-pr-path.md section 3.4: the spec part runs no setup.
-export function withSetup(t: Pick<TaskDto, "canSetup" | "blocked" | "steps">, part: TaskPartDto | null, v: TaskView): TaskView {
-  if (!t.canSetup || v.running || !part || part.adopted || part.blocked || part.kind === "spec" || !HAS_WORKTREE.has(part.state)) return v;
-  const b = t.blocked;
-  const row = b ? t.steps.find((s) => s.id === b.step) : undefined;
-  const mine = blockedPart(t) === part.id;
-  const missing = b && mine && row?.kind === "check" && CHECK_STOP_KEYS.has(reasonKey(b)) ? setupMissing(row.detail.commands) : null;
-  if (b && !(b.kind === "red" && mine && row?.item === "setup") && !missing) return v;
+export function withSetup(
+  t: Pick<TaskDto, "state" | "working" | "canSetup" | "canChecks" | "blocked" | "steps">,
+  part: TaskPartDto | null,
+  v: TaskView,
+): TaskView {
+  if (v.running || t.working || (t.state !== "implementing" && t.state !== "ready")) return v;
+  const add: Action[] = [];
+  const own = part && !part.adopted && !part.blocked && part.kind !== "spec" ? part : null;
+  if (t.canChecks && !t.blocked && own && BUILT.has(own.state)) add.push({ kind: "rerun", label: "Run the checks again", part: own.id });
+  let detail = v.detail;
+  if (t.canSetup && own && HAS_WORKTREE.has(own.state)) {
+    const b = t.blocked;
+    const row = b ? t.steps.find((s) => s.id === b.step) : undefined;
+    const mine = blockedPart(t) === own.id;
+    const missing = b && mine && row?.kind === "check" && CHECK_STOP_KEYS.has(reasonKey(b)) ? setupMissing(row.detail.commands) : null;
+    if (!b || (b.kind === "red" && mine && row?.item === "setup") || missing) add.push({ kind: "setup", label: "Run setup again" });
+    if (missing) detail = [setupLine(missing), v.detail].filter(Boolean).join(" ");
+  }
+  add.push({ kind: "task-commands", label: "Commands of this task" });
   const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
   const more = [...v.more];
-  more.splice(at < 0 ? more.length : at, 0, { kind: "setup", label: "Run setup again" });
-  if (!missing) return { ...v, more };
-  return { ...v, more, detail: [setupLine(missing), v.detail].filter(Boolean).join(" ") };
+  more.splice(at < 0 ? more.length : at, 0, ...add);
+  return { ...v, more, detail };
 }
 // The detail line of a check stop whose command setup can make.
 export const setupLine = (path: string) => `The check did not find ${path}. If setup makes this file, click “Run setup again”.`;
@@ -386,7 +408,7 @@ export function repairsOf(t: Pick<TaskDto, "steps">, part: number): number {
 const REPAIR_KEYS = new Set<string>(REPAIR_REASONS);
 const CHECK_STOP_KEYS = new Set<string>(CHECK_STOPS);
 // The detail line of a reason at REPAIR_MAX.
-export const REPAIR_CAP_LINE = "Change the commands in Settings, Repository commands and rules.";
+export const REPAIR_CAP_LINE = "Change the commands in More, Commands of this task.";
 
 // fix-setup-checks.md section 7: the old and the new argument list item by item, by their longest common list. change: an item that
 // the new list drops (on the old line) or adds (on the new line).

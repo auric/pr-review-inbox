@@ -172,6 +172,7 @@ import {
   type SessionHeads,
   SPEC_CI,
   saveAllow,
+  saveToDefaults,
   scheduleOf,
   sessionRunning,
   setBaseMoves,
@@ -270,7 +271,7 @@ const WORKTREE = new Set<PartState>(["implementing", "self_reviewed", "pr_open",
 const HAS_PR = new Set<PartState>(["pr_open", "changes_requested", "approved"]);
 const STARTED = new Set<PartState>([...WORKTREE, "declined"]);
 const WAITS_PR = new Set<PartState>(["planned", "implementing", "self_reviewed"]);
-const NO_TEST = "Needs you: approve a test command for this repository first. The build needs it to see red and green tests.";
+const NO_TEST = "Needs you: add a test command in More, Commands of this task. The build needs it to see red and green tests.";
 const BUSY = "The build still ends its step. Try again when it ends.";
 // spec.md section 6.7, Spec change: the notes that Reject adds to the spec_change row. The other notes hold the reason of Claude.
 const REJECTED = "The user rejected the change.";
@@ -2321,7 +2322,7 @@ export function createLoop(opts: LoopOptions) {
         kind: "red",
         cause: "check_env",
         step: k.step,
-        text: `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in Settings, Repository commands and rules, then run the checks again.`,
+        text: `Needs you: ${checkList(lost)} of part ${c.part.ord} cannot run on this computer: ${lost.map((x) => x.notRun).join("; ")}. Change ${lost.length === 1 ? "it" : "them"} in More, Commands of this task, then run the checks again.`,
       });
     const limit = late.length === 1 ? `its time limit of ${limitText(late[0]?.timeoutSec ?? 0)}` : "their time limits";
     const also = late.every((x) => onBase(x, base)?.timedOut === true) ? ", also on the part base" : "";
@@ -4382,7 +4383,7 @@ export function createLoop(opts: LoopOptions) {
     const part = parts(db, id).find((p) => p.id === partId);
     if (!part) return { status: 404, error: "Part not found." };
     if (!WORKTREE.has(part.state) || part.adopted) return conflict(db, id, "This part has no worktree.");
-    if (!taskCommands(db, id).some((x) => x.kind === "setup")) return conflict(db, id, "This repository has no setup command.");
+    if (!taskCommands(db, id).some((x) => x.kind === "setup")) return conflict(db, id, "This task has no setup command.");
     // spec.md section 6.25.5: a part with a waiting reason or on hold acts on that reason first.
     if (part.blocked_json !== null) return conflict(db, id, SETUP_WAITS);
     const b = blockedOf(t);
@@ -5127,7 +5128,9 @@ export function createLoop(opts: LoopOptions) {
       const list = approved.length ? changedList(own, approved, defaultIds(db, t)) : null;
       if (typeof list === "string") return conflict(db, id, list);
       // As after Allow: no reason before comes back on a Stop of the next driver, because the changes are decided now.
+      let notes: string[] = [];
       const go = db.transaction((): boolean => {
+        if (list && input.defaults) notes = saveToDefaults(db, t, own, list, now());
         const v = list ? setTaskCommands(db, { task: id, version: t.version }, list, now()) : t.version;
         patchStep(db, stepId, { proposals: props.map((p, n) => ({ ...p, decision: next[n] as NonNullable<(typeof next)[number]> })) });
         setBlocked(db, { task: id, version: v }, approved.length ? null : (d.repair?.before ?? null), now());
@@ -5135,7 +5138,8 @@ export function createLoop(opts: LoopOptions) {
       })();
       if (go) goOn(db, id, partOf(db, b), true);
       changed(id);
-      return { status: approved.length ? 202 : 200, task: dto(db, id) };
+      const note = notes.join(" ");
+      return { status: approved.length ? 202 : 200, task: dto(db, id), ...(note && { defaultsNote: note }) };
     },
 
     // PUT /api/tasks/:id/commands (task-commands.md R3): the command list of a task with an approved plan, while no driver runs. It keeps
@@ -5150,9 +5154,15 @@ export function createLoop(opts: LoopOptions) {
         return { status: 400, error: "Each command needs its own ID." };
       const clash = nameClash(input.commands);
       if (clash !== null) return { status: 400, error: nameClashText(clash) };
-      setTaskCommands(db, { task: id, version: t.version }, input.commands, now());
+      const before = taskCommands(db, id);
+      let notes: string[] = [];
+      db.transaction(() => {
+        if (input.defaults) notes = saveToDefaults(db, t, before, input.commands, now());
+        setTaskCommands(db, { task: id, version: t.version }, input.commands, now());
+      })();
       changed(id);
-      return { status: 200, task: dto(db, id) };
+      const note = notes.join(" ");
+      return { status: 200, task: dto(db, id), ...(note && { defaultsNote: note }) };
     },
 
     // POST /api/tasks/:id/limit. ps5-plan.md D1: "Change the limit" sets the line limit of the task while no driver runs. It needs no

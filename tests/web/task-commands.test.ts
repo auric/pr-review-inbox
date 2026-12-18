@@ -3,10 +3,11 @@
 
 // The command line of an editable task command (src/web/tasks/commands.ts). The line is only the text form of an argv list.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskDto } from "../../src/shared/dto";
-import type { TaskCommand } from "../../src/shared/task";
+import { stepDetail, type TaskCommand } from "../../src/shared/task";
 import { CommandsEditor } from "../../src/web/tasks/CommandsEditor";
 import {
   defaultMinutes,
@@ -158,5 +159,40 @@ describe("the command checks of the plan screen", () => {
     expect(planProblem(t, pick("unit"), false)).toBeNull();
     const changed = pick("unit", "make").map((d) => (d.id === "make" ? { ...d, line: "bun run check" } : d));
     expect(planProblem(t, changed, false)).toBeNull();
+  });
+});
+
+// api.ts reads the session token from the page at import time, so the import needs a page. The stub goes away after the import.
+const g = globalThis as { document?: unknown };
+g.document = { querySelector: () => null };
+const { CommandsForm, commandsDialogHead } = await import("../../src/web/tasks/TimeLimitDialog");
+delete g.document;
+
+describe("the commands dialog of a task (task-commands.md section 3.4)", () => {
+  const t = { id: 3, version: 5, key: "ABC-1", project: "PROJ", repo: "repo", commands: [] as TaskCommand[] };
+  test("Commands of this task names the key and the repository; Change the time limit keeps its title", () => {
+    expect(commandsDialogHead(t, null, false)).toEqual({
+      title: "Commands of this task",
+      text: "The app runs these commands for ABC-1 only. New tasks of PROJ/repo start from Settings, Repository commands and rules.",
+    });
+    const [late] = stepDetail.parse({
+      commands: [{ id: "c1", name: "unit", argv: ["bun", "test"], exit: null, ms: 1, tail: "", timeoutSec: 600 }],
+    }).commands;
+    expect(late && commandsDialogHead(t, late, true).title).toBe("Change the time limit");
+  });
+
+  test("the form lists the commands of the task and has the check box for new tasks, off at first", () => {
+    const commands: TaskCommand[] = [{ id: "c1", name: "unit", kind: "test", argv: ["bun", "test"], timeoutSec: 600 }];
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(CommandsForm, { task: { ...t, commands }, missing: false, onClose: () => {} }),
+      ),
+    );
+    expect(html).toContain('value="bun test"');
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*>Also save it for new tasks of PROJ\/repo/);
+    expect(html).not.toMatch(/type="checkbox"[^>]*checked/);
+    expect(html).toContain(">Save</button>");
   });
 });

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: each task keeps its own command list from its plan approval. A command change in one task no longer changes another task. More, "Commands of this task" edits the list, and "Also save it for new tasks" also updates Settings. A built part has "Run the checks again" in More.
 - Build a Jira task: a stop with push-backs now has the main button "Send decisions", which sends your choices. "Ask for a second opinion" lets a read-only Claude run advise on each push-back. You still decide.
 - The README is now short. The user guide is in docs/guide/.
 - Build a Jira task: the Diff tab now shows the changed files of each changed submodule under its own heading, not only the "Subproject commit" line. The PR description of the main repository can name the submodule change.

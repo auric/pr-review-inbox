@@ -252,6 +252,10 @@ function Editor({ s }: { s: RepoTaskSettingsDto }) {
         <FieldLegend variant="label" className="mb-0 font-semibold">
           Commands that the app runs
         </FieldLegend>
+        <FieldDescription>
+          New tasks start with these commands. A task with an approved plan keeps its own list. Change it in the task: More, Commands of
+          this task.
+        </FieldDescription>
         <CommandsEditor
           idPrefix={id}
           drafts={rows.commands}

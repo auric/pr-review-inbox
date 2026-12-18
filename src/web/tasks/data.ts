@@ -154,12 +154,21 @@ export const useRepoTaskSettings = (project: string, repo: string) =>
     queryFn: async () => read<RepoTaskSettingsDto>(await repoSettings$().$get({ param: { project, repo } })),
   });
 
-// PUT task-settings with new commands. The other settings stay: the allowlist and the mode are absent, so the server keeps them.
-export async function saveTaskCommands(qc: QueryClient, s: RepoTaskSettingsDto, commands: TaskCommand[]): Promise<void> {
-  const { project, repo, warnedAt: _w, shellWarnedAt: _s, allow: _a, shellMode: _m, bashTimeoutSec: _b, ...rest } = s;
-  const dto = await read<RepoTaskSettingsDto>(await repoSettings$().$put({ param: { project, repo }, json: { ...rest, commands } }));
-  qc.setQueryData(["task-settings", project, repo], dto);
-  await qc.invalidateQueries({ queryKey: ["task"] });
+// PUT /api/tasks/:id/commands (task-commands.md R3): the command list of the task. defaults: R8, "Also save it for new tasks". Returns
+// the note of the commands that stay in the task only, else null.
+export async function saveOwnCommands(
+  qc: QueryClient,
+  t: Pick<TaskDto, "id" | "version" | "project" | "repo">,
+  commands: TaskCommand[],
+  defaults: boolean,
+): Promise<string | null> {
+  const json = { version: t.version, commands, ...(defaults && { defaults }) };
+  const { defaultsNote, ...dto } = await read<TaskDto & { defaultsNote?: string }>(
+    await api.api.tasks[":id"].commands.$put({ param: id$(t.id), json }),
+  );
+  qc.setQueryData(["task", t.id], dto);
+  if (defaults) await qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
+  return defaultsNote ?? null;
 }
 
 // GET /api/tasks/profile (spec.md section 6.2): the profile that the Build form preselects for a repository. null: no request.
@@ -311,7 +320,8 @@ export type TaskAction =
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
   | { kind: "allow"; step: number; decisions: TaskAllowInput["decisions"]; shellWarning?: true }
   // fix-setup-checks.md section 7: Approve or Discard for each command change of the repair step (202 after an Approve).
-  | { kind: "commands"; step: number; decisions: TaskCommandsInput["decisions"] }
+  // task-commands.md R8: defaults is "Also save it for new tasks of <repo>".
+  | { kind: "commands"; step: number; decisions: TaskCommandsInput["decisions"]; defaults?: true }
   // spec.md section 6.18.6: a send of the Tell box, "Update from <base>", and "Undo the update". part: the focused part of a task
   // with sub-tasks (spec.md section 6.20.12); absent takes the part of the current state.
   | { kind: "instruct"; text: string; part?: number }
@@ -418,7 +428,10 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       );
     case "commands":
       return read(
-        await tasks.commands[":step"].$post({ param: { ...param, step: String(a.step) }, json: { version, decisions: a.decisions } }),
+        await tasks.commands[":step"].$post({
+          param: { ...param, step: String(a.step) },
+          json: { version, decisions: a.decisions, ...(a.defaults && { defaults: a.defaults }) },
+        }),
       );
     case "instruct":
       return read(

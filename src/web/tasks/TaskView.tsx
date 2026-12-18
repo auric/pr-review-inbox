@@ -243,7 +243,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const [prOpen, setPrOpen] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
-  const [timeOpen, setTimeOpen] = useState(false);
+  // The commands dialog: late is "Change the time limit", all is "Commands of this task".
+  const [timeOpen, setTimeOpen] = useState<"late" | "all" | null>(null);
   // The part of the open "Let <runner> fix the build" dialog.
   const [ciPart, setCiPart] = useState<number | null>(null);
   const [limit, setLimit] = useState("");
@@ -259,7 +260,13 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const send = (a: TaskAction, after?: (dto: TaskDto) => void) => {
     setErrorText(null);
     act.mutate(a, {
-      onSuccess: (dto) => after?.(dto),
+      onSuccess: (dto) => {
+        // task-commands.md R8: the commands that "Also save it for new tasks" kept in the task only.
+        const note = (dto as TaskDto & { defaultsNote?: string }).defaultsNote;
+        if (note) toast.add({ title: "Saved for this task.", description: note });
+        if (a.kind === "commands" && a.defaults) qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
+        after?.(dto);
+      },
       onError: (e) => setErrorText(e.message),
     });
   };
@@ -430,7 +437,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
     if (subs && target && ["start-now", "wait-merge", "drop", "push", "move", "push-move", "tell", "tracker-move"].includes(kind))
       return partAction(kind, target);
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
-    const direct = sendOf(kind, target?.id ?? null);
+    // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
+    const direct = sendOf(kind, kind === "rerun" && t.blocked ? null : (target?.id ?? null));
     if (direct) return send(direct, direct.kind === "close" ? closed : undefined);
     switch (kind) {
       case "ask-again":
@@ -515,7 +523,9 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         setLimitOpen(true);
         return focus("task-limit");
       case "time-limit":
-        return setTimeOpen(true);
+        return setTimeOpen("late");
+      case "task-commands":
+        return setTimeOpen("all");
       case "review-change":
         return focus("task-change");
       case "reject-change":
@@ -1051,13 +1061,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         />
       )}
       <ConfirmDialog confirm={confirm} busy={busy} onClose={() => setConfirm(null)} />
-      {timeOpen && late && (
+      {(timeOpen === "all" || (timeOpen === "late" && late)) && (
         <TimeLimitDialog
-          project={t.project}
-          repo={t.repo}
-          late={late}
+          task={t}
+          late={timeOpen === "late" ? late : null}
           check={t.blocked?.cause === "check_time"}
-          onClose={() => setTimeOpen(false)}
+          onClose={() => setTimeOpen(null)}
         />
       )}
       {ciPart !== null && (
@@ -1291,7 +1300,9 @@ function Content(props: {
         runner={runner}
         repo={`${t.project}/${t.repo}`}
         onHold={props.onHold}
-        onSend={(decisions) => props.onSend({ kind: "commands", step: t.commandAsk?.step ?? 0, decisions })}
+        onSend={(decisions, defaults) =>
+          props.onSend({ kind: "commands", step: t.commandAsk?.step ?? 0, decisions, ...(defaults && { defaults }) })
+        }
       />
     );
 

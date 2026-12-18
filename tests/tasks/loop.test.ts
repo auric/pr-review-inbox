@@ -2225,7 +2225,7 @@ describe("commit only Claude's files and run setup again (spec.md section 6.7)",
       expect(again()).toMatchObject({ status: 409, error: "This part waits for you. Act on the first reason first." });
       s.db.query("UPDATE task_part SET blocked_json = NULL WHERE id = $id").run({ id: part });
       s.db.query("UPDATE repo_task_settings SET commands_json = $c").run({ c: JSON.stringify([]) });
-      expect(again()).toMatchObject({ status: 409, error: "This repository has no setup command." });
+      expect(again()).toMatchObject({ status: 409, error: "This task has no setup command." });
       expect([setups(s), s.loop.running(s.task)]).toEqual([2, false]);
     },
     SLOW,

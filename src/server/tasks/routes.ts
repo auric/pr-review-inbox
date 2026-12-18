@@ -237,7 +237,8 @@ export function createTaskRoutes(opts: {
         : c.json<ApiError>({ error: r.error }, r.status);
 
   function answer(c: Context, r: TaskResult) {
-    if ("task" in r && r.status !== 409) return c.json(live(r.task), r.status);
+    if ("task" in r && r.status !== 409)
+      return c.json(r.defaultsNote ? { ...live(r.task), defaultsNote: r.defaultsNote } : live(r.task), r.status);
     if (r.status === 409)
       return r.running
         ? c.json<RunConflict>({ error: r.error, running: r.running }, 409)

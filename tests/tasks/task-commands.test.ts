@@ -16,7 +16,16 @@ import { CHECK_KINDS, runChecks } from "../../src/server/tasks/checks";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
 import { COMMAND_TEXT } from "../../src/server/tasks/loop";
 import { renderDocs, toPlan } from "../../src/server/tasks/plan";
-import { createTaskService, repoSettings, saveRepoSettings, taskCommands, taskDto, taskRow, WORKING } from "../../src/server/tasks/tasks";
+import {
+  createTaskService,
+  mergeDefaults,
+  repoSettings,
+  saveRepoSettings,
+  taskCommands,
+  taskDto,
+  taskRow,
+  WORKING,
+} from "../../src/server/tasks/tasks";
 import { openWorktree, setupHash } from "../../src/server/tasks/worktree";
 import type { ApiError, TaskDto } from "../../src/shared/dto";
 import { type CommandProposal, TASK_STATE_TEXT, type TaskCommand } from "../../src/shared/task";
@@ -475,6 +484,118 @@ test(
     expect(s.loop.resume(s.db, s.task, { version: s.t().version })).toMatchObject({ status: 200 });
     expect(again(s)).toMatchObject({ status: 409, error: WORKING });
     await s.loop.idle(s.task);
+  },
+  SLOW,
+);
+
+test("T9, R8: mergeDefaults updates the default with the old argv and time limit, adds a new command, and removes nothing", () => {
+  const slow = { ...UNIT, timeoutSec: 90 };
+  // A changed command keeps the ID of its default. A new command takes a free ID. An unchanged and a dropped command change nothing.
+  const fresh = cmd("new", "coverage", "lint");
+  expect(mergeDefaults([UNIT, CI, LINT], [UNIT, CI], [slow, fresh])).toEqual({
+    list: [slow, CI, LINT, fresh],
+    notes: [],
+  });
+  // No default has the old values: a note and no write for that command.
+  const moved = { ...UNIT, timeoutSec: 30 };
+  expect(mergeDefaults([moved, CI], [UNIT, CI], [slow, CI])).toEqual({
+    list: [moved, CI],
+    notes: ["No command for new tasks matches “unittests”. The change stays in this task only."],
+  });
+  // A default that has the new values already: no note. A changed name that another default has: a note.
+  expect(mergeDefaults([UNIT, slow], [UNIT], [slow])).toEqual({ list: [UNIT, slow], notes: [] });
+  expect(mergeDefaults([UNIT, CI], [UNIT], [{ ...UNIT, name: "CI python tests" }])).toEqual({
+    list: [UNIT, CI],
+    notes: ["The list for new tasks has another command named “CI python tests”. This change stays in this task only."],
+  });
+  // A new command whose argv a default has is there already. One whose name a default has, or one over the cap, stays in the task.
+  expect(mergeDefaults([UNIT], [], [{ ...UNIT, id: "x", name: "other" }])).toEqual({ list: [UNIT], notes: [] });
+  expect(mergeDefaults([UNIT], [], [cmd("x", "unittests", "test", "other")]).notes).toEqual([
+    "The list for new tasks has another command named “unittests”. This one stays in this task only.",
+  ]);
+  const full = Array.from({ length: 20 }, (_, i) => cmd(`d${i}`, `check ${i}`, "lint"));
+  expect(mergeDefaults(full, [], [cmd("x", "coverage")])).toEqual({
+    list: full,
+    notes: ["The list for new tasks is full. “coverage” stays in this task only."],
+  });
+});
+
+test(
+  "T9, AC-TC10: the check box of the PUT and of a repair Approve saves to the defaults; without it the defaults stay",
+  async () => {
+    const h = await harness([UNIT, CI]);
+    const a = h.draft("K-2");
+    const b = h.draft("K-3");
+    expect(h.approve(a, ["u", "ci"]).status).toBe(200);
+    expect(h.approve(b, ["ci"]).status).toBe(200);
+    const app = createApp({ port: 7317, token: SESSION, live: h.live, settings: h.settings, review: h.jobs });
+    const put = async (id: number, body: unknown) => {
+      const r = await app.request(`${ORIGIN}/api/tasks/${id}/commands`, { method: "PUT", headers: HEADERS, body: JSON.stringify(body) });
+      return { status: r.status, body: (await r.json()) as TaskDto & { defaultsNote?: string } };
+    };
+    const slowCi = { ...CI, timeoutSec: 90 };
+    // Default off: only the task changes.
+    expect((await put(a, { version: h.row(a).version, commands: [UNIT, slowCi] })).body.defaultsNote).toBeUndefined();
+    expect(h.defaultsNow()).toEqual([UNIT, CI]);
+    // On: a new command joins. The old CI of A (90 s) matches no default (60 s), so CI gets a note and its default stays. B stays.
+    const lint = cmd("cmd1", "lint", "lint");
+    const slower = { ...CI, timeoutSec: 120 };
+    const on = await put(a, { version: h.row(a).version, commands: [UNIT, slower, lint], defaults: true });
+    expect([on.status, on.body.defaultsNote, on.body.commands]).toEqual([
+      200,
+      "No command for new tasks matches “CI python tests”. The change stays in this task only.",
+      [UNIT, slower, lint],
+    ]);
+    expect(h.defaultsNow()).toEqual([UNIT, CI, lint]);
+    expect(taskCommands(h.db, b)).toEqual([CI]);
+    const fix = await put(a, { version: h.row(a).version, commands: [UNIT, { ...CI, timeoutSec: 30 }, lint], defaults: true });
+    expect([fix.status, fix.body.defaultsNote]).toEqual([
+      200,
+      "No command for new tasks matches “CI python tests”. The change stays in this task only.",
+    ]);
+    expect(h.defaultsNow()).toEqual([UNIT, CI, lint]);
+    // A task whose old CI equals the default: the change reaches the defaults.
+    const both = await put(b, { version: h.row(b).version, commands: [slowCi], defaults: true });
+    expect([both.status, both.body.defaultsNote]).toEqual([200, undefined]);
+    expect(h.defaultsNow()).toEqual([UNIT, slowCi, lint]);
+
+    // A repair Approve with the check box: the changed command and the new setup command reach the defaults.
+    const step = insertStep(h.db, { task: b, part: null, kind: "fix", item: "repair", state: "ok" });
+    const green = [process.execPath, "-e", "console.log('green')"];
+    const open: CommandProposal["decision"] = "open";
+    patchStep(h.db, step, {
+      repair: { from: "red/checks", step, before: { kind: "error", cause: "app", step: null, text: "Needs you: red." } },
+      proposals: [
+        { ...slowCi, argv: green, why: "w", old: { argv: slowCi.argv, timeoutSec: slowCi.timeoutSec }, decision: open },
+        {
+          id: null,
+          kind: "setup",
+          name: "generate",
+          argv: [process.execPath, "-e", "0"],
+          timeoutSec: 60,
+          why: "w",
+          old: null,
+          decision: open,
+        },
+      ],
+    });
+    h.db
+      .query("UPDATE task SET state = 'ready', blocked_json = $b WHERE id = $id")
+      .run({ id: b, b: JSON.stringify({ kind: "command", step, text: COMMAND_TEXT }) });
+    const r = h.loop.commands(h.db, b, step, {
+      version: h.row(b).version,
+      decisions: [
+        { n: 0, choice: "approve" },
+        { n: 1, choice: "approve" },
+      ],
+      defaults: true,
+    });
+    expect(r.status).toBe(202);
+    await h.loop.idle(b);
+    const generate: TaskCommand = { id: "cmd2", name: "generate", kind: "setup", argv: [process.execPath, "-e", "0"], timeoutSec: 60 };
+    expect(taskCommands(h.db, b)).toEqual([generate, { ...slowCi, argv: green }]);
+    expect(h.defaultsNow()).toEqual([generate, UNIT, { ...slowCi, argv: green }, lint]);
+    expect(taskCommands(h.db, a)).toEqual([UNIT, { ...CI, timeoutSec: 30 }, lint]);
   },
   SLOW,
 );

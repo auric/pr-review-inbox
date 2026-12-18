@@ -704,6 +704,9 @@ const Q = {
       run_checks = excluded.run_checks, updated_at = excluded.updated_at`,
   stepDetail: "SELECT detail_json FROM task_step WHERE id = $id",
   taskCommands: "SELECT project, repo, commands_json FROM task WHERE id = $id",
+  // task-commands.md R8: the defaults only. The other settings keep their values or their column defaults.
+  setDefaults: `INSERT INTO repo_task_settings (project, repo, commands_json, updated_at) VALUES ($project, $repo, $commands, $now)
+    ON CONFLICT (project, repo) DO UPDATE SET commands_json = excluded.commands_json, updated_at = excluded.updated_at`,
   // spec.md section 6.21: the allowlist of a row that exists. The first warning time stays.
   saveAllow: `UPDATE repo_task_settings SET allow_json = $allow, shell_warned_at = COALESCE(shell_warned_at, $warned)
     WHERE project = $project AND repo = $repo`,
@@ -791,6 +794,61 @@ export const defaultIds = (db: Database, t: Pick<TaskRow, "project" | "repo">) =
 // task-commands.md section 3.1: a version-checked write of the command list of a task. Returns the new version.
 export const setTaskCommands = (db: Database, ref: TaskRef, commands: readonly TaskCommand[], now = Date.now()) =>
   patch(db, ref.task, ref.version, { commands_json: JSON.stringify(commands) }, now);
+
+// task-commands.md R8, "Also save it for new tasks": the defaults after a change of the task list from before to after. A changed
+// command updates the default whose argv and time limit equal its old values, and that default keeps its ID. A new command joins when
+// no default has its argv or its name, up to the cap, with the first free ID. Nothing is removed. notes: one line per command that
+// stays in the task only.
+export function mergeDefaults(
+  defaults: readonly TaskCommand[],
+  before: readonly TaskCommand[],
+  after: readonly TaskCommand[],
+): { list: TaskCommand[]; notes: string[] } {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let list = [...defaults];
+  const notes: string[] = [];
+  for (const c of after) {
+    const old = before.find((x) => x.id === c.id);
+    if (old && same(old, c)) continue;
+    if (old) {
+      if (list.some((d) => same({ ...d, id: c.id }, c))) continue;
+      const at = list.findIndex((d) => same(d.argv, old.argv) && d.timeoutSec === old.timeoutSec);
+      const next = list.map((d, i) => (i === at ? { ...c, id: d.id } : d));
+      if (at < 0) notes.push(`No command for new tasks matches “${old.name}”. The change stays in this task only.`);
+      else if (nameClash(next) !== null)
+        notes.push(`The list for new tasks has another command named “${c.name}”. This change stays in this task only.`);
+      else list = next;
+      continue;
+    }
+    if (list.some((d) => same(d.argv, c.argv))) continue;
+    if (list.some((d) => d.name.trim() === c.name.trim())) {
+      notes.push(`The list for new tasks has another command named “${c.name}”. This one stays in this task only.`);
+      continue;
+    }
+    if (list.length >= MAX_TASK_COMMANDS) {
+      notes.push(`The list for new tasks is full. “${c.name}” stays in this task only.`);
+      continue;
+    }
+    let n = 1;
+    while (list.some((d) => d.id === `cmd${n}`)) n++;
+    list.push({ ...c, id: list.some((d) => d.id === c.id) ? `cmd${n}` : c.id });
+  }
+  return { list: byKind(list), notes };
+}
+
+// task-commands.md R8: merges a change of the task list into the defaults of its repository and writes only the defaults. Returns the
+// notes of mergeDefaults.
+export function saveToDefaults(
+  db: Database,
+  t: Pick<TaskRow, "project" | "repo">,
+  before: readonly TaskCommand[],
+  after: readonly TaskCommand[],
+  now = Date.now(),
+): string[] {
+  const m = mergeDefaults(repoSettings(db, t.project, t.repo).commands, before, after);
+  db.query(Q.setDefaults).run({ project: t.project, repo: t.repo, commands: JSON.stringify(m.list), now });
+  return m.notes;
+}
 
 // spec.md section 6.21: the allowlist of a repository. warned: the first-use warning was accepted now. The row exists (Q.approve).
 export function saveAllow(db: Database, project: string, repo: string, allow: readonly AllowEntry[], warned: number | null) {
@@ -1912,7 +1970,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
 }
 
 export type TaskResult =
-  | { status: 200 | 201 | 202; task: TaskDto }
+  // defaultsNote: task-commands.md R8, the commands that "Also save it for new tasks" kept in the task only.
+  | { status: 200 | 201 | 202; task: TaskDto; defaultsNote?: string }
   | { status: 400 | 404 | 413 | 502; error: string }
   | { status: 422; error: string; line: number }
   | { status: 409; error: string; task?: TaskDto; running?: RunConflict["running"] };

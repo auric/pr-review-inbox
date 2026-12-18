@@ -8,7 +8,7 @@ Short names: tasks.ts, loop.ts, checks.ts, proposals.ts, capabilities.ts, machin
 
 ## 0. Work packages (strict order, one implementer at a time; WP-TC2 and WP-TC4 edit files of WP-TC1)
 
-- **WP-TC1 (implementer-xhigh): the task list.** Files: src/server/storage/migrations/069_task_commands.sql (new; take the next free number), tasks.ts (`taskCommands`, `setTaskCommands`, plan approval 2898-3005, the task DTO near 1813-1832), checks.ts (`runChecks` 392), capabilities.ts (`buildShell` 36), loop.ts (the readers of section 1, the `commands` route 5073, `REPAIR_CAP` 288), routes.ts (new PUT), dto.ts, tests/tasks/task-commands.test.ts (new). Behavior: R1 to R7. Tests: T1 to T6. Risk: one missed reader keeps the bug on that path; T6 guards it.
+- **WP-TC1 (implementer-xhigh): the task list.** Files: src/server/storage/migrations/070_task_commands.sql (new; take the next free number), tasks.ts (`taskCommands`, `setTaskCommands`, plan approval 2898-3005, the task DTO near 1813-1832), checks.ts (`runChecks` 392), capabilities.ts (`buildShell` 36), loop.ts (the readers of section 1, the `commands` route 5073, `REPAIR_CAP` 288), routes.ts (new PUT), dto.ts, tests/tasks/task-commands.test.ts (new). Behavior: R1 to R7. Tests: T1 to T6. Risk: one missed reader keeps the bug on that path; T6 guards it.
 - **WP-TC2 (implementer): "Run the checks again" on a built part.** Files: loop.ts (`checksAgainOf` beside `setupAgainOf` 4363, `gateDone` 2030, `resume` 4880), dto.ts (`taskResumeInput` 1952-1960), tasks.ts (`canChecks` beside `canSetup` 1813), tests/tasks/loop.test.ts. Behavior: section 3.5. Tests: T7, T8. Risk: a green click that starts a paid run; T7 fails on any Claude call.
 - **WP-TC3 (implementer): UI.** Files: TimeLimitDialog.tsx, model.ts (`withSetup` 220), data.ts (`saveTaskCommands` 141), PlanTab.tsx, CommandProposal.tsx (135), src/web/tasks/TaskView.tsx, src/web/settings/TaskCommands.tsx, tests/web/tasks-model.test.ts, one e2e test in tests/e2e/. Load the skills `shadcn` and `vercel-react-best-practices`. Behavior: section 3.4. Risk: a label that still says "every task".
 - **WP-TC4 (implementer, can be cut): "Also save it for new tasks".** Files: tasks.ts (`mergeDefaults`), loop.ts, routes.ts, dto.ts, TimeLimitDialog.tsx, CommandProposal.tsx. Behavior: R8. Test: T9. Risk: a write to the wrong default; the match is by content, never by ID alone.
@@ -39,7 +39,7 @@ Short names: tasks.ts, loop.ts, checks.ts, proposals.ts, capabilities.ts, machin
 
 ### 3.1 Data model
 
-- Migration 069: `ALTER TABLE task ADD COLUMN commands_json TEXT`. Then copy `repo_task_settings.commands_json` to each task whose state is not interview or spec_draft, and not stopped from one of them.
+- Migration 070: `ALTER TABLE task ADD COLUMN commands_json TEXT`. Then copy `repo_task_settings.commands_json` to each task whose state is not interview or spec_draft, and not stopped from one of them.
 - NULL means "no approved plan yet". A value is the list of the task, in the shape of the repository list.
 - Reader `taskCommands(db, t)`: NULL gives the repository list. A value goes through `taskCommand.array().parse` and `byKind`. A bad value throws; it never falls back.
 - Writer `setTaskCommands` goes through `patch` (tasks.ts:873), so the task version moves. The DTO gets `commands` (the resolved list) and `canChecks`.
@@ -105,7 +105,7 @@ Command list of one task (a nullable column, no xstate machine; T6 tests each ro
 - AC-TC2: the defaults keep "unittests", gain a new ticked command, and keep their text when the user edits a saved row (T2).
 - AC-TC3: a Settings save changes no approved task. A's next GO runs no setup and no gate (T3).
 - AC-TC4: a repair Approve in B changes only B. Its stale check reads B's list (T4).
-- AC-TC5: after migration 069 each approved task has the repository list, and no part runs setup or the gate again (T5).
+- AC-TC5: after migration 070 each approved task has the repository list, and no part runs setup or the gate again (T5).
 - AC-TC6: the task route follows the table of 3.3. The Claude-run check patterns come from the task list (T6).
 - AC-TC7: a green "Run the checks again" on a ready part runs each check command, and adds no Claude step and no commit (T7).
 - AC-TC8: a red one gives `red/checks` with no fix run. The refusals follow the table (T8). A list edit on a built part starts no baseline run.

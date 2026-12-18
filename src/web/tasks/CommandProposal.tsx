@@ -51,11 +51,13 @@ export function CommandProposalForm(props: {
   runner: string;
   // project/repo of the commands.
   repo: string;
-  onSend: (decisions: { n: number; choice: Choice }[]) => void;
+  // defaults: task-commands.md R8, "Also save it for new tasks of <repo>".
+  onSend: (decisions: { n: number; choice: Choice }[], defaults: boolean) => void;
   onHold: (reason: string | null) => void;
 }) {
   const { ask, runner, repo, onHold } = props;
   const [picks, setPicks] = useState<Record<number, Choice>>({});
+  const [defaults, setDefaults] = useState(false);
   const n = ask.proposals.length;
   const hold = ask.proposals.every((_, i) => picks[i] !== undefined) ? null : COMMAND_HOLD;
   useEffect(() => onHold(hold), [hold, onHold]);
@@ -67,7 +69,11 @@ export function CommandProposalForm(props: {
       className="grid gap-3 rounded-md border bg-card px-4 py-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (hold === null) props.onSend(ask.proposals.map((_, i) => ({ n: i, choice: picks[i] as Choice })));
+        if (hold === null)
+          props.onSend(
+            ask.proposals.map((_, i) => ({ n: i, choice: picks[i] as Choice })),
+            defaults,
+          );
       }}
     >
       <div className="grid gap-0.5">
@@ -132,7 +138,7 @@ export function CommandProposalForm(props: {
                 </p>
               )}
               <p className="m-0 text-xs text-ink-2">
-                This {p.old ? "changes the command" : "adds the command"} for every task of {repo}.
+                {p.old ? "This changes the command for this task only." : "This adds the command to this task only."}
               </p>
               {p.stale && (
                 <p className="m-0 flex items-start gap-[5px] text-xs font-medium text-warn">
@@ -160,6 +166,15 @@ export function CommandProposalForm(props: {
           </fieldset>
         );
       })}
+      <label className="flex min-h-6 cursor-pointer items-center gap-2 border-t pt-3 text-sm">
+        <input
+          type="checkbox"
+          checked={defaults}
+          className="m-0 size-4 accent-foreground"
+          onChange={(e) => setDefaults(e.currentTarget.checked)}
+        />
+        Also save it for new tasks of {repo}
+      </label>
       {hold && (
         <p id="command-hold" className="m-0 text-xs text-ink-2">
           {hold}

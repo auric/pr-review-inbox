@@ -16,6 +16,7 @@ import {
   E2E_JIRA_TOKEN,
   E2E_TOKEN,
   FAKE_URL,
+  JIRA_ISSUE,
   JIRA_URL,
   makeClone,
   openApp,
@@ -205,18 +206,64 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await limit.fill("1");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
+  // task-commands.md section 3.4: the dialog saves to the list of the task. The defaults of the repository keep 6 s.
+  const id = ((await api(page, "GET", "/api/tasks")).json as { id: number }[])[0]?.id;
+  type Task = {
+    commands: { name: string; timeoutSec: number }[];
+    steps: { id: number; kind: string; run: number | null; item: string | null; state: string }[];
+    working: boolean;
+  };
+  const task = async () => (await api(page, "GET", `/api/tasks/${id}`)).json as Task;
+  const limits = (x: { commands: { name: string; timeoutSec: number }[] }) => x.commands.map((c) => [c.name, c.timeoutSec]);
   await expect
-    .poll(async () => (await settings(page)).commands.map((c) => [c.name, c.timeoutSec]))
+    .poll(async () => limits(await task()))
     .toEqual([
       ["deps", 60],
       ["test", 600],
       ["version", 600],
     ]);
+  expect(limits(await settings(page))).toEqual([
+    ["deps", 6],
+    ["test", 600],
+    ["version", 600],
+  ]);
 
   // 4. Run setup again passes with the new limit, and the build goes on to the own review.
   await more(page, "Run setup again");
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 240_000 });
   await expect(page.locator("[data-task-item] details", { hasText: "deps" }).first()).toContainText("exit 0");
+
+  // 4b. task-commands.md sections 3.4 and 3.5: More, "Commands of this task" saves the list of the task only. "Run the checks again"
+  // runs the checks of the built part with no Claude run, and the part stays ready.
+  await more(page, "Commands of this task");
+  const own = page.getByRole("dialog", { name: "Commands of this task" });
+  await expect(own).toContainText(`The app runs these commands for ${JIRA_ISSUE} only. New tasks of ${REPO} start from Settings`);
+  const also = own.getByRole("checkbox", { name: `Also save it for new tasks of ${REPO}` });
+  await expect(also).not.toBeChecked();
+  await own.getByLabel("Time limit (min) of version").fill("5");
+  await own.getByRole("button", { name: "Save" }).click();
+  await expect(own).toBeHidden();
+  await expect
+    .poll(async () => limits(await task()))
+    .toEqual([
+      ["deps", 60],
+      ["test", 600],
+      ["version", 300],
+    ]);
+  expect(limits(await settings(page))).toEqual([
+    ["deps", 6],
+    ["test", 600],
+    ["version", 600],
+  ]);
+  const before = new Set((await task()).steps.map((x) => x.id));
+  await more(page, "Run the checks again");
+  // The gate runs once and ends green. No Claude step starts, and the loop goes idle.
+  const added = async () => {
+    const t = await task();
+    return { working: t.working, added: t.steps.filter((x) => !before.has(x.id)).map((x) => [x.kind, x.item, x.state, x.run]) };
+  };
+  await expect.poll(added, { timeout: 120_000 }).toEqual({ working: false, added: [["check", "checks", "ok", null]] });
+  await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/);
 
   // 5. settings-redesign.md section 2.4: "Repository settings" in the task header opens Settings at the row of the task repository. The
   // row names its commands and its mode (section 2.2): the plan added deps and test to the saved command.
@@ -255,7 +302,9 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(box.locator("[data-task-cache]")).toContainText("caches in the home folder do not survive");
   await cache.click();
   await expect.poll(async () => (await settings(page)).taskCache).toBe(true);
-  await expect(box.getByLabel("Time limit (min) of deps")).toHaveValue("1");
+  // task-commands.md R5: the defaults kept the limit of the plan. The task has its own list.
+  await expect(box.getByLabel("Time limit (min) of deps")).toHaveValue("0.1");
+  await expect(box).toContainText("A task with an approved plan keeps its own list. Change it in the task: More, Commands of this task.");
 });
 
 // task-builder-v2.md section 6.3: a build command that does not start is a fault of this computer. The part stops with "Run the checks
@@ -289,7 +338,7 @@ test("a check that cannot run here stops the part with Run the checks again, and
   await primary(page).click();
 
   const stop =
-    'Needs you: the check "compile" of part 1 cannot run on this computer: Not found: ./rl-no-such-build. Change it in Settings, Repository commands and rules, then run the checks again.';
+    'Needs you: the check "compile" of part 1 cannot run on this computer: Not found: ./rl-no-such-build. Change it in More, Commands of this task, then run the checks again.';
   await expect(status(page)).toHaveText(stop, { timeout: 240_000 });
   await expect(primary(page)).toHaveText("Run the checks again");
   await page.getByRole("tab", { name: "Log" }).click();

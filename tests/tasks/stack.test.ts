@@ -54,7 +54,7 @@ const CLEAN = { summary: "Fine.", risks: [], questions: [], coverage: NO_COVERAG
 const lines = (third: string) => `${[1, 2, third, 4, 5, 6].map((x) => (typeof x === "number" ? `line ${x}` : x)).join("\n")}\n`;
 const RESOLVED = { path: "repo/src/a.txt", text: lines("b3") };
 const NOT_MATCHED = "Bitbucket merged ABC-11 in a way that the app cannot match. The update merges main, and conflicts can come up.";
-const NO_TEST = "Needs you: approve a test command for this repository first. The build needs it to see red and green tests.";
+const NO_TEST = "Needs you: add a test command in More, Commands of this task. The build needs it to see red and green tests.";
 
 // The test command: green while no file under src/ holds a conflict marker.
 const CHECK = `import { existsSync, readdirSync, readFileSync } from "node:fs";

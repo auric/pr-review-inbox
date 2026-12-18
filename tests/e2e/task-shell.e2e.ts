@@ -508,7 +508,7 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
   await expect(status(page)).toHaveText("Needs you: Claude proposes a command change.", { timeout: 180_000 });
   const form = page.getByRole("form", { name: /proposes a command change\.$/ });
   await expect(form.locator('[data-argv="added"]')).toHaveText(["added: --bail"]);
-  await expect(form).toContainText("This changes the command for every task of PROJ1/sample-repo-2.");
+  await expect(form).toContainText("This changes the command for this task only.");
   // No choice is set, so Continue stays off. Nothing changed the approved commands yet.
   await expect(primary(page)).toHaveText("Continue");
   await expect(primary(page)).toBeDisabled();
@@ -520,8 +520,14 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
 
   // The gate runs the saved command, and the fix run makes it green.
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
-  const after = (await api(page, "GET", SETTINGS)).json as { commands: { id: string; argv: string[]; timeoutSec: number }[] };
-  expect(after.commands.map((c) => [c.id, c.argv, c.timeoutSec])).toEqual([["cmd1", argv, 900]]);
+  // task-commands.md R4: Approve changes the list of this task only. The defaults of the repository stay.
+  type Commands = { commands: { id: string; argv: string[]; timeoutSec: number }[] };
+  const after = (await api(page, "GET", SETTINGS)).json as Commands;
+  expect(after.commands.map((c) => [c.id, c.argv])).toEqual([["cmd1", ["bun", "test"]]]);
+  const rows = (await api(page, "GET", "/api/tasks")).json as { id: number; repo: string }[];
+  const id = rows.find((r) => `PROJ1/${r.repo}` === REPO)?.id;
+  const own = (await api(page, "GET", `/api/tasks/${id}`)).json as Commands;
+  expect(own.commands.map((c) => [c.id, c.argv, c.timeoutSec])).toEqual([["cmd1", argv, 900]]);
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator("[data-task-item]", { hasText: "Find a fix" }).locator('[data-proposal-decision="approved"]')).toHaveCount(1);
   await expect(page.locator("[data-task-item]", { hasText: "bun test --bail" }).first()).toBeVisible();

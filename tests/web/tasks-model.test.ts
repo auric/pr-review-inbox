@@ -427,7 +427,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       canSetup: true,
     });
     const at = (t: TaskDto) => withSetup(t, t.parts[0] ?? null, view(t)).more.map((a) => a.label);
-    expect(at(red)).toEqual(["Let Claude find a fix", "See why", "Run setup again", "Stop"]);
+    expect(at(red)).toEqual(["Let Claude find a fix", "See why", "Run setup again", "Commands of this task", "Stop"]);
     const checks = { ...red, blocked: { kind: "red" as const, cause: "checks" as const, step: 5, text: "Needs you: red." } };
     expect(at({ ...checks, steps: [step({ id: 5, kind: "check", part: 7, item: "checks", state: "failed" })] })).not.toContain(
       "Run setup again",
@@ -436,8 +436,8 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       "Run setup again",
     );
     const ready = building({ parts: [part({ state: "self_reviewed" })], canSetup: true });
-    expect(at(ready)).toEqual(["Show the diff", "Start this part again", "Run setup again"]);
-    expect(at({ ...ready, canSetup: false })).toEqual(["Show the diff", "Start this part again"]);
+    expect(at(ready)).toEqual(["Show the diff", "Start this part again", "Run setup again", "Commands of this task"]);
+    expect(at({ ...ready, canSetup: false })).toEqual(["Show the diff", "Start this part again", "Commands of this task"]);
     expect(at({ ...ready, parts: [part({ state: "planned" })] })).not.toContain("Run setup again");
     const running = building({ steps: [step({ id: 9, kind: "tests", part: 7, state: "running", endedAt: null })], canSetup: true });
     expect(at(running)).toEqual(["Hold", "Stop"]);
@@ -468,7 +468,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     // The user's stop, also one from before this rule: the rows hold the failure.
     expect(shape2(red(tool))).toEqual({
       primary: "Continue",
-      more: ["Run the checks again", "See why", "Run setup again", "Stop"],
+      more: ["Run the checks again", "See why", "Run setup again", "Commands of this task", "Stop"],
       detail: `The check did not find ${tool}. If setup makes this file, click “Run setup again”.`,
     });
     expect(sendOf("rerun", null)).toEqual({ kind: "resume", option: "checks" });
@@ -493,13 +493,49 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
         ],
       },
     ])
-      expect(shape2(t)).toMatchObject({ more: ["Run the checks again", "See why", "Stop"], detail: null });
+      expect(shape2(t)).toMatchObject({ more: ["Run the checks again", "See why", "Commands of this task", "Stop"], detail: null });
     // The check_env stop that Continue gives on the same row gets the button too.
     const env = { ...red(tool), blocked: { kind: "red" as const, cause: "check_env" as const, step: 5, text: "Needs you: x." } };
     expect(shape2(env)).toMatchObject({
       primary: "Run the checks again",
-      more: ["Let Claude find a fix", "See why", "Run setup again", "Stop"],
+      more: ["Let Claude find a fix", "See why", "Run setup again", "Commands of this task", "Stop"],
     });
+  });
+
+  test("task-commands.md sections 3.4 and 3.5: a built part offers Run the checks again before Run setup again; the task offers its commands", () => {
+    const at = (t: TaskDto) => withSetup(t, t.parts[0] ?? null, view(t)).more;
+    const built = building({ parts: [part({ state: "self_reviewed" })], canSetup: true, canChecks: true });
+    expect(at(built).map((a) => a.label)).toEqual([
+      "Show the diff",
+      "Start this part again",
+      "Run the checks again",
+      "Run setup again",
+      "Commands of this task",
+    ]);
+    expect(at(built).find((a) => a.kind === "rerun")?.part).toBe(7);
+    // The part action sends its part. The reason action sends none (TaskView.tsx run).
+    expect(sendOf("rerun", 7)).toEqual({ kind: "resume", option: "checks", part: 7 });
+    for (const state of ["pr_open", "changes_requested", "approved"] as const)
+      expect(at({ ...built, state: "ready", parts: [part({ state, remotePr: 4 })] }).map((a) => a.kind)).toContain("rerun");
+    // No check command, a part with no finished build, the spec part, an adopted part, a running step, or a waiting reason: no part action.
+    for (const t of [
+      { ...built, canChecks: false },
+      { ...built, parts: [part({ state: "implementing" })] },
+      { ...built, parts: [part({ state: "self_reviewed", kind: "spec" })] },
+      { ...built, parts: [part({ state: "self_reviewed", adopted: true })] },
+      { ...built, working: true },
+    ])
+      expect(at(t).filter((a) => a.kind === "rerun")).toEqual([]);
+    // A red check reason keeps its own action, with no part, and gets no second one.
+    const red = {
+      ...built,
+      blocked: { kind: "red" as const, cause: "checks" as const, step: 5, text: "Needs you: red." },
+      steps: [step({ id: 5, kind: "check", part: 7, item: "checks", state: "failed" })],
+    };
+    expect(at(red).filter((a) => a.kind === "rerun")).toEqual([{ kind: "rerun", label: "Run the checks again" }]);
+    // Commands of this task: only while the task builds or is ready and nothing runs.
+    expect(at({ ...built, working: true }).map((a) => a.kind)).not.toContain("task-commands");
+    expect(at({ ...built, state: "spec_draft" }).map((a) => a.kind)).not.toContain("task-commands");
   });
 
   test("implementing, ready while the loop works between steps: no Open the PR", () => {
@@ -533,6 +569,7 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       "Continue",
       "Let Claude find a fix",
       "Run setup again",
+      "Commands of this task",
       "Stop",
     ]);
     // A failed setup without a time limit, and a check that is no setup, take Continue.
@@ -2294,8 +2331,8 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
       needsYou: true,
       screen: "build",
     });
-    // More holds See why for its own step and Stop. "Run setup again" is hidden.
-    expect(v14.more.map((a) => a.kind)).toEqual(["see-why", "stop"]);
+    // More holds See why for its own step, "Commands of this task", and Stop. "Run setup again" is hidden.
+    expect(v14.more.map((a) => a.kind)).toEqual(["see-why", "task-commands", "stop"]);
     // The Tell box shows nothing while a part waits.
     expect(tellBox({ ...t, blocked: { kind: "red", step: 5, text: "Needs you: red." }, canInstruct: true })).toBe("none");
     expect(tellBox({ ...t, blocked: { kind: "red", step: 5, text: "Needs you: red." }, canInstruct: true, queued: 0 })).toBe("open");
@@ -3373,7 +3410,9 @@ describe("command changes of a repair run (fix-setup-checks.md section 7)", () =
     expect(html).toContain("10 min, new 20 min");
     expect(html).toMatch(/Sets <code[^>]*>TZ=UTC<\/code> for this command\./);
     expect(html).toContain(`${R} says: The tests need more time on this computer.`);
-    expect(html).toContain("This changes the command for every task of PROJ/repo.");
+    expect(html).toContain("This changes the command for this task only.");
+    // task-commands.md R8: the check box starts off.
+    expect(html).toMatch(/<input type="checkbox"[^>]*>Also save it for new tasks of PROJ\/repo/);
     expect(html).not.toContain("checked");
     expect(html).toContain(COMMAND_HOLD);
     // A dropped item, a new setup command, and a stale change.
@@ -3397,7 +3436,7 @@ describe("command changes of a repair run (fix-setup-checks.md section 7)", () =
     expect(other).toContain(`The command changed since ${R} proposed it. Discard this change.`);
     expect(other).toMatch(/id="task-command-0-approve"[^>]*disabled/);
     expect(other).toContain("(new setup command)");
-    expect(other).toContain("This adds the command for every task of PROJ/repo.");
+    expect(other).toContain("This adds the command to this task only.");
     expect(other).not.toContain("Sets ");
   });
 

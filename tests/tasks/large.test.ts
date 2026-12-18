@@ -48,7 +48,7 @@ const HEADERS = { host: `127.0.0.1:${PORT}`, origin: ORIGIN, "x-rl-session": SES
 const NAMES = ["one", "two", "three"];
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
 const CLEAN = { summary: "Fine.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] };
-const NO_TEST = "Needs you: approve a test command for this repository first. The build needs it to see red and green tests.";
+const NO_TEST = "Needs you: add a test command in More, Commands of this task. The build needs it to see red and green tests.";
 // The repository max_open: neither TASK_DEFAULTS.maxOpen (2) nor MAX_OPEN_DEFAULT (3).
 const REPO_MAX_OPEN = 4;
 const BRANCHES = NAMES.map((name, i) => branchName("feature/", KEY, { kind: "part", n: i + 1, title: `Part ${name}` }));

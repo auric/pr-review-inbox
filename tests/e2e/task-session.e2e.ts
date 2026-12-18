@@ -249,7 +249,7 @@ test("a usage limit with a future reset arms the resume, and Cancel the resume g
   await expect(status(page)).toHaveText(new RegExp(`^\\S+ resumes at ${time}\\.$`));
   await expect(primary(page)).toHaveCount(0);
   const armed = await menu(page);
-  await expect(armed.getByRole("menuitem")).toHaveText(["Cancel the resume", "Stop"]);
+  await expect(armed.getByRole("menuitem")).toHaveText(["Cancel the resume", "Commands of this task", "Stop"]);
 
   // 3. "Cancel the resume" sends option disarm, and the button comes back.
   expect(await resumeBody(page, () => armed.getByRole("menuitem", { name: "Cancel the resume" }).click())).toMatchObject({
