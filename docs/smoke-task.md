@@ -309,6 +309,18 @@ Run this part after part S. It checks the writing agents of docs/plans/review-v2
 6. Type a small change in "Tell Claude" and send it. When the step ends, open the run log of "Your instructions". Record whether an agent ran.
 7. Record the cost and the time that the Plan tab shows for the part. Compare them with part S. Close the task.
 
+## FC. Find the commands of a task (Gate U-FC)
+
+Run this part after part S. It checks "Find the commands" of docs/plans/review-v2/find-commands.md with a real `claude`. Use a task of `<REPO>` whose plan is approved and whose CI configuration runs a test command, here called `unittests`. Expect one read-only run of at most 40 turns.
+
+1. Open the task. Open "More actions", then "Commands of this task". Remove `unittests` from the list and click Save. The earlier checks of the task still name it.
+2. Open "Commands of this task" again. Expect "Claude reads the repository files, such as the CI configuration, and proposes commands. You approve each one." and the button "Find the commands". Click it.
+3. Expect "Claude looks for the commands." with "Stop" and "Run log". Click "Run log" and record which files Claude read first. Open the dialog again.
+4. When the run ends, expect a change that adds `unittests` with kind test and a reason that names a file and a line. Record each other change, with its kind and whether it is right.
+5. Click Approve on `unittests` and Discard on each other change. Leave "Also save it for new tasks of `<REPO>`" clear. Click "Save the choices". Expect `unittests` in the task list. Open Settings, Repository commands and rules, and expect no change for `<REPO>`.
+6. Click "Run the checks again". Open the Log tab. Expect "Find the commands" and a check that ran `unittests`.
+7. Click "Find the commands" again. Expect "Claude found no new command." or only changes that you can explain. Close the task.
+
 ## Record
 
 - The commit of preparation step 1, the OS, the Bun version, the `git` version, and the `claude` version.
@@ -324,6 +336,7 @@ Run this part after part S. It checks the writing agents of docs/plans/review-v2
 - From part T: the Jira deployment, the start and the reason of each plan row, the proposed open PR limit with its reason, the time of the status sync or "manual read", the move names of the dialog, the merge line of step 29, the sentence of ABC-17 after the approval, and whether "Close the task" needed "Stop" first.
 - From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2.
 - From part SP: the time of the plan-edit run, the time from the spec approval to the start of the code part, and the result of the move and of the update.
+- From part FC: the files that Claude read first, each change with its kind and whether it is right, and the turns of the run.
 - From part W: each agent that ran with its count of calls, each refused command of an agent, and the cost and the time of the part against part S.
 - From part V: each question and stop with its cause, the count of Claude runs by kind, the cost from the Plan tab, the count of fix runs, and the PR number. Gate U1 passes with an open PR, no impossible ask, and no fix run for an environment fault.
 - From part T2: the proposed patterns with their reasons, the count of commands Claude ran, the time of the remote build, each allow request or "no request", and what Stop left on the build host.

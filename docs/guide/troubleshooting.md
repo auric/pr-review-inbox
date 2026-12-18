@@ -61,7 +61,11 @@ To fix it: untick or edit the command on the plan screen. Or change it later in 
 
 Cause: each task runs its own command list from its plan approval. A command that you did not tick in the plan is not in the list of the task.
 
-To fix it: open More, "Commands of this task". Add the command and click Save. Then click "Run the checks again" in More of the part.
+To fix it:
+
+1. Open More, "Commands of this task", and click "Find the commands". Approve the lost command, then click "Save the choices". See [Find the commands](tasks-reference.md#find-the-commands).
+2. If Claude does not find it, add the command yourself and click Save.
+3. Click "Run the checks again" in More of the part.
 
 ## A button is off and says that Claude runs other runs
 

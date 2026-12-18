@@ -5,7 +5,7 @@
 // the form of the Tasks view, the questions with the recommended answers, the plan approval with the "Branch type" chips, "Other…", the base
 // picker with its confirm, and the first-use warning, the build with a size note over the line limit, "Open the PR" with its
 // confirm, Close with Undo and "Reopen the task" (spec.md section 6.35), and a second task of the same key that continues on the existing branch. The Build form with its attachment boxes
-// and the policy question, and the Attachments tab (spec.md section 6.17). Then Settings > Tasks. Runs against serve.ts
+// and the policy question, and the Attachments tab (spec.md section 6.17). Then Settings, Repository commands and rules. Runs against serve.ts
 // only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote. The approved test command is "bun test" in the task
 // worktree.
 import { readFileSync } from "node:fs";
@@ -601,8 +601,8 @@ test("the Build form lists the attachments with boxes and asks the policy questi
   expect((await jiraRequests()).filter((r) => r.includes("/secure/attachment/"))).toHaveLength(2);
 
   // 5. Move up and Move down: the run order is by kind, and the list order inside a kind (task-builder-v2.md section 6.2). A row moves only
-  // past a row of its kind. Settings > Tasks saves the order at once, and the focus stays on the moved row. After a reload, Settings >
-  // Tasks and the plan screen show the saved order.
+  // past a row of its kind. Settings, Repository commands and rules saves the order at once, and the focus stays on the moved row. After a reload, Settings,
+  // Repository commands and rules and the plan screen show the saved order.
   const taskPath = new URL(page.url()).pathname;
   const path = "/api/repos/PROJ1/sample-repo-2/task-settings";
   const { project: _p, repo: _r, warnedAt: _w, ...rest } = (await api(page, "GET", path)).json as Record<string, unknown>;

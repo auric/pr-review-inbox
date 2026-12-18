@@ -60,6 +60,23 @@ Each task keeps its own command list from its plan approval. A change in one tas
 
 ![More, Commands of this task: the command list of one task with a time limit per row, the text that new tasks start from Settings, and the check box Also save it for new tasks](../screenshots/task-commands.webp)
 
+### Find the commands
+
+"Find the commands" in "Commands of this task" starts one read-only Claude run. Use it when the task lost a command, or when the repository has a new one.
+
+- Claude reads the head of the target branch. It reads the CI configuration first.
+- Claude also gets the commands that earlier checks of this task ran and that the list no longer holds.
+- Claude proposes commands to add, change, or remove. Each change names the file and the line that show the command.
+- While Claude works, the dialog shows "Stop" and "Run log". Nothing starts the run by itself.
+- Click Approve or Discard for each change, then click "Save the choices". Nothing changes before that click.
+- A removal shows as "Remove “<name>”: <command>", with its reason. The app refuses a removal that leaves no test command.
+- Tick "Also save it for new tasks of <repo>" to save the approved changes in Settings, Repository commands and rules too. Without the box, only the task changes.
+- A search that finds nothing shows "Claude found no new command." The Log tab lists each search as "Find the commands".
+
+![More, Commands of this task, after Find the commands: the changes that Claude found, each with its reason and Approve or Discard, the check box Also save it for new tasks, and the button Save the choices](../screenshots/task-commands-found.webp)
+
+The plan screen names each saved command that you did not tick: "“<name>” does not run for this task. It stays in the list for new tasks."
+
 | Kind | Default time limit |
 |---|---|
 | setup | 60 min |

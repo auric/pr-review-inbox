@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/spec.md section 6.21 (WP-C2c): "Commands Claude may run" in the browser. Settings > Tasks shows the first-use
+// docs/plans/review-v2/spec.md section 6.21 (WP-C2c): "Commands Claude may run" in the browser. Settings, Repository commands and rules shows the first-use
 // warning before the first pattern and the confirm before Most commands; Cancel and Esc change nothing and give the focus back. The plan
 // screen offers Claude's proposals with ticks, and the approval shows the first-use warning. A step asks to allow three commands, and
 // the row takes Allow once, Allow for this repository, and Refuse. The header names the mode, and the Log tab and the run log show the
@@ -184,7 +184,7 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
   await page.reload();
 
-  // 1. Build with the form of the Tasks view. The questions wait, so the repository shows in Settings > Tasks.
+  // 1. Build with the form of the Tasks view. The questions wait, so the repository shows in Settings, Repository commands and rules.
   await buildTask(page, REPO);
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   const taskPath = new URL(page.url()).pathname;

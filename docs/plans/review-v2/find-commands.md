@@ -2,6 +2,12 @@
 
 Status: designed and approved on 2026-12-18. User answers (section 6): (1) task dialog only, (2) the fetched head of the target branch, (3) Claude MAY propose a removal, and the user approves it like any other change, (4) move the section into Repositories. Section 2 holds the removal rule (2.4a).
 
+Build status (2026-12-18): WP-FC1a, WP-FC1b, WP-FC2, WP-FC3, and WP-FC4 are built. Gate U-FC (docs/smoke-task.md part FC) is open. WP-FC2 deviations from section 2.7:
+- "Run log" closes the dialog first, then opens the run log.
+- The dialog stays open after "Save the choices".
+- `SPEC_ITEMS` (model.ts) also holds item commands, with the status text "looking for the commands". The Log label "Find the commands" is in `SPEC_ITEM` (LogTab.tsx).
+- The e2e fake (tests/e2e/serve.ts) got a `findCommands` answer.
+
 **Answer.**
 - A: "Find the commands" in the "Commands of this task" dialog starts one read-only Claude run on a snapshot of the target branch. Claude proposes new, changed, or removed commands of any kind. The user approves each one with `CommandProposalForm`.
 - B: move "Repository commands and rules" into the Repositories group, right after "Instructions and linked repositories". The one-row-per-repository merge stays out (user answer of 2026-12-10, settings-redesign.md).
