@@ -265,9 +265,10 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 - Approve (POST /api/tasks/:id/commands/:step):
   - It needs the `command` reason of that step and the task version.
   - It refuses with 409 when the stored command no longer equals `old`.
-  - It writes commands_json for the repository and records the decision. It clears the reason and lets the part go on.
+  - It writes commands_json for the repository and records the decision. It clears the reason and lets the part go on. Since 2026-12-17 it writes the list of the task (task-commands.md R4).
 - After Approve, GO runs setup when the setup hash changed, and the gate when the check list hash changed (loop.ts:1629-1639). The baseline does not run again. onBase compares by argv, so failure.md says "the command `<old argv>` also failed on the part base" (loop.ts:375-383).
 - Scope: the repository, as the plan approval and Settings do (tasks.ts:612-615). The panel says "This changes the command for every task of <repo>."
+- Reversed on 2026-12-17 by the user (task-commands.md section 5, answer 1): an Approve changes the list of this task only. The panel says "This changes the command for this task only." or "This adds the command to this task only." The check box "Also save it for new tasks of <repo>", off by default, also saves the change for new tasks of the repository (task-commands.md R8).
 
 ### 5.5 As built (WP-FS4)
 

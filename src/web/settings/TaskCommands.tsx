@@ -52,9 +52,9 @@ export function TaskCommands({ target }: { target?: { repo: string; n: number } 
         Repository commands and rules
       </h2>
       <p className="m-0 text-sm text-ink-2">
-        Per repository: the commands of a task, the commands that {runner} may run, and the plan and pull request rules. The app runs the
-        approved commands of a repository after each step of a task. {runner} runs only the commands that the repository allows. The plan
-        screen adds the commands that you approve.
+        Per repository: the commands that new tasks start with, the commands that {runner} may run, and the plan and pull request rules. A
+        task with an approved plan keeps its own command list. {runner} runs only the commands that the repository allows. The plan screen
+        adds the commands that you approve.
       </p>
       {tasks.isPending ? (
         <Skeleton className="h-10 w-full" />

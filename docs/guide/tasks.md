@@ -120,7 +120,9 @@ Rules:
 - A placeholder such as `<dir>` gets a warning.
 - Claude proposes a longer time limit only for a command that downloads or builds much. The row shows its reason.
 
-See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the defaults. Settings, Repository commands and rules edits the saved commands of each repository.
+The ticked commands run for this task only. A new command also joins the list for new tasks of the repository. An unticked command stays in that list.
+
+See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the defaults. Settings, Repository commands and rules edits the commands that new tasks of each repository start with. More, "Commands of this task" edits the list of one task.
 
 The plan screen also lists the [commands Claude may run](tasks-reference.md#commands-claude-may-run) that the plan proposes.
 
@@ -272,7 +274,7 @@ When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. 
 - The app puts back each file that a Bash command of the run changed. It removes each new file of the run. It keeps a patch file of those changes and notes it in the Log tab. After an app restart in the run, the app does the same before Continue.
 - When the output holds the line that Claude quotes, the task says the cause. The cause is a fault of this computer, or the change of the part. Else the task says "Claude found no fix."
 - The Log tab shows the run as "Find a fix", with the cause, the quote, and what Claude says.
-- A part gets three of these runs after its last start. Then the button goes, and the task says "Change the commands in Settings, Repository commands and rules."
+- A part gets three of these runs after its last start. Then the button goes, and the task says "Change the commands in More, Commands of this task."
 
 ![Let Claude find a fix as the main button, and a Find a fix row with its cause in the Log tab](../screenshots/task-repair.webp)
 
@@ -294,11 +296,11 @@ To decide:
 Rules:
 
 - The app saves a command only after you approve it. It runs nothing before that.
-- The change applies to every task of the repository, as in Settings, Repository commands and rules.
+- The change applies to this task only. Tick "Also save it for new tasks of <repo>" to save it for new tasks of the repository too.
 - After an Approve, the part goes on and runs the changed commands.
 - When you discard each change, the task asks you again as before.
 - A change goes when you stop the task or start the part again.
-- Approve gives an error when the command changed in Settings after Claude proposed it.
+- Approve gives an error when the command of the task changed after Claude proposed it.
 
 The app drops these proposals with a note in the Log tab:
 

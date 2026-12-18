@@ -55,7 +55,13 @@ To fix it: run the step again. If it happens often, ask your IT team to exclude 
 
 Cause: the plan proposes a command that this computer does not have. The approval refuses a ticked command that is not found.
 
-To fix it: untick or edit the command on the plan screen. Or change it later in Settings, Repository commands and rules, then click "Run the checks again".
+To fix it: untick or edit the command on the plan screen. Or change it later in More, "Commands of this task", then click "Run the checks again".
+
+## A task stopped running a check command
+
+Cause: each task runs its own command list from its plan approval. A command that you did not tick in the plan is not in the list of the task.
+
+To fix it: open More, "Commands of this task". Add the command and click Save. Then click "Run the checks again" in More of the part.
 
 ## A button is off and says that Claude runs other runs
 

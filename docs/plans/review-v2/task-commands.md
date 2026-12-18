@@ -1,6 +1,6 @@
 # Task commands: one list per task
 
-Status: designed and approved on 2026-12-17. The user answered the questions of section 5 with the recommended answers: (1) a repair Approve changes this task only, (2) the plan approval adds new commands to the defaults by itself, (3) build WP-TC4 in this wave, (4) red after "Run the checks again" waits for the user.
+Status: WP-TC1 to WP-TC5 are built. Designed and approved on 2026-12-17. The user answered the questions of section 5 with the recommended answers: (1) a repair Approve changes this task only, (2) the plan approval adds new commands to the defaults by itself, (3) build WP-TC4 in this wave, (4) red after "Run the checks again" waits for the user.
 
 **Answer.** Copy the command list to the task at the plan approval, and make the repository list the default for new tasks only. Add "Run the checks again" to a built part. Root cause: the plan approval of task B replaces the list of the whole repository, and task A reads that list at each run.
 

@@ -362,6 +362,15 @@ async function shots(browser: Browser) {
   }
   await rest();
   await save(page, "task-update");
+  // task-commands.md section 3.4: More, "Commands of this task" opens the command list of the task.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Commands of this task" }).click();
+  const taskCommands = page.getByRole("dialog", { name: "Commands of this task" });
+  await taskCommands.waitFor();
+  await rest();
+  await save(page, "task-commands");
+  await page.keyboard.press("Escape");
+  await taskCommands.waitFor({ state: "hidden" });
   // fix-setup-checks.md section 5.3: a message adds a test that fails, and "bun test" also failed on the part base (scripts/demo.ts
   // "implement:instruct"). The part stops at red_before, and "Let Claude find a fix" is the main button.
   await page.locator("#tell-text").fill("Add a test for a write that throws.");

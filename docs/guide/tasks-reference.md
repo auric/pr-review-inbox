@@ -51,6 +51,15 @@ When every slot is in use, the same buttons of the other pull requests are off t
 
 The app runs the setup, build, test, and lint commands that you approved in the plan. It runs them as argument lists without a shell, with no token in their environment.
 
+Each task keeps its own command list from its plan approval. A change in one task does not change another task.
+
+- More, "Commands of this task" edits the list of the task. It shows while the task builds or is ready and no step runs.
+- The check box "Also save it for new tasks of <repo>" also saves your change in Settings, Repository commands and rules.
+- Settings, Repository commands and rules holds the commands that new tasks start with. A change there does not change a task with an approved plan.
+- "Run the checks again" in More of a built part runs the build, test, and lint commands of the task. Green checks change nothing. Red checks wait for you and start no fix run.
+
+![More, Commands of this task: the command list of one task with a time limit per row, the text that new tasks start from Settings, and the check box Also save it for new tasks](../screenshots/task-commands.webp)
+
 | Kind | Default time limit |
 |---|---|
 | setup | 60 min |
@@ -90,12 +99,12 @@ The task stops instead of a fix run in these cases:
 
 - Every failing command has the same failure on the part base. The task stops once and asks you. Continue in More lets the fix runs start.
 - A fix run changes no file.
-- A command cannot start on this computer, or reaches its time limit on the part base too. Change the command in Settings, Repository commands and rules, then click "Run the checks again". When the command is a path that setup makes, such as `.venv/bin/python`, the stop also offers "Run setup again".
+- A command cannot start on this computer, or reaches its time limit on the part base too. Change the command in More, "Commands of this task", then click "Run the checks again". When the command is a path that setup makes, such as `.venv/bin/python`, the stop also offers "Run setup again".
 - A fix run reports a broken command, a missing tool, or a network fault, and the check output holds the line that Claude quotes.
 
 Time limits:
 
-- When a setup command reaches its limit, the task says so. "Change the time limit" opens the commands with that limit selected. After a save, click Continue or "Run setup again".
+- When a setup command reaches its limit, the task says so. "Change the time limit" opens the commands of the task with that limit selected. After a save, click Continue or "Run setup again".
 - A check that reaches its limit stops the same way, and Claude gets no fix run for it. After a save, click "Run the checks again".
 
 Each stop with red checks has "Run the checks again" in More. It starts no fix run.

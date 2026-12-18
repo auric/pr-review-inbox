@@ -139,6 +139,7 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 - For each ticked local command, the approval runs program(argv[0]) with checkEnv (checks.ts:29-62). It executes no command. "Not found" or a refused `.cmd` gives 400: "<name> is not found on this computer. Untick it, or run it on a host."
 - The plan screen shows "Runs here" or "Not found on this computer" per row before the click.
 - Two commands with the same name give 400 (check-order.md fix 3). An argv item `<...>` gives a warning (check-order.md item 5).
+- Since 2026-12-17 (task-commands.md R1), the approval stores the ticked commands as the list of this task. The list of the repository is the default for new tasks. The approval adds each ticked command whose argv no default has, and it changes or removes no default. A later change in one task does not change another task.
 - The spec run gets `context/commands.md` with the saved list and returns `testing.keep` (the IDs of saved commands that it keeps). A saved command that Claude did not keep shows unticked: "Claude did not use this command."
 
 ### 6.2 Run order and skip
