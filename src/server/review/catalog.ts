@@ -23,6 +23,7 @@ import {
   CHECK_TIMEOUT_SEC,
   EXTERNAL_KINDS,
   externalOwner,
+  FOUND_COMMANDS_MAX,
   limitText,
   MAX_OPEN_CAP,
   PLAN_PROBLEMS_MAX,
@@ -1506,6 +1507,42 @@ export function interviewAgent(p: Profile, round: number, subtasks = false, tool
 
 const OS_NAME: Record<string, string> = { win32: "Windows", linux: "Linux", darwin: "macOS" };
 
+// find-commands.md section 2.3: the command lines of the spec run, which the command search run shares. platform: as in specRules.
+const commandRules = (platform: string) => [
+  "When the Project instructions name a build, test, or setup command, use that command. They win over the repository files.",
+  "Else take the commands from the repository files, such as package.json, a Makefile, or the CI configuration.",
+  `The commands run on ${OS_NAME[platform] ?? platform}. The app runs each command without a shell, from the repository root of a fresh checkout.`,
+  "On Windows, the Python of a venv is .venv/Scripts/python.exe, not .venv/bin/python.",
+  "When the project needs a venv, add a setup command that creates it first, such as python -m venv .venv.",
+  // task-builder-v2.md section 6.2 (D9) and check-order.md fix 4: the kind order, and the forms that fail without a shell.
+  "The app runs the commands one at a time by kind: setup, build, test, then lint. Inside a kind, it keeps your order.",
+  "Give the setup commands in the order in which they must run. A failed build skips the test and lint commands.",
+  "Give build commands before the tests that need their output. Never use a placeholder such as <dir>. Never use env VAR=value, because no shell runs.",
+  `Each command has a time limit: ${limitText(SETUP_TIMEOUT_SEC)} for setup, ${limitText(BUILD_TIMEOUT_SEC)} for build, ${limitText(CHECK_TIMEOUT_SEC)} for test and lint. Leave timeoutSec null to keep it.`,
+  "Set timeoutSec only for a command that downloads or builds much, such as a dependency download. Then give the reason in timeoutReason.",
+];
+
+// find-commands.md section 2.3: the rules of the command search run. It reads the snapshot of the target branch only.
+export const FIND_COMMANDS_RULES = [
+  "You find the build, test, lint, and setup commands of one repository. You cannot change files, and you post nothing.",
+  "./context/commands.md lists the commands of this task. Change one only when the repository files show that it is wrong. Give its ID.",
+  "Add each build, test, lint, or setup command that the repository runs and the list lacks. Read the CI configuration first.",
+  "./context/earlier.md lists commands that earlier checks of this task ran. The list no longer holds them. Propose one again when the repository still runs it.",
+  "Propose to remove a command only when the repository no longer runs it. In why, name the file that ran it before or the file that replaces it.",
+  "In why, name the file and the line that show the command.",
+  "Set op to add for a new command, with id null. Set op to change or remove for a command of the list, with its ID.",
+  "Give the reason for a time limit in why.",
+  `Give at most ${FOUND_COMMANDS_MAX} changes. An empty list means that the list is complete.`,
+];
+
+// find-commands.md section 2.3: the read-only command search of one task. It has no subagent. platform: as in specRules.
+export function findCommandsAgent(p: Profile, platform: string = process.platform): AgentSpec {
+  return {
+    description: "Read-only search for the commands of one task.",
+    prompt: [...FIND_COMMANDS_RULES, ...commandRules(platform), ...TRUST, COVERAGE_RULE, ...docsRule(p)].join("\n"),
+  };
+}
+
 // platform: process.platform of the machine that runs the commands (checks.ts runs them without a shell). tools: the manifest block of
 // the build runs (capabilities.ts buildToolLines).
 export const specRules = (budget: number, platform: string = process.platform, tools: readonly string[] = []) => [
@@ -1528,17 +1565,7 @@ export const specRules = (budget: number, platform: string = process.platform, t
   // task-builder-v2.md section 6.1: the saved commands, so the plan proposes only the missing ones.
   "./context/commands.md lists the saved commands of the repository. Put the IDs of the commands that the plan needs in testing.keep.",
   "In testing.commands, give only the commands that ./context/commands.md does not hold.",
-  "When the Project instructions name a build, test, or setup command, use that command. They win over the repository files.",
-  "Else take the commands from the repository files, such as package.json, a Makefile, or the CI configuration.",
-  `The commands run on ${OS_NAME[platform] ?? platform}. The app runs each command without a shell, from the repository root of a fresh checkout.`,
-  "On Windows, the Python of a venv is .venv/Scripts/python.exe, not .venv/bin/python.",
-  "When the project needs a venv, add a setup command that creates it first, such as python -m venv .venv.",
-  // task-builder-v2.md section 6.2 (D9) and check-order.md fix 4: the kind order, and the forms that fail without a shell.
-  "The app runs the commands one at a time by kind: setup, build, test, then lint. Inside a kind, it keeps your order.",
-  "Give the setup commands in the order in which they must run. A failed build skips the test and lint commands.",
-  "Give build commands before the tests that need their output. Never use a placeholder such as <dir>. Never use env VAR=value, because no shell runs.",
-  `Each command has a time limit: ${limitText(SETUP_TIMEOUT_SEC)} for setup, ${limitText(BUILD_TIMEOUT_SEC)} for build, ${limitText(CHECK_TIMEOUT_SEC)} for test and lint. Leave timeoutSec null to keep it.`,
-  "Set timeoutSec only for a command that downloads or builds much, such as a dependency download. Then give the reason in timeoutReason.",
+  ...commandRules(platform),
   "When the tests need a service, such as a database, make its setup the first task.",
   // spec.md section 6.21 (D2).
   "List in testing.allow each command that the implement steps must run themselves. Examples are the remote build and the copy to the build host that a skill describes. Make each pattern as narrow as you can. Give a one-line reason. Never list git, a shell, or the Bitbucket or Jira host.",

@@ -257,6 +257,8 @@ export function setupMissing(commands: readonly Pick<StepDetail["commands"][numb
 }
 // fix-setup-checks.md sections 5.2 and 6.3: the command changes of one repair run, and the states of the decision of one change.
 export const COMMAND_CHANGES_MAX = 3;
+// find-commands.md section 2.3: the changes of one "Find the commands" run.
+export const FOUND_COMMANDS_MAX = 10;
 export const PROPOSAL_DECISIONS = ["open", "approved", "discarded"] as const;
 export type ProposalDecision = (typeof PROPOSAL_DECISIONS)[number];
 // part-session.md section 2.2: context/continue-diff.md of a fresh session holds at most this many bytes of the diff.
@@ -688,7 +690,8 @@ export const taskCommand = z.object({
 export type TaskCommand = z.infer<typeof taskCommand>;
 // fix-setup-checks.md sections 5.4 and 6.3: a command change of a repair run that passed the app checks. id null adds a setup command.
 // name and kind of a change to an approved command come from the store. old: the approved argv and time limit at the check, null for a
-// new command. decision: the state of the proposal machine (machine.ts).
+// new command. decision: the state of the proposal machine (machine.ts). remove: find-commands.md section 2.4a, a finder change that
+// takes the command out of the task list. Its argv and time limit are the stored ones. Absent on every other change.
 export const commandProposal = z.object({
   id: commandId.nullable(),
   kind: z.enum(COMMAND_KINDS),
@@ -698,6 +701,7 @@ export const commandProposal = z.object({
   why: z.string(),
   old: z.object({ argv: z.array(z.string()), timeoutSec: z.number().int() }).nullable(),
   decision: z.enum(PROPOSAL_DECISIONS),
+  remove: z.literal(true).optional(),
 });
 export type CommandProposal = z.infer<typeof commandProposal>;
 
@@ -1395,6 +1399,22 @@ export type PlanCheck = {
 // pushback.md section 6.23.2: why Claude pushes back on a review point.
 export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 
+// fix-setup-checks.md section 8: one command change of a repair run. find-commands.md section 2.3 extends it.
+const commandChangeItem = z.object({
+  id: exact(z.string().max(40)).nullable().describe("The ID of an approved command in ./context/step.md. null adds a setup command."),
+  kind: z.enum(COMMAND_KINDS),
+  name: z.string().describe("The name of a new setup command. A change of an approved command keeps its name."),
+  // describe() gives a new schema, so it comes inside exact().
+  argv: exact(
+    z
+      .array(exact(z.string().max(1000)))
+      .max(MAX_TASK_COMMAND_ARGS)
+      .describe("The full new argument list. The first item is the program. No shell runs."),
+  ),
+  timeoutSec: z.number().describe("The time limit in seconds."),
+  why: z.string().max(300),
+});
+
 export const implementResult = z.object({
   summary: z.string().max(1000),
   done: z.boolean().describe("true only when the step is complete."),
@@ -1457,22 +1477,7 @@ export const implementResult = z.object({
   // fix-setup-checks.md section 8: the command changes of a repair run. The app checks each one (section 5.4) and drops a bad one with a
   // note, so the name, the kind rules, and the time limit range are no schema caps. The argument list is exact: a cut list is wrong.
   commandChange: z
-    .array(
-      z.object({
-        id: exact(z.string().max(40)).nullable().describe("The ID of an approved command in ./context/step.md. null adds a setup command."),
-        kind: z.enum(COMMAND_KINDS),
-        name: z.string().describe("The name of a new setup command. A change of an approved command keeps its name."),
-        // describe() gives a new schema, so it comes inside exact().
-        argv: exact(
-          z
-            .array(exact(z.string().max(1000)))
-            .max(MAX_TASK_COMMAND_ARGS)
-            .describe("The full new argument list. The first item is the program. No shell runs."),
-        ),
-        timeoutSec: z.number().describe("The time limit in seconds."),
-        why: z.string().max(300),
-      }),
-    )
+    .array(commandChangeItem)
     .max(COMMAND_CHANGES_MAX)
     .default([])
     .describe("Only in a repair run: the changes of approved commands that make them work."),
@@ -1493,6 +1498,24 @@ export const implementResult = z.object({
 });
 export type ImplementResult = z.infer<typeof implementResult>;
 export const implementJsonSchema = (): Record<string, unknown> => aiJsonSchema(implementResult);
+
+// find-commands.md sections 2.3 and 2.4a: one change of a "Find the commands" run. The app checks each one (proposals.ts checkFound),
+// so the kind rules are no schema caps. null timeoutSec keeps the stored limit, or takes the default of the kind.
+export const foundCommand = commandChangeItem.extend({
+  op: z.enum(["add", "change", "remove"]).describe("add: a new command, with id null. change or remove: a command of the list."),
+  id: exact(z.string().max(40)).nullable().describe("The ID of a command in ./context/commands.md. null for add."),
+  name: z.string().describe("The name of a new command. A change or a removal keeps the stored name."),
+  timeoutSec: z.number().nullable().describe("The time limit in seconds. null keeps the stored limit or the default of the kind."),
+  why: z.string().max(300).describe("The file and the line that show the command."),
+});
+export type FoundCommand = z.infer<typeof foundCommand>;
+export const findCommandsResult = z.object({
+  summary: z.string().max(1000).describe("One or two lines: which files you read, and what you found."),
+  changes: z.array(foundCommand).max(FOUND_COMMANDS_MAX),
+  coverage,
+});
+export type FindCommandsResult = z.infer<typeof findCommandsResult>;
+export const findCommandsJsonSchema = (): Record<string, unknown> => aiJsonSchema(findCommandsResult);
 
 // A Claude ask in the shape of a task_question row. recommended null on an assumption: Claude took the text itself.
 export type AskRow = { text: string; why: string; options: { label: string; detail: string }[]; recommended: number | null };

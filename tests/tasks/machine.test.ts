@@ -17,6 +17,11 @@ import {
   ASK_EVENTS,
   askMachine,
   CLOSABLE,
+  COMMAND_FIND_EVENTS,
+  COMMAND_FIND_STATES,
+  type CommandFindContext,
+  type CommandFindState,
+  commandFindMachine,
   EXTERNAL_EVENTS,
   externalMachine,
   machineMermaid,
@@ -475,6 +480,105 @@ describe("command change decision machine (fix-setup-checks.md section 6.3)", ()
   });
 });
 
+// find-commands.md section 2.6: "Find the commands" of one task. A row holds the guard that must pass, or null. The 409 rows of the
+// table are refusals: the pair is left out, or its guard fails.
+type FindEventType = (typeof COMMAND_FIND_EVENTS)[number];
+type FindGuard = keyof CommandFindContext;
+const FIND_TABLE: Record<CommandFindState, Partial<Record<FindEventType, [FindGuard | null, CommandFindState][]>>> = {
+  idle: { FIND: [["startable", "running"]] },
+  running: {
+    FOUND: [
+      ["live", "open"],
+      [null, "idle"],
+    ],
+    NONE: [[null, "idle"]],
+    FAILED: [[null, "idle"]],
+    STOPPED: [[null, "idle"]],
+    RESTART: [[null, "idle"]],
+  },
+  open: { DECIDED: [["decidable", "idle"]], DROP: [[null, "idle"]] },
+};
+const FIND_CONTEXTS = combos(["startable", "live", "decidable"] as const, { startable: false, live: false, decidable: false });
+
+describe("command find machine (find-commands.md section 2.6)", () => {
+  const step = (state: CommandFindState, type: FindEventType, context: CommandFindContext) => {
+    const snapshot = commandFindMachine.resolveState({ value: state, context });
+    const [next, actions] = transition(commandFindMachine, snapshot, { type });
+    expect(actions).toEqual([]);
+    return { can: snapshot.can({ type }), to: next.value as CommandFindState };
+  };
+
+  test("its states and events are the table, and a task starts in idle", () => {
+    expect(Object.keys(commandFindMachine.config.states ?? {}).sort()).toEqual([...COMMAND_FIND_STATES].sort());
+    expect([...new Set(Object.values(FIND_TABLE).flatMap((row) => Object.keys(row)))].sort()).toEqual([...COMMAND_FIND_EVENTS].sort());
+    expect(initialTransition(commandFindMachine)[0].value).toBe("idle");
+  });
+
+  test("guard grid: each state and event under every combination of startable, live, and decidable", () => {
+    for (const context of FIND_CONTEXTS)
+      for (const state of COMMAND_FIND_STATES)
+        for (const type of COMMAND_FIND_EVENTS) {
+          const to = (FIND_TABLE[state][type] ?? []).find(([g]) => g === null || context[g])?.[1] ?? null;
+          expect({ state, type, context, ...step(state, type, context) }).toEqual({
+            state,
+            type,
+            context,
+            can: to !== null,
+            to: to ?? state,
+          });
+        }
+  });
+
+  test("the 409 rows: FIND in running and in open, FIND without startable, and DECIDED without decidable stay where they are", () => {
+    const all: CommandFindContext = { startable: true, live: true, decidable: true };
+    expect(step("running", "FIND", all)).toEqual({ can: false, to: "running" });
+    expect(step("open", "FIND", all)).toEqual({ can: false, to: "open" });
+    expect(step("idle", "FIND", { ...all, startable: false })).toEqual({ can: false, to: "idle" });
+    expect(step("open", "DECIDED", { ...all, decidable: false })).toEqual({ can: false, to: "open" });
+    // The task left implementing or ready during the run: the changes drop, and the state is idle.
+    expect(step("running", "FOUND", { ...all, live: false })).toEqual({ can: true, to: "idle" });
+  });
+
+  test("each state is reachable, and each state has an exit", () => {
+    const { seen, leaves } = explore(commandFindMachine, COMMAND_FIND_EVENTS, () => FIND_CONTEXTS);
+    expect([...seen].sort()).toEqual([...COMMAND_FIND_STATES].sort());
+    for (const s of COMMAND_FIND_STATES) expect({ s, exits: (leaves.get(s)?.size ?? 0) > 0 }).toEqual({ s, exits: true });
+  });
+
+  test("find-commands.ts sends FIND, FOUND, NONE, FAILED, STOPPED, and DECIDED; DROP and RESTART come from the shared code", () => {
+    const root = join(import.meta.dir, "../../src/server");
+    const finder = readFileSync(join(root, "tasks/find-commands.ts"), "utf8");
+    for (const e of ["FIND", "FOUND", "NONE", "FAILED", "STOPPED", "DECIDED"])
+      expect({ e, sent: finder.includes(`"${e}"`) }).toEqual({ e, sent: true });
+    for (const e of ["DROP", "RESTART"]) expect({ e, sent: finder.includes(`"${e}"`) }).toEqual({ e, sent: false });
+    // DROP: dropProposals of a task Stop and the task end reads the finder rows too. A part Skip passes its part, and a finder row has none.
+    expect(readFileSync(join(root, "tasks/proposals.ts"), "utf8")).toContain(
+      "AND ((kind = 'fix' AND item = 'repair') OR (kind = 'spec' AND item = 'commands'))",
+    );
+    // RESTART: the run recovery fails each running run, and recoverTasks leaves a finder run out of the task work.
+    expect(readFileSync(join(root, "review/run-rows.ts"), "utf8")).toMatch(/recover: `UPDATE review_run SET status = 'failed'/);
+    expect(readFileSync(join(root, "tasks/tasks.ts"), "utf8")).toContain("AND r.idem_key IS NOT 'task:' || t.id || ':commands'");
+  });
+
+  test("the Mermaid diagram", () => {
+    expect(machineMermaid(commandFindMachine)).toBe(
+      [
+        "stateDiagram-v2",
+        "  [*] --> idle",
+        "  idle --> running: FIND if startable",
+        "  running --> open: FOUND if live",
+        "  running --> idle: FOUND",
+        "  running --> idle: NONE",
+        "  running --> idle: FAILED",
+        "  running --> idle: STOPPED",
+        "  running --> idle: RESTART",
+        "  open --> idle: DECIDED if decidable",
+        "  open --> idle: DROP",
+      ].join("\n"),
+    );
+  });
+});
+
 describe("part machine", () => {
   test("its states and events are the stored values of spec.md section 6.2", () => {
     expect(Object.keys(partMachine.config.states ?? {}).sort()).toEqual([...PART_STATES].sort());
@@ -855,7 +959,7 @@ describe("purity", () => {
       : Object.entries(v).flatMap(([k, x]) => [...(EFFECTS.includes(k) ? [`${path}.${k}`] : []), ...effectKeys(x, `${path}.${k}`)]);
 
   test("the machine configs have no entry, exit, or transition actions and no invoke", () => {
-    for (const m of [taskMachine, partMachine, phaseMachine, proposalMachine]) {
+    for (const m of [taskMachine, partMachine, phaseMachine, proposalMachine, commandFindMachine]) {
       expect(effectKeys(m.config, m.id)).toEqual([]);
       expect(Object.keys(m.implementations.actions)).toEqual([]);
       expect(Object.keys(m.implementations.actors)).toEqual([]);

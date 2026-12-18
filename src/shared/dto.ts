@@ -51,12 +51,12 @@ import {
   BUILDS_AT_ONCE_CAP,
   CI_PASTE_MAX,
   type CiCause,
-  COMMAND_CHANGES_MAX,
   type CommandProposal,
   commandId,
   type ExternalKind,
   type ExternalOwner,
   type ExternalState,
+  FOUND_COMMANDS_MAX,
   type FoundItem,
   INTERVIEW_QUESTIONS,
   JIRA_KEY,
@@ -2008,7 +2008,8 @@ export const taskAllowInput = z.object({
 });
 export type TaskAllowInput = z.infer<typeof taskAllowInput>;
 // POST /api/tasks/:id/commands/:step (fix-setup-checks.md section 8): Approve or Discard for each command change of the step. n: the
-// index of the change. The argv comes from the stored change, never from this input.
+// index of the change. The argv comes from the stored change, never from this input. find-commands.md section 2.5: a finder row has up
+// to FOUND_COMMANDS_MAX changes, and a repair row fewer.
 export const taskCommandsInput = z.object({
   version,
   decisions: z
@@ -2018,12 +2019,12 @@ export const taskCommandsInput = z.object({
           .number()
           .int()
           .min(0)
-          .max(COMMAND_CHANGES_MAX - 1),
+          .max(FOUND_COMMANDS_MAX - 1),
         choice: z.enum(["approve", "discard"]),
       }),
     )
     .min(1)
-    .max(COMMAND_CHANGES_MAX),
+    .max(FOUND_COMMANDS_MAX),
   // task-commands.md R8: "Also save it for new tasks of <repo>".
   defaults: z.boolean().optional(),
 });
@@ -2356,6 +2357,14 @@ export type TaskAllowAskDto = { step: number; requests: AllowRequest[]; warning:
 // fix-setup-checks.md section 7: the command changes of the repair row that the reason command names. n of a decision is the index in
 // proposals. stale: the approved command changed since the run, so Approve gives 409.
 export type TaskCommandAskDto = { step: number; proposals: (CommandProposal & { stale: boolean })[] };
+// find-commands.md section 2.5: "Find the commands" of the task. run: the running search, for Stop and Run log. ask: the open changes
+// of the newest search row, for Approve and Discard through POST /api/tasks/:id/commands/:step. last: the newest search row as one
+// line. The line is its summary, or the first note of a search with no change. The step detail holds all notes.
+export type TaskCommandFindDto = {
+  run: number | null;
+  ask: TaskCommandAskDto | null;
+  last: { state: "ok" | "failed" | "cancelled"; text: string } | null;
+};
 
 // One Jira sub-task of a task (spec.md section 6.20.8). statusAt: ms of the last status read. found: the branches and PRs that name the
 // key. parts: the task_part IDs that build or follow it. added, removed: ms of the status read that found the key new or gone.
@@ -2442,6 +2451,7 @@ export type TaskDto = TaskRowDto & {
   allowAsk: TaskAllowAskDto | null;
   // fix-setup-checks.md section 7. null unless the task waits on blocked kind command.
   commandAsk: TaskCommandAskDto | null;
+  commandFind: TaskCommandFindDto;
   // docs/plans/task-builder-v2.md section 5.2: the checklist of the steps outside Claude, in order. Empty before the approval.
   external: TaskExternalDto[];
   // task-commands.md section 3.1: the command list of the task in run order. Before the plan approval: the defaults of the repository.

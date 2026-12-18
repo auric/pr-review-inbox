@@ -71,6 +71,7 @@ import type { ReviewJobs } from "../review/jobs";
 import { noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { startAdvice } from "./advice";
+import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { lowerUnread, startable, syncParts } from "./gates";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
@@ -79,9 +80,10 @@ import { type PrTextResult, prTextOf, startPrText } from "./pr-text";
 import { taskRepos } from "./repos";
 import { hostsOf, originsOf } from "./shell";
 import { partComments } from "./task-pr";
-import { createTaskService, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
+import { createTaskService, findKey, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
 
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
+const FINDER_ROW = "SELECT 1 FROM task_step WHERE id = $step AND task = $id AND kind = 'spec' AND item = 'commands'";
 const NAME = /^[A-Za-z0-9~_][A-Za-z0-9._~-]{0,254}$/;
 const positive = (v: string | undefined) => {
   const n = Number(v);
@@ -174,6 +176,7 @@ export function createTaskRoutes(opts: {
     syncNow: () => opts.sync?.syncNow().catch((e) => log(`The sync after a task PR failed: ${noUrl((e as Error).message)}`)),
   });
   review.onStop(() => prs.shutdown());
+  const finder: FinderDeps = { review, settings: opts.settings, live: opts.live, working: loop.running };
   // TaskDto.working comes from the loop, which only this layer knows. The Tell Claude box waits while the loop works, except for a send
   // to a session run of the part (TaskPartDto.instructRun, ps4-plan.md WP-7). TaskPartDto.comments needs the user slug of the settings.
   const live = (t: TaskDto): TaskDto => {
@@ -342,9 +345,20 @@ export function createTaskRoutes(opts: {
           if (!db) return c.json(unconfigured, 409);
           const { id, step } = c.req.valid("param");
           await loop.settle(id);
-          return answer(c, loop.commands(db, id, step, c.req.valid("json")));
+          // find-commands.md section 2.5: a row of "Find the commands" has its own decision. Every other step goes to the repair rules.
+          const found = db.query(FINDER_ROW).get({ step, id }) !== null;
+          return answer(
+            c,
+            found ? decideFound(db, finder, id, step, c.req.valid("json")) : loop.commands(db, id, step, c.req.valid("json")),
+          );
         },
       )
+      // find-commands.md section 2.2: "Find the commands" starts one read-only run. It moves no task, part, or step state.
+      .post("/tasks/:id/find-commands", idParam, body(taskVersionInput, "Give the task version."), (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        return answer(c, startFind(db, finder, c.req.valid("param").id, c.req.valid("json")));
+      })
       // task-commands.md R3: the command list of one task.
       .put("/tasks/:id/commands", idParam, body(taskCommandListInput, "Give the task version and a valid command list."), async (c) => {
         const db = openDb();
@@ -477,13 +491,18 @@ export function createTaskRoutes(opts: {
         const r = startAdvice(db, { review, settings: opts.settings }, id, part);
         return r.status === 202 ? c.json({ run: r.run }, 202) : c.json<ApiError>({ error: r.error }, r.status);
       })
-      // Stop of a second opinion. Other task runs stop with the task Stop or Hold only.
+      // Stop of a second opinion and of "Find the commands" (find-commands.md section 2.5). Other task runs stop with the task Stop or
+      // Hold only.
       .post("/tasks/:id/runs/:run/cancel", runParam, (c) => {
         const db = openDb();
         if (!db) return c.json(unconfigured, 409);
         const { id, run } = c.req.valid("param");
-        const row = db.query("SELECT kind FROM review_run WHERE id = $run AND task = $id").get({ run, id }) as { kind: string } | null;
-        if (row?.kind !== "advice") return c.json<ApiError>({ error: "Run not found." }, 404);
+        const row = db.query("SELECT kind, idem_key FROM review_run WHERE id = $run AND task = $id").get({ run, id }) as {
+          kind: string;
+          idem_key: string | null;
+        } | null;
+        const stoppable = row?.kind === "advice" || (row?.kind === "spec" && row.idem_key === findKey(id));
+        if (!stoppable) return c.json<ApiError>({ error: "Run not found." }, 404);
         return review.cancelTaskRun(db, id, run)
           ? c.json({ cancelling: true }, 202)
           : c.json<ApiError>({ error: "The run is not running." }, 409);

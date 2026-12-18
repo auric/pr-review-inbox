@@ -210,6 +210,45 @@ export const proposalMachine = setup({
   },
 });
 
+export const COMMAND_FIND_STATES = ["idle", "running", "open"] as const;
+export type CommandFindState = (typeof COMMAND_FIND_STATES)[number];
+// RESTART: the run recovery of an app start marks the run failed (run-rows.ts recover). No code sends it, and no row is written.
+export const COMMAND_FIND_EVENTS = ["FIND", "FOUND", "NONE", "FAILED", "STOPPED", "RESTART", "DECIDED", "DROP"] as const;
+export type CommandFindEvent = { type: (typeof COMMAND_FIND_EVENTS)[number] };
+// startable: the task is implementing or ready, and it has its own list. No command reason waits, and the pool has a slot. live: the
+// task is implementing or ready at the run end. decidable: each change has a choice, and the task is implementing or ready. No driver
+// runs, no approved change is stale, and the list after the changes is valid.
+export type CommandFindContext = { startable: boolean; live: boolean; decidable: boolean };
+
+// find-commands.md section 2.6: "Find the commands" of one task. The rows give the state. A running review_run with the key
+// task:<id>:commands gives running. An open change in the newest finder row gives open. Else the state is idle. A refused event answers
+// 409 and writes nothing.
+export const commandFindMachine = setup({
+  types: { context: {} as CommandFindContext, events: {} as CommandFindEvent },
+  guards: {
+    startable: ({ context }) => context.startable,
+    live: ({ context }) => context.live,
+    decidable: ({ context }) => context.decidable,
+  },
+}).createMachine({
+  id: "commandFind",
+  initial: "idle",
+  context: { startable: false, live: false, decidable: false },
+  states: {
+    idle: { on: { FIND: { guard: "startable", target: "running" } } },
+    running: {
+      on: {
+        FOUND: [{ guard: "live", target: "open" }, { target: "idle" }],
+        NONE: "idle",
+        FAILED: "idle",
+        STOPPED: "idle",
+        RESTART: "idle",
+      },
+    },
+    open: { on: { DECIDED: { guard: "decidable", target: "idle" }, DROP: "idle" } },
+  },
+});
+
 export const PHASES = [
   "idle",
   "setup",

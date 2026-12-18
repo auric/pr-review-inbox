@@ -276,6 +276,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
     allowAsk: null,
     commandAsk: null,
+    commandFind: { run: null, ask: null, last: null },
     capabilities: [],
     external: [],
     commands: [],

@@ -582,6 +582,22 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   interview: TASK_INTERVIEW,
   spec: TASK_SPEC,
   planCheck: CHECK_MINOR,
+  // find-commands.md section 2.3: "Find the commands" proposes the lint command of the CI configuration.
+  findCommands: {
+    summary: "The CI configuration runs the tests and the lint. The list of the task lacks the lint.",
+    changes: [
+      {
+        op: "add",
+        id: null,
+        kind: "lint",
+        name: "lint",
+        argv: ["bun", "run", "lint"],
+        timeoutSec: null,
+        why: ".github/workflows/ci.yml:18 runs bun run lint.",
+      },
+    ],
+    coverage: { read: [".github/workflows/ci.yml", "package.json"], skipped: [], unavailable: [], notChecked: [] },
+  },
   taskReview: { summary: "The lock moves into the loop.", risks: [], questions: [], findings: [], coverage: READ_FLUSH },
   seq: {
     // The repair of ABC-10688 counts as the second spec run. Its result comes from match.
@@ -712,7 +728,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   ],
   // The task runs and the re-check of posted findings get no subagent, as the verify phase.
   bySchema: Object.fromEntries(
-    (["verify", "interview", "spec", "planCheck", "implement", "recheck"] as const).map((k) => [k, { fixture: NO_AGENTS }]),
+    (["verify", "interview", "spec", "planCheck", "findCommands", "implement", "recheck"] as const).map((k) => [k, { fixture: NO_AGENTS }]),
   ),
 };
 runner.write(SCENARIO);

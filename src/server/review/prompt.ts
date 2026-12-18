@@ -429,6 +429,24 @@ export function buildPlanCheckPrompt(i: TaskPromptInput & { budget: number }): s
   ].join("\n");
 }
 
+// find-commands.md section 2.3: the command search run on the fetched head of the target branch.
+export function buildFindCommandsPrompt(i: TaskPromptInput): string {
+  return [
+    "# Task",
+    "",
+    `Find the build, test, lint, and setup commands of the code in ./repo for task ${i.key}. Give the changes to the command list.`,
+    "",
+    ...taskCommon(
+      i,
+      [],
+      [
+        "- ./context/commands.md holds the commands of this task.",
+        "- ./context/earlier.md holds the commands that earlier checks of this task ran.",
+      ],
+    ),
+  ].join("\n");
+}
+
 const PR_HEADINGS =
   'In ./context/pr.md, the heading "### Comment N" holds message N, the first message of thread N. The heading "### Reply M to P" holds message M.';
 

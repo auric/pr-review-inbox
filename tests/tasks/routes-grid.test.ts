@@ -114,34 +114,50 @@ const ROUTES: Route[] = [
   // 409, and the cancel of an unknown run answers 404.
   { name: "advice", method: "POST", pattern: "parts/:part/advice", versioned: false },
   { name: "cancel", method: "POST", pattern: "runs/:run/cancel", versioned: false },
+  // find-commands.md section 2.6: "Find the commands" starts a read-only run in implementing and ready, with no driver guard. A waiting
+  // command change of a repair refuses it.
+  { name: "find-commands", method: "POST", pattern: "find-commands", body: {} },
 ];
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment. task-commands.md section 3.3: the command list of a task saves in implementing and ready while no driver runs.
 const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404 };
 const LIST = { "task commands": 200 };
+const FIND = { "find-commands": 202 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
-  building: { ...READS, ...LIST, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
+  building: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
-  running: { ...READS, stop: 200, hold: 200, instructions: 202, "ask change": 202 },
-  red: { ...READS, ...LIST, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
+  running: { ...READS, ...FIND, stop: 200, hold: 200, instructions: 202, "ask change": 202 },
+  red: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
-  held: { ...READS, ...LIST, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
+  held: { ...READS, ...LIST, ...FIND, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
   // The form of the reason answers. An empty answer list is a 400 of the loop. Continue gets 409 with the form sentence.
-  question: { ...READS, ...LIST, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
-  allow: { ...READS, ...LIST, allow: 202, stop: 200, limit: 200, restart: 200 },
+  question: { ...READS, ...LIST, ...FIND, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
+  allow: { ...READS, ...LIST, ...FIND, allow: 202, stop: 200, limit: 200, restart: 200 },
   // Approve writes the command and starts the part. Continue gets 409 with the form sentence.
   command: { ...READS, ...LIST, commands: 202, stop: 200, limit: 200, restart: 200 },
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
-  usage: { ...READS, ...LIST, stop: 200, resume: 200, limit: 200, restart: 200 },
-  usage_armed: { ...READS, ...LIST, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
-  ready: { ...READS, ...LIST, stop: 200, "resume setup": 202, close: 200, limit: 200, instructions: 202, "ask change": 202, pointer: 404 },
+  usage: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200 },
+  usage_armed: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
+  ready: {
+    ...READS,
+    ...LIST,
+    ...FIND,
+    stop: 200,
+    "resume setup": 202,
+    close: 200,
+    limit: 200,
+    instructions: 202,
+    "ask change": 202,
+    pointer: 404,
+  },
   // part-session.md section 9.4 rule 9: Continue and Leave it work in ready.
   ready_red: {
     ...READS,
     ...LIST,
+    ...FIND,
     stop: 200,
     resume: 200,
     "resume leave": 200,

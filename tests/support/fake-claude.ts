@@ -65,6 +65,8 @@ export type FakeScenario = {
   spec?: unknown;
   // spec.md section 6.22.5: the plan check result (properties.problems). Absent: a check with no problem.
   planCheck?: unknown;
+  // find-commands.md section 2.3: the result of "Find the commands" (properties.changes). Absent: a search with no change.
+  findCommands?: unknown;
   // Part 6 (spec.md section 6.7): the implement result (properties.specChange). Absent: the echo. writes: the files that the run
   // writes before its stream, by path relative to the cwd. A path outside the cwd is refused, as --restricted refuses it (Gate B17), and
   // the record gets { refused: path }. junction: a folder link to that target in place of a file. stream: the file_path of the
@@ -154,6 +156,7 @@ export type SchemaKind =
   | "interview"
   | "spec"
   | "planCheck"
+  | "findCommands"
   | "implement"
   | "review"
   | "matcher"
@@ -189,7 +192,9 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
                           ? "describe"
                           : props.advice !== undefined
                             ? "advice"
-                            : null;
+                            : props.changes !== undefined
+                              ? "findCommands"
+                              : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -850,6 +855,7 @@ async function main() {
     if (kind === "interview") return s.interview ?? echoInterview(stdin);
     if (kind === "spec") return s.spec ?? echoSpec();
     if (kind === "planCheck") return s.planCheck ?? { summary: "Echo: the plan fits the code.", problems: [], coverage: NO_COVERAGE };
+    if (kind === "findCommands") return s.findCommands ?? { summary: "Echo: the list is complete.", changes: [], coverage: NO_COVERAGE };
     if (kind === "implement") {
       const r = (s.implement ?? (key === "implement:ci" ? echoCi(context["ci-log.md"] ?? "") : echoImplement())) as { points?: unknown[] };
       const judge = s.pointVerdicts ?? [];

@@ -24,6 +24,7 @@ import {
   type RunUsage,
   type TaskAdviceDto,
   type TaskAnswersInput,
+  type TaskCommandFindDto,
   type TaskCreateInput,
   type TaskDto,
   type TaskExternalInput,
@@ -151,7 +152,7 @@ import {
   type QuestionRow,
   recommendedAnswer,
 } from "./interview";
-import { type PartEvent, type PlanCheckEvent, partMachine, type TaskEvent, taskMachine } from "./machine";
+import { type CommandFindState, type PartEvent, type PlanCheckEvent, partMachine, type TaskEvent, taskMachine } from "./machine";
 import {
   atLeast,
   checkLines,
@@ -236,9 +237,9 @@ const SQL = {
   bump: "UPDATE task SET version = version + 1, updated_at = $now WHERE id = $id AND version = $version",
   // The tasks that worked at the last stop: a running Claude step, a step that ran or waited for the run slot (checks and commits have
   // no run), or a part that the loop built while no reason blocked it. A held part does not build. A describe run is no step of the task, and
-  // neither is a second opinion (pushback.md section 6.23.12).
+  // neither is a second opinion (pushback.md section 6.23.12) or a command search (find-commands.md section 2.2).
   running: `SELECT t.id, t.version FROM task t WHERE EXISTS (SELECT 1 FROM review_run r WHERE r.task = t.id AND r.status = 'running'
-        AND r.kind NOT IN ('describe', 'advice'))
+        AND r.kind NOT IN ('describe', 'advice') AND r.idem_key IS NOT 'task:' || t.id || ':commands')
       OR EXISTS (SELECT 1 FROM task_step s WHERE s.task = t.id AND s.state IN ('waiting', 'running'))
       OR (t.state = 'implementing' AND t.blocked_json IS NULL AND EXISTS (SELECT 1 FROM task_part p WHERE p.task = t.id
         AND p.state = 'implementing' AND json_extract(p.blocked_json, '$.kind') IS NOT 'held'))
@@ -850,6 +851,28 @@ export function saveToDefaults(
   return m.notes;
 }
 
+// find-commands.md section 2.4a: "Also save it for new tasks" of an approved removal. It removes the default with the same argv and
+// name (R8, a match by content). No match gives a note and no write. Only the finder decision calls it. The R8 PUT still removes
+// nothing.
+export function removeFromDefaults(
+  db: Database,
+  t: Pick<TaskRow, "project" | "repo">,
+  removed: readonly Pick<TaskCommand, "name" | "argv">[],
+  now = Date.now(),
+): string[] {
+  const defaults = repoSettings(db, t.project, t.repo).commands;
+  const notes: string[] = [];
+  let list = defaults;
+  for (const r of removed) {
+    const at = list.findIndex((d) => JSON.stringify(d.argv) === JSON.stringify(r.argv) && d.name.trim() === r.name.trim());
+    if (at < 0) notes.push(`No command for new tasks matches “${r.name}”. The removal stays in this task only.`);
+    else list = list.filter((_, i) => i !== at);
+  }
+  if (list.length !== defaults.length)
+    db.query(Q.setDefaults).run({ project: t.project, repo: t.repo, commands: JSON.stringify(list), now });
+  return notes;
+}
+
 // spec.md section 6.21: the allowlist of a repository. warned: the first-use warning was accepted now. The row exists (Q.approve).
 export function saveAllow(db: Database, project: string, repo: string, allow: readonly AllowEntry[], warned: number | null) {
   db.query(Q.saveAllow).run({ project, repo, allow: JSON.stringify(allow), warned });
@@ -1208,6 +1231,34 @@ function adviceRuns(db: Database, task: number): TaskAdviceDto[] {
   });
 }
 
+// find-commands.md section 2.2: the key of the command search of a task. One search of a task runs at a time.
+export const findKey = (task: number) => `task:${task}:commands`;
+
+const FIND = {
+  run: "SELECT id FROM review_run WHERE task = $id AND kind = 'spec' AND idem_key = $key AND status = 'running' LIMIT 1",
+  row: "SELECT id, state, detail_json FROM task_step WHERE task = $id AND kind = 'spec' AND item = 'commands' ORDER BY id DESC LIMIT 1",
+};
+
+// find-commands.md section 2.6: the state of the command search from the rows, and its DTO. running: a search runs. open: the newest
+// search row has open changes. commands: the task list now, for the stale check of each change.
+export function commandFindOf(
+  db: Database,
+  id: number,
+  commands: readonly TaskCommand[],
+): { state: CommandFindState; dto: TaskCommandFindDto } {
+  const run = (db.query(FIND.run).get({ id, key: findKey(id) }) as { id: number } | null)?.id ?? null;
+  const r = db.query(FIND.row).get({ id }) as { id: number; state: "ok" | "failed" | "cancelled"; detail_json: string } | null;
+  const d = r ? stepDetail.parse(JSON.parse(r.detail_json)) : null;
+  const open = !!d && d.proposals.length > 0 && d.proposals.every((p) => p.decision === "open");
+  const ask = open && r ? { step: r.id, proposals: d.proposals.map((p) => ({ ...p, stale: staleProposal(p, commands) })) } : null;
+  // A row with changes shows Claude's summary. A row with none shows its first note: no new command, the failure, or the Stop.
+  const text = d ? ((d.proposals.length ? d.summary : d.notes[0]) ?? d.summary ?? "") : "";
+  return {
+    state: run !== null ? "running" : open ? "open" : "idle",
+    dto: { run, ask, last: r ? { state: r.state, text } : null },
+  };
+}
+
 export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
   const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
   const code = db.query(Q.codeParts).all({ id: t.id }) as { ord: number; state: PartState; pr_state: string | null }[];
@@ -1264,7 +1315,7 @@ function commandsOf(p: Plan, saved: TaskCommand[]): TaskPlanDto["commands"] {
 
 // task-builder-v2.md section 6.1: context/commands.md of a spec run, the saved commands of the repository in run order. The user
 // approved each one, so the file has no untrusted banner.
-function commandsFile(saved: readonly TaskCommand[]): ContextFile {
+export function commandsFile(saved: readonly TaskCommand[]): ContextFile {
   const rows = saved.map((c) => `- ${c.id} (${c.kind}) ${oneLine(c.name)}: \`${JSON.stringify(c.argv)}\``);
   return {
     name: "commands.md",
@@ -1384,7 +1435,7 @@ const parseBlocked = (json: string | null): TaskBlocked | null => {
   const r = json === null ? null : taskBlocked.safeParse(JSON.parse(json));
   return r?.success ? r.data : null;
 };
-const blockedOf = (t: TaskRow): TaskBlocked | null => parseBlocked(t.blocked_json);
+export const blockedOf = (t: TaskRow): TaskBlocked | null => parseBlocked(t.blocked_json);
 
 // spec.md section 6.18.5: the newest base check of each task, by database. The loop writes it, and the Task view reads it. part: the
 // task_part of the check (spec.md section 6.20.10, the base check of each part).
@@ -1964,6 +2015,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       proposals.length && b?.step && proposals.every((p) => p.decision === "open")
         ? { step: b.step, proposals: proposals.map((p) => ({ ...p, stale: staleProposal(p, commands) })) }
         : null,
+    commandFind: commandFindOf(db, t.id, commands).dto,
     external: externalDtos(db, t.id),
     commands,
   };
