@@ -79,6 +79,14 @@ const CLAUDE = {
   stream: "task",
   spec: SPEC,
   review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
+  // find-commands.md section 2.3: "Find the commands" proposes the lint command of the CI configuration.
+  findCommands: {
+    summary: "The CI configuration runs the lint. The list of the task lacks it.",
+    changes: [
+      { op: "add", id: null, kind: "lint", name: "lint", argv: ["bun", "run", "lint"], timeoutSec: null, why: "ci.yml:18 runs it." },
+    ],
+    coverage: NO_COVERAGE,
+  },
   seq: {
     "implement:build": [
       {
@@ -264,6 +272,34 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   };
   await expect.poll(added, { timeout: 120_000 }).toEqual({ working: false, added: [["check", "checks", "ok", null]] });
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/);
+
+  // 4c. find-commands.md section 2.7: "Find the commands" proposes the lint command. Approve and "Save the choices" add it to the list
+  // of the task only, because the box for new tasks stays off.
+  await more(page, "Commands of this task");
+  const find = own.locator("[data-find-commands]");
+  await expect(find).toContainText("reads the repository files, such as the CI configuration, and proposes commands.");
+  await find.getByRole("button", { name: "Find the commands" }).click();
+  const found = own.getByRole("form", { name: /proposes a command change\.$/ });
+  await expect(found).toBeVisible({ timeout: 60_000 });
+  await expect(found).toContainText("lint (new lint command)");
+  await expect(found).toContainText("then click Save the choices.");
+  const saveChoices = own.getByRole("button", { name: "Save the choices" });
+  await expect(saveChoices).toBeDisabled();
+  await found.getByRole("radio", { name: "Approve" }).check();
+  await expect(found.getByRole("checkbox", { name: `Also save it for new tasks of ${REPO}` })).not.toBeChecked();
+  await saveChoices.click();
+  await expect(own.locator("[data-find-last]")).toHaveText("The CI configuration runs the lint. The list of the task lacks it.");
+  await expect(own.getByLabel("Time limit (min) of lint")).toHaveValue("10");
+  await expect.poll(async () => (await task()).commands.map((c) => c.name).sort()).toEqual(["deps", "lint", "test", "version"]);
+  expect(limits(await settings(page))).toEqual([
+    ["deps", 6],
+    ["test", 600],
+    ["version", 600],
+  ]);
+  await own.getByRole("button", { name: "Cancel" }).click();
+  await expect(own).toBeHidden();
+  await page.getByRole("tab", { name: "Log" }).click();
+  await expect(page.locator("[data-task-item]", { hasText: "Find the commands" })).toHaveCount(1);
 
   // 5. settings-redesign.md section 2.4: "Repository settings" in the task header opens Settings at the row of the task repository. The
   // row names its commands and its mode (section 2.2): the plan added deps and test to the saved command.

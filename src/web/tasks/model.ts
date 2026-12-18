@@ -940,7 +940,12 @@ const DOING: Partial<Record<TaskStepDto["kind"], string>> = {
   resolve: "the conflicts of the update",
 };
 // spec.md section 6.22.9: the plan check and its repair are spec steps with an item.
-const SPEC_ITEMS: Record<string, string> = { check: "checking the plan", repair: "writing the plan again" };
+// find-commands.md section 2.7: item commands is a "Find the commands" search.
+const SPEC_ITEMS: Record<string, string> = {
+  check: "checking the plan",
+  repair: "writing the plan again",
+  commands: "looking for the commands",
+};
 const doingOf = (s: TaskStepDto): string[] => {
   const d =
     (s.kind === "spec" && s.item ? SPEC_ITEMS[s.item] : undefined) ??

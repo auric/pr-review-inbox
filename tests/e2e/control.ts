@@ -212,6 +212,8 @@ export type ClaudeScenario = {
   spec?: unknown;
   // spec.md section 6.22.5: the result of the plan check run. Absent: a check with no problem.
   planCheck?: unknown;
+  // find-commands.md section 2.3: the result of "Find the commands". Absent: a search with no change.
+  findCommands?: unknown;
   implement?: unknown;
   review?: unknown;
   // docs/plans/review-v2/recheck-findings.md section 6.6: the re-check result. Absent: an open verdict per posted finding.

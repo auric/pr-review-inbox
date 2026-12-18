@@ -8,6 +8,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TaskCommandAskDto } from "../../shared/dto";
 import { envForm, limitText } from "../../shared/task";
+import { removalText } from "./commands";
 import { type ArgvItem, argvDiff } from "./model";
 
 export const COMMAND_FORM = "task-commands";
@@ -54,8 +55,12 @@ export function CommandProposalForm(props: {
   // defaults: task-commands.md R8, "Also save it for new tasks of <repo>".
   onSend: (decisions: { n: number; choice: Choice }[], defaults: boolean) => void;
   onHold: (reason: string | null) => void;
+  // find-commands.md section 2.7: the dialog "Commands of this task" has its own form ID and submit button.
+  formId?: string;
+  submitLabel?: string;
 }) {
   const { ask, runner, repo, onHold } = props;
+  const formId = props.formId ?? COMMAND_FORM;
   const [picks, setPicks] = useState<Record<number, Choice>>({});
   const [defaults, setDefaults] = useState(false);
   const n = ask.proposals.length;
@@ -64,8 +69,8 @@ export function CommandProposalForm(props: {
   useEffect(() => () => onHold(null), [onHold]);
   return (
     <form
-      id={COMMAND_FORM}
-      aria-labelledby="task-commands-title"
+      id={formId}
+      aria-labelledby={`${formId}-title`}
       className="grid gap-3 rounded-md border bg-card px-4 py-3"
       onSubmit={(e) => {
         e.preventDefault();
@@ -77,52 +82,61 @@ export function CommandProposalForm(props: {
       }}
     >
       <div className="grid gap-0.5">
-        <p id="task-commands-title" className="m-0 text-sm font-semibold">
+        <p id={`${formId}-title`} className="m-0 text-sm font-semibold">
           {runner} proposes {n === 1 ? "a command change" : `${n} command changes`}.
         </p>
         <p className="m-0 text-sm text-ink-2">
-          The app runs a changed command only after you approve it. Approve or discard each change, then click Continue.
+          The app runs a changed command only after you approve it. Approve or discard each change, then click{" "}
+          {props.submitLabel ?? "Continue"}.
         </p>
       </div>
       {ask.proposals.map((p, i) => {
-        const id = `task-command-${i}`;
+        const id = `${props.formId ?? "task-command"}-${i}`;
         const diff = argvDiff(p.old?.argv ?? [], p.argv);
-        const sets = envForm(p.argv)?.sets ?? [];
+        const sets = p.remove ? [] : (envForm(p.argv)?.sets ?? []);
         const choice = picks[i];
         return (
           <fieldset
             // biome-ignore lint/suspicious/noArrayIndexKey: n of a decision is the index of the change.
             key={i}
             data-command-proposal={i}
-            aria-describedby={`${id}-info`}
+            aria-describedby={p.remove ? undefined : `${id}-info`}
             className="m-0 min-w-0 border-0 border-t p-0 pt-3"
           >
             {/* A floated legend sits inside the box, not on its border. */}
             <legend className="float-left mb-1.5 w-full p-0 text-sm">
-              <span className="font-semibold [overflow-wrap:anywhere]">{p.name}</span>{" "}
-              <span className="text-ink-2">({p.old ? p.kind : `new ${p.kind} command`})</span>
+              {p.remove ? (
+                <span className="font-semibold [overflow-wrap:anywhere]">{removalText(p)}</span>
+              ) : (
+                <>
+                  <span className="font-semibold [overflow-wrap:anywhere]">{p.name}</span>{" "}
+                  <span className="text-ink-2">({p.old ? p.kind : `new ${p.kind} command`})</span>
+                </>
+              )}
             </legend>
             <div className="clear-both grid gap-1.5">
-              <dl id={`${id}-info`} className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-sm">
-                {p.old && (
-                  <>
-                    <dt className="text-ink-2">Old</dt>
-                    <dd className="m-0">
-                      <ArgvLine items={diff.old} side="old" />
-                    </dd>
-                  </>
-                )}
-                <dt className="text-ink-2">New</dt>
-                <dd className="m-0">
-                  <ArgvLine items={diff.next} side="new" />
-                </dd>
-                <dt className="text-ink-2">Time limit</dt>
-                <dd className="m-0">
-                  {p.old && p.old.timeoutSec !== p.timeoutSec
-                    ? `${limitText(p.old.timeoutSec)}, new ${limitText(p.timeoutSec)}`
-                    : limitText(p.timeoutSec)}
-                </dd>
-              </dl>
+              {!p.remove && (
+                <dl id={`${id}-info`} className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-sm">
+                  {p.old && (
+                    <>
+                      <dt className="text-ink-2">Old</dt>
+                      <dd className="m-0">
+                        <ArgvLine items={diff.old} side="old" />
+                      </dd>
+                    </>
+                  )}
+                  <dt className="text-ink-2">New</dt>
+                  <dd className="m-0">
+                    <ArgvLine items={diff.next} side="new" />
+                  </dd>
+                  <dt className="text-ink-2">Time limit</dt>
+                  <dd className="m-0">
+                    {p.old && p.old.timeoutSec !== p.timeoutSec
+                      ? `${limitText(p.old.timeoutSec)}, new ${limitText(p.timeoutSec)}`
+                      : limitText(p.timeoutSec)}
+                  </dd>
+                </dl>
+              )}
               {sets.map((s) => (
                 <p key={s} className="m-0 text-sm [overflow-wrap:anywhere]">
                   Sets{" "}
@@ -138,7 +152,11 @@ export function CommandProposalForm(props: {
                 </p>
               )}
               <p className="m-0 text-xs text-ink-2">
-                {p.old ? "This changes the command for this task only." : "This adds the command to this task only."}
+                {p.remove
+                  ? "This removes the command from this task only."
+                  : p.old
+                    ? "This changes the command for this task only."
+                    : "This adds the command to this task only."}
               </p>
               {p.stale && (
                 <p className="m-0 flex items-start gap-[5px] text-xs font-medium text-warn">
@@ -176,7 +194,7 @@ export function CommandProposalForm(props: {
         Also save it for new tasks of {repo}
       </label>
       {hold && (
-        <p id="command-hold" className="m-0 text-xs text-ink-2">
+        <p id={props.formId ? `${props.formId}-hold` : "command-hold"} className="m-0 text-xs text-ink-2">
           {hold}
         </p>
       )}

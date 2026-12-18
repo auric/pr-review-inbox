@@ -37,7 +37,7 @@ import { AllowEditor, type ShellAsk, ShellDialog, useShellNames } from "./AllowE
 import { type AllowDraft, allowDraftProblem, planAllow, planModeText, toAllowDraft } from "./allow";
 import { BaseField, BranchSection } from "./BranchSection";
 import { CommandsEditor } from "./CommandsEditor";
-import { type CommandDraft, draftProblem, draftsToCommands, splitArgv, toDraft } from "./commands";
+import { type CommandDraft, draftProblem, draftsToCommands, planNotes, splitArgv, toDraft } from "./commands";
 import { useBranchCheck } from "./data";
 import { loadTaskDraft, saveTaskDraft } from "./drafts";
 import {
@@ -180,7 +180,9 @@ export function PlanApproval(props: {
   const picks = drafts.filter((c) => picked.has(c.id));
   const saved = new Set(plan.commands.filter((c) => c.saved).map((c) => c.id));
   const local = new Map(plan.commands.map((c) => [c.id, { argv0: c.argv[0] as string, local: c.local }]));
-  const notes = new Map(plan.commands.filter((c) => c.unused).map((c) => [c.id, `${runner} did not use this command.`]));
+  const unused = new Set(plan.commands.filter((c) => c.unused).map((c) => c.id));
+  // find-commands.md section 2.7: each saved row that is not ticked stays in the defaults only.
+  const notes = planNotes(drafts, picked, saved, unused, runner);
   const allowSaved = new Set(plan.allow.filter((a) => a.saved).map((a) => a.id));
   const togglePattern = (id: string, on: boolean) =>
     setAllowPicked((s) => {

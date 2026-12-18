@@ -8,20 +8,27 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskDto } from "../../src/shared/dto";
 import { stepDetail, type TaskCommand } from "../../src/shared/task";
+import { CommandProposalForm } from "../../src/web/tasks/CommandProposal";
 import { CommandsEditor } from "../../src/web/tasks/CommandsEditor";
 import {
   defaultMinutes,
   draftProblem,
   draftsToCommands,
+  findIdleText,
+  findLastText,
+  findRunningText,
   freeId,
   joinArgv,
   LIMIT_PROBLEM,
   moveDraft,
   placeholderWarning,
+  planNotes,
+  removalText,
   rowProblem,
   splitArgv,
   toDraft,
 } from "../../src/web/tasks/commands";
+import { SPEC_ITEM } from "../../src/web/tasks/LogTab";
 
 describe("task command lines", () => {
   test("spaces split; quotes keep spaces and the other quote; backslashes stay", () => {
@@ -165,7 +172,7 @@ describe("the command checks of the plan screen", () => {
 // api.ts reads the session token from the page at import time, so the import needs a page. The stub goes away after the import.
 const g = globalThis as { document?: unknown };
 g.document = { querySelector: () => null };
-const { CommandsForm, commandsDialogHead } = await import("../../src/web/tasks/TimeLimitDialog");
+const { CommandsForm, commandsDialogHead, FindPanel } = await import("../../src/web/tasks/TimeLimitDialog");
 delete g.document;
 
 describe("the commands dialog of a task (task-commands.md section 3.4)", () => {
@@ -194,5 +201,111 @@ describe("the commands dialog of a task (task-commands.md section 3.4)", () => {
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*>Also save it for new tasks of PROJ\/repo/);
     expect(html).not.toMatch(/type="checkbox"[^>]*checked/);
     expect(html).toContain(">Save</button>");
+  });
+});
+
+// find-commands.md section 2.7: the texts and the states of "Find the commands".
+describe("Find the commands (find-commands.md section 2.7)", () => {
+  const t = { id: 3, version: 5, key: "ABC-1", project: "PROJ", repo: "repo", commands: [] as TaskCommand[] };
+  const render = (el: ReturnType<typeof createElement>) =>
+    renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, el));
+
+  test("the texts name the runner; a failed search says so; the Log label", () => {
+    expect(findIdleText("Claude")).toBe(
+      "Claude reads the repository files, such as the CI configuration, and proposes commands. You approve each one.",
+    );
+    expect(findRunningText("Claude")).toBe("Claude looks for the commands.");
+    expect(findLastText({ state: "ok", text: "Found the lint." })).toBe("Found the lint.");
+    expect(findLastText({ state: "failed", text: "The run reached its turn limit." })).toBe(
+      "The search failed: The run reached its turn limit.",
+    );
+    expect(removalText({ name: "lint", argv: ["bun", "run", "lint"] })).toBe("Remove “lint”: bun run lint");
+    expect(SPEC_ITEM.commands).toBe("Find the commands");
+  });
+
+  test("idle shows Find the commands and the last result; running shows Stop and Run log", () => {
+    const idle = render(
+      createElement(FindPanel, {
+        task: { ...t, commandFind: { run: null, ask: null, last: { state: "ok", text: "Found the lint." } } },
+        runner: "Claude",
+        onRunLog: () => {},
+      }),
+    );
+    expect(idle).toContain(">Find the commands</button>");
+    expect(idle).toContain("Found the lint.");
+    expect(idle).not.toContain(">Stop</button>");
+    const running = render(
+      createElement(FindPanel, {
+        task: { ...t, commandFind: { run: 9, ask: null, last: { state: "ok", text: "Found the lint." } } },
+        runner: "Claude",
+        onRunLog: () => {},
+      }),
+    );
+    expect(running).toContain("Claude looks for the commands.");
+    expect(running).toContain(">Stop</button>");
+    expect(running).toContain("Run log</button>");
+    expect(running).not.toContain("Find the commands</button>");
+    expect(running).not.toContain("Found the lint.");
+  });
+
+  test("the proposal form of the dialog names its own button and shows a removal with its reason", () => {
+    const base = {
+      id: null,
+      kind: "lint" as const,
+      name: "lint",
+      argv: ["bun", "run", "lint"],
+      timeoutSec: 600,
+      why: "ci.yml:18",
+      old: null,
+    };
+    const html = render(
+      createElement(CommandProposalForm, {
+        ask: {
+          step: 4,
+          proposals: [
+            { ...base, decision: "open", stale: false },
+            {
+              ...base,
+              id: "c2",
+              name: "old lint",
+              argv: ["eslint", "."],
+              old: { argv: ["eslint", "."], timeoutSec: 600 },
+              why: "ci.yml no longer runs it.",
+              decision: "open",
+              stale: false,
+              remove: true,
+            },
+          ],
+        },
+        runner: "Claude",
+        repo: "PROJ/repo",
+        formId: "found-commands",
+        submitLabel: "Save the choices",
+        onSend: () => {},
+        onHold: () => {},
+      }),
+    );
+    expect(html).toContain('id="found-commands"');
+    expect(html).toContain("then click Save the choices.");
+    expect(html).toContain("(new lint command)");
+    expect(html).toContain("Remove “old lint”: eslint .");
+    expect(html).toContain("Claude says: ci.yml no longer runs it.");
+    expect(html).toContain("This removes the command from this task only.");
+    expect(html).toContain('id="found-commands-0-approve"');
+  });
+
+  test("the plan screen names each saved row that is not ticked", () => {
+    const drafts = [
+      { id: "a", name: "unit" },
+      { id: "b", name: "lint" },
+      { id: "c", name: "new" },
+    ];
+    const notes = planNotes(drafts, new Set(["a"]), new Set(["a", "b"]), new Set(["b"]), "Claude");
+    expect([...notes]).toEqual([
+      ["b", "Claude did not use this command. “lint” does not run for this task. It stays in the list for new tasks."],
+    ]);
+    expect(planNotes(drafts, new Set(), new Set(["a"]), new Set(), "Claude").get("a")).toBe(
+      "“unit” does not run for this task. It stays in the list for new tasks.",
+    );
   });
 });

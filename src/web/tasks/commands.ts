@@ -128,3 +128,30 @@ export function freeId(drafts: readonly { id: string }[], prefix: string): strin
 
 export const KINDS = COMMAND_KINDS;
 export const KIND_TEXT: Record<CommandKind, string> = { setup: "Setup", build: "Build", test: "Test", lint: "Lint" };
+
+// find-commands.md section 2.7: the texts of "Find the commands" and of the plan screen.
+export const findIdleText = (runner: string) =>
+  `${runner} reads the repository files, such as the CI configuration, and proposes commands. You approve each one.`;
+export const findRunningText = (runner: string) => `${runner} looks for the commands.`;
+export const findLastText = (last: { state: "ok" | "failed" | "cancelled"; text: string }) =>
+  last.state === "failed" ? `The search failed: ${last.text}` : last.text;
+export const removalText = (p: { name: string; argv: readonly string[] }) => `Remove “${p.name}”: ${joinArgv(p.argv)}`;
+export const untickedText = (name: string) => `“${name}” does not run for this task. It stays in the list for new tasks.`;
+// The notes of the plan screen rows: the commands that the runner did not use, and each saved row that is not ticked.
+export function planNotes(
+  drafts: readonly Pick<CommandDraft, "id" | "name">[],
+  picked: ReadonlySet<string>,
+  saved: ReadonlySet<string>,
+  unused: ReadonlySet<string>,
+  runner: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of drafts) {
+    const lines = [
+      ...(unused.has(d.id) ? [`${runner} did not use this command.`] : []),
+      ...(saved.has(d.id) && !picked.has(d.id) ? [untickedText(d.name.trim() || d.id)] : []),
+    ];
+    if (lines.length) out.set(d.id, lines.join(" "));
+  }
+  return out;
+}

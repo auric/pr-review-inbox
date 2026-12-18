@@ -189,6 +189,7 @@ function setClaude(c: ClaudeScenario) {
     interview: c.interview,
     spec: c.spec,
     planCheck: c.planCheck,
+    findCommands: c.findCommands,
     implement: c.implement,
     review: c.review,
     recheck: c.recheck,

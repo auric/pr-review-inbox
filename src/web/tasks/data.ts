@@ -97,6 +97,36 @@ export function useAdvice(id: number) {
   return { start, stop };
 }
 
+// find-commands.md section 2.5: "Find the commands" of a task, its Stop, and "Save the choices". decide returns the note of the
+// commands that stay in the task only, else null.
+export function useFindCommands(t: Pick<TaskDto, "id" | "version" | "project" | "repo">) {
+  const qc = useQueryClient();
+  const param = id$(t.id);
+  const find = useMutation({
+    mutationFn: async () => read<TaskDto>(await api.api.tasks[":id"]["find-commands"].$post({ param, json: { version: t.version } })),
+    onSuccess: (dto) => qc.setQueryData(["task", t.id], dto),
+    onError: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
+  });
+  const stop = useMutation({
+    mutationFn: async (run: number) =>
+      read<{ cancelling: boolean }>(await api.api.tasks[":id"].runs[":run"].cancel.$post({ param: { ...param, run: String(run) } })),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
+  });
+  const decide = useMutation({
+    mutationFn: async (a: { step: number; decisions: TaskCommandsInput["decisions"]; defaults: boolean }) => {
+      const json = { version: t.version, decisions: a.decisions, ...(a.defaults && { defaults: true }) };
+      const { defaultsNote, ...dto } = await read<TaskDto & { defaultsNote?: string }>(
+        await api.api.tasks[":id"].commands[":step"].$post({ param: { ...param, step: String(a.step) }, json }),
+      );
+      qc.setQueryData(["task", t.id], dto);
+      if (a.defaults) await qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
+      return defaultsNote ?? null;
+    },
+    onError: () => qc.invalidateQueries({ queryKey: ["task", t.id] }),
+  });
+  return { find, stop, decide };
+}
+
 export const useTaskRun = (id: number, run: number | null) =>
   useQuery({
     queryKey: ["task", id, "run", run],

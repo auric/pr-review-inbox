@@ -5,19 +5,23 @@
 // "Change the time limit" (spec.md section 6.7) opens it with the focus on the time limit of the setup command or the check that
 // reached it. Save stores the list of the task only, unless "Also save it for new tasks" is ticked (R8). The build does not start again
 // by itself: Continue or "Run setup again" runs setup with the new limit, and "Run the checks again" runs the checks.
+// find-commands.md section 2.7: "Commands of this task" also has "Find the commands". Its open changes replace the editor.
 import { useQueryClient } from "@tanstack/react-query";
+import { LoaderCircle, ScrollText } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
-import type { TaskDto } from "../../shared/dto";
+import type { TaskCommandAskDto, TaskDto } from "../../shared/dto";
 import { limitText, type StepDetail, type TaskCommand } from "../../shared/task";
 import { dialogKeys } from "../fix/CloneDialog";
+import { CommandProposalForm } from "./CommandProposal";
 import { CommandsEditor } from "./CommandsEditor";
-import { type CommandDraft, draftsToCommands, toDraft } from "./commands";
-import { saveOwnCommands } from "./data";
+import { type CommandDraft, draftsToCommands, findIdleText, findLastText, findRunningText, toDraft } from "./commands";
+import { saveOwnCommands, useFindCommands } from "./data";
 
 const FORM = "time-limit-form";
+const FIND_FORM = "found-commands";
 const PREFIX = "time-limit-cmd";
 
 type Late = StepDetail["commands"][number];
@@ -48,8 +52,17 @@ export function commandsDialogHead(t: Pick<Task, "key" | "project" | "repo">, la
 
 // late: the command that reached its time limit, null for "Commands of this task". check: late is a check, not a setup command. The
 // caller mounts the dialog only while it is open. The first focus goes to the time limit of the late row.
-export function TimeLimitDialog(props: { task: Task; late: Late | null; check: boolean; onClose: () => void }) {
+// runner: the name of the runner. onRunLog: the run log of the running search.
+export function TimeLimitDialog(props: {
+  task: Task & Pick<TaskDto, "commandFind">;
+  late: Late | null;
+  check: boolean;
+  runner: string;
+  onRunLog: (run: number) => void;
+  onClose: () => void;
+}) {
   const { task, late } = props;
+  const ask = late ? null : task.commandFind.ask;
   const [rowId] = useState(() => (late ? rowOf(task.commands, late, props.check) : undefined));
   const head = commandsDialogHead(task, late, props.check);
   return (
@@ -63,7 +76,14 @@ export function TimeLimitDialog(props: { task: Task; late: Late | null; check: b
           <DialogTitle>{head.title}</DialogTitle>
           <DialogDescription>{head.text}</DialogDescription>
         </DialogHeader>
-        <CommandsForm task={task} missing={late !== null && !rowId} onClose={props.onClose} />
+        {ask ? (
+          <FoundForm task={task} ask={ask} runner={props.runner} onClose={props.onClose} />
+        ) : (
+          <>
+            {!late && <FindPanel task={task} runner={props.runner} onRunLog={props.onRunLog} />}
+            <CommandsForm task={task} missing={late !== null && !rowId} onClose={props.onClose} />
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -130,6 +150,94 @@ export function CommandsForm({ task, missing, onClose }: { task: Task; missing: 
         </Button>
         <Button type="submit" form={FORM} disabled={busy}>
           {busy ? "Saving…" : "Save"}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+// find-commands.md section 2.7: the idle and the running state of "Find the commands", with the line of the last search.
+export function FindPanel(props: { task: Task & Pick<TaskDto, "commandFind">; runner: string; onRunLog: (run: number) => void }) {
+  const { find, stop } = useFindCommands(props.task);
+  const { run, last } = props.task.commandFind;
+  const error = find.error ?? stop.error;
+  return (
+    <section data-find-commands aria-label="Find the commands" className="grid gap-2 rounded-md border bg-card px-3 py-2.5 text-sm">
+      <p className="m-0" aria-live="polite">
+        {run !== null ? findRunningText(props.runner) : findIdleText(props.runner)}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {run !== null ? (
+          <>
+            <LoaderCircle aria-hidden className="size-4 text-ink-2 motion-safe:animate-spin" />
+            <Button type="button" variant="outline" disabled={stop.isPending} onClick={() => stop.mutate(run)}>
+              Stop
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => props.onRunLog(run)}>
+              <ScrollText aria-hidden data-icon="inline-start" />
+              Run log
+            </Button>
+          </>
+        ) : (
+          <Button type="button" variant="outline" disabled={find.isPending} onClick={() => find.mutate()}>
+            Find the commands
+          </Button>
+        )}
+      </div>
+      {run === null && last && (
+        <p data-find-last className="m-0 text-ink-2 [overflow-wrap:anywhere]">
+          {findLastText(last)}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="m-0 text-destructive">
+          {error.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// find-commands.md section 2.7: the open changes of the newest search. "Save the choices" sends one choice for each change.
+function FoundForm(props: { task: Task; ask: TaskCommandAskDto; runner: string; onClose: () => void }) {
+  const { task, ask } = props;
+  const { decide } = useFindCommands(task);
+  const [hold, setHold] = useState<string | null>(null);
+  return (
+    <>
+      <div className="-mx-1 grid min-h-0 flex-1 gap-2 overflow-auto px-1">
+        <CommandProposalForm
+          key={ask.step}
+          formId={FIND_FORM}
+          submitLabel="Save the choices"
+          ask={ask}
+          runner={props.runner}
+          repo={`${task.project}/${task.repo}`}
+          onHold={setHold}
+          onSend={(decisions, defaults) =>
+            decide.mutate(
+              { step: ask.step, decisions, defaults },
+              { onSuccess: (note) => note && toast.add({ title: "Saved for this task.", description: note }) },
+            )
+          }
+        />
+        {decide.error && (
+          <p role="alert" className="m-0 text-sm text-destructive">
+            {decide.error.message}
+          </p>
+        )}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={props.onClose}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          form={FIND_FORM}
+          disabled={hold !== null || decide.isPending}
+          aria-describedby={hold !== null ? `${FIND_FORM}-hold` : undefined}
+        >
+          {decide.isPending ? "Saving…" : "Save the choices"}
         </Button>
       </DialogFooter>
     </>

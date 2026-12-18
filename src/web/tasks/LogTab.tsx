@@ -58,7 +58,8 @@ const KIND: Record<TaskStepDto["kind"], string> = {
   update: "Update from the base",
   resolve: "Conflicts",
 };
-const SPEC_ITEM = { check: "Plan check", repair: "Plan again after the check" } as const;
+// find-commands.md section 2.7: item commands is a "Find the commands" search.
+export const SPEC_ITEM = { check: "Plan check", repair: "Plan again after the check", commands: "Find the commands" } as const;
 
 const ICON: Record<StepLook, { icon: typeof CircleCheck; className?: string }> = {
   ok: { icon: CircleCheck },
@@ -310,8 +311,8 @@ function StepBody({ s, task, runner, onRunLog, onDiff }: RowProps & { s: TaskSte
   const session = sessionNote(s);
   // part-session.md section 2.7: the critic is a quick review before the own review.
   const critic = s.kind === "review" && s.item === "critic";
-  // spec.md section 6.22.9: the plan check run and its repair.
-  const specItem = s.kind === "spec" && (s.item === "check" || s.item === "repair") ? s.item : null;
+  // spec.md section 6.22.9: the plan check run and its repair. find-commands.md section 2.7: the command search.
+  const specItem = s.kind === "spec" && (s.item === "check" || s.item === "repair" || s.item === "commands") ? s.item : null;
   // fix-setup-checks.md section 7: the repair run is "Find a fix".
   const repair = s.kind === "fix" && s.item === "repair";
   const patch = d.patch ? patchText(d.patch, false) : null;

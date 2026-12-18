@@ -1067,6 +1067,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           task={t}
           late={timeOpen === "late" ? late : null}
           check={t.blocked?.cause === "check_time"}
+          runner={runner}
+          // The run log is a sheet beside the task. The modal dialog closes first.
+          onRunLog={(r) => {
+            setTimeOpen(null);
+            setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 });
+          }}
           onClose={() => setTimeOpen(null)}
         />
       )}

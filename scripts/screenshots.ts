@@ -369,6 +369,16 @@ async function shots(browser: Browser) {
   await taskCommands.waitFor();
   await rest();
   await save(page, "task-commands");
+  // find-commands.md section 2.7: "Find the commands" proposes the lint command (scripts/demo.ts findCommands). Discard keeps the list
+  // of the demo task.
+  await taskCommands.getByRole("button", { name: "Find the commands" }).click();
+  const found = taskCommands.locator("#found-commands");
+  await found.waitFor({ timeout: 3 * RUN_MS });
+  await rest();
+  await save(page, "task-commands-found");
+  await found.getByRole("radio", { name: "Discard" }).check();
+  await taskCommands.getByRole("button", { name: "Save the choices" }).click();
+  await found.waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await taskCommands.waitFor({ state: "hidden" });
   // fix-setup-checks.md section 5.3: a message adds a test that fails, and "bun test" also failed on the part base (scripts/demo.ts
