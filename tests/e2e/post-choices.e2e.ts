@@ -128,7 +128,10 @@ test("Add as draft: an Explain risk becomes a finding draft marked From Explain 
   await add.click();
   const draft = page.locator("#s-drafts [data-draft]");
   await expect(draft).toHaveCount(1);
-  await expect(draft).toHaveAttribute("aria-label", /^Draft from Claude\. Minor\. flush\.ts:3\. From Explain\. Not checked\.$/);
+  await expect(draft).toHaveAttribute(
+    "aria-label",
+    /^Draft from Claude\. Minor\. flush\.ts:3\. From Explain\. Not checked: added after the check\.$/,
+  );
   await expect(draft.locator("[data-from-explain]")).toHaveText("From Explain");
   await expect(draft).toContainText("Not checked");
   await expect(draft).toContainText(RISK);

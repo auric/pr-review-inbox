@@ -217,6 +217,7 @@ describe("eval harness without --real (AC-M2)", () => {
       "recheck",
       "recheck-plain",
       "show-unsure",
+      "verify-first",
       "verify-scope",
       "refute-issue",
       "security2-verify",
@@ -237,6 +238,9 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(finderChange(base, { ...p.profile, variants: ["verify2"] })).toEqual([]);
     // obligations.md section 8: the obligation check changes only the verify prompts.
     expect(finderChange(base, { ...p.profile, variants: ["obligations"] })).toEqual([]);
+    // eval-method-review-2026-12-18.md section 4b: verify-first changes only the prompt of the first check, so a replay can run it.
+    expect(finderChange(base, { ...p.profile, variants: ["verify-first"] })).toEqual([]);
+    expect(VERIFY_ONLY.includes("verify-first")).toBe(true);
     // A replay runs each verify call live, also one with the obligations schema.
     expect(callKind({ schema: verifyJsonSchema() })).toBe("verify");
     expect(callKind({ schema: verifyJsonSchema(true) })).toBe("verify");
@@ -361,7 +365,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-first, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1129,6 +1133,8 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       // The miss analysis of 2026-11-28: spec-focus changes the finder.
       expect(refusal(["--variants", "recheck,show-unsure"])).toBeNull();
       expect(refusal(["--variants", "recheck-plain,show-unsure"])).toBeNull();
+      // eval-method-review-2026-12-18.md section 4b: verify-first replays on a recording without it.
+      expect(refusal(["--variants", "verify-first"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
       // what-else.md: what-else adds a finder turn, so it cannot replay.
       expect(refusal(["--variants", "what-else"])).toContain("the recording ran finder prompt version");

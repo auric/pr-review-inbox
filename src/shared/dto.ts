@@ -35,7 +35,7 @@ import {
   type ValidatedResult,
   type WithdrawnMark,
 } from "./review";
-import type { RunErrorKind, RunEvent, RunStatus } from "./run-log";
+import type { RunCut, RunErrorKind, RunEvent, RunStatus } from "./run-log";
 import {
   ALLOW_CHOICES,
   ALLOW_MAX,
@@ -236,7 +236,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
 // section 8. "recheck" and "recheck-plain": docs/plans/review-v2/spec.md section 1.11 (WP-R1). "recheck-plain" is the control arm of the
-// probe only.
+// probe only. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
@@ -257,6 +257,7 @@ export const VARIANTS = [
   "submodules",
   "twice",
   "twice-small",
+  "verify-first",
   "what-else",
 ] as const;
 export type Variant = (typeof VARIANTS)[number];
@@ -675,14 +676,23 @@ export type RunUsage = { costUsd: number; turns: number; durationMs: number; tok
 // the verify phase is off, failed, or gave none. failed: the verify phase ended without a result. A run with no candidates has zeros.
 // recheck (spec.md section 1.11): a recheck process started. asked: the candidates that it got. unsure: asked minus confirmed and
 // refuted. The other counts hold the verdicts after the recheck. Absent: no recheck process.
+// off: the profile had the check step off. cut: the limit or guard that ended the check process before its result (stream.ts
+// Verdict.cut). turns: the turn cap of that process, with cut "turns". second: the second check of the candidates that a failed check
+// left without a verdict. asked: the candidates that it got. settled: those that got a verdict from it. Each is absent when it does not
+// apply, and in runs from before 2026-12-18.
 export type RecheckCounts = Record<"asked" | "confirmed" | "refuted" | "unsure", number>;
 export type VerifySummary = Record<"candidates" | "confirmed" | "refuted" | "unsure" | "questions" | "duplicates" | "unchecked", number> & {
   failed?: { kind: RunErrorKind | null; text: string | null };
   recheck?: RecheckCounts;
+  off?: true;
+  cut?: RunCut;
+  turns?: number;
+  second?: { asked: number; settled: number };
 };
 // failed: the re-check phase only: why it did not finish (docs/plans/review-v2/recheck-findings.md section 6.8). Absent: it finished.
+// second-check: the second check of a review run (VerifySummary second).
 export type RunPhase = {
-  name: "find" | "check" | "recheck";
+  name: "find" | "check" | "second-check" | "recheck";
   startedAt: number;
   endedAt: number | null;
   usage: RunUsage | null;

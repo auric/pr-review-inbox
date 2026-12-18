@@ -768,3 +768,6 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-11: probe result of line-history (eval:measure record)
 
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits.
+### 2026-12-18: verify-first not measured (eval:measure record)
+
+- verify-first: not-measured (2026-12-18). Built hidden; its verify replay has not run yet.

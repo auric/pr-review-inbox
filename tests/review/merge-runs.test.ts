@@ -448,4 +448,29 @@ describe("mergeRuns: a check that did not finish (recheck-unsure.md D-CB3)", () 
       "Run 2 of 2: the check did not finish: 2 findings are not checked. Turn cap.",
     ]);
   });
+  test("the second check of each half: its counts add, its phase merges, and the first stopped half gives cut and turns", () => {
+    const ph = (name: "check" | "second-check", s: number, e: number, c: number): RunPhase => ({
+      name,
+      startedAt: s,
+      endedAt: e,
+      usage: use(c),
+    });
+    const half = (k: number, turns: number, second: { asked: number; settled: number }, at: number) => {
+      const u = unfinished(k, "Turn cap.");
+      return arm({
+        ...u,
+        summary: { ...u.summary, verify: { ...u.summary.verify, cut: "turns", turns, second } },
+        phases: [ph("check", at, at + 100, 2), ph("second-check", at + 100, at + 150, 1)],
+      });
+    };
+    const m = mergeRuns([arm({ items: [finding({ line: 10 })] }), half(2, 25, { asked: 2, settled: 1 }, 200)], "thorough");
+    expect(res(m).summary.verify).toMatchObject({ cut: "turns", turns: 25, second: { asked: 2, settled: 1 } });
+    const both = mergeRuns([half(1, 19, { asked: 2, settled: 2 }, 100), half(2, 25, { asked: 2, settled: 1 }, 200)], "thorough");
+    const s = res(both).summary;
+    expect(s.verify).toMatchObject({ cut: "turns", turns: 19, second: { asked: 4, settled: 3 } });
+    expect(s.phases?.map((p) => [p.name, p.startedAt, p.endedAt, p.usage?.costUsd])).toEqual([
+      ["check", 100, 300, 4],
+      ["second-check", 200, 350, 2],
+    ]);
+  });
 });

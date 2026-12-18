@@ -89,8 +89,8 @@ export type ReviewUi = {
   sheet: ReactNode;
   api: ReviewApi;
   // Plan r2 UI-DIFF: the finding drafts, the source head of their run, and the reply draft of each thread. checked: the run had the
-  // check step, so each draft card shows its check chip.
-  diff: { drafts: ReviewItemDto[]; head: string | null; replies: ReadonlyMap<number, ReviewItemDto>; checked: boolean };
+  // check step, so each draft card shows its check chip. why: uncheckedWhy of the run.
+  diff: { drafts: ReviewItemDto[]; head: string | null; replies: ReadonlyMap<number, ReviewItemDto>; checked: boolean; why: string | null };
   // Plan pr-view-v4 2.11 and 2.12: the fix parts of the bottom bar, the Fix list and the apply dialog, and the runner prompt.
   fix: { bar: ReactNode; dialog: ReactNode; copyPrompt: FixUi["copyPrompt"] };
   // docs/plans/session-consult.md parts A to C: the More menu items, the Fix list footer link, the session run row, and their dialogs.
@@ -184,6 +184,7 @@ export function useReview(
   const asker = pr.role === "AUTHOR" ? "the author" : ((pr.authorName ?? pr.authorSlug ?? "the author").split(/\s+/)[0] ?? "the author");
   const { toggleDraft } = tr;
   const checked = groups.checked;
+  const why = groups.why;
   const explainId = explainRun?.id ?? null;
 
   // ---------- Fix it (plan r3 UI-FIX) ----------
@@ -329,6 +330,7 @@ export function useReview(
       meta,
       asker,
       checked,
+      why,
       explainRun: explainId,
       onToggle: toggleDraft,
       onFrom: (agent) => onLog.current(agent, false, "review"),
@@ -338,7 +340,7 @@ export function useReview(
       talk,
       revision: { take: (rev, it) => onTriage.current.takeRevision(rev, it), keep: (rev) => onTriage.current.keepMine(rev) },
     }),
-    [meta, asker, checked, explainId, toggleDraft, triageCtx, author, talk, onTriage],
+    [meta, asker, checked, why, explainId, toggleDraft, triageCtx, author, talk, onTriage],
   );
 
   // ---------- Reply drafts (replies.md step 6) ----------
@@ -441,7 +443,7 @@ export function useReview(
   };
 
   const head = latest?.sourceHead ?? null;
-  const forDiff = useMemo(() => ({ drafts: ds, head, replies: byThread, checked }), [ds, head, byThread, checked]);
+  const forDiff = useMemo(() => ({ drafts: ds, head, replies: byThread, checked, why }), [ds, head, byThread, checked, why]);
   const { rows, details, qJump, ledger } = useRunRecord(pr.id, {
     meta,
     kinds,

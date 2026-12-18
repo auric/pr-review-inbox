@@ -299,6 +299,20 @@
     "source": "stored",
     "reason": null
   },
+  "verify-first": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-18",
+    "source": null,
+    "reason": "Built hidden; its verify replay has not run yet."
+  },
   "what-else": {
     "state": "inconclusive",
     "class": "addon",

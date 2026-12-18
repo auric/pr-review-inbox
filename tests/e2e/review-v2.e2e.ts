@@ -279,8 +279,16 @@ test("a check that does not finish: the run line says how many findings are not 
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const failed = runRow(page).locator("[data-check-failed]");
   await expect(failed).toContainText("The check did not finish: 3 findings are not checked.");
+  // The fake CLI gives the second check the same bad result.
+  await expect(failed).toContainText("A second check gave verdicts for 0 of 3 findings.");
   await expect(runRow(page)).not.toContainText("No problems found");
-  await expect(drafts(page).first().locator("[data-check]")).toHaveText("Not checked");
+  const first = drafts(page).first();
+  await expect(first.locator("[data-check]")).toHaveText("Not checked");
+  await expect(first.locator("[data-check]")).toHaveAttribute("title", "Not checked: the check did not finish");
+  await expect(first).toHaveAccessibleName(/ Not checked: the check did not finish\.$/);
+  // The first untriaged row starts open, so its body shows the reason line.
+  await expect(first.locator("[data-row-head]")).toHaveAttribute("aria-expanded", "true");
+  await expect(first.locator("[data-check-reason]")).toHaveText("Not checked: the check did not finish.");
   await failed.getByRole("button", { name: "Show log of the review run" }).click();
   await expect(page.getByRole("dialog", { name: "Review run log" })).toBeVisible();
 });

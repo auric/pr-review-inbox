@@ -251,6 +251,7 @@ import {
   type StoredRisk,
   salvaged,
   salvageFailed,
+  secondTargets,
   settle,
   unreadAlways,
   unreadFiles,
@@ -2217,7 +2218,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.db.transaction(() => upsertEvents(j.db, j.id, o2.events.map(tag)))();
     if (j.cancelled)
       return r.findUsage === undefined ? cancelledCheck(o, o2) : { ...cancelledCheck(o, o2), usage: addUsage(r.findUsage, usageOf(o2)) };
-    const check: CheckRun = { o: o2, startedAt, endedAt: now(), written, asked, risks, ...(obligations && { obligations }) };
+    const check: CheckRun = { o: o2, startedAt, endedAt: now(), written, asked, risks, cap, ...(obligations && { obligations }) };
     // The first free event seq after the check process.
     let next = o2.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1 + offset;
     // docs/plans/review-v2/spec.md section 1.6, check salvage: a check with blocks that reached its turn cap or its time limit, with
@@ -2288,6 +2289,53 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       }
       if (verdictRun(check) !== s) log(`Review run ${j.id}: the check salvage gave no valid result (${s.status}, ${s.kind ?? "schema"}).`);
     }
+    // The second check: a failed check left candidates without a verdict. One fresh process checks only these, with the verify rules,
+    // the verify schema, and the turns per candidate of the check. No question, risk, or obligation, and no Agent tool. Same
+    // workspace, run row, and run slot. scripts/eval/run.ts callKind reads the verify schema, so an eval replay runs it live.
+    const named = secondTargets(check);
+    if (named.length) {
+      const turns = verifyMaxTurns(profile, named.length);
+      log(`Review run ${j.id}: a second check gets ${plural(named.length, "candidate")} without a verdict, turn cap ${turns}.`);
+      const base = next;
+      const second = (e: RunEvent): RunEvent => ({
+        ...e,
+        id: `${pre}second-check:${e.id}`,
+        parent: e.parent === null ? null : `${pre}second-check:${e.parent}`,
+        seq: e.seq + base,
+      });
+      const at = now();
+      // No await since the last cancel check, so a later Cancel reaches the new process.
+      const o4 = await (r.runner ?? j.runner).run(
+        {
+          cwd: ws.work,
+          appDir: ws.app,
+          prompt: buildRecheckPrompt({ ...r.input, named, reasons: false, rereview: r.rereview }),
+          schema: verifyJsonSchema(),
+          main: withMcp(withSkills(recheckAgent(profile, context, true), folders, always, task), used, task ? "task" : true),
+          maxTurns: turns,
+          model: profile.verifier.model ?? profile.model,
+          effort: verifierEffort(profile),
+          advisor: profile.advisor,
+          // With agents {}, the CLI gets no Agent tool.
+          agents: {},
+          mcpServers: r.mcpServers,
+          // spec.md section 1.6: a run after the time limit gets SALVAGE_TIME_MS. The check already used the whole Review run time.
+          ...(o2.cut === "time" && { timeoutMs: SALVAGE_TIME_MS }),
+        },
+        (events) => {
+          j.db.transaction(() => upsertEvents(j.db, j.id, events.map(second)))();
+          notify(j.id);
+        },
+      );
+      j.db.transaction(() => upsertEvents(j.db, j.id, o4.events.map(second)))();
+      check.second = { o: o4, named, startedAt: at, endedAt: now() };
+      next = base + o4.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
+      if (j.cancelled) {
+        const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
+        const salvage = check.salvage ? usageOf(check.salvage.o) : null;
+        return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(spent, salvage), usageOf(o4)) };
+      }
+    }
     // docs/plans/review-v2/spec.md section 1.11: one fresh process checks the unsure candidates again. It runs in the same workspace,
     // run row, and run slot, with no Agent tool. The control arm "recheck-plain" gets the verify rules and schema and no recheck.md.
     const mode = recheckMode(profile);
@@ -2336,7 +2384,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (j.cancelled) {
         const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
         const salvage = check.salvage ? usageOf(check.salvage.o) : null;
-        return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(spent, salvage), usageOf(o3)) };
+        const more = check.second ? usageOf(check.second.o) : null;
+        return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(addUsage(spent, salvage), more), usageOf(o3)) };
       }
       check.recheck = { o: o3, named };
       check.endedAt = now();

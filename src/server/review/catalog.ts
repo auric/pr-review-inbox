@@ -1997,6 +1997,16 @@ export const VERIFY_DELEGATE_QUESTIONS = `Give the questions to the ${VERIFIER} 
 // docs/plans/review-v2/risk-check.md section 4.3: the same for the risks.
 export const VERIFY_DELEGATE_RISKS = `Give the risks to the ${VERIFIER} agent too. Each risk counts as one candidate of its call.`;
 
+// docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b: the hidden variant "verify-first". It changes only the
+// prompt of rl-verify, never rl-verifier, the salvage, or a recheck, so the eval can replay the finder calls (scripts/eval/run.ts
+// VERIFY_ONLY). The check salvage reads the verdict lines from the notes of a check that stopped at its limit.
+export const verifyFirst = (p: Partial<Pick<Profile, "variants">>) => has(p, "verify-first");
+export const VERIFY_FIRST_ORDER = "Settle every candidate before you look into a question or a risk.";
+export const VERIFY_FIRST_NOTES = [
+  "When you settle a candidate, write one text line at once: the candidate number, the verdict, and path:line.",
+  "A later step reads these lines when the check stops early.",
+];
+
 // The main agent of the verify process (spec.md section 1.6). The caller adds skills, MCP tools, and the delegation lines.
 // questions: candidates.md holds finder questions. risks: candidates.md holds finder risks. obligations: the check of
 // docs/plans/review-v2/obligations.md is on.
@@ -2008,6 +2018,7 @@ export function verifyAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questions
       ...contextBlock(c),
       ...historyLines(p),
       ...verifyRules(p, c, questions, risks),
+      ...(verifyFirst(p) ? [...(questions || risks ? [VERIFY_FIRST_ORDER] : []), ...VERIFY_FIRST_NOTES] : []),
       ...(obligations ? obligationRules(c.history, !(questions || risks)) : []),
       COVERAGE_RULE,
       ...docsRule(p),

@@ -7,6 +7,7 @@ import {
   AGENT_PARAMS_RULE,
   ANSWERED_RULES,
   askAgent,
+  checkSalvageAgent,
   contextBlock,
   DISCUSS_RULES,
   DO_NOT_FLAG,
@@ -34,6 +35,7 @@ import {
   RECHECK_RULES,
   RETIRED_PROFILES,
   type ReviewContext,
+  recheckAgent,
   replyAgent,
   resolveProfiles,
   reviewerAgent,
@@ -53,11 +55,14 @@ import {
   upgradeProfile,
   VERIFY_BATCH,
   VERIFY_DELEGATE,
+  VERIFY_FIRST_NOTES,
+  VERIFY_FIRST_ORDER,
   VERIFY_GROUP,
   VERIFY_SPLIT,
   VOLUME_NITS,
   verifierAgent,
   verifyAgent,
+  verifyFirst,
   verifyRules,
   withDelegation,
   withExplorer,
@@ -928,6 +933,7 @@ describe("review v3 prompt switches", () => {
       "submodules",
       "twice",
       "twice-small",
+      "verify-first",
       "what-else",
     ]);
     const { variants: _, ...old } = general;
@@ -1330,5 +1336,52 @@ describe("stack lines (stacked-prs.md section 5.5, WP-SK2)", () => {
       expect(improve).not.toContain(l);
       expect(sharedRules(general).join("\n")).not.toContain(l);
     }
+  });
+});
+
+// docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b: the hidden variant "verify-first".
+describe("the hidden variant verify-first", () => {
+  const on = { ...general, variants: ["verify-first" as const] };
+  const contexts: ReviewContext[] = [NO_CONTEXT, { ...NO_CONTEXT, history: true, taskFile: true }];
+  const flags = [false, true];
+
+  test("no shipped profile has it, and the prompt version names it", () => {
+    for (const p of SHIPPED_PROFILES) expect(verifyFirst(p)).toBe(false);
+    expect(verifyFirst(on)).toBe(true);
+    expect(promptVersion(on)).toBe(`${REVIEW_PROMPT_VERSION}+verify-first`);
+  });
+
+  test("it adds its lines to rl-verify after the verify rules; the order line comes only with questions or risks", () => {
+    for (const c of contexts)
+      for (const q of flags)
+        for (const r of flags)
+          for (const o of flags) {
+            const off = verifyAgent(general, c, q, r, o).prompt.split("\n");
+            const got = verifyAgent(on, c, q, r, o).prompt.split("\n");
+            const added = [...(q || r ? [VERIFY_FIRST_ORDER] : []), ...VERIFY_FIRST_NOTES];
+            const at = verifyRules(general, c, q, r).length + off.indexOf(verifyRules(general, c, q, r)[0] as string);
+            expect(got).toEqual([...off.slice(0, at), ...added, ...off.slice(at)]);
+          }
+  });
+
+  test("it changes no finder prompt, no rl-verifier, salvage, or recheck prompt, and no stdin prompt", () => {
+    for (const c of contexts) {
+      expect(mainAgent(on, c).prompt).toBe(mainAgent(general, c).prompt);
+      expect(reviewerAgent(on, c).prompt).toBe(reviewerAgent(general, c).prompt);
+      for (const q of flags)
+        for (const r of flags) {
+          expect(verifierAgent(on, c, q, r).prompt).toBe(verifierAgent(general, c, q, r).prompt);
+          expect(checkSalvageAgent(on, c, q, r, "turns").prompt).toBe(checkSalvageAgent(general, c, q, r, "turns").prompt);
+        }
+      for (const plain of flags) expect(recheckAgent(on, c, plain).prompt).toBe(recheckAgent(general, c, plain).prompt);
+    }
+    expect(salvageAgent(on).prompt).toBe(salvageAgent(general).prompt);
+    expect(buildVerifyPrompt({ ...input, profile: on, count: 2, risks: 1, rereview: false })).toBe(
+      buildVerifyPrompt({ ...input, profile: general, count: 2, risks: 1, rereview: false }),
+    );
+  });
+
+  test("ASD-STE100: every line has at most 20 words", () => {
+    expect(longSentences([VERIFY_FIRST_ORDER, ...VERIFY_FIRST_NOTES])).toEqual([]);
   });
 });

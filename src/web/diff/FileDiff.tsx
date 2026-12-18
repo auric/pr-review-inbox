@@ -49,7 +49,7 @@ import { Err, FileRowButton, FilesFold, ForgeFiles } from "../pr/Sections";
 import { Avatar, NewMark, ResolvedMark } from "../pr/Thread";
 import { firstName, mdSnippet, type ThreadModel } from "../pr/threads";
 import { AiAvatar, CheckChip, Severity } from "../review/Drafts";
-import { checkChip, draftTitle, plural } from "../review/model";
+import { CHECK_LABEL, checkChip, draftTitle, notCheckedText, plural } from "../review/model";
 import type { Focus } from "../review/useReview";
 import type { Hints } from "../shell/Hint";
 import { failText } from "../shell/model";
@@ -81,10 +81,11 @@ export type DiffCtx = {
   now: number;
   threads: ThreadModel[];
   // The finding drafts of the newest review run, and its source head. checked: the run had the check step, so each draft card shows
-  // its check chip (docs/plans/review-v2/spec.md section 1.1).
+  // its check chip (docs/plans/review-v2/spec.md section 1.1). why: uncheckedWhy of the run.
   drafts: ReviewItemDto[];
   head: string | null;
   checked: boolean;
+  why: string | null;
   // The reply draft of each thread, keyed by thread ID.
   replies: ReadonlyMap<number, ReviewItemDto>;
   onThread: (id: number) => void;
@@ -622,11 +623,12 @@ function CardView({ c, ctx }: { c: Card; ctx: DiffCtx }) {
   if (!it) return null;
   const f = it.payload as AnchoredFinding;
   const chip = checkChip(it, ctx.checked);
+  const why = chip === CHECK_LABEL.unchecked ? notCheckedText(it, ctx.why) : null;
   return (
     <div className="rl-dc">
       <AiAvatar meta={ctx.meta} />
       <Severity s={f.severity} />
-      {chip && <CheckChip label={chip} />}
+      {chip && <CheckChip label={chip} why={why} />}
       <span id={text} className="min-w-0 flex-1 truncate text-ink-2">
         <span className="sr-only">Draft from {ctx.meta.runner.short}: </span>
         {mdSnippet(draftTitle(it), 160)}

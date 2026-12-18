@@ -242,8 +242,9 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm): AddOn | null {
 
 const runCost = (x: CaseRun) => x.usage?.costUsd ?? null;
 // null: a run without phases (prompt version 1), or a check phase without usage. A run without a check phase spent nothing on it.
+// The second check counts as check cost.
 const checkCost = (x: CaseRun) => {
-  const check = (x.phases ?? []).filter((p) => p.name === "check");
+  const check = (x.phases ?? []).filter((p) => p.name === "check" || p.name === "second-check");
   return !x.phases || check.some((p) => !p.usage) ? null : check.reduce((s, p) => s + (p.usage?.costUsd ?? 0), 0);
 };
 // The cost of the add-on find of a run (dto.ts RunSummary). A what-else turn that was not sent cost nothing, and a twice-small run whose

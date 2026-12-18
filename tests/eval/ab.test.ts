@@ -636,7 +636,7 @@ describe("eval:ab arguments", () => {
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, what-else.",
+          "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-first, what-else.",
         ),
       });
   });
@@ -701,6 +701,11 @@ describe("eval:ab arguments", () => {
     expect(parseAb(["--candidate-replay", "--candidate-variants", "obligations"])).toMatchObject({
       replay: true,
       variants: ["obligations"],
+    });
+    // eval-method-review-2026-12-18.md section 4b: verify-first changes only the rl-verify prompt.
+    expect(parseAb(["--candidate-replay", "--candidate-variants", "verify-first"])).toMatchObject({
+      replay: true,
+      variants: ["verify-first"],
     });
     // --effort changes both sides, so the finder of the replay matches its baseline.
     expect(parseAb(["--candidate-replay", "--effort", "medium"])).toMatchObject({ replay: true });

@@ -767,7 +767,7 @@ describe("eval:local re-review cases", () => {
     const strict = await bun([RUN, "--set", "local", "--rereview", "--variants", "rereview-strict"], { REVIEW_LOOP_EVAL_LOCAL: OUT });
     expect(strict.code).toBe(2);
     expect(strict.stderr).toContain(
-      "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, what-else.",
+      "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-first, what-else.",
     );
     const plan = await bun([RUN, "--set", "local", "--rereview", "--variants", "obligations"], { REVIEW_LOOP_EVAL_LOCAL: OUT });
     expect(plan.code).toBe(2);

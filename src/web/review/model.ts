@@ -743,6 +743,8 @@ export type DraftGroups = {
   hidden: ReviewItemDto[];
   foldName: string | null;
   checked: boolean;
+  // uncheckedWhy of the run.
+  why: string | null;
 };
 export const PREEXISTING_NAME = "Pre-existing";
 // A pre-existing finding posts only after Post anyway, so its card has no Accept, Edit, or Move (Triage.tsx Acts noPost).
@@ -756,6 +758,7 @@ export function draftGroups(ds: ReviewItemDto[], summary: RunSummary | null | un
     hidden: [],
     foldName: volume ? FOLD_NAME[volume] : null,
     checked: !!summary?.verify,
+    why: uncheckedWhy(summary),
   };
   // spec.md AC-R25: the bug classes first, in class order. The sort is stable, so each class keeps the run order.
   const byClass = [...ds].sort((a, b) => bugClass(a.payload as FindingPayload) - bugClass(b.payload as FindingPayload));
@@ -972,7 +975,7 @@ export function runningText(r: RunDto): string {
   return r.since ? `Finding problems in the changes since ${shortHash(r.since.head)}…` : "Finding problems…";
 }
 
-const PHASE_NAME = { recheck: "Re-checking", find: "Finding", check: "Checking" } as const;
+const PHASE_NAME = { recheck: "Re-checking", find: "Finding", check: "Checking", "second-check": "Checking again" } as const;
 const phaseDur = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 
 // spec.md section 1.1: "Finding 8 min", "Checking 3 min". usage: add the tokens that the CLI reported for the phase.
@@ -987,8 +990,33 @@ export function phaseParts(s: RunSummary | null | undefined, usage = false): str
 // spec.md section 1.9: a check phase that ended without a result. null: the check finished, was off, or never ran.
 export function checkFailedText(s: RunSummary | null | undefined): string | null {
   const v = s?.verify;
-  if (!v?.failed) return null;
-  return `The check did not finish: ${v.unchecked} ${v.unchecked === 1 ? "finding is" : "findings are"} not checked.`;
+  // A second check that settled every finding leaves no finding unchecked. The risk list names the risks that stay open.
+  if (!v?.failed || (v.second && v.unchecked === 0)) return null;
+  const again = v.second ? ` A second check gave verdicts for ${v.second.settled} of ${plural(v.second.asked, "finding")}.` : "";
+  return `The check did not finish: ${v.unchecked} ${v.unchecked === 1 ? "finding is" : "findings are"} not checked.${again}`;
+}
+
+// The reason of a "Not checked" chip, from the run summary (spec.md section 1.9). null: a run from before review v2.
+export function uncheckedWhy(s: RunSummary | null | undefined): string | null {
+  const v = s?.verify;
+  if (!v) return null;
+  if (v.off) return "the check is off in this profile";
+  if (v.cut === "turns" || v.failed?.kind === "max_turns") return `the check reached its turn limit${v.turns ? ` (${v.turns})` : ""}`;
+  if (v.cut === "time") return "the check stopped (time limit)";
+  if (v.cut || v.failed) return "the check did not finish";
+  if (s?.phases && !s.phases.some((p) => p.name === "check")) return "the check did not run";
+  return "the check gave no verdict for it";
+}
+// spec.md AC-B481 and section 2.21: the reason of a draft from Explain or from an Ask answer.
+export const ADDED_AFTER_CHECK = "added after the check";
+
+// "Not checked: <reason>" for a finding without a verdict. A restored refuted or duplicate finding has a verdict, and restoredNote
+// names it. why: uncheckedWhy of its run. explained: the draft is of the shown explain run. null: no reason is known.
+export function notCheckedText(it: ReviewItemDto, why: string | null, explained = false): string | null {
+  const p = it.payload as FindingPayload;
+  if (it.kind !== "finding" || p.verify) return null;
+  const reason = explained || p.fromExplain !== undefined || p.fromAsk !== undefined ? ADDED_AFTER_CHECK : why;
+  return reason ? `${CHECK_LABEL.unchecked}: ${reason}` : null;
 }
 
 // The anchored lines are the range lines that exist on the finding's side.

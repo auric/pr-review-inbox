@@ -610,6 +610,8 @@ describe("verify phase in a review run", () => {
         questions: 0,
         duplicates: 0,
         unchecked: 2,
+        // The "Not checked" chip names the check step off as its reason.
+        off: true,
       });
       expect(h.findings(d).map((i) => [checkOf(h.payload(i)), h.payload(i).severity])).toEqual([
         ["unchecked", "major"],

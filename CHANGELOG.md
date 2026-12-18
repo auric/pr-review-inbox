@@ -9,6 +9,8 @@
 - Build a Jira task: the rows of "Push and open N PRs" now show "Not pushed" or "Pushed, no PR yet" before the send, and "Waits for <submodule>" while a submodule is not on the server yet.
 - Settings, Task defaults: the new switch "Write the PR texts when the build ends" starts the PR text runs when a part is ready, so the texts are there when you open the PR dialog. It is off by default.
 - Review profiles: the new Experimental switch "Line history" gives Claude the earlier commits of any line, with full messages and task keys. It works in reviews, the check step, Ask, and talks. It is off by default.
+- Reviews: when the check does not finish, a second check now starts by itself. It checks the findings that got no verdict, so fewer drafts show "Not checked". The review record names it, and Details shows its time and usage as "Checking again".
+- Reviews: the "Not checked" chip now says why. Point at it, or open the draft. For example: "Not checked: the check reached its turn limit (25)", "Not checked: the check is off in this profile", or "Not checked: added after the check".
 - Build a Jira task: "Commands of this task" now has "Find the commands". A read-only Claude run reads the repository files, such as the CI configuration. It proposes commands to add, change, or remove. You approve each one, then click "Save the choices".
 - Settings: "Repository commands and rules" moved to the Repositories group, after "Instructions and linked repositories".
 - Build a Jira task: the push-back form now has "Run log" next to "Ask for a second opinion". It shows what Claude read, also while the second opinion runs.

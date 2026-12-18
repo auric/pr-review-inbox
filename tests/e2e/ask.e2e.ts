@@ -306,7 +306,7 @@ test("AC-B497: Add as draft makes a finding at the place of the answer; it waits
   const card = page.locator("[data-draft]").filter({ hasText: "A writer can run between two entries" });
   await expect(card).toHaveCount(1);
   await expect(card.locator("[data-from-ask]")).toHaveText("From Ask");
-  await expect(card).toHaveAccessibleName(/^Draft from Claude\. Major\. flush\.ts:3\. From Ask\. .*Not checked\./);
+  await expect(card).toHaveAccessibleName(/^Draft from Claude\. Major\. flush\.ts:3\. From Ask\. .*Not checked: added after the check\./);
   await a.getByRole("button", { name: "Show draft" }).click();
   await expect(card).toBeFocused();
 });

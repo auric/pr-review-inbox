@@ -496,6 +496,8 @@ export function addUsage(a: RunUsage | null, b: RunUsage | null): RunUsage | nul
 // the end of the recheck. Absent: no recheck process.
 // salvage (spec.md section 1.6, check salvage): the process that read the notes of a check at its turn cap or time limit. o of the
 // CheckRun stays the check process. line: the first coverage line when its result counts (verdictRun). Absent: no salvage process.
+// cap: the turn cap of the check process. Absent: unknown. second: the second check of the candidates that a failed check left
+// without a verdict (secondTargets). named: the candidate numbers that it got. Absent: no second check process.
 export type CheckRun = {
   o: RunOutcome;
   startedAt: number;
@@ -504,8 +506,10 @@ export type CheckRun = {
   asked: number;
   risks?: number;
   obligations?: boolean;
+  cap?: number;
   recheck?: { o: RunOutcome; named: number[] };
   salvage?: { o: RunOutcome; line: string };
+  second?: { o: RunOutcome; named: number[]; startedAt: number; endedAt: number };
 };
 
 // spec.md section 1.6, check salvage: the process whose verdicts count. A salvage result that passes the verify schema and holds at
@@ -515,6 +519,24 @@ export function verdictRun(c: CheckRun): RunOutcome {
   const parsed = s?.status === "completed" ? parseCut(verifyResult, s.result?.structured_output) : null;
   return s && parsed?.success && parsed.data.verdicts.length > 0 ? s : c.o;
 }
+
+// The error kinds of a check that a second process can repair: the turn cap, a schema failure, and a process end (a time limit, a
+// stall, a loop, or a crash). A usage limit, an auth failure, or a tool check fails a second process too.
+const RETRIED: readonly (RunErrorKind | null)[] = ["max_turns", "schema", "process"];
+
+// The second check: the candidates 1 to written without a verdict after a check that failed. A salvage result that counts settles some
+// of them. Empty: the check gave a valid result, or it failed in a way that a second process cannot repair.
+export function secondTargets(c: CheckRun): number[] {
+  const o = c.o;
+  const own = o.status === "completed" ? parseCut(verifyResult, o.result?.structured_output) : null;
+  if (own?.success || !(o.status === "completed" || (o.status === "failed" && RETRIED.includes(o.kind)))) return [];
+  const s = verdictRun(c);
+  const parsed = s === o ? null : parseCut(verifyResult, s.result?.structured_output);
+  const got = parsed?.success ? verdictsOf(parsed.data.verdicts, c.written, c.asked, c.risks).verdicts : new Map();
+  return Array.from({ length: c.written }, (_, k) => k + 1).filter((n) => !got.has(n));
+}
+
+const noVerdict = (n: number) => `Candidate ${n} has no verdict. It stays unchecked.`;
 
 // One verdict per candidate, per finder question, and per finder risk in candidates.md. An unknown or a second verdict goes to skipped.
 // A candidate without a verdict stays unchecked, and its line in skipped makes the run incomplete (spec.md section 1.9). A question
@@ -530,7 +552,7 @@ export function verdictsOf(list: readonly VerifyVerdict[], written: number, aske
       if (v.candidate <= written + asked) skipped.push(`Verdict for candidate ${v.candidate} dropped: a second verdict for the candidate.`);
     } else verdicts.set(v.candidate, v);
   }
-  for (let n = 1; n <= written; n++) if (!verdicts.has(n)) skipped.push(`Candidate ${n} has no verdict. It stays unchecked.`);
+  for (let n = 1; n <= written; n++) if (!verdicts.has(n)) skipped.push(noVerdict(n));
   return { verdicts, skipped };
 }
 
@@ -903,6 +925,15 @@ export function settle(f: Found, s: SettleInput): Ending {
   const own = s.check?.obligations === true && s.check.written + s.check.asked + (s.check.risks ?? 0) === 0;
   let listed: Obligation[] | undefined;
   const again = s.check?.recheck;
+  // The second check: exactly one verdict for a named candidate counts. A verdict for another block and a second verdict drop.
+  const second = s.check?.second;
+  const secondResult = second?.o.status === "completed" ? parseCut(verifyResult, second.o.result?.structured_output) : null;
+  const more = new Map<number, VerifyVerdict>();
+  if (second && secondResult?.success)
+    for (const n of second.named) {
+      const [v, extra] = secondResult.data.verdicts.filter((x) => x.candidate === n);
+      if (v && !extra) more.set(n, v);
+    }
   if (s.check) {
     // spec.md section 1.6, check salvage: a salvage result that counts stands for the check result.
     const sv = s.check.salvage;
@@ -911,10 +942,16 @@ export function settle(f: Found, s: SettleInput): Ending {
     // spec.md sections 1.6 and 1.11: the check phase holds the usage of the salvage and the recheck processes too.
     const spent = addUsage(addUsage(usageOf(s.check.o), sv ? usageOf(sv.o) : null), again ? usageOf(again.o) : null);
     raw = cap(
-      `${raw}\n# Check phase\n\n${rawOutput(s.check.o)}${sv ? `\n# Check salvage\n\n${rawOutput(sv.o)}` : ""}${again ? `\n# Recheck\n\n${rawOutput(again.o)}` : ""}`,
+      `${raw}\n# Check phase\n\n${rawOutput(s.check.o)}${sv ? `\n# Check salvage\n\n${rawOutput(sv.o)}` : ""}${second ? `\n# Second check\n\n${rawOutput(second.o)}` : ""}${again ? `\n# Recheck\n\n${rawOutput(again.o)}` : ""}`,
     );
     phases.push({ name: "check", startedAt: s.check.startedAt, endedAt: s.check.endedAt, usage: spent });
     usage = addUsage(usage, spent);
+    // The second check has its own phase, so its usage shows apart from the check.
+    if (second) {
+      const cost = usageOf(second.o);
+      phases.push({ name: "second-check", startedAt: second.startedAt, endedAt: second.endedAt, usage: cost });
+      usage = addUsage(usage, cost);
+    }
     const parsed = o.status === "completed" ? parseCut(verifyResult, o.result?.structured_output) : null;
     if (!parsed) failed = { kind: o.kind, text: o.text };
     else if (!parsed.success)
@@ -922,11 +959,11 @@ export function settle(f: Found, s: SettleInput): Ending {
     else {
       const v = verdictsOf(parsed.data.verdicts, s.check.written, s.check.asked, s.check.risks);
       verdicts = v.verdicts;
-      got = effectiveVerdicts(f.candidates.slice(0, s.check.written), v.verdicts);
       const c = parsed.data.coverage;
       // obligations.md section 4.5: the cut notes of the obligation list go to notChecked. cutToCaps names its schema path in each note.
       const listCuts = new Set(s.check.obligations && !saved ? cutToCaps(OBLIGATION_LIST, o.result?.structured_output).notes : []);
-      const lines = [...parsed.cuts.filter((x) => !listCuts.has(x)).map((x) => `Check: ${x}`), ...v.skipped];
+      const settled = new Set([...more.keys()].map(noVerdict));
+      const lines = [...parsed.cuts.filter((x) => !listCuts.has(x)).map((x) => `Check: ${x}`), ...v.skipped.filter((l) => !settled.has(l))];
       if (own) coverage.notChecked.push(...lines);
       else {
         coverage.skipped.push(...lines);
@@ -946,6 +983,15 @@ export function settle(f: Found, s: SettleInput): Ending {
     const down = union(unavailable(s.check.o, s.servers, []), sv ? unavailable(sv.o, s.servers, []) : []);
     coverage.unavailable = union(coverage.unavailable, down);
     if (!own) gaps.push(...down);
+    // A verdict of the first check or of its salvage wins. secondTargets names only candidates without one.
+    verdicts = new Map([...more, ...verdicts]);
+    got = effectiveVerdicts(f.candidates.slice(0, s.check.written), verdicts);
+    if (second && secondResult?.success) {
+      const c = secondResult.data.coverage;
+      coverage.read = union(coverage.read, c.read);
+      coverage.notChecked.push(...[...secondResult.cuts, ...c.skipped, ...c.notChecked, ...c.unavailable].map((x) => `Second check: ${x}`));
+    }
+    if (second) coverage.unavailable = union(coverage.unavailable, unavailable(second.o, s.servers, []));
   }
   // spec.md section 1.11, D-R5: a recheck verdict replaces the first verdict of a named candidate in one case only. The recheck gave
   // that candidate exactly one verdict: confirmed, refuted, or unsure. Each other outcome keeps the first verdict. A recheck without a
@@ -983,6 +1029,10 @@ export function settle(f: Found, s: SettleInput): Ending {
     duplicates: 0,
     unchecked: 0,
     ...(recheck && { recheck }),
+    ...(!s.verify && { off: true as const }),
+    ...(s.check?.o.cut && { cut: s.check.o.cut }),
+    ...(s.check?.o.cut === "turns" && s.check.cap !== undefined && { turns: s.check.cap }),
+    ...(second && { second: { asked: second.named.length, settled: more.size } }),
   };
   const left = s.verify ? f.candidates.length - s.written : 0;
   if (left > 0)
@@ -1132,9 +1182,14 @@ export function settle(f: Found, s: SettleInput): Ending {
   if (failed && own) coverage.notChecked.push("Obligations: not checked: the check did not finish.");
   else if (failed) {
     verify.failed = failed;
-    const line = `${CHECK_UNFINISHED}${findings(verify.unchecked)} not checked.${failed.text ? ` ${failed.text}` : ""}`;
-    coverage.skipped.push(line);
-    gaps.push(line);
+    const by = second ? ` A second check gave verdicts for ${more.size} of ${plural(second.named.length, "finding")}.` : "";
+    const line = `${CHECK_UNFINISHED}${findings(verify.unchecked)} not checked.${by}${failed.text ? ` ${failed.text}` : ""}`;
+    // A gap only while a block has no verdict. The second check gets no question, risk, or obligation.
+    const open = verify.unchecked > 0 || (s.check?.asked ?? 0) > 0 || (s.check?.risks ?? 0) > 0 || s.check?.obligations === true;
+    if (open) {
+      coverage.skipped.push(line);
+      gaps.push(line);
+    } else coverage.notChecked.push(line);
   }
   const ending = ended(
     raw,
@@ -1537,8 +1592,20 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
     summaries.map((s) => s.verify),
     ["candidates", "confirmed", "refuted", "unsure", "questions", "duplicates", "unchecked"],
   );
+  // Each arm can stop its own check and start its own second check.
+  const again = add(
+    summaries.map((s) => s.verify?.second),
+    ["asked", "settled"],
+  );
+  const stop = summaries.find((s) => s.verify?.cut)?.verify;
   if (verify) {
     delete verify.failed;
+    delete verify.second;
+    delete verify.cut;
+    delete verify.turns;
+    if (again) verify.second = again;
+    if (stop?.cut) verify.cut = stop.cut;
+    if (stop?.turns !== undefined) verify.turns = stop.turns;
     const one = halves[0];
     if (one)
       verify.failed = {
@@ -1580,7 +1647,7 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
       },
     ];
   };
-  const phases = [...phase("find"), ...phase("check")];
+  const phases = [...phase("find"), ...phase("check"), ...phase("second-check")];
   const lead = summaries[0] as RunSummary;
   const summary: RunSummary = {
     summary: lead.summary,

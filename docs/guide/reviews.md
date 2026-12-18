@@ -42,7 +42,7 @@ Before these steps, a review also re-checks your posted findings and reads the a
 Each draft shows:
 
 - Its title, its code, and its severity.
-- A check chip: "Checked", "Low confidence", or "Not checked".
+- A check chip: "Checked", "Low confidence", or "Not checked". Point at "Not checked" to see why. The open draft shows the reason too.
 - The case that triggers it ("When:").
 - The reason of the check and its evidence.
 

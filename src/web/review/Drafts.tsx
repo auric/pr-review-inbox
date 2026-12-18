@@ -35,6 +35,7 @@ import {
   type LedgerPart,
   ledgerText,
   lineText,
+  notCheckedText,
   PREEXISTING_NAME,
   restoredNote,
   SEVERITY,
@@ -80,12 +81,14 @@ function Lines({ lines }: { lines: ReturnType<typeof draftExcerpt> }) {
 }
 
 // The check chip (docs/plans/review-v2/spec.md section 1.1). The words carry the state, so the hue is only a hint.
-export function CheckChip({ label }: { label: string }) {
+// why: "Not checked: <reason>" (notCheckedText) as the tooltip.
+export function CheckChip({ label, why }: { label: string; why?: string | null }) {
   return (
     <Badge
       variant={label === CHECK_LABEL.checked ? "quiet" : label === CHECK_LABEL.unsure ? "warn" : "outline"}
       className="h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold"
       data-check={label}
+      title={why ?? undefined}
     >
       {label === CHECK_LABEL.checked && <Check aria-hidden />}
       {label}
@@ -94,13 +97,14 @@ export function CheckChip({ label }: { label: string }) {
 }
 
 // asker: the person that the questions ask, as the question rows name them.
-// checked: the run of the drafts had the check step, so each finding card shows its check chip.
+// checked: the run of the drafts had the check step, so each finding card shows its check chip. why: uncheckedWhy of that run.
 // explainRun: the explain run whose questions and added risks are in the list (docs/plans/review-v2/spec.md section 3.1). They show
 // "From Explain".
 export type DraftCtx = {
   meta: MetaDto;
   asker: string;
   checked: boolean;
+  why: string | null;
   explainRun: number | null;
   onToggle: (id: number) => void;
   onFrom: (agent: string) => void;
@@ -156,6 +160,7 @@ export const Draft = memo(function Draft({
   const explained = it.run === ctx.explainRun;
   const fromAsk = it.payload.fromAsk !== undefined;
   const chip = f ? (explained || fromAsk ? CHECK_LABEL.unchecked : checkChip(it, ctx.checked)) : null;
+  const why = chip === CHECK_LABEL.unchecked ? notCheckedText(it, ctx.why, explained) : null;
   const demoted = isDemoted(it);
   const label = !f
     ? closed
@@ -165,7 +170,7 @@ export const Draft = memo(function Draft({
       ? closed === "Discarded"
         ? `Discarded draft. ${where}.`
         : `Draft, ${closed.toLowerCase()}. ${where}.`
-      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${explained ? " From Explain." : fromAsk ? " From Ask." : ""}${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
+      : `Draft from ${short}. ${SEVERITY[f.severity]}. ${where}.${explained ? " From Explain." : fromAsk ? " From Ask." : ""}${isPreexisting(it) ? " Pre-existing." : ""}${accepted ? " Accepted." : ""}${carried ? ` ${carried}` : ""}${restored ? ` ${restored}` : ""}${chip ? ` ${why ?? chip}.` : ""}${it.revised ? " A new text waits." : ""}`;
   const cut = path ? path.lastIndexOf("/") + 1 : 0;
   return (
     <article
@@ -219,7 +224,7 @@ export const Draft = memo(function Draft({
                 {path.slice(0, cut)}
                 <span className="text-ink-2">{path.slice(cut)}</span>:{line}
               </span>
-              {chip && !closed && <CheckChip label={chip} />}
+              {chip && !closed && <CheckChip label={chip} why={why} />}
             </span>
           )}
         </span>
@@ -272,7 +277,8 @@ function FindingBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean
   const short = ctx.meta.runner.short;
   const rev = it.revised;
   const trigger = f.trigger?.trim();
-  const check = checkText(it);
+  const unchecked = notCheckedText(it, ctx.why, it.run === ctx.explainRun);
+  const check = checkText(it) ?? (unchecked && `${unchecked}.`);
   const pre = isPreexisting(it);
   const onFix = ctx.onFix;
   // Acts shows lead only for a draft that is not discarded. jobs.ts fixFindings also needs the anchor.

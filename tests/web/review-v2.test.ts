@@ -24,6 +24,7 @@ import {
   logTree,
   MODULE_LABEL,
   MORE_CHECKS,
+  notCheckedText,
   phaseParts,
   profileSetupText,
   restoredNote,
@@ -33,6 +34,7 @@ import {
   SEVERITY,
   SHOWN_CHECKS,
   secondLookText,
+  uncheckedWhy,
   VOLUME_LINE,
 } from "../../src/web/review/model";
 import { problems, toDrafts, toProfiles } from "../../src/web/settings/profiles";
@@ -344,6 +346,58 @@ describe("run line (spec.md sections 1.1 and 1.9)", () => {
     // The check off: each finding is unchecked, but nothing failed.
     expect(checkFailedText(summary({ verify: { ...VERIFY, unchecked: 4 } }))).toBeNull();
     expect(checkFailedText(null)).toBeNull();
+    // The second check after the failed check names its verdicts. When it settled every finding, no finding line shows.
+    expect(checkFailedText(summary({ verify: { ...VERIFY, unchecked: 1, failed, second: { asked: 3, settled: 2 } } }))).toBe(
+      "The check did not finish: 1 finding is not checked. A second check gave verdicts for 2 of 3 findings.",
+    );
+    expect(checkFailedText(summary({ verify: { ...VERIFY, unchecked: 0, failed, second: { asked: 3, settled: 3 } } }))).toBeNull();
+    // A check of risks only keeps its line at zero findings.
+    expect(checkFailedText(summary({ verify: { ...VERIFY, unchecked: 0, failed } }))).toBe(
+      "The check did not finish: 0 findings are not checked.",
+    );
+  });
+
+  test("the second check has its own phase part", () => {
+    const s = summary({ phases: [{ name: "second-check", startedAt: 0, endedAt: 30_000, usage: null }] });
+    expect(phaseParts(s)).toEqual(["Checking again 30 s"]);
+  });
+
+  test("a Not checked chip gets its reason from the run summary", () => {
+    const check = { name: "check" as const, startedAt: 0, endedAt: 1, usage: null };
+    const find = { name: "find" as const, startedAt: 0, endedAt: 1, usage: null };
+    const why = (v: Partial<RunSummary["verify"]>, phases = [find, check]) =>
+      uncheckedWhy(summary({ verify: { ...VERIFY, ...v }, phases }));
+    const max = { kind: "max_turns" as const, text: "Reached maximum number of turns (25)" };
+    expect(why({ failed: max, cut: "turns", turns: 25 })).toBe("the check reached its turn limit (25)");
+    // A stored run from before the cut field: the kind still names the turn limit, without the cap.
+    expect(why({ failed: max })).toBe("the check reached its turn limit");
+    // A salvage result counts, so nothing failed, but the check process stopped at its cap.
+    expect(why({ cut: "turns", turns: 13 })).toBe("the check reached its turn limit (13)");
+    expect(why({ failed: { kind: "process", text: "The run passed its time limit." }, cut: "time" })).toBe(
+      "the check stopped (time limit)",
+    );
+    expect(why({ failed: { kind: "schema", text: "Bad." } })).toBe("the check did not finish");
+    expect(why({ cut: "stall" })).toBe("the check did not finish");
+    expect(why({ off: true }, [find])).toBe("the check is off in this profile");
+    // A stored run of a profile with the check off has no check phase.
+    expect(why({}, [find])).toBe("the check did not run");
+    expect(why({})).toBe("the check gave no verdict for it");
+    expect(uncheckedWhy(summary())).toBeNull();
+    expect(uncheckedWhy(null)).toBeNull();
+    expect(draftGroups([], summary({ verify: { ...VERIFY, off: true } })).why).toBe("the check is off in this profile");
+  });
+
+  test("the reason shows only for a finding without a verdict; a draft from Explain or Ask was added after the check", () => {
+    const why = "the check reached its turn limit (25)";
+    expect(notCheckedText(finding(1), why)).toBe("Not checked: the check reached its turn limit (25)");
+    expect(notCheckedText(finding(1), why, true)).toBe("Not checked: added after the check");
+    expect(notCheckedText(finding(1, { fromExplain: 0 }), why)).toBe("Not checked: added after the check");
+    expect(notCheckedText(finding(1, { fromAsk: 3 }), null)).toBe("Not checked: added after the check");
+    expect(notCheckedText(finding(1), null)).toBeNull();
+    // A restored refuted or duplicate finding shows Not checked too, but restoredNote names its verdict.
+    expect(notCheckedText(finding(2, { verify: mark("refuted") }), why)).toBeNull();
+    expect(notCheckedText(finding(3, { verify: mark("duplicate") }), why)).toBeNull();
+    expect(notCheckedText({ ...finding(4), kind: "question" }, why)).toBeNull();
   });
 
   test("the questions that the check answered fold into one line with each question and its answer (review-questions.md)", () => {

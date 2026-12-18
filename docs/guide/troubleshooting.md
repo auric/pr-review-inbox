@@ -26,10 +26,16 @@ Cause: a run fetches the pull request ref first. When the server refuses it, the
 
 ## The review shows "Not checked"
 
-A draft with the chip "Not checked" did not get through the check step. Common causes:
+A draft with the chip "Not checked" did not get through the check step. Point at the chip to see the reason, or open the draft. The reasons:
 
-- The check did not finish. The review record says how many findings are not checked.
-- The draft came from Explain ("Add as draft" on a risk). These drafts are always "Not checked".
+- "the check reached its turn limit (25)": the check used all its turns. It gets turns for each finding and each risk, up to the "Turn cap" of the profile.
+- "the check stopped (time limit)": the check passed its time limit. Raise "Run time limit" in Settings, App, Run limits.
+- "the check did not finish": the check ended without a valid result. The review record says how many findings are not checked.
+- "the check is off in this profile": the profile has the check step off.
+- "the check gave no verdict for it": the check finished, but it skipped this finding.
+- "added after the check": the draft came from Explain ("Add as draft" on a risk) or from an Ask answer. These drafts are always "Not checked".
+
+When the check does not finish, a second check starts by itself. It checks only the findings without a verdict, not the risks or the questions. The review record says how many findings it checked, and Details shows its time as "Checking again".
 
 The review record also lists what the review did not check and why. "Details" on the run line shows the changed files that no agent read. See [What the review did not check](reviews.md#what-the-review-did-not-check).
 
