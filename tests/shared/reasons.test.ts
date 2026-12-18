@@ -82,8 +82,8 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     }
   });
 
-  // ps5-plan.md D2 (AC-B376): option setup takes part. part with any other option gives 400. part alone names a held part.
-  test("AC-B376: option setup needs a part; a part with any other option does not parse", () => {
+  // ps5-plan.md D2 (AC-B376): option setup takes part. part alone names a held part. task-commands.md section 3.5 adds checks with a part.
+  test("AC-B376: option setup needs a part; checks may take a part; a part with any other option does not parse", () => {
     const ok = (o: object) => taskResumeInput.safeParse({ version: 1, ...o }).success;
     expect(ok({ option: "setup", part: 2 })).toBe(true);
     expect(ok({ option: "setup" })).toBe(false);
@@ -92,7 +92,7 @@ describe("REASON_EXITS (part-session.md section 9.4)", () => {
     expect(ok({ option: "start-step-again" })).toBe(false);
     for (const option of ["leave", "disarm", "without", "checks"]) {
       expect([option, ok({ option })]).toEqual([option, true]);
-      expect([option, ok({ option, part: 2 })]).toEqual([option, false]);
+      expect([option, ok({ option, part: 2 })]).toEqual([option, option === "checks"]);
     }
     // fix-setup-checks.md section 5.3: option repair needs a part too.
     expect([ok({ option: "repair", part: 2 }), ok({ option: "repair" })]).toEqual([true, false]);

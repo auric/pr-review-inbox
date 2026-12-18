@@ -221,7 +221,7 @@ Status: built in e9501fb. Deviations from the list below:
 - AC-B373. A loop question with a point shows the check, the reason, and the proof, and the citeFound warning. It shows no recommended badge and no "Use the recommended answers". Send needs a choice.
 - AC-B374. The questions screen in ready shows the open loop questions.
 - AC-B375. "Go on without these fixes" sends option without. The server sets skipFix, starts no new own review, and sends REVIEWED. The points stay in "Fix these too" and never post.
-- AC-B376. "Run setup again" sends resume with option setup and part, and setup runs again. `part` with another option gives 400.
+- AC-B376. "Run setup again" sends resume with option setup and part, and setup runs again. `part` with another option gives 400. task-commands.md section 3.5 adds option checks with `part`.
 - AC-B377. The Build box shows the notes of the newest commit of the part. "Change the limit" shows only over the limit and posts `/limit` with lineBudget, which works without a reason.
 - AC-B378. A step with PATCH_LOST shows the texts of 4.7, and no "saved in no file".
 - AC-B379. The Log groups the runs of one part session under "<R> session of part k". Each run shows "New session: <why>" or "Resumed". A critic row shows "Quick review".
