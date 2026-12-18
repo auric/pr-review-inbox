@@ -1,6 +1,6 @@
 # Session consult plan: ask the session that wrote the code
 
-Status: part A is code complete (package S1, 2026-10-15; changed 2026-10-20). Part B was removed on 2026-10-20. Part C is code complete behind its opt-in (package S2, 2026-10-16). Gate B16 passed on CLI 2.1.301 (2026-10-16, integration-check.md). Part D is code complete (package S3, 2026-10-19). The user runs docs/smoke-r3.md part K.
+Status: part A is code complete (package S1, 2026-10-15; changed 2026-10-20). Part B was removed on 2026-10-20. Part C is code complete behind its opt-in (package S2, 2026-10-16). Gate B16 passed on CLI 2.1.301 (2026-10-16, integration-check.md). Part D is code complete (package S3, 2026-10-19). The user runs docs/smoke-r3.md part K. Judge comments (docs/plans/judge-comments.md, designed 2026-12-18, not built) puts the session and the app run into one verdict sheet with one row mapping.
 
 ## 0. Sources and user decisions
 

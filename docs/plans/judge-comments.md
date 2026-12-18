@@ -151,6 +151,24 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 - One e2e flow with the fake CLI and the keys, with the zero-request check.
 - Control mutation: count a missing verdict as Valid. The test of criterion 5 must fail. The run prints its import path.
 
+Criteria map. "Switch" marks a criterion that needs `judge-proof` on until G-CE-P passes. The e2e flow uses the fake CLI. Smoke means docs/smoke-r3.md part P with the real CLI.
+
+| Criterion | Switch | Automated test | Package | Smoke |
+|---|---|---|---|---|
+| 1. One click judges every open reviewer thread | No | Server test of the chain start; e2e flow | WP-CE1, WP-CE3 | P2 to P4 |
+| 2. One verdict list for app run and session | No | Table test of the verdict mapping; session import test | WP-CE1, WP-CE2 | P4, P10 |
+| 3. Wrong comment: Not valid, push-back draft with found quote, no edit | Yes | Server test of the quote check; e2e flow | WP-CE1, WP-CE3 | P12 |
+| 4. Missing quote: "Proof not found", no default choice | Yes | Table test of the row function; server test of the quote check | WP-CE1, WP-CE3 | P12 |
+| 5. One second run, then "Not judged: <reason>" | No | Server test of the second run; control mutation | WP-CE1 | No |
+| 6. A cut fix step keeps every verdict | No | Server test of the chain with a cut fix run | WP-CE1 | No |
+| 7. Fix on K refused rows starts one run; Push back stores "Won't fix" | No | Server test of many-target "Fix anyway"; table test of the row function | WP-CE1, WP-CE3 | P6, P7 |
+| 8. "Apply K fixes…" makes one commit; Undo restores | No | e2e flow with a temp clone | WP-CE3 | P8 |
+| 9. Zero Bitbucket requests before the confirm click | No | e2e request count on the fake Bitbucket | WP-CE3 | P9 |
+| 10. New message: "Out of date", out of the batch, N goes up | No | Table test of the row function; e2e flow | WP-CE1, WP-CE3 | P11 |
+| 11. Session opt-in off: no option, no transcript read | No | Session test of the route; web test of the footer | WP-CE2, WP-CE3 | P1 |
+| 12. Canary absent from stdin; denied-path edit drops | No | Server canary test | WP-CE1 | No |
+| 13. Reviewer: no button; live task PR: "Sort the comments" | No | Web test of the header | WP-CE3 | P13 |
+
 ## 9. Work packages (in this order)
 
 | # | Package | Scope | Tier |
@@ -160,6 +178,14 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 | 3 | WP-CE2 | src/shared/consult.ts, src/server/review/consult.ts, consult-routes.ts, session tests | implementer |
 | 4 | WP-CE3 | src/web/fix/*, src/web/consult/Consult.tsx, src/web/pr/Header.tsx, Thread.tsx, the shared toggle, web tests, e2e, scripts/demo.ts | implementer |
 | 5 | WP-CE4 | docs/guide/, screenshots, CHANGELOG.md | implementer |
+
+Hidden switch `judge-proof` (user answer 3):
+- The three verdict words (already, scope, decision), the proof field, and the independence lines of section 3 go behind the profile variant `judge-proof`.
+- It is hidden like `twice-small` and `style55`: the name goes into `VARIANTS` in src/shared/dto.ts, with no entry in `OPT_INS` or `EXPERIMENTAL` (src/web/settings/profiles.ts). The editor shows no control, and a save keeps the name.
+- With the switch off, the sheet, the chain, and the batch buttons work with today's words. No row has a proof line, so no row preselects Push back.
+- Today the variants change only review and re-review prompts. jobs.ts:3055 records `promptVersion(profile)` only for kind review, and a reply or fix run records the plain `REVIEW_PROMPT_VERSION`. WP-CE1 must pass the variant to `buildReplyPrompt` and `buildFixPrompt` (prompt.ts:455, 485, via `PromptInput.profile`) and record `promptVersion(profile)` for the reply and fix runs too. Otherwise G-CE-P cannot tell its arms apart.
+- Reply and fix prompts have no version constant of their own. When G-CE-P passes, the lines become default, `REVIEW_PROMPT_VERSION` goes from "2.10" to "2.11" (src/shared/review.ts:28), and the name `judge-proof` drops on read like other retired variants.
+- The session path (WP-CE2) has its own prompt in src/shared/consult.ts, and a consult run stores an empty profile (src/server/review/consult.ts:70-71). WP-CE2 must name the profile that carries the switch for a session run, for example the profile of the sheet's app-run choice. Open until WP-CE2.
 
 Gates: G-CE-P, a prompt probe with the real CLI (paid, needs the user's go); G-CE-S, the raw shape of a suggestion comment; U61, part D on the real CLI.
 

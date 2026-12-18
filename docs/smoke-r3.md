@@ -1,6 +1,6 @@
 # Release 3 manual smoke test: Fix it, Jira Markdown, and Jira attachments
 
-This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects.
+This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md).
 
 ## Rules
 
@@ -11,7 +11,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 - Use a new, empty data folder. Never use the data folder of your daily instance.
 - The app never pushes. Each push in this test is your own `git push`.
 - Do not copy tokens, host names, code, comment text, issue text, or file names into files, issues, or chat. Record payload shapes (key names and types), counts, and tag names only.
-- Expect about twenty-nine runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, and six in part O. A session run loads the full history of the session, so it can cost more than a review.
+- Expect about thirty-five runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, six in part O, and six in part P. A session run loads the full history of the session, so it can cost more than a review.
 - Part I sends your project instructions to Claude. Turn on the global CLAUDE.md only when it holds nothing that the approval does not cover.
 - In this document, `<BITBUCKET_URL>` is the base URL of the Bitbucket server, `<JIRA_URL>` is the base URL of the Jira server, `<TEST_PR_URL>` is the URL of the test pull request, `<KEY>` is a Jira issue key that the test pull request names, and `<CLONE>` is the absolute path of your test clone.
 
@@ -289,6 +289,25 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 7. Start a review on A, B, and C again. Cancel the review of C while A and B run. Expect only C to end as cancelled, and A and B to end as done. (real CLI) [ ] pass [ ] fail
 8. Record the peak memory of the three CLI process trees in step 2. Record how long B waited for the fetch of A: the time from its start to its first tool call in its run log. Write the sanitized facts into integration-check.md. [ ] pass [ ] fail
 
+## P. Judge comments
+
+Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part J and K pass. "(real CLI)" marks a step that runs `claude`. Steps 1 to 11 and 13 use the default profile, with the hidden switch `judge-proof` off. Step 12 needs the switch.
+
+1. Open Settings, Clones. Turn the session switch off. Open the test pull request and press F. Expect the sheet "Judge comments" with no "Your session" option under "Judge with". Close the sheet. [ ] pass [ ] fail
+2. Ask the second user to write five comments. T10 claims a bug that the code does not have. T11 and T14 each ask for one small, correct change. T12 asks for a change that the code already has. T13 asks a question. Click "Check now". [ ] pass [ ] fail
+3. Expect the header button "Judge comments · N" with N at least 5, and no "Fix · N". Expect the thread button "Fix" and "Draft replies N" still there. Press F. Expect the groups "Reviewer comments" (ticked), "Your own threads", and "Findings" (both unticked). [ ] pass [ ] fail
+4. Keep "Then propose fixes for the valid comments" ticked. Click "Judge K comments". Run `git -C <CLONE> status` meanwhile. Expect no change. Wait for the end of both steps. Expect one verdict row per comment. Expect Fix preselected on T11 and T14, Reply only on T13, and no Push back preselected anywhere. (real CLI) [ ] pass [ ] fail
+5. Click Log on the judge step and on the fix step. Expect no Edit, Write, or Agent tool in either init line. [ ] pass [ ] fail
+6. Pick Fix on T12 and on any other refused row. Click "Propose fixes for K". Expect one "Fix anyway" run for all of them, not one run per row. (real CLI) [ ] pass [ ] fail
+7. Pick Push back on T14. Enter a reason. Expect "Won't fix: <reason>" and the edits of T14 unticked. [ ] pass [ ] fail
+8. Click "Apply K fixes…" and commit in your clone. Expect one new commit with only the edits of the Fix rows. Do not push. Click Undo. Expect the clone back at the earlier head. [ ] pass [ ] fail
+9. Zero-post check. Click "Accept K replies". Expect the replies in Ready to post. Open the test pull request in Bitbucket and reload. Expect no new reply, comment, task, or resolve from you since step 2. Discard the accepted replies, or post them with the confirm only if the approval covers it. [ ] pass [ ] fail
+10. Turn the session switch on. Press F. Pick "Your session · <title>" and the session of part K step 5. Click "Judge K comments". Expect the same verdict words and row layout as in step 4. Expect only the ticked items in the session request. Expect nothing new in Bitbucket. (real CLI) [ ] pass [ ] fail
+11. Ask the second user to reply on T13. Click "Check now". Expect the T13 row "Out of date", T13 out of the batch buttons, and N one higher. [ ] pass [ ] fail
+12. Only with `judge-proof` set on the profile by hand (until G-CE-P), or after the lines become default. Judge again. Expect T10 "Not valid" with "Quote found at path:line", Push back preselected, an unaccepted push-back draft, and no edit. Expect each row without a found quote to show "Proof not found" and no choice. Open the cited file at the head and check each quote by eye. (real CLI) [ ] pass [ ] fail
+13. Open a pull request where you are a reviewer. Expect no "Judge comments" button. If a live task pull request exists, open it and expect its Task view with "Sort the comments". [ ] pass [ ] fail
+14. Delete T10 to T14 in Bitbucket by hand. Discard the remaining drafts. [ ] pass [ ] fail
+
 ## H. Record
 
 - The build commit from the startup line.
@@ -297,6 +316,7 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 - The judgement chip of each thread T1 to T7.
 - For each fix run: the proposed edits and the skipped edits. This gives the rate of dropped edits.
 - From part J: the reason that the fix run gave for T9 in step 4.
+- From part P: the verdict of each row T10 to T14, the count of found and missing proofs from step 12, and the Bitbucket check of step 9. Record no text.
 - From part K: the item count and the size of the copy, the count of entries per verdict, and the count of skipped rows. From steps 14 to 17: the count of listed sessions, the size and the token estimate of the picked session, the token count of the session run (hint of its time), and the count of new transcripts. Record no text and no path.
 - From part L: the gate lines of steps 2 and 4. Update U62 to U67 in integration-check.md.
 - From part N: the result of each step and the `src` path form of step 4. Update U75 to U81 in integration-check.md.
