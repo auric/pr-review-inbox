@@ -304,6 +304,12 @@ test("a push-back stop: Send decisions needs a choice, the second opinion advise
   await form.getByRole("button", { name: "Ask for a second opinion" }).click();
   await expect(form.getByRole("button", { name: "Getting a second opinion…" })).toBeDisabled();
   await expect(form.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  // The run log of the working run shows its tool call.
+  await form.getByRole("button", { name: "Run log" }).click();
+  const runLog = page.getByRole("dialog", { name: "Second opinion run log" });
+  await expect(runLog.getByRole("list", { name: "Tool calls" })).toContainText("**/*", { timeout: 60_000 });
+  await page.keyboard.press("Escape");
+  await expect(runLog).toHaveCount(0);
   const advice = form.locator("[data-advice]");
   await expect(advice).toHaveText(/^Second opinion: Fix it anyway — Echo: the code still shows point \d+\. README\.md:1$/, {
     timeout: 120_000,
@@ -311,6 +317,17 @@ test("a push-back stop: Send decisions needs a choice, the second opinion advise
   await expect(form.getByRole("button", { name: "Ask for a second opinion" })).toBeEnabled();
   for (const r of await form.getByRole("radio").all()) await expect(r).not.toBeChecked();
   await expect(primary(page)).toHaveText("Send decisions");
+  // The Log tab row of the ended run opens the same run log.
+  await page.getByRole("tab", { name: "Log" }).click();
+  await page
+    .getByRole("list", { name: "Second opinions, newest first" })
+    .getByRole("listitem")
+    .first()
+    .getByRole("button", { name: "Run log" })
+    .click();
+  await expect(runLog.getByRole("list", { name: "Tool calls" })).toContainText("**/*");
+  await page.keyboard.press("Escape");
+  await expect(runLog).toHaveCount(0);
 
   // 4. Accept the push-back against the advice: the point closes, and the part goes on to ready.
   await form.getByRole("radio", { name: /^Accept the push-back/ }).check();

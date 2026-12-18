@@ -263,6 +263,7 @@ Claude can decline to fix a point of its own review. It gives a reason and a pro
 - "Ask for a second opinion" starts one read-only Claude run. It reads the change, the task, and the plan, and judges all open push-backs of the part.
 - The advice shows under each push-back, for example "Second opinion: Fix it anyway — <reason>", with its proof. It never picks an option, and you still decide.
 - While it runs, the button shows "Getting a second opinion…", and Stop ends it. When it fails, the form shows the reason and "Try again".
+- "Run log" next to the button shows what Claude read, while it runs and after it ends.
 - You can send your decisions while it runs. The Log tab lists each second opinion with its run log and usage.
 
 ### Let Claude find a fix

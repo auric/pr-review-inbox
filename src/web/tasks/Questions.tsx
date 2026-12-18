@@ -6,7 +6,7 @@
 // after the user changes a choice.
 // The answered questions of earlier rounds show below as a read-only list. A push-back form can ask for a second opinion
 // (pushback.md section 6.23.12). The advice shows under each push-back and never picks an option.
-import { Check, Copy, Download, LoaderCircle, TriangleAlert } from "lucide-react";
+import { Check, Copy, Download, LoaderCircle, ScrollText, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +55,7 @@ export type AdviceProps = {
   error: string | null;
   onStart: (part: number) => void;
   onStop: (run: number) => void;
+  onRunLog: (run: number) => void;
 };
 
 export const ADVICE_LABEL = { accept: "Accept the push-back", fix: "Fix it anyway" } as const;
@@ -210,7 +211,16 @@ export function QuestionsForm(props: {
 }
 
 // One "Ask for a second opinion" per part with open push-backs, with the state of its newest current run.
-function SecondOpinion({ questions, partOf, runs, pending, error, onStart, onStop }: AdviceProps & { questions: TaskQuestionDto[] }) {
+function SecondOpinion({
+  questions,
+  partOf,
+  runs,
+  pending,
+  error,
+  onStart,
+  onStop,
+  onRunLog,
+}: AdviceProps & { questions: TaskQuestionDto[] }) {
   const parts = [...new Set(questions.flatMap((q) => (q.point === null ? [] : [partOf(q)])).filter((p): p is number => p !== null))];
   if (!parts.length) return null;
   return (
@@ -228,6 +238,12 @@ function SecondOpinion({ questions, partOf, runs, pending, error, onStart, onSto
             {running && run && (
               <Button type="button" variant="ghost" disabled={pending} onClick={() => onStop(run.run)}>
                 Stop
+              </Button>
+            )}
+            {run && (
+              <Button type="button" variant="ghost" onClick={() => onRunLog(run.run)}>
+                <ScrollText aria-hidden data-icon="inline-start" />
+                Run log
               </Button>
             )}
             {failed && (

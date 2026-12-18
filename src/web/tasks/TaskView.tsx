@@ -956,6 +956,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         tracker={trackerName}
         onMove={setMoving}
         onHold={setHold}
+        onRunLog={(r) => setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 })}
       />
 
       <Assumptions t={t} runner={runner} />
@@ -1116,6 +1117,7 @@ function Content(props: {
   tracker: string;
   onMove: (issue: { key: string; status: string | null }) => void;
   onHold: (reason: string | null) => void;
+  onRunLog: (run: number) => void;
 }) {
   const { t, runner, screen, busy, part } = props;
   const advice = useAdvice(t.id);
@@ -1200,6 +1202,7 @@ function Content(props: {
                     error: (advice.start.error ?? advice.stop.error)?.message ?? null,
                     onStart: (p) => advice.start.mutate(p),
                     onStop: (r) => advice.stop.mutate(r),
+                    onRunLog: props.onRunLog,
                   }
                 : undefined
             }
