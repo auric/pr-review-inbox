@@ -13,16 +13,27 @@ import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import type { FetchState } from "../../src/server/context/fetch-machine";
 import { createJiraSource } from "../../src/server/context/jira";
+import type { ContextErrorKind } from "../../src/server/context/source";
 import {
+  ATTEMPTS,
   autoFetch,
   due,
   type FetchRow,
   fetchGen,
   fetchStates,
+  gate,
+  jiraSaved,
+  type KeyRow,
+  keyRows,
   MAX_KEYS,
+  PAUSES_MS,
   plan,
+  RETRY,
+  type RetryEvent,
+  type RetryPhase,
   readIssue,
   readLinked,
+  retryStep,
   STICKY,
   type TaskFetchDto,
   WINDOW_MS,
@@ -154,13 +165,30 @@ describe("due(): the start table of section 4.4", () => {
       for (const k of KINDS.filter((x) => !REFRESH.includes(x) && !MISSING.includes(x)))
         expect({ k, start: due(r, k, NOW) }).toEqual({ k, start: false });
     });
+
+  // jira-wait-attachments.md section 2, the due() table with the wait flag: a failed key with another kind starts at once; every other
+  // row is as without the flag.
+  for (const [name, r, refresh, missing] of [
+    ...cases,
+    ...OTHER.map((k): [string, FetchRow, boolean, boolean] => [`failed ${k} 0 ms ago`, row("failed", 0, k), false, false]),
+  ]) {
+    const now = r.state === "failed" && r.kind !== null && !STICKY.has(r.kind);
+    test(`with the wait flag, ${name}: ${now ? "every reading run kind starts at once" : "as without the flag"}`, () => {
+      for (const k of REFRESH) expect({ k, start: due(r, k, NOW, true) }).toEqual({ k, start: now || refresh });
+      for (const k of MISSING) expect({ k, start: due(r, k, NOW, true) }).toEqual({ k, start: now || missing });
+      for (const k of KINDS.filter((x) => !REFRESH.includes(x) && !MISSING.includes(x)))
+        expect({ k, start: due(r, k, NOW, true) }).toEqual({ k, start: false });
+    });
+  }
 });
 
 describe("plan(): the key choice of section 3.2 (AC-JC4)", () => {
   const NOW = 100 * WINDOW_MS;
-  // In pr_task order: skipped, sticky failure, task-owned, an invalid key, fresh text, no text, an old timeout, no text, old text.
+  const NONE = ["ABC-10", "ABC-11", "ABC-12", "ABC-13", "ABC-14", "ABC-15"];
+  // In pr_task order: skipped, sticky failure, task-owned, an invalid key, fresh text, no text, an old timeout, no text, old text, then
+  // 6 keys without text. So 11 keys are eligible.
   function mixed() {
-    const keys = ["ABC-1", "ABC-2", "ABC-3", "abc-4", "ABC-5", "ABC-6", "ABC-7", "ABC-8", "ABC-9"];
+    const keys = ["ABC-1", "ABC-2", "ABC-3", "abc-4", "ABC-5", "ABC-6", "ABC-7", "ABC-8", "ABC-9", ...NONE];
     const { db, pr } = dbWith(keys);
     const fetchRow = (key: string, state: string, kind: string | null, at: number) =>
       db
@@ -178,23 +206,36 @@ describe("plan(): the key choice of section 3.2 (AC-JC4)", () => {
     return { db, pr };
   }
 
-  test("the first 3 eligible keys in pr_task order; skipped, sticky, task-owned, and invalid keys do not count; fresh text uses a slot", () => {
+  test("the first 10 eligible keys in pr_task order; skipped, sticky, task-owned, and invalid keys do not count; fresh text uses a slot", () => {
     const { db, pr } = mixed();
-    expect(MAX_KEYS).toBe(3);
-    for (const k of REFRESH) expect(plan(db, pr, k, NOW)).toEqual({ due: ["ABC-6", "ABC-7"], capped: ["ABC-8"] });
-    for (const k of MISSING) expect(plan(db, pr, k, NOW)).toEqual({ due: ["ABC-6", "ABC-7"], capped: ["ABC-8"] });
+    expect(MAX_KEYS).toBe(10);
+    const read = NONE.slice(0, 5);
+    for (const k of REFRESH)
+      expect(plan(db, pr, k, NOW)).toEqual({ due: ["ABC-6", "ABC-7", "ABC-8", "ABC-9", ...read], capped: ["ABC-15"] });
+    for (const k of MISSING) expect(plan(db, pr, k, NOW)).toEqual({ due: ["ABC-6", "ABC-7", "ABC-8", ...read], capped: ["ABC-15"] });
     for (const k of ["session", "interview", "spec", "implement"] as const) expect(plan(db, pr, k, NOW)).toEqual({ due: [], capped: [] });
     db.close();
   });
 
   test("Clear, then Fetch: the key leaves the eligible list and comes back", () => {
-    const { db, pr } = dbWith(["ABC-1", "ABC-2", "ABC-3", "ABC-4"]);
-    expect(plan(db, pr, "review", NOW)).toEqual({ due: ["ABC-1", "ABC-2", "ABC-3"], capped: ["ABC-4"] });
+    const keys = Array.from({ length: 11 }, (_, i) => `ABC-${i + 1}`);
+    const { db, pr } = dbWith(keys);
+    expect(plan(db, pr, "review", NOW)).toEqual({ due: keys.slice(0, 10), capped: ["ABC-11"] });
     expect(writeFetch(db, pr, "ABC-1", { type: "MANUAL_OK", issue: ISSUE("ABC-1") }, NOW)).toBe("fetched");
     expect(writeFetch(db, pr, "ABC-1", { type: "CLEAR" }, NOW)).toBe("skipped");
-    expect(plan(db, pr, "review", NOW)).toEqual({ due: ["ABC-2", "ABC-3", "ABC-4"], capped: [] });
+    expect(plan(db, pr, "review", NOW)).toEqual({ due: keys.slice(1), capped: [] });
     expect(writeFetch(db, pr, "ABC-1", { type: "MANUAL_OK", issue: ISSUE("ABC-1") }, NOW)).toBe("fetched");
-    expect(plan(db, pr, "review", NOW + WINDOW_MS)).toEqual({ due: ["ABC-1", "ABC-2", "ABC-3"], capped: ["ABC-4"] });
+    expect(plan(db, pr, "review", NOW + WINDOW_MS)).toEqual({ due: keys.slice(0, 10), capped: ["ABC-11"] });
+    db.close();
+  });
+
+  test("the wait flag reads the failed key at once, and the other keys as before", () => {
+    const { db, pr } = mixed();
+    db.query("UPDATE task_fetch SET at = $at WHERE key = 'ABC-7'").run({ at: NOW - 1 });
+    expect(plan(db, pr, "review", NOW).due).not.toContain("ABC-7");
+    const read = NONE.slice(0, 5);
+    expect(plan(db, pr, "review", NOW, true)).toEqual({ due: ["ABC-6", "ABC-7", "ABC-8", "ABC-9", ...read], capped: ["ABC-15"] });
+    expect(plan(db, pr, "ask", NOW, true)).toEqual({ due: ["ABC-6", "ABC-7", "ABC-8", ...read], capped: ["ABC-15"] });
     db.close();
   });
 });
@@ -275,7 +316,8 @@ describe("autoFetch()", () => {
   });
 
   test("section 4.6: an unreadable CA file gives ca and no read; the capped keys come back with Jira", async () => {
-    const { db, pr } = dbWith(["ABC-1", "ABC-2", "ABC-3", "ABC-4", "ABC-5"]);
+    const keys = Array.from({ length: 12 }, (_, i) => `ABC-${i + 1}`);
+    const { db, pr } = dbWith(keys);
     const lines: string[] = [];
     const spy = spyOn(console, "log").mockImplementation((...l: unknown[]) => void lines.push(l.map(String).join(" ")));
     try {
@@ -291,12 +333,9 @@ describe("autoFetch()", () => {
     }
     expect(lines).toEqual(["Jira task read: cannot read the Jira CA file."]);
     expect(jira.requests).toEqual([]);
-    expect(fetchStates(db, pr).map((r) => r.state)).toEqual(["none", "none", "none", "none", "none"]);
+    expect(fetchStates(db, pr).map((r) => r.state)).toEqual(keys.map(() => "none"));
     const a = await autoFetch(db, pr, "review", deps(db));
-    expect({ capped: a.capped, keys: a.reads.map((r) => r.key) }).toEqual({
-      capped: ["ABC-4", "ABC-5"],
-      keys: ["ABC-1", "ABC-2", "ABC-3"],
-    });
+    expect({ capped: a.capped, keys: a.reads.map((r) => r.key) }).toEqual({ capped: ["ABC-11", "ABC-12"], keys: keys.slice(0, 10) });
     await within(Promise.all(a.reads.map((r) => r.done)));
     db.close();
   });
@@ -380,6 +419,274 @@ describe("autoFetch()", () => {
   });
 });
 
+// docs/plans/review-v2/jira-wait-attachments.md section 2: the run waits for the task.
+describe("autoFetch() with the wait flag", () => {
+  const waiting = (ms = 60_000, cancelled = () => false) => ({ ends: Date.now() + ms, cancelled, pausesMs: [5, 10] });
+  // Answers the first GETs of path with these statuses, then as before.
+  function answers(path: string, ...statuses: number[]) {
+    const k = route("GET", path);
+    const inner = jira.routes[k];
+    jira.routes[k] = async (req) => {
+      const status = statuses.shift();
+      if (status !== undefined) return { status, body: { errorMessages: ["BODY-CANARY"] } };
+      return typeof inner === "function" ? inner(req) : (inner ?? { status: 404, body: null });
+    };
+  }
+
+  test("AC-JW2: the issue answers 503, 503, then 200: 3 issue GETs, and the text is stored", async () => {
+    answers(ISSUE_PATH, 503, 503);
+    const { db, pr } = dbWith();
+    const a = await autoFetch(db, pr, "review", deps(db), undefined, waiting());
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "fetched", kind: null });
+    expect(jira.count("GET", ISSUE_PATH)).toBe(3);
+    expect(JSON.parse(text(db, ISSUE_KEY)?.json ?? "{}")).toMatchObject({ key: ISSUE_KEY });
+    expect(fetchStates(db, pr)[0]?.state).toBe("fetched");
+    db.close();
+  });
+
+  test("AC-JW6: a read less than 5 min after a timeout reads Jira again with the wait flag, and not without it", async () => {
+    const { db, pr } = dbWith();
+    const held = hold(ISSUE_PATH);
+    const slow = { db: () => db, jira: async () => createJiraSource({ baseUrl: jira.url, token: JIRA_TOKEN, timeoutMs: 50 }) };
+    const first = await autoFetch(db, pr, "review", slow);
+    expect(await within(first.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "timeout" });
+    held.release();
+    for (const k of [...REFRESH, ...MISSING]) expect((await autoFetch(db, pr, k, deps(db))).reads).toEqual([]);
+    expect(jira.count("GET", ISSUE_PATH)).toBe(1);
+    const second = await autoFetch(db, pr, "ask", deps(db), undefined, waiting());
+    expect(second.reads.map((r) => r.key)).toEqual([ISSUE_KEY]);
+    expect(await within(second.reads[0]?.done as Promise<unknown>)).toEqual({ state: "fetched", kind: null });
+    expect(jira.count("GET", ISSUE_PATH)).toBe(2);
+    db.close();
+  });
+
+  test("the numbers: 3 attempts, pauses of 2 s and 4 s, retries for timeout, network, rate, and server only", () => {
+    expect({ ATTEMPTS, PAUSES_MS, RETRY: [...RETRY].sort() }).toEqual({
+      ATTEMPTS: 3,
+      PAUSES_MS: [2_000, 4_000],
+      RETRY: ["network", "rate", "server", "timeout"],
+    });
+  });
+
+  test("AC-JW1: without the wait flag a 503 gets one GET and stores failed", async () => {
+    answers(ISSUE_PATH, 503, 503);
+    const { db, pr } = dbWith();
+    const a = await autoFetch(db, pr, "review", deps(db));
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    expect(jira.count("GET", ISSUE_PATH)).toBe(1);
+    db.close();
+  });
+
+  test("three server errors: 3 GETs, then failed; not_found gets one GET; each attempt reads the Jira settings again", async () => {
+    answers(ISSUE_PATH, 500, 502, 500, 500);
+    const { db, pr } = dbWith();
+    let calls = 0;
+    const counted = {
+      db: () => db,
+      jira: async () => {
+        calls++;
+        return source();
+      },
+    };
+    const a = await autoFetch(db, pr, "review", counted, undefined, waiting());
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "server" });
+    expect([jira.count("GET", ISSUE_PATH), calls]).toEqual([3, 3]);
+    const other = dbWith(["ABC-77"]);
+    const b = await autoFetch(other.db, other.pr, "review", deps(other.db), undefined, waiting());
+    expect(await within(b.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "not_found" });
+    expect(jira.count("GET", "/rest/api/2/issue/ABC-77")).toBe(1);
+    db.close();
+    other.db.close();
+  });
+
+  test("no read starts after the deadline: a pause that ends after it, and a deadline during the pause", async () => {
+    answers(ISSUE_PATH, 503, 503, 503, 503);
+    const { db, pr } = dbWith();
+    const a = await autoFetch(db, pr, "review", deps(db), undefined, { ...waiting(1_000), pausesMs: [5_000, 5_000] });
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    expect(jira.count("GET", ISSUE_PATH)).toBe(1);
+    // A 10 s pause: done resolves within 5 s only because the deadline ends the pause.
+    const until = new AbortController();
+    const b = await autoFetch(db, pr, "review", deps(db), until.signal, { ...waiting(), pausesMs: [10_000, 10_000] });
+    await within(
+      (async () => {
+        while (jira.count("GET", ISSUE_PATH) < 2) await Bun.sleep(5);
+      })(),
+    );
+    // The 503 answer reaches the loop well within 100 ms, so the abort comes during the pause.
+    await Bun.sleep(100);
+    until.abort();
+    expect(await within(b.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    await Bun.sleep(50);
+    expect(jira.count("GET", ISSUE_PATH)).toBe(2);
+    db.close();
+  });
+
+  test("AC-JW7: no read starts after Cancel", async () => {
+    answers(ISSUE_PATH, 503, 503, 503);
+    const { db, pr } = dbWith();
+    let cancelled = false;
+    const k = route("GET", ISSUE_PATH);
+    const inner = jira.routes[k];
+    jira.routes[k] = async (req) => {
+      cancelled = true;
+      return typeof inner === "function" ? inner(req) : { status: 404, body: null };
+    };
+    const a = await autoFetch(
+      db,
+      pr,
+      "review",
+      deps(db),
+      undefined,
+      waiting(60_000, () => cancelled),
+    );
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    await Bun.sleep(50);
+    expect(jira.count("GET", ISSUE_PATH)).toBe(1);
+    db.close();
+  });
+
+  test("each new read takes the generation after a Jira settings save, so its failure writes a failed row", async () => {
+    answers(ISSUE_PATH, 503, 503, 503);
+    const { db, pr } = dbWith();
+    const held = hold(ISSUE_PATH);
+    const a = await autoFetch(db, pr, "review", deps(db), undefined, waiting());
+    await within(held.started);
+    jiraSaved(db);
+    held.release();
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    expect(jira.count("GET", ISSUE_PATH)).toBe(3);
+    expect(fetchStates(db, pr)).toEqual([{ key: ISSUE_KEY, state: "failed", kind: "rate", at: expect.any(Number) }]);
+    db.close();
+  });
+
+  test("Jira settings that are gone at a new read end the retries", async () => {
+    answers(ISSUE_PATH, 503, 503);
+    const { db, pr } = dbWith();
+    let calls = 0;
+    const once = { db: () => db, jira: async () => (calls++ === 0 ? source() : null) };
+    const a = await autoFetch(db, pr, "review", once, undefined, waiting());
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "failed", kind: "rate" });
+    expect([jira.count("GET", ISSUE_PATH), calls]).toEqual([1, 2]);
+    db.close();
+  });
+
+  test("Skip during a read ends the retries", async () => {
+    answers(ISSUE_PATH, 503, 503, 503);
+    const { db, pr } = dbWith();
+    const held = hold(ISSUE_PATH);
+    const a = await autoFetch(db, pr, "review", deps(db), undefined, waiting());
+    await within(held.started);
+    expect(writeFetch(db, pr, ISSUE_KEY, { type: "CLEAR" })).toBe("skipped");
+    held.release();
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toBeNull();
+    await Bun.sleep(50);
+    expect(jira.count("GET", ISSUE_PATH)).toBe(1);
+    db.close();
+  });
+
+  test("a Jira settings save during a read does not end the retries; the next read has the new generation and stores the text", async () => {
+    answers(ISSUE_PATH, 503);
+    const { db, pr } = dbWith();
+    const held = hold(ISSUE_PATH);
+    const a = await autoFetch(db, pr, "review", deps(db), undefined, waiting());
+    await within(held.started);
+    const gen = fetchGen(db);
+    jiraSaved(db);
+    held.release();
+    // The 503 of the old generation drops. The read after the pause has the new generation.
+    expect(await within(a.reads[0]?.done as Promise<unknown>)).toEqual({ state: "fetched", kind: null });
+    expect([jira.count("GET", ISSUE_PATH), fetchGen(db)]).toEqual([2, gen + 1]);
+    db.close();
+  });
+});
+
+// jira-wait-attachments.md section 2: the per-key rows of the run-start table, one test per cell. Every pair that the table does not
+// name keeps the phase and has no effect.
+describe("retryStep()", () => {
+  const PHASES: RetryPhase[] = ["read", "pause", "settled", "cancelled"];
+  const KINDS_ALL: ContextErrorKind[] = ["auth", "forbidden", "not_found", "redirect", "rate", "server", "shape", "timeout", "network"];
+  const err = (kind: ContextErrorKind, attempt: number, fits: boolean): RetryEvent => ({ type: "ERR", kind, attempt, fits });
+  const cell = (phase: RetryPhase, event: RetryEvent, next: RetryPhase, effect: ReturnType<typeof retryStep>["effect"]) =>
+    expect({ phase, event, ...retryStep(phase, event) }).toEqual({ phase, event, next, effect });
+
+  test("read, OK: settled, AUTO_OK write", () => cell("read", { type: "OK" }, "settled", "AUTO_OK"));
+
+  test("read, ERR timeout, network, rate, or server; attempt < 3; the pause fits: pause, AUTO_ERR write", () => {
+    for (const k of RETRY) for (const n of [1, 2]) cell("read", err(k, n, true), "pause", "AUTO_ERR");
+  });
+
+  test("read, ERR of another kind, or attempt 3, or no time left: settled, AUTO_ERR write", () => {
+    for (const k of KINDS_ALL.filter((x) => !RETRY.has(x))) for (const n of [1, 2, 3]) cell("read", err(k, n, true), "settled", "AUTO_ERR");
+    for (const k of RETRY) cell("read", err(k, 3, true), "settled", "AUTO_ERR");
+    for (const k of KINDS_ALL) for (const n of [1, 2, 3]) cell("read", err(k, n, false), "settled", "AUTO_ERR");
+  });
+
+  test("pause, the pause ends: read, a new readShared", () => cell("pause", { type: "PAUSE_END" }, "read", "read"));
+
+  test("read or pause, deadline: settled; an open read writes later", () => {
+    cell("read", { type: "DEADLINE" }, "settled", null);
+    cell("pause", { type: "DEADLINE" }, "settled", null);
+  });
+
+  test("any phase, Cancel: cancelled, no new read", () => {
+    for (const p of PHASES) cell(p, { type: "CANCEL" }, "cancelled", null);
+  });
+
+  test("the other pairs change nothing", () => {
+    const named = new Set(["read OK", "read ERR", "read DEADLINE", "pause PAUSE_END", "pause DEADLINE"]);
+    const events: RetryEvent[] = [{ type: "OK" }, err("rate", 1, true), { type: "PAUSE_END" }, { type: "DEADLINE" }];
+    for (const p of PHASES) for (const e of events) if (!named.has(`${p} ${e.type}`)) cell(p, e, p, null);
+  });
+});
+
+// jira-wait-attachments.md section 2: the gate rows of the run-start table.
+describe("gate()", () => {
+  const key = (k: string, state: FetchState, more: Partial<KeyRow> = {}): KeyRow => ({
+    key: k,
+    owned: false,
+    state,
+    kind: null,
+    at: null,
+    fetchedAt: state === "fetched" || state === "refreshFailed" ? 1 : null,
+    ...more,
+  });
+
+  test("no required key: the run goes on", () => {
+    expect(gate([])).toBeNull();
+    expect(gate([key("abc-1", "none"), key("ABC-2", "skipped"), key("ABC-3", "none", { owned: true })])).toBeNull();
+  });
+
+  test("each required key has text, a failed refresh and a sticky kind included: the run goes on", () => {
+    expect(
+      gate([
+        key("ABC-1", "fetched"),
+        key("ABC-2", "refreshFailed", { kind: "not_found" }),
+        key("ABC-3", "refreshFailed", { kind: "timeout" }),
+      ]),
+    ).toBeNull();
+  });
+
+  test("a required key has no text: the run stops on the first such key, with the kind of its failed read", () => {
+    expect(gate([key("ABC-1", "fetched"), key("ABC-2", "none"), key("ABC-3", "failed", { kind: "auth" })])).toEqual({
+      key: "ABC-2",
+      kind: null,
+    });
+    expect(gate([key("ABC-1", "skipped"), key("ABC-3", "failed", { kind: "not_found" })])).toEqual({ key: "ABC-3", kind: "not_found" });
+    expect(gate([key("ABC-3", "failed", { kind: "timeout" })])).toEqual({ key: "ABC-3", kind: "timeout" });
+  });
+
+  test("only the first 10 required keys count; keyRows reads them in pr_task order", () => {
+    const keys = Array.from({ length: 11 }, (_, i) => `ABC-${i + 1}`);
+    const { db, pr } = dbWith(keys);
+    for (const k of keys.slice(0, 10)) writeFetch(db, pr, k, { type: "MANUAL_OK", issue: ISSUE(k) });
+    expect(gate(keyRows(db, pr))).toBeNull();
+    writeFetch(db, pr, "ABC-1", { type: "CLEAR" });
+    expect(gate(keyRows(db, pr))).toEqual({ key: "ABC-11", kind: null });
+    db.close();
+  });
+});
+
 // Section 3.7: the full reads of Duplicate and Cloners issues.
 describe("readLinked() and readIssue()", () => {
   const rel = (k: string, name: string | null, text = "rel") => ({
@@ -440,18 +747,42 @@ describe("readLinked() and readIssue()", () => {
     expect(r.linkedFull?.map((l) => [l.relation, l.key])).toEqual([["clone", "ABC-53"]]);
   });
 
-  test("an until that aborted before the linked reads sends no linked request; the issue read still ends", async () => {
+  test("an until that aborted before the linked and parent reads sends no such request; the issue read still ends", async () => {
     jira.addFullIssue("ABC-17");
     const until = new AbortController();
     until.abort();
     const { value, lines } = await logged(() => readIssue(source(), "ABC-17", until.signal));
     expect(value.key).toBe("ABC-17");
     expect(value.linkedFull).toBeUndefined();
-    expect(["ABC-33", "ABC-34"].map((k) => jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([0, 0]);
+    // jira-wait-attachments.md section 2: the field stays absent, so a later run reads the parent.
+    expect("parentIssue" in value).toBe(false);
+    expect(["ABC-30", "ABC-33", "ABC-34"].map((k) => jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([0, 0, 0]);
     expect(lines).toEqual([
+      "Jira parent read of ABC-17 not read in time",
       "Jira linked read of ABC-33 for ABC-17 not read in time",
       "Jira linked read of ABC-34 for ABC-17 not read in time",
     ]);
+  });
+
+  test("the deadline: a parent read that is still open when until aborts leaves the field absent, and readIssue ends", async () => {
+    jira.addFullIssue("ABC-17");
+    const held = hold("/rest/api/2/issue/ABC-30");
+    try {
+      const until = new AbortController();
+      const read = logged(() => readIssue(source(), "ABC-17", until.signal));
+      await within(held.started);
+      until.abort();
+      const { value, lines } = await within(read);
+      expect(value.key).toBe("ABC-17");
+      expect("parentIssue" in value).toBe(false);
+      expect(lines).toContain("Jira parent read of ABC-17 not read in time");
+    } finally {
+      held.release();
+    }
+    // A failed parent read without the deadline stores null, as before.
+    jira.routes[route("GET", "/rest/api/2/issue/ABC-30")] = { status: 500, body: null };
+    const { value } = await logged(() => readIssue(source(), "ABC-17", new AbortController().signal));
+    expect(value.parentIssue).toBeNull();
   });
 
   test("a failed linked read logs one line without the answer text and leaves that issue out", async () => {
@@ -469,11 +800,16 @@ describe("readLinked() and readIssue()", () => {
     try {
       const s = source();
       const reads = new Map<string, Promise<unknown>>();
-      const counted = { ...s, fetchLinked: (k: string) => reads.set(k, s.fetchLinked(k)).get(k) as ReturnType<typeof s.fetchLinked> };
+      const counted = {
+        ...s,
+        fetchLinked: (k: string) => reads.set(k, s.fetchLinked(k)).get(k) as ReturnType<typeof s.fetchLinked>,
+        fetchParent: (k: string) => reads.set(k, s.fetchParent(k)).get(k) as ReturnType<typeof s.fetchParent>,
+      };
       const until = new AbortController();
       const read = logged(() => readIssue(counted, "ABC-17", until.signal));
       await within(held.started);
       await within(reads.get("ABC-33") as Promise<unknown>);
+      await within(reads.get("ABC-30") as Promise<unknown>);
       until.abort();
       const { value, lines } = await within(read);
       expect(value.linkedFull?.map((l) => l.key)).toEqual(["ABC-33"]);

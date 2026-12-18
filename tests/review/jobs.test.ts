@@ -3131,16 +3131,17 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
   );
 
   test(
-    "section 4.6: the cap line names the keys after the first 3; an unreadable CA file gives one line and no request",
+    "section 4.6: the cap line names the keys after the first 10; an unreadable CA file gives one line and no request",
     async () => {
-      const keys = ["ABC-1", "ABC-2", "ABC-3", "ABC-4"];
+      const keys = Array.from({ length: 11 }, (_, i) => `ABC-${i + 1}`);
       const jira = fakeJira(...keys);
       const h = await setup({ jira: jira.url });
       for (const [i, k] of keys.slice(1).entries()) taskKey(h, k, i + 1);
       const d = await done(h);
-      expect(jiraLines(d)).toEqual(["Tasks ABC-4: not fetched. A run fetches at most 3 tasks. Fetch more in the brief."]);
-      expect(keys.map((k) => jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([1, 1, 1, 0]);
-      expect(d.run.tasks?.map((t) => t.key)).toEqual(["ABC-1", "ABC-2", "ABC-3"]);
+      expect(jiraLines(d)).toEqual(["Tasks ABC-11: not fetched. A run fetches at most 10 tasks. Fetch more in the brief."]);
+      expect(keys.map((k) => jira.count("GET", `/rest/api/2/issue/${k}`))).toEqual([...keys.slice(0, 10).map(() => 1), 0]);
+      // run-rows.ts SQL.fetched orders the keys as text, so ABC-10 comes before ABC-2.
+      expect(d.run.tasks?.map((t) => t.key)).toEqual(keys.slice(0, 10).sort());
 
       const other = fakeJira("ABC-1");
       const ca = await setup({ jira: other.url, caFile: join(DERIVED, "missing-ca.pem") });

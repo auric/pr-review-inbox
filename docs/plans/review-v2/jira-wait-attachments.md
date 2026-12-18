@@ -1,6 +1,6 @@
 # Wait for the Jira task, and include Jira attachments in PR runs
 
-Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. Nothing is built.
+Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D and WP-JW1 are built. WP-JW2, WP-JA1, WP-JW3, and WP-JW4 are not started.
 
 ## 1. Facts today
 
@@ -106,6 +106,18 @@ Failing-first tests: AC-JW2, AC-JW3, AC-JW6, AC-JA2. Files: tests/context/task-f
 4. WP-JA1 attachments core (implementer-xhigh): new src/server/context/pr-files.ts, routes.ts, migration 071 with db.ts, task-file.ts, tests. Risk: the 500 MB PR cap must count both callers.
 5. WP-JW3 run wiring for both switches (implementer-xhigh): jobs.ts and tests/review/jobs.test.ts; fixes the hard-coded 15 s text at jobs.ts:1276. Run it alone.
 6. WP-JW4 UI and user docs (implementer): profiles.ts, ReviewProfiles.tsx, JiraSettings.tsx, Brief.tsx, e2e, docs/guide/, CHANGELOG.md, screenshots.
+
+### 6.1 What WP-JW1 gives WP-JW3 (src/server/context/task-fetch.ts)
+
+- `autoFetch(db, pr, kind, settings, until, wait)`. The argument `wait: { ends, cancelled, pausesMs? }` turns the wait flag on. `ends` is the deadline in ms since the epoch: the time at which `until` aborts. `cancelled` returns true after Cancel. `pausesMs` lets tests use short pauses; absent gives `PAUSES_MS` (2 s, 4 s). Without `wait`, each key gets one read, as before.
+- With `wait`, `plan()` and `due()` read a failed key without a sticky kind at once. `retryStep()` gives each key up to `ATTEMPTS` (3) reads for the kinds in `RETRY`. `done` resolves after the last attempt, with the result of its write. The failed attempts before it write AUTO_ERR but give no `done`, so jobs.ts notifies only once per key.
+- The pause ends early when `until` aborts. Cancel is a callback and ends no pause: no read starts after the pause. jobs.ts ends its wait at once through j.abort, as today.
+- Each new attempt reads `fetchGen(db)`, `settings.db()`, and `settings.jira()` again. A null source, a throw, or another database ends the retries.
+- A write that drops with the current generation ends the retries. Causes: Skip, a key that is no longer named or is task-owned, or another database. A write that drops after a Jira settings save does not end them: the next read uses the new token.
+- `gate(keyRows(db, pr))` gives null when the run goes on. Else it gives the first required key without text and the kind of its failed read. A null kind means no failed row. Then Jira did not answer in time, Jira is not set up, or the CA file failed. jobs.ts knows which from `AutoFetch.ca` and `settings.jira()`. Call it once, after the parent wait, where jobs.ts reads tasks_json.
+- `readIssue()` leaves `parentIssue` absent when the parent read is open at the deadline. A failed parent read stores null, as before. taskParents (task-file.ts:260) reads only `parent` and not `epic`, so a late epic waits for the next read of its issue.
+- `MAX_KEYS` is 10 for every run. The cap line (jobs.ts:1309) and the eval refetch (scripts/eval/refetch-tasks.ts:84) use it.
+- The rows "all keys settled" and "parents" of the run-start table are the order of jobs.ts taskTexts. WP-JW3 builds them, with the 100 s deadline and the stop text.
 
 ## 7. Open questions
 

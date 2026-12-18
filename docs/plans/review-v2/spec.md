@@ -932,14 +932,14 @@ Eval: no eval case. The harness scores findings and reply judgements, and an ans
 ### 2.19 Jira task text at run start (docs/plans/review-v2/jira-context.md, user decisions of 2026-11-18)
 
 - The design holds the behavior, the state machine, the task.md layout, the gates, and the work packages WP-JC-D to WP-JC6.
-- The app fetches the task text at the start of each PR run, and on a Fetch click. A run fetches at most 3 keys. Review, re-review, and Explain refresh a text that is 5 min old or older. One deadline of 15 s covers all Jira reads of a run. A failed read never fails a run.
+- The app fetches the task text at the start of each PR run, and on a Fetch click. A run fetches at most 10 keys, each with its own read. Review, re-review, and Explain refresh a text that is 5 min old or older. One deadline of 15 s covers all Jira reads of a run. A failed read never fails a run. The profile switch "Wait for the Jira task" changes the last two rules (jira-context.md section 3.8, AC-JW1 to AC-JW8).
 
 1. AC-JC1. A review of a PR with key K and no text reads K before task.md is built. task.md holds the text of K.
 2. AC-JC2. Review, re-review, and Explain read again a text that is 5 min old or older. A younger text gets no request.
 3. AC-JC3. Ask, reply, Fix, and discuss send no Jira request for a key with text.
-4. AC-JC4. A run reads at most 3 keys in pr_task order. Skipped keys, sticky failures, and task-owned keys do not count.
-5. AC-JC5. A run waits at most 15 s for Jira. Cancel ends the wait at once. A late result is stored for the next run.
-6. AC-JC6. A failed read never fails a run. Coverage gets the lines of jira-context.md section 4.6.
+4. AC-JC4. A run reads at most 10 keys in pr_task order, each with its own read. Skipped keys, sticky failures, and task-owned keys do not count.
+5. AC-JC5. A run waits at most 15 s for Jira, unless the profile waits for the task. Cancel ends the wait at once. A late result is stored for the next run.
+6. AC-JC6. A failed read never fails a run, unless the profile waits for the task. Coverage gets the lines of jira-context.md section 4.6.
 7. AC-JC7. Without Jira settings, a run sends no request and adds no line.
 8. AC-JC8. Clear makes the key skipped. No automatic read changes it. Fetch ends the skip.
 9. AC-JC9. Sticky failures get no automatic retry until Fetch or a Jira settings save. Other failures retry after 5 min.
@@ -2185,6 +2185,14 @@ CREATE TABLE task_file (
 4. AC-B49. A PDF goes to runs as a file. An office file and an image over 5 MB stay listed only, and the create and the tick refuse them.
 5. AC-B50. The tests, implement, fix, and own review steps of a part get the included files, and the path check passes with them.
 6. AC-B51. The form lists the attachments with boxes, asks the policy question once, and the Attachments tab change reaches the next step (e2e).
+
+#### 6.17.6 PR runs: the Settings switch "Include Jira attachments in pull request runs" (user answers of 2026-12-18)
+
+- docs/plans/review-v2/jira-wait-attachments.md section 3 holds the design. jira-context.md section 3.9 and AC-JA1 to AC-JA6 hold the rules. This section changes no rule of task files.
+- The switch `autoAttachments` lives in Settings > Jira and is off by default. Its pairing with `askAttachments` follows the policy dialog of the PR brief.
+- With the switch on, review, re-review, Explain, and describe download the eligible files of the PR task texts. They store them in task_attachment, one file at a time, before task.md is built. Ask, reply, Fix, and discuss download nothing.
+- The PR brief and the Download route share one download function with the 500 MB PR cap. Task files keep their own folder and cap.
+- A cleared box sets `task_attachment.excluded` (migration 071), so the file stays out of later runs. With the switch off, only ticked files go to PR runs.
 
 ### 6.18 Tell Claude and Update from the base branch (design.md B22 to B27, section 10.6, user decisions of 2026-10-26)
 

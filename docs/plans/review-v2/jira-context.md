@@ -1,6 +1,6 @@
 # Jira context before a review
 
-Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5, WP-JC-E, and WP-JC6 are built. Gate JC-A ran on 2026-12-11 and failed rule 1 by one bug. The user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11 (section 10). Gate JC-B is open. REVIEW_PROMPT_VERSION does not change. On 2026-12-12 the user added the full read of Duplicate and Cloners issues (section 3.7).
+Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). WP-JC-D and WP-JC0 to WP-JC4 are on main. Gate JC-G is done. WP-JC5, WP-JC-E, and WP-JC6 are built. Gate JC-A ran on 2026-12-11 and failed rule 1 by one bug. The user shipped WP-JC5 and WP-JC6 as defaults on 2026-12-11 (section 10). Gate JC-B is open. REVIEW_PROMPT_VERSION does not change. On 2026-12-12 the user added the full read of Duplicate and Cloners issues (section 3.7). On 2026-12-18 the user approved three changes. A run reads up to 10 keys (section 3.2). The profile switch "Wait for the Jira task" waits for the text (section 3.8). A Settings switch adds Jira attachments to PR runs (section 3.9). docs/plans/review-v2/jira-wait-attachments.md holds their design.
 
 ## 1. Request and verdict
 
@@ -44,13 +44,13 @@ Status: design of 2026-11-18. Approved by the user on 2026-11-18 (section 10). W
 - Review, re-review, and Explain refresh text that is older than 5 minutes.
 - Ask, reply, Fix, and discuss fetch only keys without text. They are short interactive runs.
 - The reads start before the `claude auth status` check. So the wait overlaps with work that the run does anyway.
-- One deadline of 15 s covers all Jira reads of a run, the parent reads included.
+- One deadline of 15 s covers all Jira reads of a run, the parent reads included. With "Wait for the Jira task" on, the deadline is 100 s (section 3.8).
 
-### 3.2 Which keys: the first 3 eligible keys in pr_task order
+### 3.2 Which keys: the first 10 eligible keys in pr_task order
 
 - Order: pr_task.ord, so branch keys come first, then title keys, then description keys.
 - Eligible: a valid key that is not skipped, has no sticky failure, and no Build task reads from this PR.
-- Cap: 3 keys. The other keys without text get one coverage line. Keys with text from a Fetch click still go to the run.
+- Cap: 10 keys (`MAX_KEYS`, user answer of 2026-12-18; it was 3). Each key gets its own read, in parallel. The other keys without text get one coverage line. Keys with text from a Fetch click still go to the run.
 - Noise keys such as `UTF-8` fail once with not_found. not_found is sticky, so the key leaves the eligible list.
 - The rule allow-list (dto.ts:103) restricts keys to the user's projects. No new setting.
 - Rejected: a Jira project list. GET /rest/api/2/project is deprecated on Cloud, and a 404 gives the same result.
@@ -107,6 +107,26 @@ Caps (jira.ts CAPS):
 - Always on. No switch, no REVIEW_PROMPT_VERSION change, and no PROFILES_VERSION change. The change shipped without a paid gate (user decision of 2026-12-12).
 - eval:refetch-tasks cuts the comments of these issues at the case head, as it does for the task key.
 
+### 3.8 Wait for the Jira task (profile switch `waitJira`, default off, user answers of 2026-12-18)
+
+- Scope: review, re-review, Explain, describe, Ask, reply, Fix, and discuss. Session consult and task runs are out of scope.
+- Required keys: the first 10 valid keys that are not skipped and not task-owned. Sticky keys stay required. A stored text counts, at any age.
+- One deadline of 100 s covers all Jira reads of the run. Timeout, network, rate, and server errors give a key up to 3 reads. The pauses are 2 s and 4 s. Other kinds get no second read. No read starts after the deadline or after Cancel.
+- `due()` reads a failed key without a sticky kind at once, without the 5 min window (section 4.4).
+- A parent read that is open at the deadline leaves `parentIssue` absent, so a later run reads it. This holds with the switch off too.
+- After the parent wait, `gate()` reads the stored rows once. A required key without text stops the run as failed, with the stop text of section 4.6. No workspace and no CLI start.
+- No key in the PR: no wait, no stop, no line.
+- jira-wait-attachments.md section 2 holds the run-start table, the `due()` table, and the WP-JW1 interface (section 6.1).
+
+### 3.9 Jira attachments in PR runs (Settings switch `autoAttachments`, default off, user answer of 2026-12-18)
+
+- Place: Settings > Jira, "Include Jira attachments in pull request runs". Turning it on while `askAttachments` is on asks the policy question first. Turning `askAttachments` on turns this switch off.
+- Review, re-review, Explain, and describe download each eligible file of the task texts once. They download one file at a time, inside the run caps and the Jira deadline. Ask, reply, Fix, and discuss download nothing and get the stored files.
+- Eligible: images and PDFs up to 5 MB, and text files up to 1 MB. `includer()` gives the order and the caps. A stored file sends no request. A failed download logs one line, and coverage counts the files that the run did not get.
+- A cleared box keeps a file out of later runs (column `task_attachment.excluded`). With the switch off, only ticked files go to runs, as before.
+- The prompt text does not change. The eval cannot measure the switch.
+- jira-wait-attachments.md section 3 holds the design.
+
 ## 4. Design
 
 ### 4.1 Fetch flow at run start
@@ -115,7 +135,7 @@ Caps (jira.ts CAPS):
 2. autoFetch reads pr_task, task_context, task_fetch, and task (origin_pr, key) rows. It picks the keys (section 3.2) and applies `due()` (section 4.4).
 3. Each due key gets one shared read: the issue, then the parent or epic and the Duplicate and Cloners issues of section 3.7, in parallel. A map of in-flight reads by key and JIRA_SAVED count keeps one Jira read per key at a time. Runs and the POST route share it. A read after a Jira settings save starts anew (section 4.4).
 4. A write follows each read, per (pr, key). The write applies the machine event in one transaction (section 4.4). The write goes to the database of the read start. If settings changed the database, the write drops the result.
-5. steps() waits for the reads, at most 15 s from their start. A new j.abort makes Cancel end the wait at once.
+5. steps() waits for the reads, at most 15 s from their start (100 s with the wait switch, section 3.8). A new j.abort makes Cancel end the wait at once.
 6. steps() updates review_run.tasks_json with the current rows (new SQL `setTasks` in run-rows.ts).
 7. The parent wait (taskParents) gets the rest of the same 15 s.
 8. task.md is built from the rows as they are now. A later result goes to the next run.
@@ -185,6 +205,7 @@ Start of an automatic read, `due()` (a pure function with its own table test):
 | skipped | no | no |
 
 - Sticky kinds: auth, forbidden, not_found, redirect. Other kinds: rate, server, shape, timeout, network.
+- With the wait flag (section 3.8), "failed, other kind" starts at once in both columns. Every other row stays as above.
 - A key that a Build task reads from this PR never starts an automatic read.
 - An error that is not a ContextError counts as kind server. The log gets its name only.
 
@@ -203,8 +224,10 @@ Start of an automatic read, `due()` (a pure function with its own table test):
 
 - A failed read of this run, no text: "Task <KEY>: not fetched. <FAILED[kind]>"
 - A failed refresh: "Task <KEY>: the run used the text fetched <date>. The refresh failed. <FAILED[kind]>"
-- Deadline: "Task <KEY>: Jira did not answer in 15 s. The next run gets the text if it arrives."
-- Cap: "Tasks <KEYS>: not fetched. A run fetches at most 3 tasks. Fetch more in the brief."
+- Deadline: "Task <KEY>: Jira did not answer in 15 s. The next run gets the text if it arrives." With the wait switch, the line names 100 s.
+- Cap: "Tasks <KEYS>: not fetched. A run fetches at most 10 tasks. Fetch more in the brief."
+- Stop (wait switch): "This profile needs the Jira task text. The run has none. Task <KEY>: <reason>. Start the run again, or click Fetch on the task chip. If the key is no task, skip it." The reason is FAILED[kind], "Jira did not answer in 100 s.", "Set up Jira in Settings first.", or "The app cannot read the Jira CA file."
+- Attachments (attachments switch): "Attachments: <n> files not downloaded. The next run tries again."
 - CA file: "Task text: not fetched. The app cannot read the Jira CA file."
 - Parent deadline (jiraFamily on): "Parent <KEY>: not read in time."
 - No line for Jira not set up, for skipped keys, or for sticky failures of earlier runs. The chips show them.
@@ -255,7 +278,7 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
 ### Gate JC-A: eval (user)
 
 - A finder replay cannot show a context change. So the gate runs live finder runs on the local set.
-- Data: `scripts/eval/refetch-tasks.ts` (WP-JC-E) reads the case files and fetches the first 3 keys of each case with the user's Jira, read only. It writes `tasks-overlay.json` beside the set. It drops comments created after the case head commit. It prints counts only.
+- Data: `scripts/eval/refetch-tasks.ts` (WP-JC-E) reads the case files and fetches the first `MAX_KEYS` keys of each case with the user's Jira, read only. `MAX_KEYS` was 3 for Gate JC-A and is 10 since 2026-12-18. It writes `tasks-overlay.json` beside the set. It drops comments created after the case head commit. It prints counts only.
 - Known bias: statuses and descriptions are from today, not from the PR time. The bias favors the candidate. So Gate JC-A proves "not worse" only, and Gate JC-B shows the value.
 - Control: stored rows, jiraFamily off. Candidate: `--candidate-tasks-overlay <file> --candidate-jira-family`. Same build, `--effort medium`. The gate runs on the REVIEW_PROMPT_VERSION of that build, against a baseline of the same prompt version and set fingerprint. eval:ab refuses a stored baseline of another prompt version or fingerprint. The set of rules 6 (carried must-finds become extras) has a new fingerprint, so a baseline of an older set does not count. Then eval:label and eval:compare.
 - Commands: `bun run eval:refetch-tasks`, then `bun run eval:ab -- --effort medium --candidate-tasks-overlay <set folder>/tasks-overlay.json --candidate-jira-family`. docs/eval/local.md gives the details.
@@ -268,7 +291,7 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
   2. Noise follows the noise rule of review-quality-2026.md section 2, decided by the user on 2026-11-21. This gate is a full candidate run. The paired grounded noise delta against the control is at most 10% of the control mean per case. The paired judge fp delta per case run is at most 0.07.
   3. Findings of module intent: gold matches plus judge tp are at least judge fp.
   4. Cost per case rises by 25% or less. Above that, the user decides.
-  5. The overlay adds text to at least half of the task cases. Else the result is INFO, and Gate JC-B decides. eval:refetch-tasks prints this count: a case counts when the overlay JSON of its first 3 keys is longer than their stored JSON.
+  5. The overlay adds text to at least half of the task cases. Else the result is INFO, and Gate JC-B decides. eval:refetch-tasks prints this count: a case counts when the overlay JSON of its first `MAX_KEYS` keys is longer than their stored JSON.
 - If rules 1 to 3 fail, run a second candidate without `--candidate-jira-family`.
 
 #### Gate JC-A result (2026-12-11)
@@ -293,9 +316,9 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
 - AC-JC1. A review of a PR with key K and no text reads K before task.md is built. task.md holds the text of K.
 - AC-JC2. Review, re-review, and Explain read again a text that is 5 min old or older. A younger text gets no request.
 - AC-JC3. Ask, reply, Fix, and discuss send no Jira request for a key with text.
-- AC-JC4. A run reads at most 3 keys in pr_task order. Skipped keys, sticky failures, and task-owned keys do not count.
-- AC-JC5. A run waits at most 15 s for Jira. Cancel ends the wait at once. A late result is stored for the next run.
-- AC-JC6. A failed read never fails a run. Coverage gets the lines of section 4.6.
+- AC-JC4. A run reads at most 10 keys in pr_task order, each with its own read. Skipped keys, sticky failures, and task-owned keys do not count.
+- AC-JC5. A run waits at most 15 s for Jira, unless the profile waits for the task. Cancel ends the wait at once. A late result is stored for the next run.
+- AC-JC6. A failed read never fails a run, unless the profile waits for the task. Coverage gets the lines of section 4.6.
 - AC-JC7. Without Jira settings, a run sends no request and adds no line.
 - AC-JC8. Clear makes the key skipped. No automatic read changes it. Fetch ends the skip.
 - AC-JC9. Sticky failures get no automatic retry until Fetch or a Jira settings save. Other failures retry after 5 min.
@@ -309,13 +332,33 @@ New checks in `bun run gate:jira`. They print status codes, key names, counts, b
 - AC-JC17. The chips show the states of section 4.8. No new panel or setting.
 - AC-JC18. No token, email, or people field reaches task.md, a log, a row, or a DTO.
 
+Wait for the Jira task (section 3.8):
+
+- AC-JW1. Switch off: AC-JC5 and AC-JC6 hold, and the Jira request counts do not change.
+- AC-JW2. The issue answers 503, 503, then 200: 3 issue GETs, and the run completes with the text.
+- AC-JW3. Jira hangs: the run stops at 100 s as failed with the stop text, and no CLI starts. The late text goes to the next run.
+- AC-JW4. not_found: one GET, then the stop. After Skip, the next run starts.
+- AC-JW5. A stored text plus a failed refresh: the run goes on with the refresh-failed line.
+- AC-JW6. A new run less than 5 min after a timeout reads Jira again.
+- AC-JW7. Cancel during a pause ends the run at once, and no attempt starts after it.
+- AC-JW8. No Jira settings, or a CA file error: a key without text stops the run, and a key with text goes on. A PR without keys never waits.
+
+Jira attachments in PR runs (section 3.9):
+
+- AC-JA1. Switch off: no download at run start.
+- AC-JA2. Switch on: a review downloads each eligible file once, one at a time, inside the caps. task.md says "Included as".
+- AC-JA3. A second run sends no download. An unticked file stays out of later runs.
+- AC-JA4. Ask and discuss send no download, and they get the stored files.
+- AC-JA5. Turning the switch on asks the policy question while `askAttachments` is on. Turning `askAttachments` on turns the switch off.
+- AC-JA6. The prompt hash test stays green.
+
 ## 7. Tests
 
 Tests never call a live Jira. Unit tests use tests/support/fake-jira.ts. e2e uses the fake Jira on E2E_JIRA_PORT.
 
 - tests/context/jira.test.ts: field extraction, caps, field-ID order, epic link, all links, no names or schema, people fields absent, sibling-only `links` for scope reads.
 - tests/context/fetch-machine.test.ts: every table cell, reachability, no dead end, and a scan that each event has a sender in code.
-- tests/context/task-fetch.test.ts: key choice, due() table, deadline with late write, late write after Clear, in-flight sharing, parent stored, JIRA_SAVED, CA file line, no Jira.
+- tests/context/task-fetch.test.ts: key choice, due() table, deadline with late write, late write after Clear, in-flight sharing, parent stored, JIRA_SAVED, CA file line, no Jira. Section 3.8 adds the due() wait column and every cell of retryStep() and gate(). It also adds the retries against the fake Jira and the parent deadline.
 - tests/context/routes.test.ts: DELETE gives skipped, POST ends skipped, POST failure stores failed, GET task-fetch, the request counts of the existing tests.
 - tests/context/task-file.test.ts: the byte snapshot of an old row, the new sections, the PR join (self out, cap, order), the stored parent.
 - tests/review/jobs.test.ts: run-start read, tasks_json update, coverage lines, Ask without a request, a slow fake Jira with the run start within the limit, Cancel during the wait. Update the reads at lines 1942-1960.
@@ -396,11 +439,16 @@ The user took the recommended answers ("let's do as recommended").
 
 - Read the full text of Duplicate and Cloners issues, in both directions, for every PR run and every Build task step (section 3.7). At most 3 issues, duplicates first. Always on, with no switch and no paid gate.
 
+### User answers of 2026-12-18
+
+- A run reads every key that the PR names, up to a safety cap of 10. The cap was 3 (question 3 of 2026-11-18). This holds for all runs, with or without the wait switch.
+- Wait for the Jira task (section 3.8) and Jira attachments in PR runs (section 3.9): jira-wait-attachments.md records the answers.
+
 Gate JC-G run 1 (2026-11-18, Jira Server): the full read returns names and schema, links have summary, status with statusCategory, and issuetype, and the reads take 292 ms. The user's team writes acceptance criteria in the description or in the comments, not in a custom field. Both are read today. So question 7 needs no setting, and the custom text field read stays only for teams that use such a field.
 
 ## 11. Out of scope
 
-- Descriptions of linked issues of other link types, remote links, and Jira history. Section 3.8 reads Duplicate and Cloners issues.
+- Descriptions of linked issues of other link types, remote links, and Jira history. Section 3.7 reads Duplicate and Cloners issues.
 - Explain reuses a finished result by its run key, and the key holds no task text (run-rows.ts:226-227).
 - A ledger per acceptance criterion.
 - Any Jira write.

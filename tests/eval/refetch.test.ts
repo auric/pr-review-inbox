@@ -72,7 +72,9 @@ describe("eval:refetch-tasks", () => {
     expect(r.issue.commentsTotal).toBe(2);
   });
 
-  test("reads the first 3 keys of each case once, with the parent, cuts the comments at each head, and counts", async () => {
+  test("reads the first 10 keys of each case once, with the parent, cuts the comments at each head, and counts", async () => {
+    // MAX_KEYS (task-fetch.ts) is 10, so ABC-19 is the eleventh key and gets no read.
+    const missing = Array.from({ length: 7 }, (_, i) => `ABC-${501 + i}`);
     jira = startFakeJira();
     jira.addFullIssue("ABC-17");
     jira.addIssue("ABC-18");
@@ -82,7 +84,7 @@ describe("eval:refetch-tasks", () => {
     const source = createJiraSource({ baseUrl: jira.url, token: JIRA_TOKEN });
     const { overlay, counts } = await refetch(
       [
-        caseOf("c1", early, ["ABC-17", "ABC-404", "ABC-18", "ABC-19"]),
+        caseOf("c1", early, ["ABC-17", "ABC-404", "ABC-18", ...missing, "ABC-19"]),
         caseOf("c2", late, ["ABC-17"], JSON.stringify({ key: "ABC-17" })),
         caseOf("c3", undefined, ["ABC-17"]),
         caseOf("c4", late, []),
@@ -92,7 +94,7 @@ describe("eval:refetch-tasks", () => {
     );
     expect(jira.count("GET", "/rest/api/2/issue/ABC-17")).toBe(1);
     expect(jira.count("GET", "/rest/api/2/issue/ABC-19")).toBe(0);
-    expect(counts).toEqual({ cases: 4, taskCases: 2, read: 2, failed: { not_found: 1 }, droppedComments: 4, added: 2 });
+    expect(counts).toEqual({ cases: 4, taskCases: 2, read: 2, failed: { not_found: 8 }, droppedComments: 4, added: 2 });
     expect(overlay.cases.map((c) => [c.id, c.head, Object.keys(c.tasks)])).toEqual([
       ["c1", early.head, ["ABC-17", "ABC-18"]],
       ["c2", late.head, ["ABC-17"]],
@@ -113,7 +115,7 @@ describe("eval:refetch-tasks", () => {
       ["clone", "ABC-34", 3, 3],
     ]);
     expect(countsText(counts)).toBe(
-      "Cases: 4. Cases with task keys: 2.\nKeys read: 2. Keys failed: not_found 1.\nComments dropped after the head commit: 4.\nCases where the overlay adds text: 2 of 2.",
+      "Cases: 4. Cases with task keys: 2.\nKeys read: 2. Keys failed: not_found 8.\nComments dropped after the head commit: 4.\nCases where the overlay adds text: 2 of 2.",
     );
   });
 });

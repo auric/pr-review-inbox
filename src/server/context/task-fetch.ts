@@ -4,6 +4,7 @@
 // The fetch state of the task keys of a PR and the automatic read at run start (docs/plans/review-v2/jira-context.md sections 3.1, 3.2,
 // 4.1, and 4.4). writeFetch() is the only writer of task_fetch rows. tasks.ts (Q.storeContext) is the only other writer of task_context.
 import type { Database } from "bun:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
 import { transition } from "xstate";
 import { type IssueContext, type IssueLinked, JIRA_KEY, type RunKind } from "../../shared/dto";
 import { log } from "../log";
@@ -13,11 +14,17 @@ import { type FetchState, fetchMachine } from "./fetch-machine";
 import { CAPS } from "./jira";
 import { ContextError, type ContextErrorKind, type ContextSource } from "./source";
 
-// Section 3.2: a run reads at most 3 keys. Section 3.1: text and failures get a new read after 5 minutes.
-export const MAX_KEYS = 3;
+// Section 3.2: a run reads at most 10 keys, each by itself (user answer of 2026-12-18). Section 3.1: text and failures get a new read
+// after 5 minutes.
+export const MAX_KEYS = 10;
 export const WINDOW_MS = 5 * 60_000;
 // Section 4.4: a failure of these kinds gets no automatic read until Fetch or a Jira settings save.
 export const STICKY: ReadonlySet<ContextErrorKind> = new Set(["auth", "forbidden", "not_found", "redirect"]);
+// Section 3.8 (jira-wait-attachments.md section 2): with the wait flag, a key gets at most ATTEMPTS reads. Only these kinds get another
+// read. PAUSES_MS[n - 1] is the pause after attempt n.
+export const ATTEMPTS = 3;
+export const RETRY: ReadonlySet<ContextErrorKind> = new Set(["timeout", "network", "rate", "server"]);
+export const PAUSES_MS: readonly number[] = [2_000, 4_000];
 // Section 4.7: "refresh" reads keys without text and text that is 5 min old or older. "missing" reads keys without text only. null: no
 // automatic read (session consult and the task runs).
 export const READS: Record<RunKind, "refresh" | "missing" | null> = {
@@ -136,8 +143,9 @@ export function fetchStates(db: Database, pr: number): ({ key: string } & Omit<F
   }));
 }
 
-// The start table of section 4.4: does an automatic read of this key start now?
-export function due(r: FetchRow, kind: RunKind, now: number): boolean {
+// The start table of section 4.4: does an automatic read of this key start now? wait: the profile waits for the task (section 3.8), so
+// a failed key without a sticky kind reads at once.
+export function due(r: FetchRow, kind: RunKind, now: number, wait = false): boolean {
   const reads = READS[kind];
   const old = (t: number | null) => t !== null && now - t >= WINDOW_MS;
   switch (r.state) {
@@ -146,7 +154,7 @@ export function due(r: FetchRow, kind: RunKind, now: number): boolean {
     case "fetched":
       return reads === "refresh" && old(r.fetchedAt);
     case "failed":
-      return reads !== null && !sticky(r) && old(r.at);
+      return reads !== null && !sticky(r) && (wait || old(r.at));
     case "refreshFailed":
       return reads === "refresh" && !sticky(r) && old(r.at);
     case "skipped":
@@ -154,23 +162,73 @@ export function due(r: FetchRow, kind: RunKind, now: number): boolean {
   }
 }
 
+// The pr_task keys of a PR in pr_task order. owned: a task with this PR as origin reads the key.
+export type KeyRow = FetchRow & { key: string; owned: boolean };
+export const keyRows = (db: Database, pr: number): KeyRow[] =>
+  (db.query(SQL.all).all({ pr }) as (Stored & { key: string; owned: number })[]).map((r) => ({
+    key: r.key,
+    owned: r.owned === 1,
+    ...rowOf(r),
+  }));
+
 // Section 3.2. Eligible: a valid key that is not skipped, has no sticky failure, and is not the key of a task with this PR as origin.
-// due: the keys among the first MAX_KEYS eligible keys that due() starts. capped: the later eligible keys without text.
-export function plan(db: Database, pr: number, kind: RunKind, now: number): { due: string[]; capped: string[] } {
+// due: the keys among the first MAX_KEYS eligible keys that due() starts. capped: the later eligible keys without text. wait: as in due().
+export function plan(db: Database, pr: number, kind: RunKind, now: number, wait = false): { due: string[]; capped: string[] } {
   if (READS[kind] === null) return { due: [], capped: [] };
-  const eligible = (db.query(SQL.all).all({ pr }) as (Stored & { key: string; owned: number })[])
-    .map((r) => ({ key: r.key, owned: r.owned === 1, row: rowOf(r) }))
-    .filter((r) => JIRA_KEY.test(r.key) && !r.owned && r.row.state !== "skipped" && !sticky(r.row));
+  const eligible = keyRows(db, pr).filter((r) => JIRA_KEY.test(r.key) && !r.owned && r.state !== "skipped" && !sticky(r));
   return {
     due: eligible
       .slice(0, MAX_KEYS)
-      .filter((r) => due(r.row, kind, now))
+      .filter((r) => due(r, kind, now, wait))
       .map((r) => r.key),
     capped: eligible
       .slice(MAX_KEYS)
-      .filter((r) => r.row.fetchedAt === null)
+      .filter((r) => r.fetchedAt === null)
       .map((r) => r.key),
   };
+}
+
+// Section 3.8: the gate after the wait. It reads the stored rows (keyRows), never the reads of the run, because plan() leaves out sticky
+// keys. Required: the first MAX_KEYS valid keys that are not skipped and not task-owned. A stored text counts, at any age. null: the run
+// goes on. Else the first required key without text, and the kind of its failed read (null: no failed row).
+export function gate(rows: readonly KeyRow[]): { key: string; kind: ContextErrorKind | null } | null {
+  const miss = rows
+    .filter((r) => JIRA_KEY.test(r.key) && !r.owned && r.state !== "skipped")
+    .slice(0, MAX_KEYS)
+    .find((r) => r.fetchedAt === null);
+  return miss ? { key: miss.key, kind: miss.kind } : null;
+}
+
+// Section 3.8: the read and pause phases of one key while the run waits. settled: no new read; an open read still writes its result.
+// cancelled: the run ends, and no new read starts.
+export type RetryPhase = "read" | "pause" | "settled" | "cancelled";
+// ERR: attempt counts from 1. fits: the pause after this attempt ends before the deadline.
+export type RetryEvent =
+  | { type: "OK" | "PAUSE_END" | "DEADLINE" | "CANCEL" }
+  | { type: "ERR"; kind: ContextErrorKind; attempt: number; fits: boolean };
+// effect: the fetch event that the caller writes, "read" for a new readShared(), or null.
+export function retryStep(phase: RetryPhase, event: RetryEvent): { next: RetryPhase; effect: "AUTO_OK" | "AUTO_ERR" | "read" | null } {
+  if (event.type === "CANCEL") return { next: "cancelled", effect: null };
+  if (phase === "read")
+    switch (event.type) {
+      case "OK":
+        return { next: "settled", effect: "AUTO_OK" };
+      case "ERR":
+        return {
+          next: RETRY.has(event.kind) && event.attempt < ATTEMPTS && event.fits ? "pause" : "settled",
+          effect: "AUTO_ERR",
+        };
+      case "DEADLINE":
+        return { next: "settled", effect: null };
+    }
+  if (phase === "pause")
+    switch (event.type) {
+      case "PAUSE_END":
+        return { next: "read", effect: "read" };
+      case "DEADLINE":
+        return { next: "settled", effect: null };
+    }
+  return { next: phase, effect: null };
 }
 
 // Section 3.7: the Jira link type names whose issues get a full read. The Data Center docs name the clone link type "Cloners". The Cloud
@@ -210,15 +268,21 @@ export async function readLinked(
 }
 
 // Section 4.2: the issue, then one read of its parent, else of its epic, beside the reads of section 3.7. A failed parent read stores
-// parentIssue null. until: as in readLinked. The eval refetch (scripts/eval/refetch-tasks.ts) reads with it too.
+// parentIssue null. A parent read that did not end before until aborts leaves the field absent, so a later run reads the parent
+// (task-file.ts taskParents). until: as in readLinked. The eval refetch (scripts/eval/refetch-tasks.ts) reads with it too.
 export async function readIssue(source: ContextSource, key: string, until?: AbortSignal): Promise<IssueContext> {
   const issue = await source.fetchIssue(key);
   const up = issue.parent ?? issue.epic;
   const parent = async (): Promise<Pick<IssueContext, "parentIssue">> => {
     if (!up) return {};
     try {
-      return { parentIssue: await source.fetchParent(up) };
+      if (until?.aborted) throw until.reason;
+      return { parentIssue: await within(source.fetchParent(up), until) };
     } catch (e) {
+      if (until?.aborted) {
+        log(`Jira parent read of ${key} not read in time`);
+        return {};
+      }
       log(`Jira parent read of ${key} failed: ${e instanceof ContextError ? e.message : (e as Error).name}`);
       return { parentIssue: null };
     }
@@ -249,19 +313,25 @@ export type AutoRead = { key: string; done: Promise<{ state: FetchState; kind: C
 // without Jira settings.
 export type AutoFetch = { ca: boolean; capped: string[]; reads: AutoRead[] };
 
+// Section 3.8: the profile waits for the task. ends: the deadline in ms since the epoch, the time at which until aborts. cancelled: true
+// after Cancel. pausesMs: absent gives PAUSES_MS; the tests pass shorter pauses.
+export type Wait = { ends: number; cancelled: () => boolean; pausesMs?: readonly number[] };
+
 // Section 4.1 steps 2 to 4. It resolves when the reads have started and never rejects. The caller waits for done with its own deadline.
-// until: the deadline of the caller, as in readLinked.
+// until: the deadline of the caller, as in readLinked. wait: due() reads failed keys at once, and retryStep() gives each key up to
+// ATTEMPTS reads; done resolves after the last one. Without wait, each key gets one read.
 export async function autoFetch(
   db: Database,
   pr: number,
   kind: RunKind,
   settings: Pick<Settings, "db" | "jira">,
   until?: AbortSignal,
+  wait?: Wait,
 ): Promise<AutoFetch> {
   const none: AutoFetch = { ca: false, capped: [], reads: [] };
   let keys: { due: string[]; capped: string[] };
   try {
-    keys = plan(db, pr, kind, Date.now());
+    keys = plan(db, pr, kind, Date.now(), wait !== undefined);
   } catch (e) {
     log(`Jira task read of PR row ${pr}: cannot read the rows: ${(e as Error).name}`);
     return none;
@@ -286,24 +356,41 @@ export async function autoFetch(
       return null;
     }
   };
-  const jira = source;
-  const reads = keys.due.map(
-    (key): AutoRead => ({
-      key,
-      done: readShared(db, jira, key, gen, until).then(
-        (issue) => {
-          const state = write(key, { type: "AUTO_OK", issue });
-          return state && { state, kind: null };
-        },
+  const first = source;
+  const settle = async (key: string): AutoRead["done"] => {
+    let jira = first;
+    let at = gen;
+    for (let attempt = 1; ; attempt++) {
+      const got = await readShared(db, jira, key, at, until).then(
+        (issue) => ({ issue, kind: null }),
         (e: unknown) => {
           // Section 4.4: an error that is not a ContextError counts as kind server. The log gets its name only.
           const kind = e instanceof ContextError ? e.kind : "server";
           log(`Jira task read of ${key} failed: ${e instanceof ContextError ? kind : (e as Error)?.name}`);
-          const state = write(key, { type: "AUTO_ERR", kind, gen });
-          return state && { state, kind };
+          return { issue: null, kind };
         },
-      ),
-    }),
-  );
-  return { ca: false, capped: keys.capped, reads };
+      );
+      const pause = (wait?.pausesMs ?? PAUSES_MS)[attempt - 1] ?? 0;
+      const fits = wait !== undefined && !until?.aborted && Date.now() + pause < wait.ends;
+      let step = retryStep("read", got.kind === null ? { type: "OK" } : { type: "ERR", kind: got.kind, attempt, fits });
+      const state =
+        got.kind === null ? write(key, { type: "AUTO_OK", issue: got.issue }) : write(key, { type: "AUTO_ERR", kind: got.kind, gen: at });
+      const out = state && { state, kind: got.kind };
+      // A write that drops with the current generation ends the retries: the key is skipped, not named, or task-owned, or the database
+      // changed. After a Jira settings save, the next read uses the new token.
+      if (step.next !== "pause" || (!state && at === fetchGen(db))) return out;
+      await sleep(pause, undefined, { signal: until }).catch(() => {});
+      at = fetchGen(db);
+      let next: ContextSource | null = null;
+      try {
+        if (settings.db() === db) next = await settings.jira();
+      } catch (e) {
+        log(`Jira task read of ${key}: no new read: ${(e as Error).name}`);
+      }
+      step = retryStep(step.next, until?.aborted ? { type: "DEADLINE" } : wait?.cancelled() ? { type: "CANCEL" } : { type: "PAUSE_END" });
+      if (step.next !== "read" || !next) return out;
+      jira = next;
+    }
+  };
+  return { ca: false, capped: keys.capped, reads: keys.due.map((key): AutoRead => ({ key, done: settle(key) })) };
 }
