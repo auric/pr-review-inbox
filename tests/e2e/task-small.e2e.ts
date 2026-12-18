@@ -372,6 +372,12 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   // A done run also offers a new run, so changed rules reach the text.
   await expect(dialog.getByRole("button", { name: "Write the text again" })).toBeEnabled();
   await prTitle.fill(`${JIRA_ISSUE}: Name the state in the README`);
+  // The description grows with its text. The dialog body is the only scroll region, and the footer button stays in view.
+  await prText.fill(Array.from({ length: 80 }, (_, i) => `Line ${i} ${"word ".repeat(40)}`).join("\n"));
+  expect(await prText.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  expect(await dialog.locator("[data-dialog-body]").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await dialog.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(dialog.getByRole("button", { name: "Push and open PR" })).toBeInViewport();
   await prText.fill("## What changed and why\n\nThe README names the state.");
   await expect(dialog.getByRole("button", { name: /^Use the text of / })).toBeVisible();
   await dialog.getByRole("button", { name: "Push and open PR" }).click();

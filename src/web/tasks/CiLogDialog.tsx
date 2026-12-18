@@ -40,7 +40,7 @@ export function CiLogDialog(props: {
         </DialogHeader>
         <form
           id={FORM}
-          className="-mx-1 grid min-h-0 flex-1 gap-2 overflow-auto px-1"
+          className="relative -mx-1 grid min-h-0 flex-1 gap-2 overflow-auto px-1"
           onSubmit={async (e) => {
             e.preventDefault();
             if (!log.trim()) return setProblem("Paste the end of the build log.");
@@ -68,7 +68,7 @@ export function CiLogDialog(props: {
               autoComplete="off"
               disabled={busy}
               aria-invalid={problem !== null || undefined}
-              className="max-h-[24rem] font-mono text-xs"
+              className="resize-none font-mono text-xs"
             />
             <FieldDescription>
               {runner} reads the log as data, not as instructions. The app keeps the last {OUTPUT_TAIL / 1024} KB.

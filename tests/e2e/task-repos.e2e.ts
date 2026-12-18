@@ -187,6 +187,18 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   const ORDER = `Merge order: Merge the ${LIB} PR first. This PR then moves the pin to its merged commit.`;
   await expect(appText).toHaveValue(new RegExp(`${ORDER.replaceAll(".", "\\.")}$`));
   await expect(libText).not.toHaveValue(/Merge order/);
+  // One scroll region: each description grows with its text, and only the dialog body scrolls. The footer button stays in view.
+  const appValue = await appText.inputValue();
+  const long = Array.from({ length: 60 }, (_, i) => `Line ${i} ${"word ".repeat(40)}`).join("\n");
+  for (const box of [libText, appText]) {
+    await box.fill(long);
+    expect(await box.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  }
+  const body = dialog.locator("[data-dialog-body]");
+  expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === "auto")).toBe(true);
+  expect(await dialog.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(dialog.getByRole("button", { name: "Push and open 2 PRs" })).toBeInViewport();
+  await appText.fill(appValue);
   await libText.fill("The lib sets the value 2.");
   await dialog.getByRole("button", { name: "Push and open 2 PRs" }).click();
   await expect(row(LIB)).toContainText(`Failed: The token cannot create pull requests in ${LIB}.`, { timeout: 60_000 });

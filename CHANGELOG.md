@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: the open-PR dialogs and "Let Claude fix the build" now have one scroll region. The title and the main button stay in view, and each text box grows with its text.
 - Build a Jira task: "Push and open N PRs" now has a title and a description in each repository row. Claude writes the text of a submodule PR from the submodule change, not from the plan template. Each row has its own "Write the text again".
 - Build a Jira task: the PR text of the main repository ends with the merge order, such as "Merge the PROJ/lib PR first. This PR then moves the pin to its merged commit."
 - Build a Jira task: a row whose only change is a submodule pin now shows "Moves the lib pin (<old>..<new>)", not "0 files, 0 lines". A row with files and a pin names the pin after its counts.

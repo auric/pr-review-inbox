@@ -140,7 +140,7 @@ function PrTextFields({
           maxLength={MAX_PR_DESCRIPTION}
           rows={8}
           disabled={disabled}
-          className="max-h-[40dvh] font-mono text-xs"
+          className="resize-none font-mono text-xs"
           onChange={(e) => draft.setDescription(e.target.value)}
         />
         {!hintId && (
@@ -196,14 +196,15 @@ export function OpenPrDialog(props: {
   const draft = usePrDraft(t, part, props.open);
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-[640px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
+      <DialogContent className="flex flex-col sm:max-w-[640px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
         <DialogHeader>
           <DialogTitle>
             Push <span translate="no">{part.branch}</span> and open a PR into <span translate="no">{target}</span>?
           </DialogTitle>
           <DialogDescription>The app pushes only this branch, and only now. It never pushes to {target}.</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 text-sm">
+        {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
+        <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain p-1 text-sm">
           {draft.d ? (
             <PrTextFields draft={draft} runner={props.runner} disabled={props.busy} />
           ) : (
@@ -394,7 +395,7 @@ export function OpenPrsDialog(props: {
       : "";
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-[680px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
+      <DialogContent className="flex flex-col sm:max-w-[720px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
         <DialogHeader>
           <DialogTitle>
             Push <span translate="no">{branch}</span> and open {rows.length} PRs?
@@ -404,11 +405,12 @@ export function OpenPrsDialog(props: {
             points at their commit.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 text-sm">
+        {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
+        <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 gap-3 overflow-y-auto overscroll-contain p-1 text-sm">
           <p id={hintId} className="m-0 text-xs text-ink-2">
             Below each description, the app adds the plan link or task list, and the links to the other PRs.
           </p>
-          <ol aria-label="Pull requests" className="m-0 grid max-h-[60dvh] list-none gap-2 overflow-y-auto p-0">
+          <ol aria-label="Pull requests" className="m-0 grid list-none gap-2 p-0">
             {rows.map((r, i) => {
               const look = looks[i] as RowLook;
               const name = prName(r);
