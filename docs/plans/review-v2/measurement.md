@@ -65,6 +65,16 @@ Stops after a block apply only to the four fail states. A pass is never declared
 
 Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule changed after a wave result was seen: an add-on arm with 0 credits in one repeat got a 0-to-0 range and stopped. The bootstrap unit is the case group, so the range showed no spread, not a small gain.
 
+Preconditions (user decision 2026-12-18, research/eval-suite-code-review-2026-12-18.md C0 and WP-M1):
+
+- A decisive state needs at least 17 PR groups in the bootstrap (`MIN_GROUPS` in verdict.ts). With fewer groups, the state is inconclusive.
+- A failed or usage-limit run leaves the pair. d, c, and j drop each case with such a run on either arm. The report gives the count, and the state is inconclusive.
+- A shown item without a judge label blocks a decisive state.
+- Any warning in the report blocks a pass.
+- A pass needs a design set (`--design`, B8) or a written waiver (`--no-design-waiver "<reason>"`). The report prints the waiver.
+- The verdict refuses two arms with different base prompt versions, for example 2.10 and 2.9. The variant part can differ.
+- `<file>.json#k` keeps only repeat k of a stored file. Two repeats of one file give a free A/A pair.
+
 ### B4. Repo items
 
 - `bun run eval:measure -- --arms what-else@out:<p10.json>,handoff@large --blocks 2 --model <id> --results <folder> --real` runs the wave. Without `--real` it prints the plan and the open label work.
@@ -111,6 +121,8 @@ Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule c
 - Aggregate-only reads of holdout results are allowed.
 - A variant whose rules change after a holdout verdict needs new holdout groups for a pass.
 - A variant built from the dev cases passes only on holdout cases. Give a dev result as `--design` (B3).
+- `--design` compares PR groups: each compared case in a PR group of the design file is dev. A wave still compares case IDs until WP-M4 (research/eval-suite-code-review-2026-12-18.md).
+- Without `--design`, a pass needs a written `--no-design-waiver` reason (B3).
 - Stored control: reuse it across arms only with the same model, effort, profile revision, and prompt version. `pool` refuses a mismatch. The truth of the common cases must be the same.
 - The CLI version must be the same too. The verdict report prints the CLI versions of each arm and warns when the compared runs ran more than one version.
 - Rolling control (grow-set.md 6.1 and stage 4): with each arm, run 1 fresh control repeat and 2 arm repeats. Pool the fresh repeat with the stored control repeats.

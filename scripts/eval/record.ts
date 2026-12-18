@@ -23,14 +23,16 @@ import {
 import { onlyCases, readResult } from "./compare";
 import { casesHash, type Plan, type Saved } from "./measure";
 import type { EvalResult } from "./score";
-import { EPS, type Estimates, estimate, storedVerdict, verdictOf } from "./verdict";
+import { EPS, type Estimates, estimate, storedVerdict, verdictOf, waiverRefusal } from "./verdict";
 
-export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--design <d.json>]
-       bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--final]
+export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--design <d.json> | --no-design-waiver "<reason>"]
+       bun run eval:measure -- record <variant> <control.json>[#k][,...] <variant.json>[#k][,...] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--class arms] [--final]
        bun run eval:measure -- record <variant> --not-measured "<reason>"
        bun run eval:measure -- record <variant> --probe "<sentence>"
 A wave folder records each arm that is stopped or final. It refuses a state that differs from state.json.
 --design: the result file of the design set. A wave with a design set needs it.
+--no-design-waiver: the reason to record without a design set. Without --design or this flag, no pass.
+A result file can end in #<repeat> to keep one repeat, for example r6.json#2.
 The reason is one sentence of at most 12 words, with no digit. It does not replace a measured verdict.
 --probe sets only the probe result of the entry. Without an entry, it makes a not-measured one. The sentence has at most 20 words.
 An arm with more than one variant is not recorded.`;
@@ -145,7 +147,7 @@ const firstJson = (dir: string) => {
 const upTo = (r: EvalResult, b: number): EvalResult => ({ ...r, runs: r.runs.filter((x) => x.repeat <= b) });
 
 // The items of a wave folder: each arm of one variant that is stopped or final, recomputed with the pairing of measure.ts.
-export async function waveItems(folder: string, designFile: string | undefined, date: string): Promise<Item[]> {
+export async function waveItems(folder: string, designFile: string | undefined, date: string, waiver?: string): Promise<Item[]> {
   const { loadGrounding, scoped } = await import("./label");
   const plan = JSON.parse(readFileSync(join(folder, "plan.json"), "utf8")) as Plan;
   const st = JSON.parse(readFileSync(join(folder, "state.json"), "utf8")) as Saved;
@@ -174,7 +176,7 @@ export async function waveItems(folder: string, designFile: string | undefined, 
       { r: upTo(onlyCases(scoped(r), ids), s.b), g: loadGrounding(r) },
       arm.class,
     );
-    const v = verdictOf(e, { final: s.b === plan.blocks, ...(design && { design }) });
+    const v = verdictOf(e, { final: s.b === plan.blocks, ...(design && { design }), ...(waiver && { waiver }) });
     const guarded = s.state === "no-gain" && v.state === "inconclusive" && e.d !== null && e.d.high - e.d.low <= EPS;
     if (guarded) console.log(`Arm ${arm.name}: the zero-width guard changed the stored verdict no-gain to inconclusive.`);
     else if (v.state !== s.state)
@@ -194,6 +196,7 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
       options: {
         "cases-from": { type: "string" },
         design: { type: "string" },
+        "no-design-waiver": { type: "string" },
         class: { type: "string" },
         final: { type: "boolean" },
         "not-measured": { type: "string" },
@@ -203,7 +206,8 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     const [first, control, variantFiles, ...extra] = positionals;
     if (!first || extra.length) throw new Error(RECORD_USAGE);
     const known = (VARIANTS as readonly string[]).includes(first);
-    const extraFlags = values["cases-from"] || values.design || values.class || values.final;
+    const waiver = values["no-design-waiver"];
+    const extraFlags = values["cases-from"] || values.design || waiver !== undefined || values.class || values.final;
     if (values.probe !== undefined) {
       const probe = values.probe.trim();
       if (!known || control || extraFlags || values["not-measured"] !== undefined) throw new Error(RECORD_USAGE);
@@ -227,9 +231,11 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
       console.log(`Recorded ${first}: not-measured.`);
       return 0;
     }
+    const waived = waiverRefusal(waiver, values.design);
+    if (waived) throw new Error(`${waived}\n${RECORD_USAGE}`);
     if (!control) {
       if (known || values["cases-from"] || values.class || values.final) throw new Error(RECORD_USAGE);
-      const items = await waveItems(resolve(first), values.design, date);
+      const items = await waveItems(resolve(first), values.design, date, waiver);
       if (!items.length) {
         console.log("No arm of the wave is recorded. Nothing is written.");
         return 0;
@@ -246,6 +252,7 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
       cls: asked,
       casesFrom: values["cases-from"],
       design: values.design,
+      waiver,
       final: values.final === true,
     });
     if (!variants.includes(first))

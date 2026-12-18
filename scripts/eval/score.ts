@@ -283,6 +283,8 @@ export const hitLimit = (r: Pick<CaseRun, "errorKind" | "verify">) =>
   r.errorKind === "usage_limit" || r.verify?.failed?.kind === "usage_limit";
 // A run that run.ts --resume keeps and that counts toward a full result.
 export const keptRun = (r: CaseRun) => finished(r) && !hitLimit(r);
+// The runs that keptRun keeps. The paired estimators read only these: a failed or usage-limit run is no run without a finding.
+export const keptRuns = (r: EvalResult): EvalResult => ({ ...r, runs: r.runs.filter(keptRun) });
 // eval:ab and eval:w1 exit with LIMIT_EXIT when a result that they ran holds a run that hit the usage limit. run.ts exits 0 then.
 export const LIMIT_EXIT = 3;
 export const endedOnLimit = (r: Pick<EvalResult, "runs">) => r.runs.some(hitLimit);
@@ -1008,8 +1010,9 @@ const seeded = (seed: number) => () => {
 export const BOOTSTRAP = { seed: 2026, samples: 2000 } as const;
 
 // review-quality-2026.md E5, information only: the mean over the counted must-finds of both results of the hit rate in B minus the hit
-// rate in A. The hit rate of a must-find is the share of the runs of its case that show it. The 90% interval comes from a bootstrap over
-// the PR groups (the case group, else the case ID). Grounded when both results have labels, else by the line match on both sides.
+// rate in A. The hit rate of a must-find is the share of the kept runs (keptRun) of its case that show it. The 90% interval comes from
+// a bootstrap over the PR groups (the case group, else the case ID). Grounded when both results have labels, else by the line match on
+// both sides.
 // null: no must-find has runs in both results.
 export function pairedDelta(
   a: EvalResult,
@@ -1017,10 +1020,11 @@ export function pairedDelta(
   ga?: Grounding,
   gb?: Grounding,
 ): { delta: number; low: number; high: number; mustFinds: number; groups: number; grounded: boolean } | null {
-  let ta = tallies(a, ga);
-  let tb = tallies(b, gb);
+  const [ka, kb] = [keptRuns(a), keptRuns(b)];
+  let ta = tallies(ka, ga);
+  let tb = tallies(kb, gb);
   const grounded = ta.grounded && tb.grounded;
-  if (!grounded) [ta, tb] = [tallies(a), tallies(b)];
+  if (!grounded) [ta, tb] = [tallies(ka), tallies(kb)];
   const rate = (p: typeof ta, id: string, key: string) => {
     const mine = p.runs.filter((x) => x.c.id === id);
     return mine.length ? mine.filter((x) => p.hits(x).shown.has(key)).length / mine.length : null;
@@ -1074,8 +1078,9 @@ export type NoiseRule = {
 };
 
 // review-quality-2026.md section 2: the paired grounded noise delta and the paired judge fp delta. A pair matches by case ID. Each side
-// of a case is the mean over its runs, and each delta is the mean over the matched cases of B - A. judge fp counts the labelled unmatched
-// items only; unlabeled sums the unmatched shown items without a judge label. A replay: B, the candidate, replayed the finder (replayOf).
+// of a case is the mean over its kept runs (keptRun), and each delta is the mean over the matched cases of B - A. judge fp counts the
+// labelled unmatched items only; unlabeled sums the unmatched shown items without a judge label. A replay: B, the candidate, replayed
+// the finder (replayOf).
 // null: a side has no labels, or no case has runs in both results.
 export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Grounding): NoiseRule | null {
   const p = noisePairs(a, b, ga, gb);
@@ -1105,8 +1110,8 @@ export function noiseRule(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Gro
 
 // The per-case sides of the noise rule: each side of a case sums its runs. null: as noiseRule.
 function noisePairs(a: EvalResult, b: EvalResult, ga?: Grounding, gb?: Grounding) {
-  const ta = tallies(a, ga);
-  const tb = tallies(b, gb);
+  const ta = tallies(keptRuns(a), ga);
+  const tb = tallies(keptRuns(b), gb);
   if (!ta.grounded || !tb.grounded) return null;
   const perCase = (runs: RunTally[]) => {
     const out = new Map<string, NoiseSide & { runs: number; group: string }>();

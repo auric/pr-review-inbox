@@ -17,6 +17,8 @@ import {
   type Grounding,
   groupBootstrap,
   judgeFpDeltas,
+  keptRun,
+  keptRuns,
   mustFind,
   NOISE_RULE,
   noiseRule,
@@ -27,11 +29,12 @@ import {
   tallies,
 } from "./score";
 
-export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json>] [--final]
---control, --variant: the result files of each arm. The repeats of several files pool, paired by case ID.
---class: the estimator. Default: the class of the variants that the variant profile has and the control profile lacks. arms is allowed on any variant. Another class must be the derived one.
+export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json> | --no-design-waiver "<reason>"] [--final]
+--control, --variant: the result files of each arm. The repeats of several files pool, paired by case ID. A file can end in #<repeat> to keep one repeat, for example r6.json#2.
+--class: the estimator. Default: the class of the variants that the variant profile has and the control profile lacks. arms is allowed on any variant. Another class must be the derived one. A variant that replayed the finder (--replay-find) stays replay under --class arms. A verify-only variant that ran its finder is arms.
 --cases-from: keep only the cases of this result file on both arms.
---design: the result file of the design set. A compared case in it refuses a pass.
+--design: the result file of the design set. A compared case in a PR group of it refuses a pass.
+--no-design-waiver: the reason to measure without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no pass.
 --final: this is the planned final block. Without it, no pass.`;
 
 export { CLASSES, type Class, STATES, type State } from "../../src/shared/verdicts";
@@ -74,6 +77,9 @@ export const VERDICT_RULE = {
 } as const;
 // The float error of a mean, so a value exactly at a limit counts as at the limit (as noiseRule does).
 export const EPS = 1e-9;
+// eval-suite-code-review-2026-12-18.md C0.2 (user decision 2026-12-18): a decisive state needs at least this many PR groups in the
+// bootstrap of d. Below it, the percentile interval is too narrow.
+export const MIN_GROUPS = 17;
 
 // One result of an arm with its eval:label labels.
 export type Arm = { r: EvalResult; g?: Grounding };
@@ -84,11 +90,18 @@ const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
 const groupOf = (c: { id: string; group?: string }) => c.group ?? c.id;
 const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => m.set(k, [...(m.get(k) ?? []), v]);
 
+// The models that ran. CaseRun.model holds the model of the init event, so "default" equals the model that it resolved to. A file
+// whose runs hold no model gives its --model value.
+const ranModel = (r: EvalResult) =>
+  [...new Set(r.runs.flatMap((x) => (x.model ? [x.model] : [])))].sort().join(", ") || (r.requested?.model ?? "");
+// The prompt version without its variants (catalog.ts promptVersion).
+const basePrompt = (r: EvalResult) => r.promptVersion.split("+")[0];
+
 // Why two result files cannot pool as one arm, or null.
 function poolRefusal(a: EvalResult, b: EvalResult): string | null {
   if (a.profile.revision !== b.profile.revision || a.promptVersion !== b.promptVersion) return "A and B ran different profiles.";
-  if ((a.requested?.model ?? null) !== (b.requested?.model ?? null) || (a.requested?.effort ?? null) !== (b.requested?.effort ?? null))
-    return "A and B ran different --model or --effort values.";
+  if (ranModel(a) !== ranModel(b) || (a.requested?.effort ?? null) !== (b.requested?.effort ?? null))
+    return "A and B ran different models or --effort values.";
   return refusal(a, b, true);
 }
 
@@ -158,8 +171,9 @@ export type AddOn = Delta & {
 // measurement.md B1 and question 2 (user decision 2026-12-01): a must-find counts for the add-on in a run when the run shows it and no
 // item outside pass 2 raised it. judge.ts mergeFound and the twice arms set pass 2 on the add-on items only. An item without a pass (a
 // risk finding of the check, or a run without the add-on) is no add-on item. d is the mean over the counted must-finds of the share of
-// the variant runs of their case that credit them. Both arms hold the same cases (estimate).
-export function addOnDelta(control: Arm, variant: Arm): AddOn | null {
+// the variant runs of their case that credit them. Both arms hold the same cases (estimate). Only the kept runs (keptRun) count.
+export function addOnDelta(controlArm: Arm, variantArm: Arm): AddOn | null {
+  const [control, variant] = [controlArm, variantArm].map((x) => ({ ...x, r: keptRuns(x.r) })) as [Arm, Arm];
   const grounded = tallies(control.r, control.g).grounded && tallies(variant.r, variant.g).grounded;
   const tc = tallies(control.r, grounded ? control.g : undefined);
   const tv = tallies(variant.r, grounded ? variant.g : undefined);
@@ -258,7 +272,8 @@ function geoMean(xs: { group: string; ratio: number }[]): Interval | null {
 // ratio: c of the verdict, null when it cannot be computed. cases: the paired cases with a cost on both arms. skipped: the others.
 // addOn: pass2 and check are the means over the cases of the pass-2 find cost and of the paired check-phase delta, each over the control
 // cost of the case; null when not computable. missing: the variant runs without a pass-2 cost. whole: the whole-run ratio. estimator:
-// "whole" when a variant run records no pass-2 cost, so c is the whole-run ratio (measurement.md B1, decided 2026-12-02).
+// "whole" when runs miss a pass-2 cost and no run records one, so c is the whole-run ratio (measurement.md B1, decided 2026-12-02).
+// When some runs record it and others miss it, c is null (eval-suite-code-review-2026-12-18.md A11). Only the kept runs (keptRun) count.
 export type Cost = {
   ratio: Interval | null;
   cases: number;
@@ -277,8 +292,8 @@ export type Cost = {
 // variant over control. addOn: each case ratio is (control + pass-2 find + check-phase delta) over control instead.
 export function costRatio(control: EvalResult, variant: EvalResult, addOn = false): Cost {
   const per = control.cases.flatMap((c) => {
-    const ra = control.runs.filter((x) => x.case === c.id);
-    const rb = variant.runs.filter((x) => x.case === c.id);
+    const ra = control.runs.filter((x) => x.case === c.id && keptRun(x));
+    const rb = variant.runs.filter((x) => x.case === c.id && keptRun(x));
     if (!ra.length || !rb.length) return [];
     const [ca, cb] = [caseMean(ra, runCost), caseMean(rb, runCost)];
     const [ka, kb] = [caseMean(ra, checkCost), caseMean(rb, checkCost)];
@@ -297,11 +312,12 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
   };
   const pass2 = share((x) => (x.p2 === null ? null : x.p2 / x.ca));
   const check = share((x) => (x.check === null ? null : x.check / x.ca));
-  const estimator = pass2 === null ? "whole" : "add-on";
+  const recorded = runs.some((x) => typeof (x.whatElse ?? x.secondLook)?.costUsd === "number");
+  const estimator = missing > 0 && !recorded ? "whole" : "add-on";
   const ratio =
-    pass2 === null
+    estimator === "whole"
       ? whole
-      : check === null
+      : pass2 === null || check === null
         ? null
         : geoMean(costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })));
   return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole, estimator } };
@@ -344,6 +360,10 @@ export type Estimates = {
   scope?: string;
   // The CLI versions of each arm (cliVersions). Absent in hand-built estimates.
   cli?: { control: string[]; variant: string[] };
+  // The paired cases that left every estimate for a failed or usage-limit run on an arm (keptRun). Absent: 0.
+  dropped?: number;
+  // The add-on class only: the whole-run d (pairedDelta), which harm reads. The add-on d counts credits only, so it cannot fall below 0.
+  whole?: Delta | null;
 };
 
 // The out-of-scope value of the origin rule. It is no module ID and not VOID_TRUTH, and it stays on the copies that d reads.
@@ -364,11 +384,19 @@ const fair = (x: Arm, tested: readonly string[]): Arm => ({
 });
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
-export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
+// eval-suite-code-review-2026-12-18.md C0.3, A2, A9: a paired case with a run that keptRun drops on either arm leaves both arms. The
+// variants change the prompt version, so only the base version must match. cls replay needs a variant that replayed the finder.
+export function estimate(control: Arm, variant: Arm, asked: Class): Estimates {
   const refused = refusal(control.r, variant.r, true);
   if (refused) throw new Error(`Refused: ${refused}`);
+  const [pa, pb] = [basePrompt(control.r), basePrompt(variant.r)];
+  if (pa !== pb) throw new Error(`Refused: the arms ran prompt versions ${pa} and ${pb}. Compare runs of one prompt version.`);
+  const replayed = !!variant.r.requested?.replayOf;
+  const cls = replayed && asked === "arms" ? "replay" : !replayed && asked === "replay" ? "arms" : asked;
   const has = (r: EvalResult, id: string) => r.cases.some((c) => c.id === id) && r.runs.some((x) => x.case === id);
-  const ids = control.r.cases.map((c) => c.id).filter((id) => has(control.r, id) && has(variant.r, id));
+  const failed = (r: EvalResult, id: string) => r.runs.some((x) => x.case === id && !keptRun(x));
+  const paired = control.r.cases.map((c) => c.id).filter((id) => has(control.r, id) && has(variant.r, id));
+  const ids = paired.filter((id) => !failed(control.r, id) && !failed(variant.r, id));
   const keep = new Set(ids);
   const a = { ...control, r: onlyCases(control.r, keep) };
   const b = { ...variant, r: onlyCases(variant.r, keep) };
@@ -377,16 +405,21 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
   // Both arms get the mark, so the pair stays paired. The other rows read a and b.
   const [fa, fb] = [fair(a, tested), fair(b, tested)];
   const addOn = cls === "addon" ? addOnDelta(fa, fb) : null;
-  const pd = cls === "addon" ? null : pairedDelta(fa.r, fb.r, fa.g, fb.g);
-  const d =
-    addOn ?? (pd && { value: pd.delta, low: pd.low, high: pd.high, mustFinds: pd.mustFinds, groups: pd.groups, grounded: pd.grounded });
+  const pd = pairedDelta(fa.r, fb.r, fa.g, fb.g);
+  const whole = pd && { value: pd.delta, low: pd.low, high: pd.high, mustFinds: pd.mustFinds, groups: pd.groups, grounded: pd.grounded };
   const side = (r: EvalResult) => ({ repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length });
+  const cost = costRatio(a.r, b.r, cls === "addon");
   const warnings: string[] = [];
   if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
-  if (qa && qb && (qa.model !== qb.model || qa.effort !== qb.effort)) warnings.push("The arms ran different --model or --effort values.");
+  if (ranModel(a.r) !== ranModel(b.r) || (qa && qb && qa.effort !== qb.effort))
+    warnings.push("The arms ran different models or --effort values.");
   const cli = { control: cliVersions(a.r), variant: cliVersions(b.r) };
   if (new Set([...cli.control, ...cli.variant]).size > 1) warnings.push("The compared runs ran more than one CLI version.");
+  if (cost.addOn?.estimator === "add-on" && cost.addOn.missing)
+    warnings.push(
+      `${cost.addOn.missing} of ${many(cost.addOn.runs, "variant run")} record no pass-2 cost, so the add-on c is not computable.`,
+    );
   // The must-finds of the variant arm before the origin rule.
   const counted = b.r.cases.flatMap((c) => mustFind(c, b.r.volume));
   const notes = [
@@ -411,24 +444,40 @@ export function estimate(control: Arm, variant: Arm, cls: Class): Estimates {
     ids,
     groups: new Set(a.r.cases.map(groupOf)).size,
     arms: { control: side(a.r), variant: side(b.r) },
-    d,
+    d: cls === "addon" ? addOn : whole,
     addOn,
-    cost: costRatio(a.r, b.r, cls === "addon"),
+    cost,
     j: judgeFp(a, b),
     warnings,
+    dropped: paired.length - ids.length,
+    ...(cls === "addon" && { whole }),
     ...(scope && { scope }),
     cli,
   };
 }
 
-// measurement.md B3: the first state of the table that holds. A pass needs the planned final block and no compared case in the design
-// set (user decision 2026-12-01); else the result is inconclusive.
-export function verdictOf(e: Estimates, o: { final: boolean; design?: ReadonlySet<string> }): { state: State; why: string } {
+// measurement.md B3: the first state of the table that holds. A decisive state needs MIN_GROUPS PR groups in the bootstrap of d, no
+// dropped case, and no unlabelled shown item (eval-suite-code-review-2026-12-18.md C0, user decision 2026-12-18); else the result is
+// inconclusive. A pass also needs the planned final block, no warning, and a design set (--design) with no compared case in it, or a
+// written waiver (user decisions 2026-12-01 and 2026-12-18). design: the IDs of the dev cases.
+export function verdictOf(
+  e: Estimates,
+  o: { final: boolean; design?: ReadonlySet<string>; waiver?: string },
+): { state: State; why: string } {
   const R = VERDICT_RULE;
   const jLimit = e.cls === "replay" ? R.judgeFp.replay : R.judgeFp.full;
   const { d, j } = e;
   const c = e.cost.ratio;
-  if (c && c.low > R.cost + EPS) return { state: "fail-cost", why: `The lower bound of c is above ${R.cost}.` };
+  const groups = d?.groups ?? e.groups;
+  const unlabeled = j ? j.unlabeled[0] + j.unlabeled[1] : 0;
+  const open = [
+    ...(groups < MIN_GROUPS ? [`the bootstrap has ${many(groups, "PR group")}, fewer than ${MIN_GROUPS}`] : []),
+    ...(e.dropped ? [`${many(e.dropped, "paired case")} with a failed or usage-limit run left out`] : []),
+    ...(unlabeled ? [`${many(unlabeled, "shown item")} without a judge label`] : []),
+  ];
+  const decide = (state: State, why: string) =>
+    open.length ? { state: "inconclusive" as const, why: `${why} No decisive state: ${open.join("; ")}.` } : { state, why };
+  if (c && c.low > R.cost + EPS) return decide("fail-cost", `The lower bound of c is above ${R.cost}.`);
   if (!d) return { state: "not-measured", why: "No counted must-find has runs on both arms." };
   // Without a pass-2 item, the add-on estimator counts 0 for each must-find, which would read as no-gain.
   if (e.addOn?.pass2.runs === 0)
@@ -437,23 +486,30 @@ export function verdictOf(e: Estimates, o: { final: boolean; design?: ReadonlySe
       why: "No variant run has an item of pass 2. The add-on did not run or found nothing, or the file predates the pass mark.",
     };
   if (!d.grounded || !j) return { state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." };
-  if (j.low > jLimit + EPS) return { state: "fail-fp", why: `The lower bound of j is above +${jLimit}.` };
-  if (d.high < -EPS) return { state: "harm", why: "The upper bound of d is below 0." };
+  if (j.low > jLimit + EPS) return decide("fail-fp", `The lower bound of j is above +${jLimit}.`);
+  const lost = (e.cls === "addon" && e.whole) || d;
+  if (lost.high < -EPS) return decide("harm", `The upper bound of ${lost === d ? "d" : "the whole-run d"} is below 0.`);
   // A zero-width range shows no spread, not a small gain, so it never gives no-gain (user decision 2026-12-04).
   const flat = d.high - d.low <= EPS;
-  if (!flat && d.high < R.gain - EPS) return { state: "no-gain", why: `The upper bound of d is below +${R.gain * 100} points.` };
+  if (!flat && d.high < R.gain - EPS) return decide("no-gain", `The upper bound of d is below +${R.gain * 100} points.`);
   const inDesign = o.design ? e.ids.filter((id) => o.design?.has(id)).length : 0;
+  const waiver = o.design ? undefined : o.waiver?.trim() || undefined;
+  const warned = e.warnings.length;
   const no = [
+    ...open,
     ...(flat && d.high < R.gain - EPS ? ["the range of d has no spread, so it cannot show no-gain"] : []),
     ...(d.value < R.gain - EPS ? [`d is below +${R.gain * 100} points`] : []),
     ...(d.low <= EPS ? ["the lower bound of d is not above 0"] : []),
-    ...(c === null ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : []),
+    ...(c === null || !Number.isFinite(c.value) ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : []),
     ...(j.value > jLimit + EPS ? [`j is above +${jLimit}`] : []),
+    ...(warned ? [`the report has ${many(warned, "warning")}`] : []),
     ...(inDesign ? [`${inDesign} compared case${inDesign === 1 ? " is" : "s are"} in the design set`] : []),
+    ...(o.design || waiver ? [] : ["no design set (--design) and no waiver (--no-design-waiver)"]),
     ...(o.final ? [] : ["this is not the planned final block"]),
   ];
-  if (!no.length) return { state: "pass", why: "All pass conditions hold at the planned final block." };
-  return { state: "inconclusive", why: `No pass: ${no.join("; ")}.` };
+  const note = waiver ? ` The design rule is waived: ${waiver}.` : "";
+  if (!no.length) return { state: "pass", why: `All pass conditions hold at the planned final block.${note}` };
+  return { state: "inconclusive", why: `No pass: ${no.join("; ")}.${note}` };
 }
 
 const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
@@ -473,16 +529,19 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   const out = [
     `Verdict: ${v.state}. ${v.why}`,
     `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
+    ...(e.dropped
+      ? [`Left out: ${many(e.dropped, "paired case")} with a failed or usage-limit run on an arm. No estimate reads them.`]
+      : []),
     ...e.warnings.map((w) => `Warning: ${w}`),
     ...(e.cli ? [`CLI versions: control ${e.cli.control.join(", ")}; variant ${e.cli.variant.join(", ")}.`] : []),
     ...(e.scope ? [e.scope] : []),
   ];
   const what = e.cls === "addon" ? "must-finds that a run shows and that no item outside pass 2 raised" : "variant - control hit rate";
-  out.push(
-    d
-      ? `d (${what}): ${pts(d.value)} pts, 90% interval ${pts(d.low)} to ${pts(d.high)} pts (${d.grounded ? "matcher" : "line match, not grounded"}, ${many(d.mustFinds, "counted must-find")}, ${boot(d.groups)}).`
-      : "d: not computable. No counted must-find has runs on both arms.",
-  );
+  const delta = (x: Delta) =>
+    `${pts(x.value)} pts, 90% interval ${pts(x.low)} to ${pts(x.high)} pts (${x.grounded ? "matcher" : "line match, not grounded"}, ${many(x.mustFinds, "counted must-find")}, ${boot(x.groups)}).`;
+  out.push(d ? `d (${what}): ${delta(d)}` : "d: not computable. No counted must-find has runs on both arms.");
+  if (e.cls === "addon" && e.whole !== undefined)
+    out.push(`Whole-run d (variant - control hit rate; harm reads it): ${e.whole ? delta(e.whole) : "not computable."}`);
   if (d) {
     const se = (d.high - d.low) / 2 / Z90;
     out.push(
@@ -528,28 +587,47 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   return out.join("\n");
 }
 
-export type StoredOptions = { control: string; variant: string; cls?: Class; casesFrom?: string; design?: string; final: boolean };
-// The estimates and the verdict of stored result files: each file is cut to the --cases-from cases before the repeats pool. variants: the
-// variants that the variant profile has and the control profile lacks. eval:measure record calls it too.
+export type StoredOptions = {
+  control: string;
+  variant: string;
+  cls?: Class;
+  casesFrom?: string;
+  design?: string;
+  waiver?: string;
+  final: boolean;
+};
+// The estimates and the verdict of stored result files: each file is cut to the --cases-from cases before the repeats pool. A file
+// "path#k" keeps repeat k (union.ts armOf). variants: the variants that the variant profile has and the control profile lacks. design:
+// the IDs of the compared cases in a PR group of the --design file (measurement.md B8). eval:measure record calls it too.
 export async function storedVerdict(o: StoredOptions) {
-  // label.ts imports compare.ts, so it loads here.
+  // label.ts imports compare.ts, so it loads here. union.ts imports label.ts.
   const { loadGrounding, scoped } = await import("./label");
-  const idsOf = (p: string | undefined) => (p === undefined ? undefined : new Set(readResult(p).cases.map((c) => c.id)));
-  const only = idsOf(o.casesFrom);
+  const { armOf } = await import("./union");
+  const only = o.casesFrom === undefined ? undefined : new Set(readResult(o.casesFrom).cases.map((c) => c.id));
   const arm = (list: string) =>
     pool(
-      list.split(",").map((p) => {
-        const r = scoped(readResult(p));
-        return { r: only ? onlyCases(r, only) : r, g: loadGrounding(r) };
+      list.split(",").map((spec) => {
+        const path = spec.replace(/#\d+$/, "");
+        const r = scoped(readResult(path));
+        const k = path === spec ? null : armOf(path, spec, r).repeat;
+        const one = k === null ? r : { ...r, runs: r.runs.filter((x) => x.repeat === k) };
+        return { r: only ? onlyCases(one, only) : one, g: loadGrounding(r) };
       }),
     );
   const [control, variant] = [arm(o.control), arm(o.variant)];
   const derived = storedClass(control.r, variant.r);
   const e: Estimates = { ...estimate(control, variant, chosenClass(o.cls, derived)), derived };
-  const design = idsOf(o.design);
+  // A design file without the group field still names its own cases by ID.
+  const dev = o.design === undefined ? undefined : new Set(readResult(o.design).cases.flatMap((c) => [c.id, groupOf(c)]));
+  const design =
+    dev && new Set([...control.r.cases, ...variant.r.cases].filter((c) => dev.has(c.id) || dev.has(groupOf(c))).map((c) => c.id));
   const variants = variantsOf(variant.r).filter((v) => !variantsOf(control.r).includes(v));
-  return { e, v: verdictOf(e, { final: o.final, design }), design, variants };
+  return { e, v: verdictOf(e, { final: o.final, design, waiver: o.waiver }), design, variants };
 }
+
+// The refusal of a --no-design-waiver option, or null. design: the --design option. With a design set, no rule is left to waive.
+export const waiverRefusal = (waiver: string | undefined, design: string | undefined) =>
+  waiver !== undefined && (!waiver.trim() || design !== undefined) ? "--no-design-waiver needs a reason and no --design." : null;
 
 // The CLI. eval:measure verdict calls it too. Returns the exit code.
 export async function main(argv: string[]): Promise<number> {
@@ -563,17 +641,22 @@ export async function main(argv: string[]): Promise<number> {
         class: { type: "string" },
         "cases-from": { type: "string" },
         design: { type: "string" },
+        "no-design-waiver": { type: "string" },
         final: { type: "boolean" },
       },
     });
     const asked = values.class as Class | undefined;
+    const waiver = values["no-design-waiver"];
     if (!values.control || !values.variant || (asked !== undefined && !CLASSES.includes(asked))) throw new Error(USAGE);
+    const refused = waiverRefusal(waiver, values.design);
+    if (refused) throw new Error(`${refused}\n${USAGE}`);
     const { e, v } = await storedVerdict({
       control: values.control,
       variant: values.variant,
       cls: asked,
       casesFrom: values["cases-from"],
       design: values.design,
+      waiver,
       final: values.final === true,
     });
     console.log(reportText(e, v));

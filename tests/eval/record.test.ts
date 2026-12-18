@@ -11,7 +11,7 @@ import type { EvalBug } from "../../scripts/eval/cases";
 import { casesHash, main as measureMain, type Plan, type Saved } from "../../scripts/eval/measure";
 import { entryOf, main, notMeasured, PATHS, type Paths, probeRefusal, reasonRefusal, write } from "../../scripts/eval/record";
 import type { CaseRun, EvalCaseInfo, EvalItem, EvalResult, Grounding } from "../../scripts/eval/score";
-import { estimate, VERDICT_RULE, verdictOf } from "../../scripts/eval/verdict";
+import { estimate, MIN_GROUPS, VERDICT_RULE, verdictOf } from "../../scripts/eval/verdict";
 import { LEDGER_BEGIN, LEDGER_END, ledgerBlock, verdictsFile } from "../../src/shared/verdicts";
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/record.ts", import.meta.dir)}`);
@@ -98,7 +98,8 @@ const kase = (n: number): EvalCaseInfo => ({
   traps: [],
   group: `wombat-group-${n}`,
 });
-const CASES = [1, 2, 3, 4].map(kase);
+// Each case is its own PR group, so a decisive state is possible.
+const CASES = Array.from({ length: MIN_GROUPS }, (_, k) => kase(k + 1));
 const result = (runs: CaseRun[], variants: string[] = [], cases = CASES): EvalResult => ({
   format: 1,
   createdAt: "2026-12-01T00:00:00.000Z",
@@ -170,7 +171,7 @@ describe("entryOf and write (measurement.md B4)", () => {
     const e = estimate(a, b, "arms");
     const v = verdictOf(e, { final: false, design: new Set([ID(2)]) });
     const entry = entryOf(e, v.state, { design: new Set([ID(2)]), source: "stored", date: DATE });
-    expect(entry).toMatchObject({ class: "arms", costKind: "whole run", cases: 4, repeats: 1, design: true, source: "stored" });
+    expect(entry).toMatchObject({ class: "arms", costKind: "whole run", cases: CASES.length, repeats: 1, design: true, source: "stored" });
     expect(entry.d?.value).toBeCloseTo(0.5);
     expect(entry.c?.value).toBeCloseTo(1.1);
     expect(entry.j?.value).toBeCloseTo(1);
@@ -194,7 +195,7 @@ describe("entryOf and write (measurement.md B4)", () => {
       `\n\n### ${DATE}: verdict of architecture, stored files (eval:measure record)\n\n- architecture: fail-cost (`,
     );
     expect(added).toContain("c 3.00 (3.00 to 3.00) whole run");
-    expect(added).toContain("4 cases, 1 variant repeat. Control repeats: 2.\n");
+    expect(added).toContain(`${CASES.length} cases, 1 variant repeat. Control repeats: 2.\n`);
     const ledger = readFileSync(p.ledger, "utf8");
     expect(ledger).toContain(ledgerBlock(v));
     write(
@@ -312,6 +313,32 @@ describe("eval:measure record, stored files and not-measured", () => {
     expect(read().architecture?.probe).toBe(probe);
   });
 
+  test("--no-design-waiver needs a reason and no --design; stored files print it in the reason of the verdict", async () => {
+    const p = copies();
+    const [c, v] = [join(TMP, "stored", "c4.json"), join(TMP, "stored", "v4.json")];
+    // Both arms find no must-find at the same cost, with an empty label store: inconclusive.
+    const runs = CASES.map((x) => run(x.id, 1, 1));
+    save(c, { ...result(runs), fingerprint: "fp-flat" });
+    save(v, { ...result(runs, ["architecture"]), fingerprint: "fp-flat" });
+    mkdirSync(join(TMP, "local", "labels", "fp-flat"), { recursive: true });
+    for (const bad of [[" "], ["A free pilot.", "--design", c]]) {
+      const r = await quiet(() => main(["architecture", c, v, "--no-design-waiver", ...bad], p, DATE));
+      expect(r.code).toBe(2);
+      expect(r.out).toContain("--no-design-waiver needs a reason and no --design.");
+    }
+    const probe = "On its probe set it found 6 of 8 omissions in each of 3 repeats.";
+    const probed = await quiet(() => main(["architecture", "--probe", probe, "--no-design-waiver", "A free pilot."], p, DATE));
+    expect(probed.code).toBe(2);
+    expect(probed.out).toContain("Usage:");
+    const plain = await quiet(() => main(["architecture", c, v], p, DATE));
+    expect(plain.out).toContain("no design set (--design) and no waiver (--no-design-waiver)");
+    const waived = await quiet(() => main(["architecture", c, v, "--no-design-waiver", "A free pilot."], p, DATE));
+    expect(waived.code).toBe(0);
+    expect(waived.out).toContain("Recorded architecture: inconclusive.");
+    expect(waived.out).toContain("The design rule is waived: A free pilot.");
+    expect(waived.out).not.toContain("no waiver");
+  });
+
   test("eval:measure dispatches record and prints its usage on bad arguments", async () => {
     const r = await quiet(() => measureMain(["record"]));
     expect(r.code).toBe(2);
@@ -334,7 +361,7 @@ describe("eval:measure record, a wave folder", () => {
       model: "claude-test",
       effort: "medium",
       design: o.design ?? null,
-      control: { cases: casesHash(CASES.map((c) => c.id)), count: 4 },
+      control: { cases: casesHash(CASES.map((c) => c.id)), count: CASES.length },
       arms: [
         {
           part: "arm1",
@@ -342,10 +369,19 @@ describe("eval:measure record, a wave folder", () => {
           variants: ["architecture"],
           class: "arms",
           cases: casesHash(CASES.map((c) => c.id)),
-          count: 4,
+          count: CASES.length,
         },
         ...(o.pair
-          ? [{ part: "arm2", name: "handoff+style55@all", variants: ["handoff", "style55"], class: "arms" as const, cases: "x", count: 4 }]
+          ? [
+              {
+                part: "arm2",
+                name: "handoff+style55@all",
+                variants: ["handoff", "style55"],
+                class: "arms" as const,
+                cases: "x",
+                count: CASES.length,
+              },
+            ]
           : []),
       ],
       commit: "abc",
@@ -379,6 +415,16 @@ describe("eval:measure record, a wave folder", () => {
     expect(readFileSync(p.results, "utf8")).toContain("verdicts of a wave, architecture (eval:measure record)");
     expect(readFileSync(p.results, "utf8")).toContain("Control repeats: 1.");
     expect(text(p)).not.toContain("wombat");
+  });
+
+  test("a wave accepts --no-design-waiver and refuses it beside --design", async () => {
+    const p = copies();
+    const r = await quiet(() => main([makeWave(), "--no-design-waiver", "A free pilot."], p, DATE));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Recorded architecture: fail-cost.");
+    const both = await quiet(() => main([makeWave(), "--no-design-waiver", "A free pilot.", "--design", "d.json"], p, DATE));
+    expect(both.code).toBe(2);
+    expect(both.out).toContain("--no-design-waiver needs a reason and no --design.");
   });
 
   test("an arm with more than one variant is not recorded under each single variant", async () => {

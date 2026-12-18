@@ -18,14 +18,27 @@ import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFile
 import { localRefusal, rescore, showUnsure } from "./rescore";
 import { checkoutState, parseOptions, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, finished } from "./score";
-import { type Arm, type Class, classOf, estimate, reportText, type State, VERDICT_RULE, main as verdictMain, verdictOf } from "./verdict";
+import {
+  type Arm,
+  type Class,
+  classOf,
+  estimate,
+  reportText,
+  type State,
+  VERDICT_RULE,
+  main as verdictMain,
+  verdictOf,
+  waiverRefusal,
+} from "./verdict";
 
-export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--design <result.json>] [--real] [--runner <command> <args...>]
-       bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json>] [--final]
+export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
+       bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--final]
        bun run eval:measure -- record <wave folder> | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
 An arm is <variant>[+<variant>]@<subset>. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --effort: the effort of all runs. Default: medium. --design: the result file of the design set. A compared case in it refuses a pass.
+--no-design-waiver: the reason to run without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no arm passes.
+A result file of verdict can end in #<repeat> to keep one repeat, for example r6.json#2.
 Without --real, the plan and the open label work print. Nothing runs and nothing changes. --real needs --model.
 --runner runs the given CLI instead of the claude CLI on PATH and must come last. Run the same command again to continue a cut wave.`;
 
@@ -50,6 +63,7 @@ export type Wave = {
   // The union of the cases of the arms, in set order.
   control: string[];
   design: Set<string> | null;
+  waiver: string | null;
   // All case IDs of the local set, for the output guard.
   all: string[];
 };
@@ -280,6 +294,7 @@ export function resolveWave(o: Options): Wave {
     arms,
     control: all.map((c) => c.id).filter((id) => union.has(id)),
     design: o.design === null ? null : new Set(readResult(o.design).cases.map((c) => c.id)),
+    waiver: o.waiver,
     all: all.map((c) => c.id),
   };
 }
@@ -363,7 +378,7 @@ export type Deps = {
   // The auth route check of the app (claude.ts): authMethod must be claude.ai. It starts no model call.
   check: (runner: string[] | null) => Promise<Check>;
   checkout: () => Promise<{ commit: string; dirty: boolean }>;
-  verdict: (control: Arm, variant: Arm, cls: Class, o: { final: boolean; design?: ReadonlySet<string> }) => Verdict;
+  verdict: (control: Arm, variant: Arm, cls: Class, o: { final: boolean; design?: ReadonlySet<string>; waiver?: string }) => Verdict;
 };
 export const DEPS: Deps = {
   run: runMain,
@@ -408,6 +423,7 @@ export type Options = {
   effort: Effort;
   results: string;
   design: string | null;
+  waiver: string | null;
   real: boolean;
   runner: string[] | null;
 };
@@ -416,7 +432,16 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
   const at = argv.indexOf("--runner");
   const runner = at < 0 ? null : argv.slice(at + 1);
   if (runner?.length === 0) return { error: "--runner needs a command." };
-  let v: { arms?: string; blocks?: string; model?: string; effort?: string; results?: string; design?: string; real?: boolean };
+  let v: {
+    arms?: string;
+    blocks?: string;
+    model?: string;
+    effort?: string;
+    results?: string;
+    design?: string;
+    "no-design-waiver"?: string;
+    real?: boolean;
+  };
   try {
     v = parseArgs({
       args: at < 0 ? argv : argv.slice(0, at),
@@ -429,6 +454,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
         effort: { type: "string", default: "medium" },
         results: { type: "string" },
         design: { type: "string" },
+        "no-design-waiver": { type: "string" },
         real: { type: "boolean", default: false },
       },
     }).values;
@@ -437,6 +463,8 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
   }
   if (!v.arms || !v.blocks || !v.results) return { error: "--arms, --blocks, and --results are required." };
   if (v.real && runner) return { error: "Pass --real or --runner, not both." };
+  const waived = waiverRefusal(v["no-design-waiver"], v.design);
+  if (waived) return { error: waived };
   // Block b runs run.ts --repeat b, so the limit of --repeat applies.
   const repeat = parseOptions(["--repeat", v.blocks]);
   if ("error" in repeat) return { error: repeat.error.replace("--repeat", "--blocks") };
@@ -453,6 +481,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
     effort: effort as Effort,
     results: resolve(v.results),
     design: v.design === undefined ? null : resolve(v.design),
+    waiver: v["no-design-waiver"]?.trim() ?? null,
     real,
     runner,
   };
@@ -650,6 +679,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
         v = deps.verdict(arm(control), arm(readResult(fileOf(w, a.dir) as string)), a.cls, {
           final: b === w.blocks,
           ...(w.design && { design: w.design }),
+          ...(w.waiver && { waiver: w.waiver }),
         });
       } catch (e) {
         console.error(`${nameOf(w, a.part)}: ${(e as Error).message}`);

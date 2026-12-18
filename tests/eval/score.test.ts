@@ -22,6 +22,7 @@ import {
   pairedDelta,
   score,
   unionRecall,
+  VOID_TRUTH,
 } from "../../scripts/eval/score";
 import { storedClass } from "../../scripts/eval/verdict";
 import { displayGroup } from "../../src/shared/review";
@@ -963,6 +964,58 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
     expect(pairedDelta(a, { ...b, cases: [] })).toBeNull();
   });
 
+  describe("pairedDelta edge cases (eval-suite-code-review-2026-12-18.md)", () => {
+    const hitP = () => item({ path: "g.ts", side: "new", line: 10, lineEnd: 10 });
+    const p1 = gcase("p1", [gbug("P", 10)], { group: "g1", traps: [], extras: [] });
+    const p2 = gcase("p2", [gbug("P", 10)], { group: "g1", traps: [], extras: [] });
+    const p3 = gcase("p3", [gbug("P", 10)], { group: "g2", traps: [], extras: [] });
+
+    test("unequal repeats: each arm gives the share of its own runs", () => {
+      const a = gresult([p1], [run("p1", 1, [hitP()]), run("p1", 2, []), run("p1", 3, [])]);
+      const b = gresult([p1], [run("p1", 1, [hitP()])]);
+      expect(pairedDelta(a, b)?.delta).toBeCloseTo(1 - 1 / 3, 12);
+    });
+
+    test("A1: a failed or usage-limit run is no run without a finding", () => {
+      const a = gresult([p1], [run("p1", 1, [hitP()])]);
+      const b = gresult([p1], [run("p1", 1, [hitP()]), run("p1", 2, [], { status: "failed", errorKind: "usage_limit" })]);
+      expect(pairedDelta(a, b)?.delta).toBe(0);
+      const limited = run("p1", 2, [], {
+        status: "incomplete",
+        verify: {
+          candidates: 0,
+          confirmed: 0,
+          refuted: 0,
+          unsure: 0,
+          questions: 0,
+          duplicates: 0,
+          unchecked: 0,
+          failed: { kind: "usage_limit", text: null },
+        },
+      });
+      expect(pairedDelta(a, gresult([p1], [run("p1", 1, [hitP()]), limited]))?.delta).toBe(0);
+      // A case whose only run failed leaves the pairing.
+      expect(pairedDelta(a, gresult([p1], [run("p1", 1, [], { status: "error" })]))).toBeNull();
+    });
+
+    test("a must-find out of scope on one arm only, or void truth, leaves both arms", () => {
+      const a = gresult([p1, p3], [run("p1", 1, []), run("p3", 1, [])]);
+      const b = gresult([p1, p3], [run("p1", 1, [hitP()]), run("p3", 1, [])]);
+      const scoped = { ...b, cases: [{ ...p1, bugs: [{ ...gbug("P", 10), outOfScope: "callers" }] }, p3] };
+      expect(pairedDelta(a, scoped)).toMatchObject({ delta: 0, mustFinds: 1 });
+      expect(pairedDelta(scoped, a)).toMatchObject({ delta: 0, mustFinds: 1 });
+      const both = (r: EvalResult): EvalResult => ({ ...r, cases: [{ ...p1, bugs: [{ ...gbug("P", 10), outOfScope: VOID_TRUTH }] }, p3] });
+      expect(pairedDelta(both(a), both(b))).toMatchObject({ delta: 0, mustFinds: 1, groups: 1 });
+      expect(pairedDelta(a, b)).toMatchObject({ delta: 0.5, mustFinds: 2 });
+    });
+
+    test("several cases of one PR group count as one bootstrap group", () => {
+      const a = gresult([p1, p2, p3], [run("p1", 1, []), run("p2", 1, []), run("p3", 1, [])]);
+      const b = gresult([p1, p2, p3], [run("p1", 1, [hitP()]), run("p2", 1, [hitP()]), run("p3", 1, [])]);
+      expect(pairedDelta(a, b)).toMatchObject({ delta: 2 / 3, mustFinds: 3, groups: 2, ...groupBootstrap([[1, 1], [0]]) });
+    });
+  });
+
   describe("noise rule (review-quality-2026.md section 2)", () => {
     // fp and tp carry those judge labels; un has no judge label. No item matches gold.
     const ng = grounding({ fp: [], tp: [], un: [] }, { fp: { label: "fp", severity: "low" }, tp: { label: "tp", severity: "low" } });
@@ -1002,6 +1055,10 @@ describe("grounded metrics (review-quality-2026.md E5)", () => {
         ].join("\n"),
       );
       expect(text).not.toContain("without a judge label");
+      // A1: a failed or usage-limit run is no run with zero noise.
+      const failed = run("n1", 4, [], { status: "failed", errorKind: "usage_limit" });
+      expect(noiseRule(a, gresult([n1, n2], [...b.runs, failed]), ng, ng)).toEqual(pass);
+      expect(judgeFpDeltas(gresult([n1, n2], [...a.runs, failed]), b, ng, ng)).toEqual(judgeFpDeltas(a, b, ng, ng));
       // A case in A only stays out of the pairing and out of mean(A).
       const n3 = gcase("n3", [], { traps: [], extras: [] });
       expect(noiseRule(gresult([n1, n2, n3], [...a.runs, ...runs("n3", [9])]), b, ng, ng)).toEqual(pass);

@@ -5,7 +5,7 @@
 // set; one wave runs the real run.ts and eval:label with the fake CLI. Every CLI path gets the fake CLI. No real claude.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setFingerprint } from "../../scripts/eval/cases";
@@ -28,7 +28,7 @@ import {
 } from "../../scripts/eval/measure";
 import { callsDir, parseOptions } from "../../scripts/eval/run";
 import { type CaseRun, type EvalCaseInfo, type EvalResult, keptRun } from "../../scripts/eval/score";
-import { chosenClass, classOf, type Estimates, reportText, storedClass, verdictOf } from "../../scripts/eval/verdict";
+import { chosenClass, classOf, type Estimates, MIN_GROUPS, reportText, storedClass, verdictOf } from "../../scripts/eval/verdict";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
 import { makeNaturalSet, type NaturalSet } from "../support/seed-fixture";
@@ -147,6 +147,21 @@ function caseFile(name: string, list: string[], createdAt?: string) {
   return f;
 }
 
+// Case IDs that the tests add to reach MIN_GROUPS PR groups.
+const EXTRA = Array.from({ length: MIN_GROUPS }, (_, k) => `extra-case-${k + 1}`);
+// A copy of the natural set with more cases, each in its own PR group, so that a wave verdict can reach MIN_GROUPS groups.
+function wideSet(): string {
+  const dir = folder("wide");
+  cpSync(nat.dir, dir, { recursive: true });
+  const host = JSON.parse(readFileSync(join(nat.dir, "cases", nat.host, "case.json"), "utf8"));
+  for (let k = 1; k <= MIN_GROUPS - ids.length; k++) {
+    const id = EXTRA[k - 1] as string;
+    mkdirSync(join(dir, "cases", id));
+    writeFileSync(join(dir, "cases", id, "case.json"), JSON.stringify({ ...host, id, group: `pr${100 + k}` }));
+  }
+  return dir;
+}
+
 // Console output of f, captured.
 async function capture(f: () => Promise<number>) {
   const lines: string[] = [];
@@ -164,7 +179,7 @@ async function capture(f: () => Promise<number>) {
   }
 }
 const noCaseId = (text: string) => {
-  for (const id of ids) expect(text).not.toContain(id);
+  for (const id of [...ids, ...EXTRA]) expect(text).not.toContain(id);
 };
 
 type Call = {
@@ -333,7 +348,12 @@ describe("arms and classes (measurement.md B1)", () => {
       error: "--blocks must be 1 to 10.",
     });
     expect(parseMeasure([...base, "--effort", "huge"])).toMatchObject({ error: expect.stringContaining("--effort must be one of") });
-    expect(parseMeasure(base)).toMatchObject({ real: false, model: null, effort: "medium", blocks: 2 });
+    expect(parseMeasure(base)).toMatchObject({ real: false, model: null, effort: "medium", blocks: 2, waiver: null });
+    expect(parseMeasure([...base, "--no-design-waiver", " A free pilot. "])).toMatchObject({ waiver: "A free pilot.", design: null });
+    for (const bad of [[" "], ["A free pilot.", "--design", "d.json"]])
+      expect(parseMeasure([...base, "--no-design-waiver", ...bad])).toEqual({
+        error: "--no-design-waiver needs a reason and no --design.",
+      });
   });
 });
 
@@ -411,7 +431,7 @@ describe("the add-on guard (measurement.md MS4)", () => {
     low: 0,
     high: 0.02,
     mustFinds: 5,
-    groups: 3,
+    groups: MIN_GROUPS,
     grounded: true,
     credited: [0],
     shownOnly: [0],
@@ -424,7 +444,7 @@ describe("the add-on guard (measurement.md MS4)", () => {
   const e = (runs: number): Estimates => ({
     cls: "addon",
     ids: ["x"],
-    groups: 3,
+    groups: MIN_GROUPS,
     arms: { control: { repeats: 1, runs: 10 }, variant: { repeats: 1, runs: 10 } },
     d: addOn,
     addOn: { ...addOn, pass2: { runs, of: 10 } },
@@ -455,11 +475,13 @@ describe("eval:measure verdict (offline)", () => {
       ...r,
       runs: r.cases.map((c) => caseRun(c.id, 1, cost, false)),
     });
-    writeFileSync(control, JSON.stringify(withRuns(synth(ids, [], 1), 1)));
-    writeFileSync(variant, JSON.stringify(withRuns(synth(ids, ["what-else"], 1), 2)));
+    // Each case is its own PR group, so the verdict has MIN_GROUPS groups.
+    const list = [...ids, ...EXTRA.slice(0, MIN_GROUPS - ids.length)];
+    writeFileSync(control, JSON.stringify(withRuns(synth(list, [], 1), 1)));
+    writeFileSync(variant, JSON.stringify(withRuns(synth(list, ["what-else"], 1), 2)));
     const derived = await capture(() => main(["verdict", control, variant]));
     expect(derived.code).toBe(0);
-    expect(derived.text).toContain("Class addon. Control: 1 repeat, 2 runs.");
+    expect(derived.text).toContain(`Class addon. Control: 1 repeat, ${MIN_GROUPS} runs.`);
     expect(derived.text).toContain("Verdict: fail-cost.");
     expect(derived.text).toContain("c, estimator whole run (no pass-2 cost recorded), variant over control run cost: 2.00");
     const arms = await capture(() => main(["verdict", control, variant, "--class", "arms"]));
@@ -738,57 +760,65 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("stop");
       const host = caseFile("stop-host", [nat.host]);
-      // architecture costs 3 times the control: fail-cost after block 1 with the real verdict.
-      const s = standIns({ cost: { architecture: 3 } });
-      const arms = `architecture@all,spec-focus@in:${host}`;
-      const { code, text } = await capture(() => main(argv(results, arms), s.deps));
-      expect(code).toBe(0);
-      expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}:${c.cases}`)).toEqual([
-        "control#1:2",
-        "arm1-architecture#1:2",
-        "arm2-spec-focus#1:1",
-        "arm2-spec-focus#2:1",
-        "control#2:2",
-      ]);
-      expect(steps(results)).toEqual({
-        control: "final(done, block 2)",
-        arm1: "stopped(fail-cost, block 1)",
-        arm2: "final(not-measured, block 2)",
-      });
-      expect(text).toContain("[block 1/2] arm 1 architecture@all: verdict fail-cost, stopped(fail-cost, block 1)");
-      expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
-        ["arm1", 1, "fail-cost"],
-        ["arm2", 1, "not-measured"],
-        ["arm2", 2, "not-measured"],
-      ]);
-      const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", results], s.deps));
-      expect(dry.code).toBe(2);
-      expect(dry.text).toContain(
-        "Saved state: control final(done, block 2); arm 1 architecture@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
-      );
-      expect(dry.text).toContain(
-        "Open label work: 0 matcher chunk pairs or more, 0 findings without a judge label, 0 cases without calibration.",
-      );
-      noCaseId(text + dry.text);
+      // architecture costs 3 times the control: fail-cost after block 1 with the real verdict, which needs MIN_GROUPS PR groups.
+      process.env.REVIEW_LOOP_EVAL_LOCAL = wideSet();
+      try {
+        const s = standIns({ cost: { architecture: 3 } });
+        const arms = `architecture@all,spec-focus@in:${host}`;
+        const { code, text } = await capture(() => main(argv(results, arms), s.deps));
+        expect(code).toBe(0);
+        expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}:${c.cases}`)).toEqual([
+          `control#1:${MIN_GROUPS}`,
+          `arm1-architecture#1:${MIN_GROUPS}`,
+          "arm2-spec-focus#1:1",
+          "arm2-spec-focus#2:1",
+          `control#2:${MIN_GROUPS}`,
+        ]);
+        expect(steps(results)).toEqual({
+          control: "final(done, block 2)",
+          arm1: "stopped(fail-cost, block 1)",
+          arm2: "final(not-measured, block 2)",
+        });
+        expect(text).toContain("[block 1/2] arm 1 architecture@all: verdict fail-cost, stopped(fail-cost, block 1)");
+        expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
+          ["arm1", 1, "fail-cost"],
+          ["arm2", 1, "not-measured"],
+          ["arm2", 2, "not-measured"],
+        ]);
+        const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", results], s.deps));
+        expect(dry.code).toBe(2);
+        expect(dry.text).toContain(
+          "Saved state: control final(done, block 2); arm 1 architecture@all stopped(fail-cost, block 1); arm 2 spec-focus@in final(not-measured, block 2).",
+        );
+        expect(dry.text).toContain(
+          "Open label work: 0 matcher chunk pairs or more, 0 findings without a judge label, 0 cases without calibration.",
+        );
+        noCaseId(text + dry.text);
+      } finally {
+        process.env.REVIEW_LOOP_EVAL_LOCAL = nat.dir;
+      }
     },
     SLOW,
   );
 
   test(
-    "no pass before the final block: the verdict gets final only in the last block",
+    "no pass before the final block: the verdict gets final only in the last block, and each verdict gets the waiver",
     async () => {
       const results = folder("pass");
       const finals: boolean[] = [];
+      const waivers: (string | undefined)[] = [];
       const s = standIns({
         verdict: (_c, _v, _cls, o) => {
           finals.push(o.final);
+          waivers.push(o.waiver);
           return o.final
             ? { state: "pass", why: "All pass conditions hold.", text: "Verdict: pass." }
             : { state: "inconclusive", why: "Not final.", text: "Verdict: inconclusive." };
         },
       });
-      expect((await capture(() => main(argv(results, "architecture@all"), s.deps))).code).toBe(0);
+      expect((await capture(() => main(argv(results, "architecture@all", ["--no-design-waiver", "A free pilot."]), s.deps))).code).toBe(0);
       expect(finals).toEqual([false, true]);
+      expect(waivers).toEqual(["A free pilot.", "A free pilot."]);
       expect(steps(results).arm1).toBe("final(pass, block 2)");
     },
     SLOW,

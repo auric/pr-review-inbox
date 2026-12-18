@@ -26,8 +26,10 @@ import {
   costRatio,
   type Estimates,
   estimate,
+  MIN_GROUPS,
   pool,
   reportText,
+  storedVerdict,
   VERDICT_RULE,
   verdictOf,
 } from "../../scripts/eval/verdict";
@@ -65,6 +67,20 @@ const item = (title: string, o: Partial<EvalItem> = {}): EvalItem => ({
   ...o,
 });
 const hidden = { group: "hidden", verdict: "refuted" } as const;
+// judge.ts: a usage limit in the check phase ends the run incomplete, with verify.failed.kind usage_limit.
+const LIMITED: Partial<CaseRun> = {
+  status: "incomplete",
+  verify: {
+    candidates: 1,
+    confirmed: 0,
+    refuted: 0,
+    unsure: 0,
+    questions: 0,
+    duplicates: 0,
+    unchecked: 1,
+    failed: { kind: "usage_limit", text: null },
+  },
+};
 const usage = (costUsd: number) => ({ costUsd, turns: 3, durationMs: 1000, tokens: {} });
 const phases = (find: number, check: number): CaseRun["phases"] => [
   { name: "find", startedAt: 0, endedAt: 1, usage: usage(find) },
@@ -193,8 +209,20 @@ describe("pool (measurement.md B2)", () => {
     expect(why).not.toContain(ID(1));
     const other = { ...one, profile: { ...one.profile, revision: "fedcba9876" } };
     expect(() => pool([{ r: one }, { r: other }])).toThrow("ran different profiles");
-    expect(() => pool([{ r: one }, { r: { ...one, requested: { model: "opus", effort: "medium" } } }])).toThrow("--model or --effort");
+    const other2 = result([kase(ID(1))], [run(ID(1), 1, [item("x")], { model: "claude-other" })]);
+    expect(() => pool([{ r: one }, { r: other2 }])).toThrow("ran different models or --effort values");
+    expect(() => pool([{ r: one }, { r: { ...one, requested: { model: "default", effort: "high" } } }])).toThrow("--effort");
     expect(() => pool([])).toThrow("at least one result file");
+  });
+
+  test("pools by the model that ran: default that resolved to a model pools with that model, and two defaults that ran apart do not", () => {
+    const ran = (model: string | null, requested: string) =>
+      result([kase(ID(1))], [run(ID(1), 1, [item("x")], { model })], { requested: { model: requested, effort: "medium" } });
+    expect(pool([{ r: ran("claude-opus-5-5", "default") }, { r: ran("claude-opus-5-5", "claude-opus-5-5") }]).r.runs).toHaveLength(2);
+    expect(() => pool([{ r: ran("claude-opus-5-5", "default") }, { r: ran("claude-opus-5-6", "default") }])).toThrow("different models");
+    // A file whose runs record no model compares its --model value.
+    const blind = (requested: string) => ran(null, requested);
+    expect(() => pool([{ r: blind("default") }, { r: blind("opus") }])).toThrow("different models");
   });
 });
 
@@ -261,6 +289,34 @@ describe("addOnDelta (measurement.md B1, user decision 2026-12-01)", () => {
     const x = addOnDelta({ r: ADD_CONTROL }, { r: ADD_VARIANT, g: G });
     expect(x?.grounded).toBe(false);
   });
+
+  test("the lower bound leaves 0 only with credits in 3 of MIN_GROUPS PR groups", () => {
+    const cases = Array.from({ length: MIN_GROUPS }, (_, n) => kase(ID(n + 1), { group: `g${n}` }));
+    const control = result(
+      cases,
+      cases.map((c) => run(c.id, 1, [item("hit")])),
+    );
+    // The first k cases credit B1 by a pass-2 item. The others show it by a pass-1 item.
+    const credited = (k: number) =>
+      addOnDelta(
+        { r: control, g: G },
+        {
+          r: result(
+            cases,
+            cases.map((c, n) => run(c.id, 1, [item(n < k ? "p2" : "p1", { pass: n < k ? 2 : 1 })])),
+          ),
+          g: G,
+        },
+      );
+    expect([1, 2, 3].map((k) => credited(k)?.low)).toEqual([0, 0, expect.any(Number)]);
+    expect(credited(3)?.low).toBeGreaterThan(0);
+    expect(credited(3)?.groups).toBe(MIN_GROUPS);
+  });
+
+  test("a failed or usage-limit run is no run without a credit", () => {
+    const failed = { ...ADD_VARIANT, runs: [...ADD_VARIANT.runs, run(ID(1), 2, [], { status: "failed", errorKind: "usage_limit" })] };
+    expect(addOnDelta({ r: ADD_CONTROL, g: G }, { r: failed, g: G })).toMatchObject({ value: 1 / 5, credited: [1], pass2: { of: 5 } });
+  });
 });
 
 describe("costRatio (measurement.md B1, user decision 2026-12-01)", () => {
@@ -301,19 +357,57 @@ describe("costRatio (measurement.md B1, user decision 2026-12-01)", () => {
     expect(c.addOn?.whole?.value).toBeCloseTo(1.6, 12);
   });
 
-  test("add-on: one run without the whatElse or secondLook cost makes c the whole-run ratio for the arm", () => {
+  test("add-on: one run without the pass-2 cost beside runs with it gives no c and no whole-run fallback (A11)", () => {
     const a = result(two, [run(ID(1), 1, []), run(ID(2), 1, [])]);
     const b = result(two, [
       run(ID(1), 1, [], { usage: usage(1.5), whatElse: { found: 1 } }),
       run(ID(2), 1, [], { usage: usage(2), secondLook: { found: 1, costUsd: 0.2 } }),
     ]);
     const c = costRatio(a, b, true);
-    expect(c.addOn).toMatchObject({ pass2: null, missing: 1, runs: 2, check: 0, estimator: "whole" });
-    expect(c.ratio?.value).toBeCloseTo(Math.sqrt(1.5 * 2), 12);
-    expect(c.ratio).toEqual(c.addOn?.whole ?? null);
+    expect(c.addOn).toMatchObject({ pass2: null, missing: 1, runs: 2, check: 0, estimator: "add-on" });
+    expect(c.ratio).toBeNull();
+    expect(c.addOn?.whole?.value).toBeCloseTo(Math.sqrt(1.5 * 2), 12);
+    // An arm that records no pass-2 cost in any run (twice, twice-small, older files) keeps the whole-run ratio (B1, 2026-12-02).
     const older = result(two, [run(ID(1), 1, [item("p2", { pass: 2 })]), run(ID(2), 1, [])]);
     expect(costRatio(a, older, true).addOn).toMatchObject({ pass2: null, missing: 2, estimator: "whole" });
     expect(costRatio(a, older, true).ratio?.value).toBeCloseTo(1, 12);
+    const small = result(two, [run(ID(1), 1, [], { twiceSmall: { lines: 9, max: 9, ran: false } }), run(ID(2), 1, [])]);
+    expect(costRatio(a, small, true).addOn).toMatchObject({ missing: 1, estimator: "whole" });
+  });
+
+  test("a failed, usage-limit, or error run leaves the cost: no cost 0, and no flip to the whole-run ratio (A1)", () => {
+    const a = result(two, [run(ID(1), 1, []), run(ID(2), 1, [])]);
+    const ok = [
+      run(ID(1), 1, [], { usage: usage(1.2), phases: phases(0.7, 0.5), whatElse: { found: 0, costUsd: 0.1 } }),
+      run(ID(2), 1, [], { usage: usage(1.2), phases: phases(0.7, 0.5), whatElse: { found: 0, costUsd: 0.1 } }),
+    ];
+    const clean = costRatio(a, result(two, ok), true);
+    expect(clean.addOn?.estimator).toBe("add-on");
+    const bad = [
+      // An error run: no phases, cost 0, no pass-2 cost.
+      run(ID(1), 2, [], { status: "error", usage: usage(0), phases: [] }),
+      run(ID(2), 2, [], { status: "failed", errorKind: "usage_limit", usage: usage(0) }),
+      run(ID(2), 3, [], { ...LIMITED, usage: usage(0.4) }),
+    ];
+    expect(costRatio(a, result(two, [...ok, ...bad]), true)).toEqual(clean);
+    expect(costRatio(a, result(two, [...ok, ...bad]))).toEqual(costRatio(a, result(two, ok)));
+    // A case whose only run failed has no cost on that arm.
+    expect(costRatio(a, result(two, [ok[0] as CaseRun, run(ID(2), 1, [], { status: "failed", usage: usage(0) })]))).toMatchObject({
+      cases: 1,
+      skipped: 0,
+    });
+  });
+
+  test("add-on: a check phase without usage gives no c, and no whole-run fallback", () => {
+    const a = result(two, [run(ID(1), 1, []), run(ID(2), 1, [])]);
+    const blind = phases(0.7, 0.5)?.map((p) => (p.name === "check" ? { ...p, usage: null } : p));
+    const b = result(two, [
+      run(ID(1), 1, [], { usage: usage(1.2), phases: blind, whatElse: { found: 0, costUsd: 0.1 } }),
+      run(ID(2), 1, [], { usage: usage(1.2), whatElse: { found: 0, costUsd: 0.1 } }),
+    ]);
+    const c = costRatio(a, b, true);
+    expect(c.addOn).toMatchObject({ check: null, missing: 0, estimator: "add-on" });
+    expect(c.ratio).toBeNull();
   });
 });
 
@@ -321,9 +415,9 @@ describe("costRatio (measurement.md B1, user decision 2026-12-01)", () => {
 const est = (o: Partial<Estimates> = {}): Estimates => ({
   cls: "arms",
   ids: [ID(1), ID(2)],
-  groups: 2,
+  groups: MIN_GROUPS,
   arms: { control: { repeats: 2, runs: 4 }, variant: { repeats: 2, runs: 4 } },
-  d: { value: 0.06, low: 0.01, high: 0.1, mustFinds: 10, groups: 2, grounded: true },
+  d: { value: 0.06, low: 0.01, high: 0.1, mustFinds: 10, groups: MIN_GROUPS, grounded: true },
   addOn: null,
   cost: { ratio: { value: 1.2, low: 1.1, high: 1.3 }, cases: 2, skipped: 0 },
   j: { value: 0, low: -0.05, high: 0.05, a: 0.2, b: 0.2, unlabeled: [0, 0] },
@@ -356,17 +450,17 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
   });
 
   test("harm: the upper bound of d is below 0", () => {
-    const d = { value: -0.05, low: -0.09, high: -0.01, mustFinds: 10, groups: 2, grounded: true };
+    const d = { value: -0.05, low: -0.09, high: -0.01, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     expect(verdictOf(est({ d }), FINAL).state).toBe("harm");
   });
 
   test("no-gain: the upper bound of d is below +4 points", () => {
-    const d = { value: 0.01, low: -0.02, high: 0.03, mustFinds: 10, groups: 2, grounded: true };
+    const d = { value: 0.01, low: -0.02, high: 0.03, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     expect(verdictOf(est({ d }), FINAL).state).toBe("no-gain");
   });
 
   test("a zero-width range of d never gives no-gain (user decision 2026-12-04)", () => {
-    const d = { value: 0, low: 0, high: 0, mustFinds: 10, groups: 2, grounded: true };
+    const d = { value: 0, low: 0, high: 0, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     const v = verdictOf(est({ d }), FINAL);
     expect(v.state).toBe("inconclusive");
     expect(v.why).toContain("the range of d has no spread");
@@ -374,7 +468,7 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
   });
 
   test("inconclusive: the interval of d spans the rule, and the text names each open condition", () => {
-    const d = { value: 0.03, low: -0.02, high: 0.08, mustFinds: 10, groups: 2, grounded: true };
+    const d = { value: 0.03, low: -0.02, high: 0.08, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     expect(verdictOf(est({ d }), FINAL)).toEqual({
       state: "inconclusive",
       why: "No pass: d is below +4 points; the lower bound of d is not above 0.",
@@ -388,12 +482,111 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
       state: "inconclusive",
       why: "No pass: 1 compared case is in the design set.",
     });
-    expect(verdictOf(est(), { final: false })).toEqual({ state: "inconclusive", why: "No pass: this is not the planned final block." });
+    expect(verdictOf(est(), { final: false, design: new Set() })).toEqual({
+      state: "inconclusive",
+      why: "No pass: this is not the planned final block.",
+    });
+  });
+
+  test("the design rule is always on: no pass without a design set or a written waiver, and the report prints the waiver", () => {
+    expect(verdictOf(est(), { final: true })).toEqual({
+      state: "inconclusive",
+      why: "No pass: no design set (--design) and no waiver (--no-design-waiver).",
+    });
+    expect(verdictOf(est(), { final: true, waiver: "  " }).state).toBe("inconclusive");
+    const waived = verdictOf(est(), { final: true, waiver: "a model swap on the dev cases" });
+    expect(waived).toEqual({
+      state: "pass",
+      why: "All pass conditions hold at the planned final block. The design rule is waived: a model swap on the dev cases.",
+    });
+    expect(reportText(est(), waived)).toContain("The design rule is waived: a model swap on the dev cases.");
+    // A design set makes the waiver moot.
+    expect(verdictOf(est(), { ...FINAL, waiver: "x" }).why).toBe("All pass conditions hold at the planned final block.");
+  });
+
+  test("C0.2: each decisive state needs MIN_GROUPS PR groups in the bootstrap of d; the text gives the count", () => {
+    const few = { groups: MIN_GROUPS - 1 };
+    const d = (value: number, low: number, high: number) => ({ value, low, high, mustFinds: 10, ...few, grounded: true });
+    const j = { value: 0.1, low: 0.08, high: 0.12, a: 0.1, b: 0.2, unlabeled: [0, 0] as [number, number] };
+    const cost = { ratio: { value: 1.6, low: 1.45, high: 1.8 }, cases: 2, skipped: 0 };
+    const cases: [Partial<Estimates>, string][] = [
+      [{ d: d(0.06, 0.01, 0.1) }, "No pass: the bootstrap has 16 PR groups, fewer than 17."],
+      [{ d: d(-0.05, -0.09, -0.01) }, "The upper bound of d is below 0. No decisive state: the bootstrap has 16 PR groups, fewer than 17."],
+      [
+        { d: d(0.01, -0.02, 0.03) },
+        "The upper bound of d is below +4 points. No decisive state: the bootstrap has 16 PR groups, fewer than 17.",
+      ],
+      [
+        { d: d(0.06, 0.01, 0.1), j },
+        "The lower bound of j is above +0.07. No decisive state: the bootstrap has 16 PR groups, fewer than 17.",
+      ],
+      [
+        { d: d(0.06, 0.01, 0.1), cost },
+        "The lower bound of c is above 1.4. No decisive state: the bootstrap has 16 PR groups, fewer than 17.",
+      ],
+    ];
+    for (const [o, why] of cases) expect(verdictOf(est(o), FINAL)).toEqual({ state: "inconclusive", why });
+    // One PR group gives a zero-width range: neither harm nor pass.
+    const flat = { value: -0.05, low: -0.05, high: -0.05, mustFinds: 3, groups: 1, grounded: true };
+    expect(verdictOf(est({ d: flat }), FINAL).state).toBe("inconclusive");
+    expect(verdictOf(est({ d: { ...flat, value: 0.1, low: 0.1, high: 0.1 } }), FINAL).state).toBe("inconclusive");
+    // Without d, the paired groups count.
+    expect(verdictOf(est({ d: null, j: null, cost, groups: 3 }), FINAL).state).toBe("inconclusive");
+  });
+
+  test("C0: a dropped case or an unlabelled shown item blocks each decisive state; a warning blocks a pass only", () => {
+    const harm = { d: { value: -0.05, low: -0.09, high: -0.01, mustFinds: 10, groups: MIN_GROUPS, grounded: true } };
+    const j = { value: 0, low: -0.05, high: 0.05, a: 0.2, b: 0.2, unlabeled: [2, 1] as [number, number] };
+    expect(verdictOf(est({ ...harm, dropped: 1 }), FINAL)).toEqual({
+      state: "inconclusive",
+      why: "The upper bound of d is below 0. No decisive state: 1 paired case with a failed or usage-limit run left out.",
+    });
+    expect(verdictOf(est({ ...harm, j }), FINAL).why).toContain("No decisive state: 3 shown items without a judge label.");
+    expect(verdictOf(est({ j }), FINAL)).toEqual({ state: "inconclusive", why: "No pass: 3 shown items without a judge label." });
+    expect(verdictOf(est({ dropped: 2 }), FINAL).why).toBe("No pass: 2 paired cases with a failed or usage-limit run left out.");
+    // A2: a pass with a warning is impossible. A model swap stays a warning until the declared swap rule exists (C2).
+    for (const w of ["The compared runs ran more than one CLI version.", "The arms ran different models or --effort values."]) {
+      expect(verdictOf(est({ warnings: [w] }), FINAL)).toEqual({ state: "inconclusive", why: "No pass: the report has 1 warning." });
+      expect(verdictOf(est({ ...harm, warnings: [w] }), FINAL).state).toBe("harm");
+    }
+  });
+
+  test("the flat guard covers no-gain only: at MIN_GROUPS a zero-width d still gives harm, pass, fail-cost, and fail-fp", () => {
+    const flat = (x: number) => ({ value: x, low: x, high: x, mustFinds: 10, groups: MIN_GROUPS, grounded: true });
+    expect(verdictOf(est({ d: flat(-0.05) }), FINAL).state).toBe("harm");
+    expect(verdictOf(est({ d: flat(0.06) }), FINAL).state).toBe("pass");
+    expect(verdictOf(est({ d: flat(0.02) }), FINAL).state).toBe("inconclusive");
+    const cost = { ratio: { value: 1.6, low: 1.45, high: 1.8 }, cases: 2, skipped: 0 };
+    expect(verdictOf(est({ d: flat(0.02), cost }), FINAL).state).toBe("fail-cost");
+    const j = { value: 0.1, low: 0.08, high: 0.12, a: 0.1, b: 0.2, unlabeled: [0, 0] as [number, number] };
+    expect(verdictOf(est({ d: flat(0.02), j }), FINAL).state).toBe("fail-fp");
+  });
+
+  test("a2: harm of an add-on arm reads the whole-run d, because the add-on d counts credits only", () => {
+    const credits = { value: 0.02, low: 0, high: 0.05, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
+    const whole = { value: -0.08, low: -0.15, high: -0.01, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
+    const addOn = { ...credits, credited: [1], shownOnly: [1], shown: { variant: 1, control: 1 }, pass1: 0 };
+    const e = est({
+      cls: "addon",
+      d: credits,
+      addOn: { ...addOn, loss: { variant: 0, control: 0 }, perRepeat: 10, pass2: { runs: 1, of: 2 } },
+      whole,
+    });
+    expect(verdictOf(e, FINAL)).toEqual({ state: "harm", why: "The upper bound of the whole-run d is below 0." });
+    expect(verdictOf({ ...e, whole: { ...whole, high: 0.01 } }, FINAL).state).not.toBe("harm");
+    expect(reportText(e, verdictOf(e, FINAL))).toContain(
+      "Whole-run d (variant - control hit rate; harm reads it): -8.0 pts, 90% interval -15.0 to -1.0 pts",
+    );
+  });
+
+  test("a NaN c is not computable and never passes", () => {
+    const v = verdictOf(est({ cost: { ratio: { value: Number.NaN, low: Number.NaN, high: Number.NaN }, cases: 2, skipped: 0 } }), FINAL);
+    expect(v).toEqual({ state: "inconclusive", why: "No pass: c is not computable." });
   });
 
   test("not-measured: no paired must-find, or an arm without labels", () => {
     expect(verdictOf(est({ d: null }), FINAL).state).toBe("not-measured");
-    const d = { value: 0.06, low: 0.01, high: 0.1, mustFinds: 10, groups: 2, grounded: false };
+    const d = { value: 0.06, low: 0.01, high: 0.1, mustFinds: 10, groups: MIN_GROUPS, grounded: false };
     expect(verdictOf(est({ d }), FINAL)).toEqual({ state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." });
     expect(verdictOf(est({ j: null }), FINAL).state).toBe("not-measured");
   });
@@ -427,7 +620,9 @@ describe("estimate and reportText", () => {
   test("the report gives the state, d, c, and j, and names no case, path, or finding text", () => {
     const e = estimate(control, variant, "arms");
     const text = reportText(e, verdictOf(e, FINAL));
-    expect(text).toContain("Verdict: fail-cost. The lower bound of c is above 1.4.");
+    expect(text).toContain(
+      "Verdict: inconclusive. The lower bound of c is above 1.4. No decisive state: the bootstrap has 2 PR groups, fewer than 17.",
+    );
     expect(text).toContain("d (variant - control hit rate): +50.0 pts");
     expect(text).toContain("c (variant over control run cost): 2.00");
     expect(text).toContain("j (judge fp per run, variant - control): -0.500");
@@ -460,11 +655,57 @@ describe("estimate and reportText", () => {
     expect(text).toContain("Whole-run cost ratio (information): 1.60, 90% interval 1.50 to 1.70");
   });
 
-  test("refuses arms of other fixtures, and warns when the arms differ in more than their variants", () => {
+  test("refuses arms of other fixtures or base prompt versions, and warns when the arms differ in more than their variants", () => {
     const moved = { r: result([kase(ID(1), { bugs: [bug("B1", 30)] })], [run(ID(1), 1, [])]) };
     expect(() => estimate(control, moved, "arms")).toThrow("different fixtures of 1 common case");
+    // A2: the variants change the prompt version by design, so only the base version must match.
+    const later = { ...variant, r: { ...variant.r, promptVersion: "2.10+what-else" } };
+    expect(() => estimate(control, later, "arms")).toThrow("Refused: the arms ran prompt versions 2.9 and 2.10.");
+    expect(estimate(control, { ...variant, r: { ...variant.r, promptVersion: "2.9+what-else" } }, "arms").warnings).toEqual([]);
+    // A model or effort swap stays a warning, and a warning blocks a pass.
     const effort = { ...variant, r: { ...variant.r, requested: { model: "default", effort: "high" } } };
-    expect(estimate(control, effort, "arms").warnings).toEqual(["The arms ran different --model or --effort values."]);
+    expect(estimate(control, effort, "arms").warnings).toEqual(["The arms ran different models or --effort values."]);
+    const swapped = { ...variant, r: { ...variant.r, runs: variant.r.runs.map((x) => ({ ...x, model: "claude-other" })) } };
+    expect(estimate(control, swapped, "arms").warnings).toEqual(["The arms ran different models or --effort values."]);
+    // A4: default that ran the same model as an explicit --model gives no warning.
+    const asked = { ...variant, r: { ...variant.r, requested: { model: "claude-test", effort: "medium" } } };
+    expect(estimate(control, asked, "arms").warnings).toEqual([]);
+  });
+
+  test("C0.3: a paired case with a failed or usage-limit run on either arm leaves d, c, and j on both arms, and the report counts it", () => {
+    // Case 2 gets a usage-limit run on the variant, and case 1 a failed run on the control.
+    const limited = { ...variant, r: { ...variant.r, runs: [...variant.r.runs, run(ID(2), 2, [], { ...LIMITED, usage: usage(0.1) })] } };
+    const failed = { ...control, r: { ...control.r, runs: [...control.r.runs, run(ID(1), 2, [], { status: "failed", usage: usage(0) })] } };
+    const e = estimate(failed, limited, "arms");
+    expect(e.ids).toEqual([]);
+    expect(e).toMatchObject({ dropped: 2, d: null, j: null, cost: { ratio: null, cases: 0 } });
+    const one = estimate(control, limited, "arms");
+    expect(one).toMatchObject({ ids: [ID(1)], dropped: 1, groups: 1 });
+    expect(one.d).toMatchObject({ value: 1, mustFinds: 1 });
+    expect(one.j).toMatchObject({ value: -1, a: 1, b: 0 });
+    expect(one.cost.ratio?.value).toBeCloseTo(2, 12);
+    const text = reportText(one, verdictOf(one, FINAL));
+    expect(text).toContain("Left out: 1 paired case with a failed or usage-limit run on an arm. No estimate reads them.");
+    expect(text).toContain("1 paired case with a failed or usage-limit run left out");
+    expect(estimate(control, variant, "arms").dropped).toBe(0);
+  });
+
+  test("A9: a variant that replayed the finder is class replay with the replay j limit, and a live verify-only arm is arms", () => {
+    const replayed = { ...variant, r: { ...variant.r, requested: { model: "default", effort: "medium", replayOf: "control.json" } } };
+    expect(estimate(control, replayed, "arms").cls).toBe("replay");
+    expect(estimate(control, variant, "replay").cls).toBe("arms");
+    expect(estimate(control, replayed, "replay").cls).toBe("replay");
+    const j = { value: 0.08, low: 0.06, high: 0.1, a: 0.1, b: 0.2, unlabeled: [0, 0] as [number, number] };
+    expect(verdictOf(est({ cls: estimate(control, replayed, "arms").cls, j }), FINAL).state).toBe("fail-fp");
+  });
+
+  test("addon: the whole-run d of pairedDelta stands beside the add-on d", () => {
+    const e = estimate({ r: ADD_CONTROL, g: G }, { r: ADD_VARIANT, g: G }, "addon");
+    const pd = pairedDelta(ADD_CONTROL, ADD_VARIANT, G, G);
+    expect(e.whole).toMatchObject({ value: pd?.delta, low: pd?.low, high: pd?.high, mustFinds: 5, groups: 5 });
+    expect(e.d).toMatchObject({ value: 1 / 5 });
+    expect(reportText(e, verdictOf(e, FINAL))).toContain("Whole-run d (variant - control hit rate; harm reads it): -20.0 pts");
+    expect(estimate(control, variant, "arms").whole).toBeUndefined();
   });
 
   test("pooled files with two CLI versions give a warning, and the report names the versions of each arm", () => {
@@ -521,6 +762,27 @@ describe("estimate and reportText", () => {
     // A set without any origin mark predates the field: no line, and every must-find counts.
     expect(estimate(control, { ...variant, r: { ...variant.r, profile: b.r.profile } }, "arms")).toMatchObject({ d: { mustFinds: 2 } });
     expect(estimate(control, { ...variant, r: { ...variant.r, profile: b.r.profile } }, "arms").scope).toBeUndefined();
+  });
+
+  test("truth origin matches exact variant names today: a must-find from a twice run counts for twice-small (A15)", () => {
+    const cs = [kase(ID(1), { group: "g1", bugs: [{ ...bug("B1"), origin: ["twice"] }] })];
+    const g = grounding({ b1: ["bug:B1"] });
+    const a: Arm = { r: result(cs, [run(ID(1), 1, [])]), g };
+    const b: Arm = { r: result(cs, [run(ID(1), 1, [item("b1")])], { profile: { ...a.r.profile, variants: ["twice-small"] } }), g };
+    const e = estimate(a, b, "arms");
+    expect(e.d).toMatchObject({ mustFinds: 1, value: 1 });
+    expect(e.scope).toContain("Truth origin: 0 must-finds come from review runs with twice-small");
+  });
+
+  test("labels from two folders: each pooled file reads its own label for the same finding (A3)", () => {
+    const one = result([kase(ID(1))], [run(ID(1), 1, [item("x")])]);
+    const two = result([kase(ID(1))], [run(ID(1), 1, [item("x")])], { fingerprint: "fp-subset" });
+    const arm = pool([
+      { r: one, g: grounding({ x: ["bug:B1"] }) },
+      { r: two, g: grounding({ x: [] }) },
+    ]);
+    const base: Arm = { r: result([kase(ID(1))], [run(ID(1), 1, [item("x")])]), g: grounding({ x: [] }) };
+    expect(estimate(base, arm, "arms").d).toMatchObject({ value: 0.5, mustFinds: 1 });
   });
 
   test("the report gives V = M x SE squared from the 90% interval of d (grow-set.md 3.1)", () => {
@@ -583,10 +845,17 @@ describe("verdict.ts CLI", () => {
       return f;
     };
     const cases = [kase(ID(1)), kase(ID(2))];
+    // Cases 1 and 2 share PR group g1, case 3 is in g2. The design file holds case 1 only.
+    const grouped = [kase(ID(1), { group: "g1" }), kase(ID(2), { group: "g1" }), kase(ID(3), { group: "g2" })];
+    const twice = grouped.flatMap((c) => [run(c.id, 1, [item("hit")]), run(c.id, 2, [])]);
     return {
       control: write("control.json", result(cases, [run(ID(1), 1, [item("hit")]), run(ID(2), 1, [item("hit")])])),
       v1: write("v1.json", result([kase(ID(1))], [run(ID(1), 1, [item("hit")])], { fingerprint: "fp-subset" })),
       v2: write("v2.json", result([kase(ID(1))], [run(ID(1), 1, [item("hit")])], { fingerprint: "fp-subset" })),
+      twice: write("twice.json", result(grouped, twice)),
+      design: write("design.json", result([grouped[0] as EvalCaseInfo], [run(ID(1), 1, [])], { fingerprint: "fp-design" })),
+      // An older design file: case 3 without its group field.
+      older: write("older.json", result([kase(ID(3))], [run(ID(3), 1, [])], { fingerprint: "fp-older" })),
     };
   })();
   const cli = (args: string[]) => {
@@ -628,5 +897,37 @@ describe("verdict.ts CLI", () => {
     const r = cli(["--control", files.control, "--variant", files.v1, "--class", "other"]);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("Usage: bun scripts/eval/verdict.ts");
+  });
+
+  test("a2: file#k keeps one repeat, so two repeats of one file give an A/A pair", () => {
+    const r = cli(["--control", `${files.twice}#1`, "--variant", `${files.twice}#2`]);
+    expect(r.stderr).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("Control: 1 repeat, 3 runs. Variant: 1 repeat, 3 runs. Paired: 3 cases in 2 PR groups.");
+    expect(cli(["--control", files.twice, "--variant", files.twice]).stdout).toContain("Control: 2 repeats, 6 runs.");
+    const none = cli(["--control", `${files.twice}#3`, "--variant", files.twice]);
+    expect(none.code).toBe(2);
+    expect(none.stderr).toContain("has no repeat 3");
+  });
+
+  test("--no-design-waiver needs a reason and no --design", () => {
+    const base = ["--control", files.control, "--variant", files.v1];
+    expect(cli([...base, "--no-design-waiver", " "]).code).toBe(2);
+    expect(cli([...base, "--no-design-waiver", "x", "--design", files.v1]).stderr).toContain("--no-design-waiver needs a reason");
+    expect(cli([...base, "--no-design-waiver", "a model swap"]).code).toBe(0);
+  });
+
+  test("a1: the design set is each compared case in a PR group of the --design file (measurement.md B8)", async () => {
+    const prior = process.env.REVIEW_LOOP_EVAL_LOCAL;
+    process.env.REVIEW_LOOP_EVAL_LOCAL = join(TMP, "no-local");
+    try {
+      const { design } = await storedVerdict({ control: files.twice, variant: files.twice, design: files.design, final: true });
+      expect([...(design ?? [])].sort()).toEqual([ID(1), ID(2)]);
+      const older = await storedVerdict({ control: files.twice, variant: files.twice, design: files.older, final: true });
+      expect([...(older.design ?? [])]).toEqual([ID(3)]);
+    } finally {
+      if (prior === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
+      else process.env.REVIEW_LOOP_EVAL_LOCAL = prior;
+    }
   });
 });
