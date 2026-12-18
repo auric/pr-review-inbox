@@ -103,11 +103,15 @@ const ROUTES: Route[] = [
   { name: "ask change", method: "POST", pattern: "asks/:ask", body: { action: "change", option: 0 } },
   // The note applies from the next step, so only a final task refuses it.
   { name: "note", method: "PUT", pattern: "note", body: { note: "Name the flag." } },
+  // pushback.md section 6.23.12: the second opinion moves no task state. The seeded part has no open push-back, so each state answers
+  // 409, and the cancel of an unknown run answers 404.
+  { name: "advice", method: "POST", pattern: "parts/:part/advice", versioned: false },
+  { name: "cancel", method: "POST", pattern: "runs/:run/cancel", versioned: false },
 ];
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment.
-const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200 };
+const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
@@ -342,6 +346,7 @@ const fill = (pattern: string, ids: Ids) =>
     .replace(":key", "K-1")
     .replace(":att", "1")
     .replace(":item", String(ids.item))
+    .replace(":run", "999999")
     .replace(":ask", String(ids.ask));
 
 function bodyOf(s: S, r: Route, ids: Ids, version: number) {

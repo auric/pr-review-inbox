@@ -331,7 +331,8 @@ describe("ask machine (task-builder-v2.md section 11.3)", () => {
   test("moveAsk is the only writer of task_question.state after the insert, and each event has a sender", () => {
     const root = join(import.meta.dir, "../../src");
     const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.(ts|tsx)$/.test(f));
-    const writers = files.filter((f) => /UPDATE task_question SET/.test(readFileSync(join(root, f), "utf8")));
+    // Other columns (advice_json) may have their own writers. Only the state column is the machine's.
+    const writers = files.filter((f) => /UPDATE task_question SET(?:(?!WHERE)[^"`;])*\bstate\s*=/.test(readFileSync(join(root, f), "utf8")));
     expect(writers.map((f) => f.replaceAll("\\", "/"))).toEqual(["server/tasks/asks.ts"]);
     const senders = ["server/tasks/tasks.ts", "server/tasks/loop.ts"].map((f) => readFileSync(join(root, f), "utf8")).join("\n");
     for (const e of ASK_EVENTS) expect({ e, sent: senders.includes(`"${e}"`) }).toEqual({ e, sent: true });
