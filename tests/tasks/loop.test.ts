@@ -44,6 +44,7 @@ import { DEFAULT_TEST_GLOBS, RUN_TIME_MAX_MS, TASK_NOTE_MAX_BYTES, type TaskBloc
 import { rowStatus } from "../../src/shared/task-status";
 import { callKey, readRecords } from "../support/fake-claude";
 import { logOf, pngOf } from "../support/fake-jira";
+import { lineHistory } from "../support/line-history";
 import { IDENTITY } from "./fixture";
 import {
   type Call,
@@ -283,6 +284,11 @@ describe("the loop of one part (spec.md section 6.7)", () => {
       const own = calls[2] as Call;
       expect(own.skills).toEqual(expect.arrayContaining(["INDEX.md", "tdd/SKILL.md", "other/SKILL.md", "repo-rules/SKILL.md"]));
       expect(own.agents?.["rl-main"]?.prompt).toContain("Read ./skills/INDEX.md first.");
+      // line-history.md section 4.2: an implement step gets no git_line_history. The critic and the own review are review runs.
+      // The task profile has no variant "line-history", so they get no line and no tool either.
+      expect(critic).toHaveLength(1);
+      for (const c of [...calls.slice(0, 2), ...critic, own])
+        expect(lineHistory(c)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       // No copied skill reaches a commit of the part branch.
       const w = await s.wt();
       const paths = await git([`--git-dir=${w.admin}`, "log", "--name-only", "--format=", `${s.base}..HEAD`], { env: w.env });

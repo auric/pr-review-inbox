@@ -80,6 +80,21 @@
     "source": null,
     "reason": "The current eval sets cannot measure it."
   },
+  "line-history": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-11",
+    "source": null,
+    "reason": "No eval wave measured it.",
+    "probe": "On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits."
+  },
   "obligations": {
     "state": "inconclusive",
     "class": "replay",

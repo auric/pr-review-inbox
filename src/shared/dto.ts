@@ -231,6 +231,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // docs/plans/review-v2/architecture-bugs.md WP-AR1. "stack": docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules":
 // docs/plans/review-v2/submodule-prs.md WP-SM2. "twice": docs/plans/review-v2/thorough-review.md WP-T1a. "handoff":
 // docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4. "git-history": docs/plans/review-v2/git-history.md WP-GH1.
+// "line-history": docs/plans/review-v2/line-history.md.
 // "style55": docs/plans/review-v2/research/opus55-prompting.md section 8.1. "spec-focus": the miss analysis of 2026-11-28
 // (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
@@ -245,6 +246,7 @@ export const VARIANTS = [
   "blind-spots",
   "git-history",
   "handoff",
+  "line-history",
   "obligations",
   "recheck",
   "recheck-plain",

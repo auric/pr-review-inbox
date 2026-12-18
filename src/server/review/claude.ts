@@ -50,7 +50,7 @@ const EXEC_TIMEOUT_MS = 30_000;
 const DRAIN_TIMEOUT_MS = 5_000;
 export const RUN_TIMEOUT_MS = RUN_LIMITS.reviewMinutes.def * 60_000;
 // CreateProcess limits the Windows command line to 32,767 characters.
-const MAX_ARGV = 32_000;
+export const MAX_ARGV = 32_000;
 
 // model, effort: agent definition fields. Absent: Claude Code picks them.
 export type AgentSpec = { description: string; prompt: string; model?: string; effort?: Effort };

@@ -29,6 +29,7 @@ import { rowStatus } from "../../src/shared/task-status";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords, schemaKind } from "../support/fake-claude";
 import { ISSUE_KEY, JIRA_TOKEN, startFakeJira } from "../support/fake-jira";
+import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 import { commitOnMain, taskCache, taskRemote } from "./fixture";
 
@@ -373,6 +374,8 @@ describe("the plan check run (spec.md section 6.22.5)", () => {
       expect(c.argv[c.argv.indexOf("--max-turns") + 1]).toBe(String(PLAN_CHECK_TURNS));
       expect((c.argv[c.argv.indexOf("--tools") + 1] ?? "").split(",")).not.toContain("Agent");
       expect(Object.keys(c.agents ?? {})).toEqual(["rl-main"]);
+      // line-history.md section 4.2: a plan check gets no git_line_history and no on-demand line.
+      expect(lineHistory(c)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       expect(c.agents?.["rl-main"]?.prompt).toContain("You check the plan of one task against the code.");
       expect(c.agents?.["rl-main"]?.prompt).not.toContain(EXPLORER_RULE);
       expect(c.context["plan-check.md"]).toContain(`# Plan check of ${ISSUE_KEY}`);

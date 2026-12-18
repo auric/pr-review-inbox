@@ -362,6 +362,13 @@ export const SWITCHES: readonly Switch[] = (
     ],
     ["architecture", "Design rules", "Adds rules for design problems.", "experimental", false],
     ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run.", "experimental", false],
+    [
+      "line-history",
+      "Line history",
+      "Reviews, checks, Ask, and finding talks can read the earlier commits of a line, with full messages and task keys.",
+      "experimental",
+      false,
+    ],
   ] as const satisfies readonly Switch[]
 ).map(withVerdict);
 
@@ -559,6 +566,7 @@ export type Part =
   | "spec-focus"
   | "show-unsure"
   | "blind-spots"
+  | "line-history"
   | "model"
   | "model-id"
   | "effort"

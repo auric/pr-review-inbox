@@ -89,7 +89,7 @@ User decisions:
 - AC-R33. candidates.md holds a "## Question N" block for each finder question after the finding candidates, with N after the last candidate number. The byte cap and MAX_FINDINGS cover both kinds. A finder result with questions and no finding starts the verify phase.
 - AC-R34. A question block gets the result of the verdict table above. No verdict never makes the run incomplete. Question verdicts do not change `summary.verify`.
 - AC-R35. rl-verify and rl-verifier hold the three verifier lines above. The question block lines are only in a prompt whose candidates.md holds questions. Above VERIFY_SPLIT blocks, the delegation also names the questions.
-- AC-R36. With picked MCP tools, the issue lines and the remote exception are in the review finder, the verify phase, the salvage run, Explain, and the own review of a task, and in no other run. Without picked tools, no run has them.
+- AC-R36. With picked MCP tools, the issue lines and the remote exception are in the review finder, the verify phase, the salvage run, Explain, and the own review of a task, and in no other run. The one addition: with the variant "line-history", Ask and Discuss get only the key rule of line-history.md section 3.1. Without picked tools, no run has them.
 - AC-R37. The intent module holds the three acceptance criterion lines.
 - AC-R38. `summary.finderQuestions` holds the four counts and the answers. Review quality shows the sums per profile and prompt version. A group without a 2.7 run shows no question line.
 

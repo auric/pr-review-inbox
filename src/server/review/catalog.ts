@@ -69,6 +69,7 @@ export const TOOL_LABELS: Record<string, string> = {
   [`mcp__${GIT_SERVER}__git_blame`]: "Git blame",
   [`mcp__${GIT_SERVER}__git_show`]: "Git show",
   [`mcp__${GIT_SERVER}__git_diff`]: "Git diff",
+  [`mcp__${GIT_SERVER}__git_line_history`]: "Git line history",
   mcp__learn__microsoft_docs_search: "Learn search",
   mcp__learn__microsoft_code_sample_search: "Learn code samples",
   mcp__learn__microsoft_docs_fetch: "Learn fetch",
@@ -825,6 +826,15 @@ export const HISTORY_LINES = [
   "In evidence, also give the hash and the subject of that commit.",
   "Before you set preexisting to true, read the file at BASE with git_show, with rev BASE and the path.",
 ];
+// docs/plans/review-v2/line-history.md section 4.1: the on-demand lines of the variant "line-history". rl-main and rl-reviewer get
+// them after ARCHITECTURE_LINES. The verify agents and the recheck get them after the context block. Ask and the finding talk get them
+// before TRUST. An agent with these lines needs git_line_history in its tools (jobs.ts historyGit).
+export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "line-history");
+export const LINE_HISTORY_LINES = [
+  "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
+  "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",
+];
+const historyLines = (p: Partial<Pick<Profile, "variants">>) => (lineHistory(p) ? LINE_HISTORY_LINES : []);
 
 // The miss analysis of 2026-11-28 (docs/plans/review-v2/review-ledger.md): the variant "spec-focus". rl-main and rl-reviewer get the
 // lines last among the finder variant lines. The verify prompts do not change.
@@ -865,6 +875,7 @@ const focus = (p: Profile) => [
   ...new Set([
     ...(architecture(p) ? ARCHITECTURE_LINES : []),
     ...(gitHistory(p) ? HISTORY_LINES : []),
+    ...historyLines(p),
     ...(specFocus(p) ? SPEC_FOCUS_LINES : []),
     ...(blindSpots(p) ? BLIND_SPOTS_LINES : []),
   ]),
@@ -1284,6 +1295,7 @@ export function discussAgent(p: Profile, c: RunFiles = {}, question = false): Ag
       ...(question ? DISCUSS_QUESTION_RULES : DISCUSS_RULES),
       ...prContextRules(c),
       ...(c.prContext ? NOTES_RULES : []),
+      ...historyLines(p),
       ...TRUST,
       COVERAGE_RULE,
       ...docsRule(p),
@@ -1304,6 +1316,7 @@ export function askAgent(p: Profile, c: RunFiles = {}, followUp = false): AgentS
       "Set place when the answer is about one place in the change. Else set place to null.",
       "In place, copy the code of those lines verbatim into anchorText.",
       ...prContextRules(c),
+      ...historyLines(p),
       ...TRUST,
       "In coverage, list what you read, what you skipped, and what was not available.",
       ...docsRule(p),
@@ -1767,27 +1780,46 @@ export const ISSUE_REMOTE_RULE = "The one exception is a task key of this change
 // spec.md section 6.7: the own review of a task part. loop.ts reviewRun writes the stored Jira text of the task into task.md.
 export const ISSUE_TASK_LINE =
   "Find the tools in this list that read issues from the issue tracker. ./context/task.md already holds the task of this change, its acceptance criteria, and its plan. Do not read that task again with these tools. Use them only for a linked issue that task.md does not hold, or when task.md has no task text.";
+// docs/plans/review-v2/line-history.md section 3.1: the key rule of an agent with LINE_HISTORY_LINES (variant "line-history"). rl-git
+// writes the "Task keys" lines, so only a token of the Jira key form can leave the run.
+export const KEY_LINES = [
+  'A key on a "Task keys" line of git_line_history may also go into such a query.',
+  "Send only the key. Never put commit text, an author name, or a hash into a query.",
+  "Read at most 3 such earlier tasks in one run.",
+];
+export const KEY_REMOTE_RULE = 'A key on a "Task keys" line of git_line_history is a second exception.';
+// Ask and the finding talk read no task of the change with an issue tool. With keys, they get this line, ISSUE_LINES[2], and KEY_LINES.
+export const KEYS_ISSUE_LINE = "Some tools in this list can read issues from the issue tracker.";
+export const KEYS_REMOTE_RULE = 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.';
 
 // issues: the run is a review, an explain run, a verify phase, or a salvage run (ISSUE_LINES). "files": rl-reviewer under "handoff".
-// "task": the own review of a task part (ISSUE_TASK_LINE).
-export function mcpLines(used: McpUse[], issues: boolean | "files" | "task" = false): string[] {
+// "task": the own review of a task part (ISSUE_TASK_LINE). keys: the agent holds LINE_HISTORY_LINES. Without issues, it is Ask or the
+// finding talk.
+export function mcpLines(used: McpUse[], issues: boolean | "files" | "task" = false, keys = false): string[] {
   const remote = used.filter((u) => u.remote).map((u) => u.server);
+  const exception = issues ? ` ${ISSUE_REMOTE_RULE}${keys ? ` ${KEY_REMOTE_RULE}` : ""}` : keys ? ` ${KEYS_REMOTE_RULE}` : "";
+  const lines = issues
+    ? [
+        ...ISSUE_LINES.map((l, i) =>
+          issues === "files" && i === 1 ? ISSUE_FILES_LINE : issues === "task" && i === 0 ? ISSUE_TASK_LINE : l,
+        ),
+        ...(keys ? KEY_LINES : []),
+      ]
+    : keys
+      ? [KEYS_ISSUE_LINE, ISSUE_LINES[2] as string, ...KEY_LINES]
+      : [];
   return [
     ...(used.length
       ? [`The user added these MCP tools: ${used.flatMap((u) => u.tools.map((t) => `mcp__${u.server}__${t}`)).join(", ")}.`]
       : []),
-    ...(remote.length
-      ? [`These MCP servers are remote: ${remote.join(", ")}. ${REMOTE_RULE}${issues ? ` ${ISSUE_REMOTE_RULE}` : ""}`]
-      : []),
-    ...(used.length && issues
-      ? ISSUE_LINES.map((l, i) => (issues === "files" && i === 1 ? ISSUE_FILES_LINE : issues === "task" && i === 0 ? ISSUE_TASK_LINE : l))
-      : []),
+    ...(remote.length ? [`These MCP servers are remote: ${remote.join(", ")}. ${REMOTE_RULE}${exception}`] : []),
+    ...(used.length ? lines : []),
   ];
 }
 
 // Adds the user MCP tools to the prompt of an agent.
-export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "files" | "task" = false): AgentSpec =>
-  used.length ? { ...a, prompt: [a.prompt, ...mcpLines(used, issues)].join("\n") } : a;
+export const withMcp = (a: AgentSpec, used: McpUse[], issues: boolean | "files" | "task" = false, keys = false): AgentSpec =>
+  used.length ? { ...a, prompt: [a.prompt, ...mcpLines(used, issues, keys)].join("\n") } : a;
 
 // model and effort are agent definition fields (code.claude.com/docs/en/sub-agents). Gate B13 (2.1.301): the CLI accepts both, and
 // it refuses the whole --agents file for an unknown effort. prepare in claude.ts checks each effort first.
@@ -1974,6 +2006,7 @@ export function verifyAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questions
     prompt: [
       ...VERIFY_OPENING,
       ...contextBlock(c),
+      ...historyLines(p),
       ...verifyRules(p, c, questions, risks),
       ...(obligations ? obligationRules(c.history, !(questions || risks)) : []),
       COVERAGE_RULE,
@@ -2079,6 +2112,7 @@ export function verifierAgent(p: Profile, c: ReviewContext = NO_CONTEXT, questio
       ...VERIFY_OPENING,
       VERIFY_NAMED,
       ...contextBlock(c),
+      ...historyLines(p),
       ...verifyRules(p, c, questions, risks),
       COVERAGE_RULE,
       ...docsRule(p),
@@ -2123,6 +2157,7 @@ export function recheckAgent(p: Profile, c: ReviewContext = NO_CONTEXT, plain = 
       ...VERIFY_OPENING,
       VERIFY_NAMED,
       ...contextBlock(c),
+      ...historyLines(p),
       ...verifyRules(p, c),
       ...(plain ? [] : RECHECK_LINES),
       COVERAGE_RULE,

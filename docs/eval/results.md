@@ -760,3 +760,11 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-10: recheck-plain not measured (eval:measure record)
 
 - recheck-plain: not-measured (2026-12-10). It is the control arm of a probe only.
+
+### 2026-12-11: line-history not measured (eval:measure record)
+
+- line-history: not-measured (2026-12-11). No eval wave measured it.
+
+### 2026-12-11: probe result of line-history (eval:measure record)
+
+- line-history: not-measured (2026-12-11). No eval wave measured it. Probe: On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits.

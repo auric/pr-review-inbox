@@ -2,11 +2,11 @@
 
 1. Add one rl-git tool, `git_line_history`. It lists the commits that changed a line range, with full messages and task keys, and no patch.
 2. One variant, "line-history", gates the tool, two on-demand prompt lines, and a new key rule. Default runs stay byte-equal.
-3. The variant replaces "git-history". The forced lines go, the switch "Git history" stays, and a stored profile maps on read.
+3. The variant sits beside "git-history". The switch "Git history" and its forced lines stay, and no stored profile maps (section 10).
 4. A key that the tool lists may go to an issue tool, read-only, also in Ask and the finding talk. The app caps what the tool names. The call cap is an instruction only.
 5. Proof is limited: one free timing check, one real-CLI gate, one small probe, and a usage count. The present set cannot prove a recall gain.
 
-Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). WP-LH0 passed and WP-LH1 is built on 2026-12-10. WP-LH6 is built on 2026-12-11. WP-LH2 to WP-LH5 and WP-LH7 are not built. All paths are relative to the repository root.
+Status: design of 2026-12-10, approved by the user on 2026-12-10 (answers in section 9). WP-LH0 passed and WP-LH1 is built on 2026-12-10. WP-LH6 is built on 2026-12-11. WP-LH2 to WP-LH4 are built on 2026-12-11 as the opt-in Experimental switch "Line history" (user decision of 2026-12-11, section 9). The probe P-LH ran on 2026-12-11: the control found every reason commit with the plain git tools, 3 of 3 bug cases in 3 rounds, for about $11.50. So the tool showed no gain, and it is not a default. Section 10 lists what differs from sections 1 to 4. WP-LH5 is built on 2026-12-11, and Gate B40 has not run. WP-LH7 is not built. All paths are relative to the repository root.
 
 ## 1. Plan and work packages
 
@@ -143,7 +143,7 @@ Remote sentence after `REMOTE_RULE`:
 
 - No hard rule of CLAUDE.md changes. The app still calls Jira only as BRIEF 3.6 says. The issue read goes through an MCP tool that the user ticked, in a run that the user started.
 - No line of BRIEF 3.5 or 3.6 changes. BRIEF.md:171 already lets the CLI call the picked user servers.
-- One line changes: BRIEF.md:450, the last sentence. New text: "One exception: a review, Explain, verify, or salvage run may put a task key of the change into a query to an issue tool that the user picked (docs/plans/review-v2/review-questions.md). With the profile switch "Git history", a second exception applies, also in Ask and discuss runs: a key on a "Task keys" line that the git MCP of the app wrote for an earlier commit. The app writes only tokens of the Jira key form there, at most 3 per commit, filtered by the allowed project keys of the Task ID rules (docs/plans/review-v2/line-history.md)."
+- One line changes: BRIEF.md:450, the last sentence. New text: "One exception: a review, Explain, verify, or salvage run may put a task key of the change into a query to an issue tool that the user picked (docs/plans/review-v2/review-questions.md). With the profile switch "Line history", a second exception applies, also in Ask and discuss runs: a key on a "Task keys" line that the git MCP of the app wrote for an earlier commit. The app writes only tokens of the Jira key form there, at most 3 per commit, filtered by the allowed project keys of the Task ID rules (docs/plans/review-v2/line-history.md)."
 - This also adds Explain, which the code has had since 2026-11-23 (`catalog.ts:1640`, review-questions.md:69).
 
 Why it is safe:
@@ -218,7 +218,7 @@ No line forces a call.
 
 The cases are `probe-hist-label-job`, `probe-hist-ledger-export`, `probe-hist-charge-request`, and `probe-hist-search-pages` (clean). docs/eval/local.md, "Probe set", describes them.
 
-- The tool is a default (section 9, Q1), so no `--variants` flag makes the arm. The commit makes the arm, and both arms use the same command.
+- The probe ran under answer Q1 B, a default, so no `--variants` flag made the arm. The commit made the arm, and both arms used the same command. Since the decision of 2026-12-11, `--variants line-history` makes the arm.
 - Control: a worktree at a commit that has WP-LH6 and not WP-LH2. Its review runs have no `git_line_history`.
 - New arm: a checkout that has WP-LH2 and WP-LH3. Each review run has the tool and the two on-demand lines.
 - Each arm is 4 cases times 3 repeats: 12 runs, 24 in all. The command without `--real` prints this plan and starts no run.
@@ -246,6 +246,8 @@ bun run eval:compare -- <p-lh-control result.json> <p-lh-new result.json>
 ```
 
 Read per arm: the must-finds found of 9 (3 cases times 3 runs), the trap hits, and the `git_line_history` calls. `<result>.calls/` holds the events of each CLI call, and each event names its tool.
+
+Result (2026-12-11): the control found each reason commit with the plain git tools, a path-filtered git_log and then git_show. It found 3 of 3 bug cases in each of 3 rounds, for about $11.50 in all. No case was left that the new arm could gain on. So the user made the tool an opt-in switch (section 9).
 
 What cannot be proven:
 - A recall gain on real PRs. The set has no truth for "the reason of an earlier change", so B3 cannot give a pass.
@@ -289,3 +291,20 @@ What cannot be proven:
 ## 9. Answers
 
 Answers (the user, 2026-12-10): Q1 B, default now (not the recommendation): every review run gets the tool and the on-demand lines; the switch "Git history" goes; REVIEW_PROMPT_VERSION rises; the paid recheck probe runs from a commit before this change, because a replay needs the finder prompt bytes of its control. Q2 A (Ask and the finding talk may send a listed key, too). Q3 A (accept the caps). Q4 A (every key-shaped token counts as a key). The user asked why only task keys: the tool gives Claude the full message of each commit; the "Task keys" line only marks the tokens that may go to an issue tool, because no other commit text may leave the run.
+
+Decision (the user, 2026-12-11, after the probe P-LH): line history is not a default. The control runs found every reason commit 3 of 3 times with a path-filtered git_log and then git_show. So the tool showed no gain that justifies a default. It ships as an opt-in switch. The switch "Git history" stays as it is. REVIEW_PROMPT_VERSION stays 2.9.
+
+## 10. As built (WP-LH2 to WP-LH4, 2026-12-11)
+
+The decision of 2026-12-11 changes sections 1 to 4 in these points. spec.md section 1.12 holds the current behavior.
+
+- The variant "line-history" is new in `VARIANTS`. "git-history" stays in `VARIANTS` with its nine lines. No mapping runs in `resolveProfiles`. `PROFILES_VERSION` stays 9.
+- The switch "Line history" is the last row of the Experimental fold, after "Helper handoff" (`profiles.ts` SWITCHES, tier experimental). It is not copied by "Copy tools and switches".
+- `verdicts.json` has a not-measured entry for "line-history", with the probe P-LH sentence. The "git-history" entry stays.
+- A profile with both switches gets both blocks: `HISTORY_LINES`, then `LINE_HISTORY_LINES`, in the old slot of `focus()`.
+- `REVIEW_PROMPT_VERSION` stays "2.9". `promptVersion` gives "2.9+line-history". The pinned hashes of tests/review/prompt.test.ts prove that a profile without the variant keeps its bytes.
+- `mcpLines(used, issues, keys)`: keys adds `KEY_LINES` and the key exception. Without issues, keys gives the short Ask and talk lines. Without keys, the output equals prompt 2.9.
+- jobs.ts `historyGit` builds the rl-git entry at three run sites: a PR run, run 2 of a Thorough review, and the own review of a task. Without the variant, it is the entry of prompt 2.9. With it, `historyProjects` reads the Task ID rules once and applies the `MAX_ARGV` rule.
+- The recheck agent (spec.md section 1.11) also holds the lines with the variant.
+- With the variant, each run of a PR run site has the tool, so reply, fix, describe, Explain of that profile, and the salvage runs list it with no line. The shipped Explain profile has no variant.
+- Merged on 2026-12-18 on prompt 2.10. `REVIEW_PROMPT_VERSION` stays "2.10", and `promptVersion` gives "2.10+line-history". The own review of a task keeps mode "task" (`ISSUE_TASK_LINE`) and adds `KEY_LINES`. The re-check of posted findings (recheck-findings.md) replaces the rl-git entry, so it gets neither the tool nor the lines.

@@ -1043,7 +1043,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(fold).toContainText("No switch here has a proven gain. Each chip shows the measured result.");
   await expect(fold).toContainText("Gain not proven yet.");
   expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
-    ["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff"].map((v) => `profile-0-${v}`),
+    ["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff", "line-history"].map((v) => `profile-0-${v}`),
   );
   const handoff = field(page, "Helper handoff", 1);
   await expect(handoff).not.toBeChecked();

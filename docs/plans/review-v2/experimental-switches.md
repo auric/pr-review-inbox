@@ -104,6 +104,7 @@ All runs used prompt 2.9, the shipped Review profile, and effort medium. Entries
 | Show unsure findings (show-unsure) | At Balanced, unsure findings show at minor | inconclusive, rescore. d +4.2 (+0.8 to +7.8), +5.2 after the scope. c 1.00, j +0.073 (0.000 to +0.183). 41 cases, 2 repeats, 2026-12-04. | No | 6 more false findings in 82 runs. |
 | Blind-spot checks (blind-spots) | Risk-to-finding rule, test hangs, document compare, stated properties | inconclusive. d +9.4 (0.0 to +18.2), c 1.25 (1.10 to 1.45), j +0.037, time 1.10 times. 41 cases, 2 repeats, fresh control, 2026-12-10. 2 of 7 probe targets showed. | Yes | 25% more usage. d can overstate, because the rules came from these cases. |
 | Helper handoff (handoff) | Helper agents report open questions | not measured. Needs large PRs. | No | Unknown. |
+| Line history (line-history), added on 2026-12-11 | Reads the earlier commits of a line on demand | not measured. Probe P-LH: the plain git tools already reached the old reason commits (line-history.md). | No | Unknown. |
 | Design rules (architecture) | Rules for design problems | not measured. The sets have no design truth. | No | Unknown. |
 | Thorough review (twice), in Advanced | Two runs at once, merged | not measured as a run. Free check of 2026-11-25: +10.0 points (+5.0 to +15.0), an upper bound. Judge fp 0.16 to 0.24. | Yes | Twice the usage. |
 | Git history (git-history), in Advanced | Reads why changed lines were written | not measured under the current score. Pilot of 2026-11-26: d -10.7 (-28.1 to +6.7), c 1.52. | Yes | 1.5 times the usage, paid twice under Thorough review. |
@@ -147,7 +148,7 @@ Three places, in this order on the profile:
 2. **Advanced:** as now, with Stacked PRs, Submodule changes, Thorough review, and Git history.
    - If you choose Q1 option A, add a group label: "More depth. Each switch uses more Claude usage." It holds Blind-spot checks, then Thorough review.
 3. **Experimental (closed fold):** one intro line: "No switch here has a proven gain. Each help shows the measured result."
-   - Order: Blind-spot checks, What else?, Companion edits and criteria, Spec checks, Design rules, Helper handoff.
+   - Order: Blind-spot checks, What else?, Companion edits and criteria, Spec checks, Design rules, Helper handoff, Line history (added on 2026-12-11, line-history.md).
    - Measured switches come first, then the switches that are not measured.
 
 Verdict line: each help ends with the sentence of `verdictText` (src/shared/verdicts.ts:74), in all three places. Example: "Measured on 41 cases: gain not proven yet. Compared with the review without it: known problems found +5.2 points (90% range +1.0 to +9.8), usage 1.00 times."

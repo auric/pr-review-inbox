@@ -31,6 +31,7 @@ import { checkOf, displayGroup, type FindingPayload, MAX_OBLIGATIONS, type Quest
 import { eventPhase } from "../../src/shared/run-log";
 import { FAKE_TOKEN } from "../support/fake-bitbucket";
 import { readRecords } from "../support/fake-claude";
+import { lineHistory } from "../support/line-history";
 import { claudeStream, fakeRunner, stubListTools } from "../support/review-fixture";
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -649,6 +650,8 @@ describe("verify phase in a review run", () => {
         { prompt: string; effort?: string; model?: string }
       >;
       expect(Object.keys(agents)).toEqual(["rl-main", "rl-verifier"]);
+      // line-history.md AC-LH18: without the variant "line-history", the lead and rl-verifier have no line and no git_line_history.
+      expect(lineHistory(c)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       expect(agents["rl-verifier"]).toMatchObject({ effort: "high", model: "haiku" });
       // review-quality-2026.md item 6b: the verifier model reaches only the verify call.
       const find = h.calls().find((x) => !h.schemaOf(x).includes("verdicts")) as Call;
@@ -1426,6 +1429,8 @@ describe("salvage after the finder turn cap", () => {
       expect(flag(salvage.argv, "--max-turns")).toBe("6");
       expect(salvage.stdin).toContain("in ./repo passed its time limit. Give the findings, the risks, and the questions");
       expect(salvage.agents["rl-main"]?.prompt).toStartWith("You finish a code review that passed its time limit.");
+      // line-history.md section 4.2: without the variant, a salvage run has no git_line_history.
+      expect(lineHistory(salvage)).toEqual({ tool: false, projects: null, lines: [], tools: [] });
       expect(salvage.context["salvage-notes.md"]).toContain("MAIN-LAST");
       expect(d.run).toMatchObject({ status: "completed", errorKind: null, findings: 1 });
       expect(d.run.summary?.coverage.notChecked).toContain(TIME_LINE);

@@ -917,6 +917,7 @@ describe("review v3 prompt switches", () => {
       "blind-spots",
       "git-history",
       "handoff",
+      "line-history",
       "obligations",
       "recheck",
       "recheck-plain",

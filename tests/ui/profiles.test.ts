@@ -597,9 +597,17 @@ describe("the no flag choice", () => {
 });
 
 describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the six unproven variants in evidence order with one short help line each; style55 has no switch yet", () => {
+  test("the Experimental fold has the seven unproven variants in evidence order with one short help line each; style55 has no switch yet", () => {
     // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
-    expect(EXPERIMENTAL.map(([v]) => v)).toEqual(["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff"]);
+    expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
+      "blind-spots",
+      "what-else",
+      "obligations",
+      "spec-focus",
+      "architecture",
+      "handoff",
+      "line-history",
+    ]);
     // The user decision of 2026-12-10: "Blind-spot checks" is an opt-in switch, and its help ends with its recorded verdict.
     const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
     expect(blindLabel).toBe("Blind-spot checks");
@@ -631,6 +639,12 @@ describe("stack, submodules, twice, and git history switches", () => {
     // The user decision of 2026-12-02: the help of handoff and architecture says that the current sets cannot measure them.
     for (const [v, , help] of EXPERIMENTAL.filter(([v]) => v === "handoff" || v === "architecture"))
       expect(help.endsWith("Not measured. The current eval sets cannot measure it."), v).toBe(true);
+    // The user decision of 2026-12-11: "Line history" is opt-in, and its help names the probe P-LH.
+    const [, lhLabel, lhHelp] = EXPERIMENTAL.find(([v]) => v === "line-history") ?? [];
+    expect(lhLabel).toBe("Line history");
+    expect(lhHelp?.endsWith(verdictText("line-history"))).toBe(true);
+    expect(verdictText("line-history")).toStartWith("Not measured.");
+    expect(verdictText("line-history")).toContain("probe P-LH");
     for (const [, label, help] of SWITCHES) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
@@ -650,6 +664,7 @@ describe("stack, submodules, twice, and git history switches", () => {
       "spec-focus:experimental",
       "architecture:experimental",
       "handoff:experimental",
+      "line-history:experimental",
     ]);
     expect(switchesOf("check")).toEqual([SHOW_UNSURE]);
     // Show low-confidence findings is no Experimental switch, so the fold, the closed row, and the brief do not count it.
