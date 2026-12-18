@@ -77,8 +77,8 @@ export type Draft = {
   volume: ProfileInput["volume"];
   // outcome: what a refuted finding does (spec.md section 1.8).
   verifier: { mode: ProfileInput["verifier"]["mode"]; model: string; effort: Effort | ""; outcome: VerifierOutcome };
-  // docs/plans/review-v3.md WP-V2: opt-in variants. The editor has switches for "stack", "submodules", "twice", "git-history", and the
-  // EXPERIMENTAL variants. A save keeps the others ("style55").
+  // docs/plans/review-v3.md WP-V2: opt-in variants. The editor has switches for "stack", "submodules", "twice", and the EXPERIMENTAL
+  // variants. A save keeps the others ("twice-small").
   variants: ProfileInput["variants"];
 };
 
@@ -556,7 +556,6 @@ export type Part =
   | "stack"
   | "submodules"
   | "twice"
-  | "history"
   | "experimental"
   | "advanced"
   | "handoff"
@@ -712,7 +711,6 @@ export const ADVANCED_FIELDS: readonly Field[] = ["advisor", "verifierModel", "m
 // The opt-in context and cost switches, by name, for the closed row and the Profile line of the review brief.
 export const OPT_INS: readonly (readonly [Variant, string])[] = [
   ...SWITCHES.filter((s) => s[3] === "context" || s[3] === "more-usage").map(([v, l]) => [v, l] as const),
-  ["git-history", "Git history"],
 ];
 const optIns = (d: Draft) => OPT_INS.filter(([v]) => d.variants.includes(v)).map(([, w]) => w);
 // notFound: the picked skills and MCP servers that the runner setup lacks. They come first, because an Always use skill that is not

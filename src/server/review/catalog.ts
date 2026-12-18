@@ -697,44 +697,19 @@ export const PREEXISTING_VERIFY = [
   "When a pre-existing candidate and another candidate describe one problem, the pre-existing one is the duplicate.",
 ];
 
-// docs/plans/review-v2/research/opus55-prompting.md sections 7 and 8.1: the variant "style55". B2 puts the pre-existing lines right after
-// the rule that they make an exception to. B1 gives the verify phase a nit line without "Give no nits" (VERIFY_NIT_55).
-export const style55 = (p: Partial<Pick<Profile, "variants">>) => has(p, "style55");
-// The reason of a rule, after the exact default line. Each reason states what the app does with the field: publish/outbox.ts posts
-// the anchor, judge.ts capOf reads the trigger and the verdict, and web/review/model.ts checkText shows the reason. style55.test.ts
-// checks that each key is still a line of a default prompt.
-export const REASONS_55: Record<string, string> = {
-  "Anchor each finding on the changed line that it is about. For a problem in unchanged code, anchor it there. Set cause to the changed line that makes it reachable or worse.":
-    "The app posts the finding as a comment on its anchor line.",
-  "In trigger, give a concrete case: the input or state, the path through the code, and the wrong result.":
-    "Without a trigger, the app makes the finding a question.",
-  "Give one entry in verdicts for each candidate.": "A candidate without a verdict stays unchecked.",
-  "In reason, name the guard or the list item with path:line.": "The finding card shows the reason.",
-  "When the code or the task text answers the point, give confirmed or refuted, not question.":
-    "The app turns a question verdict into a question for the author.",
-  "Set duplicateOf to the clearer candidate.": "The app hides the duplicate and keeps that candidate.",
-  "Set severity by the rubric below. Lower it for a rare trigger or a small impact.":
-    "The app uses this severity, not the finder severity.",
-};
-const reasons55 = (p: Partial<Pick<Profile, "variants">>, lines: string[]) =>
-  style55(p) ? lines.map((l) => (REASONS_55[l] ? `${l} ${REASONS_55[l]}` : l)) : lines;
-export const VERIFY_NIT_55 = "nit: optional polish. At volume quiet and balanced, the app folds nits.";
-
 // spec.md section 1.5. main: the lines about questions, which the rl-reviewer result has no field for. files: the context files of the run.
 // The Improve prompt and the salvage agent pass none (submodule-prs.md and stacked-prs.md WP-RP0).
 export function finderRules(p: FinderProfile, main: boolean, files?: RunFiles): string[] {
-  const s55 = style55(p);
   const preexisting = [...PREEXISTING_LINES, ...(files?.stack?.parent ? STACK_PREEXISTING : [])];
-  return reasons55(p, [
+  return [
     checked(p)
       ? "Report every problem that you find. A second step checks each finding, so do not leave out a finding because you are not sure."
       : "Report every problem that you find, with its severity and its confidence.",
     ...(blindSpots(p) ? [BLIND_SPOTS_RISK] : []),
     "Report only problems that the change adds or makes reachable. BASE..HEAD is the change.",
-    ...(s55 ? preexisting : []),
     "Anchor each finding on the changed line that it is about. For a problem in unchanged code, anchor it there. Set cause to the changed line that makes it reachable or worse.",
     ...(files?.submodules ? SUBMODULE_FINDER : []),
-    ...(s55 ? [] : preexisting),
+    ...preexisting,
     ...PLACE_RULES,
     "In trigger, give a concrete case: the input or state, the path through the code, and the wrong result.",
     ...(main || handoff(p)
@@ -748,7 +723,7 @@ export function finderRules(p: FinderProfile, main: boolean, files?: RunFiles): 
     "Set category to security, concurrency, resource, or behavior for a finding of that class. resource: a leak or a missing release. behavior: a change that users or callers see.",
     ...(main ? FINDER_QUESTION_RULES : []),
     ...(main && files?.stack?.children ? STACK_FINDER : []),
-  ]);
+  ];
 }
 
 export const DO_NOT_FLAG = [
@@ -812,20 +787,6 @@ export const WHAT_ELSE_PROMPT = [
   "4. Do new or changed tests assert the behavior, or only a fragile detail such as a substring?",
   "Report only new defects with a concrete trigger. Do not repeat earlier findings. Return no findings when you find nothing new.",
 ].join("\n");
-// docs/plans/review-v2/git-history.md section 3.3: the lines of the variant "git-history". rl-main and rl-reviewer get them after
-// ARCHITECTURE_LINES. Line 1 stays under "handoff": it states the purpose of the tools, and gitToolLines states their names and aliases.
-export const gitHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "git-history");
-export const HISTORY_LINES = [
-  "The rl-git tools git_log, git_blame, and git_show show when the code changed and why.",
-  "Call git_log with since BASE once. Compare the commit subjects of the change with what its code does.",
-  "When the change removes or rewrites lines that exist at BASE, call git_blame with rev BASE on those lines.",
-  "Use the path at BASE. The git_diff hunk headers give the start line and the line count at BASE.",
-  "For each commit that git_blame names, read its subject with git_log, with rev set to that commit and max_count 1.",
-  "Call git_show on that commit only when its subject names a fix, a revert, or a reason for those lines.",
-  "When the change brings back a problem that the earlier commit fixed, report it.",
-  "In evidence, also give the hash and the subject of that commit.",
-  "Before you set preexisting to true, read the file at BASE with git_show, with rev BASE and the path.",
-];
 // docs/plans/review-v2/line-history.md section 4.1: the on-demand lines of the variant "line-history". rl-main and rl-reviewer get
 // them after ARCHITECTURE_LINES. The verify agents and the recheck get them after the context block. Ask and the finding talk get them
 // before TRUST. An agent with these lines needs git_line_history in its tools (jobs.ts historyGit).
@@ -874,7 +835,6 @@ export const BLIND_SPOTS_LINES = [
 const focus = (p: Profile) => [
   ...new Set([
     ...(architecture(p) ? ARCHITECTURE_LINES : []),
-    ...(gitHistory(p) ? HISTORY_LINES : []),
     ...historyLines(p),
     ...(specFocus(p) ? SPEC_FOCUS_LINES : []),
     ...(blindSpots(p) ? BLIND_SPOTS_LINES : []),
@@ -1957,7 +1917,7 @@ const QUESTION_RISK_FINDING_LINE =
 // spec.md section 1.6: the rules of rl-verify and rl-verifier. One rubric and one do-not-flag list for both phases.
 // questions: candidates.md holds finder questions. risks: candidates.md holds finder risks.
 export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: ReviewContext, questions = false, risks = false): string[] {
-  return reasons55(p, [
+  return [
     "For each candidate, read the code at its anchor and its cause. Then follow its trigger through the code.",
     "Give one entry in verdicts for each candidate.",
     "confirmed: the code shows the trigger and the wrong result.",
@@ -1979,13 +1939,13 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     ...(architecture(p) ? ARCHITECTURE_VERIFY : []),
     "Set severity by the rubric below. Lower it for a rare trigger or a small impact.",
     "Raise it only when the code shows a worse result than the candidate says.",
-    ...rubric(p).map((l) => (style55(p) && l.startsWith("nit: ") ? VERIFY_NIT_55 : l)),
+    ...rubric(p),
     "The do-not-flag list:",
     ...doNotFlagItems(p),
     "Look for no new problems. A finder already ran.",
     ...(questions ? QUESTION_BLOCK_RULES.map((l) => (risks && l === QUESTION_FINDING_LINE ? QUESTION_RISK_FINDING_LINE : l)) : []),
     ...(risks ? [...RISK_BLOCK_RULES, ...(questions ? [] : PLACE_RULES)] : []),
-  ]);
+  ];
 }
 
 export const VERIFY_DELEGATE = [
@@ -2056,7 +2016,6 @@ export function salvageAgent(p: Profile, cut: keyof typeof SALVAGE_CAUSE = "turn
 
 // spec.md section 1.6, check salvage: the main agent of the salvage run after a check that reached its turn cap or its time limit. No
 // Agent tool, no skills, and no obligation lines. The caller adds the MCP tools. questions and risks: candidates.md holds such blocks.
-// style55 can add a reason to a verify rule, so the filter compares the start of each line.
 export function checkSalvageAgent(
   p: Profile,
   c: ReviewContext,

@@ -920,7 +920,6 @@ describe("review v3 prompt switches", () => {
     expect(VARIANTS).toEqual([
       "architecture",
       "blind-spots",
-      "git-history",
       "handoff",
       "line-history",
       "obligations",
@@ -929,7 +928,6 @@ describe("review v3 prompt switches", () => {
       "show-unsure",
       "spec-focus",
       "stack",
-      "style55",
       "submodules",
       "twice",
       "twice-small",
@@ -948,19 +946,23 @@ describe("review v3 prompt switches", () => {
     retired.push("callers", "classes", "parts", "minor-fold", "codegraph");
     // Removed 2026-12-11 (docs/plans/review-v2/experimental-switches.md ES1).
     retired.push("second-look", "lenses3", "verify-scope");
+    // Removed 2026-12-19 (user decision of 2026-12-18).
+    retired.push("git-history", "style55");
     expect(
       profileInput.parse({ ...old, variants: ["handoff", ...retired.slice(-5), "bogus", 7, "architecture", "handoff"] }).variants,
     ).toEqual(["architecture", "handoff"]);
     // The retired trial module drops like any unknown module.
     expect(profileInput.parse({ ...old, modules: ["failures", "security"] }).modules).toEqual(["security"]);
     expect(profileInput.parse({ ...old, variants: ["verify2"] }).variants).toEqual([]);
-    expect(profileInput.parse({ ...old, variants: retired }).variants).toEqual([]);
+    // The parse takes at most 20 names.
+    for (let i = 0; i < retired.length; i += 20)
+      expect(profileInput.parse({ ...old, variants: retired.slice(i, i + 20) }).variants).toEqual([]);
     const revisions = [
       general,
       withVariants("architecture"),
       withVariants("blind-spots"),
       withVariants("handoff"),
-      withVariants("git-history"),
+      withVariants("line-history"),
     ].map(profileRevision);
     expect(new Set(revisions).size).toBe(revisions.length);
     // spec.md section 1.8: outcome hide parses to no key and keeps the revision. Demote changes it.

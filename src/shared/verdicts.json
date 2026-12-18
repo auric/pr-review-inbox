@@ -40,32 +40,6 @@
     "reason": null,
     "probe": "On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
   },
-  "git-history": {
-    "state": "inconclusive",
-    "class": "arms",
-    "d": {
-      "value": -0.145833,
-      "low": -0.359375,
-      "high": 0.083333
-    },
-    "c": {
-      "value": 1.244775,
-      "low": 1.003727,
-      "high": 1.641789
-    },
-    "j": {
-      "value": -0.05,
-      "low": -0.4,
-      "high": 0.333333
-    },
-    "costKind": "whole run",
-    "cases": 10,
-    "repeats": 1,
-    "design": true,
-    "recorded": "2026-12-10",
-    "source": "stored",
-    "reason": null
-  },
   "handoff": {
     "state": "not-measured",
     "class": null,
@@ -216,32 +190,6 @@
     "source": null,
     "reason": "Measured only on its own probe set.",
     "probe": "Probe 2026-12-04, 4 cases, 3 repeats: both problems each repeat, as without it, trap hits 0% against 13.3%, usage 1.09x."
-  },
-  "style55": {
-    "state": "inconclusive",
-    "class": "arms",
-    "d": {
-      "value": 0.017857,
-      "low": -0.1,
-      "high": 0.116667
-    },
-    "c": {
-      "value": 1.033248,
-      "low": 0.847869,
-      "high": 1.255024
-    },
-    "j": {
-      "value": -0.05,
-      "low": -0.4,
-      "high": 0.333333
-    },
-    "costKind": "whole run",
-    "cases": 10,
-    "repeats": 1,
-    "design": true,
-    "recorded": "2026-12-02",
-    "source": "stored",
-    "reason": null
   },
   "submodules": {
     "state": "not-measured",

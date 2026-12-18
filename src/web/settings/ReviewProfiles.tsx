@@ -1029,13 +1029,6 @@ function ProfileEditor(props: RowProps) {
           {switchesOf("context").map((s) => (
             <SwitchToggle key={s[0]} s={s} p={props} />
           ))}
-          <Toggle
-            id={profileId(i, "history")}
-            label={<>Git history{of}</>}
-            help={`The review reads why the changed lines were written, from the git history. Works best with a ${tracker} MCP server in this profile.`}
-            checked={d.variants.includes("git-history")}
-            onChange={(on) => edit({ variants: withVariant(d.variants, "git-history", on) })}
-          />
         </div>
         <SkillsField {...props} />
         <McpField {...props} />

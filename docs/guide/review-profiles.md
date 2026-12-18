@@ -37,7 +37,7 @@ When you edit Review or Explain, the app keeps only the fields you changed. The 
 | Group | Fields |
 |---|---|
 | What to check | The prompt, the checks, and "Show". |
-| What the review reads | "Public documentation", the Jira parent and sub-tasks, "Stacked PRs", "Submodule changes", "Git history", the skills, and "MCP servers and claude.ai connectors". |
+| What the review reads | "Public documentation", the Jira parent and sub-tasks, "Stacked PRs", "Submodule changes", the skills, and "MCP servers and claude.ai connectors". |
 | How the review runs | The model, the effort, the reviewer agents, and "Uses more of your Claude usage" with "Thorough review". The closed fold "Advanced" holds the advisor, the check step, and the turn cap. |
 
 The "Advanced" fold summary names their values, such as "Advisor off, Check step on, Turn cap 100", or a field problem. Each switch shows a short chip with its measured result, such as "Gain not proven yet. Usage 1.25 times." Point at a switch to read the full result.
@@ -58,13 +58,11 @@ The checks use the same groups as the review brief.
 | Include the Jira parent and sub-tasks | On | Adds the parent and the sub-tasks of each fetched Jira issue to the task text. An issue without a parent gets its epic. |
 | Stacked PRs | Off | A review of a PR that is stacked on another open PR gets the parent and child PRs and can read the parent change. |
 | Submodule changes | Off | A review of a PR that moves a submodule gets the commits of the moved submodule. |
-| Git history | Off | Reads the commits that wrote the changed lines, and their subjects. Reports a change that brings back a problem that an earlier commit fixed. |
 
 Notes:
 
 - The parent or epic shows its key, summary, status, and description. Each sub-task shows its key, summary, and status. The run reads the parent once at its start. When that read fails, the run continues without it.
 - "Stacked PRs" and "Submodule changes" apply to review runs only.
-- "Git history" works best with a Jira MCP server in the profile. Explain does not use it.
 
 ### Skills
 

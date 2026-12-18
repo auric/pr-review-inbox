@@ -171,6 +171,8 @@ Strict order, one implementer at a time. The packages are not file-disjoint. The
 
 Status (2026-12-11): ES1 to ES3 are built. ES4 is built: the Git history help gets no verdict line here, because another package removes that switch.
 
+Status (2026-12-19): the switch Git history (git-history) and the hidden variant style55 are removed (user decision of 2026-12-18). A stored profile drops both names on read. The default git tools and the switch Line history stay.
+
 Each removal keeps the read side, so stored runs still render: `RunSummary.secondLook` (dto.ts:672), `secondLookText` (src/web/review/model.ts:747), `SECOND_LOOK_EVENT` and `passEvent` (src/shared/run-log.ts:67-70).
 
 ## 6. Invariants

@@ -78,6 +78,7 @@ Weak points, in order of effect:
 - Finder side: "One exception" (:680) lands after the anchor rule (:734), not after the rule it excepts (:732); style55 fixes this at :733. The default finder never defines `risks`, but the check phase expects them (:1850-1852, :1861); only blind-spots defines one (:846-847). :729, :740, :758 give three outlets for an unsure point and no rule that picks one. The lens (:99) names no race and no security, but :747 and :883 do. :762 says "unless the Tests check is on", although the code knows the modules.
 - Order: a default text change bumps the prompt version, which blocks the replay and the pooling with baseline-v10. Build the three verify fixes first as one verify-only variant and replay it on baseline-v10 (about $56; shows no harm when the lower bound of d is above −4). Ship the finder fixes in one batch with the next baseline (about $215).
 - Writer: Opus xhigh edits (byte-pinned tests and `FORMER` tables must follow); Fable reads the result for contradictions. Remove style55 first.
+- style55 was removed on 2026-12-19 (user decision of 2026-12-18). Rebuild its two fixes in the verify-fix variant: the finder puts the "One exception" pre-existing lines right after the rule that they except, and the verify prompt gets a nit line without the finder line "Give no nits". Commit c084d08b holds the old code.
 
 ### 4c. Grow the set faster
 

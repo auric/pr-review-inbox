@@ -955,30 +955,6 @@ test("Language checks: on for Review and Security, saved at once, and a review r
   for (const prompt of Object.values(off)) expect(prompt).not.toContain(" list:\n- ");
 });
 
-// docs/plans/review-v2/git-history.md: the profile switch of the variant "git-history". tests/review/git-history.test.ts covers the prompt.
-test("Git history: off by default, saved at once as the variant, and still on after a reload", async ({ page, request }) => {
-  await connect(page);
-  await openSettings(page);
-  await openAdvanced(page, 1);
-  const history = field(page, "Git history", 1);
-  await expect(history).not.toBeChecked();
-  await expect(page.locator("#profile-0-history-help")).toHaveText(
-    "The review reads why the changed lines were written, from the git history. Works best with a Jira MCP server in this profile.",
-  );
-  await history.check();
-  await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["git-history"]);
-  await reloadSettings(page);
-  await openAdvanced(page, 1);
-  await expect(field(page, "Git history", 1)).toBeChecked();
-  await field(page, "Git history", 1).uncheck();
-  await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants ?? []).toEqual([]);
-  await openProfile(page, 2);
-  await openAdvanced(page, 2);
-  await expect(field(page, "Git history", 2)).not.toBeChecked();
-});
-
 // The closed "Experimental" fold of each profile (src/web/settings/profiles.ts EXPERIMENTAL).
 // ux-review S6: Basics stay in view. The Advanced fold of each profile holds the rarely changed controls.
 test("Advanced: the fold starts closed with a summary, opens by keyboard, and names a field problem when closed", async ({ page }) => {
@@ -1069,8 +1045,8 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   page,
 }) => {
   await connect(page);
-  // Two opt-in switches, two Experimental switches, and the hidden variant style55.
-  await setVariants(page, "security", ["blind-spots", "handoff", "stack", "style55", "twice"]);
+  // Two opt-in switches, two Experimental switches, and the hidden variant twice-small.
+  await setVariants(page, "security", ["blind-spots", "handoff", "stack", "twice", "twice-small"]);
   await page.keyboard.press("Shift+R");
   const brief = page.locator("#brief");
   // The Edit link keeps its own name: the radio group is named "Profile" only.
@@ -1080,7 +1056,7 @@ test("the brief lists the review profiles and names the switches that are on; Ed
   await expect(brief.getByRole("radio")).toHaveCount(3);
   await expect(brief.getByRole("radio", { name: /^Explain/ })).toHaveCount(0);
   await brief.getByRole("radio", { name: /^Security/ }).check();
-  // Security sets no effort flag. The hidden variant style55 does not count.
+  // Security sets no effort flag. The hidden variant twice-small does not count.
   await expect(page.locator("#brief-setup")).toHaveText(
     "Profile: default model, default effort. Reviewer agents: Auto. No skills or MCP servers. Stacked PRs, Thorough review. 2 experimental switches.",
   );

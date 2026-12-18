@@ -230,21 +230,19 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // Opt-in only. The shipped profiles do not have them. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "architecture":
 // docs/plans/review-v2/architecture-bugs.md WP-AR1. "stack": docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules":
 // docs/plans/review-v2/submodule-prs.md WP-SM2. "twice": docs/plans/review-v2/thorough-review.md WP-T1a. "handoff":
-// docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4. "git-history": docs/plans/review-v2/git-history.md WP-GH1.
-// "line-history": docs/plans/review-v2/line-history.md.
-// "style55": docs/plans/review-v2/research/opus55-prompting.md section 8.1. "spec-focus": the miss analysis of 2026-11-28
+// docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4. "line-history": docs/plans/review-v2/line-history.md.
+// "spec-focus": the miss analysis of 2026-11-28
 // (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
 // section 8. "recheck" and "recheck-plain": docs/plans/review-v2/spec.md section 1.11 (WP-R1). "recheck-plain" is the control arm of the
 // probe only. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
-// "verify-scope") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
+// "verify-scope", "git-history", "style55") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
 // "risk-check" as defaults.
 export const VARIANTS = [
   "architecture",
   "blind-spots",
-  "git-history",
   "handoff",
   "line-history",
   "obligations",
@@ -253,7 +251,6 @@ export const VARIANTS = [
   "show-unsure",
   "spec-focus",
   "stack",
-  "style55",
   "submodules",
   "twice",
   "twice-small",

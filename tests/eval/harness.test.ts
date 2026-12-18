@@ -203,8 +203,8 @@ describe("eval harness without --real (AC-M2)", () => {
       "reviewer",
     ]);
     expect(finderChange(base, { ...p.profile, variants: ["handoff"] })).toEqual(["variants"]);
-    // focused-passes.md section 5.4: the removed lenses3 changed the finder, so an old recording with it cannot replay. style55 changes the
-    // finder too.
+    // focused-passes.md section 5.4: the removed lenses3 changed the finder, so an old recording with it cannot replay. The removed style55
+    // changed the finder too.
     expect(finderChange(base, { ...p.profile, variants: ["lenses3"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["style55"] })).toEqual(["variants"]);
     // review-practice-2026-11-27.md R2: the removed second-look added a finder run, so an old recording with it cannot replay.
@@ -365,7 +365,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, git-history, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, style55, submodules, twice, twice-small, verify-first, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, handoff, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {

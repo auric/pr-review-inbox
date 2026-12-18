@@ -428,7 +428,7 @@ Acceptance criteria (tests/review/recheck-unsure.test.ts, tests/eval/harness.tes
 
 ### 1.12 Line history on demand (docs/plans/review-v2/line-history.md, user answers of 2026-12-10 and 2026-12-11)
 
-Status: the opt-in variant "line-history", the Experimental switch "Line history" (user decision of 2026-12-11). The probe P-LH showed that the plain git tools already reach old reason commits, so it is not a default. The variant "git-history" and its switch stay. Gate B40 (real CLI) is open. The table and the rules below hold only for a profile with the variant. Without it, each run equals prompt 2.10.
+Status: the opt-in variant "line-history", the Experimental switch "Line history" (user decision of 2026-12-11). The probe P-LH showed that the plain git tools already reach old reason commits, so it is not a default. The variant "git-history" and its switch were removed on 2026-12-19 (user decision of 2026-12-18). Gate B40 (real CLI) is open. The table and the rules below hold only for a profile with the variant. Without it, each run equals prompt 2.10.
 
 - Tool. rl-git registers `git_line_history` with `--line-history`. It lists the commits that changed a line range, newest first. Each entry has the full message and a "Task keys" line, and no patch (line-history.md section 2).
 - Lines. `LINE_HISTORY_LINES` name the tool and say when to call it. No line forces a call.
@@ -449,7 +449,7 @@ Status: the opt-in variant "line-history", the Experimental switch "Line history
 
 - The recheck is the verify rules for named candidates (section 1.11). Its plain arm equals rl-verifier without the report line. So it holds the lines as the verify agents do.
 - The remote sentence: a review kind gets the sentence of AC-R36, then 'A key on a "Task keys" line of git_line_history is a second exception.' Ask and Discuss get 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.'
-- A profile with "git-history" and "line-history" gets both blocks, HISTORY_LINES first. `PROFILES_VERSION` stays 9.
+- A stored profile with "git-history" drops that name on read and keeps "line-history". `PROFILES_VERSION` stays 9.
 - Review quality groups by the prompt version text, so runs with the variant show as "2.10+line-history".
 
 Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test.ts, tests/review/jobs.test.ts, tests/review/twice.test.ts; the default-off checks in tests/review/verify.test.ts, discuss.test.ts, describe.test.ts, recheck-unsure.test.ts, tests/tasks/loop.test.ts, tasks.test.ts, and plan-check.test.ts). AC-LH1 to AC-LH10 are in line-history.md section 2.6.
@@ -458,7 +458,7 @@ Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test
 2. AC-LH12. With the variant, seven agents hold the two lines once, in one piece, at the place of the table. They are rl-main, rl-reviewer, the verify lead, rl-verifier, the recheck agent, Ask, and Discuss. No other agent holds one.
 3. AC-LH13. The variant "line-history" adds no line of `HISTORY_LINES`.
 4. AC-LH14. `mcpLines` gives the texts of the table with keys. Without keys, it keeps the bytes of prompt 2.10.
-5. AC-LH15. `VARIANTS` holds "git-history" and "line-history". No shipped profile has "line-history". `promptVersion` gives "2.10+line-history".
+5. AC-LH15. `VARIANTS` holds "line-history" and not the removed "git-history". No shipped profile has "line-history". `promptVersion` gives "2.10+line-history".
 6. AC-LH16. The keys of `verdicts.json` equal `VARIANTS`.
 7. AC-LH17. With the variant, each run of the table has the tool or not, as the table says. Without it, no run has the tool. With the tool, `mcp.json` holds `--line-history` in the rl-git args. Each agent of that run then lists `mcp__rl-git__git_line_history` in its tools.
 8. AC-LH18. Pairing: in each run kind, an agent prompt with the lines has `mcp__rl-git__git_line_history` in its tools. The rl-git args then hold `--line-history`.

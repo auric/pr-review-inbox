@@ -1,6 +1,6 @@
 # Git history rule and the git_blame gate
 
-Status: design of 2026-11-26 against main ca795d1. Built opt-in (WP-GH1, c63912b). Pilot P-GH failed on 2026-11-26, so no full run follows. GH-0 part b passed. Ledger row: "git history rule and a git_blame gate" (review-ledger.md:82). Main session decisions of 2026-11-26: Q1 own variant; Q3 no WP-GH2 (a one-off count of the `.calls/` records answers GH-0 part b).
+Status: removed on 2026-12-19 (user decision of 2026-12-18): code, switch "Git history", and verdict. Line history (line-history.md) and the default git tools stay. Before: design of 2026-11-26 against main ca795d1. Built opt-in (WP-GH1, c63912b). Pilot P-GH failed on 2026-11-26, so no full run follows. GH-0 part b passed. Ledger row: "git history rule and a git_blame gate" (review-ledger.md:82). Main session decisions of 2026-11-26: Q1 own variant; Q3 no WP-GH2 (a one-off count of the `.calls/` records answers GH-0 part b).
 
 ## 1. Source and verdict
 

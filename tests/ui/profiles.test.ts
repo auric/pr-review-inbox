@@ -596,8 +596,8 @@ describe("the no flag choice", () => {
   });
 });
 
-describe("stack, submodules, twice, and git history switches", () => {
-  test("the Experimental fold has the seven unproven variants in evidence order with one short help line each; style55 has no switch yet", () => {
+describe("stack, submodules, twice, and Experimental switches", () => {
+  test("the Experimental fold has the seven unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
     // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
       "blind-spots",
@@ -649,7 +649,7 @@ describe("stack, submodules, twice, and git history switches", () => {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
     }
-    expect(EXPERIMENTAL.some(([v]) => (v as string) === "style55")).toBe(false);
+    expect(EXPERIMENTAL.some(([v]) => (v as string) === "twice-small")).toBe(false);
   });
 
   test("settings-redesign.md 3.6: one table gives each switch a hand-set tier; the tiers keep the Experimental count", () => {
@@ -675,29 +675,29 @@ describe("stack, submodules, twice, and git history switches", () => {
   });
 
   test("withVariant changes only its own name and keeps the VARIANTS order", () => {
-    expect(withVariant(["architecture", "style55"], "stack", true)).toEqual(["architecture", "stack", "style55"]);
-    expect(withVariant(["style55", "stack", "submodules"], "stack", false)).toEqual(["style55", "submodules"]);
+    expect(withVariant(["architecture", "twice-small"], "stack", true)).toEqual(["architecture", "stack", "twice-small"]);
+    expect(withVariant(["twice-small", "stack", "submodules"], "stack", false)).toEqual(["submodules", "twice-small"]);
     expect(withVariant([], "submodules", false)).toEqual([]);
     expect(withVariant(["submodules"], "submodules", true)).toEqual(["submodules"]);
     expect(withVariant(["stack", "handoff"], "twice", true)).toEqual(["handoff", "stack", "twice"]);
     expect(withVariant(["twice", "handoff"], "twice", false)).toEqual(["handoff"]);
-    expect(withVariant(["twice", "handoff"], "git-history", true)).toEqual(["git-history", "handoff", "twice"]);
-    expect(withVariant(["git-history", "style55"], "git-history", false)).toEqual(["style55"]);
+    expect(withVariant(["twice", "handoff"], "line-history", true)).toEqual(["handoff", "line-history", "twice"]);
+    expect(withVariant(["line-history", "twice-small"], "line-history", false)).toEqual(["twice-small"]);
   });
 
   test("an edit of the switch saves the server form, so the saved list compares equal", () => {
-    // style55 has no switch in the editor, so a save must keep it.
-    const saved = p("general", "General", { variants: ["architecture", "style55"] });
+    // twice-small has no switch in the editor, so a save must keep it.
+    const saved = p("general", "General", { variants: ["architecture", "twice-small"] });
     const next = change(toDrafts([saved]), {
       act: "edit",
       i: 0,
-      patch: { variants: withVariant(["architecture", "style55"], "stack", true) },
+      patch: { variants: withVariant(["architecture", "twice-small"], "stack", true) },
     });
     const out = toProfiles(next);
     const parsed = profileInput.parse(out[0]);
-    expect(parsed.variants).toEqual(["architecture", "stack", "style55"]);
+    expect(parsed.variants).toEqual(["architecture", "stack", "twice-small"]);
     expect(sameProfiles(out, [parsed])).toBe(true);
-    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["architecture", "stack", "style55"]);
+    expect(toProfiles(change(next, { act: "duplicate", i: 0 }))[1]?.variants).toEqual(["architecture", "stack", "twice-small"]);
   });
 });
 

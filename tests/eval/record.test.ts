@@ -375,8 +375,8 @@ describe("eval:measure record, a wave folder", () => {
           ? [
               {
                 part: "arm2",
-                name: "handoff+style55@all",
-                variants: ["handoff", "style55"],
+                name: "handoff+what-else@all",
+                variants: ["handoff", "what-else"],
                 class: "arms" as const,
                 cases: "x",
                 count: CASES.length,
@@ -431,7 +431,7 @@ describe("eval:measure record, a wave folder", () => {
     const p = copies();
     const r = await quiet(() => main([makeWave({ pair: true })], p, DATE));
     expect(r.code).toBe(0);
-    expect(r.out).toContain("Arm handoff+style55@all has more than one variant; not recorded.");
+    expect(r.out).toContain("Arm handoff+what-else@all has more than one variant; not recorded.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
     expect(Object.keys(v)).toEqual(["architecture"]);
   });

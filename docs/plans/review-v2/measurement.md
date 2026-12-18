@@ -28,7 +28,7 @@ The class comes from code, not from a per-variant choice.
 | replay | obligations, verify-scope (`VERIFY_ONLY`, run.ts:308) | `--replay-find` on the control recording, paired with the control | all finder noise |
 | rescore | show-unsure | `eval:rescore --show-unsure --out`, then `eval:label` on that file | all run noise |
 | add-on | what-else, second-look, twice-small, twice | within-run: a must-find that is shown and that no pass-1 item raised | pass-1 noise |
-| arms | handoff, architecture, spec-focus, lenses3, style55, git-history, stack, submodules | `pairedDelta` of control and variant | none |
+| arms | handoff, architecture, spec-focus, line-history, stack, submodules (removed: lenses3, style55, git-history) | `pairedDelta` of control and variant | none |
 
 - Add-on cost is the pass-2 find cost plus the paired check-phase delta, over the control cost.
 - When a run records no pass-2 cost, the add-on c is the whole-run ratio (decided 2026-12-02). twice and twice-small never record it, and older files lack it.

@@ -523,15 +523,13 @@ describe("the profile list and the run setup of the review brief (docs/plans/set
   test("the run setup names the opt-in switches that are on and counts the experimental ones", () => {
     const base = "default model, default effort. Reviewer agents: Auto. No skills or MCP servers.";
     expect(profileSetupText(review, null)).toBe(base);
-    expect(profileSetupText(profile("p", { variants: ["blind-spots", "handoff", "stack", "style55", "twice"] }), null)).toBe(
+    expect(profileSetupText(profile("p", { variants: ["blind-spots", "handoff", "stack", "twice", "twice-small"] }), null)).toBe(
       `${base} Stacked PRs, Thorough review. 2 experimental switches.`,
     );
     expect(profileSetupText(profile("p", { variants: ["what-else"] }), null)).toBe(`${base} 1 experimental switch.`);
-    expect(profileSetupText(profile("p", { variants: ["git-history", "submodules"] }), null)).toBe(
-      `${base} Submodule changes, Git history.`,
-    );
+    expect(profileSetupText(profile("p", { variants: ["submodules"] }), null)).toBe(`${base} Submodule changes.`);
     // A hidden variant has no editor control. An explain run ignores the variants.
-    expect(profileSetupText(profile("p", { variants: ["recheck", "style55", "twice-small"] }), null)).toBe(base);
+    expect(profileSetupText(profile("p", { variants: ["recheck", "twice-small", "verify-first"] }), null)).toBe(base);
     expect(profileSetupText(profile("p", { explain: true, variants: ["twice", "handoff"] }), null)).toBe(
       "default model, default effort. No reviewer agents. No skills or MCP servers.",
     );

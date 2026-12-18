@@ -1,6 +1,6 @@
 # Research: Opus 5.5 prompting practice against the app prompts (2026-11-27)
 
-Status: research of 2026-11-27. The variant "style55" of section 8.1 is built as a hidden variant. Its pilot P-55 failed on 2026-11-28 ([results.md](../../../eval/results.md)), so it stays hidden. Every expected effect is a guess until an eval runs. Code facts are at commit fa60e67.
+Status: research of 2026-11-27. The variant "style55" was removed on 2026-12-19 (user decision of 2026-12-18); eval-method-review-2026-12-18.md section 4b keeps its two fixes for a later variant. Before: the variant "style55" of section 8.1 is built as a hidden variant. Its pilot P-55 failed on 2026-11-28 ([results.md](../../../eval/results.md)), so it stays hidden. Every expected effect is a guess until an eval runs. Code facts are at commit fa60e67.
 
 Source rule (user, 2026-11-27): a recommendation counts only when a source written for Opus 5.5 states it, or a Claude 5 family source that an Opus 5.5 source says applies to 5.5. A practice that only older guidance states (Claude 3.x, Claude 4.x, generic prompt tips) is marked "older model, not used". Decision D1 (section 1) adds [BP] at lower priority, where [55] and [O5] are silent.
 
