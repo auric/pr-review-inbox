@@ -1,6 +1,6 @@
 # Wait for the Jira task, and include Jira attachments in PR runs
 
-Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts), question 3 yes (Settings > Jira). Question 2 is open: the user says a PR can name more than 3 keys. Nothing is built. The design contradicts AC-JC6 of jira-context.md and BRIEF line 403 until WP-JW-D lands.
+Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. Nothing is built.
 
 ## 1. Facts today
 
@@ -19,7 +19,7 @@ Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a st
 
 - Field: `profileInput.waitJira`, `z.boolean().default(false)`, beside `jiraFamily` (dto.ts:301). `profileRevision` adds "waitjira" only when the switch is on (catalog.ts:247 pattern). The shipped value is off, so no FORMER entry and no PROFILES_VERSION bump.
 - Scope: every PR run kind with an automatic read: review, re-review, Explain, describe, Ask, reply, Fix, and discuss (task-fetch.ts:23-36). Session consult and task runs are out of scope.
-- Required keys: see question 2. The gate reads the stored rows after the wait, never the list of reads, because that list hides sticky keys (F4).
+- Required keys: every eligible key, up to MAX_KEYS = 10 (raised from 3 for all runs, user answer 2026-12-18). A false key stops the run until the user skips it once. The gate reads the stored rows after the wait, never the list of reads, because that list hides sticky keys (F4).
 - No key in the PR: no wait, no stop, no coverage line.
 - "Fails": a required key has no stored text after the wait. Causes: Jira is not set up; the app cannot read the Jira CA file; a read failed (401, 403, 404, redirect, unknown answer, or retries used up); Jira did not answer before the deadline.
 - Stored copy: a stored text counts as success (question 1). The existing line "the refresh failed" shows its date. Parents and linked issues stay best effort.
