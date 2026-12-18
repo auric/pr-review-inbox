@@ -56,27 +56,35 @@ export const useTaskDiff = (id: number, part: number, head: string | null, enabl
       read<TaskDiffDto>(await api.api.tasks[":id"].parts[":part"].diff.$get({ param: { id: String(id), part: String(part) } })),
   });
 
-// spec.md section 6.12, the PR text of the open-PR dialog. Reading starts no run.
-export const usePrText = (id: number, part: number, head: string | null, enabled: boolean) =>
+// spec.md section 6.12, the PR text of the open-PR dialog. Reading starts no run. taskRepo: the repository of one PR row
+// (pr-texts-per-repo.md section 2.1). Absent: the main repository. head: the head of that repository.
+const prTextKey = (id: number, part: number, taskRepo: number | undefined, head: string | null) =>
+  ["task", id, "pr-text", part, taskRepo ?? null, head] as const;
+export const usePrText = (id: number, part: number, head: string | null, enabled: boolean, taskRepo?: number) =>
   useQuery({
-    queryKey: ["task", id, "pr-text", part, head],
+    queryKey: prTextKey(id, part, taskRepo, head),
     enabled: enabled && head !== null,
     queryFn: async () =>
-      read<TaskPrTextDto>(await api.api.tasks[":id"].parts[":part"].describe.$get({ param: { id: String(id), part: String(part) } })),
+      read<TaskPrTextDto>(
+        await api.api.tasks[":id"].parts[":part"].describe.$get({
+          param: { id: String(id), part: String(part) },
+          query: { taskRepo },
+        }),
+      ),
   });
 
 // Starts the run of the PR text, once per head. again: a new run after a run that ended. The answer replaces the read.
-export function useStartPrText(id: number, part: number) {
+export function useStartPrText(id: number, part: number, taskRepo?: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (again: boolean) =>
       read<TaskPrTextDto>(
         await api.api.tasks[":id"].parts[":part"].describe.$post({
           param: { id: String(id), part: String(part) },
-          json: { again },
+          json: { again, ...(taskRepo !== undefined && { taskRepo }) },
         }),
       ),
-    onSuccess: (d) => qc.setQueryData(["task", id, "pr-text", part, d.head], d),
+    onSuccess: (d) => qc.setQueryData(prTextKey(id, part, taskRepo, d.head), d),
   });
 }
 
@@ -343,8 +351,9 @@ export type TaskAction =
   | { kind: "change"; step: number; accept: boolean }
   // spec.md section 6.12: text holds the title and the description of the dialog. Absent: the template text.
   | { kind: "pr"; part: number; reviewers: string[]; text?: PrOwnText }
-  // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit".
-  | { kind: "prs"; part: number; rows: { taskRepo: number; reviewers: string[] }[]; text?: PrOwnText }
+  // spec.md section 6.16.8: "Push and open N PRs" and the retry of some rows (202), and "Point <parent> at the merged commit". Each row
+  // carries the text of its own PR (pr-texts-per-repo.md section 2.1).
+  | { kind: "prs"; part: number; rows: ({ taskRepo: number; reviewers: string[] } & Partial<PrOwnText>)[] }
   | { kind: "pointer"; taskPr: number; newest?: true }
   | { kind: "fix"; part: number; points?: number[] }
   // spec.md section 6.21.4: the choice for each command that the step asks to allow (202).
@@ -432,9 +441,7 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
         }),
       );
     case "prs":
-      return read(
-        await tasks.parts[":part"].prs.$post({ param: { ...param, part: String(a.part) }, json: { version, rows: a.rows, ...a.text } }),
-      );
+      return read(await tasks.parts[":part"].prs.$post({ param: { ...param, part: String(a.part) }, json: { version, rows: a.rows } }));
     case "pointer":
       return read(
         await tasks.prs[":taskPr"].pointer.$post({

@@ -12,12 +12,13 @@ import { git } from "../../src/server/review/git";
 import { prepareTaskWorkspace } from "../../src/server/review/workspace";
 import { treeCheck } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
+import { prTextOf } from "../../src/server/tasks/pr-text";
 import { taskDto } from "../../src/server/tasks/tasks";
 import { clearHooks, gitLinkOk, headOf, type Worktree } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import { addedTask, BRANCH, type Call, cleanup, KEY, remoteCommit, SLOW } from "./update-fixture";
 
-for (const m of ["tasks/worktree", "tasks/implement", "tasks/loop", "tasks/repos", "tasks/pr", "review/workspace"])
+for (const m of ["tasks/worktree", "tasks/implement", "tasks/loop", "tasks/repos", "tasks/pr", "tasks/pr-text", "review/workspace"])
   console.log(`added.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -30,6 +31,12 @@ const remoteHead = (remote: string, env: Record<string, string>, branch = BRANCH
   git(["--git-dir", remote, "rev-parse", "--verify", "-q", `refs/heads/${branch}`], { env }).then(
     (x) => x.trim(),
     () => null,
+  );
+
+// The keys of the PR text runs of the task (pr-text.ts).
+const describeKeys = (s: S) =>
+  (s.db.query("SELECT idem_key FROM review_run WHERE task = $t AND kind = 'describe'").all({ t: s.task }) as { idem_key: string }[]).map(
+    (r) => r.idem_key,
   );
 
 const TEST_FILE = { path: "repo/tests/feature.test.ts", text: "test('feature works', () => {});\n" };
@@ -111,6 +118,8 @@ describe("an added repository (spec.md section 6.16.5)", () => {
         "self_reviewed",
         BRANCH,
       ]);
+      // pr-texts-per-repo.md section 2.4: the switch is off by default, so no PR text run starts.
+      expect(describeKeys(s)).toEqual([]);
       // The build run got the real folder in context/repos.md and the rule for it.
       const step = s.runCalls().find((c: Call) => c.stdin.includes("- Mode: build")) as Call;
       expect(step.context["repos.md"]).toContain("- ../repos/PROJ/lib: PROJ/lib · access edit · base main");
@@ -149,6 +158,44 @@ describe("an added repository (spec.md section 6.16.5)", () => {
       expect(s.forges.lib.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/app #101](");
       expect(s.forges.app.prs.get(101)?.description).toContain("Related PRs:\n- [PROJ/lib #101](");
       expect([done.state, syncs]).toEqual(["ready", 1]);
+    },
+    SLOW,
+  );
+
+  test(
+    "pr-texts-per-repo.md 2.4: with the switch on, the move to self_reviewed starts one PR text run per repository and moves no state",
+    async () => {
+      const s = await addedTask({
+        prTexts: true,
+        seq: { "implement:build": [{ writes: [TEST_FILE, FEATURE, LIB], ticks: { path: "*", ids: ["*"] } }] },
+      });
+      s.loop.build(s.db, s.task);
+      await s.loop.idle(s.task);
+      const built = dto(s);
+      expect([built.state, built.blocked, built.parts[0]?.state]).toEqual(["implementing", null, "self_reviewed"]);
+      const part = built.parts[0]?.id as number;
+      const head = (repo: string) => rowOf(built, repo).head as string;
+      expect(describeKeys(s).sort()).toEqual(
+        [
+          `task:${s.task}:part:${part}:describe:${rowOf(built, "lib").taskRepo}:${head("lib")}`,
+          `task:${s.task}:part:${part}:describe:${rowOf(built, "app").taskRepo}:${head("app")}`,
+        ].sort(),
+      );
+      // The runs end before the test cleans up its folders.
+      const deadline = Date.now() + 120_000;
+      while (s.db.query("SELECT 1 FROM review_run WHERE task = $t AND kind = 'describe' AND status = 'running'").get({ t: s.task })) {
+        if (Date.now() > deadline) throw new Error("The PR text runs did not end in 120 s.");
+        await Bun.sleep(100);
+      }
+      // The runs moved no task state, and each repository has its own text.
+      const after = dto(s);
+      expect([after.state, after.version, after.parts[0]?.state]).toEqual(["implementing", built.version, "self_reviewed"]);
+      const text = (repo: string) => {
+        const r = prTextOf(s.db, s.task, part, rowOf(built, repo).taskRepo);
+        return "text" in r ? r.text.proposal : r.error;
+      };
+      expect(text("lib")).toMatchObject({ state: "done", title: `Echo title ${head("lib").slice(0, 7)}` });
+      expect(text("app")).toMatchObject({ state: "done", title: `Echo title ${head("app").slice(0, 7)}` });
     },
     SLOW,
   );

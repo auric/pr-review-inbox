@@ -383,6 +383,8 @@ export const settingsInput = z.object({
   askAttachments: z.boolean().optional(),
   // Absent keeps the stored value. Off: a new plan gets no plan check run (spec.md section 6.22.10).
   taskPlanCheck: z.boolean().optional(),
+  // Absent keeps the stored value. On: the PR texts start when a part build ends (pr-texts-per-repo.md section 2.4).
+  taskPrTexts: z.boolean().optional(),
   // Absent keeps the stored list (docs/plans/review-v2/spec.md section 6.16.1).
   taskBranchPrefixes: z.lazy(() => branchPrefixList).optional(),
   // Absent keeps the stored limits. A given key replaces its stored value.
@@ -425,6 +427,8 @@ export type SettingsDto = {
   askAttachments: boolean;
   // "Check each plan with a second Claude run" (spec.md section 6.22.9). Default on.
   taskPlanCheck: boolean;
+  // "Write the PR texts when the build ends" (pr-texts-per-repo.md section 2.4). Default off.
+  taskPrTexts: boolean;
   // spec.md section 6.16.1: Settings > Tasks "Branch prefixes".
   taskBranchPrefixes: string[];
   // The run limits of Settings > App "Run limits" and Settings > Tasks, with the default for each unset key.
@@ -1899,17 +1903,19 @@ const prOwnText = {
 // POST /api/tasks/:id/parts/:part/pr.
 export const taskPrInput = z.object({ version, reviewers: taskReviewers, ...prOwnText });
 // POST /api/tasks/:id/parts/:part/prs (spec.md section 6.16.8): the rows of "Push and open PRs". One row is a retry. The cap bounds the
-// request only. The title and the description go to the PR of the main repository.
+// request only. Each row carries the title and the description of its own PR (pr-texts-per-repo.md section 2.1).
 export const taskPrsInput = z.object({
   version,
   rows: z
-    .array(z.object({ taskRepo: positiveInt, reviewers: taskReviewers }))
+    .array(z.object({ taskRepo: positiveInt, reviewers: taskReviewers, ...prOwnText }))
     .min(1)
     .max(100),
-  ...prOwnText,
 });
-// POST /api/tasks/:id/parts/:part/describe (spec.md section 6.12). again: a new run after a run that did not give a text.
-export const taskDescribeInput = z.object({ again: z.boolean() });
+// POST /api/tasks/:id/parts/:part/describe (spec.md section 6.12). again: a new run after a run that did not give a text. taskRepo: the
+// repository of the PR (task_repo.id). Absent: the main repository.
+export const taskDescribeInput = z.object({ again: z.boolean(), taskRepo: positiveInt.optional() });
+// GET /api/tasks/:id/parts/:part/describe?taskRepo=N.
+export const taskDescribeQuery = z.object({ taskRepo: z.coerce.number().int().positive().optional() });
 // GET and POST /api/tasks/:id/parts/:part/describe: the PR text of the open-PR dialog. prefix: the fixed key part of the title. title
 // and description: the template text without the prefix and the app lines. proposal: the newest run at head, null before its start.
 export type TaskPrTextDto = {
@@ -2223,6 +2229,8 @@ export type TaskPrDto = {
   error: string | null;
   running: "push" | "pr" | null;
   pointer: "task_branch" | "merged_commit" | null;
+  // The changed submodule of this row that is not on the server yet, as "PROJ/lib". The push of this row waits for it (pr.ts pushRows).
+  waits: string | null;
   reviewers: string[];
   build: BuildDto | null;
 };
@@ -2233,13 +2241,23 @@ export type TaskPointDto = { id: number; severity: string; path: string; line: n
 
 // GET /api/tasks/:id/parts/:part/diff: the part diff from the base commit to the part head. more: the rows that the answer leaves out.
 // subs: each changed submodule with access edit, from the old to the new commit of its gitlink. path: the folder in the main
-// repository. error: the cache cannot give the diff. A part without a changed submodule has no subs.
+// repository. error: the cache cannot give the diff. A part without a changed submodule has no subs. parent: the task repository whose
+// commit moves the gitlink (task_repo.id).
 export type TaskDiffFileDto = Omit<DiffFileDto, "rows"> & { rows: DiffRowDto[]; more: number };
 export type TaskDiffDto = {
   base: string;
   head: string;
   files: TaskDiffFileDto[];
-  subs?: { path: string; project: string; repo: string; base: string; head: string; files: TaskDiffFileDto[]; error?: string }[];
+  subs?: {
+    path: string;
+    project: string;
+    repo: string;
+    base: string;
+    head: string;
+    parent: number | null;
+    files: TaskDiffFileDto[];
+    error?: string;
+  }[];
 };
 
 export type TaskStepDto = {

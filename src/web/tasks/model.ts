@@ -1527,7 +1527,8 @@ export const pointerRow = (rows: TaskPrDto[]): TaskPrDto | null =>
 export const NO_MERGE = " did not name the merge commit.";
 
 // The state of one row in "Push and open PRs". sentAt: the newest step ID when the user sent this row in the open dialog, else null. A
-// sent row waits until a push or PR step of its repository ends after that step, so an old failure does not show again.
+// sent row waits until a push or PR step of its repository ends after that step, so an old failure does not show again. A sent row
+// whose changed submodule is not on the server waits for that submodule (pr-texts-per-repo.md section 2.3).
 export type RowLook = { state: "waiting" | "running" | "open" | "failed"; text: string };
 export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: number | null): RowLook {
   if (r.running === "push") return { state: "running", text: "Pushing" };
@@ -1544,15 +1545,23 @@ export function prRowLook(r: TaskPrDto, steps: readonly TaskStepDto[], sentAt: n
     (s.kind === "push" || s.kind === "pr") &&
     s.state !== "running" &&
     s.state !== "waiting";
-  if (sentAt !== null && !steps.some(ended)) return { state: "waiting", text: "Waiting" };
+  if (sentAt !== null && !steps.some(ended)) return { state: "waiting", text: r.waits ? `Waits for ${r.waits}` : "Waiting" };
   if (r.state === "failed") return { state: "failed", text: r.error ? `Failed: ${r.error}` : "Failed" };
-  return { state: "waiting", text: "Waiting" };
+  return { state: "waiting", text: r.state === "pushed" ? "Pushed, no PR yet" : "Not pushed" };
 }
 
-// "3 files, 42 lines" of a row, or null before the first line count.
-export function rowSize(r: Pick<TaskPrDto, "files" | "lines">): string | null {
-  const parts = [...(r.files === null ? [] : [plural(r.files, "file")]), ...(r.lines === null ? [] : [plural(r.lines, "line")])];
-  return parts.length ? parts.join(", ") : null;
+// A submodule pin that a row moves: the gitlink folder and its old and new commit (TaskDiffDto subs).
+export type RowPin = { path: string; base: string; head: string };
+
+// "3 files, 42 lines" of a row, or null before the first line count. pins: the submodules that the row moves, from the part diff;
+// undefined before the diff comes. Lines do not count a gitlink (spec.md section 6.16.6), so a row whose only change is a pin names the
+// pin instead of "0 files, 0 lines" (pr-texts-per-repo.md section 2.2).
+export function rowSize(r: Pick<TaskPrDto, "files" | "lines">, pins?: readonly RowPin[]): string | null {
+  const counts = [...(r.files === null ? [] : [plural(r.files, "file")]), ...(r.lines === null ? [] : [plural(r.lines, "line")])];
+  if (r.files === 0 && pins === undefined) return null;
+  if (!pins?.length || r.files === null) return counts.length ? counts.join(", ") : null;
+  if (r.files === 0) return `Moves ${listText(pins.map((p) => `the ${p.path} pin (${p.base.slice(0, 7)}..${p.head.slice(0, 7)})`))}`;
+  return `${counts.join(", ")}, and ${listText(pins.map((p) => `the ${p.path} pin`))}`;
 }
 
 // "PROJ/lib", or the folder of a submodule that maps to no repository of the forge.

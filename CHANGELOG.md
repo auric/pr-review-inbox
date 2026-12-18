@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Build a Jira task: "Push and open N PRs" now has a title and a description in each repository row. Claude writes the text of a submodule PR from the submodule change, not from the plan template. Each row has its own "Write the text again".
+- Build a Jira task: the PR text of the main repository ends with the merge order, such as "Merge the PROJ/lib PR first. This PR then moves the pin to its merged commit."
+- Build a Jira task: a row whose only change is a submodule pin now shows "Moves the lib pin (<old>..<new>)", not "0 files, 0 lines". A row with files and a pin names the pin after its counts.
+- Build a Jira task: the rows of "Push and open N PRs" now show "Not pushed" or "Pushed, no PR yet" before the send, and "Waits for <submodule>" while a submodule is not on the server yet.
+- Settings, Task defaults: the new switch "Write the PR texts when the build ends" starts the PR text runs when a part is ready, so the texts are there when you open the PR dialog. It is off by default.
 - Build a Jira task: "Commands of this task" now has "Find the commands". A read-only Claude run reads the repository files, such as the CI configuration. It proposes commands to add, change, or remove. You approve each one, then click "Save the choices".
 - Settings: "Repository commands and rules" moved to the Repositories group, after "Instructions and linked repositories".
 - Build a Jira task: the push-back form now has "Run log" next to "Ask for a second opinion". It shows what Claude read, also while the second opinion runs.

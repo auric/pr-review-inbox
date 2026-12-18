@@ -377,6 +377,7 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
       error: p.error,
       running: running([`${r.project}/${r.repo}`]),
       pointer: p.pointer_state,
+      waits: null,
       parent: r.parent,
       depth: r.depth,
       access: r.access,
@@ -415,10 +416,16 @@ export function prRows(db: Database, t: TaskRef, part: PartRef): PrRow[] {
     error: notes[0] ?? null,
     running: running(items),
     pointer: null,
+    waits: null,
     parent: null,
     depth: 0,
     access: main.access,
   });
+  // A parent commit points at the commit of each changed child. A merged child is on its base branch.
+  for (const r of out) {
+    const child = out.find((c) => c.parent === r.taskRepo && c.state !== "merged" && (c.head === null || c.pushed !== c.head));
+    if (child) r.waits = `${child.project}/${child.repo}`;
+  }
   return out;
 }
 

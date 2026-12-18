@@ -135,7 +135,7 @@ export const until = async (f: () => boolean, ms = 60_000) => {
 
 // The app side: the fake CLI, the settings, the review jobs, the loop, the test command, the user's identity, and the task row. forge:
 // the fake Bitbucket becomes the configured server with its token. gates: the gates of Gate B37; absent: SESSION_GATES. phases: each
-// send of the phase helper.
+// send of the phase helper. prTexts: the switch "Write the PR texts when the build ends" is on.
 async function app(
   root: string,
   remote: (project: string, repo: string) => Promise<Remote>,
@@ -143,6 +143,7 @@ async function app(
   seq: FakeScenario["seq"],
   forge?: string,
   gates?: typeof SESSION_GATES,
+  prTexts?: boolean,
 ) {
   const runner = fakeRunner(root);
   const stream = claudeStream(root, "tu1", "claude-synthetic/review-flat.jsonl");
@@ -154,6 +155,7 @@ async function app(
     userSlug: forge ? FAKE_USER : "u",
     notifications: false,
     taskPlanCheck: false,
+    ...(prTexts && { taskPrTexts: true }),
   });
   const secrets = createSecrets(null);
   if (forge) await secrets.set(FAKE_TOKEN);
@@ -375,7 +377,7 @@ export async function multiTask(o: { seq?: FakeScenario["seq"]; appBase?: string
 // PROJ/app with the added repository PROJ/lib (spec.md section 6.16.5, Proposals: the user clicked Add), and the fake Bitbucket as the
 // configured server. The spec-run resolve fetched the base of lib. built: one part with one commit in app and lib; else no part, so the
 // loop builds it.
-export async function addedTask(o: { seq?: FakeScenario["seq"]; built?: boolean } = {}) {
+export async function addedTask(o: { seq?: FakeScenario["seq"]; built?: boolean; prTexts?: boolean } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rl-mr2a-")));
   dirs.push(root);
   const fake = startFakeBitbucket();
@@ -389,7 +391,7 @@ export async function addedTask(o: { seq?: FakeScenario["seq"]; built?: boolean 
     if (project !== "PROJ" || !url) throw new Error(`No remote for ${project}/${repo}.`);
     return { url, config: [] as [string, string][] };
   };
-  const a = await app(root, remote, "app", o.seq, fake.url);
+  const a = await app(root, remote, "app", o.seq, fake.url, undefined, o.prTexts);
   const { db, dataDir } = a;
   const { id: task, plan } = a.addTask(appRepo.base, "main");
   await fetchInto(dataDir, "PROJ", "app", { url: appRepo.remote, config: [] }, ["+refs/heads/main:refs/rl/task/1/target"]);

@@ -529,8 +529,9 @@ async function shots(browser: Browser) {
   await openPrs.waitFor({ timeout: 3 * RUN_MS });
   await openPrs.click();
   await m.getByRole("dialog").getByRole("button", { name: "Push and open 2 PRs" }).waitFor();
-  // spec.md section 6.12: the shot shows the PR text of the run, not the plan text before it.
-  await m.locator('[data-pr-text="done"]').waitFor({ timeout: RUN_MS });
+  // spec.md section 6.12: the shot shows the PR text of the run, not the plan text before it. Each repository card has its own text
+  // (pr-texts-per-repo.md section 2.1).
+  for (const i of [0, 1]) await m.locator('[data-pr-text="done"]').nth(i).waitFor({ timeout: RUN_MS });
   await calm();
   await save(m, "task-repos-prs");
   await multi.close();

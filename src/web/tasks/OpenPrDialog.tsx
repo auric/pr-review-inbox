@@ -8,7 +8,7 @@
 // submodules first, each with its reviewers and its state. It stays open while the server pushes and opens the PRs, and each failed row
 // gets its own "Try again".
 import { CircleAlert, CircleCheck, CircleDashed, LoaderCircle, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -25,21 +25,23 @@ import { prName, prRowLook, prTarget, prTitle, type RowLook, rowSize } from "./m
 
 // spec.md section 6.12, the PR text: the open of the dialog starts the run once per head. Until its text comes, the fields hold the
 // template text. A field that the user changed keeps the change. text: what "Push and open" sends. undefined: the template, as for the
-// spec part, whose PR keeps its text (spec-pr-path.md section 4.7).
-function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
+// spec part, whose PR keeps its text (spec-pr-path.md section 4.7). row: the PR row of a part with several repositories, which has its
+// own run and head (pr-texts-per-repo.md section 2.1).
+function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean, row?: TaskPrDto) {
   const own = part.kind !== "spec";
-  // The server starts the run only for a part that waits for its PR (pr-text.ts startPrText).
-  const waits = own && part.state === "self_reviewed" && part.remotePr === null;
-  const q = usePrText(t.id, part.id, part.head, open && own);
-  const start = useStartPrText(t.id, part.id);
+  const head = row ? row.head : part.head;
+  // The server starts the run only for a row that waits for its PR (pr-text.ts startPrText).
+  const waits = own && part.state === "self_reviewed" && (row ?? part).remotePr === null;
+  const q = usePrText(t.id, part.id, head, open && own, row?.taskRepo);
+  const start = useStartPrText(t.id, part.id, row?.taskRepo);
   const { mutate } = start;
   useEffect(() => {
-    if (open && waits && part.head) mutate(false);
-  }, [open, waits, part.head, mutate]);
+    if (open && waits && head) mutate(false);
+  }, [open, waits, head, mutate]);
   // The edits belong to one head. A new commit drops them, so the new text of the run shows.
   const [kept, setEdits] = useState<{ head?: string | null; title?: string; description?: string }>({});
-  const edits = kept.head === part.head ? kept : {};
-  const d = q.data?.head === part.head ? q.data : undefined;
+  const edits = kept.head === head ? kept : {};
+  const d = q.data?.head === head ? q.data : undefined;
   const proposal = d?.proposal ?? null;
   // The last text of the runner at this head. It stays in the fields while "Write the text again" runs or after that run fails.
   const [last, setLast] = useState<{ head: string; done: Extract<typeof proposal, { state: "done" }> } | null>(null);
@@ -63,8 +65,8 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
     description,
     edited: done !== null && (edits.title !== undefined || edits.description !== undefined),
     text,
-    setTitle: (v: string) => setEdits((e) => ({ ...(e.head === part.head && e), head: part.head, title: v })),
-    setDescription: (v: string) => setEdits((e) => ({ ...(e.head === part.head && e), head: part.head, description: v })),
+    setTitle: (v: string) => setEdits((e) => ({ ...(e.head === head && e), head, title: v })),
+    setDescription: (v: string) => setEdits((e) => ({ ...(e.head === head && e), head, description: v })),
     takeRun: () => setEdits({}),
     again: () => {
       setEdits({});
@@ -74,9 +76,23 @@ function usePrDraft(t: TaskDto, part: TaskPartDto, open: boolean) {
 }
 type PrDraft = ReturnType<typeof usePrDraft>;
 
-// The title with its fixed key prefix, the description, and the state of the run. runner: the product name from GET /api/meta.
-function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: string; disabled: boolean }) {
+// The title with its fixed key prefix, the description, and the state of the run. runner: the product name from GET /api/meta. name: the
+// repository of one card of several, for the screen reader labels. hintId: the shared note above the cards; absent, the fields show it.
+function PrTextFields({
+  draft,
+  runner,
+  disabled,
+  name,
+  hintId,
+}: {
+  draft: PrDraft;
+  runner: string;
+  disabled: boolean;
+  name?: string;
+  hintId?: string;
+}) {
   const id = useId();
+  const of = name && <span className="sr-only"> of {name}</span>;
   const { d, proposal } = draft;
   if (!d) return null;
   const failed = draft.refused ?? (proposal?.state === "failed" ? proposal.error : null);
@@ -93,7 +109,7 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
   return (
     <div className="grid gap-3">
       <Field className="gap-1.5">
-        <FieldLabel htmlFor={`${id}-title`}>Title</FieldLabel>
+        <FieldLabel htmlFor={`${id}-title`}>Title{of}</FieldLabel>
         <div className="flex min-w-0 items-center gap-2">
           <span id={`${id}-prefix`} translate="no" className="shrink-0 font-mono text-xs text-ink-2">
             {d.before.trimEnd()}
@@ -116,10 +132,10 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
         </div>
       </Field>
       <Field className="gap-1.5">
-        <FieldLabel htmlFor={`${id}-text`}>Description (Markdown)</FieldLabel>
+        <FieldLabel htmlFor={`${id}-text`}>Description{of} (Markdown)</FieldLabel>
         <Textarea
           id={`${id}-text`}
-          aria-describedby={`${id}-hint`}
+          aria-describedby={hintId ?? `${id}-hint`}
           value={draft.description}
           maxLength={MAX_PR_DESCRIPTION}
           rows={8}
@@ -127,9 +143,11 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
           className="max-h-[40dvh] font-mono text-xs"
           onChange={(e) => draft.setDescription(e.target.value)}
         />
-        <FieldDescription id={`${id}-hint`} className="text-xs">
-          Below this text, the app adds the plan link or task list, and the links to the other PRs.
-        </FieldDescription>
+        {!hintId && (
+          <FieldDescription id={`${id}-hint`} className="text-xs">
+            Below this text, the app adds the plan link or task list, and the links to the other PRs.
+          </FieldDescription>
+        )}
       </Field>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <p
@@ -146,12 +164,13 @@ function PrTextFields({ draft, runner, disabled }: { draft: PrDraft; runner: str
         </p>
         {(proposal || failed) && !disabled && (
           <Button type="button" variant="outline" size="sm" disabled={running} onClick={draft.again}>
-            Write the text again
+            Write the text again{of}
           </Button>
         )}
         {draft.edited && !disabled && (
           <Button type="button" variant="outline" size="sm" onClick={draft.takeRun}>
             Use the text of {runner}
+            {of}
           </Button>
         )}
       </div>
@@ -310,7 +329,29 @@ function RowState({ look, className }: { look: RowLook; className?: string }) {
   );
 }
 
-export type PrRowInput = { taskRepo: number; reviewers: string[] };
+export type PrRowInput = { taskRepo: number; reviewers: string[] } & Partial<PrOwnText>;
+
+// The title and the description of one PR row, from its own run (pr-texts-per-repo.md section 2.1). texts: the text of each row that
+// the send reads.
+function RowText(props: {
+  t: TaskDto;
+  part: TaskPartDto;
+  row: TaskPrDto;
+  name: string;
+  runner: string;
+  open: boolean;
+  disabled: boolean;
+  hintId: string;
+  texts: { current: Record<number, PrOwnText | undefined> };
+}) {
+  const { row, texts } = props;
+  const draft = usePrDraft(props.t, props.part, props.open && row.remotePr === null, row);
+  useEffect(() => {
+    texts.current[row.taskRepo] = draft.text;
+  });
+  if (row.remotePr !== null || !draft.d) return null;
+  return <PrTextFields draft={draft} runner={props.runner} disabled={props.disabled} name={props.name} hintId={props.hintId} />;
+}
 
 export function OpenPrsDialog(props: {
   t: TaskDto;
@@ -326,12 +367,17 @@ export function OpenPrsDialog(props: {
   sent: Readonly<Record<number, number>>;
   onPick: (taskRepo: number, reviewers: string[]) => void;
   onOpenChange: (open: boolean) => void;
-  // text: the title and the description of the PR of the main repository.
-  onSend: (rows: PrRowInput[], text: PrOwnText | undefined) => void;
+  // Each row carries the title and the description of its own PR.
+  onSend: (rows: PrRowInput[]) => void;
 }) {
   const { t, rows, sent } = props;
-  const draft = usePrDraft(t, props.part, props.open);
+  const hintId = useId();
+  const texts = useRef<Record<number, PrOwnText | undefined>>({});
   const reviewersOf = (r: TaskPrDto) => props.picks[r.taskRepo] ?? r.reviewers;
+  const inputOf = (r: TaskPrDto): PrRowInput => ({ taskRepo: r.taskRepo, reviewers: reviewersOf(r), ...texts.current[r.taskRepo] });
+  // The submodule pins of each row come from the part diff (pr.ts movedSubs).
+  const diff = useTaskDiff(t.id, props.part.id, props.part.head, props.open);
+  const pinsOf = (r: TaskPrDto) => diff.data && (diff.data.subs ?? []).filter((x) => x.parent === r.taskRepo);
   const looks = rows.map((r) => prRowLook(r, t.steps, sent[r.taskRepo] ?? null));
   // Before the first send, the footer button sends every row. After it, each failed row has its own "Try again".
   const unsent = rows.every((r) => r.remotePr === null && sent[r.taskRepo] === undefined);
@@ -341,8 +387,6 @@ export function OpenPrsDialog(props: {
   const failed = failures > 0;
   const main = rows.find((r) => r.role === "main");
   const branch = main?.branch ?? rows[0]?.branch ?? "";
-  // The PR text goes to the PR of the main repository, so it stays editable until that PR is sent.
-  const mainSent = main !== undefined && (main.remotePr !== null || (sent[main.taskRepo] !== undefined && working));
   const note = working
     ? "The app pushes the branches and opens the PRs. You can close this dialog. The work goes on."
     : !unsent && failed
@@ -350,7 +394,7 @@ export function OpenPrsDialog(props: {
       : "";
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-[600px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
+      <DialogContent className="sm:max-w-[680px]" onKeyDown={dialogKeys(() => props.onOpenChange(false))}>
         <DialogHeader>
           <DialogTitle>
             Push <span translate="no">{branch}</span> and open {rows.length} PRs?
@@ -361,18 +405,14 @@ export function OpenPrsDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 text-sm">
-          {draft.d ? (
-            <PrTextFields draft={draft} runner={props.runner} disabled={props.busy || mainSent} />
-          ) : (
-            <p className="m-0">
-              <span className="text-ink-2">Title:</span> {prTitle(t, props.part)}
-            </p>
-          )}
-          <ol aria-label="Pull requests" className="m-0 grid max-h-[50dvh] list-none gap-2 overflow-y-auto p-0">
+          <p id={hintId} className="m-0 text-xs text-ink-2">
+            Below each description, the app adds the plan link or task list, and the links to the other PRs.
+          </p>
+          <ol aria-label="Pull requests" className="m-0 grid max-h-[60dvh] list-none gap-2 overflow-y-auto p-0">
             {rows.map((r, i) => {
               const look = looks[i] as RowLook;
               const name = prName(r);
-              const size = rowSize(r);
+              const size = rowSize(r, pinsOf(r));
               const editable =
                 r.remotePr === null && look.state !== "running" && !(sent[r.taskRepo] !== undefined && look.state === "waiting");
               return (
@@ -391,6 +431,17 @@ export function OpenPrsDialog(props: {
                     </div>
                     {look.state !== "failed" && <RowState look={look} />}
                   </div>
+                  <RowText
+                    t={t}
+                    part={props.part}
+                    row={r}
+                    name={name}
+                    runner={props.runner}
+                    open={props.open}
+                    disabled={props.busy || !editable}
+                    hintId={hintId}
+                    texts={texts}
+                  />
                   <div className="grid gap-1.5">
                     <span id={`pr-reviewers-${r.taskRepo}`} className="text-xs text-ink-2">
                       Reviewers<span className="sr-only"> of {name}</span>
@@ -412,7 +463,7 @@ export function OpenPrsDialog(props: {
                           size="sm"
                           aria-label={`Try again for ${name}`}
                           disabled={props.busy}
-                          onClick={() => props.onSend([{ taskRepo: r.taskRepo, reviewers: reviewersOf(r) }], draft.text)}
+                          onClick={() => props.onSend([inputOf(r)])}
                         >
                           Try again
                         </Button>
@@ -438,15 +489,7 @@ export function OpenPrsDialog(props: {
               <Button variant="outline" onClick={() => props.onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button
-                disabled={props.busy}
-                onClick={() =>
-                  props.onSend(
-                    rows.map((r) => ({ taskRepo: r.taskRepo, reviewers: reviewersOf(r) })),
-                    draft.text,
-                  )
-                }
-              >
+              <Button disabled={props.busy} onClick={() => props.onSend(rows.map(inputOf))}>
                 {props.busy ? "Pushing…" : `Push and open ${rows.length} PRs`}
               </Button>
             </>

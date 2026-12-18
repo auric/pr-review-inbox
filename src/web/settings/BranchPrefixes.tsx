@@ -89,7 +89,9 @@ export function BranchPrefixes({ settings }: { settings: SettingsDto }) {
           onRetry={() => saver.request(0)}
         />
       </div>
-      <p className="m-0 text-sm text-ink-2">These values apply to every task: branch prefixes, the plan check, and the task run limits.</p>
+      <p className="m-0 text-sm text-ink-2">
+        These values apply to every task: branch prefixes, the plan check, the PR texts, and the task run limits.
+      </p>
       <div className="grid gap-1.5">
         <h3 id="prefixes-title" className="m-0 text-sm font-semibold">
           Branch prefixes
@@ -198,6 +200,7 @@ export function BranchPrefixes({ settings }: { settings: SettingsDto }) {
         )}
       </div>
       <PlanCheckSwitch settings={settings} />
+      <PrTextsSwitch settings={settings} />
       <RunLimits settings={settings} />
     </section>
   );
@@ -220,6 +223,30 @@ function PlanCheckSwitch({ settings }: { settings: SettingsDto }) {
         <FieldLabel htmlFor="task-plan-check">Check each plan with a second {runner} run</FieldLabel>
         <FieldDescription id="task-plan-check-help">
           {runner} checks a new plan against the code before you see it. A blocker or major problem starts one more plan run.
+        </FieldDescription>
+      </FieldContent>
+    </Field>
+  );
+}
+
+// pr-texts-per-repo.md section 2.4: the PR text runs start when a part build ends, not when the open-PR dialog opens. It saves at once.
+function PrTextsSwitch({ settings }: { settings: SettingsDto }) {
+  const save = useSaveSettings();
+  const runner = useMeta().data?.runner.short ?? "";
+  return (
+    <Field orientation="horizontal" className="border-t pt-3">
+      <Switch
+        id="task-pr-texts"
+        aria-describedby="task-pr-texts-help"
+        checked={settings.taskPrTexts}
+        disabled={save.isPending}
+        onCheckedChange={(taskPrTexts) => save.mutate({ baseUrl: settings.baseUrl ?? "", caFile: settings.caFile ?? "", taskPrTexts })}
+      />
+      <FieldContent>
+        <FieldLabel htmlFor="task-pr-texts">Write the PR texts when the build ends</FieldLabel>
+        <FieldDescription id="task-pr-texts-help">
+          {runner} writes the title and the description of each PR when a part is ready, so the texts are there when you open the PR dialog.
+          Each text uses a run slot. Off: the texts start when you open the dialog.
         </FieldDescription>
       </FieldContent>
     </Field>

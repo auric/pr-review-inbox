@@ -28,7 +28,7 @@ About "Runs at once":
 - More runs use your Claude usage faster.
 - One Thorough review uses one slot but runs two Claude processes.
 
-![Settings, Task defaults: the branch prefixes, the plan check switch, the task run limits, and the closed fold Advanced limits](../screenshots/settings-tasks.webp)
+![Settings, Task defaults: the branch prefixes, the plan check switch, the PR texts switch, the task run limits, and the closed fold Advanced limits](../screenshots/settings-tasks.webp)
 
 ### Runs on one pull request
 
@@ -271,6 +271,16 @@ Each repository also has "PR title format of task PRs", such as `[{key}] {title}
 - Use `{key}`, `{title}`, and optional `{part}`.
 - `{part}` gives "part 2 of 3" and disappears for a task in one part.
 - When the field is empty, the app uses the key form of most recent PR titles of the repository, else `{key}: {title}`.
+
+## PR texts
+
+Claude writes the title and the description of each pull request of a part, one text per repository. By default, the runs start when you open the PR dialog.
+
+Settings, Task defaults has the switch "Write the PR texts when the build ends". It is off by default.
+
+- On: when a part is ready for its pull request, the text runs of all its repositories start. The texts are there when you open the dialog.
+- Each text run uses a run slot. A text run that finds no free slot does not wait. The dialog starts it when you open it.
+- A later fix or update gives a new commit. The old text then hides, and the dialog starts a new run.
 
 ## Task states
 

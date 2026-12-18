@@ -173,7 +173,21 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await expect(dialog.locator("[data-pr-row]")).toHaveCount(2);
   await expect(dialog.locator("[data-pr-row]").first()).toHaveAttribute("data-pr-row", LIB);
   await expect(row(LIB)).toContainText(`${BRANCH} → main`);
-  await expect(row(LIB)).toContainText("Waiting");
+  // pr-texts-per-repo.md sections 2.1 to 2.3: before the send, each row says "Not pushed", and each card has its own text from its own
+  // run. The app text names the merge order, and its size names the lib pin.
+  await expect(row(LIB)).toContainText("Not pushed");
+  await expect(row(MAIN)).toContainText("Not pushed");
+  await expect(row(MAIN)).toContainText(/\d+ files?, \d+ lines?, and the lib pin/);
+  for (const name of [LIB, MAIN]) await expect(row(name).locator('[data-pr-text="done"]')).toBeVisible({ timeout: 60_000 });
+  const libText = row(LIB).getByLabel(`Description of ${LIB} (Markdown)`);
+  const appText = row(MAIN).getByLabel(`Description of ${MAIN} (Markdown)`);
+  await expect(row(LIB).getByLabel(`Title of ${LIB}`)).toHaveValue(/^Echo title \w{7}$/);
+  await expect(row(MAIN).getByLabel(`Title of ${MAIN}`)).toHaveValue(/^Echo title \w{7}$/);
+  expect(await row(LIB).getByLabel(`Title of ${LIB}`).inputValue()).not.toBe(await row(MAIN).getByLabel(`Title of ${MAIN}`).inputValue());
+  const ORDER = `Merge order: Merge the ${LIB} PR first. This PR then moves the pin to its merged commit.`;
+  await expect(appText).toHaveValue(new RegExp(`${ORDER.replaceAll(".", "\\.")}$`));
+  await expect(libText).not.toHaveValue(/Merge order/);
+  await libText.fill("The lib sets the value 2.");
   await dialog.getByRole("button", { name: "Push and open 2 PRs" }).click();
   await expect(row(LIB)).toContainText(`Failed: The token cannot create pull requests in ${LIB}.`, { timeout: 60_000 });
   await expect(row(MAIN)).toContainText("PR #101 open");
@@ -197,6 +211,11 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   expect(open.creates).toEqual([createOf("lib"), createOf("app"), createOf("lib")]);
   expect(open.prs.lib[0]?.description).toContain(`Related PRs:\n- [${MAIN} #101](`);
   expect(open.prs.app[0]?.description).toContain(`Related PRs:\n- [${LIB} #101](`);
+  // Each PR got the text of its own card; the retry sent the lib text again.
+  expect(open.prs.lib[0]?.description).toContain("The lib sets the value 2.");
+  expect(open.prs.app[0]?.description).not.toContain("The lib sets the value 2.");
+  expect(open.prs.app[0]?.description).toContain(ORDER);
+  expect(open.prs.lib[0]?.description).not.toContain("Merge order");
   await expect(page.getByRole("list", { name: "Pull requests of the task" })).toContainText(`${LIB}PR #101 open`);
 
   // 5. AC-B41: the lib PR merges. PROJ1/app still points at the task branch commit of lib until the click; the click commits the gitlink

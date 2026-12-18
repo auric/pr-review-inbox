@@ -169,15 +169,18 @@ The Diff tab of the task shows one group of files per repository. The main repos
 
 When the build changes several repositories, "Push and open 2 PRs…" opens one dialog with a row per repository, the submodules first.
 
-- Each row shows the branch, the base, the file and line counts, and its own reviewers.
-- The title and the description of Claude go to the pull request of the main repository.
-- Claude gets the commits and the files of each changed submodule, so the main description can name the submodule change.
+- Each row shows the branch, the base, the file and line counts, its own title and description, and its own reviewers.
+- Claude writes one text per pull request. The text of a submodule is about the change in that submodule. Each row has its own "Write the text again".
+- The text of the main repository names the submodule change, because Claude gets the commits and the files of each changed submodule.
+- The app adds the merge order to the end of the main text: "Merge order: Merge the <submodule> PR first. This PR then moves the pin to its merged commit." You can edit it like the rest of the text.
+- Line counts do not count a submodule pin. A row whose only change is a pin shows "Moves the <path> pin (<old>..<new>)". A row with files and a pin shows "3 files, 42 lines, and the <path> pin".
 - "Push and open 2 PRs" pushes every branch first. Then it opens the pull requests, the submodules first.
 - Each description links the other pull requests.
-- The rows show "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
-- A failed row has its own "Try again". A retry never opens a second pull request.
+- Before the send, each row shows "Not pushed" or "Pushed, no PR yet". After the send, a row shows "Waiting", "Waits for <submodule>" while its submodule is not on the server yet, "Pushing", "Opening the PR", "PR #12 open", or "Failed: <reason>". An open row also shows its build status.
+- A failed row has its own "Try again". A retry sends the text of its row again and never opens a second pull request.
+- To get the texts before you open the dialog, turn on "Write the PR texts when the build ends" in Settings, Task defaults.
 
-![The dialog that pushes and opens the pull requests of a repository and its submodule, with the title and the description of Claude, and one row each with its reviewers](../screenshots/task-repos-prs.webp)
+![The dialog that pushes and opens the pull requests of a repository and its submodule, with a title and a description of Claude in each row, and the reviewers of each row](../screenshots/task-repos-prs.webp)
 
 ### When a submodule pull request merges
 

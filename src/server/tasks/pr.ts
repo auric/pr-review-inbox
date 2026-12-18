@@ -568,13 +568,13 @@ export function createPrOpener(deps: OpenPrDeps) {
   }
 
   // POST /api/tasks/:id/parts/:part/prs (spec.md section 6.16.8). The pre-flight runs first. Then all pushes, deepest first, and the
-  // creates, submodules first. One row is a retry, and a row with its PR gets no second create. The title and the description of input
-  // go to the PR of the main repository only (spec.md section 6.12).
+  // creates, submodules first. One row is a retry, and a row with its PR gets no second create. The title and the description of each
+  // row go to the PR of that row (pr-texts-per-repo.md section 2.1). A row without them gets the plan template.
   async function openRows(
     db: Database,
     id: number,
     partId: number,
-    input: { version: number; rows: { taskRepo: number; reviewers: string[] }[] } & OwnText,
+    input: { version: number; rows: ({ taskRepo: number; reviewers: string[] } & OwnText)[] },
   ): Promise<TaskResult> {
     const t = ready(db, id, input.version);
     if ("status" in t) return t;
@@ -602,8 +602,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       opening.delete(id);
     }
     if (pf) return conflict(db, id, pf.text);
-    const reviewers = new Map(input.rows.map((r) => [r.taskRepo, r.reviewers]));
-    start(id, () => runRows(db, id, partId, want, reviewers, { title: input.title, description: input.description }));
+    const rows = new Map(input.rows.map((r) => [r.taskRepo, r]));
+    start(id, () => runRows(db, id, partId, want, rows));
     return { status: 202, task: taskDto(db, taskRow(db, id) as TaskRow) };
   }
 
@@ -620,13 +620,11 @@ export function createPrOpener(deps: OpenPrDeps) {
       if (r.head && r.pushed === r.head) continue;
       const step = insertStep(db, { task: id, part: partId, kind: "push", item: nameOf(r) }, now());
       changed(id);
-      // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push. A merged
-      // child is on its base branch.
-      const child = rows.find((c) => c.parent === r.taskRepo && c.state !== "merged" && (c.head === null || c.pushed !== c.head));
+      // A parent commit points at the commit of each changed child, so a child that is not on the server stops the parent push.
       let out: { error: string | null; failed: boolean; notes?: string[] };
       try {
-        out = child
-          ? { error: `${nameOf(r)} waits, because ${nameOf(child)} is not on the server yet.`, failed: false }
+        out = r.waits
+          ? { error: `${nameOf(r)} waits, because ${r.waits} is not on the server yet.`, failed: false }
           : await pushOne(db, t, part, r);
       } catch (e) {
         out = { ...thrown(r.branch, e), failed: true };
@@ -648,7 +646,7 @@ export function createPrOpener(deps: OpenPrDeps) {
     return first;
   }
 
-  async function runRows(db: Database, id: number, partId: number, want: number[], reviewers: Map<number, string[]>, own: OwnText) {
+  async function runRows(db: Database, id: number, partId: number, want: number[], input: Map<number, { reviewers: string[] } & OwnText>) {
     const order = fresh(db, id, partId)
       .rows.filter((r) => want.includes(r.taskRepo))
       .map((r) => r.taskRepo);
@@ -666,7 +664,8 @@ export function createPrOpener(deps: OpenPrDeps) {
       try {
         if (!provider) throw new Error("Configure the Bitbucket URL and token first.");
         const docs = docsOf(t) as NonNullable<ReturnType<typeof docsOf>>;
-        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, r.role === "main" ? own : {}, r);
+        const own = input.get(r.taskRepo);
+        const text = textOf(db, t, part, docs, deps.settings.config()?.markAi ?? true, own ?? {}, r);
         const others = rows
           .filter((o) => o !== r && o.remotePr !== null)
           .map((o) => ({ name: nameOf(o), id: o.remotePr as number, url: urls.get(o.taskRepo) }));
@@ -675,7 +674,7 @@ export function createPrOpener(deps: OpenPrDeps) {
           description: withRelated(text.description, others),
           from: r.branch,
           to: r.baseBranch,
-          reviewers: reviewers.get(r.taskRepo) ?? [],
+          reviewers: own?.reviewers ?? [],
         });
         if (res.pr.webUrl) urls.set(r.taskRepo, res.pr.webUrl);
         const created = {
@@ -1145,11 +1144,11 @@ export async function partDiff(
   const files = await diffFiles(cache, env, base, partHead);
   const subs: NonNullable<TaskDiffDto["subs"]> = [];
   for (const s of await movedSubs(dir, env, t.id, rows, cache, base, partHead)) {
-    const { full: path, project, repo } = s;
+    const sub = { path: s.full, project: s.project, repo: s.repo, base: s.base, head: s.head, parent: s.row.parent };
     try {
-      subs.push({ path, project, repo, base: s.base, head: s.head, files: await diffFiles(s.cache, env, s.base, s.head) });
+      subs.push({ ...sub, files: await diffFiles(s.cache, env, s.base, s.head) });
     } catch (e) {
-      subs.push({ path, project, repo, base: s.base, head: s.head, files: [], error: noUrl((e as Error).message) });
+      subs.push({ ...sub, files: [], error: noUrl((e as Error).message) });
     }
   }
   return subs.length ? { base, head: partHead, files, subs } : { base, head: partHead, files };

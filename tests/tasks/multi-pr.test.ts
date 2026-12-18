@@ -73,6 +73,8 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
         ["submodule", "PROJ/lib", "changed", BRANCH, "main"],
         ["main", "PROJ/app", "changed", BRANCH, "main"],
       ]);
+      // pr-texts-per-repo.md section 2.3: the app row waits for lib, which is not on the server yet.
+      expect(before.prs.map((r) => r.waits)).toEqual([null, "PROJ/lib"]);
       // Nothing reached a remote or the server before the click.
       expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBeNull();
       expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBeNull();
@@ -80,12 +82,21 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
 
       const spy = spyGit();
       try {
-        // spec.md section 6.12: the text of the dialog goes to the main PR only. The key comes back, and a stale related section goes.
+        // pr-texts-per-repo.md section 2.1: the text of a row goes to its own PR. The key comes back, and a stale related section goes.
+        // The lib row has no text, so its PR gets the plan template.
         const r = await op.openRows(s.db, s.task, s.part().id, {
           version: before.version,
-          rows: allRows(before).reverse(),
-          title: "Count the lock waits",
-          description: "## What changed and why\n\nThe lib counts each wait.\n\nRelated PRs:\n- PROJ/lib #1",
+          rows: allRows(before)
+            .reverse()
+            .map((x) =>
+              x.taskRepo === rowOf(before, "app").taskRepo
+                ? {
+                    ...x,
+                    title: "Count the lock waits",
+                    description: "## What changed and why\n\nThe lib counts each wait.\n\nRelated PRs:\n- PROJ/lib #1",
+                  }
+                : x,
+            ),
         });
         expect(r.status).toBe(202);
         await op.idle(s.task);
@@ -107,6 +118,7 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const after = dto(s);
       const lib = rowOf(after, "lib");
       const app = rowOf(after, "app");
+      expect(after.prs.map((r) => r.waits)).toEqual([null, null]);
       expect([lib.state, lib.remotePr, lib.pointer, app.state, app.remotePr]).toEqual(["pr_open", 101, "task_branch", "pr_open", 101]);
       expect(await remoteHead(s.m.lib.remote, s.m.lib.env)).toBe(lib.head);
       expect(await remoteHead(s.m.app.remote, s.m.app.env)).toBe(app.head);
@@ -135,6 +147,30 @@ describe("Push and open the PRs of several repositories (spec.md section 6.16.8)
       const again = await op.openRows(s.db, s.task, s.part().id, { version: after.version, rows: allRows(after) });
       expect(again.status).toBe(200);
       expect(creates(s)).toHaveLength(2);
+    },
+    SLOW,
+  );
+
+  test(
+    "WP-PT1: each row sends its own title and description, so the submodule PR gets its own text and not the plan template",
+    async () => {
+      const s = await multiTask({ forge: true });
+      const { op } = opener(s);
+      const t = dto(s);
+      const own: Record<string, { title: string; description: string }> = {
+        lib: { title: "Count each lock wait", description: "The lib counts each wait." },
+        app: { title: "Show the lock waits", description: "The app shows the count." },
+      };
+      const rows = t.prs.map((r) => ({ taskRepo: r.taskRepo, reviewers: [] as string[], ...own[r.repo] }));
+      expect((await op.openRows(s.db, s.task, s.part().id, { version: t.version, rows })).status).toBe(202);
+      await op.idle(s.task);
+      const libPr = s.m.forges.lib?.prs.get(101);
+      const appPr = s.m.forges.app?.prs.get(101);
+      expect([libPr?.title, appPr?.title]).toEqual([`${KEY}: Count each lock wait`, `${KEY}: Show the lock waits`]);
+      expect(libPr?.description).toStartWith("🤖\n\nThe lib counts each wait.\n\n");
+      expect(appPr?.description).toStartWith("🤖\n\nThe app shows the count.\n\n");
+      expect(libPr?.description).not.toContain("The app shows the count.");
+      expect(appPr?.description).not.toContain("The lib counts each wait.");
     },
     SLOW,
   );

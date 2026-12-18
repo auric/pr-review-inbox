@@ -38,6 +38,7 @@ import {
   taskCommentsInput,
   taskCreateInput,
   taskDescribeInput,
+  taskDescribeQuery,
   taskDocInput,
   taskDropInput,
   taskExternalInput,
@@ -470,19 +471,34 @@ export function createTaskRoutes(opts: {
         const db = openDb();
         return db ? answer(c, tasks.size(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);
       })
-      // spec.md section 6.12, the PR text: the open-PR dialog reads the text, and its open starts Claude's run once per head.
-      .get("/tasks/:id/parts/:part/describe", partParam, (c) => {
-        const db = openDb();
-        if (!db) return c.json(unconfigured, 409);
-        const { id, part } = c.req.valid("param");
-        return textAnswer(c, prTextOf(db, id, part));
-      })
-      .post("/tasks/:id/parts/:part/describe", partParam, body(taskDescribeInput, "Give again as true or false."), async (c) => {
-        const db = openDb();
-        if (!db) return c.json(unconfigured, 409);
-        const { id, part } = c.req.valid("param");
-        return textAnswer(c, await startPrText(db, { review, settings: opts.settings }, id, part, c.req.valid("json").again));
-      })
+      // spec.md section 6.12, the PR text: the open-PR dialog reads the text, and its open starts Claude's run once per head. taskRepo:
+      // the repository of one PR (pr-texts-per-repo.md section 2.1). Absent: the main repository.
+      .get(
+        "/tasks/:id/parts/:part/describe",
+        partParam,
+        validator("query", (v, c) => {
+          const r = taskDescribeQuery.safeParse(v);
+          return r.success ? r.data : c.json<ApiError>({ error: "Give taskRepo as a repository ID." }, 400);
+        }),
+        (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          return textAnswer(c, prTextOf(db, id, part, c.req.valid("query").taskRepo));
+        },
+      )
+      .post(
+        "/tasks/:id/parts/:part/describe",
+        partParam,
+        body(taskDescribeInput, "Give again as true or false, and taskRepo as a repository ID."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id, part } = c.req.valid("param");
+          const { again, taskRepo } = c.req.valid("json");
+          return textAnswer(c, await startPrText(db, { review, settings: opts.settings }, id, part, again, taskRepo));
+        },
+      )
       // pushback.md section 6.23.12: "Ask for a second opinion" on the open push-backs of a part. It moves no task state.
       .post("/tasks/:id/parts/:part/advice", partParam, (c) => {
         const db = openDb();

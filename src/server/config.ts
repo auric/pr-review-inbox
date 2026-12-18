@@ -51,6 +51,8 @@ const config = z.object({
   askAttachments: z.boolean().optional().catch(undefined),
   // Absent: on. Off: a new plan gets no plan check run (docs/plans/review-v2/spec.md section 6.22.10).
   taskPlanCheck: z.boolean().optional().catch(undefined),
+  // Absent: off. On: a part that enters self_reviewed starts the PR text run of each repository (pr-texts-per-repo.md section 2.4).
+  taskPrTexts: z.boolean().optional().catch(undefined),
   // Absent: DEFAULT_BRANCH_PREFIXES (src/shared/task.ts).
   taskBranchPrefixes: branchPrefixList.optional().catch(undefined),
   // Absent: RUN_LIMITS defaults (src/shared/task.ts runLimitsOf). Only the changed keys are present.

@@ -188,6 +188,7 @@ export function createSettings(
       usageResume: c?.usageResume === true,
       askAttachments: c?.askAttachments !== false,
       taskPlanCheck: c?.taskPlanCheck !== false,
+      taskPrTexts: c?.taskPrTexts === true,
       taskBranchPrefixes: branchPrefixesOf(c),
       runLimits: runLimitsOf(c?.runLimits),
     };
@@ -455,6 +456,7 @@ export function createSettings(
             usageResume: input.usageResume === undefined ? prev?.usageResume : input.usageResume || undefined,
             askAttachments: input.askAttachments === undefined ? prev?.askAttachments : input.askAttachments ? undefined : false,
             taskPlanCheck: input.taskPlanCheck === undefined ? prev?.taskPlanCheck : input.taskPlanCheck ? undefined : false,
+            taskPrTexts: input.taskPrTexts === undefined ? prev?.taskPrTexts : input.taskPrTexts || undefined,
             taskBranchPrefixes: input.taskBranchPrefixes ?? prev?.taskBranchPrefixes,
             runLimits: input.runLimits ? { ...prev?.runLimits, ...input.runLimits } : prev?.runLimits,
           };

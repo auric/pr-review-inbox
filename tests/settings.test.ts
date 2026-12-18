@@ -89,6 +89,7 @@ describe("settings API", () => {
       usageResume: false,
       askAttachments: true,
       taskPlanCheck: true,
+      taskPrTexts: false,
       taskBranchPrefixes: ["feature/", "bugfix/", "hotfix/"],
       runLimits: {
         reviewMinutes: 60,
@@ -144,6 +145,7 @@ describe("settings API", () => {
       usageResume: false,
       askAttachments: true,
       taskPlanCheck: true,
+      taskPrTexts: false,
       taskBranchPrefixes: ["feature/", "bugfix/", "hotfix/"],
       runLimits: {
         reviewMinutes: 60,
@@ -428,6 +430,21 @@ describe("settings API", () => {
     expect((await s.put({ baseUrl: fake.url, taskPlanCheck: "no" })).status).toBe(400);
     expect(await (await s.put({ baseUrl: fake.url, taskPlanCheck: true })).json()).toMatchObject({ taskPlanCheck: true });
     expect(JSON.parse(readFileSync(file, "utf8")).taskPlanCheck).toBeUndefined();
+  });
+
+  test("the early PR texts start off, on is stored, and off removes the key (pr-texts-per-repo.md section 2.4)", async () => {
+    const s = setup();
+    expect((await s.put({ baseUrl: fake.url, token: FAKE_TOKEN })).status).toBe(200);
+    const file = join(dir, "config.json");
+    expect([(await s.get()).taskPrTexts, s.settings.config()?.taskPrTexts]).toEqual([false, undefined]);
+    expect(await (await s.put({ baseUrl: fake.url, taskPrTexts: true })).json()).toMatchObject({ taskPrTexts: true });
+    expect(JSON.parse(readFileSync(file, "utf8")).taskPrTexts).toBe(true);
+    // A PUT without the key keeps the value.
+    expect((await s.put({ baseUrl: fake.url, markAi: false })).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8")).taskPrTexts).toBe(true);
+    expect((await s.put({ baseUrl: fake.url, taskPrTexts: "yes" })).status).toBe(400);
+    expect(await (await s.put({ baseUrl: fake.url, taskPrTexts: false })).json()).toMatchObject({ taskPrTexts: false });
+    expect(JSON.parse(readFileSync(file, "utf8")).taskPrTexts).toBeUndefined();
   });
 
   test("GET gives the two shipped profiles with their full prompts", async () => {

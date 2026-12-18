@@ -1770,6 +1770,7 @@ const prRow = (o: Partial<TaskPrDto> & Pick<TaskPrDto, "taskRepo" | "repo">): Ta
   error: null,
   running: null,
   pointer: null,
+  waits: null,
   reviewers: ["anna"],
   build: null,
   ...o,
@@ -1918,8 +1919,10 @@ describe("the rows of several repositories (spec.md sections 6.12 and 6.16.8)", 
 
 describe("the row states of Push and open PRs (spec.md section 6.16.8)", () => {
   const push = (id: number, state: TaskStepDto["state"], item = "PROJ/lib") => step({ id, kind: "push", part: 7, item, state });
-  test("each state in words: Waiting, Pushing, Opening the PR, PR #n open, merged, and Failed with the sentence", () => {
-    expect(prRowLook(LIB, [], null)).toEqual({ state: "waiting", text: "Waiting" });
+  test("each state in words: Not pushed, Pushed no PR yet, Pushing, Opening the PR, PR #n open, merged, and Failed with the sentence", () => {
+    // pr-texts-per-repo.md section 2.3: before the first send, a row says what the server has.
+    expect(prRowLook(LIB, [], null)).toEqual({ state: "waiting", text: "Not pushed" });
+    expect(prRowLook({ ...LIB, state: "pushed", pushed: LIB.head }, [], null)).toEqual({ state: "waiting", text: "Pushed, no PR yet" });
     expect(prRowLook({ ...LIB, running: "push" }, [], 5)).toEqual({ state: "running", text: "Pushing" });
     expect(prRowLook({ ...LIB, running: "pr" }, [], 5)).toEqual({ state: "running", text: "Opening the PR" });
     expect(prRowLook(opened(LIB, 41), [], null)).toEqual({ state: "open", text: "PR #41 open" });
@@ -1935,13 +1938,38 @@ describe("the row states of Push and open PRs (spec.md section 6.16.8)", () => {
     // The new push failed again.
     expect(prRowLook(old, [push(10, "failed")], 9)).toEqual({ state: "failed", text: "Failed: Refused." });
     // The push passed, and the create waits.
-    expect(prRowLook({ ...LIB, state: "pushed" }, [push(10, "ok")], 9)).toEqual({ state: "waiting", text: "Waiting" });
+    expect(prRowLook({ ...LIB, state: "pushed" }, [push(10, "ok")], 9)).toEqual({ state: "waiting", text: "Pushed, no PR yet" });
+  });
+
+  test("pr-texts-per-repo.md 2.3: a sent parent waits for its submodule by name; its ended step keeps the failure text", () => {
+    const app = (s: TaskStepDto["state"]) => push(10, s, "PROJ/repo");
+    const waiting = { ...MAIN, waits: "PROJ/lib" };
+    expect(prRowLook(waiting, [push(10, "running")], 9)).toEqual({ state: "waiting", text: "Waits for PROJ/lib" });
+    // Control: without a submodule that is not on the server, a sent row only waits.
+    expect(prRowLook(MAIN, [push(10, "running")], 9)).toEqual({ state: "waiting", text: "Waiting" });
+    const failed = { ...waiting, state: "failed" as const, error: "PROJ/repo waits, because PROJ/lib is not on the server yet." };
+    expect(prRowLook(failed, [app("failed")], 9)).toEqual({
+      state: "failed",
+      text: "Failed: PROJ/repo waits, because PROJ/lib is not on the server yet.",
+    });
   });
 
   test("the size of a row, the list words, the rows of a part, and the merged submodule row", () => {
     expect(rowSize(LIB)).toBe("2 files, 30 lines");
     expect(rowSize({ files: 1, lines: null })).toBe("1 file");
     expect(rowSize({ files: null, lines: null })).toBeNull();
+    // pr-texts-per-repo.md section 2.2: a gitlink counts no line, so a pin-only row names its pin.
+    const pin = { path: "lib", base: "1".repeat(40), head: "2".repeat(40) };
+    expect(rowSize({ files: 0, lines: 0 }, [pin])).toBe("Moves the lib pin (1111111..2222222)");
+    expect(rowSize({ files: 0, lines: 0 }, [pin, { ...pin, path: "other" }])).toBe(
+      "Moves the lib pin (1111111..2222222) and the other pin (1111111..2222222)",
+    );
+    expect(rowSize({ files: 3, lines: 42 }, [pin])).toBe("3 files, 42 lines, and the lib pin");
+    // Before the diff comes, a pin-only row shows no size; the counts of other rows stay.
+    expect(rowSize({ files: 0, lines: 0 }, undefined)).toBeNull();
+    expect(rowSize({ files: 3, lines: 42 }, undefined)).toBe("3 files, 42 lines");
+    // A row with no pin keeps its counts.
+    expect(rowSize({ files: 0, lines: 0 }, [])).toBe("0 files, 0 lines");
     expect(listText(["A"])).toBe("A");
     expect(listText(["A", "B"])).toBe("A and B");
     expect(listText(["A", "B", "C"])).toBe("A, B, and C");

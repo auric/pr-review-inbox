@@ -135,6 +135,7 @@ import {
   tickDoc,
 } from "./plan";
 import { moveSpecPr } from "./pr";
+import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
@@ -3546,13 +3547,16 @@ export function createLoop(opts: LoopOptions) {
     await sizeNote(c, null);
     await phases(c);
     await testNote(c);
-    db.transaction(() => {
+    const reviewed = db.transaction(() => {
       const cur = taskRow(db, t.id);
-      if (cur?.state !== "implementing" || blocks(cur)) return;
+      if (cur?.state !== "implementing" || blocks(cur)) return false;
       const p = advancePart(db, { task: t.id, version: cur.version, part: part.id }, { type: "REVIEWED" }, {}, now());
       if (p.status === 200) advance(db, { task: t.id, version: p.version }, { type: "PART_READY" }, {}, now());
+      return p.status === 200;
     })();
     changed(t.id);
+    // pr-texts-per-repo.md section 2.4: a side effect of REVIEWED. It sends no event and moves no state.
+    if (reviewed && !spec) await startPrTexts(db, { review, settings }, t.id, part.id);
   }
 
   // build-redesign.md section 2.2, the Continue rule: a part keeps its uncommitted work when the newest Claude step after its last commit

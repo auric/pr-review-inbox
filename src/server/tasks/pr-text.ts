@@ -4,7 +4,8 @@
 // The PR text of a task part (docs/plans/review-v2/spec.md section 6.12): Claude writes the title and the description from the change.
 // The open-PR dialog starts the run. It reads a snapshot of the part head, has no task step, and moves no task state, so "Push and open
 // PR" works while it runs. The newest run at a head stays, so the dialog starts a second run at the same head only on "Write the text again". The server adds the key
-// prefix and the app lines to the text that the dialog sends (pr.ts ownParts).
+// prefix and the app lines to the text that the dialog sends (pr.ts ownParts). A part with several changed repositories has one run per
+// PR row, each on the base..head of its own repository (pr-texts-per-repo.md section 2.1).
 import type { Database } from "bun:sqlite";
 import type { RunConflict, TaskPrTextDto } from "../../shared/dto";
 import { titleEnds } from "../../shared/pr-title";
@@ -17,11 +18,13 @@ import { type ContextFile, cachePath, gitSetup, longPath, noUrl } from "../revie
 import type { Settings } from "../settings";
 import { type Docs, docsLevel, levelDocs } from "./plan";
 import { movedSubs, ownParts, partsOf, type TextParts } from "./pr";
-import { taskRepos } from "./repos";
+import { type PrRow, prRows, taskRepos } from "./repos";
 import { docsOf, keysOf, partDocsOf, type TaskRow, taskFilesOf, taskProfile, taskRow } from "./tasks";
 
 const Q = {
-  part: `SELECT id, ord, kind, title, branch, state, remote_pr, base_commit, head, keys_json FROM task_part WHERE id = $part AND task = $task`,
+  part: `SELECT id, ord, kind, title, branch, base_branch, state, pr, remote_pr, base_commit, head, pushed, lines, files, keys_json
+    FROM task_part WHERE id = $part AND task = $task`,
+  rowBase: "SELECT base_commit FROM task_pr WHERE part = $part AND task_repo = $repo",
   newest: `SELECT id, status, error_text, describe_json FROM review_run WHERE task = $task AND kind = 'describe' AND idem_key = $key
     ORDER BY id DESC LIMIT 1`,
 };
@@ -32,10 +35,15 @@ type PartRow = {
   kind: PartKind;
   title: string;
   branch: string;
+  base_branch: string;
   state: string;
+  pr: number | null;
   remote_pr: number | null;
   base_commit: string | null;
   head: string | null;
+  pushed: string | null;
+  lines: number | null;
+  files: number | null;
   keys_json: string | null;
 };
 
@@ -50,26 +58,72 @@ const SUB_FILES = 50;
 const SUBJECT_MAX = 200;
 const SUB_MS = 60_000;
 
-const runKey = (task: number, part: number, head: string) => `task:${task}:part:${part}:describe:${head}`;
+// row: the repository of a part with several PR rows. The main repository of a part with one row keeps the old key, so stored runs stay.
+const runKey = (task: number, part: number, head: string, row?: number) =>
+  `task:${task}:part:${part}:describe:${row === undefined ? "" : `${row}:`}${head}`;
 
-type Found = { t: TaskRow; part: PartRow & { head: string }; base: string; docs: Docs; parts: TextParts };
+// row: the PR row of the text. head and base: the commits of its repository. under: the changed submodules that the row moves.
+type Found = {
+  t: TaskRow;
+  part: PartRow;
+  row: PrRow;
+  head: string;
+  base: string;
+  key: string;
+  under: PrRow[];
+  docs: Docs;
+  parts: TextParts;
+};
 
-function find(db: Database, id: number, partId: number): Found | { status: 404 | 409; error: string } {
+const nameOf = (r: Pick<PrRow, "project" | "repo">) => `${r.project}/${r.repo}`;
+
+// pr-texts-per-repo.md section 2.1: the PR of a parent repository names the merge order of its open submodule PRs.
+function orderLine(under: PrRow[]): string {
+  const open = under.filter((r) => r.state !== "merged" && r.state !== "declined");
+  if (!open.length) return "";
+  const names = new Intl.ListFormat("en", { type: "conjunction" }).format(open.map(nameOf));
+  return open.length === 1
+    ? `Merge order: Merge the ${names} PR first. This PR then moves the pin to its merged commit.`
+    : `Merge order: Merge the ${names} PRs first. This PR then moves the pins to their merged commits.`;
+}
+const withOrder = (text: string, line: string) => (!line || text.includes(line) ? text : text ? `${text}\n\n${line}` : line);
+
+// taskRepo: the repository of the PR row. Absent: the main repository.
+function find(db: Database, id: number, partId: number, taskRepo?: number): Found | { status: 404 | 409; error: string } {
   const t = taskRow(db, id);
   if (!t) return { status: 404, error: "Task not found." };
   const part = db.query(Q.part).get({ part: partId, task: id }) as PartRow | null;
   if (!part) return { status: 404, error: "Part not found." };
-  const base = part.base_commit ?? t.base_commit;
+  const none = { status: 409 as const, error: "This part has no commit for a PR yet." };
   // spec-pr-path.md section 4.7: the spec PR keeps its own text.
-  if (part.kind === "spec" || !part.head || !base) return { status: 409, error: "This part has no commit for a PR yet." };
+  if (part.kind === "spec" || !part.head) return none;
+  const rows = prRows(db, t, part);
+  const row = rows.find((r) => (taskRepo === undefined ? r.role === "main" : r.taskRepo === taskRepo));
+  if (!row) return { status: 404, error: "This part has no change in that repository." };
+  const base =
+    row.role === "main"
+      ? (part.base_commit ?? t.base_commit)
+      : (db.query(Q.rowBase).get({ part: part.id, repo: row.taskRepo }) as { base_commit: string } | null)?.base_commit;
+  if (!row.head || !base) return none;
   const docs = docsOf(t);
   if (!docs) return { status: 409, error: "The task has no approved plan." };
-  return { t, part: { ...part, head: part.head }, base, docs, parts: partsOf(db, t, part, docs) };
+  return {
+    t,
+    part,
+    row,
+    head: row.head,
+    base,
+    key: runKey(t.id, part.id, row.head, rows.length > 1 ? row.taskRepo : undefined),
+    under: rows.filter((r) => r.parent === row.taskRepo),
+    docs,
+    parts: partsOf(db, t, part, docs, row),
+  };
 }
 
 function textOf(db: Database, f: Found): TaskPrTextDto {
   const { t, part, parts } = f;
-  const row = db.query(Q.newest).get({ task: t.id, key: runKey(t.id, part.id, part.head) }) as {
+  const order = orderLine(f.under);
+  const row = db.query(Q.newest).get({ task: t.id, key: f.key }) as {
     id: number;
     status: string;
     error_text: string | null;
@@ -81,67 +135,93 @@ function textOf(db: Database, f: Found): TaskPrTextDto {
     const parsed = row.describe_json === null ? null : describeResult.safeParse(JSON.parse(row.describe_json));
     const own = parsed?.success ? ownParts(parts, [...keysOf(part), t.key], parsed.data) : null;
     proposal = own
-      ? { state: "done", run: row.id, title: own.name, description: own.body.trimEnd() }
+      ? { state: "done", run: row.id, title: own.name, description: withOrder(own.body.trimEnd(), order) }
       : { state: "failed", run: row.id, error: row.error_text ?? NO_TEXT };
   }
   const ends = titleEnds(parts.head);
   return {
-    head: part.head,
+    head: f.head,
     prefix: parts.prefix,
     before: ends.prefix,
     after: ends.suffix,
     title: parts.name,
-    description: parts.body.trimEnd(),
+    description: withOrder(parts.body.trimEnd(), order),
     proposal,
   };
 }
 
 // GET /api/tasks/:id/parts/:part/describe. Reading starts no run.
-export function prTextOf(db: Database, id: number, partId: number): PrTextResult {
-  const f = find(db, id, partId);
+export function prTextOf(db: Database, id: number, partId: number, taskRepo?: number): PrTextResult {
+  const f = find(db, id, partId, taskRepo);
   return "status" in f ? f : { status: 200, text: textOf(db, f) };
 }
 
-// POST /api/tasks/:id/parts/:part/describe: starts the run at the part head, unless a run at this head exists. again: a new run after a
-// run that ended, so changed rules reach the text. A full run pool gives 409 with its oldest run.
+// POST /api/tasks/:id/parts/:part/describe: starts the run at the head of the row, unless a run at this head exists. again: a new run
+// after a run that ended, so changed rules reach the text. A full run pool gives 409 with its oldest run.
 export async function startPrText(
   db: Database,
   deps: { review: ReviewJobs; settings: Settings },
   id: number,
   partId: number,
   again = false,
+  taskRepo?: number,
 ): Promise<PrTextResult> {
   const gate = (): Found | PrTextResult => {
-    const f = find(db, id, partId);
+    const f = find(db, id, partId, taskRepo);
     if ("status" in f) return f;
     // The run serves the open-PR dialog only, as pr.ts open() checks.
-    if (f.part.state !== "self_reviewed" || f.part.remote_pr !== null) return { status: 409, error: "This part is not ready for its PR." };
+    if (f.part.state !== "self_reviewed" || f.row.remotePr !== null) return { status: 409, error: "This part is not ready for its PR." };
     const now = textOf(db, f);
     if (now.proposal && (now.proposal.state === "running" || !again)) return { status: 200, text: now };
     return f;
   };
   const first = gate();
   if ("status" in first) return first;
-  const subs = await subsFile(db, deps.review.dataDir, first).catch((e: unknown) => {
-    log(`The submodule facts of task ${id} part ${partId} are missing: ${noUrl((e as Error).message)}`);
-    return null;
-  });
+  // pr-texts-per-repo.md section 2.1: only the run of the main repository gets submodules.md.
+  const subs =
+    first.row.role === "main"
+      ? await subsFile(db, deps.review.dataDir, first).catch((e: unknown) => {
+          log(`The submodule facts of task ${id} part ${partId} are missing: ${noUrl((e as Error).message)}`);
+          return null;
+        })
+      : null;
   // The check and the start stay in one synchronous block, so a second click starts no second run.
   const f = gate();
   if ("status" in f) return f;
-  const s = deps.review.taskRun(db, describeRun(db, f, deps, f.part.head === first.part.head ? subs : null));
+  const s = deps.review.taskRun(db, describeRun(db, f, deps, f.head === first.head ? subs : null));
   if (s.status === 409) return { status: 409, error: s.conflict.error, running: s.conflict.running };
   return { status: 202, text: textOf(db, f) };
 }
 
+// pr-texts-per-repo.md section 2.4, "Write the PR texts when the build ends": a part that entered self_reviewed starts the run of each PR
+// row. A refusal, such as a full run pool, leaves the start to the open-PR dialog.
+// It never throws: the caller runs it after the part state moved.
+export async function startPrTexts(db: Database, deps: { review: ReviewJobs; settings: Settings }, id: number, partId: number) {
+  try {
+    if (deps.settings.config()?.taskPrTexts !== true) return;
+    const t = taskRow(db, id);
+    const part = db.query(Q.part).get({ part: partId, task: id }) as PartRow | null;
+    if (!t || !part?.head) return;
+    for (const r of prRows(db, t, part)) {
+      const s = await startPrText(db, deps, id, partId, false, r.taskRepo).catch((e: unknown) => ({
+        status: 500,
+        error: noUrl((e as Error).message),
+      }));
+      if ("error" in s) log(`Task ${id} part ${partId}: the PR text of ${nameOf(r)} did not start: ${s.error}`);
+    }
+  } catch (e) {
+    log(`Task ${id} part ${partId}: the PR texts did not start: ${noUrl((e as Error).message)}`);
+  }
+}
+
 // submodules.md: the git facts of each Edit submodule that the part moves. The main PR moves only the gitlink, so without these facts
-// its text cannot name the submodule change. The submodule PR gets the text of its own run.
+// its text cannot name the submodule change. Each submodule PR gets the text of its own run (startPrText with its taskRepo).
 async function subsFile(db: Database, dataDir: string, f: Found): Promise<ContextFile | null> {
-  const { t, part, base } = f;
+  const { t, base, head } = f;
   const dir = longPath(dataDir);
   const { env } = gitSetup(dir);
   const cache = cachePath(dir, { project: t.project, repo: t.repo, id: t.id });
-  const subs = await movedSubs(dir, env, t.id, taskRepos(db, t), cache, base, part.head);
+  const subs = await movedSubs(dir, env, t.id, taskRepos(db, t), cache, base, head);
   if (!subs.length) return null;
   const blocks: string[] = [];
   for (const s of subs) {
@@ -184,31 +264,37 @@ export function taskPlanFile(
 }
 
 // The context of the run: task.md with the task text and the plan files, as the own review gets them (loop.ts reviewRun), and pr.md
-// with the goals of the part. pr.md holds no template title or body, so the run does not copy them.
+// with the goals of the part. pr.md holds no template title or body, so the run does not copy them. A row other than the main one reads
+// its own repository, as the own review of that repository does.
 function describeRun(
   db: Database,
   f: Found,
   deps: { review: ReviewJobs; settings: Settings },
   subs: ContextFile | null = null,
 ): TaskReviewStart {
-  const { t, part } = f;
+  const { t, part, row } = f;
   const task = taskPlanFile(db, deps.review.dataDir, t, part, f.docs);
   const goals = task.docs.parsed.parts.map((p) => `- ${p.goal}`).join("\n");
+  const scope =
+    row.role === "main"
+      ? ""
+      : ` This PR covers the ${row.role === "added" ? "repository" : "submodule"} at ${row.path} only. Each other changed repository gets its own PR.`;
+  const order = orderLine(f.under) ? "\nThe app adds the merge order of the PRs to the end of your text. Do not write it.\n" : "";
   return {
     task: t.id,
     kind: "describe",
-    key: runKey(t.id, part.id, part.head),
+    key: f.key,
     profile: taskProfile(deps.settings.profiles(), t),
-    project: t.project,
-    repo: t.repo,
+    project: row.project,
+    repo: row.repo,
     base: f.base,
-    head: part.head,
+    head: f.head,
     taskKey: t.key,
     files: [
       task.file,
       {
         name: "pr.md",
-        text: `# ${f.parts.prefix}\n\nThis change has no pull request yet. The app builds it for task ${t.key} on the branch ${part.branch}.\n\n## Goal\n\n${goals}\n${subs ? "\nThe change also moves submodules. ./context/submodules.md lists their changes.\n" : ""}`,
+        text: `# ${f.parts.prefix}\n\nThis change has no pull request yet. The app builds it for task ${t.key} on the branch ${row.branch}.${scope}\n\n## Goal\n\n${goals}\n${subs ? "\nThe change also moves submodules. ./context/submodules.md lists their changes.\n" : ""}${order}`,
       },
       ...(subs ? [subs] : []),
     ],
