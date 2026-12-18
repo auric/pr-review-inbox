@@ -22,7 +22,7 @@ import { log } from "../log";
 import { removePath } from "../remove";
 import { childEnv, contain, killTree, RUN_MARKER } from "../review/claude";
 import { endStep, insertStep, patchStep } from "./implement";
-import { repoSettings } from "./tasks";
+import { repoSettings, taskCommands } from "./tasks";
 import { inside, taskDir, tasksRoot, type Worktree } from "./worktree";
 
 // A child that a kill leaves can hold the pipes open. It must not block the step.
@@ -373,8 +373,9 @@ export type ChecksInput = {
   // The isolate_home setting of the repository. Absent: the stored setting.
   isolateHome?: boolean;
   signal?: AbortSignal;
-  // The task of the commands. With the task_cache setting, each command gets REVIEW_LOOP_TASK_CACHE=<task folder>/cache.
-  task?: number;
+  // The task of the commands (task-commands.md R6). With the task_cache setting, each command gets REVIEW_LOOP_TASK_CACHE=<task
+  // folder>/cache.
+  task: number;
   // The commands so far: the ended ones, then the running one with its output so far.
   onProgress?: (commands: StepCommand[]) => void;
 };
@@ -385,21 +386,21 @@ export type ChecksResult =
   | { status: "ran"; green: boolean; commands: CommandResult[]; notes: string[] }
   | { status: "refused"; reason: string };
 
-// Runs the approved commands of the kinds in the order of repoSettings: by kind, and in the order of commands_json inside a kind
+// Runs the approved commands of the kinds in the order of taskCommands: by kind, and in the order of commands_json inside a kind
 // (task-builder-v2.md section 6.2). After a build that did not exit with 0, each later test and lint command is skipped. Green: every
-// command exited with 0, so a skipped command is red. The run stops at a stopped command. The commands come only from the stored
-// settings, never from a caller.
+// command exited with 0, so a skipped command is red. The run stops at a stopped command. The commands come only from the stored list of
+// the task, never from a caller. The warning, home, cache, and shell settings stay those of the repository (task-commands.md R6).
 export async function runChecks(i: ChecksInput): Promise<ChecksResult> {
   const s = repoSettings(i.db, i.project, i.repo);
   if (s.warnedAt === null) return { status: "refused", reason: "Accept the warning about app-run commands first." };
   if (!inside(tasksRoot(i.dataDir), i.wt.repo) || !inside(i.wt.dir, i.wt.repo))
     return { status: "refused", reason: "The app runs commands only in a task folder." };
-  const cache = s.taskCache && i.task !== undefined ? join(taskDir(i.dataDir, i.db, i.task), "cache") : null;
+  const list = taskCommands(i.db, i.task).filter((c) => i.kinds.includes(c.kind));
+  const cache = s.taskCache ? join(taskDir(i.dataDir, i.db, i.task), "cache") : null;
   if (cache) mkdirSync(cache, { recursive: true });
   const home = (i.isolateHome ?? s.isolateHome) ? mkdtempSync(join(tmpdir(), "rl-home-")) : null;
   const env = checkEnv(home);
   if (cache) env[TASK_CACHE_ENV] = cache;
-  const list = s.commands.filter((c) => i.kinds.includes(c.kind));
   const commands: CommandResult[] = [];
   const row = { exit: null, running: false, skipped: false, timedOut: false };
   let failedBuild: string | null = null;

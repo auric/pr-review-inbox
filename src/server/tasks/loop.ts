@@ -18,6 +18,7 @@ import type {
   TaskAnswersInput,
   TaskAskInput,
   TaskCiInput,
+  TaskCommandListInput,
   TaskCommandsInput,
   TaskCommentsInput,
   TaskResumeInput,
@@ -44,6 +45,8 @@ import {
   keptOutput,
   LARGE_REPOS_TEXT,
   limitText,
+  nameClash,
+  nameClashText,
   OUTPUT_TAIL,
   PART_STATE_TEXT,
   type PartKind,
@@ -145,6 +148,7 @@ import {
   buildsAtOnceOf,
   cancelRepairs,
   currentPart,
+  defaultIds,
   docsOf,
   dropSessions,
   editDocs,
@@ -172,9 +176,9 @@ import {
   sessionRunning,
   setBaseMoves,
   setBlocked,
-  setCommands,
   setLowerHow,
   setSettings,
+  setTaskCommands,
   setUsageArmed,
   sha256File,
   softReason,
@@ -185,6 +189,7 @@ import {
   TASK_CHANGED,
   type TaskResult,
   type TaskRow,
+  taskCommands,
   taskDto,
   taskFilesOf,
   taskProfile,
@@ -285,7 +290,10 @@ const NO_REPAIR = "No failed setup or check of this part waits for a fix.";
 // The 409 of "Run the checks again" (resume option checks) without a reason in CHECK_STOPS.
 const NO_RERUN = "No red check waits for you.";
 const NO_CHECK_STEP = "The reason names no failed setup or check step.";
-export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in Settings, Repository commands and rules.`;
+// task-commands.md section 3.3: the 409 texts of "Run the checks again" of a part.
+const NO_BUILD = "This part has no finished build.";
+const NO_CHECK_COMMAND = "This task has no check command.";
+export const REPAIR_CAP = `Claude looked for a fix ${REPAIR_MAX} times. Change the commands in More, Commands of this task.`;
 export const NO_FIX = "Claude found no fix.";
 export const REPAIR_QUOTE_LOST = "Claude named a cause, but the output of the failed commands does not hold its quote.";
 // fix-setup-checks.md sections 5.2 and 6.3: the reason command, and the texts of its form and its route.
@@ -929,6 +937,9 @@ const Q = {
     ORDER BY id DESC LIMIT 1`,
   claudeAfter: `SELECT 1 FROM task_step WHERE part = $part AND id > $id AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve')
     LIMIT 1`,
+  // The rerun mark of "Run the checks again" needs a gate row that Q.rerun reads.
+  markGate: `SELECT id FROM task_step WHERE part = $part AND kind = 'check' AND item NOT IN ('setup', 'base') AND id > ${MARK}
+    ORDER BY id DESC LIMIT 1`,
   setupMade: `SELECT json_extract(detail_json, '$.made') AS made FROM task_step WHERE part = $part AND kind = 'check' AND item = 'setup'
     AND id > ${MARK}`,
   claudeRan: `SELECT 1 FROM task_step WHERE part = $part AND run IS NOT NULL
@@ -2025,13 +2036,14 @@ export function createLoop(opts: LoopOptions) {
     return (await status(c.wt)).every((e) => (e.xy === "??" ? own : made).has(e.path));
   }
 
-  const checksHash = (c: Ctx, kinds: readonly CommandKind[]) =>
-    setupHash(repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => kinds.includes(x.kind)));
+  const checksHash = (c: Ctx, kinds: readonly CommandKind[]) => setupHash(taskCommands(c.db, c.id).filter((x) => kinds.includes(x.kind)));
 
   // part-session.md section 9.3.3, guard checks (spec.md section 6.7, Final checks): the newest gate checks ended green at this head with
   // this command list, and the worktree holds no work of a Claude run after them. Files that a run left after its commit, such as new
   // files of Bash, count only with a later run, so the guard ends.
   async function gateDone(c: Ctx) {
+    // task-commands.md section 3.3: a rerun mark ("Run the checks again") runs the gate once more.
+    if (c.db.query(Q.rerun).get({ part: c.part.id })) return false;
     const r = c.db.query(Q.lastGate).get({ part: c.part.id }) as { id: number; state: string; detail_json: string } | null;
     if (r?.state !== "ok") return false;
     const d = stepDetail.parse(JSON.parse(r.detail_json));
@@ -3094,7 +3106,7 @@ export function createLoop(opts: LoopOptions) {
   // incomplete (BASH_FILES_MAX, a cut run). So the mark leaves it out and is not complete, and the next reset that removes a path drops
   // the mark (resetWorktree).
   async function setup(c: Ctx) {
-    const list = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
+    const list = taskCommands(c.db, c.id).filter((x) => x.kind === "setup");
     const hash = setupHash(list);
     const mark = readSetupMark(c.wt);
     if (mark?.hash === hash) return;
@@ -3194,7 +3206,7 @@ export function createLoop(opts: LoopOptions) {
     const follow = c.db.query(Q.follow).get({ part: c.part.id }) !== null;
     // spec-pr-path.md section 3.4: a spec part has follow-ups only. It never reaches setup, baseline, a build, the checks, or a review.
     if (c.part.kind === "spec") return { ...NO_FACTS, follow };
-    const setups = repoSettings(c.db, c.t.project, c.t.repo).commands.filter((x) => x.kind === "setup");
+    const setups = taskCommands(c.db, c.id).filter((x) => x.kind === "setup");
     return {
       ...NO_FACTS,
       repair: c.db.query(Q.repair).get({ part: c.part.id }) !== null,
@@ -3368,15 +3380,14 @@ export function createLoop(opts: LoopOptions) {
     const cause = r.result.checkCause;
     const found = cause !== null && quoteFound(cause.quote, failed);
     const quote = found ? oneLine(cause.quote) : "";
-    // fix-setup-checks.md section 5.4: the app checks of each command change, before any reason.
-    const repo = repoSettings(c.db, c.t.project, c.t.repo);
+    // fix-setup-checks.md section 5.4: the app checks of each command change, before any reason. task-commands.md R4: on the task list.
     const state = async (p: string): Promise<FileState> => {
       if (!(await wtGit(c.wt, ["ls-files", "-z", "--", p]))) return "untracked";
       return (await wtGit(c.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", c.base, "--", p])) ? "changed" : "clean";
     };
     const { proposals, notes } = await checkChanges({
       changes: r.result.commandChange,
-      commands: repo.commands,
+      commands: taskCommands(c.db, c.id),
       repo: c.wt.repo,
       task: taskDir(dataDir, c.db, c.id),
       state,
@@ -3439,7 +3450,8 @@ export function createLoop(opts: LoopOptions) {
     old: readonly BaseRun[] | null = null,
   ): Promise<ContextFile> {
     const repo = repoSettings(c.db, c.t.project, c.t.repo);
-    const kindOf = new Map(repo.commands.map((x) => [x.id, x.kind]));
+    const commands = taskCommands(c.db, c.id);
+    const kindOf = new Map(commands.map((x) => [x.id, x.kind]));
     const own = appFiles(c);
     const diff = (await wtGit(c.wt, ["diff", "--name-only", "-z", "--ignore-submodules=all", c.base])).split("\0");
     const paths = [...new Set([...diff, ...(await dirty(c.trees))])].filter((p) => p && !own.has(p)).sort();
@@ -3491,7 +3503,7 @@ export function createLoop(opts: LoopOptions) {
       "",
       "## Approved commands",
       "",
-      ...repo.commands.map(
+      ...commands.map(
         (x) =>
           `- ${x.id} (${x.kind}) ${oneLine(x.name)}: \`${JSON.stringify(x.argv)}\`, time limit ${x.timeoutSec} s (${limitText(x.timeoutSec)})`,
       ),
@@ -3508,8 +3520,7 @@ export function createLoop(opts: LoopOptions) {
   // spec-pr-path.md section 4.2: a spec part commits the plan files only. It needs no test command, and no Claude run or command runs.
   async function runPart(db: Database, t: TaskRow, part: PartRow) {
     const spec = part.kind === "spec";
-    const repo = repoSettings(db, t.project, t.repo);
-    if (!spec && !repo.commands.some((x) => x.kind === "test")) {
+    if (!spec && !taskCommands(db, t.id).some((x) => x.kind === "test")) {
       reason(db, t.id, { kind: "error", cause: "app", step: null, text: NO_TEST });
       throw new Halt();
     }
@@ -4371,8 +4382,7 @@ export function createLoop(opts: LoopOptions) {
     const part = parts(db, id).find((p) => p.id === partId);
     if (!part) return { status: 404, error: "Part not found." };
     if (!WORKTREE.has(part.state) || part.adopted) return conflict(db, id, "This part has no worktree.");
-    if (!repoSettings(db, t.project, t.repo).commands.some((x) => x.kind === "setup"))
-      return conflict(db, id, "This repository has no setup command.");
+    if (!taskCommands(db, id).some((x) => x.kind === "setup")) return conflict(db, id, "This repository has no setup command.");
     // spec.md section 6.25.5: a part with a waiting reason or on hold acts on that reason first.
     if (part.blocked_json !== null) return conflict(db, id, SETUP_WAITS);
     const b = blockedOf(t);
@@ -4397,6 +4407,28 @@ export function createLoop(opts: LoopOptions) {
       goOn(db, id, partId, false);
       changed(id);
     }
+    return { status: 202, task: dto(db, id) };
+  }
+
+  // task-commands.md section 3.5: option checks with a part is "Run the checks again" of a built part. The rerun mark on its newest gate
+  // row makes the follow-up driver run setup when its hash moved, then the gate. Green ends with no commit. Red waits with red/checks and
+  // starts no fix run (greenOrFix). The part and the task keep their states.
+  function checksAgainOf(db: Database, t: TaskRow, partId: number): TaskResult {
+    const id = t.id;
+    if (t.state !== "implementing" && t.state !== "ready") return conflict(db, id, TASK_STATE_TEXT[t.state]);
+    if (drivers.has(id) || closing) return conflict(db, id, WORKING);
+    const part = parts(db, id).find((p) => p.id === partId);
+    if (!part) return { status: 404, error: "Part not found." };
+    const gate = db.query(Q.markGate).get({ part: partId }) as { id: number } | null;
+    if (!BUILT_PARTS.has(part.state) || part.adopted || part.kind === "spec" || !gate) return conflict(db, id, NO_BUILD);
+    if (!taskCommands(db, id).some((x) => CHECK_KINDS.includes(x.kind))) return conflict(db, id, NO_CHECK_COMMAND);
+    if (part.blocked_json !== null || blockedOf(t)) return conflict(db, id, SETUP_WAITS);
+    db.transaction(() => {
+      bump(db, id, t.version);
+      patchStep(db, gate.id, { rerun: true });
+    })();
+    goOn(db, id, partId, false);
+    changed(id);
     return { status: 202, task: dto(db, id) };
   }
 
@@ -4883,6 +4915,7 @@ export function createLoop(opts: LoopOptions) {
       if ("status" in t) return t;
       if (input.option === "setup") return setupAgainOf(db, t, input.part ?? 0);
       if (input.option === "repair") return repairOf(db, t, input.part ?? 0);
+      if (input.option === "checks" && input.part !== undefined) return checksAgainOf(db, t, input.part);
       if (input.part !== undefined) return resumePart(db, t, input.part);
       const b = blockedOf(t);
       const usage = (t.state === "implementing" || t.state === "ready") && b?.kind === "usage" ? b : null;
@@ -5072,8 +5105,8 @@ export function createLoop(opts: LoopOptions) {
 
     // POST /api/tasks/:id/commands/:step (fix-setup-checks.md sections 5.4 and 6.3): Approve or Discard for each command change of the
     // repair row that the reason command names. All choices apply in one transaction, or none. Approve needs the approved command to
-    // equal old, and the list after it must be valid. Any Approve writes commands_json of the repository, clears the reason, and the part
-    // goes on. All Discard gives back the reason before the repair click.
+    // equal old, and the list after it must be valid. Any Approve writes the command list of the task only (task-commands.md R4), clears
+    // the reason, and the part goes on. All Discard gives back the reason before the repair click.
     commands(db: Database, id: number, stepId: number, input: TaskCommandsInput): TaskResult {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
@@ -5087,27 +5120,39 @@ export function createLoop(opts: LoopOptions) {
       if (given.size !== input.decisions.length) return { status: 400, error: "Each change takes one choice." };
       for (const n of given.keys()) if (n >= props.length) return { status: 400, error: `Claude proposed no change ${n + 1}.` };
       if (given.size !== props.length) return { status: 400, error: "Pick Approve or Discard for each change." };
-      const repo = repoSettings(db, t.project, t.repo);
-      const next = props.map((p, n) =>
-        decide(p.decision, given.get(n) === "approve" ? "APPROVE" : "DISCARD", !staleProposal(p, repo.commands)),
-      );
+      const own = taskCommands(db, id);
+      const next = props.map((p, n) => decide(p.decision, given.get(n) === "approve" ? "APPROVE" : "DISCARD", !staleProposal(p, own)));
       if (next.some((x) => x === null)) return conflict(db, id, STALE_PROPOSAL);
       const approved = props.filter((_, n) => next[n] === "approved");
-      const list = approved.length ? changedList(repo.commands, approved) : null;
+      const list = approved.length ? changedList(own, approved, defaultIds(db, t)) : null;
       if (typeof list === "string") return conflict(db, id, list);
-      const decided = () => {
-        if (list && !setCommands(db, t.project, t.repo, list, now())) throw new Error("The repository has no command settings.");
-        patchStep(db, stepId, { proposals: props.map((p, n) => ({ ...p, decision: next[n] as NonNullable<(typeof next)[number]> })) });
-      };
       // As after Allow: no reason before comes back on a Stop of the next driver, because the changes are decided now.
       const go = db.transaction((): boolean => {
-        decided();
-        setBlocked(db, { task: id, version: t.version }, approved.length ? null : (d.repair?.before ?? null), now());
+        const v = list ? setTaskCommands(db, { task: id, version: t.version }, list, now()) : t.version;
+        patchStep(db, stepId, { proposals: props.map((p, n) => ({ ...p, decision: next[n] as NonNullable<(typeof next)[number]> })) });
+        setBlocked(db, { task: id, version: v }, approved.length ? null : (d.repair?.before ?? null), now());
         return approved.length > 0 && free(db, id);
       })();
       if (go) goOn(db, id, partOf(db, b), true);
       changed(id);
       return { status: approved.length ? 202 : 200, task: dto(db, id) };
+    },
+
+    // PUT /api/tasks/:id/commands (task-commands.md R3): the command list of a task with an approved plan, while no driver runs. It keeps
+    // every reason and starts nothing. The zod input checks each command and the cap, as the Settings PUT does.
+    saveCommands(db: Database, id: number, input: TaskCommandListInput): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      if ((t.state !== "implementing" && t.state !== "ready") || t.commands_json === null)
+        return conflict(db, id, TASK_STATE_TEXT[t.state]);
+      if (drivers.has(id) || closing) return conflict(db, id, WORKING);
+      if (new Set(input.commands.map((x) => x.id)).size !== input.commands.length)
+        return { status: 400, error: "Each command needs its own ID." };
+      const clash = nameClash(input.commands);
+      if (clash !== null) return { status: 400, error: nameClashText(clash) };
+      setTaskCommands(db, { task: id, version: t.version }, input.commands, now());
+      changed(id);
+      return { status: 200, task: dto(db, id) };
     },
 
     // POST /api/tasks/:id/limit. ps5-plan.md D1: "Change the limit" sets the line limit of the task while no driver runs. It needs no

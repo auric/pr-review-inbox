@@ -33,6 +33,7 @@ import {
   taskAskInput,
   taskBaseInput,
   taskCiInput,
+  taskCommandListInput,
   taskCommandsInput,
   taskCommentsInput,
   taskCreateInput,
@@ -186,7 +187,14 @@ export function createTaskRoutes(opts: {
           comments: partComments(db, p, me),
         }))
       : t.parts;
-    return { ...t, parts, working, canInstruct: t.canInstruct && !working, canSetup: t.canSetup && !working };
+    return {
+      ...t,
+      parts,
+      working,
+      canInstruct: t.canInstruct && !working,
+      canSetup: t.canSetup && !working,
+      canChecks: t.canChecks && !working,
+    };
   };
   // spec.md section 6.18.4, Restart: the first open of a database resets the updates that a restart stopped.
   const recovered = new WeakSet<object>();
@@ -336,6 +344,14 @@ export function createTaskRoutes(opts: {
           return answer(c, loop.commands(db, id, step, c.req.valid("json")));
         },
       )
+      // task-commands.md R3: the command list of one task.
+      .put("/tasks/:id/commands", idParam, body(taskCommandListInput, "Give the task version and a valid command list."), async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id } = c.req.valid("param");
+        await loop.settle(id);
+        return answer(c, loop.saveCommands(db, id, c.req.valid("json")));
+      })
       .put("/tasks/:id/docs", idParam, body(taskDocInput, "Invalid plan file."), (c) => {
         const db = openDb();
         return db ? answer(c, tasks.docs(db, c.req.valid("param").id, c.req.valid("json"))) : c.json(unconfigured, 409);

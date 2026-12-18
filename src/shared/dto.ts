@@ -1959,7 +1959,8 @@ export const taskResumeInput = z
     part: z.number().int().positive().optional(),
   })
   .refine((v) => !PART_OPTIONS.has(v.option ?? "") || v.part !== undefined, { message: "Give the part of the option." })
-  .refine((v) => v.option === undefined || PART_OPTIONS.has(v.option) || v.part === undefined, {
+  // task-commands.md section 3.5: checks with a part is "Run the checks again" of a built part.
+  .refine((v) => v.option === undefined || PART_OPTIONS.has(v.option) || v.option === "checks" || v.part === undefined, {
     message: "Give a part or an option, not both.",
   });
 export type TaskResumeInput = z.infer<typeof taskResumeInput>;
@@ -2025,6 +2026,9 @@ export const taskCommandsInput = z.object({
     .max(COMMAND_CHANGES_MAX),
 });
 export type TaskCommandsInput = z.infer<typeof taskCommandsInput>;
+// PUT /api/tasks/:id/commands (task-commands.md R3): the whole command list of the task.
+export const taskCommandListInput = z.object({ version, commands: z.array(taskCommand).max(MAX_TASK_COMMANDS) });
+export type TaskCommandListInput = z.infer<typeof taskCommandListInput>;
 // POST /api/tasks/:id/limit: lineBudget, "Change the limit" for this task (ps5-plan.md D1).
 export const taskLimitInput = z.object({ version, lineBudget: z.number().int().min(1).max(100_000) });
 // PUT /api/repos/:project/:repo/task-settings. spec_dir: a relative folder; {key} stands for the Jira key.
@@ -2419,6 +2423,8 @@ export type TaskDto = TaskRowDto & {
   canInstruct: boolean;
   canUndoUpdate: boolean;
   canSetup: boolean;
+  // task-commands.md section 3.5: the list of the task has a check command, so "Run the checks again" can run on a built part.
+  canChecks: boolean;
   // spec.md section 6.20: the sub-tasks in Jira order. null: the task builds no sub-tasks.
   subtasks: SubtaskDto[] | null;
   // spec.md section 6.20.9: the Jira status of the task key from the newest read, for the parent row hint. null: not known.
@@ -2432,6 +2438,8 @@ export type TaskDto = TaskRowDto & {
   commandAsk: TaskCommandAskDto | null;
   // docs/plans/task-builder-v2.md section 5.2: the checklist of the steps outside Claude, in order. Empty before the approval.
   external: TaskExternalDto[];
+  // task-commands.md section 3.1: the command list of the task in run order. Before the plan approval: the defaults of the repository.
+  commands: TaskCommand[];
 };
 
 // One task_external row. part: the plan part that the step follows, null for the whole task. planTask: the plan task that a build run

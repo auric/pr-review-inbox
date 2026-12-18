@@ -17,6 +17,7 @@ import {
   type IssueContext,
   type IssueSubtask,
   listedOnly,
+  MAX_TASK_COMMANDS,
   type RepoTaskSettingsDto,
   type RepoTaskSettingsInput,
   type RunConflict,
@@ -96,6 +97,7 @@ import {
   type TaskSize,
   type TaskState,
   taskBlocked,
+  taskCommand,
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
@@ -602,6 +604,8 @@ export type TaskRow = {
   workflow_json: string | null;
   // The note of the user for every Claude step (066_task_note.sql). null: no note.
   note: string | null;
+  // task-commands.md section 3.1: the command list of the task. null: no approved plan, so the defaults of the repository apply.
+  commands_json: string | null;
 };
 
 const Q = {
@@ -669,7 +673,8 @@ const Q = {
   interview: `SELECT r.answer FROM task_step s JOIN review_run r ON r.id = s.run
     WHERE s.task = $id AND s.kind = 'interview' AND r.answer IS NOT NULL ORDER BY s.id DESC LIMIT 1`,
   settings: "SELECT * FROM repo_task_settings WHERE project = $project AND repo = $repo",
-  // last_base: the base branch of the approved plan, the first pick of the next task (spec.md section 6.16.3).
+  // last_base: the base branch of the approved plan, the first pick of the next task (spec.md section 6.16.3). commands: the defaults with
+  // the new commands of the plan (task-commands.md R1).
   approve: `INSERT INTO repo_task_settings (project, repo, commands_json, warned_at, last_base, updated_at)
     VALUES ($project, $repo, $commands, $warned, $base, $now)
     ON CONFLICT (project, repo) DO UPDATE SET commands_json = excluded.commands_json,
@@ -698,8 +703,7 @@ const Q = {
       shell_mode = excluded.shell_mode, bash_timeout_sec = excluded.bash_timeout_sec, task_cache = excluded.task_cache,
       run_checks = excluded.run_checks, updated_at = excluded.updated_at`,
   stepDetail: "SELECT detail_json FROM task_step WHERE id = $id",
-  // fix-setup-checks.md section 8: Approve of a command change writes the command list only.
-  setCommands: "UPDATE repo_task_settings SET commands_json = $commands, updated_at = $now WHERE project = $project AND repo = $repo",
+  taskCommands: "SELECT project, repo, commands_json FROM task WHERE id = $id",
   // spec.md section 6.21: the allowlist of a row that exists. The first warning time stays.
   saveAllow: `UPDATE repo_task_settings SET allow_json = $allow, shell_warned_at = COALESCE(shell_warned_at, $warned)
     WHERE project = $project AND repo = $repo`,
@@ -771,11 +775,22 @@ export function repoSettings(db: Database, project: string, repo: string): RepoT
   };
 }
 
-// fix-setup-checks.md section 5.4, Approve: the command list of a repository. The row exists, because a check of a task ran. false: no
-// row changed.
-export function setCommands(db: Database, project: string, repo: string, commands: readonly TaskCommand[], now = Date.now()): boolean {
-  return db.query(Q.setCommands).run({ project, repo, commands: JSON.stringify(commands), now }).changes === 1;
+// task-commands.md section 3.1: the command list of a task in run order, read at each call. NULL: no approved plan, so the defaults of
+// the repository apply. A stored value that does not parse throws, and never falls back to the defaults.
+export function taskCommands(db: Database, id: number): TaskCommand[] {
+  const r = db.query(Q.taskCommands).get({ id }) as Pick<TaskRow, "project" | "repo" | "commands_json"> | null;
+  if (!r) throw new Error("Task not found.");
+  if (r.commands_json === null) return repoSettings(db, r.project, r.repo).commands;
+  return byKind(taskCommand.array().parse(JSON.parse(r.commands_json)));
 }
+
+// task-commands.md R2: the IDs of the defaults, which a new command of a task does not take.
+export const defaultIds = (db: Database, t: Pick<TaskRow, "project" | "repo">) =>
+  repoSettings(db, t.project, t.repo).commands.map((c) => c.id);
+
+// task-commands.md section 3.1: a version-checked write of the command list of a task. Returns the new version.
+export const setTaskCommands = (db: Database, ref: TaskRef, commands: readonly TaskCommand[], now = Date.now()) =>
+  patch(db, ref.task, ref.version, { commands_json: JSON.stringify(commands) }, now);
 
 // spec.md section 6.21: the allowlist of a repository. warned: the first-use warning was accepted now. The row exists (Q.approve).
 export function saveAllow(db: Database, project: string, repo: string, allow: readonly AllowEntry[], warned: number | null) {
@@ -872,7 +887,16 @@ export function syncDocs(db: Database, id: number, texts: Partial<Record<TaskDoc
 
 type Patch = Partial<
   Record<
-    "blocked_json" | "docs_json" | "estimate_json" | "size" | "size_by" | "base_commit" | "settings_json" | "target_branch" | "note",
+    | "blocked_json"
+    | "docs_json"
+    | "estimate_json"
+    | "size"
+    | "size_by"
+    | "base_commit"
+    | "settings_json"
+    | "target_branch"
+    | "note"
+    | "commands_json",
     string | null
   >
 >;
@@ -1799,6 +1823,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   }));
   const current = currentPart(db, t);
   const repo = repoSettings(db, t.project, t.repo);
+  const commands = taskCommands(db, t.id);
   const b = blockedOf(t);
   const ask = b?.kind === "allow" && b.step ? db.query(Q.stepDetail).get({ id: b.step }) : null;
   const allowAsk = ask ? stepDetail.parse(JSON.parse((ask as { detail_json: string }).detail_json)).allowAsk : null;
@@ -1860,8 +1885,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     canInstruct: !("error" in instructTarget(db, t)),
     canUndoUpdate: current !== null && !("error" in undoTarget(db, t, current.id)),
     // The routes also clear it while the loop works.
-    canSetup:
-      (t.state === "implementing" || t.state === "ready") && repoSettings(db, t.project, t.repo).commands.some((c) => c.kind === "setup"),
+    canSetup: (t.state === "implementing" || t.state === "ready") && commands.some((c) => c.kind === "setup"),
+    canChecks: (t.state === "implementing" || t.state === "ready") && commands.some((c) => c.kind !== "setup"),
     subtasks: t.subtasks === 1 ? subtaskDtos(db, t.id, partRows) : null,
     issueStatus: taskIssue(db, t)?.issue.status ?? null,
     // The header has no config at hand, so the lines name no host (as checks below).
@@ -1873,15 +1898,16 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
       warned: repo.shellWarnedAt !== null,
       // The header count leaves out the host names: the config is not at hand here. A step checks them (loop.ts shellOf).
       checks: repo.runChecks
-        ? checkRules(repo.commands, { mode: repo.shellMode, rules: repo.allow.map((e) => e.pattern), hosts: [] }).checks.length
+        ? checkRules(commands, { mode: repo.shellMode, rules: repo.allow.map((e) => e.pattern), hosts: [] }).checks.length
         : 0,
     },
     allowAsk: allowAsk && b?.step ? { step: b.step, requests: allowAsk.requests, warning: repo.shellWarnedAt === null } : null,
     commandAsk:
       proposals.length && b?.step && proposals.every((p) => p.decision === "open")
-        ? { step: b.step, proposals: proposals.map((p) => ({ ...p, stale: staleProposal(p, repo.commands) })) }
+        ? { step: b.step, proposals: proposals.map((p) => ({ ...p, stale: staleProposal(p, commands) })) }
         : null,
     external: externalDtos(db, t.id),
+    commands,
   };
 }
 
@@ -3009,8 +3035,8 @@ export function createTaskService(opts: TaskServiceOptions) {
     const review = size === "large" ? (input.review ?? "spec-pr") : size === "medium" ? (input.review ?? "self") : undefined;
     if (review === "spec-pr" && size !== "small") sub = { parts: specParts(t, docs.parsed.parts, prefix, size), maxOpen: repo.maxOpen };
     else if (review === "self" && size === "large") sub = { parts: stackParts(t, docs.parsed.parts, prefix), maxOpen: repo.maxOpen };
-    // A picked proposal gets the first free ID cmd<n>, so the IDs of the repository stay unique.
-    const used = new Set(picked.filter((c) => !c.id.startsWith(NEW_COMMAND)).map((c) => c.id));
+    // task-commands.md R2: a picked proposal gets the first free ID cmd<n> of the task and of the defaults.
+    const used = new Set([...repo.commands, ...picked.filter((c) => !c.id.startsWith(NEW_COMMAND))].map((c) => c.id));
     let n = 1;
     const stored = picked.map((c) => {
       if (!c.id.startsWith(NEW_COMMAND)) return c;
@@ -3018,13 +3044,22 @@ export function createTaskService(opts: TaskServiceOptions) {
       used.add(`cmd${n}`);
       return { ...c, id: `cmd${n}` };
     });
+    // task-commands.md R1: the task keeps the ticked rows. The defaults gain each one whose ID, name, and argv no default has, up to the
+    // cap, and lose or change none. An edited saved row keeps the ID of its default, so it stays in the task only.
+    const defaults = [...repo.commands];
+    for (const c of stored)
+      if (
+        defaults.length < MAX_TASK_COMMANDS &&
+        !defaults.some((d) => d.id === c.id || d.name.trim() === c.name.trim() || JSON.stringify(d.argv) === JSON.stringify(c.argv))
+      )
+        defaults.push(c);
     try {
       db.transaction(() => {
         const at = now();
         db.query(Q.approve).run({
           project: t.project,
           repo: t.repo,
-          commands: JSON.stringify(stored),
+          commands: JSON.stringify(byKind(defaults)),
           warned: at,
           base: t.target_branch,
           now: at,
@@ -3046,7 +3081,13 @@ export function createTaskService(opts: TaskServiceOptions) {
           ...(sub && { maxOpen: sub.maxOpen }),
           ...(sub && builds !== undefined && { buildsAtOnce: builds }),
         };
-        const v = patch(db, id, t.version, { ...resized(t, docs, size, true), settings_json: JSON.stringify(s) }, at);
+        const v = patch(
+          db,
+          id,
+          t.version,
+          { ...resized(t, docs, size, true), settings_json: JSON.stringify(s), commands_json: JSON.stringify(stored) },
+          at,
+        );
         const r = advance(db, { task: id, version: v }, { type: "APPROVE" }, {}, at);
         if (r.status !== 200) throw new Refused(r.error);
         // task-builder-v2.md section 5.2: one checklist row per step outside Claude, in the transaction of the part rows.

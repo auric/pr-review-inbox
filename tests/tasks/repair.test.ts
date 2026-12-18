@@ -20,7 +20,7 @@ import {
 } from "../../src/server/tasks/implement";
 import { COMMAND_TEXT, NO_FIX, REPAIR_CAP, REPAIR_QUOTE_LOST } from "../../src/server/tasks/loop";
 import { PROPOSALS_DROPPED, STALE_PROPOSAL } from "../../src/server/tasks/proposals";
-import { advance, cancelRepairs, REPAIR_STOPPED, recoverTasks, repoSettings, stopSends, taskDto } from "../../src/server/tasks/tasks";
+import { advance, cancelRepairs, REPAIR_STOPPED, recoverTasks, stopSends, taskCommands, taskDto } from "../../src/server/tasks/tasks";
 import { ignoredSnapshot, patchFile } from "../../src/server/tasks/worktree";
 import type { TaskDto } from "../../src/shared/dto";
 import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
@@ -518,7 +518,8 @@ describe("command changes of a repair run (fix-setup-checks.md part C2)", () => 
     ...o,
   });
   const proposing = (...changes: Record<string, unknown>[]) => ({ implement: { ...echoImplement(), commandChange: changes } });
-  const commands = (s: S) => repoSettings(s.db, "PROJ", "repo").commands;
+  // task-commands.md R4: Approve writes the list of the task. Before it, the task of the fixture reads the defaults.
+  const commands = (s: S) => taskCommands(s.db, s.task);
   const decide = (s: S, step: number, ...choices: ("approve" | "discard")[]) =>
     s.loop.commands(s.db, s.task, step, { version: s.t().version, decisions: choices.map((choice, n) => ({ n, choice })) });
   const dtoOf = (s: S): TaskDto => taskDto(s.db, s.t());

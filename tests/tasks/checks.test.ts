@@ -101,8 +101,17 @@ async function setup() {
     });
     db.query("UPDATE repo_task_settings SET warned_at = $w").run({ w: o.warned === false ? null : 1 });
   };
+  // The task of run: its command list is NULL, so it runs the commands of save (task-commands.md section 3.1).
+  const own = (
+    db
+      .query(
+        `INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+        VALUES ('PROJ', 'repo', 'K-0', 'Run', 'implementing', 'main', 'specs/K-0/', 0, 0) RETURNING id`,
+      )
+      .get() as { id: number }
+  ).id;
   const run = (o: { kinds?: typeof CHECK_KINDS; signal?: AbortSignal; wt?: Worktree } = {}) =>
-    runChecks({ db, dataDir, project: "PROJ", repo: "repo", wt: o.wt ?? wt, kinds: o.kinds ?? CHECK_KINDS, signal: o.signal });
+    runChecks({ db, dataDir, project: "PROJ", repo: "repo", wt: o.wt ?? wt, kinds: o.kinds ?? CHECK_KINDS, signal: o.signal, task: own });
   // A task row and its part row for checkStep.
   const taskPart = () => {
     const now = Date.now();
@@ -442,10 +451,6 @@ describe("app-run checks", () => {
       expect(await step()).toEqual({ d: null, there: false });
       s.save([cmd("env", "setup", dump)], { cache: true });
       expect(await step()).toEqual({ d: join(taskDir(s.dataDir, s.db, task), "cache"), there: true });
-      // runChecks without a task gets no folder.
-      const plain = await s.run({ kinds: ["setup"] });
-      if (plain.status !== "ran") throw new Error(plain.reason);
-      expect(JSON.parse(plain.commands[0]?.tail ?? "")).toEqual({ d: null, there: false });
     },
     SLOW,
   );

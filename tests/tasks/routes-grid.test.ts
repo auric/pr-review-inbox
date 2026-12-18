@@ -55,6 +55,13 @@ const ROUTES: Route[] = [
   { name: "answer", method: "POST", pattern: "answers", body: { answers: [{ question: ":question", text: "Use fast." }] } },
   { name: "allow", method: "POST", pattern: "allow", body: { step: ":step", decisions: [{ pattern: "make build", choice: "once" }] } },
   { name: "commands", method: "POST", pattern: "commands/:step", body: { decisions: [{ n: 0, choice: "approve" }] } },
+  // task-commands.md R3: the command list of the task.
+  {
+    name: "task commands",
+    method: "PUT",
+    pattern: "commands",
+    body: { commands: [{ id: "t", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 60 }] },
+  },
   { name: "docs", method: "PUT", pattern: "docs", body: { doc: "card", text: ":plan" } },
   { name: "plan", method: "POST", pattern: "plan", body: { size: "small", commands: [] } },
   { name: "plan-again", method: "POST", pattern: "plan-again", body: { text: "Ask again." } },
@@ -110,28 +117,39 @@ const ROUTES: Route[] = [
 ];
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
-// attachment.
+// attachment. task-commands.md section 3.3: the command list of a task saves in implementing and ready while no driver runs.
 const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404 };
+const LIST = { "task commands": 200 };
 const NOT_409: Record<State, Record<string, number>> = {
   interview: { ...READS, stop: 200, base: 200 },
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
-  building: { ...READS, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
+  building: { ...READS, ...LIST, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
   running: { ...READS, stop: 200, hold: 200, instructions: 202, "ask change": 202 },
-  red: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
+  red: { ...READS, ...LIST, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
-  held: { ...READS, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
+  held: { ...READS, ...LIST, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
   // The form of the reason answers. An empty answer list is a 400 of the loop. Continue gets 409 with the form sentence.
-  question: { ...READS, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
-  allow: { ...READS, allow: 202, stop: 200, limit: 200, restart: 200 },
+  question: { ...READS, ...LIST, answers: 400, answer: 202, stop: 200, limit: 200, restart: 200 },
+  allow: { ...READS, ...LIST, allow: 202, stop: 200, limit: 200, restart: 200 },
   // Approve writes the command and starts the part. Continue gets 409 with the form sentence.
-  command: { ...READS, commands: 202, stop: 200, limit: 200, restart: 200 },
+  command: { ...READS, ...LIST, commands: 202, stop: 200, limit: 200, restart: 200 },
   // Continue before resumeAt arms the reason and starts nothing. disarm needs an armed reason.
-  usage: { ...READS, stop: 200, resume: 200, limit: 200, restart: 200 },
-  usage_armed: { ...READS, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
-  ready: { ...READS, stop: 200, "resume setup": 202, close: 200, limit: 200, instructions: 202, "ask change": 202, pointer: 404 },
+  usage: { ...READS, ...LIST, stop: 200, resume: 200, limit: 200, restart: 200 },
+  usage_armed: { ...READS, ...LIST, stop: 200, resume: 200, "resume disarm": 200, limit: 200, restart: 200 },
+  ready: { ...READS, ...LIST, stop: 200, "resume setup": 202, close: 200, limit: 200, instructions: 202, "ask change": 202, pointer: 404 },
   // part-session.md section 9.4 rule 9: Continue and Leave it work in ready.
-  ready_red: { ...READS, stop: 200, resume: 200, "resume leave": 200, close: 200, limit: 200, instructions: 202, "ask change": 202 },
+  ready_red: {
+    ...READS,
+    ...LIST,
+    stop: 200,
+    resume: 200,
+    "resume leave": 200,
+    close: 200,
+    limit: 200,
+    instructions: 202,
+    "ask change": 202,
+  },
   stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
   stopped_ready: { ...READS, resume: 200, close: 200 },
   done: { ...READS, close: 200, external: 409, note: 409 },
@@ -328,12 +346,22 @@ function seed(s: S, st: State): Ids {
   };
   const from = st === "stopped_impl" ? "implementing" : st === "stopped_ready" ? "ready" : null;
   const closed = st === "closed";
+  // task-commands.md section 3.1: a task with an approved plan has its own copy of the defaults, as after migration 070.
+  const list = st === "interview" || st === "spec_draft" ? null : JSON.stringify(repoSettings(s.db, "PROJ", "repo").commands);
   s.db
     .query(
       `UPDATE task SET state = $state, stopped_from = $from, blocked_json = $b, closed_at = $at, closed_from = $closed,
-        settings_json = '{}', version = version + 1 WHERE id = $t`,
+        settings_json = '{}', commands_json = $list, version = version + 1 WHERE id = $t`,
     )
-    .run({ t, state: state[st], from, b: reason && JSON.stringify(reason), at: closed ? 1 : null, closed: closed ? "ready" : null });
+    .run({
+      t,
+      state: state[st],
+      from,
+      b: reason && JSON.stringify(reason),
+      at: closed ? 1 : null,
+      closed: closed ? "ready" : null,
+      list,
+    });
   return { part, step, question, item, ask };
 }
 

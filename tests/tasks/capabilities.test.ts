@@ -28,6 +28,19 @@ for (const m of ["tasks/capabilities", "tasks/shell", "tasks/implement", "review
 
 const dir = mkdtempSync(join(tmpdir(), "rl-caps-"));
 const db: Database = openDb(join(dir, "caps.sqlite"));
+// A task with no approved plan: the checks come from the defaults of the repository.
+const TASK = {
+  project: "PROJ",
+  repo: "repo",
+  id: (
+    db
+      .query(
+        `INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+        VALUES ('PROJ', 'repo', 'K-1', 'T', 'interview', 'main', 'specs/K-1/', 0, 0) RETURNING id`,
+      )
+      .get() as { id: number }
+  ).id,
+};
 afterAll(() => {
   db.close();
   rmSync(dir, { recursive: true, force: true });
@@ -94,7 +107,7 @@ describe("AC-TB2: an allowlist with no pattern gives the no-commands line", () =
     db.run(
       "INSERT INTO repo_task_settings (project, repo, commands_json, line_budget, warned_at, updated_at) VALUES ('PROJ', 'repo', '[]', 400, 1, 1)",
     );
-    const m = capabilities(db, { project: "PROJ", repo: "repo" }, "spec", ORIGINS);
+    const m = capabilities(db, TASK, "spec", ORIGINS);
     expect(m.commands).toBe(false);
     const l = capabilityLines(m);
     expect(l[0]).toBe(NO_COMMANDS_LINE);
@@ -108,7 +121,7 @@ describe("AC-TB2: an allowlist with no pattern gives the no-commands line", () =
 
   test("from the database: Unrestricted names the main repository and the hosts", () => {
     db.run("UPDATE repo_task_settings SET shell_mode = 'unrestricted'");
-    const l = capabilityLines(capabilities(db, { project: "PROJ", repo: "repo" }, "interview", ORIGINS));
+    const l = capabilityLines(capabilities(db, TASK, "interview", ORIGINS));
     expect(l[0]).toBe("Commands: Unrestricted (main repository PROJ/repo). It applies to every repository of the task.");
     expect(l[1]).toBe(UNRESTRICTED_LINE);
     expect(l).toContain(TRY_FIRST_RULE);
@@ -118,7 +131,7 @@ describe("AC-TB2: an allowlist with no pattern gives the no-commands line", () =
     db.run(
       `UPDATE repo_task_settings SET shell_mode = 'allowlist', allow_json = '[{"id":"a1","pattern":"make *","reason":"r","source":"user","addedAt":1}]'`,
     );
-    const l = capabilityLines(capabilities(db, { project: "PROJ", repo: "repo" }, "fix", ORIGINS));
+    const l = capabilityLines(capabilities(db, TASK, "fix", ORIGINS));
     expect(l[0]).toBe("Commands: Allowlist (main repository PROJ/repo). It applies to every repository of the task.");
     expect(l[1]).toStartWith("You can run only these commands: `make *`.");
   });

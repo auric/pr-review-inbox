@@ -270,6 +270,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     canInstruct: false,
     canUndoUpdate: false,
     canSetup: false,
+    canChecks: false,
     subtasks: null,
     issueStatus: null,
     shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
@@ -277,6 +278,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     commandAsk: null,
     capabilities: [],
     external: [],
+    commands: [],
     ...o,
   };
 }

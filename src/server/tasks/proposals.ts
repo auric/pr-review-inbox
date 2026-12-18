@@ -3,7 +3,7 @@
 
 // The command changes of a repair run (docs/plans/review-v2/fix-setup-checks.md part C2): the app checks of section 5.4, the stale
 // check and the command list of Approve, and the decision machine of section 6.3. A change runs only after the user's Approve writes
-// it to commands_json of the repository (R2). Nothing here writes to the project.
+// it to the command list of the task (R2, task-commands.md R4). Nothing here writes to the project.
 import type { Database } from "bun:sqlite";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -61,9 +61,14 @@ function realOf(p: string): string {
 }
 
 // The command list after the given changes: a change of an approved command takes its argv and time limit, and a new setup command
-// gets the first free ID cmd<n>, as the plan approval gives (tasks.ts plan). A string: the reason that the list is not valid.
-export function changedList(commands: readonly TaskCommand[], changes: readonly CommandProposal[]): TaskCommand[] | string {
-  const used = new Set(commands.map((x) => x.id));
+// gets the first free ID cmd<n>, as the plan approval gives (tasks.ts plan). taken: the IDs of the defaults, which a new ID also skips
+// (task-commands.md R2). A string: the reason that the list is not valid.
+export function changedList(
+  commands: readonly TaskCommand[],
+  changes: readonly CommandProposal[],
+  taken: readonly string[] = [],
+): TaskCommand[] | string {
+  const used = new Set([...commands.map((x) => x.id), ...taken]);
   let n = 1;
   const list = commands.map((x) => {
     const c = changes.find((p) => p.id === x.id);

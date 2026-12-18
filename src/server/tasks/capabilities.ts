@@ -6,7 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { NETWORK_TOOLS, type ShellMode, type StepMode } from "../../shared/task";
 import { checkRules, deniedPrograms, hostsOf, type StepShell } from "./shell";
-import { repoSettings } from "./tasks";
+import { repoSettings, taskCommands } from "./tasks";
 import { SPARSE } from "./worktree";
 
 // A build host of Settings > Tasks (TB-11). No setting holds one yet, so production passes none.
@@ -32,10 +32,10 @@ export const SHELL_MODE_TEXT: Record<ShellMode, string> = { allowlist: "Allowlis
 
 // The Bash tool of a build run (spec.md section 6.21): Most commands and Unrestricted always, an allowlist only with a pattern or an
 // approved check. once: the "Allow once" patterns of the last run of the step. Most commands and Unrestricted list the checks for the
-// prompt only and give no notes.
+// prompt only and give no notes. The checks come from the list of the task (task-commands.md R7).
 export function buildShell(
   db: Database,
-  t: { project: string; repo: string },
+  t: { id: number; project: string; repo: string },
   origins: readonly string[],
   once: readonly string[] = [],
 ): StepShell | null {
@@ -43,7 +43,9 @@ export function buildShell(
   const rules = [...new Set([...repo.allow.map((e) => e.pattern), ...once])];
   const any = repo.shellMode !== "allowlist";
   const run =
-    any || repo.runChecks ? checkRules(repo.commands, { mode: repo.shellMode, rules, hosts: hostsOf(origins) }) : { checks: [], notes: [] };
+    any || repo.runChecks
+      ? checkRules(taskCommands(db, t.id), { mode: repo.shellMode, rules, hosts: hostsOf(origins) })
+      : { checks: [], notes: [] };
   if (!any && !rules.length && !run.checks.length) return null;
   return { mode: repo.shellMode, rules, checks: run.checks, bashTimeoutSec: repo.bashTimeoutSec, notes: any ? [] : run.notes };
 }
@@ -73,7 +75,7 @@ export function manifest(
 // (BRIEF 3.5). A resolve run never gets Bash, so it has no manifest. A step uses manifest() with its own shell (loop.ts shellOf).
 export function capabilities(
   db: Database,
-  t: { project: string; repo: string },
+  t: { id: number; project: string; repo: string },
   _runKind: Exclude<StepMode, "resolve"> | "interview" | "spec",
   origins: readonly string[] = [],
 ): Capabilities {
