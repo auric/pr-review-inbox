@@ -78,7 +78,7 @@ export const CHOICE_TEXT: Record<AllowChoice, string> = {
 export const choiceLine = (c: AllowChoice, n: ShellNames) =>
   ({
     once: "Only the next run of this step can run it.",
-    repo: "Each later step can run it. Settings > Tasks lists it.",
+    repo: "Each later step can run it. Settings, Repository commands and rules lists it.",
     refuse: `${n.runner} does the step without it, or asks you a question.`,
   })[c];
 export const DECIDED_TEXT: Record<AllowChoice, string> = {

@@ -78,9 +78,9 @@ Page problems:
 | Review | Posted comments | `posts` | Posts | Both switches. |
 | Review | Review quality | `quality` | same, fifth in Review | The tables. Last in the group, because it is a report. |
 | Repositories | Instructions and linked repositories | `instructions` | Project instructions | Global file switch. Per repository: instruction sources, "Repositories {runner} may read", preview. |
+| Repositories | Repository commands and rules | `commands` | Commands, in Tasks | Per repository: commands, test files, commands {runner} may run, and the five in-flight fields. |
 | Repositories | Clone folders and sessions | `clones` | Clones, in Tasks | Clone folders, session switch. |
 | Tasks | Task defaults | `tasks` | Tasks | Branch prefixes, plan check, task run limits, resume switch. |
-| Tasks | Repository commands and rules | `commands` | Commands | Per repository: commands, test files, commands {runner} may run, and the five in-flight fields. |
 | Connections | {forge} | `connection` | Connection | The form. |
 | Connections | {tracker} | `tracker` | same | The form and the attachment switch. |
 | Connections | Task IDs | `task-ids` | same, after CI server | Rules, link, preview. |
@@ -146,7 +146,7 @@ Page problems:
 | "Change the commands in Settings, Commands." | `loop.ts:246`, `model.ts:346` (tasks) | "…in Settings, Repository commands and rules." |
 | "Change it in Settings, Commands, …" and "Raise the limit in Settings, Commands, …" | `loop.ts:1980-1981` | Same change. |
 | "Turn it on in Settings, Clones." | `consult.ts:511` | "…in Settings, Clone folders and sessions." |
-| "Settings > Tasks lists it." and "Pick a mode in Settings > Tasks." | `allow.ts:81`, `capabilities.ts:86` | No change. They name the group, and the section stays in Tasks. |
+| "Settings > Tasks lists it." and "Pick a mode in Settings > Tasks." | `allow.ts:81`, `capabilities.ts:88` | WP-FC3 (2026-12-18) moved the section to Repositories: "…Settings, Repository commands and rules lists it." and "Pick a mode in Settings, Repository commands and rules." |
 | "…in Settings > Review profiles." | `dto.ts:137` | No change. |
 | "Opens Settings, Task IDs." | `Header.tsx:170-175` | No change. |
 

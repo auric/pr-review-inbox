@@ -74,7 +74,7 @@ A colleague's app gives unrestricted Bash, local git with push denied, a push an
 
 | Block | Lines |
 |---|---|
-| Mode | "Commands: Unrestricted (main repository <project>/<repo>). It applies to every repository of the task." With an empty allowlist: "Claude cannot run commands in this task. Pick a mode in Settings > Tasks." |
+| Mode | "Commands: Unrestricted (main repository <project>/<repo>). It applies to every repository of the task." With an empty allowlist: "Claude cannot run commands in this task. Pick a mode in Settings, Repository commands and rules." |
 | Runs | Unrestricted: "You can run any command as the user, with the user's files, ssh keys, and ssh config. ssh, scp, and curl work." Most commands: the denied programs by name. Allowlist: the patterns |
 | Refused in every mode | "git, and any command that names the Bitbucket or Jira host. You have no CI token and no Jira or Bitbucket access." |
 | Files | "Edit and Write work only in the part folder: ./repo, ./repos, and ./out. Read works only in the part folder." (BRIEF 3.5:147, `--restricted`) |

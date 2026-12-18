@@ -85,7 +85,7 @@ export function capabilities(
 
 export const UNRESTRICTED_LINE =
   "You can run any command as the user, with the user's files, ssh keys, and ssh config. ssh, scp, and curl work.";
-export const NO_COMMANDS_LINE = "Claude cannot run commands in this task. Pick a mode in Settings > Tasks.";
+export const NO_COMMANDS_LINE = "Claude cannot run commands in this task. Pick a mode in Settings, Repository commands and rules.";
 export const TRY_FIRST_RULE = "Try a command before you say that you cannot run it. Quote the refusal when it comes.";
 
 // spec.md section 6.8: the paths that the sparse patterns hide, from SPARSE.

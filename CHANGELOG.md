@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Build a Jira task: "Commands of this task" now has "Find the commands". A read-only Claude run reads the repository files, such as the CI configuration. It proposes commands to add, change, or remove. You approve each one, then click "Save the choices".
+- Settings: "Repository commands and rules" moved to the Repositories group, after "Instructions and linked repositories".
 - Build a Jira task: the push-back form now has "Run log" next to "Ask for a second opinion". It shows what Claude read, also while the second opinion runs.
 - Build a Jira task: each task keeps its own command list from its plan approval. A command change in one task no longer changes another task. More, "Commands of this task" edits the list, and "Also save it for new tasks" also updates Settings. A built part has "Run the checks again" in More.
 - Build a Jira task: a stop with push-backs now has the main button "Send decisions", which sends your choices. "Ask for a second opinion" lets a read-only Claude run advise on each push-back. You still decide.

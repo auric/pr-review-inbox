@@ -89,8 +89,8 @@ Settings shows its sections in five groups, in this order:
 | Group | Sections |
 |---|---|
 | Review | Review profiles, Posted comments, Review quality |
-| Repositories | Instructions and linked repositories, Clone folders and sessions |
-| Tasks | Task defaults, Repository commands and rules |
+| Repositories | Instructions and linked repositories, Repository commands and rules, Clone folders and sessions |
+| Tasks | Task defaults |
 | Connections | Bitbucket, Jira, Task IDs, CI server |
 | App | Inbox updates, Run limits, Appearance |
 

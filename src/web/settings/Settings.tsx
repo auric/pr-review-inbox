@@ -201,16 +201,11 @@ export function Settings({
             "Repositories",
             [
               ["instructions", "Instructions and linked repositories"],
+              ["commands", "Repository commands and rules"],
               ["clones", "Clone folders and sessions"],
             ],
           ],
-          [
-            "Tasks",
-            [
-              ["tasks", "Task defaults"],
-              ["commands", "Repository commands and rules"],
-            ],
-          ],
+          ["Tasks", [["tasks", "Task defaults"]]],
           [
             "Connections",
             [
@@ -363,9 +358,9 @@ export function Settings({
             <AiMark settings={settings} />
             <ReviewQuality />
             <ProjectInstructions />
+            <TaskCommands target={repoTarget} />
             <Clones settings={settings} />
             <BranchPrefixes settings={settings} />
-            <TaskCommands target={repoTarget} />
           </>
         )}
         <section aria-labelledby="h-connection" className="mt-6 grid max-w-[560px] gap-3 border-t pt-4">
