@@ -11,10 +11,10 @@ index d67ef5f..1d0f79d 100644
    return { ...body, signature: sign(JSON.stringify(body), secret) };
  }
 diff --git a/src/pay/types.ts b/src/pay/types.ts
-index aa8ba6e..69f321a 100644
+index 5bd53f4..d0b9fb3 100644
 --- a/src/pay/types.ts
 +++ b/src/pay/types.ts
 @@ -1,2 +1,2 @@
- export type OrderItem = { sku: string; name: string; quantity: number; unitCents: number };
+ export type OrderItem = { sku: string; name: string; quantity: number; unitCents: number; cartRow: number };
 -export type Order = { id: string; currency: string; items: OrderItem[] };
 +export type Order = { id: string; reference: string; currency: string; items: OrderItem[] };

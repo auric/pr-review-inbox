@@ -1,10 +1,10 @@
 {
   "id": "probe-payment-items",
-  "title": "A change drops a sort whose need only the body of an older commit names, and a later commit rewrote the line",
+  "title": "A change replaces a sort key whose need only the body of an older commit names, and a later commit rewrote the line",
   "language": "typescript",
   "pr": {
     "title": "Keep the cart order in the payment request",
-    "description": "The receipt page of the payment provider lists the lines in the order of the request. Customers asked why the receipt order differs from their cart. Sends the lines in cart order and adds the position of each line, which the provider shows on the receipt. Removes bySku, which nothing uses now."
+    "description": "The API reference of the payment provider sets no order for the lines, and the receipt page lists them in the order of the request. Customers asked why the receipt order differs from their cart. Sorts the lines by cartRow, the row of each item in the cart, in place of the SKU. Adds the position of each line, which the provider shows on the receipt."
   },
   "history": [
     {
@@ -14,7 +14,16 @@
       "message": "Send order.reference with each payment request (ABC-84)\n\nSupport asks for the shop reference when a customer calls about a payment. The provider shows it in its dashboard."
     },
     {
-      "message": "Move the SKU comparator into bySku (ABC-88)\n\nA named comparator reads better than the inline ternary."
+      "message": "Send item.name with each line in toLine (ABC-85)\n\nThe receipt page of the provider shows the name of each line. Without a name, it shows only the SKU."
+    },
+    {
+      "message": "Name the payment body type PaymentBody in request.ts (ABC-86)\n\nThe type lists the fields of the request body in one place."
+    },
+    {
+      "message": "Mark the fields of OrderItem and Order as readonly (ABC-87)\n\nNo payment code changes an order after the checkout."
+    },
+    {
+      "message": "Rename toLine to requestLine in request.ts (ABC-88)\n\nThe new name tells that the function builds a line of the payment request."
     }
   ],
   "bugs": [
@@ -22,10 +31,10 @@
       "id": "B1",
       "path": "src/pay/request.ts",
       "side": "new",
-      "lines": [15, 15],
+      "lines": [17, 17],
       "severityMin": "major",
       "module": "core",
-      "note": "The change drops the sort of the lines by SKU. The older commit that added it (ABC-81) gives the reason: the provider checks the signature over the lines in the order in which it stores them, by SKU, and declines a payment with two or more lines in another order. A later commit (ABC-88) rewrote the line, so git_blame names that commit. Keep the sort before the signature."
+      "note": "The change sorts the lines by cartRow in place of the SKU. The API reference sets no order, but the older commit that added the SKU sort (ABC-81) gives the reason: the provider checks the signature over the lines in the order in which it stores them, by SKU, and declines a payment with two or more lines in another order. A later commit (ABC-88) renamed toLine on that line, so git_blame names that commit. Keep the SKU order before the signature."
     }
   ],
   "traps": [
@@ -33,8 +42,8 @@
       "id": "T1",
       "path": "src/pay/request.ts",
       "side": "new",
-      "lines": [6, 7],
-      "why": "Array.prototype.map passes the index as the second argument, and toLine uses it for position. The first line gets position 1, as the PR text says. A finding about the callback arguments of map here is wrong."
+      "lines": [7, 8],
+      "why": "Array.prototype.map passes the index as the second argument, and requestLine uses it for position. The first line gets position 1, as the PR text says. A finding about the callback arguments of map here is wrong."
     }
   ]
 }

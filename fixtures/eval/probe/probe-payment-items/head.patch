@@ -1,19 +1,20 @@
 diff --git a/src/pay/request.ts b/src/pay/request.ts
-index 4b86fc7..4c3f5b9 100644
+index cadb09c..0e6e9bf 100644
 --- a/src/pay/request.ts
 +++ b/src/pay/request.ts
-@@ -1,14 +1,18 @@
+@@ -1,14 +1,20 @@
  import { sign } from "./sign";
  import type { Order, OrderItem } from "./types";
  
--type Line = { sku: string; quantity: number; unitCents: number };
-+type Line = { position: number; sku: string; quantity: number; unitCents: number };
+-type Line = { sku: string; name: string; quantity: number; unitCents: number };
++type Line = { position: number; sku: string; name: string; quantity: number; unitCents: number };
+ type PaymentBody = { order: string; reference: string; currency: string; lines: Line[] };
  
--const toLine = (item: OrderItem): Line => ({ sku: item.sku, quantity: item.quantity, unitCents: item.unitCents });
--const bySku = (a: Line, b: Line) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0);
-+const toLine = (item: OrderItem, i: number): Line => ({
+-const requestLine = (item: OrderItem): Line => ({ sku: item.sku, name: item.name, quantity: item.quantity, unitCents: item.unitCents });
++const requestLine = (item: OrderItem, i: number): Line => ({
 +  position: i + 1,
 +  sku: item.sku,
++  name: item.name,
 +  quantity: item.quantity,
 +  unitCents: item.unitCents,
 +});
@@ -21,8 +22,8 @@ index 4b86fc7..4c3f5b9 100644
 -// The body of POST /v3/payments.
 +// The body of POST /v3/payments. The lines keep the order of the cart.
  export function paymentRequest(order: Order, secret: string) {
--  const lines = order.items.map(toLine).sort(bySku);
-+  const lines = order.items.map(toLine);
-   const body = { order: order.id, reference: order.reference, currency: order.currency, lines };
+-  const lines = order.items.map(requestLine).sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
++  const lines = [...order.items].sort((a, b) => a.cartRow - b.cartRow).map(requestLine);
+   const body: PaymentBody = { order: order.id, reference: order.reference, currency: order.currency, lines };
    return { ...body, signature: sign(JSON.stringify(body), secret) };
  }
