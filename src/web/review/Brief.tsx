@@ -96,6 +96,7 @@ import {
   fileState,
   imageIds,
   includable,
+  included,
   putFile,
   saveRoute,
   sizeText,
@@ -253,6 +254,7 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
   const asked = useRef<AttachmentRow | null>(null);
   if (asking) asked.current = asking;
   const settings = useSettings().data;
+  const auto = settings?.autoAttachments === true;
   const base = `att-${t.key}`;
   // A file change shows only when the parent renders the new t. So ready holds the focus until t shows the new file state.
   const focus = useFocusAfter(rows);
@@ -425,7 +427,7 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
                     {r.filename}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {sizeText(r.size)}, {typeText(r)}. {fileState(r)}
+                    {sizeText(r.size)}, {typeText(r)}. {fileState(r, auto)}
                   </span>
                 </span>
                 {f ? (
@@ -444,7 +446,7 @@ function Attachments(props: { pr: number; t: TaskContextDto; source: string; run
                         <Switch
                           id={`${base}-${r.id}-inc`}
                           size="sm"
-                          checked={f.include}
+                          checked={included(f, auto)}
                           disabled={wait}
                           onKeyDown={keepModEnter}
                           onCheckedChange={(on) => {

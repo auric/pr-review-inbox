@@ -1024,6 +1024,18 @@ function ProfileEditor(props: RowProps) {
             onChange={(jiraFamily) => edit({ jiraFamily })}
             reset={reset("jiraFamily", "family")}
           />
+          <Toggle
+            id={profileId(i, "wait")}
+            label={
+              <>
+                Wait for the {tracker} task{of}
+              </>
+            }
+            help="A PR run waits up to 100 s for the text of each task key and tries again after errors. A stored copy counts. Without the text, the run stops. Skip a key that is no task on its chip."
+            checked={d.waitJira}
+            onChange={(waitJira) => edit({ waitJira })}
+            reset={reset("waitJira", "wait")}
+          />
         </div>
         <div className="flex flex-wrap gap-x-8 gap-y-2">
           {switchesOf("context").map((s) => (

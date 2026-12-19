@@ -461,6 +461,18 @@ async function shots(browser: Browser) {
   await page.locator("#h-profiles").waitFor();
   await toTop(page.locator("#h-profiles"));
   await save(page, "settings-profiles");
+  // jira-wait-attachments.md WP-JW4: the group "What the review reads" of the open profile, and the attachment switches of Settings >
+  // Jira. The clips leave out the Jira URL and the CA file. A tall viewport holds each clip in the settings pane.
+  await page.setViewportSize({ width: WIDE.width, height: 2200 });
+  await rest();
+  // The ID is on the legend of the group, so the clip takes its fieldset.
+  await save(page, "settings-profile-reads", page.locator("#profile-0-reads").locator("xpath=.."));
+  await page.goto(`${BASE}/settings/tracker`);
+  const attachments = page.locator("[data-attachment-switches]");
+  await attachments.waitFor();
+  await rest();
+  await save(page, "settings-jira-attachments", attachments);
+  await page.setViewportSize(WIDE);
   await page.goto(`${BASE}/settings/quality`);
   await page.locator("[data-stats-row]").first().waitFor();
   await toTop(page.locator("#h-quality"));

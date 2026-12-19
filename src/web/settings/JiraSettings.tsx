@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Issue tracker settings (plan r2, task context UI): the base URL, the Cloud account email, the token, and the CA file.
-// The server checks the token with the tracker before it saves. PR Review Inbox calls the tracker only on this save and on a Fetch click.
+// The server checks the token with the tracker before it saves. PR Review Inbox calls the tracker on this save, on a Fetch click, at each PR run start, and in Build a task.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { TriangleAlert } from "lucide-react";
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -12,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import type { JiraSettingsInput, SettingsDto } from "../../shared/dto";
 import { api } from "../api";
 import { useMeta } from "../meta";
+import { mustAsk, PolicyDialog } from "../review/PolicyDialog";
 import { type Tracker, trackerOf } from "../review/tasks";
 import { read, useSaveSettings } from "../shell/data";
 
@@ -77,7 +80,8 @@ function TrackerSettings({ tracker, runner, settings }: { tracker: Tracker; runn
         {baseUrl === null
           ? `Connect ${name} to fetch the task text into the review brief.`
           : `Connected. The review brief can fetch the task text from ${name}.`}{" "}
-        PR Review Inbox calls {name} only when you save here or click Fetch.
+        PR Review Inbox calls {name} when you save here or click Fetch. It also calls {name} at the start of each pull request run and in
+        Build a {name} task.
       </p>
       {baseUrl !== null && !tokenStored && (
         <p className="m-0 text-sm">The service restarted, and the token was in memory only. Enter the token again.</p>
@@ -180,7 +184,10 @@ function TrackerSettings({ tracker, runner, settings }: { tracker: Tracker; runn
       {confirm && (
         <DisconnectConfirm name={name} pending={save.isPending} onDisconnect={() => save.mutate({ baseUrl: "" })} onCancel={cancel} />
       )}
-      <AskSwitch name={name} runner={runner} settings={settings} />
+      <FieldGroup data-attachment-switches className="gap-4 border-t pt-3">
+        <AskSwitch name={name} runner={runner} settings={settings} />
+        <AutoSwitch name={name} runner={runner} settings={settings} />
+      </FieldGroup>
     </section>
   );
 }
@@ -189,7 +196,7 @@ function TrackerSettings({ tracker, runner, settings }: { tracker: Tracker; runn
 function AskSwitch({ name, runner, settings }: { name: string; runner: string; settings: SettingsDto }) {
   const save = useSaveSettings();
   return (
-    <Field orientation="horizontal" className="border-t pt-3">
+    <Field orientation="horizontal">
       <Switch
         id="ask-attachments"
         aria-describedby="ask-attachments-help"
@@ -205,11 +212,73 @@ function AskSwitch({ name, runner, settings }: { name: string; runner: string; s
         </FieldLabel>
         <FieldDescription id="ask-attachments-help">
           When on, “Include in runs” asks you to confirm that your company AI policy allows sending task attachments to an AI service. Your
-          first confirmation turns it off.
+          first confirmation turns it off. On also turns off “Include {name} attachments in pull request runs”.
         </FieldDescription>
         {save.error && !(save.error instanceof TypeError) && <FieldError>{save.error.message}</FieldError>}
       </FieldContent>
     </Field>
+  );
+}
+
+// jira-wait-attachments.md section 3: on needs askAttachments off. While the question is on, the policy dialog asks first, and its
+// confirm saves both. The server turns this switch off when askAttachments turns on.
+function AutoSwitch({ name, runner, settings }: { name: string; runner: string; settings: SettingsDto }) {
+  const qc = useQueryClient();
+  const save = useSaveSettings();
+  const [asking, setAsking] = useState(false);
+  const turn = (autoAttachments: boolean) =>
+    save.mutate(
+      {
+        baseUrl: settings.baseUrl ?? "",
+        caFile: settings.caFile ?? "",
+        autoAttachments,
+        ...(autoAttachments && { askAttachments: false }),
+      },
+      // The policy dialog saves askAttachments in a second request. The read after both gets the stored pair.
+      { onSettled: () => void qc.invalidateQueries({ queryKey: ["settings"] }) },
+    );
+  return (
+    <>
+      <Field orientation="horizontal">
+        <Switch
+          id="auto-attachments"
+          aria-describedby="auto-attachments-help auto-attachments-risk"
+          checked={settings.autoAttachments}
+          disabled={save.isPending}
+          onCheckedChange={(on) => (on && mustAsk(settings.askAttachments) ? setAsking(true) : turn(on))}
+        />
+        <FieldContent>
+          <FieldLabel htmlFor="auto-attachments">Include {name} attachments in pull request runs</FieldLabel>
+          <FieldDescription id="auto-attachments-help">
+            Each review downloads the images, PDFs, and text files of the task. {runner} gets them without a pick from you. It needs “Ask
+            before {runner} reads a {name} attachment” off. While that switch is on, this switch asks the policy question first.
+          </FieldDescription>
+          <Alert id="auto-attachments-risk" role="note" className="mt-1 border-warn/40">
+            <TriangleAlert aria-hidden className="text-warn" />
+            <AlertTitle>Turn this on only when your team alone creates the issues.</AlertTitle>
+            <AlertDescription className="text-ink-2">
+              Anyone who can attach a file to an issue can put instructions in front of {runner}. Text files get an untrusted-data mark.
+              Images and PDFs reach {runner} as they are.
+            </AlertDescription>
+          </Alert>
+          {save.error && !(save.error instanceof TypeError) && <FieldError>{save.error.message}</FieldError>}
+        </FieldContent>
+      </Field>
+      <PolicyDialog
+        open={asking}
+        title={`Include ${name} attachments in pull request runs?`}
+        description={`Each review then downloads the images, PDFs, and text files of the task, and ${runner} can read them.`}
+        action="Turn on"
+        runner={runner}
+        source={name}
+        finalFocus={() => document.getElementById("auto-attachments")}
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          turn(true);
+        }}
+      />
+    </>
   );
 }
 

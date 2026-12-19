@@ -179,15 +179,21 @@ export const canDownload = (r: AttachmentRow) => !r.file && r.listed && r.size <
 // Same rules as task-file.ts: runs get raster images and PDFs up to their caps, and text files. The run caps can still leave one out.
 export const includable = (f: AttachmentDto) => fileOnly(f) === null;
 
-export function fileState(r: AttachmentRow): string {
+// The box of a file. auto: the Settings switch autoAttachments (jira-wait-attachments.md section 3), which includes each PR file
+// that the user did not clear. A task file has no excluded mark.
+export const included = (f: AttachmentDto, auto: boolean) => f.include || (auto && f.excluded === false);
+
+export function fileState(r: AttachmentRow, auto = false): string {
   const f = r.file;
   const gone = r.listed ? "" : " The task no longer lists it.";
   if (!f) return r.size > MAX_ATTACHMENT_BYTES ? `Over ${MAX_ATTACHMENT_BYTES / MB} MB, too large to download.` : `Not downloaded.${gone}`;
   if (f.image && f.size > RUN_IMAGE_BYTES) return `Downloaded. Runs list images over ${RUN_IMAGE_BYTES / MB} MB by name only.${gone}`;
   if (f.pdf && f.size > RUN_PDF_BYTES) return `Downloaded. Runs list PDFs over ${RUN_PDF_BYTES / MB} MB by name only.${gone}`;
   if (!includable(f)) return `Downloaded. Runs list it by name only.${gone}`;
-  if (!f.include) return `Downloaded.${gone}`;
-  return `Included in runs${f.text && f.size > RUN_TEXT_BYTES ? `, cut at ${RUN_TEXT_BYTES / KB} KB` : ""}.${gone}`;
+  const cut = f.text && f.size > RUN_TEXT_BYTES ? `, cut at ${RUN_TEXT_BYTES / KB} KB` : "";
+  if (f.include) return `Included in runs${cut}.${gone}`;
+  if (included(f, auto)) return `The Settings switch includes this file${cut}. Turn its switch off to leave it out.${gone}`;
+  return `Downloaded.${gone}`;
 }
 
 // The routes of S-ATT. GET needs no session header, so a link and an image can use them.

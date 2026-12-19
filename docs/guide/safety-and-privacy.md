@@ -24,7 +24,7 @@ This page describes what the app does to keep your code, tokens, and servers saf
 - Your Bitbucket and Jira tokens go into the OS secret store. They never go into the database, logs, URLs, or prompts.
 - Your Jenkins token also goes into the OS secret store, under its own name. The app sends only GET requests to the Jenkins URL in Settings, follows no redirect, and never gives the token to Claude.
 - `REVIEW_LOOP_SECRETS=memory` keeps the tokens out of the OS secret store (see [Configuration](getting-started.md#configuration)).
-- A Jira attachment reaches Claude only when you tick it. The first tick asks you to confirm your company AI policy, unless you turned that question off.
+- A Jira attachment reaches Claude only when you tick it, or when the Settings switch "Include Jira attachments in pull request runs" is on. The first tick and that switch ask you to confirm your company AI policy, unless you turned that question off. A cleared box keeps a file out of runs.
 
 ## Build a Jira task
 

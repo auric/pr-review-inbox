@@ -72,6 +72,12 @@ The task chips show when the app fetched the text, or why not, for example "not 
 
 The first "Include in runs" on a task attachment asks you to confirm your company AI policy. The first attachment box of a Build task asks too. The switch "Ask before Claude reads a Jira attachment" in Settings, Jira, makes the app ask again.
 
+The switch "Include Jira attachments in pull request runs" in Settings, Jira, is off by default. When it is on, each review, re-review, Explain, and Write description downloads the task images, PDFs, and text files. The run limits apply, and Claude gets the files. Ask, reply drafts, Fix, and finding talks use the files that are already downloaded. When a download fails, the run notes "Attachments: <n> files not downloaded. The next run tries again." In the review brief, each included file shows a ticked box. Turn off the switch of a file to keep it out of runs. The switch needs "Ask before Claude reads a Jira attachment" off. So it asks the policy question first. If you turn the ask switch on again, this switch goes off.
+
+Turn this switch on only when your team alone creates the issues. Anyone who can attach a file to an issue can put instructions in front of Claude. Text files get an untrusted-data mark. Images and PDFs reach Claude as they are.
+
+![Settings, Jira: the switches "Ask before Claude reads a Jira attachment" and "Include Jira attachments in pull request runs", with the help of each and the warning for issues that others can create](../screenshots/settings-jira-attachments.webp)
+
 ### Connect Jenkins
 
 Open Settings, CI server.

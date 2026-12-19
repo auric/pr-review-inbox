@@ -1,6 +1,6 @@
 # Wait for the Jira task, and include Jira attachments in PR runs
 
-Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D, WP-JW1, WP-JA1, WP-JW2, and WP-JW3 are built. WP-JW4 is not started.
+Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D, WP-JW1, WP-JA1, and WP-JW2 to WP-JW4 are built.
 
 ## 1. Facts today
 
@@ -77,7 +77,7 @@ Run start with `waitJira` on. A pure `retryStep()` and a pure `gate()` implement
 - Profile, "What the review reads": "Wait for the Jira task". Help: "The run waits up to 100 s for the task text and tries again after errors. Without the text, the run stops."
 - Settings > Jira: "Include Jira attachments in pull request runs". Help: "Each review downloads the images, PDFs, and text files of the task. Claude gets them without a pick from you."
 - Warning: "Anyone who can attach a file to an issue can put instructions in front of Claude. Text files get an untrusted-data mark. Images and PDFs reach Claude as they are. Turn this on only when your team alone creates the issues."
-- Brief file row with the switch on: "The Settings switch includes this file. Clear the box to leave it out."
+- Brief file row with the switch on: "The Settings switch includes this file. Turn its switch off to leave it out."
 
 ## 5. Acceptance criteria
 

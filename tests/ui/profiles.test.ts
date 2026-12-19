@@ -751,6 +751,28 @@ describe("shipped profile edits and Duplicate", () => {
     expect(resetHint("Line one.\nLine two.")).toBe("Reset to the shipped value");
   });
 
+  // docs/plans/review-v2/jira-wait-attachments.md WP-JW4: the switch "Wait for the Jira task".
+  test("waitJira is a shipped field after the parent and sub-tasks: edit, value words, reset, and no copy", () => {
+    const keys: string[] = SHIPPED_FIELDS.map(([k]) => k);
+    expect(keys.indexOf("waitJira")).toBe(keys.indexOf("jiraFamily") + 1);
+    expect(fieldWords("waitJira")).toBe("wait for the Jira task");
+    let list = change(toDrafts([shipped, p("perf", "Perf", { maxTurns: 100, modules: ["security"] })]), {
+      act: "edit",
+      i: 0,
+      patch: { waitJira: true },
+    });
+    expect(toProfiles(list)[0]?.waitJira).toBe(true);
+    expect(editedOf(list[0] as Draft, shipped)).toEqual(["waitJira"]);
+    expect(shippedStatus(["waitJira"], [])).toBe("Shipped profile. You changed: Wait for the Jira task.");
+    expect(valueText("waitJira", shipped, names)).toBe("Off");
+    expect(valueText("waitJira", { ...shipped, waitJira: true }, names)).toBe("On");
+    // "Copy tools and switches" leaves it, as it leaves the parent and sub-tasks.
+    expect(copyTargets(list, 0)).toEqual([]);
+    list = change(list, { act: "reset", i: 0, field: "waitJira", shipped });
+    expect(toProfiles(list)[0]?.waitJira).toBe(false);
+    expect(editedOf(list[0] as Draft, shipped)).toEqual([]);
+  });
+
   test("Reset to shipped sets one field back and keeps the other edits", () => {
     let list = change(toDrafts([shipped]), { act: "edit", i: 0, patch: { prompt: "Mine.", maxTurns: "60" } });
     list = change(list, { act: "reset", i: 0, field: "prompt", shipped });

@@ -116,7 +116,7 @@ Measured numbers (docs/eval/results.md):
 | Context | App | Eval on main | Eval on jc5-r | This plan |
 |---|---|---|---|---|
 | PR title and description | yes | yes (run.ts:837-856) | yes | no change |
-| Task text | read at each run start: first 3 keys, refresh after 5 min (jira-context.md 3.1) | rows stored at set build (run.ts:875-890) | overlay: today's text, with comments cut at the head commit | M3 and M8 use the overlay |
+| Task text | read at each run start: up to 10 keys, refresh after 5 min (jira-context.md 3.1) | rows stored at set build (run.ts:875-890) | overlay: today's text, with comments cut at the head commit | M3 and M8 use the overlay |
 | New Jira fields and task.md sections | fields on main (WP-JC1), sections on jc5-r (WP-JC5) | no | yes | M3 and M8 |
 | Parent and sub-tasks | off (catalog.ts:125); on after Gate JC-A (WP-JC6) | off | `--jira-family` | M3 and M8 |
 | Issue tool (Jira MCP) | only when the profile lists a user server | none | none; run.ts refuses a Jira source | no live server (see below) |

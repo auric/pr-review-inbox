@@ -17,6 +17,7 @@ import {
   fileState,
   imageIds,
   includable,
+  included,
   mergeTask,
   notable,
   offerSetup,
@@ -292,6 +293,27 @@ test("fileState names the download and run state in words", () => {
   expect(fileState(r({ file: file("1", { pdf: true, include: true }) }))).toBe("Included in runs.");
   expect(fileState(r({ file: file("1", { pdf: true, size: 5 * MB + 1 }) }))).toBe("Downloaded. Runs list PDFs over 5 MB by name only.");
   expect(typeText({ id: "1", filename: "x", size: 1, type: null, file: file("1", { pdf: true }), listed: true })).toBe("PDF");
+});
+
+// docs/plans/review-v2/jira-wait-attachments.md section 3: the Settings switch autoAttachments includes each PR file that the user
+// did not clear.
+test("with the Settings switch on, a PR file is included until the user clears its box", () => {
+  const pr = (o: Partial<AttachmentDto> = {}) => file("1", { image: true, excluded: false, ...o });
+  const r = (f: AttachmentDto) => ({ id: "1", filename: "x", size: f.size, type: null, file: f, listed: true });
+  expect(included(pr(), false)).toBe(false);
+  expect(included(pr(), true)).toBe(true);
+  expect(included(pr({ excluded: true }), true)).toBe(false);
+  expect(included(pr({ include: true }), false)).toBe(true);
+  // A task file has no excluded mark. The switch is for PR runs only.
+  expect(included(file("1", { image: true }), true)).toBe(false);
+  expect(fileState(r(pr()), true)).toBe("The Settings switch includes this file. Turn its switch off to leave it out.");
+  expect(fileState(r(pr()), false)).toBe("Downloaded.");
+  expect(fileState(r(pr({ excluded: true })), true)).toBe("Downloaded.");
+  expect(fileState(r(pr({ include: true })), true)).toBe("Included in runs.");
+  expect(fileState(r(pr({ image: false, text: true, size: 300 * 1024 })), true)).toBe(
+    "The Settings switch includes this file, cut at 256 KB. Turn its switch off to leave it out.",
+  );
+  expect(fileState(r(pr({ size: 5 * MB + 1 })), true)).toBe("Downloaded. Runs list images over 5 MB by name only.");
 });
 
 test("the images resolver maps only a downloaded raster image to the local image route", () => {

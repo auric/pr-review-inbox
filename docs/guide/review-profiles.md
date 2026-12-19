@@ -37,7 +37,7 @@ When you edit Review or Explain, the app keeps only the fields you changed. The 
 | Group | Fields |
 |---|---|
 | What to check | The prompt, the checks, and "Show". |
-| What the review reads | "Public documentation", the Jira parent and sub-tasks, "Stacked PRs", "Submodule changes", the skills, and "MCP servers and claude.ai connectors". |
+| What the review reads | "Public documentation", the Jira parent and sub-tasks, "Wait for the Jira task", "Stacked PRs", "Submodule changes", the skills, and "MCP servers and claude.ai connectors". |
 | How the review runs | The model, the effort, the reviewer agents, and "Uses more of your Claude usage" with "Thorough review". The closed fold "Advanced" holds the advisor, the check step, and the turn cap. |
 
 The "Advanced" fold summary names their values, such as "Advisor off, Check step on, Turn cap 100", or a field problem. Each switch shows a short chip with its measured result, such as "Gain not proven yet. Usage 1.25 times." Point at a switch to read the full result.
@@ -53,9 +53,12 @@ The checks use the same groups as the review brief.
 
 ## What the review reads
 
+![Settings, Review profiles: the group What the review reads with Public documentation, the Jira parent and sub-tasks, Wait for the Jira task, Stacked PRs, Submodule changes, the skills, and the MCP servers](../screenshots/settings-profile-reads.webp)
+
 | Switch | Default | Effect |
 |---|---|---|
 | Include the Jira parent and sub-tasks | On | Adds the parent and the sub-tasks of each fetched Jira issue to the task text. An issue without a parent gets its epic. |
+| Wait for the Jira task | Off | Each PR run waits up to 100 s for the text of each task key and tries again after errors. A stored copy counts. Without the text, the run stops before Claude starts. |
 | Stacked PRs | Off | A review of a PR that is stacked on another open PR gets the parent and child PRs and can read the parent change. |
 | Submodule changes | Off | A review of a PR that moves a submodule gets the commits of the moved submodule. |
 
@@ -63,6 +66,7 @@ Notes:
 
 - The parent or epic shows its key, summary, status, and description. Each sub-task shows its key, summary, and status. The run reads the parent once at its start. When that read fails, the run continues without it.
 - "Stacked PRs" and "Submodule changes" apply to review runs only.
+- "Wait for the Jira task" applies to reviews, re-reviews, Explain, Write description, Ask, reply drafts, Fix, and finding talks. A run reads up to 10 task keys. A stopped run shows "Failed." with the key and the reason, for example "Task ABC-12: Jira has no such issue, or the token may not see it." Start the run again, or click Fetch on the task chip. When the key is no task, click Skip on its chip. The wait holds the run slot, and Cancel ends it at once.
 
 ### Skills
 

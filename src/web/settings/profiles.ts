@@ -285,6 +285,7 @@ export type Edit = Partial<
     | "docs"
     | "languageChecks"
     | "jiraFamily"
+    | "waitJira"
     | "maxTurns"
     | "skills"
     | "alwaysSkills"
@@ -395,6 +396,7 @@ export const SHIPPED_FIELDS = [
   ["volume", "Show"],
   ["docs", "Public documentation"],
   ["jiraFamily", "Parent and sub-tasks"],
+  ["waitJira", "Wait for the Jira task"],
   ["skills", "Skills"],
   ["alwaysSkills", "Always use"],
   ["mcp", "MCP servers"],
@@ -436,6 +438,7 @@ export function valueText(field: ShippedField, v: ProfileInput, names: { module:
     case "docs":
     case "languageChecks":
     case "jiraFamily":
+    case "waitJira":
       return v[field] ? "On" : "Off";
     case "maxTurns":
       return String(v.maxTurns);
@@ -557,6 +560,7 @@ export type Part =
   | "docs"
   | "lang"
   | "family"
+  | "wait"
   | "stack"
   | "submodules"
   | "twice"

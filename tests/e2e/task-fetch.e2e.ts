@@ -98,6 +98,42 @@ test("the chips show fetched, refresh failed, not fetched with a reason, and ski
   await expect(brief).not.toContainText("refresh failed");
 });
 
+// docs/plans/review-v2/jira-wait-attachments.md section 2 and AC-JW4: with "Wait for the Jira task" on, a key without text stops the
+// run before Claude starts. The fake Jira gives 404 for MISSING, which is no retry kind, so the stop needs no wait.
+test("Wait for the Jira task: the switch saves; a key without text stops the run; after Skip the run goes on", async ({ page }) => {
+  await open(page);
+  const runRow = page.locator("#runline [data-run-kind='review']");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const wait = page.getByRole("checkbox", { name: "Wait for the Jira task of profile 1", exact: true });
+  await expect(wait).not.toBeChecked();
+  await expect(wait).toHaveAccessibleDescription(
+    "A PR run waits up to 100 s for the text of each task key and tries again after errors. A stored copy counts. Without the text, the run stops. Skip a key that is no task on its chip.",
+  );
+  await wait.check();
+  await expect(page.locator("#profiles-status")).toHaveText("Saved. New runs use these profiles.");
+  await expect(page.locator("#profile-0-status")).toHaveText("Shipped profile. You changed: Wait for the Jira task.");
+  // A reload keeps the settings URL, so Settings opens again with the saved value.
+  await page.reload();
+  await expect(wait).toBeChecked();
+  await page.getByRole("button", { name: "Close the settings" }).click();
+
+  await page.keyboard.press("Shift+R");
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(runRow).toHaveAttribute("data-run-state", "failed", { timeout: 60_000 });
+  await expect(runRow).toContainText(
+    `Failed. This profile needs the Jira task text. The run has none. Task ${MISSING}: ${NOT_FOUND} Start the run again, or click Fetch on the task chip. If the key is no task, skip it.`,
+  );
+
+  // Skip takes the key out of the required keys, so the next run starts.
+  await runChips(page)
+    .getByRole("button", { name: `Skip ${MISSING}` })
+    .click();
+  await expect(runChips(page)).toContainText(`${MISSING} · skipped`);
+  await page.keyboard.press("Shift+R");
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(runRow).toHaveAttribute("data-run-state", "done", { timeout: 60_000 });
+});
+
 test("Skip of a never-fetched key needs no confirm, and Fetch ends it", async ({ page }) => {
   await open(page);
   const runs = runChips(page);
