@@ -233,7 +233,7 @@ Probe P-LH runs the 4 cases 3 times at two commits and compares the two results.
 
 A run without the tool can still read each reason. It can call `git_show` for each commit of a path-filtered `git_log`. It can also call `git_blame` at the parent of the later commit. P-LH2 removes only the direct routes. tests/eval/probe-hist.test.ts checks each route with the handlers of the review tools.
 
-Probe P-LH2 runs these 4 cases and the clean case `probe-hist-search-pages`, 3 times per arm. The control has no `--variants`, and the new arm has `--variants line-history`. Section 3 of the plan has the commands.
+Probe P-LH2 runs these 4 cases and the clean case `probe-hist-search-pages`, 3 times per arm. The control has no `--variants`, and the new arm has `--variants line-history`. Section 3 of the plan has the commands. It ran on 2026-12-19 and failed: both arms found the same targets.
 
 A fixture case can have `threads` and `clean`, as a local case can. The run seeds the threads into the comment table, so `pr-context.md` lists them. A fixture case has no `text` on its items: `note` and `why` describe them.
 

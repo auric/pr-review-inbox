@@ -81,7 +81,7 @@
     "recorded": "2026-12-11",
     "source": null,
     "reason": "No eval wave measured it.",
-    "probe": "On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits."
+    "probe": "Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs."
   },
   "obligations": {
     "state": "inconclusive",

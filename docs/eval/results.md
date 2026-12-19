@@ -783,3 +783,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-18: verdict of git-history, stored files (eval:measure record)
 
 - git-history: inconclusive (2026-12-18, stored files), class arms, d -14.6 (-35.9 to +8.3) points, c 1.24 (1.00 to 1.64) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-19: probe result of line-history (eval:measure record)
+
+- line-history: not-measured (2026-12-11). No eval wave measured it. Probe: Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs.

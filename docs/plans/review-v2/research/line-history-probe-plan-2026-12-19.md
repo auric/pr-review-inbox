@@ -1,6 +1,16 @@
 # Line history: paid measurement plan (2026-12-19)
 
-Status: plan only. Nothing paid runs without the user's go. Sources: code reads, a free A/A verdict of natural-r6/baseline-v10 (repeat 1 against repeat 2), and dry runs of eval:measure and eval. Aggregates only, no case content.
+## Result 2026-12-19
+
+- Gate A failed twice: the control found probe-payment-items in 3 of 3 runs at commit 743f2f10, and again at e2c2c7b2 after rewrite round 1.
+- Gate B (the probe form) failed. The switch arm found the same targets as the control: 1, 2, 2 of 4 per repeat in both arms.
+- Without probe-payment-items, both arms found 0, 1, 1 of 3. The clean case had 0 findings in both arms.
+- The tool ran in 4 of 15 switch runs, 3 of them on probe-payment-items. 2 switch runs ended incomplete.
+- Cost per case: control $0.300, switch $0.321. All rounds cost about $14.
+- Stages 2 and 3 did not run.
+- Decision (user, 2026-12-19): the switch stays opt-in. No more paid Line history runs follow.
+
+Status: closed on 2026-12-19. Gate B failed (see Result). Nothing paid runs without the user's go. Sources: code reads, a free A/A verdict of natural-r6/baseline-v10 (repeat 1 against repeat 2), and dry runs of eval:measure and eval. Aggregates only, no case content.
 
 ## Answer first
 
