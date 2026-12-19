@@ -34,7 +34,7 @@ Weak points, in order of effect:
 
 ## 2. Paid runs
 
-1. Verifier-model replay: do it, changed, about $56.
+1. Verifier-model replay: do it, changed, about $56. Ran on 2026-12-19 as a swap arm with its own live control: inconclusive, d -10.4 (-20.4 to +0.0) points, c 0.75 (review-ledger.md item 6b).
    - Flags: run.ts:203-204 parses `--replay-find` and `--verifier-model`; `finderChange` (run.ts:345-355) ignores the verifier model.
    - Free checks first: count the must-finds that baseline-v10 raised and did not show (an old control gives 2.5 of 48, about 5 points: the ceiling of every verify-side change); confirm that the `.calls` folder holds all 82 runs; diff the default finder and verify prompt bytes between the baseline commit and HEAD, and run from a worktree at the baseline commit if they differ.
    - Two replay arms at 1 repeat each: the same verifier (a replay A/A that also removes CLI drift) and the new model. Shape: `bun run eval -- --real --set local --replay-find <baseline-v10.json> --verifier-model <m> --model claude-opus-5-5 --effort medium --repeat 1`.
