@@ -537,6 +537,31 @@ describe("reviewer agents (profile run setup)", () => {
     ].map(profileRevision);
     expect(new Set([base, ...changed]).size).toBe(changed.length + 1);
   });
+
+  test("jira-wait-attachments.md WP-JW2: waitJira off keeps the revisions and the prompt bytes; on changes only the revision", () => {
+    // The revisions from before the field. Eval baselines compare profiles by revision (scripts/eval/compare.ts, ab.ts).
+    expect([general.waitJira, explain.waitJira]).toEqual([false, false]);
+    expect([general, explain].map(profileRevision)).toEqual([
+      "022c77637ad4e80a9f7d9e31e7af1e377fad7c7fb083d62b04c3117ed87cbe90",
+      "ac6313b2c7a65c0cb47d330c34b410b3346f90788b996b739de545337e132c32",
+    ]);
+    const { waitJira: _, ...old } = general;
+    const parsed = profileInput.parse(old);
+    expect(parsed.waitJira).toBe(false);
+    expect(profileRevision(parsed)).toBe(profileRevision(general));
+    const on = { ...general, waitJira: true };
+    expect(profileRevision(on)).not.toBe(profileRevision(general));
+    expect(promptVersion(on)).toBe(promptVersion(general));
+    for (const c of [NO_CONTEXT, { ...NO_CONTEXT, prContext: true, notes: true }]) {
+      expect(mainAgent(on, c)).toEqual(mainAgent(general, c));
+      expect(reviewerAgent(on, c)).toEqual(reviewerAgent(general, c));
+      expect(verifyAgent(on, c)).toEqual(verifyAgent(general, c));
+      expect(verifierAgent(on, c)).toEqual(verifierAgent(general, c));
+      expect(postedRecheckAgent(on, c)).toEqual(postedRecheckAgent(general, c));
+    }
+    for (const agent of [askAgent, replyAgent, fixAgent]) expect(agent(on)).toEqual(agent(general));
+    expect(explainAgent({ ...explain, waitJira: true })).toEqual(explainAgent(explain));
+  });
 });
 
 // docs/plans/review-v2/spec.md sections 1.3 to 1.5 (WP-R2): the finder prompt, the check sections, the volume, and subagent parity.

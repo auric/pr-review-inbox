@@ -55,6 +55,7 @@ describe("improveBody", () => {
         docs: true,
         languageChecks: true,
         jiraFamily: false,
+        waitJira: false,
         maxTurns: 100,
         skills: [],
         alwaysSkills: [],

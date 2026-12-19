@@ -85,8 +85,8 @@ const fileParams = validator("param", (v: Record<string, string>, c) => {
 });
 
 type Row = { key: string; source: "jira"; json: string; fetched_at: number };
-type FileRow = PrFileRow;
-const FILE_COLUMNS = "att_id, filename, size, file, sha256, image, text, include, downloaded_at";
+type FileRow = PrFileRow & { excluded?: number };
+const FILE_COLUMNS = "att_id, filename, size, file, sha256, image, text, include, excluded, downloaded_at";
 // task_attachment has no pdf column, so the stored file tells. A missing file is no PDF.
 function pdfOf(dataDir: string, file: string): boolean {
   try {
@@ -105,6 +105,7 @@ const fileDto = (r: FileRow, pdf: boolean): AttachmentDto => ({
   text: r.text === 1,
   pdf,
   include: r.include === 1,
+  excluded: r.excluded === 1,
   downloadedAt: r.downloaded_at,
 });
 const fileRow = (db: Database, pr: number, key: string, att: string) =>
@@ -298,7 +299,8 @@ export function createContextRoutes(opts: {
       if (r.type === "busy") return c.json<ApiError>({ error: "This file is downloading." }, 409);
       if (r.type === "noTask") return c.json(noTask, 404);
       live.broadcast("changed", { prs: [id] });
-      return c.json(fileDto(r.row, r.pdf), 200);
+      // The upsert keeps the stored excluded value, which r.row does not hold.
+      return c.json(fileDto(fileRow(db, id, key, att) ?? r.row, r.pdf), 200);
     })
     .get("/prs/:id/task-context/:key/files/:att", fileParams, (c) => {
       // Save: always a download, never shown by the browser.

@@ -135,6 +135,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     docs: true,
     languageChecks: true,
     jiraFamily: true,
+    waitJira: false,
     skills: [],
     alwaysSkills: [],
     mcp: [],
@@ -155,6 +156,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     docs: false,
     languageChecks: false,
     jiraFamily: true,
+    waitJira: false,
     skills: [],
     alwaysSkills: [],
     mcp: [],
@@ -189,6 +191,7 @@ const v4Profile = (p: Pick<Profile, "id" | "name" | "note" | "prompt" | "languag
   maxTurns: 100,
   docs: true,
   jiraFamily: false,
+  waitJira: false,
   skills: [],
   alwaysSkills: [],
   mcp: [],
@@ -253,6 +256,7 @@ export const profileRevision = (p: Profile) =>
     .update(sameValue(p.verifier, DEFAULT_VERIFIER) ? "" : `verifier${JSON.stringify(p.verifier, ["mode", "model", "effort", "outcome"])}`)
     .update(p.variants.length ? `variants${JSON.stringify(p.variants)}` : "")
     .update(p.jiraFamily ? "jirafamily" : "")
+    .update(p.waitJira ? "waitjira" : "")
     .digest("hex");
 // docs/plans/review-v3.md WP-V2: a review run records its variants after the prompt version, sorted, such as "2.9+architecture+callers".
 export const promptVersion = (p: Pick<Profile, "variants">) => [REVIEW_PROMPT_VERSION, ...[...p.variants].sort()].join("+");

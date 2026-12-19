@@ -77,6 +77,7 @@ const p = (id: string, name: string, o: Partial<ProfileInput> = {}): ProfileInpu
   docs: true,
   languageChecks: false,
   jiraFamily: false,
+  waitJira: false,
   maxTurns: 40,
   skills: [],
   alwaysSkills: [],

@@ -499,6 +499,7 @@ describe("settings API", () => {
     docs: false,
     languageChecks: false,
     jiraFamily: false,
+    waitJira: false,
     maxTurns: 20,
     skills: [],
     alwaysSkills: [],
@@ -1104,6 +1105,43 @@ describe("settings API", () => {
     s.settings.close();
     expect(got.profiles[0]).toEqual({ ...general, jiraFamily: false });
     expect(got.profileEdits.general).toEqual({ fields: ["jiraFamily"], newer: [] });
+  });
+
+  // ---------- jira-wait-attachments.md WP-JW2: the profile switch waitJira, off by default without a version bump ----------
+
+  test("waitJira: shipped off; a file without the field loads off and unedited; on saves as an edit; a bad value is refused", async () => {
+    expect([general.waitJira, explain.waitJira, custom.waitJira]).toEqual([false, false, false]);
+    const { file, write } = await oldConfig();
+    const strip = ({ waitJira: _, ...p }: Profile) => p;
+    for (const version of [6, PROFILES_VERSION]) {
+      write(version, [general, explain, custom].map(strip));
+      const s = setup();
+      const got = await s.get();
+      s.settings.close();
+      expect(got.profiles).toEqual([general, explain, custom]);
+      expect([got.profileEdits.general, got.profileEdits.explain]).toEqual([
+        { fields: [], newer: [] },
+        { fields: [], newer: [] },
+      ]);
+    }
+    let s = setup();
+    const on = [{ ...general, waitJira: true }, explain, { ...custom, waitJira: true }];
+    expect((await s.put({ baseUrl: fake.url, profiles: on })).status).toBe(200);
+    expect((await s.put({ baseUrl: fake.url, profiles: [{ ...general, waitJira: "yes" }, explain] })).status).toBe(400);
+    s.settings.close();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      profiles: [
+        { id: "general", waitJira: true, edited: { waitJira: shippedHash(false) } },
+        { id: "explain" },
+        { id: "perf", waitJira: true },
+      ],
+      profilesVersion: PROFILES_VERSION,
+    });
+    s = setup();
+    const got = await s.get();
+    s.settings.close();
+    expect(got.profiles).toEqual(on);
+    expect(got.profileEdits.general).toEqual({ fields: ["waitJira"], newer: [] });
   });
 
   // ---------- PROFILES_VERSION 7: a shipped profile stores only its edits ----------

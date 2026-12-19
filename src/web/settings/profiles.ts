@@ -63,6 +63,7 @@ export type Draft = {
   docs: boolean;
   languageChecks: boolean;
   jiraFamily: boolean;
+  waitJira: boolean;
   maxTurns: string;
   skills: string[];
   alwaysSkills: string[];
@@ -136,6 +137,7 @@ export function toProfiles(list: Draft[]): ProfileInput[] {
       docs: d.docs,
       languageChecks: d.languageChecks,
       jiraFamily: d.jiraFamily,
+      waitJira: d.waitJira,
       maxTurns: turns ? Number(turns) : Number.NaN,
       skills: d.skills,
       alwaysSkills: d.alwaysSkills.filter((id) => d.skills.includes(id)),
@@ -168,6 +170,7 @@ const KEYS = [
   "docs",
   "languageChecks",
   "jiraFamily",
+  "waitJira",
   "maxTurns",
   "skills",
   "alwaysSkills",
@@ -231,6 +234,7 @@ const newProfile = (id: string): ProfileInput => ({
   docs: true,
   languageChecks: true,
   jiraFamily: true,
+  waitJira: false,
   maxTurns: NEW_TURNS,
   skills: [],
   alwaysSkills: [],

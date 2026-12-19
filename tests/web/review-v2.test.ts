@@ -462,6 +462,7 @@ describe("checks and volume of a profile (spec.md sections 1.1 to 1.4)", () => {
       docs: true,
       languageChecks: true,
       jiraFamily: false,
+      waitJira: false,
       maxTurns: 100,
       skills: [],
       alwaysSkills: [],

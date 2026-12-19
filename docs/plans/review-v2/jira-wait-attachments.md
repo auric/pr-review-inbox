@@ -1,6 +1,6 @@
 # Wait for the Jira task, and include Jira attachments in PR runs
 
-Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D and WP-JW1 and WP-JA1 are built. WP-JW2, WP-JW3, and WP-JW4 are not started.
+Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D, WP-JW1, WP-JA1, and WP-JW2 are built. WP-JW3 and WP-JW4 are not started.
 
 ## 1. Facts today
 
@@ -118,6 +118,13 @@ Failing-first tests: AC-JW2, AC-JW3, AC-JW6, AC-JA2. Files: tests/context/task-f
 - `readIssue()` leaves `parentIssue` absent when the parent read is open at the deadline. A failed parent read stores null, as before. taskParents (task-file.ts:260) reads only `parent` and not `epic`, so a late epic waits for the next read of its issue.
 - `MAX_KEYS` is 10 for every run. The cap line (jobs.ts:1309) and the eval refetch (scripts/eval/refetch-tasks.ts:84) use it.
 - The rows "all keys settled" and "parents" of the run-start table are the order of jobs.ts taskTexts. WP-JW3 builds them, with the 100 s deadline and the stop text.
+
+### 6.2 What WP-JW2 gives WP-JW3 and WP-JW4
+
+- `Profile.waitJira` (dto.ts profileInput), default false. A stored profile without the field loads as false and unedited. The shipped profiles have false, so no FORMER entry and no PROFILES_VERSION bump. `profileRevision` adds "waitjira" only when the switch is on. The agent prompts and `promptVersion` do not read the field (tests/review/prompt.test.ts pins the revisions).
+- `AttachmentDto.excluded` (PR files only, absent for task files): true after the user cleared the box. The Brief box shows checked when `include`, or when `settings.autoAttachments` is on and `excluded` is false.
+- WP-JW1 and WP-JA1 already built `SettingsDto.autoAttachments`, `settingsInput.autoAttachments`, the coupling to `askAttachments` (settings.ts `autoAttachmentsOf`), and `settings.autoAttachments()` for jobs.ts.
+- WP-JW4 adds the editor control: `SHIPPED_FIELDS`, `Edit`, `valueText`, and the switch in src/web/settings/profiles.ts and ReviewProfiles.tsx. The Draft already carries `waitJira`, so a save keeps the stored value.
 
 ## 7. Open questions
 

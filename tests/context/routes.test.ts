@@ -342,6 +342,7 @@ describe("task attachments (plan r3 S-ATT)", () => {
         text: false,
         pdf: false,
         include: false,
+        excluded: false,
         downloadedAt: expect.any(Number),
       },
     });
@@ -512,6 +513,21 @@ describe("task attachments (plan r3 S-ATT)", () => {
     rmSync(join(folder(s.pr), "10100-screenshot.png"));
     expect((await s.download("10100")).status).toBe(200);
     expect(cols()).toEqual({ include: 0, excluded: 1 });
+  });
+
+  test("WP-JW2: each file answer and the task list give excluded, also after a new download of a cleared file", async () => {
+    const s = await fetched();
+    expect((await s.download("10100")).body).toMatchObject({ include: false, excluded: false });
+    const put = async (include: boolean) => (await (await s.call("PUT", `${base(s.pr)}/files/10100`, { include })).json()) as AttachmentDto;
+    expect(await put(false)).toMatchObject({ include: false, excluded: true });
+    const listed = async () =>
+      ((await (await s.call("GET", `/prs/${s.pr}/task-context`)).json()) as TaskContextDto[])[0]?.files.map((f) => [f.include, f.excluded]);
+    expect(await listed()).toEqual([[false, true]]);
+    expect((await s.download("10100")).body).toMatchObject({ include: false, excluded: true });
+    rmSync(join(folder(s.pr), "10100-screenshot.png"));
+    expect((await s.download("10100")).body).toMatchObject({ include: false, excluded: true });
+    expect(await put(true)).toMatchObject({ include: true, excluded: false });
+    expect(await listed()).toEqual([[true, false]]);
   });
 
   test("WP-JA1: the PR cap counts an automatic download that runs", async () => {

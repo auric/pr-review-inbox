@@ -1836,6 +1836,7 @@ describe("editable profiles (M4)", () => {
         docs: false,
         languageChecks: false,
         jiraFamily: false,
+        waitJira: false,
         maxTurns: 9,
         skills: [],
         alwaysSkills: [],

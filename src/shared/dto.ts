@@ -288,6 +288,7 @@ export const DEFAULT_VERIFIER: VerifierSetup = { mode: "on", model: null, effort
 // alwaysSkills: chosen skills that every run reads first. A run does not start without them. Absent in older profiles.
 // languageChecks: review runs get the checklists for the languages of the change. Absent in older profiles.
 // jiraFamily: runs of the profile add the parent and the sub-tasks of each fetched Jira issue to task.md. Absent in older profiles.
+// waitJira: a PR run waits for the Jira task text and stops without it (jira-wait-attachments.md section 2). Absent in older profiles.
 // modules, volume, verifier: absent in profiles saved before PROFILES_VERSION 5. A module ID that this version does not know drops.
 // variants: absent in older profiles. A variant name that this version does not know drops. The list keeps the VARIANTS order.
 export const profilePrompt = z.string().trim().min(1).max(MAX_NOTE);
@@ -301,6 +302,7 @@ export const profileInput = z
     docs: z.boolean(),
     languageChecks: z.boolean().default(false),
     jiraFamily: z.boolean().default(false),
+    waitJira: z.boolean().default(false),
     maxTurns: z.number().int().min(2).max(2000),
     skills: z
       .array(skillId)
@@ -1289,6 +1291,8 @@ export type AttachmentDto = {
   text: boolean;
   pdf: boolean;
   include: boolean;
+  // PR files only: the user cleared the box, so the Settings switch autoAttachments leaves the file out. Absent: a task file.
+  excluded?: boolean;
   downloadedAt: number;
   // A file of a Jira sub-task (spec.md section 6.20.3): the sub-task key. Absent: the task key.
   issue?: string;
