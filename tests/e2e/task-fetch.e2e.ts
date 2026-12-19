@@ -111,7 +111,7 @@ test("Wait for the Jira task: the switch saves; a key without text stops the run
   );
   await wait.check();
   await expect(page.locator("#profiles-status")).toHaveText("Saved. New runs use these profiles.");
-  await expect(page.locator("#profile-0-status")).toHaveText("Shipped profile. You changed: Wait for the Jira task.");
+  await expect(page.locator("#profile-0-status")).toHaveText("Shipped profile. You changed: Wait for the task.");
   // A reload keeps the settings URL, so Settings opens again with the saved value.
   await page.reload();
   await expect(wait).toBeChecked();

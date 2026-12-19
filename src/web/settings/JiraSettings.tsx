@@ -220,7 +220,7 @@ function AskSwitch({ name, runner, settings }: { name: string; runner: string; s
   );
 }
 
-// jira-wait-attachments.md section 3: on needs askAttachments off. While the question is on, the policy dialog asks first, and its
+// The wait and attachments plan, section 3: on needs askAttachments off. While the question is on, the policy dialog asks first, and its
 // confirm saves both. The server turns this switch off when askAttachments turns on.
 function AutoSwitch({ name, runner, settings }: { name: string; runner: string; settings: SettingsDto }) {
   const qc = useQueryClient();

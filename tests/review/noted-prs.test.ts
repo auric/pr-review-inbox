@@ -343,13 +343,13 @@ describe("context/noted-prs.md", () => {
       w.libRemote.url = `${w.fake.url}/scm/proj/lib.git`;
       w.libRemote.sourceUrl = w.libRemote.url;
       const started = Date.now();
-      const r = await w.read([note(1, 45)], { fetchMs: 2000 });
+      const r = await w.read([note(1, 45)], { fetchMs: 8000 });
       expect(Date.now() - started).toBeLessThan(40_000);
       expect(w.fake.requests.some((q) => q.includes("/scm/proj/lib.git/info/refs"))).toBe(true);
       expect(r?.file.text).toContain("    Raise the API.");
-      expect(r?.file.text).toContain("### Changed files: the app could not read them (the fetch took longer than 2 s).");
+      expect(r?.file.text).toContain("### Changed files: the app could not read them (the fetch took longer than 8 s).");
       expect(r?.related).toEqual([
-        { label: NOTED_LABEL, text: "PROJ/lib#45 read (0 unresolved threads, diff not read (the fetch took longer than 2 s))", warn: true },
+        { label: NOTED_LABEL, text: "PROJ/lib#45 read (0 unresolved threads, diff not read (the fetch took longer than 8 s))", warn: true },
       ]);
     },
     SLOW,

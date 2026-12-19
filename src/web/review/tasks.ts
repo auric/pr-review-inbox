@@ -179,7 +179,7 @@ export const canDownload = (r: AttachmentRow) => !r.file && r.listed && r.size <
 // Same rules as task-file.ts: runs get raster images and PDFs up to their caps, and text files. The run caps can still leave one out.
 export const includable = (f: AttachmentDto) => fileOnly(f) === null;
 
-// The box of a file. auto: the Settings switch autoAttachments (jira-wait-attachments.md section 3), which includes each PR file
+// The box of a file. auto: the Settings switch autoAttachments (the wait and attachments plan, section 3), which includes each PR file
 // that the user did not clear. A task file has no excluded mark.
 export const included = (f: AttachmentDto, auto: boolean) => f.include || (auto && f.excluded === false);
 

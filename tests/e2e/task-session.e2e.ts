@@ -192,7 +192,7 @@ test("Hold keeps the work of a building part, the confirm of Start again sends n
 
   // 3. AC-B370: the confirm of Start again closes on Esc and on Cancel, and sends nothing.
   const held = await menu(page);
-  await expect(held.getByRole("menuitem")).toHaveText(["Start this part again", "Stop"]);
+  await expect(held.getByRole("menuitem")).toHaveText(["Start this part again", "Commands of this task", "Stop"]);
   await held.getByRole("menuitem", { name: "Start this part again" }).click();
   const confirm = page.getByRole("dialog", { name: "Start your change again?" });
   await expect(confirm).toBeVisible();

@@ -396,7 +396,7 @@ export const SHIPPED_FIELDS = [
   ["volume", "Show"],
   ["docs", "Public documentation"],
   ["jiraFamily", "Parent and sub-tasks"],
-  ["waitJira", "Wait for the Jira task"],
+  ["waitJira", "Wait for the task"],
   ["skills", "Skills"],
   ["alwaysSkills", "Always use"],
   ["mcp", "MCP servers"],

@@ -645,7 +645,7 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(lhLabel).toBe("Line history");
     expect(lhHelp?.endsWith(verdictText("line-history"))).toBe(true);
     expect(verdictText("line-history")).toStartWith("Not measured.");
-    expect(verdictText("line-history")).toContain("probe P-LH");
+    expect(verdictText("line-history")).toContain("Probe P-LH2");
     for (const [, label, help] of SWITCHES) {
       expect(label.length).toBeGreaterThan(0);
       for (const s of help.split(/(?<=[.!?])\s+/)) expect(s.split(/\s+/).length).toBeLessThanOrEqual(20);
@@ -755,7 +755,7 @@ describe("shipped profile edits and Duplicate", () => {
   test("waitJira is a shipped field after the parent and sub-tasks: edit, value words, reset, and no copy", () => {
     const keys: string[] = SHIPPED_FIELDS.map(([k]) => k);
     expect(keys.indexOf("waitJira")).toBe(keys.indexOf("jiraFamily") + 1);
-    expect(fieldWords("waitJira")).toBe("wait for the Jira task");
+    expect(fieldWords("waitJira")).toBe("wait for the task");
     let list = change(toDrafts([shipped, p("perf", "Perf", { maxTurns: 100, modules: ["security"] })]), {
       act: "edit",
       i: 0,
@@ -763,7 +763,7 @@ describe("shipped profile edits and Duplicate", () => {
     });
     expect(toProfiles(list)[0]?.waitJira).toBe(true);
     expect(editedOf(list[0] as Draft, shipped)).toEqual(["waitJira"]);
-    expect(shippedStatus(["waitJira"], [])).toBe("Shipped profile. You changed: Wait for the Jira task.");
+    expect(shippedStatus(["waitJira"], [])).toBe("Shipped profile. You changed: Wait for the task.");
     expect(valueText("waitJira", shipped, names)).toBe("Off");
     expect(valueText("waitJira", { ...shipped, waitJira: true }, names)).toBe("On");
     // "Copy tools and switches" leaves it, as it leaves the parent and sub-tasks.
