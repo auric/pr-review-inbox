@@ -86,9 +86,10 @@ import type { PrRef } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { writeProblem } from "../bitbucket/errors";
 import { dataDir as defaultDataDir } from "../config";
+import { type AutoDownload, autoDownload } from "../context/pr-files";
 import { FAILED } from "../context/routes";
 import type { ContextSource } from "../context/source";
-import { type AutoRead, autoFetch, MAX_KEYS } from "../context/task-fetch";
+import { type AutoRead, autoFetch, gate, keyRows, MAX_KEYS, READS } from "../context/task-fetch";
 import { TASK_FILE, type TaskParents, taskContext, taskParents } from "../context/task-file";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -391,6 +392,12 @@ export const verifyMaxTurns = (p: Pick<Profile, "maxTurns">, blocks: number, ris
 export const DISCUSS_MAX_TURNS = 40;
 // docs/plans/review-v2/jira-context.md section 3.1: one deadline covers all Jira reads at the start of a PR run, the parent reads too.
 export const JIRA_WAIT_MS = 15_000;
+// docs/plans/review-v2/jira-wait-attachments.md section 2: the deadline when the profile waits for the task.
+export const JIRA_TASK_WAIT_MS = 100_000;
+// jira-wait-attachments.md section 3: the runs that download the Jira attachments when the Settings switch autoAttachments is on. The
+// other PR runs get the stored files.
+const DOWNLOADS: ReadonlySet<RunKind> = new Set(["review", "explain", "describe"]);
+const NO_CA = "The app cannot read the Jira CA file.";
 // docs/plans/review-v2/thorough-review.md D4: the first event seq of arm 2. run_event has no unique seq.
 const ARM_SEQ = 1_000_000;
 // spec.md section 1.6, limit hints: the time limit text of a run that "Review run time" ends. Task steps have their own time.
@@ -453,6 +460,11 @@ export type ReviewJobsOptions = {
   runnerWrap?: (r: Runner) => Runner;
   // Absent: JIRA_WAIT_MS. The tests pass a shorter wait.
   jiraWaitMs?: number;
+  // The wait of a profile that waits for the task. Absent: JIRA_TASK_WAIT_MS. The tests pass a shorter wait.
+  jiraTaskWaitMs?: number;
+  // The pauses between the reads of a key while the profile waits for the task. Absent: PAUSES_MS (task-fetch.ts). The tests pass
+  // shorter pauses.
+  jiraPausesMs?: readonly number[];
   // Absent: Settings > App > Run limits "Review run time". The tests pass a shorter time, because the setting is at least 10 minutes.
   reviewTimeMs?: number;
   // The Bitbucket reads of the variant "submodules" (docs/plans/review-v2/submodule-prs.md section 6). Absent: the forge provider. The
@@ -1271,13 +1283,19 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // docs/plans/review-v2/jira-context.md section 4.1 steps 1 to 4: the automatic task reads of a PR run. got: the result of each read
   // that ended. last: the time of the last end. Each stored result notifies, so the chips also show a result after the wait.
-  // deadline: the one timer of the task reads, the linked reads (section 3.7), and the parent reads.
+  // deadline: the one timer of the task reads, the linked reads (section 3.7), the parent reads, and the downloads. ms: its length.
+  // wait: the profile waits for the task (jira-wait-attachments.md section 2), so a key gets retries and the gate follows the wait.
   function startReads(j: Job) {
     const started = Date.now();
-    const deadline = AbortSignal.timeout(opts.jiraWaitMs ?? JIRA_WAIT_MS);
+    const wait = j.profile.waitJira && READS[j.kind] !== null;
+    const ms = wait ? (opts.jiraTaskWaitMs ?? JIRA_TASK_WAIT_MS) : (opts.jiraWaitMs ?? JIRA_WAIT_MS);
+    const deadline = AbortSignal.timeout(ms);
     const got = new Map<string, Awaited<AutoRead["done"]>>();
     let last = started;
-    const reads = autoFetch(j.db, j.pr, j.kind, settings, deadline).then((f) => ({
+    const retries = wait
+      ? { ends: started + ms, cancelled: () => j.cancelled, ...(opts.jiraPausesMs && { pausesMs: opts.jiraPausesMs }) }
+      : undefined;
+    const reads = autoFetch(j.db, j.pr, j.kind, settings, deadline, retries).then((f) => ({
       ...f,
       all: Promise.all(
         f.reads.map((r) =>
@@ -1289,11 +1307,28 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         ),
       ),
     }));
-    return { started, deadline, reads, got, last: () => last };
+    return { started, ms, wait, deadline, reads, got, last: () => last };
   }
 
-  // jira-context.md section 4.1 steps 5 to 9 and section 4.6. One deadline covers the task reads and the parent reads. Cancel ends the
-  // wait at once. A read that ends later is stored for the next run. null: Cancel came.
+  // jira-wait-attachments.md section 3: the downloads of the task files, one at a time, until signal aborts. A stored file sends no
+  // request. A download notifies the PR, so the brief shows the new file. null: no Jira source.
+  async function downloads(j: Job, signal: AbortSignal): Promise<AutoDownload | null> {
+    let jira: ContextSource | null;
+    try {
+      jira = await settings.jira();
+    } catch {
+      log(`Jira attachments of run ${j.id}: cannot read the Jira CA file.`);
+      return null;
+    }
+    if (!jira) return null;
+    const got = await autoDownload(j.db, dataDir, jira, j.pr, signal);
+    if (got.downloaded) notify(j.id, j.pr);
+    return got;
+  }
+
+  // jira-context.md section 4.1 steps 5 to 9 and section 4.6. One deadline covers the task reads, the parent reads, and the downloads.
+  // Cancel ends the wait at once. A read or a download that ends later is stored for the next run. null: Cancel came. stop: the failure
+  // text of jira-wait-attachments.md section 2, else null. auto: the Settings switch autoAttachments of this run.
   async function taskTexts(j: Job, r: ReturnType<typeof startReads>) {
     const f = await r.reads;
     if (j.cancelled) return null;
@@ -1302,6 +1337,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const late: string[] = [];
     let ms = 0;
     let parents: TaskParents | undefined;
+    let miss: ReturnType<typeof gate> = null;
+    let files: AutoDownload | null = null;
+    const auto = settings.autoAttachments();
     try {
       await within(f.all, signal).catch(() => undefined);
       // A linked read that the deadline ends gives its issue in promise jobs only. One timer turn lets that issue write its row.
@@ -1326,6 +1364,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         );
       };
       if (j.profile.jiraFamily && !j.cancelled) parents = await taskParents(j.db, j.pr, jira);
+      // jira-wait-attachments.md section 2: the gate reads the stored rows once, after the parent wait. A run that stops downloads nothing.
+      if (r.wait && !j.cancelled) miss = gate(keyRows(j.db, j.pr));
+      if (auto && !miss && DOWNLOADS.has(j.kind) && !j.cancelled) files = await downloads(j, signal);
     } finally {
       j.abort = undefined;
     }
@@ -1335,13 +1376,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.db.query(SQL.setTasks).run({ id: j.id, tasks: JSON.stringify(tasks) });
     notify(j.id);
     const used = new Map(tasks.map((t) => [t.key, t.fetchedAt]));
-    const lines = f.ca ? ["Task text: not fetched. The app cannot read the Jira CA file."] : [];
+    const lines = f.ca ? [`Task text: not fetched. ${NO_CA}`] : [];
+    const waited = `Jira did not answer in ${r.ms / 1000} s.`;
     let fetched = 0;
     for (const { key } of f.reads) {
       const g = r.got.get(key);
       const at = used.get(key);
-      if (!r.got.has(key))
-        lines.push(`Task ${key}: Jira did not answer in ${JIRA_WAIT_MS / 1000} s. The next run gets the text if it arrives.`);
+      if (!r.got.has(key)) lines.push(`Task ${key}: ${waited} The next run gets the text if it arrives.`);
       else if (g?.state === "fetched") fetched++;
       else if (g?.kind && g.state === "failed") lines.push(`Task ${key}: not fetched. ${FAILED[g.kind]}`);
       else if (g?.kind && g.state === "refreshFailed" && at !== undefined)
@@ -1350,9 +1391,21 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (f.capped.length)
       lines.push(`Tasks ${f.capped.join(", ")}: not fetched. A run fetches at most ${MAX_KEYS} tasks. Fetch more in the brief.`);
     for (const key of late) lines.push(`Parent ${key}: not read in time.`);
+    if (files?.missed) lines.push(`Attachments: ${files.missed} files not downloaded. The next run tries again.`);
     const stored = tasks.filter((t) => r.got.get(t.key)?.state !== "fetched").length;
     log(`Review run ${j.id}: task text: ${fetched} fetched, ${f.reads.length - fetched} failed, ${stored} as stored, in ${ms} ms.`);
-    return { parents, lines };
+    if (!miss) return { parents, lines, auto, stop: null };
+    // gate() gives no kind without a failed row: Jira is not set up, the CA file failed, or Jira did not answer in time.
+    const reason = miss.kind
+      ? FAILED[miss.kind]
+      : f.ca
+        ? NO_CA
+        : await settings.jira().then(
+            (s) => (s ? waited : "Set up Jira in Settings first."),
+            () => NO_CA,
+          );
+    const stop = `This profile needs the Jira task text. The run has none. Task ${miss.key}: ${reason} Start the run again, or click Fetch on the task chip. If the key is no task, skip it.`;
+    return { parents, lines, auto, stop };
   }
 
   async function steps(j: Job, pr: Heads, brief: BriefInput, held: { ws?: Workspace; twin?: Workspace }) {
@@ -1366,7 +1419,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     let ws: Workspace;
     const texts = await taskTexts(j, reading);
     if (!texts) return cancelled();
-    const { files, attachments } = taskContext(j.db, j.pr, dataDir, texts.parents);
+    if (texts.stop) return failure("process", texts.stop);
+    const { files, attachments } = taskContext(j.db, j.pr, dataDir, texts.parents, texts.auto);
     const carry = j.carry;
     const earlier = carry?.items.filter((r) => r.kind === "finding") ?? [];
     const heads = new Map(earlier.map((r) => [r.id, r as Partial<PostedFinding>]));

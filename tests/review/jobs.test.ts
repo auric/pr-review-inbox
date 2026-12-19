@@ -37,7 +37,7 @@ import {
 import { cwdName } from "../../src/server/review/claude";
 import { CONNECTOR_PREFIX } from "../../src/server/review/connectors";
 import { git, gitEnv } from "../../src/server/review/git";
-import { createReviewJobs } from "../../src/server/review/jobs";
+import { createReviewJobs, JIRA_TASK_WAIT_MS, JIRA_WAIT_MS } from "../../src/server/review/jobs";
 import { LANGUAGE_INTRO, SKIP_COMMON } from "../../src/server/review/languages";
 import { SUBMODULE_LABEL } from "../../src/server/review/submodules";
 import { type BranchRemote, fetchInto, type GitRemote, UNTRUSTED } from "../../src/server/review/workspace";
@@ -61,7 +61,7 @@ import type {
 import { displayGroup, type FindingPayload, REVIEW_PROMPT_VERSION } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, type FakeBitbucket, key, type Route, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoExplain, type FakeScenario, readRecords, statusRecordOf } from "../support/fake-claude";
-import { type FakeJira, JIRA_TOKEN, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
+import { attachmentPath, type FakeJira, JIRA_TOKEN, pngOf, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 import { lineHistory, paired } from "../support/line-history";
 import { bareRepo, gitmodules } from "../tasks/repos-fixture";
 
@@ -283,6 +283,8 @@ async function setup(
     // The CA file of the Jira settings.
     caFile?: string;
     jiraWaitMs?: number;
+    jiraTaskWaitMs?: number;
+    jiraPausesMs?: readonly number[];
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "rl-wp10-"));
@@ -368,6 +370,8 @@ async function setup(
     listTools: o.listTools ?? stubTools,
     claudeConfigDir: o.claudeConfigDir,
     jiraWaitMs: o.jiraWaitMs,
+    jiraTaskWaitMs: o.jiraTaskWaitMs,
+    jiraPausesMs: o.jiraPausesMs,
   });
   const app = createApp({ port: PORT, token: SESSION, live, settings, sync, review });
   cleanup.unshift(async () => {
@@ -2985,13 +2989,15 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
   const reply = (h: H) => () => h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body: { threads: [101] } });
   const fix = (h: H) => () => h.json<RunDto>(`/api/prs/${h.pr}/fix-run`, { body: { threads: [101] } });
 
-  // Starts a run and cancels it when its CLI process runs. task: context/task.md of the run, null when it has none.
-  async function hung(h: H, start: () => Promise<{ body: RunDto }> = h.start) {
+  // Starts a run and cancels it when its CLI process runs. task: context/task.md of the run, null when it has none. before: runs after
+  // the CLI starts, before Cancel.
+  async function hung(h: H, start: () => Promise<{ body: RunDto }> = h.start, before?: () => Promise<unknown>) {
     h.scenario({ fixture: subagentRun(), hang: true });
     const runs = () => h.calls().filter((c) => c.argv?.includes("-p"));
     const n = runs().length;
     const { body } = await start();
     expect(await waitFor(() => runs().length > n)).toBe(true);
+    await before?.();
     const file = join((runs().at(-1) as Call).cwd, "context", "task.md");
     const task = existsSync(file) ? readFileSync(file, "utf8") : null;
     const run = (await h.json<RunDetail>(`/api/runs/${body.id}`)).body.run;
@@ -3163,7 +3169,8 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
       const d = await done(h);
       expect(d.run.status).toBe("completed");
       expect(jira.count("GET", ISSUE)).toBe(1);
-      expect(jiraLines(d)).toEqual(["Task ABC-1: Jira did not answer in 15 s. The next run gets the text if it arrives."]);
+      // jira-wait-attachments.md F1: the line names the wait of the run, here the test wait.
+      expect(jiraLines(d)).toEqual(["Task ABC-1: Jira did not answer in 1 s. The next run gets the text if it arrives."]);
       expect(d.run.tasks).toEqual([]);
       release();
       const stored = () => h.db.query("SELECT 1 FROM task_context WHERE pr = $pr AND key = 'ABC-1'").get({ pr: h.pr }) !== null;
@@ -3255,6 +3262,363 @@ describe("Jira reads at the run start (jira-context.md WP-JC3)", () => {
     },
     SLOW,
   );
+
+  // docs/plans/review-v2/jira-wait-attachments.md WP-JW3: the run wiring of the profile switch "Wait for the Jira task" (waitJira) and
+  // the Settings switch "Include Jira attachments in pull request runs" (autoAttachments). Each test names the rows of the run-start
+  // table (section 2) that it covers. tests/context/task-fetch.test.ts covers each cell of retryStep(), gate(), and the due() wait column.
+  describe("wait for the task and Jira attachments (jira-wait-attachments.md WP-JW3)", () => {
+    const stopText = (k: string, reason: string) =>
+      `This profile needs the Jira task text. The run has none. Task ${k}: ${reason} Start the run again, or click Fetch on the task chip. If the key is no task, skip it.`;
+    const SHOT = attachmentPath("10100", "screenshot.png");
+    const LOG = attachmentPath("10101", "sync-worker.log");
+
+    // Turns "Wait for the Jira task" on in the general profile, the only profile after the save.
+    async function waitOn(h: H, extra: Partial<ProfileInput> = {}) {
+      const put = await h.json("/api/settings", {
+        method: "PUT",
+        body: { baseUrl: h.fake.url, profiles: [{ ...GENERAL, waitJira: true, ...extra }] },
+      });
+      expect(put.status).toBe(200);
+    }
+    // Turns "Include Jira attachments in pull request runs" on. The switch needs askAttachments off.
+    async function autoOn(h: H) {
+      const put = await h.json("/api/settings", {
+        method: "PUT",
+        body: { baseUrl: h.fake.url, askAttachments: false, autoAttachments: true },
+      });
+      expect(put.status).toBe(200);
+      expect(h.settings.autoAttachments()).toBe(true);
+    }
+    // The first GETs of path get these statuses, one each. Later GETs get the served answer.
+    function answers(jira: FakeJira, path: string, ...statuses: number[]) {
+      const route = jira.routes[key("GET", path)] as Route;
+      jira.routes[key("GET", path)] = async (req) => {
+        const status = statuses.shift();
+        if (status !== undefined) return { status, body: { errorMessages: ["The fake failed."] } };
+        return typeof route === "function" ? route(req) : route;
+      };
+    }
+    const failed = (d: RunDetail, k: string, reason: string) => {
+      expect(d.run).toMatchObject({ status: "failed", errorKind: "process", errorText: stopText(k, reason) });
+    };
+    // The fetch time of the stored text of k. 0: no text.
+    const fetchedAt = (h: H, k: string) =>
+      (h.db.query("SELECT fetched_at FROM task_context WHERE pr = $pr AND key = $k").get({ pr: h.pr, k }) as { fetched_at: number } | null)
+        ?.fetched_at ?? 0;
+    const fileLines = (d: RunDetail) => (d.run.summary?.coverage.notChecked ?? []).filter((l) => l.startsWith("Attachments: "));
+
+    test("the waits: 15 s without the switch, 100 s with it", () => {
+      expect([JIRA_WAIT_MS, JIRA_TASK_WAIT_MS]).toEqual([15_000, 100_000]);
+    });
+
+    test(
+      "AC-JW2, rows read, pause, read, settled: 503, 503, then 200 give 3 issue GETs and the text; the switch uses its own deadline",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        answers(jira, ISSUE, 503, 503);
+        // The first pause is longer than jiraWaitMs. It fits only in the deadline of the switch.
+        const h = await setup({ jira: jira.url, jiraWaitMs: 200, jiraPausesMs: [600, 50] });
+        await waitOn(h);
+        const r = await hung(h);
+        expect(jira.count("GET", ISSUE)).toBe(3);
+        expect(r.task).toContain("## Task ABC-1: Summary of ABC-1");
+        expect(r.run.tasks).toEqual([{ key: "ABC-1", fetchedAt: fetchedAt(h, "ABC-1") }]);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW3, rows read at the deadline, gate to stopped: Jira hangs, the run fails with the stop text, and no CLI starts; the late text goes to the next run",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        const h = await setup({ jira: jira.url, jiraTaskWaitMs: 1500 });
+        await waitOn(h);
+        const release = hold(jira, ISSUE);
+        const d = await done(h);
+        failed(d, "ABC-1", "Jira did not answer in 1.5 s.");
+        expect(d.run.tasks).toEqual([]);
+        expect(h.runCall()).toBeUndefined();
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        release();
+        expect(await waitFor(() => fetchedAt(h, "ABC-1") > 0)).toBe(true);
+        const next = await hung(h);
+        expect(next.task).toContain("## Task ABC-1: Summary of ABC-1");
+        expect(jira.count("GET", ISSUE)).toBe(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW4, rows read to settled (no retry kind), gate to stopped: not_found gives one GET and the stop after the tasks_json update; no download; Skip lets the next run start",
+      async () => {
+        const jira = fakeJira("ABC-2");
+        const h = await setup({ jira: jira.url });
+        // A settings save starts a new pass over the PR texts that writes the pr_task rows again. The description keeps ABC-2.
+        h.db.query("UPDATE pull_request SET description = description || ' ABC-2' WHERE id = $pr").run({ pr: h.pr });
+        taskKey(h, "ABC-2", 1);
+        await waitOn(h);
+        await autoOn(h);
+        const d = await done(h);
+        const reason = "Jira has no such issue, or the token may not see it.";
+        failed(d, "ABC-1", reason);
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        // The insert held the rows of the start, without a text. The update before the stop holds the text that this run read.
+        expect(d.run.tasks).toEqual([{ key: "ABC-2", fetchedAt: fetchedAt(h, "ABC-2") }]);
+        expect(h.runCall()).toBeUndefined();
+        expect([jira.count("GET", SHOT), jira.count("GET", LOG)]).toEqual([0, 0]);
+        // due() wait column, "failed, sticky error": no read, and the gate stops the run again.
+        failed(await done(h), "ABC-1", reason);
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        expect((await h.call(`/api/prs/${h.pr}/task-context/ABC-1`, { method: "DELETE" })).status).toBe(204);
+        const skipped = await done(h);
+        expect(skipped.run.status).toBe("completed");
+        expect(jira.count("GET", ISSUE)).toBe(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW5, row read to settled at attempt 3, gate to run: a stored text and a failed refresh give 3 reads, and the run goes on with the refresh line",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        jira.routes[key("GET", ISSUE)] = { status: 500, body: { errorMessages: ["The server failed."] } };
+        const h = await setup({ jira: jira.url, jiraPausesMs: [20, 20] });
+        await waitOn(h);
+        const at = Date.now() - 6 * 60_000;
+        text(h, "ABC-1", at);
+        const d = await done(h);
+        expect(d.run.status).toBe("completed");
+        expect(jira.count("GET", ISSUE)).toBe(3);
+        expect(jiraLines(d)).toEqual([
+          `Task ABC-1: the run used the text fetched ${new Date(at).toISOString()}. The refresh failed. Jira failed to answer.`,
+        ]);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW6, due() wait column, failed with another error: a run less than 5 min after a timeout reads Jira again only with the switch",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        const h = await setup({ jira: jira.url });
+        h.db
+          .query("INSERT INTO task_fetch (pr, key, state, kind, at) VALUES ($pr, 'ABC-1', 'failed', 'timeout', $at)")
+          .run({ pr: h.pr, at: Date.now() - 60_000 });
+        expect((await done(h)).run.status).toBe("completed");
+        expect(jira.count("GET", ISSUE)).toBe(0);
+        await waitOn(h);
+        expect((await hung(h)).task).toContain("## Task ABC-1: Summary of ABC-1");
+        expect(jira.count("GET", ISSUE)).toBe(1);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW7, row any to cancelled: Cancel during a pause ends the run at once, and no read starts after the pause",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        jira.routes[key("GET", ISSUE)] = { status: 503, body: { errorMessages: ["Busy."] } };
+        const PAUSE = 5000;
+        const h = await setup({ jira: jira.url, jiraPausesMs: [PAUSE] });
+        await waitOn(h);
+        h.scenario({ fixture: subagentRun() });
+        const { lines } = await logged(async () => {
+          const { body } = await h.start();
+          expect(await waitFor(() => jira.count("GET", ISSUE) === 1)).toBe(true);
+          const paused = Date.now();
+          // The auth check runs beside the read. Cancel comes after the check ends, while the run waits in the pause.
+          const checked = async () => (await h.json<MetaDto>("/api/meta")).body.runner.check !== null;
+          const end = Date.now() + 10_000;
+          while (!(await checked()) && Date.now() < end) await Bun.sleep(25);
+          expect(await checked()).toBe(true);
+          const t = Date.now();
+          expect(t - paused).toBeLessThan(PAUSE);
+          expect((await h.call(`/api/runs/${body.id}/cancel`, { method: "POST" })).status).toBe(202);
+          const d = await h.finish(body.id);
+          expect(d.run.status).toBe("cancelled");
+          expect(Date.now() - t).toBeLessThan(PAUSE / 2);
+          expect(h.runCall()).toBeUndefined();
+          await Bun.sleep(paused + PAUSE + 1000 - Date.now());
+        });
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        // Cancel came in the wait, so the run wrote no task text line.
+        expect(textLog(lines)).toEqual([]);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JW8, gate reasons: no Jira settings or a CA file error stop a key without text; a key with text goes on; a PR without keys never stops",
+      async () => {
+        const none = await setup();
+        await waitOn(none);
+        failed(await done(none), "ABC-1", "Set up Jira in Settings first.");
+        expect(none.runCall()).toBeUndefined();
+        text(none, "ABC-1", Date.now() - 6 * 60_000);
+        const goes = await done(none);
+        expect(goes.run.status).toBe("completed");
+        expect(jiraLines(goes)).toEqual([]);
+
+        const jira = fakeJira("ABC-1");
+        const ca = await setup({ jira: jira.url, caFile: join(DERIVED, "missing-ca.pem") });
+        await waitOn(ca);
+        failed(await done(ca), "ABC-1", "The app cannot read the Jira CA file.");
+        ca.db.query("DELETE FROM pr_task WHERE pr = $pr").run({ pr: ca.pr });
+        const keyless = await done(ca);
+        expect(keyless.run.status).toBe("completed");
+        expect(jiraLines(keyless)).toEqual([]);
+        expect(jira.requests).toEqual([]);
+      },
+      SLOW,
+    );
+
+    test(
+      "row read to settled with no time left: a pause that ends after the deadline ends the reads, and the stop names the failed kind",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        jira.routes[key("GET", ISSUE)] = { status: 503, body: { errorMessages: ["Busy."] } };
+        const h = await setup({ jira: jira.url, jiraTaskWaitMs: 1000, jiraPausesMs: [5000] });
+        await waitOn(h);
+        const t = Date.now();
+        failed(await done(h), "ABC-1", "Jira is busy. Try again later.");
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        expect(Date.now() - t).toBeLessThan(5000);
+      },
+      SLOW,
+    );
+
+    test(
+      "rows parents to gate, gate to run: a parent at the deadline stays best effort; a stored text past the deadline names the wait of the switch",
+      async () => {
+        const jira = fakeJira();
+        jira.addSubtaskSet();
+        const h = await setup({ jira: jira.url, jiraWaitMs: 200, jiraTaskWaitMs: 1000 });
+        await waitOn(h, { jiraFamily: true });
+        text(h, "ABC-1", Date.now(), { parent: SUBTASK_PARENT });
+        hold(jira, `/rest/api/2/issue/${SUBTASK_PARENT}`);
+        const d = await done(h);
+        expect(d.run.status).toBe("completed");
+        expect(jiraLines(d)).toEqual([`Parent ${SUBTASK_PARENT}: not read in time.`]);
+
+        const other = fakeJira("ABC-1");
+        const s = await setup({ jira: other.url, jiraWaitMs: 200, jiraTaskWaitMs: 1500 });
+        await waitOn(s);
+        text(s, "ABC-1", Date.now() - 6 * 60_000);
+        hold(other, ISSUE);
+        const late = await done(s);
+        expect(late.run.status).toBe("completed");
+        expect(jiraLines(late)).toEqual(["Task ABC-1: Jira did not answer in 1.5 s. The next run gets the text if it arrives."]);
+      },
+      SLOW,
+    );
+
+    test(
+      "AC-JA1 to AC-JA4: a review downloads each file once and notifies the PR; Ask and discuss download nothing and get the stored files; a cleared box stays out",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        const h = await setup({ jira: jira.url });
+        const files = () => [jira.count("GET", SHOT), jira.count("GET", LOG)];
+        const first = await done(h);
+        expect(first.run.status).toBe("completed");
+        expect(files()).toEqual([0, 0]);
+        await autoOn(h);
+        const asked = await hung(h, ask(h));
+        expect(asked.task).toContain("screenshot.png: 2048 bytes, image/png. Not downloaded.");
+        expect(files()).toEqual([0, 0]);
+
+        // jobs.ts sends its notifies at most each 500 ms. The wait lets the notify of the Ask end go first.
+        await Bun.sleep(1000);
+        const n = h.sent.length;
+        // The run start notifies the PR. The text is fresh, so the run reads no issue. The only other notify of the PR before Cancel comes
+        // from the download.
+        const named = () => h.sent.slice(n).filter((s) => s.event === "changed" && !!s.data.prs?.includes(h.pr)).length >= 2;
+        const review = await hung(h, h.start, async () => expect(await waitFor(named, 3000)).toBe(true));
+        expect(files()).toEqual([1, 1]);
+        expect(review.task).toContain("screenshot.png: 2048 bytes, image/png. Included as ./attachments/10100.png.");
+        expect(review.task).toContain("sync-worker.log: 512 bytes, text/plain. Included as ./attachments/10101.txt.");
+
+        expect((await hung(h)).task).toContain("Included as ./attachments/10100.png.");
+        expect((await hung(h, ask(h))).task).toContain("Included as ./attachments/10100.png.");
+        const finding = first.items.find((i) => i.kind === "finding");
+        const talk = await hung(h, () => h.json<RunDto>(`/api/items/${finding?.id}/discuss`, { body: { message: "Why?", revision: 0 } }));
+        expect(talk.start.kind).toBe("discuss");
+        expect(talk.task).toContain("Included as ./attachments/10100.png.");
+        expect(files()).toEqual([1, 1]);
+
+        const put = await h.json(`/api/prs/${h.pr}/task-context/ABC-1/files/10100`, { method: "PUT", body: { include: false } });
+        expect(put.status).toBe(200);
+        const cleared = await hung(h);
+        expect(cleared.task).toContain("screenshot.png: 2048 bytes, image/png. Not included.");
+        expect(cleared.task).toContain("Included as ./attachments/10101.txt.");
+        expect(files()).toEqual([1, 1]);
+      },
+      SLOW,
+    );
+
+    test(
+      "run kinds: Ask, reply, and Fix stop as a review does; Explain downloads the files, and reply and Fix download nothing",
+      async () => {
+        const author = (h: H) => h.db.query("UPDATE pull_request SET my_role = 'AUTHOR' WHERE id = $pr").run({ pr: h.pr });
+        const none = await setup();
+        author(none);
+        await waitOn(none);
+        for (const start of [ask(none), reply(none), fix(none)]) {
+          const { body } = await start();
+          const d = await none.finish(body.id);
+          expect(d.run.kind).toBe(body.kind);
+          failed(d, "ABC-1", "Set up Jira in Settings first.");
+        }
+        expect(none.runCall()).toBeUndefined();
+
+        const jira = fakeJira("ABC-1");
+        const h = await setup({ jira: jira.url });
+        author(h);
+        await autoOn(h);
+        const files = () => [jira.count("GET", SHOT), jira.count("GET", LOG)];
+        for (const start of [reply(h), fix(h)]) await hung(h, start);
+        expect(jira.count("GET", ISSUE)).toBe(1);
+        expect(files()).toEqual([0, 0]);
+        await h.brief(NOTE, "explain");
+        const explain = await hung(h);
+        expect(explain.start.kind).toBe("explain");
+        expect(files()).toEqual([1, 1]);
+        expect(explain.task).toContain("Included as ./attachments/10100.png.");
+      },
+      SLOW,
+    );
+
+    test(
+      "the run caps and the deadline: a review downloads at most 20 images; a download at the deadline gives the line and goes to the next run",
+      async () => {
+        const jira = fakeJira("ABC-1");
+        const shots = Array.from({ length: 20 }, (_, i) => ({ id: `${20_000 + i}`, filename: `shot-${i}.png` }));
+        for (const s of shots) jira.attach("ABC-1", { ...s, mimeType: "image/png", body: pngOf(100) });
+        const h = await setup({ jira: jira.url });
+        await autoOn(h);
+        await hung(h);
+        // The fixture image comes first, so the last listed image passes the cap of 20.
+        expect(shots.map((s) => jira.count("GET", attachmentPath(s.id, s.filename)))).toEqual([...shots.slice(1).map(() => 1), 0]);
+        expect([jira.count("GET", SHOT), jira.count("GET", LOG)]).toEqual([1, 1]);
+
+        const other = fakeJira("ABC-1");
+        const s = await setup({ jira: other.url, jiraWaitMs: 1500 });
+        await autoOn(s);
+        const release = hold(other, SHOT);
+        const d = await done(s);
+        expect(d.run.status).toBe("completed");
+        expect(fileLines(d)).toEqual(["Attachments: 2 files not downloaded. The next run tries again."]);
+        expect([other.count("GET", SHOT), other.count("GET", LOG)]).toEqual([1, 0]);
+        release();
+        const stored = () => s.db.query("SELECT 1 FROM task_attachment WHERE pr = $pr AND att_id = '10100'").get({ pr: s.pr }) !== null;
+        expect(await waitFor(stored)).toBe(true);
+        const next = await hung(s);
+        expect([other.count("GET", SHOT), other.count("GET", LOG)]).toEqual([1, 1]);
+        expect(next.task).toContain("Included as ./attachments/10100.png.");
+        expect(next.task).toContain("Included as ./attachments/10101.txt.");
+      },
+      SLOW,
+    );
+  });
 });
 
 // docs/plans/review-v2/line-history.md sections 2.5 and 4.2 (AC-LH17 to AC-LH19): the opt-in variant "line-history". verify.test.ts,

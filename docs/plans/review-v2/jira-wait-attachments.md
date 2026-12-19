@@ -1,6 +1,6 @@
 # Wait for the Jira task, and include Jira attachments in PR runs
 
-Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D, WP-JW1, WP-JA1, and WP-JW2 are built. WP-JW3 and WP-JW4 are not started.
+Status: designed on 2026-12-18. User answers of 2026-12-18: question 1 yes (a stored copy counts); question 2: read every key the PR names (raise MAX_KEYS from 3 to a safety cap of 10, task-fetch.ts:17), and with the switch on every read key must have text; question 3 yes (Settings > Jira). Question 4 (numbers) uses the recommended values. WP-JW-D, WP-JW1, WP-JA1, WP-JW2, and WP-JW3 are built. WP-JW4 is not started.
 
 ## 1. Facts today
 
@@ -125,6 +125,13 @@ Failing-first tests: AC-JW2, AC-JW3, AC-JW6, AC-JA2. Files: tests/context/task-f
 - `AttachmentDto.excluded` (PR files only, absent for task files): true after the user cleared the box. The Brief box shows checked when `include`, or when `settings.autoAttachments` is on and `excluded` is false.
 - WP-JW1 and WP-JA1 already built `SettingsDto.autoAttachments`, `settingsInput.autoAttachments`, the coupling to `askAttachments` (settings.ts `autoAttachmentsOf`), and `settings.autoAttachments()` for jobs.ts.
 - WP-JW4 adds the editor control: `SHIPPED_FIELDS`, `Edit`, `valueText`, and the switch in src/web/settings/profiles.ts and ReviewProfiles.tsx. The Draft already carries `waitJira`, so a save keeps the stored value.
+
+### 6.3 What WP-JW3 gives WP-JW4
+
+- jobs.ts reads `profile.waitJira` and `settings.autoAttachments()` at each PR run start. The UI needs no new API.
+- A stopped run has `errorKind` "process" and the stop text of section 2 as `errorText`. The run line shows "Failed. <text>".
+- The `createReviewJobs` options `jiraTaskWaitMs` and `jiraPausesMs` shorten the wait and the pauses. The e2e server can pass them for the stop line test.
+- The gate runs before the downloads, so a run that stops downloads nothing. A download notifies the PR, as the Download route does, so the Brief lists the new files.
 
 ## 7. Open questions
 
