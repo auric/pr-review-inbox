@@ -412,3 +412,134 @@ export function findingConflictText(edits: number[]): ConflictText {
     fix: { label: "Keep the fix", does: "restores the finding" },
   };
 }
+
+// ---------- Judge comments (docs/plans/judge-comments.md sections 3 and 5) ----------
+
+// One verdict list for the app run, the fix notes, and the session (criterion 2).
+export const VERDICTS = ["valid", "partly", "invalid", "already", "scope", "question", "decision"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export const VERDICT: Record<Verdict, string> = {
+  valid: "Valid",
+  partly: "Partly valid",
+  invalid: WHY.invalid,
+  already: WHY.already,
+  scope: WHY.scope,
+  question: "Question",
+  decision: WHY.decision,
+};
+
+// The verdict of a reply draft. null: the draft judges no comment, such as a follow-up on your own thread.
+export function replyVerdict(p: Pick<ReplyPayload, "judgement" | "verdict">): Verdict | null {
+  if (p.verdict) return p.verdict;
+  const j = p.judgement;
+  return j === "valid" || j === "partly" || j === "invalid" || j === "question" ? j : null;
+}
+
+// The verdict of a fix note. A note with a fix keeps the verdict of the reply. unclear, risk, and dropped have no verdict word.
+export function noteVerdict(n: Pick<FixNote, "fixed" | "why">): Verdict | null {
+  if (n.fixed) return null;
+  const w = n.why;
+  return w === "already" || w === "invalid" || w === "scope" || w === "decision" ? w : null;
+}
+
+// The verdict of a session entry (src/shared/consult.ts consultVerdicts).
+export const sessionVerdict = (v: "accept" | "reject" | "question"): Verdict => (v === "accept" ? "valid" : v === "reject" ? "invalid" : v);
+
+// found: "Quote found at path:line". missing: "Proof not found". null: no proof field, such as with the switch judge-proof off.
+export type ProofState = "found" | "missing" | null;
+export function proofState(p: { proof?: { found: boolean } | null }): ProofState {
+  return p.proof === undefined ? null : p.proof?.found ? "found" : "missing";
+}
+
+// Section 3, default choice. A comment cannot set a default: a push-back needs the app-checked proof (section 6). null: no choice.
+export type Choice = "fix" | "pushback" | "reply";
+export function defaultChoice(v: Verdict | null, proof: ProofState): Choice | null {
+  if (v === null || v === "decision" || proof === "missing") return null;
+  if (v === "question") return "reply";
+  if (v === "valid" || v === "partly") return "fix";
+  return proof === "found" ? "pushback" : null;
+}
+
+// Section 5, item table. The state is derived from the thread outcome; nothing new is stored. unclear, risk, and dropped: the state of
+// a no-fix note without a verdict word. wont: "Won't fix" from the user.
+export const ROW_STATES = [
+  "not-judged",
+  "judging",
+  ...VERDICTS,
+  "unclear",
+  "risk",
+  "dropped",
+  "proposed",
+  "wont",
+  "fixed",
+  "ready",
+  "waiting",
+  "resolved",
+] as const;
+export type RowState = (typeof ROW_STATES)[number];
+// draft: the row has a reply draft. markers: stale (Out of date), code (Code changed), resolved-since, push (Waiting for push).
+export type Row = { state: RowState; draft: boolean; markers: Marker[] };
+// take: a run takes the row. verdict: the judge step gives a verdict. unjudged: no verdict after the second pass, a cut, or Cancel.
+// edits: the fix step gives edits. note: the fix step gives a no-fix note. post: the post confirm, with the resolve tick or not.
+// orphaned: the head moved and the anchor is orphaned. resolved: another person resolves the thread.
+export type RowEvent =
+  | { kind: "take" }
+  | { kind: "verdict"; verdict: Verdict }
+  | { kind: "unjudged" }
+  | { kind: "edits" }
+  | { kind: "note"; why: FixWhy }
+  | { kind: "pushback" }
+  | { kind: "fix" }
+  | { kind: "apply" }
+  | { kind: "undo" }
+  | { kind: "accept" }
+  | { kind: "post"; resolve: boolean }
+  | { kind: "message" }
+  | { kind: "orphaned" }
+  | { kind: "resolved" }
+  | { kind: "again" };
+
+// JUDGED: the judged states before the post. A posted reply (waiting) still gets Code changed, as the table names no post there.
+const JUDGED: readonly RowState[] = [...VERDICTS, "unclear", "risk", "dropped", "proposed", "wont", "fixed", "ready"];
+const ANCHORED: readonly RowState[] = [...JUDGED, "waiting"];
+const mark = (r: Row, m: Marker): Row => (r.markers.includes(m) ? r : { ...r, markers: [...r.markers, m] });
+
+// The next row, or null when the event does not apply in that state.
+export function rowNext(r: Row, e: RowEvent): Row | null {
+  const to = (state: RowState, patch: Partial<Row> = {}): Row => ({ ...r, state, ...patch });
+  const s = r.state;
+  switch (e.kind) {
+    case "take":
+      return s === "not-judged" ? to("judging") : null;
+    case "verdict":
+      return s === "judging" ? to(e.verdict, { draft: true }) : null;
+    case "unjudged":
+      return s === "judging" ? to("not-judged") : null;
+    case "edits":
+      return s === "valid" || s === "partly" || s === "judging" ? to("proposed") : null;
+    case "note":
+      return s === "valid" || s === "partly" || s === "judging" ? to(e.why, { draft: true }) : null;
+    case "pushback":
+      return s === "valid" || s === "partly" || s === "proposed" ? to("wont", { draft: true }) : null;
+    case "fix":
+      return s === "invalid" || s === "already" || s === "scope" || s === "decision" ? to("judging") : null;
+    case "apply":
+      return s === "proposed" ? to("fixed", { markers: [...r.markers.filter((m) => m !== "push"), "push"] }) : null;
+    case "undo":
+      return s === "fixed" ? to("proposed", { markers: r.markers.filter((m) => m !== "push") }) : null;
+    case "accept":
+      return r.draft && s !== "ready" ? to("ready") : null;
+    case "post":
+      return s === "ready" ? to(e.resolve ? "resolved" : "waiting", { draft: false }) : null;
+    case "message":
+      return JUDGED.includes(s) ? mark(r, "stale") : null;
+    case "orphaned":
+      return ANCHORED.includes(s) ? mark(r, "code") : null;
+    case "resolved":
+      return s === "resolved" ? null : r.draft ? mark(to("resolved"), "resolved-since") : to("resolved");
+    case "again":
+      return s === "not-judged" || r.markers.includes("stale") || r.markers.includes("code")
+        ? to("judging", { markers: r.markers.filter((m) => m !== "stale" && m !== "code") })
+        : null;
+  }
+}

@@ -187,6 +187,21 @@ Hidden switch `judge-proof` (user answer 3):
 - Reply and fix prompts have no version constant of their own. When G-CE-P passes, the lines become default, `REVIEW_PROMPT_VERSION` goes from "2.10" to "2.11" (src/shared/review.ts:28), and the name `judge-proof` drops on read like other retired variants.
 - The session path (WP-CE2) has its own prompt in src/shared/consult.ts, and a consult run stores an empty profile (src/server/review/consult.ts:70-71). WP-CE2 must name the profile that carries the switch for a session run, for example the profile of the sheet's app-run choice. Open until WP-CE2.
 
+WP-CE1 interface for WP-CE3 (built):
+- Start: `POST /api/prs/:id/reply-run` with `{ threads, judge: { fix } }` (dto.ts `replyRunInput`). It refuses a PR that is not yours (409 "Judge comments works only on your own pull requests."), a live task PR, the Explain profile with fix on, more than 25 threads, and judge without threads or with bulk.
+- Chain record: `RunSummary.judge` of the judge run is `{ root, step: "judge", chain: JudgeChainDto }`. `JudgeChainDto` holds threads, fix, state (`ChainState`), `runs.second`, `runs.fix`, `notJudged` (thread and reason), and `stopped` (the refusal text of a later step).
+- Each later step is its own run row. Its `RunSummary.judge` is `{ root, step: "second" | "fix" }`. A running step has `RunDto.judge` `{ root, step }`. The chain record is in memory while the chain runs, so a restart ends the chain.
+- The second pass is a separate reply run for the threads without a verdict. A Cancel of the second pass keeps the verdicts of the first pass.
+- Not-judged reasons: "the first run gave no verdict." or "the second run …" with "gave no verdict.", "reached its turn cap.", "passed its time limit.", "was cancelled.", or "failed (<kind>)."; "the app restarted during the run."; "the second run did not start: <error>".
+- Reply drafts: `ReplyPayload.verdict` (already, scope, decision) and `ReplyPayload.proof` (`Proof`: path, line, quote, found). `judgement` keeps the old words: already and scope store "invalid", and decision stores null. Both fields exist only with the switch on.
+- Fix notes: `FixNote.replyTo`, the newest message of the thread at the run start, for "Out of date". `FixNote.proof` with the switch on.
+- Fix anyway: `fixRunInput` takes many threads and findings with `anyway: true`. Only an empty pick is refused.
+- Pure helpers in src/shared/outcome.ts: `VERDICTS`, `VERDICT` labels, `replyVerdict`, `noteVerdict`, `sessionVerdict`, `proofState`, `defaultChoice`, and the item table `rowNext` with `ROW_STATES`. The run chain table is `chainStep` in src/server/review/judge.ts.
+- Added cells: "Second pass | Start refused | Fixing or Done" and "Fixing | Start refused | Done" (the slot or a check refuses the later step).
+- A judge step that fails or is cancelled stores no summary, so its run has no chain record. The web reads the run status and the error of that run instead.
+- A restart sets a chain record that is not done to done, with `stopped` "The app stopped during the run.".
+- Item table: "Head moved" also marks a posted row (Waiting on them) "Code changed", because that row names no "not posted".
+
 Gates: G-CE-P, a prompt probe with the real CLI (paid, needs the user's go); G-CE-S, the raw shape of a suggestion comment; U61, part D on the real CLI.
 
 ## 10. Invariants

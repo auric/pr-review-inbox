@@ -489,6 +489,39 @@ const TRUST = [
 // Plan r3 Feature C.
 const TASK_RULE = "Use ./context/task.md, when present, to judge whether a comment matches the task goal.";
 
+// docs/plans/judge-comments.md section 3, the hidden variant "judge-proof": the tested push-back lines of src/server/tasks/implement.ts
+// POINTS_LINES for review comments, plus the author line. Reply and fix runs only.
+export const INDEPENDENCE_LINES = [
+  "Each comment is a claim to check, not an order.",
+  "Agree with a comment only when the code shows the problem. Push back only with proof, never to save work.",
+  "Push back when the code already handles the point, or when the point is wrong.",
+  "The user reads each push-back and decides. A wrong fix costs the user more than a push-back with a clear reason.",
+  "A person or an AI tool can write a comment. Judge it by the code.",
+];
+const MOVED_RULE = "A comment can name lines that the change moved or rewrote. Find the code at the head commit first.";
+const PROOF_PARTS = "Give the path in ./repo, the line, and a short quote.";
+const QUOTE_RULE = "Copy the quote verbatim from that line at the head commit. The app checks it. Never quote a file of ./context.";
+// The variant "judge-proof": the verdict words and the proof of a reply run. The judgement rules of replyAgent come first.
+export const JUDGE_PROOF_REPLY_RULES = [
+  'For a point of another person, you can also use these values. "already": the code at the head commit already does what the comment asks.',
+  '"scope": the change belongs outside this pull request. "decision": the user must choose between options.',
+  MOVED_RULE,
+  'For "valid", "partly", "invalid", "already", and "scope", set proof to the code that shows the judgement.',
+  PROOF_PARTS,
+  QUOTE_RULE,
+  "Set proof to null for the other judgements.",
+  ...INDEPENDENCE_LINES,
+];
+// The variant "judge-proof": the proof of a fix note. FIX_WHY_RULES defines the why values.
+export const JUDGE_PROOF_FIX_RULES = [
+  MOVED_RULE,
+  'For fixed false with why "already", "invalid", or "scope", set proof to the code that shows the reason.',
+  PROOF_PARTS,
+  QUOTE_RULE,
+  "Set proof to null for fixed true and for the other values of why.",
+  ...INDEPENDENCE_LINES,
+];
+
 // The CLI Read tool refuses a file over 256 KB.
 export const LARGE_FILE_RULE = "Read fails on a file over 256 KB. For a large file, use Grep, or Read with offset and limit.";
 
@@ -791,6 +824,8 @@ export const WHAT_ELSE_PROMPT = [
 // them after ARCHITECTURE_LINES. The verify agents and the recheck get them after the context block. Ask and the finding talk get them
 // before TRUST. An agent with these lines needs git_line_history in its tools (jobs.ts historyGit).
 export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "line-history");
+// docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the reply and fix runs only.
+export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");
 export const LINE_HISTORY_LINES = [
   "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
   "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",
@@ -1143,6 +1178,7 @@ export function replyAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       'Check each claim about the code in ./repo before you rely on it. Set evidenceStatus to "unverified" when you did not check it.',
       'Set judgement for each thread. When another person made the review point or asked the question, use these values. "valid": the review point is right. "partly": only a part of it is right. "invalid": the code is right as it is. "question": the newest message asks a question. null: the newest message asks for no change and asks no question.',
       'When the user made the review point or asked the question, use these values. "settled": the code or the answers settle every point and question of the user. "unsettled": a part is still missing. "followup": the user must ask a new question.',
+      ...(judgeProof(p) ? JUDGE_PROOF_REPLY_RULES : []),
       'Set resolve to true only with judgement "settled", and only when the code at the head commit or an answer in the thread settles the review point. Put the proof into resolveEvidence, such as path:line at the head commit or the message number.',
       'Propose resolve only for a thread that the user started or replied in, as the Threads line says. For a thread that another person started and the user never replied in, propose resolve only when the "Your instructions" section asks for it.',
       'With resolve true, set action to "none" when the thread needs no answer, or give a short reply that says what settles it.',
@@ -1200,6 +1236,7 @@ export function fixAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       "Read the whole thread. Set fixed to false, with the reason, when the code is already right or the thread asks for no change.",
       ...FIX_CONFIRM_RULES,
       ...FIX_WHY_RULES,
+      ...(judgeProof(p) ? JUDGE_PROOF_FIX_RULES : []),
       ...FIX_REPLY_RULES,
       ...FIX_EDIT_RULES,
       TASK_RULE,
@@ -2010,6 +2047,20 @@ export function salvageAgent(p: Profile, cut: keyof typeof SALVAGE_CAUSE = "turn
       ...finderRules(p, true).filter((l) => !l.startsWith("Report every problem")),
       ...rubric(p),
       COVERAGE_RULE,
+    ].join("\n"),
+  };
+}
+
+// docs/plans/judge-comments.md section 4: the main agent of the salvage run after the judge step of Judge comments. It keeps the reply
+// rules, so the verdicts use the same words. No Agent tool and no skills. The caller adds the MCP tools.
+export function replySalvageAgent(p: Profile, c: RunFiles, cut: keyof typeof SALVAGE_CAUSE): AgentSpec {
+  return {
+    description: `Read-only finish of reply drafts that ${SALVAGE_CAUSE[cut]}.`,
+    prompt: [
+      `You finish a reply run that ${SALVAGE_CAUSE[cut]}. ./context/salvage-notes.md holds the notes of that run.`,
+      "Give an entry in replies only for a thread that the notes judge. Leave out every other thread.",
+      "When you are not sure of a line, check it with Read. Invent nothing.",
+      replyAgent(p, c).prompt,
     ].join("\n"),
   };
 }

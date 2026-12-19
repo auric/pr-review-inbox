@@ -201,11 +201,13 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
 export const CRITIC_LINE = "This is a quick first review. Report only problems in the lines that this change adds.";
 
 // The key of a run for seq: the schema kind, "critic" for a critic run, and for an implement run "implement:<mode>" from the "- Mode:"
-// line of its stdin.
+// line of its stdin. A reply run is "reply" and a fix run is "fix", with or without the variant "judge-proof".
 export function callKey(argv: string[], stdin: string): string | null {
   const at = argv.indexOf("--json-schema");
   if (!argv.includes("-p") || at < 0) return null;
-  const kind = schemaKind(JSON.parse(argv[at + 1] ?? "null")?.properties ?? {});
+  const props = JSON.parse(argv[at + 1] ?? "null")?.properties ?? {};
+  const kind = schemaKind(props);
+  if (kind === null) return props.replies ? "reply" : props.edits && props.threads ? "fix" : null;
   if (kind === "review" && stdin.includes(CRITIC_LINE)) return "critic";
   if (kind !== "implement") return kind;
   return `implement:${/^- Mode: (\w+)$/m.exec(stdin)?.[1] ?? "?"}`;

@@ -381,7 +381,14 @@ describe("thread selection and refusals", () => {
       expect(d.items).toEqual([]);
       expect(h.runCalls()[0]?.stdin).toContain("\nFix threads: 101 (comment 103), 201 (comment 201), 901 (comment 901)\n");
       // The echo gives fixed:false and no edit for each thread.
-      expect((await h.fixes())[0]?.threads).toEqual([101, 201, 901].map((t) => note(t, "Echo", false)));
+      // docs/plans/judge-comments.md section 4: the app sets replyTo, the newest message of the thread at the run start.
+      expect((await h.fixes())[0]?.threads).toEqual(
+        [
+          [101, 103],
+          [201, 201],
+          [901, 901],
+        ].map(([t, at]) => ({ ...note(t as number, "Echo", false), replyTo: at })),
+      );
     },
     SLOW,
   );
@@ -421,13 +428,12 @@ describe("thread selection and refusals", () => {
   });
 
   test(
-    "Fix anyway: one target only; the prompt asks for edits, and the run key differs from a plain run (docs/plans/thread-outcome.md)",
+    "Fix anyway: it needs a target; the prompt asks for edits, and the run key differs from a plain run (docs/plans/thread-outcome.md)",
     async () => {
       const h = await setup();
-      const two = await h.json<ApiError>(`/api/prs/${h.pr}/fix-run`, { body: { threads: [101, 201], anyway: true } });
-      expect(two).toEqual({ status: 400, body: { error: "Fix anyway takes exactly one thread or finding." } });
+      // docs/plans/judge-comments.md criterion 7: many targets start one run (tests/review/judge-comments.test.ts).
       const none = await h.json<ApiError>(`/api/prs/${h.pr}/fix-run`, { body: { anyway: true } });
-      expect(none.status).toBe(400);
+      expect(none).toEqual({ status: 400, body: { error: "Fix anyway takes the threads or findings to fix." } });
       expect(h.runCalls()).toEqual([]);
 
       type Started = RunDto & RunConflict & ApiError;
@@ -762,9 +768,14 @@ describe("edits through a full run", () => {
       expect(f?.run).toMatchObject({ id: d.run.id, kind: "fix", status: "incomplete" });
       // docs/plans/thread-outcome.md: thread 801 lost every edit, so its note stays with why dropped and the drop reasons.
       expect(f?.threads).toEqual([
-        note(101),
-        note(501),
-        { ...note(801), why: "dropped", drops: [dropped(23, 801, "src/gone.ts", "the file does not exist at the head commit")] },
+        { ...note(101), replyTo: 103 },
+        { ...note(501), replyTo: 501 },
+        {
+          ...note(801),
+          replyTo: 801,
+          why: "dropped",
+          drops: [dropped(23, 801, "src/gone.ts", "the file does not exist at the head commit")],
+        },
       ]);
       expect(d.items).toEqual([]);
       expect(f?.edits.map((e) => [e.thread, e.path, e.added, e.removed])).toEqual([
@@ -1088,7 +1099,7 @@ describe("review findings (docs/plans/fix-ux.md phase 2)", () => {
       expect(stdin).toContain(`\nFix threads: 101 (comment 103)\n\nRead the whole thread of each entry, not only its newest message.\n`);
       expect(stdin).toContain(`\nFix findings: ${f}\n`);
       expect((await h.fixes())[0]?.threads).toEqual([
-        note(101, "Echo", false),
+        { ...note(101, "Echo", false), replyTo: 103 },
         { finding: f, fixed: false, reason: "Echo", why: null, reply: "" },
       ]);
 

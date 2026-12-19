@@ -54,6 +54,20 @@
     "source": null,
     "reason": "The current eval sets cannot measure it."
   },
+  "judge-proof": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-19",
+    "source": null,
+    "reason": "Built hidden; probe G-CE-P has not run yet."
+  },
   "line-history": {
     "state": "not-measured",
     "class": null,

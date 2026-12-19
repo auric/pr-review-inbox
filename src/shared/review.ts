@@ -566,6 +566,39 @@ export const replyResult = z.object({
   notes,
 });
 
+// docs/plans/judge-comments.md, the hidden variant "judge-proof": three more verdict words and a proof per verdict. Only the variant
+// sends these schemas, so the default schema bytes stay the same. The app keeps judgement within judgements (judgementOf) and the word
+// in ReplyPayload.verdict, so every reader of Judgement stays valid.
+export const JUDGE_WORDS = ["already", "scope", "decision"] as const;
+export type JudgeWord = (typeof JUDGE_WORDS)[number];
+export const MAX_PROOF_QUOTE = 500;
+const proofField = z
+  .object({
+    path: z.string().describe("File path in ./repo relative to the repository root, with / separators. Never a file of ./context."),
+    line: lineNo.describe("The line of the quote at the head commit."),
+    quote: z.string().max(MAX_PROOF_QUOTE).describe("A short quote copied verbatim from that line of the file at the head commit."),
+  })
+  .nullable()
+  .default(null);
+const proofReplyDraft = replyDraft.extend({
+  judgement: z
+    .enum([...judgements, ...JUDGE_WORDS])
+    .nullable()
+    .describe(
+      "For a point or question of another person: valid: the review point is right. partly: only a part of it is right. invalid: the review point is wrong. already: the code at the head commit already does what the comment asks. scope: the change belongs outside this pull request. decision: the user must choose between options. question: the newest message asks a question. For a point or question of the user: settled: the code or the answers settle it. unsettled: a part is still missing. followup: the user asks a new question. null: the newest message asks for no change and asks no question.",
+    ),
+  proof: proofField.describe(
+    "For valid, partly, invalid, already, and scope: the code at the head commit that shows the judgement. The app checks the quote. Else null.",
+  ),
+});
+export const proofReplyResult = replyResult.extend({ replies: z.array(proofReplyDraft).max(MAX_REPLY_THREADS) });
+export type ProofReplyDraft = z.infer<typeof proofReplyDraft>;
+// The stored judgement of a verdict word: already and scope push back as invalid does, and decision asks for no action.
+export const judgementOf = (j: ProofReplyDraft["judgement"]): Judgement | null =>
+  j === "already" || j === "scope" ? "invalid" : j === "decision" ? null : j;
+// found: the file at the head commit holds the quote (judge.ts checkProofs). It proves that the text exists, not the argument.
+export type Proof = { path: string; line: number; quote: string; found: boolean };
+
 export type ReplyDraft = z.infer<typeof replyDraft>;
 export type ReplyResult = z.infer<typeof replyResult>;
 // review: a review run, such as the reply to an answered question. reply: a reply run. fix: a "Fixed in" draft. nofix: the reply of a fix note without a fix. session: an import of
@@ -595,6 +628,10 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // quote: origin review only, the check of the quote in reason (review/quote.ts). Absent: the app did not check it.
 // recheck: the verdict of the re-check phase that wrote the proposal (docs/plans/review-v2/recheck-findings.md). Absent: another writer.
 // head: the PR head that the phase checked. Absent in proposals stored before 2026-12-16.
+// verdict: the verdict word of a reply run with the variant "judge-proof" that judgements has no word for. judgement then holds
+// judgementOf(verdict). Absent: another word, or the variant was off.
+// proof: a reply run with the variant "judge-proof" only, the proof of the verdict with the app check. null: the run gave no proof.
+// Absent: the variant was off, or another writer.
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
@@ -615,6 +652,8 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   touchedAt?: number;
   revisionOf?: number;
   recheck?: { verdict: RecheckVerdict; head?: string };
+  verdict?: JudgeWord;
+  proof?: Proof | null;
 };
 
 // recheck-findings.md section 7: the re-check did not find the code, and you gave the proposal no text and no tick. Its card has only
@@ -622,7 +661,8 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
 export const codeGone = (p: ReplyPayload, edited: boolean) =>
   p.origin === "resolve" && p.recheck?.verdict === "outdated" && !edited && !p.resolveTick;
 
-export const replyJsonSchema = (): Record<string, unknown> => aiJsonSchema(replyResult);
+// proof: the variant "judge-proof" is on.
+export const replyJsonSchema = (proof = false): Record<string, unknown> => aiJsonSchema(proof ? proofReplyResult : replyResult);
 
 // ---------- Fix runs (plan r3) ----------
 
@@ -681,16 +721,40 @@ export const fixResult = z.object({
   coverage,
 });
 
+// docs/plans/judge-comments.md, the hidden variant "judge-proof": a proof for each note without a fix.
+export const proofFixResult = fixResult.extend({
+  threads: z
+    .array(
+      fixThread.extend({
+        proof: proofField.describe(
+          "For fixed false with why already, invalid, or scope: the code at the head commit that shows the reason. The app checks the quote. Else null.",
+        ),
+      }),
+    )
+    .max(MAX_FIX_ITEMS)
+    .describe("One entry per thread and per finding."),
+});
+
 export type FixEdit = z.infer<typeof fixEdit>;
 export type FixThread = z.infer<typeof fixThread>;
 // A stored note. Only the app sets why to "dropped". drops: the drop reasons of its edits, only with why "dropped".
 // declined: the user declined the proposal ("Don't fix"). draft: the "Won't fix" reply draft of a thread. replaced: the open drafts
 // that it discarded. Undo of the decline brings the newest back.
+// replyTo: a thread note only, set by the app: the newest live message of the thread at the run start. A newer message makes the note
+// out of date (docs/plans/judge-comments.md section 4). Absent in notes stored before 2026-12-19.
+// proof: as ReplyPayload proof, for a run with the variant "judge-proof" only.
 export type FixDecline = { reason: string; draft?: number; replaced?: number[] };
-export type FixNote = Omit<FixThread, "why"> & { why: FixWhy | null; drops?: string[]; declined?: FixDecline };
+export type FixNote = Omit<FixThread, "why"> & {
+  why: FixWhy | null;
+  drops?: string[];
+  declined?: FixDecline;
+  replyTo?: number;
+  proof?: Proof | null;
+};
 export type FixResult = z.infer<typeof fixResult>;
 
-export const fixJsonSchema = (): Record<string, unknown> => aiJsonSchema(fixResult);
+// proof: the variant "judge-proof" is on.
+export const fixJsonSchema = (proof = false): Record<string, unknown> => aiJsonSchema(proof ? proofFixResult : fixResult);
 
 const fixNotes = z.array(
   fixThread.extend({
@@ -702,6 +766,8 @@ const fixNotes = z.array(
     declined: z
       .object({ reason: z.string(), draft: z.number().int().optional(), replaced: z.array(z.number().int()).optional() })
       .optional(),
+    replyTo: z.number().int().optional(),
+    proof: z.object({ path: z.string(), line: z.number().int(), quote: z.string(), found: z.boolean() }).nullable().optional(),
   }),
 );
 // review_run.fix_json. Notes stored before why and reply existed get the defaults.

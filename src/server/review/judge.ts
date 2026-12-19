@@ -12,6 +12,7 @@ import type { ZodType } from "zod";
 import { cutToCaps, parseCut } from "../../shared/caps";
 import { acceptedTargets, consultCaps, consultOutput } from "../../shared/consult";
 import {
+  type ChainState,
   type FinderQuestions,
   type FinderRisks,
   MAX_NOTE,
@@ -50,12 +51,17 @@ import {
   type FixNote,
   type FixWhy,
   fixResult,
+  JUDGE_WORDS,
+  judgementOf,
   MAX_DIAGRAM_CHARS,
   MAX_DIAGRAMS,
   type NoteProposal,
   neverHidden,
   type Obligation,
   PREEXISTING_MAX,
+  type Proof,
+  proofFixResult,
+  proofReplyResult,
   type Question,
   type ReplyPayload,
   type RereviewResult,
@@ -1680,12 +1686,62 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
 }
 
 // live: the threads of the PR with a live message at the run end, for the cite check.
-export function judgeReplies(o: RunOutcome, threads: ReplyThread[], servers: string[], gaps: string[], live: ReadonlySet<number>): Ending {
+// docs/plans/judge-comments.md, the variant "judge-proof": a verdict word goes to verdict, and judgement keeps judgementOf of it.
+function parseReplies(out: unknown, proof: boolean) {
+  if (!proof) return parseCut(replyResult, out);
+  const p = parseCut(proofReplyResult, out);
+  if (!p.success) return p;
+  const replies = p.data.replies.map(({ judgement, ...r }) => {
+    const word = JUDGE_WORDS.find((w) => w === judgement);
+    return { ...r, judgement: judgementOf(judgement), ...(word && { verdict: word }) };
+  });
+  return { ...p, data: { ...p.data, replies } };
+}
+
+type Cite = { path: string; line: number; quote: string };
+// docs/plans/judge-comments.md section 3: the app check of each proof, in list order. Only a repository file at the head counts. The
+// check reads it from the cache clone, as placeObligations reads a cite. A file of ./context holds comment text, so a comment could
+// prove itself with it. null: no proof.
+export async function checkProofs(ws: Workspace, cites: readonly (Cite | null | undefined)[]): Promise<(Proof | null)[]> {
+  const repo = (c: Cite | null | undefined) => {
+    const s = c ? citeSource(c.path) : null;
+    return s?.kind === "repo" ? s.path : null;
+  };
+  const paths = [...new Set(cites.map(repo).filter((p): p is string => p !== null))];
+  const blobs = paths.length
+    ? await readBlobs(
+        ws,
+        paths.map((path) => ({ path, side: "new" as const })),
+      )
+    : null;
+  return cites.map((c) => {
+    if (!c) return null;
+    const path = repo(c);
+    return { path: c.path, line: c.line, quote: c.quote, found: path !== null && citeHolds(c.quote, blobs?.newFiles.get(path)) };
+  });
+}
+
+// proofs: the workspace of a run with the variant "judge-proof", for the proof check. null: the variant is off.
+export async function judgeReplies(
+  o: RunOutcome,
+  threads: ReplyThread[],
+  servers: string[],
+  gaps: string[],
+  live: ReadonlySet<number>,
+  proofs: Workspace | null = null,
+): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
-  const parsed = parseCut(replyResult, o.result?.structured_output);
+  const parsed = parseReplies(o.result?.structured_output, proofs !== null);
   if (!parsed.success) return schemaFailure(parsed.error.issues, "reply", raw, o);
   const v = validateReplies(parsed.data, threads, live);
+  if (proofs) {
+    const checked = await checkProofs(
+      proofs,
+      v.replies.map((r) => (r.payload as { proof?: Cite | null }).proof),
+    );
+    for (const [i, r] of v.replies.entries()) r.payload.proof = checked[i] ?? null;
+  }
   const down = unavailable(o, servers, gaps);
   const coverage = {
     ...v.coverage,
@@ -1976,16 +2032,29 @@ export async function judgeFix(
   findings: number[],
   servers: string[],
   gaps: string[],
+  proof = false,
 ): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
-  const parsed = parseCut(fixResult, o.result?.structured_output);
+  const parsed = proof ? parseCut(proofFixResult, o.result?.structured_output) : parseCut(fixResult, o.result?.structured_output);
   if (!parsed.success) return schemaFailure(parsed.error.issues, "fix", raw, o);
   const files = await readFixFiles(
     ws,
     parsed.data.edits.map((e) => e.path),
   );
   const v = validateFix(parsed.data, { threads: threads.map((t) => t.thread), findings }, files);
+  // docs/plans/judge-comments.md section 4: the app sets the newest message of each thread at the run start.
+  const at = new Map(threads.map((t) => [t.thread, t.replyTo]));
+  const checked = proof
+    ? await checkProofs(
+        ws,
+        v.threads.map((n) => (n as { proof?: Cite | null }).proof),
+      )
+    : [];
+  v.threads = v.threads.map((n, i) => {
+    const replyTo = n.thread === undefined ? undefined : at.get(n.thread);
+    return { ...n, ...(replyTo !== undefined && { replyTo }), ...(proof && { proof: checked[i] ?? null }) };
+  });
   const skipped = [...parsed.cuts, ...v.coverage.skipped];
   const added = [...parsed.cuts, ...v.added];
   const items = v.threads.flatMap((n): NewItem[] => {
@@ -2010,4 +2079,55 @@ export async function judgeFix(
     },
     [...added, ...down],
   );
+}
+
+// docs/plans/judge-comments.md section 4: the judge step after its salvage run. line: the first coverage line. The raw output and the
+// usage hold both processes, as salvaged() keeps them for a review.
+export function salvagedReply(e: Ending, o: RunOutcome, s: RunOutcome, line: string): Ending {
+  if (!e.result) return salvageFailed(o, `The salvage run from its notes failed: ${e.text ?? e.kind}`, s);
+  const c = e.result.summary.coverage;
+  return {
+    ...e,
+    raw: cap(`${rawOutput(o)}\n# Salvage phase\n\n${e.raw}`),
+    usage: addUsage(usageOf(o), usageOf(s)),
+    result: { ...e.result, summary: { ...e.result.summary, coverage: { ...c, notChecked: [line, ...c.notChecked] } } },
+  };
+}
+
+// ---------- The run chain of Judge comments (docs/plans/judge-comments.md section 5) ----------
+
+// start: Judge K on an own, synced PR with a free slot. refused: the start of the step of the state was refused. result: a step result
+// that judged every thread, or a fix result. partial: a judge result that left threads without a verdict. cut: the turn cap or the time
+// limit. failure: an auth, schema, or process failure. cancel: Cancel. restart: an app restart ended the step. again: Judge again.
+export const chainEvents = ["start", "refused", "result", "partial", "cut", "failure", "cancel", "restart", "again"] as const;
+export type ChainEvent = (typeof chainEvents)[number];
+export const chainStates = ["idle", "judging", "salvage", "second", "fixing", "done"] as const satisfies readonly ChainState[];
+// judge: start the judge run. salvage: run the salvage in the judge run row. second: start the one second run for the threads without
+// a verdict. fix: start the fix run for the valid and partly valid threads. end: the chain stops. refuse: no run row, a 400 or 409.
+export type ChainEffect = "judge" | "salvage" | "second" | "fix" | "end" | "refuse";
+// fix: the option "Then propose fixes for the valid comments". valid: a thread of the chain has a valid or partly valid verdict.
+export type ChainCtx = { fix: boolean; valid: boolean };
+export type ChainMove = { state: ChainState; effect: ChainEffect };
+
+// The run chain table of section 5, with a refused start of a later step. null: the event cannot come in that state.
+export function chainStep(s: ChainState, e: ChainEvent, c: ChainCtx): ChainMove | null {
+  const end: ChainMove = { state: "done", effect: "end" };
+  const next: ChainMove = c.fix && c.valid ? { state: "fixing", effect: "fix" } : end;
+  const running = s === "judging" || s === "salvage" || s === "second" || s === "fixing";
+  if (running && (e === "cancel" || e === "restart")) return end;
+  switch (s) {
+    case "idle":
+      return e === "start" ? { state: "judging", effect: "judge" } : e === "refused" ? { state: "idle", effect: "refuse" } : null;
+    case "judging":
+      if (e === "cut") return { state: "salvage", effect: "salvage" };
+      return e === "result" ? next : e === "partial" ? { state: "second", effect: "second" } : e === "failure" ? end : null;
+    case "salvage":
+      return e === "result" ? next : e === "partial" ? { state: "second", effect: "second" } : e === "cut" || e === "failure" ? end : null;
+    case "second":
+      return e === "result" || e === "partial" || e === "cut" || e === "failure" || e === "refused" ? next : null;
+    case "fixing":
+      return e === "result" || e === "cut" || e === "failure" || e === "refused" ? end : null;
+    case "done":
+      return e === "again" ? { state: "judging", effect: "judge" } : null;
+  }
 }

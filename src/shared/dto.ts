@@ -236,6 +236,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
 // section 8. "recheck" and "recheck-plain": docs/plans/review-v2/spec.md section 1.11 (WP-R1). "recheck-plain" is the control arm of the
 // probe only. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
+// "judge-proof": docs/plans/judge-comments.md, hidden until probe G-CE-P. It changes only the reply and fix runs.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
@@ -244,6 +245,7 @@ export const VARIANTS = [
   "architecture",
   "blind-spots",
   "handoff",
+  "judge-proof",
   "line-history",
   "obligations",
   "recheck",
@@ -729,6 +731,27 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
   // docs/plans/review-v2/spec.md section 2.21: an ask run only. The place of the answer, anchored on a line that the diff shows as a
   // finding is. Absent: the answer names no place, the validator dropped it, or the run is from before 2026-12-11.
   askPlace?: AskPlace;
+  // docs/plans/judge-comments.md section 5: a step of a Judge comments chain. root: the judge run of the chain. chain: on the judge run
+  // only, the record of the whole chain. Absent: the run is no chain step.
+  judge?: { root: number; step: JudgeStep; chain?: JudgeChainDto };
+};
+// docs/plans/judge-comments.md section 5. judge: the reply run of the ticked threads. second: the one reply run for the threads that the
+// judge step left without a verdict. fix: the fix run for the valid and partly valid threads.
+export type JudgeStep = "judge" | "second" | "fix";
+// The states of the run chain (src/server/review/judge.ts chainStep). salvage: the judge step runs its salvage in the same run row.
+export type ChainState = "idle" | "judging" | "salvage" | "second" | "fixing" | "done";
+// The chain record on the summary of the judge run. The server writes it at the end of each step, in the tick that starts the next step.
+// threads: the ticked threads. fix: the option "Then propose fixes for the valid comments". runs: the runs of the later steps, null
+// until they start. notJudged: the threads that have no verdict after the last judge step, with the reason ("Not judged: <reason>").
+// stopped: why a later step did not start, or "The app stopped during the run." after a restart, else null. The restart recovery
+// sets the state of a chain that is not done to done.
+export type JudgeChainDto = {
+  threads: number[];
+  fix: boolean;
+  state: ChainState;
+  runs: { second: number | null; fix: number | null };
+  notJudged: { thread: number; reason: string }[];
+  stopped: string | null;
 };
 export type AskPlace = Pick<AnchoredFinding, "path" | "side" | "line" | "lineEnd" | "anchorText" | "anchor">;
 // The cap of RunSummary.unreadPaths. unreadFiles minus the list length gives the paths that the list leaves out.
@@ -833,6 +856,8 @@ export type RunDto = {
   checkRisks?: number;
   // Phase checking only: the check also lists the obligations of the change (docs/plans/review-v2/obligations.md section 4.1).
   checkObligations?: true;
+  // A running step of a Judge comments chain (docs/plans/judge-comments.md section 5). An ended step has summary.judge instead.
+  judge?: { root: number; step: JudgeStep };
   // A session run only: the transcript that it forked and the text that it got, with no transcript text. tokens: sessionTokens(bytes).
   // mode: consult.ts sessionModes, absent for runs made before part D. run: on a fix run that an import made from the proposal of a
   // session run (session-consult.md part D), that session run.
@@ -1077,11 +1102,16 @@ export type ConfirmDto = { posts: PostDto[]; warning: string | null };
 // POST /api/prs/:id/reply-run. Absent threads: every thread where it is my turn. A thread is the ID of its root comment.
 // bulk: threads holds the threads of Draft replies that need a reply draft. The run then keeps the rules of a run without a list:
 // it takes only your-turn threads, and it keeps your drafts as for no pick.
-export const replyRunInput = z.object({
-  threads: z.array(positiveInt).min(1).max(MAX_REPLY_THREADS).optional(),
-  bulk: z.boolean().optional(),
-  profile: runProfile,
-});
+// judge: Judge comments (docs/plans/judge-comments.md section 5). The run starts the run chain: own PRs only, and fix is the option
+// "Then propose fixes for the valid comments".
+export const replyRunInput = z
+  .object({
+    threads: z.array(positiveInt).min(1).max(MAX_REPLY_THREADS).optional(),
+    bulk: z.boolean().optional(),
+    profile: runProfile,
+    judge: z.object({ fix: z.boolean() }).optional(),
+  })
+  .refine((v) => !v.judge || (v.threads !== undefined && !v.bulk), { message: "Judge comments takes the ticked threads." });
 
 // ---------- Ask (plan r2 S-ASK) ----------
 
@@ -1377,15 +1407,16 @@ export type DiffFetchNeeded = ApiError & { fetch: true };
 
 // POST /api/prs/:id/fix-run. findings: review item IDs. Absent threads and findings: the newest valid or partly reply draft of each thread.
 // docs/plans/fix-ux.md WP3: one run takes at most MAX_FIX_ITEMS threads and findings together. The route shows the refine message.
-// anyway: "Fix anyway" (docs/plans/thread-outcome.md). The user wants edits despite a decision or risk note. Exactly one target.
+// anyway: "Fix anyway" (docs/plans/thread-outcome.md). The user wants edits despite a decision or risk note. It names its targets:
+// one run takes every refused row (docs/plans/judge-comments.md section 3).
 const fixTargets = z.array(positiveInt).min(1).max(MAX_FIX_ITEMS).optional();
 export const fixRunInput = z
   .object({ threads: fixTargets, findings: fixTargets, profile: runProfile, anyway: z.boolean().optional() })
   .refine((v) => (v.threads?.length ?? 0) + (v.findings?.length ?? 0) <= MAX_FIX_ITEMS, {
     message: `Pick at most ${MAX_FIX_ITEMS} threads and findings for one run.`,
   })
-  .refine((v) => !v.anyway || (v.threads?.length ?? 0) + (v.findings?.length ?? 0) === 1, {
-    message: "Fix anyway takes exactly one thread or finding.",
+  .refine((v) => !v.anyway || (v.threads?.length ?? 0) + (v.findings?.length ?? 0) > 0, {
+    message: "Fix anyway takes the threads or findings to fix.",
   });
 
 // One stored edit. Exactly one of thread and finding is set. added, removed: the line counts of rows.

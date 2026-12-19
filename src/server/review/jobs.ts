@@ -25,6 +25,8 @@ import {
   type ExplainDto,
   type FixDto,
   type InstructionFileDto,
+  type JudgeChainDto,
+  type JudgeStep,
   MAX_NOTE,
   MAX_UNREAD_PATHS,
   MOVED_ON,
@@ -119,6 +121,7 @@ import {
   fixAgent,
   GIT_SERVER,
   handoff,
+  judgeProof,
   type ListTools,
   lineHistory,
   type McpUse,
@@ -138,6 +141,7 @@ import {
   recheckMaxTurns,
   recheckMode,
   replyAgent,
+  replySalvageAgent,
   reposLines,
   reviewerAgent,
   SALVAGE_CAUSE,
@@ -221,9 +225,11 @@ import {
 import {
   addUsage,
   type CandidateLink,
+  type ChainEvent,
   type CheckRun,
   cancelledCheck,
   cancelledEnding,
+  chainStep,
   type Ending,
   type Found,
   failure,
@@ -250,6 +256,7 @@ import {
   recheckTargets,
   type StoredRisk,
   salvaged,
+  salvagedReply,
   salvageFailed,
   secondTargets,
   settle,
@@ -274,6 +281,7 @@ import {
   buildPrompt,
   buildRecheckPrompt,
   buildReplyPrompt,
+  buildReplySalvagePrompt,
   buildRereviewPrompt,
   buildSalvagePrompt,
   buildVerifyPrompt,
@@ -348,6 +356,24 @@ const IMPLEMENT_SKILLS = "context/skills";
 type UserStdio = Extract<UserMcpEntry, { type: "stdio" }>;
 // The notification of a review, re-review, or explain run end. One tab claims it (src/web/notify.ts). A cancelled run gives none.
 const RUN_NOTE = "INSERT INTO event (pr, kind, ref, created_at) VALUES ($pr, $kind, $ref, $now) ON CONFLICT DO NOTHING";
+// docs/plans/judge-comments.md section 5: the chain record on the summary of its judge run. A failed judge run has no summary and no record.
+const JUDGE_CHAIN =
+  "UPDATE review_run SET summary_json = json_set(summary_json, '$.judge.chain', json($chain)) WHERE id = $id AND summary_json IS NOT NULL";
+const STOPPED_TEXT = "The app stopped during the run.";
+// The chain lives in memory, so a chain record that is not done at the first open lost its running step. chainStep: restart gives done.
+const JUDGE_RECOVER = `UPDATE review_run SET summary_json = json_set(summary_json, '$.judge.chain.state', 'done', '$.judge.chain.stopped', $text)
+  WHERE summary_json IS NOT NULL AND json_extract(summary_json, '$.judge.chain.state') IN ('judging', 'salvage', 'second', 'fixing')`;
+
+// The reason of "Not judged: <reason>" for the threads that a judge step left without a verdict.
+function notJudgedReason(step: JudgeStep, event: ChainEvent, e: Ending): string {
+  const who = step === "judge" ? "the first run" : "the second run";
+  if (event === "partial" || event === "result") return `${who} gave no verdict.`;
+  if (event === "cancel") return `${who} was cancelled.`;
+  if (event === "restart") return "the app restarted during the run.";
+  if (e.kind === "max_turns") return `${who} reached its turn cap.`;
+  if (e.outcome?.cut === "time") return `${who} passed its time limit.`;
+  return `${who} failed (${e.kind ?? "process"}).`;
+}
 const RELATED_OF = "SELECT related_json FROM review_run WHERE id = $id";
 const runNoted = (j: { kind: RunKind; cancelled?: boolean }, e: Ending) =>
   (j.kind === "review" || j.kind === "explain") && e.status !== "cancelled" && !j.cancelled;
@@ -389,6 +415,12 @@ export function checkSalvageLine(cut: "turns" | "time", turns: number) {
   return cut === "turns"
     ? `The check reached its turn cap (${turns}). These verdicts come from its notes so far.`
     : `The check passed its time limit. A short salvage run read its notes after the limit. These verdicts come from these notes. ${LIMIT_HINTS.time}`;
+}
+// docs/plans/judge-comments.md section 4: the first coverage line of a judge step that a salvage run finished. turns: its turn cap.
+export function replySalvageLine(cut: "turns" | "time", turns: number) {
+  return cut === "turns"
+    ? `The judge run reached its turn cap (${turns}). Its verdicts come from its notes so far. ${LIMIT_HINTS.turns}`
+    : `The judge run passed its time limit. A short salvage run read its notes after the limit. Its verdicts come from these notes. ${LIMIT_HINTS.time}`;
 }
 // docs/plans/review-v2/recheck-findings.md, answer Q4 (a): the re-check phase is a default after Gate U-RK1 and Gate G-RK3 passed
 // (section 11). ReviewJobsOptions.recheck replaces it.
@@ -485,7 +517,16 @@ type Job = {
   runner: Runner;
   // A run of the variant "twice" only: the runner of arm 2 (docs/plans/review-v2/thorough-review.md D1).
   twin?: Runner;
+  // A step of a Judge comments chain (docs/plans/judge-comments.md section 5). next: the step that this step started, for wait().
+  chain?: { c: Chain; step: JudgeStep };
+  next?: Job;
 };
+
+// The record of one Judge comments chain, shared by its step jobs. It lives in memory only, so an app restart ends the chain with its
+// running step. profile: the profile of the judge step, for the later steps.
+type Chain = JudgeChainDto & { root: number; pr: number; profile: string };
+// The start of a chain step. fix: the judge step, which makes the chain. c and step: a later step of that chain.
+type JudgeStart = { fix: boolean } | { c: Chain; step: Exclude<JudgeStep, "judge"> };
 
 // thorough-review.md D1: the run folder, runner, and servers of one arm. gaps: the app lines of its servers and skills.
 type Arm = { ws: Workspace; runner: Runner; mcpServers: Record<string, McpServerSpec>; used: McpUse[]; gaps: string[] };
@@ -668,7 +709,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       db.transaction(() => {
         // recoverTasks finds the tasks by their running runs, so it runs first.
         recoverTasks(db, now(), dataDir);
-        db.query(SQL.recover).run({ text: "The app stopped during the run.", now: now() });
+        db.query(SQL.recover).run({ text: STOPPED_TEXT, now: now() });
+        db.query(JUDGE_RECOVER).run({ text: STOPPED_TEXT });
       })();
       // A failed recovery runs again at the next open.
       recovered.add(db);
@@ -1507,12 +1549,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const describe = j.kind === "describe";
     // docs/plans/review-v2/spec.md section 2.16: a follow-up gets the earlier turns of its conversation in stdin.
     const conversation = question !== null ? askConversation(j.db, j.id, pr.source_head, history?.asks ?? new Set()) : null;
+    // docs/plans/judge-comments.md: the hidden variant "judge-proof" sends the proof schemas and checks each proof.
+    const proof = judgeProof(profile);
     const spec = reply
-      ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(), main: replyAgent(profile, context) }
+      ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(proof), main: replyAgent(profile, context) }
       : fix
         ? {
             prompt: buildFixPrompt({ ...input, threads: fix, findings: j.findings, anyway: j.anyway }),
-            schema: fixJsonSchema(),
+            schema: fixJsonSchema(proof),
             main: fixAgent(profile, context),
           }
         : question !== null
@@ -1778,8 +1822,28 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelled(o);
     const noted = notedBy(o);
     if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
-    if (reply) return noted(judgeReplies(o, reply, servers, gaps, new Set(liveThreads(j.db, j.pr, null).keys())));
-    if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps));
+    if (reply) {
+      const live = new Set(liveThreads(j.db, j.pr, null).keys());
+      // docs/plans/judge-comments.md section 4: only the judge step of a chain gets the salvage run of reviews.
+      const cut = j.chain?.step === "judge" ? salvageCut(o) : null;
+      if (!cut || !j.chain) return noted(await judgeReplies(o, reply, servers, gaps, live, proof ? ws : null));
+      j.chain.c.state = chainStep(j.chain.c.state, "cut", { fix: j.chain.c.fix, valid: false })?.state ?? j.chain.c.state;
+      const line = replySalvageLine(cut, Math.max(profile.maxTurns, MIN_EDIT_TURNS));
+      const s = await salvagePhase(j, ws, o, {
+        profile,
+        input,
+        schema: spec.schema,
+        rereview: null,
+        used,
+        mcpServers,
+        cut,
+        line,
+        reply: { threads: reply, context },
+      });
+      if ("status" in s) return noted(s);
+      return noted(salvagedReply(await judgeReplies(s.o, reply, servers, gaps, live, proof ? ws : null), o, s.o, line));
+    }
+    if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps, proof));
     if (question !== null) return noted(await judgeAsk(o, servers, gaps, ws));
     if (explain) return noted(await judgeExplain(o, ws, servers, gaps));
     if (describe) return noted(judgeDescribe(o, servers, gaps));
@@ -1942,6 +2006,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       line: string;
       // thorough-review.md D1: the runner of an arm. Absent: j.runner.
       runner?: Runner;
+      // docs/plans/judge-comments.md section 4: the judge step of a chain, with its threads and run files. Absent: a review.
+      reply?: { threads: ReplyThread[]; context: ReviewContext };
     },
     prefix = "",
     sink: RunEvent[] = [],
@@ -1950,7 +2016,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (!notes.length) return salvageFailed(o, "The run left no notes to salvage.");
     const file = salvageNotesFile(notes);
     writeFileSync(join(ws.context, file.name), file.text);
-    log(`Review run ${j.id}: the finder ${SALVAGE_CAUSE[r.cut]}. A salvage run reads ${notes.length} notes.`);
+    log(`Review run ${j.id}: the ${r.reply ? "judge run" : "finder"} ${SALVAGE_CAUSE[r.cut]}. A salvage run reads ${notes.length} notes.`);
     const offset = o.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
     const at = now();
     const mark: RunEvent = {
@@ -1983,9 +2049,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       {
         cwd: ws.work,
         appDir: ws.app,
-        prompt: buildSalvagePrompt(r.input, r.rereview, r.cut),
+        prompt: r.reply
+          ? buildReplySalvagePrompt({ ...r.input, threads: r.reply.threads }, r.cut)
+          : buildSalvagePrompt(r.input, r.rereview, r.cut),
         schema: r.schema,
-        main: withMcp(salvageAgent(r.profile, r.cut), r.used, true),
+        main: r.reply
+          ? withMcp(replySalvageAgent(r.profile, r.reply.context, r.cut), r.used, false)
+          : withMcp(salvageAgent(r.profile, r.cut), r.used, true),
         maxTurns: SALVAGE_MAX_TURNS,
         model: r.profile.model,
         effort: r.profile.effort,
@@ -2487,14 +2557,89 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     }
     await held.ws?.remove().catch((err) => log(`Could not remove the workspace of review run ${j.id}: ${noUrl((err as Error).message)}`));
     await held.twin?.remove();
+    if (j.chain && e.result) e.result.summary.judge = { root: j.chain.c.root, step: j.chain.step };
     // The slot frees in the same tick as the end write. A client that sees the end can start the next run.
     active.delete(j);
+    let ended = false;
     try {
-      if (end(j, e) && runNoted(j, e)) live.broadcast("events", { count: 1 });
+      ended = end(j, e);
+      if (ended && runNoted(j, e)) live.broadcast("events", { count: 1 });
     } catch (e2) {
       // The settings changed and closed this database. The next open marks the run failed.
       log(`Could not end review run ${j.id}: ${(e2 as Error).message}`);
+      return;
     }
+    // docs/plans/judge-comments.md section 5: the next step starts in the tick of the end write, so it takes the freed slot.
+    if (j.chain)
+      try {
+        advance(j, e, ended);
+      } catch (e3) {
+        log(`Judge comments chain of run ${j.chain.c.root} stopped: ${(e3 as Error).message}`);
+      }
+  }
+
+  // docs/plans/judge-comments.md section 5: one move of the run chain at the end of step j. The moves come from chainStep only. The
+  // verdicts of a judge step are stored before this runs. The chain record goes on the summary of the judge run.
+  function advance(j: Job, e: Ending, ended: boolean) {
+    if (!j.chain) return;
+    const { c, step } = j.chain;
+    const ctx = () => ({ fix: c.fix, valid: chainFixThreads(j.db, c).length > 0 });
+    const judged = new Set(e.result?.items.filter((it) => it.kind === "reply").map((it) => it.thread));
+    const missing = step === "fix" ? [] : (j.threads ?? []).map((t) => t.thread).filter((t) => !judged.has(t));
+    // Only steps() moves judging to salvage. A judge step that ends cut in judging had no notes for a salvage, so it failed.
+    const cut = e.status === "failed" && c.state !== "judging" && (e.kind === "max_turns" || e.outcome?.cut === "time");
+    // A result with skipped threads ends "incomplete". It still holds the stored verdicts.
+    const event: ChainEvent = !ended
+      ? "restart"
+      : j.cancelled || e.status === "cancelled"
+        ? "cancel"
+        : e.result
+          ? missing.length
+            ? "partial"
+            : "result"
+          : cut
+            ? "cut"
+            : "failure";
+    let move = chainStep(c.state, event, ctx());
+    if (!move) return;
+    c.state = move.state;
+    if (event === "restart") c.stopped = STOPPED_TEXT;
+    if (step !== "fix" && missing.length) {
+      const reason = notJudgedReason(step, event, e);
+      const kept = new Set(missing);
+      c.notJudged = [
+        ...c.notJudged.filter((n) => !kept.has(n.thread) && !judged.has(n.thread)),
+        ...missing.map((thread) => ({ thread, reason })),
+      ];
+      c.notJudged.sort((a, b) => a.thread - b.thread);
+    } else if (step === "second") c.notJudged = c.notJudged.filter((n) => !judged.has(n.thread));
+    while (move.effect === "second" || move.effect === "fix") {
+      const r =
+        move.effect === "second"
+          ? startReplies(j.db, c.pr, missing, c.profile, false, { c, step: "second" })
+          : startFix(j.db, c.pr, { threads: chainFixThreads(j.db, c) }, c.profile, { c, step: "fix" });
+      if ("run" in r) {
+        c.runs[move.effect] = r.run.id;
+        j.next = [...active].find((x): x is Job => x.db === j.db && x.id === r.run.id);
+        break;
+      }
+      c.stopped = "error" in r ? r.error : r.conflict.error;
+      log(`Judge comments chain of run ${c.root}: the ${move.effect} step did not start: ${c.stopped}`);
+      if (move.effect === "second") c.notJudged = c.notJudged.map((n) => ({ ...n, reason: `the second run did not start: ${c.stopped}` }));
+      move = chainStep(c.state, "refused", ctx()) ?? { state: "done", effect: "end" };
+      c.state = move.state;
+    }
+    const { root: _, pr: __, profile: ___, ...chain } = c;
+    j.db.query(JUDGE_CHAIN).run({ id: c.root, chain: JSON.stringify(chain) });
+    notify(c.root, c.pr);
+  }
+
+  // The threads of the chain that the fix step takes: those whose current draft judges the comment valid or partly valid.
+  function chainFixThreads(db: Database, c: Chain): number[] {
+    const pr = prRow(db, c.pr);
+    const list = pr ? fixThreads(db, pr) : [];
+    const ticked = new Set(c.threads);
+    return Array.isArray(list) ? list.map((t) => t.thread).filter((t) => ticked.has(t)) : [];
   }
 
   // ---------- Task runs (docs/plans/review-v2/spec.md section 6.2) ----------
@@ -2999,16 +3144,18 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   const withPhase = (db: Database, r: RunDto): RunDto => {
     const j = r.status === "running" ? [...active, ...extras].find((x) => x.id === r.id && x.db === db) : undefined;
+    const chain = j && "chain" in j && j.chain ? { judge: { root: j.chain.c.root, step: j.chain.step } } : null;
+    const out = chain ? { ...r, ...chain } : r;
     return j?.phase
       ? {
-          ...r,
+          ...out,
           phase: j.phase,
           ...(j.phase === "checking" && j.candidates !== undefined && { candidates: j.candidates }),
           ...(j.phase === "checking" && j.checkQuestions && { checkQuestions: j.checkQuestions }),
           ...(j.phase === "checking" && j.checkRisks && { checkRisks: j.checkRisks }),
           ...(j.phase === "checking" && j.checkObligations && { checkObligations: true as const }),
         }
-      : r;
+      : out;
   };
 
   // Cancels the pool runs and the runs beside the pool that pick selects. false: pick selects none.
@@ -3123,6 +3270,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       question?: string;
       parent?: number;
       discuss?: DiscussStart;
+      judge?: JudgeStart;
     } = {},
   ): StartResult {
     const busy = taken(db, key, pr.id, kind, o.discuss?.item);
@@ -3151,8 +3299,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       model: profile.model,
       effort: profile.effort ?? "default",
       effort_default: profile.effort ? null : runEffort(profile.model),
-      // The variants change only the prompts of a review or re-review run.
-      prompt_version: kind === "review" ? promptVersion(profile) : REVIEW_PROMPT_VERSION,
+      // The variants change the prompts of review, re-review, reply, and fix runs (docs/plans/judge-comments.md, "judge-proof").
+      prompt_version: kind === "review" || kind === "reply" || kind === "fix" ? promptVersion(profile) : REVIEW_PROMPT_VERSION,
       parent,
       item: discuss?.item ?? null,
     }) as { id: number };
@@ -3177,11 +3325,30 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         cancelled: false,
         done: Promise.resolve(),
         ...(discuss && { discuss }),
+        ...(o.judge && { chain: chainOf(runId, pr.id, profile, threads ?? [], o.judge) }),
         runner: newRunner(),
       },
       pr,
       brief,
     );
+  }
+
+  // docs/plans/judge-comments.md section 5: a judge step makes the chain record, and a later step joins it.
+  function chainOf(run: number, pr: number, profile: Profile, threads: ReplyThread[], o: JudgeStart) {
+    if ("c" in o) return { c: o.c, step: o.step };
+    const start = chainStep("idle", "start", { fix: o.fix, valid: false }) as { state: Chain["state"] };
+    const c: Chain = {
+      root: run,
+      pr,
+      profile: profile.id,
+      threads: threads.map((t) => t.thread),
+      fix: o.fix,
+      state: start.state,
+      runs: { second: null, fix: null },
+      notJudged: [],
+      stopped: null,
+    };
+    return { c, step: "judge" as const };
   }
 
   // The messages of each thread of a PR, by root comment ID.
@@ -3285,6 +3452,90 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (r.path === null || r.side === null || r.line === null) return refuse("has no place in the code.");
     }
     return ids;
+  }
+
+  // draftReplies. judge: the judge step of a new chain, or a later step of a chain. A chain key differs from a plain run key, so a plain
+  // run never returns a chain step. The judge step refuses what the fix step would refuse (docs/plans/judge-comments.md section 5, Idle).
+  function startReplies(db: Database, id: number, list?: number[], profileId?: string, bulk = false, judge?: JudgeStart): StartResult {
+    const pr = prRow(db, id);
+    if (!pr) return { status: 404, error: "Pull request not found." };
+    const { source_head, target_head } = pr;
+    if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
+    const brief = briefOf(db, id);
+    const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
+    if (judge && "fix" in judge) {
+      if (pr.my_role !== "AUTHOR") return { status: 409, error: "Judge comments works only on your own pull requests." };
+      const live = liveTaskPart(db, id);
+      if (live) return { status: 409, error: taskPrText(live.key) };
+      if (judge.fix && profile.explain)
+        return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
+    }
+    const picked = list !== undefined && !bulk;
+    const found = replyThreads(db, pr, list, MAX_REPLY_THREADS, bulk);
+    if (!Array.isArray(found)) return found;
+    // docs/plans/thread-outcome.md: the run revises a draft that the user edited or accepted. A thread that the user named always,
+    // the other threads only when new messages came after the draft. Draft replies keeps a current one as it is.
+    const drafts = currentDrafts(db, id);
+    const threads = found.map((t): ReplyThread => {
+      const cur = drafts.get(t.thread);
+      if (!cur || !touched(cur)) return t;
+      const stale = (JSON.parse(cur.payload_json) as ReplyPayload).replyTo !== t.replyTo;
+      return picked || stale ? { ...t, revise: cur.id } : t;
+    });
+    const at = threads.map((t) => `${t.thread}@${t.replyTo}`);
+    const chain = judge ? ("c" in judge ? ["judge", judge.c.root, judge.step] : ["judge", judge.fix ? "fix" : "only"]) : [];
+    const key = [id, "reply", source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note), ...at, ...chain].join(
+      ":",
+    );
+    return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "reply", {
+      threads,
+      picked,
+      ...(judge && { judge }),
+    });
+  }
+
+  // fix. chain: the fix step of a Judge comments chain.
+  function startFix(
+    db: Database,
+    id: number,
+    pick: { threads?: number[]; findings?: number[]; anyway?: boolean },
+    profileId?: string,
+    chain?: { c: Chain; step: "fix" },
+  ): StartResult {
+    const pr = prRow(db, id);
+    if (!pr) return { status: 404, error: "Pull request not found." };
+    const { source_head, target_head } = pr;
+    if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
+    if (pr.my_role !== "AUTHOR") return { status: 409, error: "Fix works only on your own pull requests." };
+    // AC-B396: the task loop is the only writer of a live task PR. An adopted part keeps Fix.
+    const live = liveTaskPart(db, id);
+    if (live) return { status: 409, error: taskPrText(live.key) };
+    const brief = briefOf(db, id);
+    const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
+    if (profile.explain) return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
+    const threads = pick.threads || !pick.findings ? fixThreads(db, pr, pick.threads) : [];
+    if (!Array.isArray(threads)) return threads;
+    const findings = pick.findings ? fixFindings(db, pr, pick.findings) : [];
+    if (!Array.isArray(findings)) return findings;
+    const at = [...threads.map((t) => `${t.thread}@${t.replyTo}`), ...findings.map((f) => `finding${f}`)];
+    const anyway = pick.anyway === true;
+    const key = [
+      id,
+      "fix",
+      source_head,
+      target_head,
+      profile.id,
+      profileRevision(profile),
+      ...at,
+      ...(anyway ? ["anyway"] : []),
+      ...(chain ? ["judge", chain.c.root] : []),
+    ].join(":");
+    return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "fix", {
+      threads,
+      findings,
+      anyway,
+      ...(chain && { judge: chain }),
+    });
   }
 
   // ---------- Reads ----------
@@ -3424,8 +3675,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return () => waiters.delete(f);
     },
     improve,
-    // Resolves when the runs that are active now end.
-    wait: () => Promise.all([...active, ...extras].map((x) => x.done)).then(() => undefined),
+    // Resolves when the runs that are active now end, with the later steps of their Judge comments chains.
+    wait: () => {
+      const settled = (x: { done: Promise<void>; next?: Job }): Promise<void> => x.done.then(() => (x.next ? settled(x.next) : undefined));
+      return Promise.all([...active, ...extras].map(settled)).then(() => undefined);
+    },
     runnerCheck: (): RunnerCheckDto | null => (checked ? toCheckDto(checked) : null),
     connectors,
     hasProfile: (id: string) => settings.profiles().some((p) => p.id === id),
@@ -3715,62 +3969,23 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
     // Starts a reply-draft run of the stored brief (plan replies.md WP17). It shares the run slot with reviews.
     // profile: a profile for this run only. Absent: the brief profile. bulk: list holds the threads of Draft replies that need a reply
-    // draft (outcome.ts needsReply), not a pick of the user.
-    draftReplies(db: Database, id: number, list?: number[], profileId?: string, bulk = false): StartResult {
-      const pr = prRow(db, id);
-      if (!pr) return { status: 404, error: "Pull request not found." };
-      const { source_head, target_head } = pr;
-      if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
-      const picked = list !== undefined && !bulk;
-      const found = replyThreads(db, pr, list, MAX_REPLY_THREADS, bulk);
-      if (!Array.isArray(found)) return found;
-      // docs/plans/thread-outcome.md: the run revises a draft that the user edited or accepted. A thread that the user named always,
-      // the other threads only when new messages came after the draft. Draft replies keeps a current one as it is.
-      const drafts = currentDrafts(db, id);
-      const threads = found.map((t): ReplyThread => {
-        const cur = drafts.get(t.thread);
-        if (!cur || !touched(cur)) return t;
-        const stale = (JSON.parse(cur.payload_json) as ReplyPayload).replyTo !== t.replyTo;
-        return picked || stale ? { ...t, revise: cur.id } : t;
-      });
-      const brief = briefOf(db, id);
-      const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
-      const at = threads.map((t) => `${t.thread}@${t.replyTo}`);
-      const key = [id, "reply", source_head, target_head, profile.id, profileRevision(profile), sha256(brief.note), ...at].join(":");
-      return launch(db, { ...pr, source_head, target_head }, brief, profile, key, "reply", { threads, picked });
+    // draft (outcome.ts needsReply), not a pick of the user. judge: Judge comments, the judge step of a run chain
+    // (docs/plans/judge-comments.md section 5).
+    draftReplies(db: Database, id: number, list?: number[], profileId?: string, bulk = false, judge?: { fix: boolean }): StartResult {
+      return startReplies(db, id, list, profileId, bulk, judge);
     },
 
     // Plan r3 S-FIX: proposes edits for the review points on the user's own PR. It shares the run slot.
     // pick: the threads and the review findings to fix. Absent both: the threads with a valid or partly valid reply draft.
     // fixRunInput caps the threads and the findings together. profile: a profile for this run only. Absent: the brief profile.
-    // anyway: "Fix anyway" for the one target of pick. fixRunInput refuses it with more targets.
+    // anyway: "Fix anyway" for every target of pick.
     fix(
       db: Database,
       id: number,
       pick: { threads?: number[]; findings?: number[]; anyway?: boolean } = {},
       profileId?: string,
     ): StartResult {
-      const pr = prRow(db, id);
-      if (!pr) return { status: 404, error: "Pull request not found." };
-      const { source_head, target_head } = pr;
-      if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
-      if (pr.my_role !== "AUTHOR") return { status: 409, error: "Fix works only on your own pull requests." };
-      // AC-B396: the task loop is the only writer of a live task PR. An adopted part keeps Fix.
-      const live = liveTaskPart(db, id);
-      if (live) return { status: 409, error: taskPrText(live.key) };
-      const brief = briefOf(db, id);
-      const profile = profileOf(settings.profiles(), profileId ?? brief.profile);
-      if (profile.explain) return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
-      const threads = pick.threads || !pick.findings ? fixThreads(db, pr, pick.threads) : [];
-      if (!Array.isArray(threads)) return threads;
-      const findings = pick.findings ? fixFindings(db, pr, pick.findings) : [];
-      if (!Array.isArray(findings)) return findings;
-      const at = [...threads.map((t) => `${t.thread}@${t.replyTo}`), ...findings.map((f) => `finding${f}`)];
-      const anyway = pick.anyway === true;
-      const key = [id, "fix", source_head, target_head, profile.id, profileRevision(profile), ...at, ...(anyway ? ["anyway"] : [])].join(
-        ":",
-      );
-      return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "fix", { threads, findings, anyway });
+      return startFix(db, id, pick, profileId);
     },
 
     // docs/plans/session-consult.md part C: forks the user's own session with the text of part A. Own PRs only. It shares the run slot.

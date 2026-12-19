@@ -129,6 +129,7 @@ Decision values: "user decided" means that the source records a user answer. "re
 - architecture: not-measured (2026-12-02). The current eval sets cannot measure it.
 - blind-spots: inconclusive (2026-12-10, stored files), class arms, d +9.4 (+0.0 to +18.2) points, c 1.25 (1.10 to 1.45) whole run, j +0.037 (-0.087 to +0.138), 41 cases, 2 variant repeats, design set. Probe: On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed.
 - handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
+- judge-proof: not-measured (2026-12-19). Built hidden; probe G-CE-P has not run yet.
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits.
 - obligations: inconclusive (2026-12-04, wave files), class replay, d +1.7 (-0.9 to +4.7) points, c 1.06 (1.04 to 1.08) whole run, j +0.024 (-0.026 to +0.085), 41 cases, 2 variant repeats, design set. Probe: Probe 2026-12-04, 11 cases, 3 repeats: all 8 omissions each repeat against 8, 7, 7, no false finding, usage 1.01x.
 - recheck: not-measured (2026-12-10). No run on real pull requests yet.

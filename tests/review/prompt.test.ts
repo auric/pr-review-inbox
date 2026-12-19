@@ -18,6 +18,9 @@ import {
   FOLLOW_UP_RULE,
   finderRules,
   fixAgent,
+  INDEPENDENCE_LINES,
+  JUDGE_PROOF_FIX_RULES,
+  JUDGE_PROOF_REPLY_RULES,
   LARGE_FILE_RULE,
   MODULES,
   mainAgent,
@@ -37,6 +40,7 @@ import {
   type ReviewContext,
   recheckAgent,
   replyAgent,
+  replySalvageAgent,
   resolveProfiles,
   reviewerAgent,
   rubric,
@@ -80,6 +84,7 @@ import {
   buildPostedRecheckPrompt,
   buildPrompt,
   buildReplyPrompt,
+  buildReplySalvagePrompt,
   buildRereviewPrompt,
   buildVerifyPrompt,
   type PromptInput,
@@ -912,6 +917,28 @@ describe("review v3 prompt switches", () => {
 
   test("ASD-STE100: every switch line has at most 20 words", () => {
     expect(longSentences([VERIFY_GROUP, ...PREEXISTING_LINES, PREEXISTING_REVIEWER, ...PREEXISTING_VERIFY])).toEqual([]);
+    expect(longSentences([...INDEPENDENCE_LINES, ...JUDGE_PROOF_REPLY_RULES, ...JUDGE_PROOF_FIX_RULES])).toEqual([]);
+  });
+
+  test("judge-proof (docs/plans/judge-comments.md): only the reply and fix agents change, and only with the switch", () => {
+    const proof = withVariants("judge-proof");
+    expect(promptVersion(proof)).toBe(`${REVIEW_PROMPT_VERSION}+judge-proof`);
+    for (const rule of [...INDEPENDENCE_LINES, "already", "scope", "decision"]) {
+      expect(replyAgent(proof).prompt).toContain(rule);
+      expect(replyAgent(general).prompt).not.toContain(rule);
+    }
+    for (const rule of JUDGE_PROOF_REPLY_RULES) expect(replyAgent(proof).prompt).toContain(`\n${rule}\n`);
+    for (const rule of JUDGE_PROOF_FIX_RULES) {
+      expect(fixAgent(proof).prompt).toContain(`\n${rule}\n`);
+      expect(fixAgent(general).prompt).not.toContain(rule);
+    }
+    // The stdin of both runs holds numeric IDs only, so the switch changes no prompt byte.
+    const threads = [{ thread: 101, replyTo: 103, mine: false }];
+    expect(buildReplyPrompt({ ...full, profile: proof, threads })).toBe(buildReplyPrompt({ ...full, threads }));
+    expect(buildFixPrompt({ ...full, profile: proof, threads, findings: [] })).toBe(buildFixPrompt({ ...full, threads, findings: [] }));
+    // The reply salvage names the reply run and keeps the reply agent rules.
+    expect(buildReplySalvagePrompt({ ...full, threads }, "turns")).toContain("\nThreads: 101 ");
+    expect(replySalvageAgent(general, full, "turns").prompt).toContain(replyAgent(general, full).prompt);
   });
 
   test("the prompt version gets the sorted variants; profileRevision and the parse keep old profiles as they were", () => {
@@ -921,6 +948,7 @@ describe("review v3 prompt switches", () => {
       "architecture",
       "blind-spots",
       "handoff",
+      "judge-proof",
       "line-history",
       "obligations",
       "recheck",
