@@ -237,7 +237,7 @@ test("T5, AC-TC5: the migration copies the defaults to each task with an approve
     const path = join(dir, "old.sqlite");
     const migrations = join(import.meta.dir, "../../src/server/storage/migrations");
     const files = readdirSync(migrations)
-      .filter((f) => f.endsWith(".sql") && f !== "070_task_commands.sql")
+      .filter((f) => f.endsWith(".sql") && f < "070_task_commands.sql")
       .sort();
     const old = new Database(path, { create: true, strict: true });
     old.transaction(() => {
@@ -271,7 +271,9 @@ test("T5, AC-TC5: the migration copies the defaults to each task with an approve
 
     const db = openDb(path);
     try {
-      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(files.length + 1);
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(
+        readdirSync(migrations).filter((f) => f.endsWith(".sql")).length,
+      );
       expect(db.query("SELECT commands_json FROM task ORDER BY id").all()).toEqual(
         [stored, stored, stored, stored, null, null, null, null].map((c) => ({ commands_json: c })),
       );
