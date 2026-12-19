@@ -572,6 +572,8 @@ export const replyResult = z.object({
 export const JUDGE_WORDS = ["already", "scope", "decision"] as const;
 export type JudgeWord = (typeof JUDGE_WORDS)[number];
 export const MAX_PROOF_QUOTE = 500;
+// A shorter quote, such as "}" or "return", names no code: judge.ts checkProofs counts it as not found.
+export const MIN_PROOF_CHARS = 12;
 const proofField = z
   .object({
     path: z.string().describe("File path in ./repo relative to the repository root, with / separators. Never a file of ./context."),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ask your session: a session run and the fix run of its Apply now name their profile in the run line and the run log.
 - Review profiles: the switch Git history is removed. Line history and the default git tools still let Claude read the history of any line.
 - Build a Jira task: the open-PR dialogs and "Let Claude fix the build" now have one scroll region. The title and the main button stay in view, and each text box grows with its text.
 - Build a Jira task: "Push and open N PRs" now has a title and a description in each repository row. Claude writes the text of a submodule PR from the submodule change, not from the plan template. Each row has its own "Write the text again".

@@ -28,10 +28,11 @@ import {
 import type { CommentDto, FixDto, ReviewItemDto, RunSummary } from "../../shared/dto";
 import { isMe } from "../../shared/me";
 import { plural } from "../../shared/outcome";
-import { type AnchoredFinding, parseFixNotes, type ReplyPayload, type SessionMark } from "../../shared/review";
+import { type AnchoredFinding, judgementOf, parseFixNotes, type ReplyPayload, type SessionMark } from "../../shared/review";
 import { byThread, newestLive, threadTurn } from "../../shared/turn";
 import { type ExcerptLine as CommentLine, threadSpot } from "../../shared/types";
 import { prDetail } from "../inbox/queries";
+import { DEFAULT_PROFILE, JUDGE_PROOF_SESSION_RULES, judgeProof, type Profile, profileOf } from "./catalog";
 import { cachedHeads } from "./diff";
 import { git } from "./git";
 import { type ItemRow, type ReviewJobs, type SessionRecord, type StartResult, toItemDto } from "./jobs";
@@ -68,7 +69,9 @@ const SQL = {
     WHERE i.run = (SELECT id FROM review_run WHERE pr = $pr AND kind = 'review' ORDER BY status IN ('cancelled', 'failed'), id DESC LIMIT 1)
       AND i.kind = 'finding' AND i.status IN ('new', 'accepted') ORDER BY i.id`,
   run: `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, raw_output, started_at, finished_at)
-    VALUES ($pr, 'consult', '', '', $key, $source, $target, 'completed', $raw, $now, $now) RETURNING id`,
+    VALUES ($pr, 'consult', $profile, '', $key, $source, $target, 'completed', $raw, $now, $now) RETURNING id`,
+  // docs/plans/judge-comments.md section 9: the import and its fix run record the profile of the session run.
+  sessionProfile: "SELECT profile FROM review_run WHERE id = $run AND pr = $pr AND kind = 'session'",
   // drafts.ts SUPERSEDE: a new reply draft replaces the open drafts of its thread. Posted drafts stay.
   open: `SELECT id, status FROM review_item
     WHERE kind = 'reply' AND thread = $thread AND status IN ('new', 'accepted') AND run IN (SELECT id FROM review_run WHERE pr = $pr)`,
@@ -97,9 +100,9 @@ const SQL = {
   // Part D: the proposal of a session run (judge.ts judgeSession) and the fix run that an import makes from it.
   proposal: "SELECT fix_json, consult_json FROM review_run WHERE id = $run AND pr = $pr AND kind = 'session'",
   proposed: "SELECT id, thread, item FROM fix_edit WHERE run = $run ORDER BY ord",
-  fixRun: `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, merge_base, fetch_via, status, session_id,
+  fixRun: `INSERT INTO review_run (pr, kind, profile, profile_name, note, idem_key, source_head, target_head, merge_base, fetch_via, status, session_id,
       cli_version, model, effort, effort_default, summary_json, fix_json, consult_json, started_at, finished_at)
-    SELECT pr, 'fix', '', '', $key, source_head, target_head, merge_base, fetch_via, 'completed', session_id, cli_version, model, effort,
+    SELECT pr, 'fix', profile, profile_name, '', $key, source_head, target_head, merge_base, fetch_via, 'completed', session_id, cli_version, model, effort,
       effort_default, $summary, $fix, $consult, $now, $now FROM review_run WHERE id = $session RETURNING id`,
   copyEdit: `INSERT INTO fix_edit (run, ord, thread, item, path, old, new, start, rows_json)
     SELECT $run, ord, thread, item, path, old, new, start, rows_json FROM fix_edit WHERE id = $id`,
@@ -443,7 +446,10 @@ export async function importAnswer(s: ConsultSource, prId: number, input: Consul
   if (!given) return { status: 404, error: "Answer not found." };
   const data = await consultData(s, prId, false);
   if ("error" in data) return data;
-  const rows = planAnswer(data.items, given.entries, given.snapshot);
+  const chosen = input.ids && new Set(input.ids);
+  const rows = planAnswer(data.items, given.entries, given.snapshot).map((r) =>
+    chosen && r.act !== null && !chosen.has(r.id) ? { ...r, act: null, text: "Not chosen. No change." } : r,
+  );
   const acts = rows.filter(
     (r): r is PlanRow & { item: ConsultItem; verdict: NonNullable<PlanRow["verdict"]> } => r.act !== null && r.item !== null,
   );
@@ -456,6 +462,7 @@ export async function importAnswer(s: ConsultSource, prId: number, input: Consul
     const id = (
       db.query(SQL.run).get({
         pr: prId,
+        profile: (db.query(SQL.sessionProfile).get({ run: input.session, pr: prId }) as { profile: string } | null)?.profile ?? "",
         key: `consult:${prId}:${now}`,
         source: h.source_head ?? "",
         target: h.target_head ?? "",
@@ -482,7 +489,9 @@ export async function importAnswer(s: ConsultSource, prId: number, input: Consul
           body,
           reason: r.reason,
           evidenceStatus: "unverified",
-          judgement: r.verdict === "accept" ? "valid" : r.verdict === "reject" ? "invalid" : "question",
+          judgement: r.word ? judgementOf(r.word) : r.verdict === "accept" ? "valid" : r.verdict === "reject" ? "invalid" : "question",
+          ...(r.word && { verdict: r.word }),
+          ...(r.proof !== undefined && { proof: r.proof }),
           replyTo: last.id,
           threadOpen: !(threads.get(target) ?? []).some((m) => m.threadResolved),
           origin: "session",
@@ -559,11 +568,13 @@ export async function listSessions(s: ConsultSource, prId: number, find: FindSes
 }
 
 // Finds the picked session again, builds the text of the ticked groups, and starts the run. The client never names a path.
+// profiles: the profile list of the settings, for the profile that the run records and its variant "judge-proof".
 export async function startSession(
   s: ConsultSource,
   prId: number,
   input: SessionStartInput,
   find: FindSessions,
+  profiles: Profile[],
 ): Promise<StartResult | Fail | { status: 400; error: string }> {
   const r = await sessionsOf(s, prId, find);
   if ("error" in r) return r;
@@ -574,16 +585,18 @@ export async function startSession(
   const data = await consultData(s, prId);
   if ("error" in data) return data;
   if (s.review.open() !== s.db) return CHANGED;
-  const t = consultText(data, new Set(input.groups), "session");
+  const t = consultText(data, new Set(input.groups), "session", input.items && { ids: new Set(input.items) });
   if (!t.ids.length) return { status: 400, error: "Nothing to ask. Tick a group with items." };
   const byId = new Map(data.items.map((it) => [it.id, it]));
   const mode = input.mode ?? "judge";
+  const profile = profileOf(profiles, input.profile ?? DEFAULT_PROFILE);
+  const proof = judgeProof(profile);
   return s.review.session(s.db, prId, {
     path: picked.path,
     id: picked.id,
     title: picked.title,
     bytes: picked.bytes,
-    prompt: sessionPrompt(t.text, mode),
+    prompt: sessionPrompt(t.text, mode, proof ? JUDGE_PROOF_SESSION_RULES : []),
     tag: t.tag,
     snapshot: Object.fromEntries(t.ids.map((id) => [id, byId.get(id)?.key ?? ""])),
     groups: input.groups,
@@ -594,6 +607,8 @@ export async function startSession(
       const it = byId.get(id);
       return it !== undefined && needsVerdict(it.group);
     }),
+    profile: profile.id,
+    proof,
   });
 }
 

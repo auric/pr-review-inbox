@@ -55,6 +55,7 @@ import {
   judgementOf,
   MAX_DIAGRAM_CHARS,
   MAX_DIAGRAMS,
+  MIN_PROOF_CHARS,
   type NoteProposal,
   neverHidden,
   type Obligation,
@@ -1717,7 +1718,8 @@ export async function checkProofs(ws: Workspace, cites: readonly (Cite | null | 
   return cites.map((c) => {
     if (!c) return null;
     const path = repo(c);
-    return { path: c.path, line: c.line, quote: c.quote, found: path !== null && citeHolds(c.quote, blobs?.newFiles.get(path)) };
+    const named = c.quote.replace(/\s/g, "").length >= MIN_PROOF_CHARS;
+    return { path: c.path, line: c.line, quote: c.quote, found: path !== null && named && citeHolds(c.quote, blobs?.newFiles.get(path)) };
   });
 }
 
@@ -1921,11 +1923,37 @@ export function judgeAdvice(o: RunOutcome, servers: string[], gaps: string[]): E
 // entry again, and nothing changes before the user clicks Apply.
 // Part D: fix holds the workspace and the items that need a verdict. validateFix keeps only the edits for accepted items. The notes
 // go to fix_json and the edits to fix_edit of the session run. Only an import copies them into a fix run, so no fix card shows before.
-export async function judgeSession(o: RunOutcome, fix: { ws: Workspace; asked: string[] } | null): Promise<Ending> {
+// docs/plans/judge-comments.md section 6: only the app check sets found, so the model cannot prove a push-back itself. proofs: the
+// workspace of a run with the variant "judge-proof". Each object entry gets its checked proof, else null, and keeps only a known word.
+// null: the variant is off, and no entry keeps a proof or a word.
+async function sessionProofs(proofs: Workspace | null, entries: unknown[]): Promise<unknown[]> {
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  const strip = (e: unknown) => {
+    if (!obj(e)) return e;
+    const { proof: _p, word, ...rest } = e;
+    return proofs && JUDGE_WORDS.some((w) => w === word) ? { ...rest, word } : rest;
+  };
+  if (!proofs) return entries.map(strip);
+  const cite = (e: unknown): Cite | null => {
+    const p = obj(e) ? e.proof : null;
+    return obj(p) && typeof p.path === "string" && Number.isSafeInteger(p.line) && typeof p.quote === "string"
+      ? { path: p.path, line: p.line as number, quote: p.quote }
+      : null;
+  };
+  const checked = await checkProofs(proofs, entries.map(cite));
+  return entries.map((e, i) => (obj(e) ? { ...(strip(e) as object), proof: checked[i] ?? null } : e));
+}
+
+export async function judgeSession(
+  o: RunOutcome,
+  fix: { ws: Workspace; asked: string[] } | null,
+  proofs: Workspace | null = null,
+): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
-  const parsed = parseCut(consultOutput, o.result?.structured_output, consultCaps);
-  if (!parsed.success) return schemaFailure(parsed.error.issues, "session answer", raw, o);
+  const cut = parseCut(consultOutput, o.result?.structured_output, consultCaps);
+  if (!cut.success) return schemaFailure(cut.error.issues, "session answer", raw, o);
+  const parsed = { ...cut, data: { ...cut.data, answers: await sessionProofs(proofs, cut.data.answers) } };
   const n = parsed.data.answers.length;
   const answers = `${n} ${n === 1 ? "answer" : "answers"}`;
   const none = { read: [], skipped: parsed.cuts, unavailable: [], notChecked: [] };

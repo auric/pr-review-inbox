@@ -16,6 +16,7 @@ import { createReviewJobs, replySalvageLine } from "../../src/server/review/jobs
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
 import type { ApiError, FixDto, JudgeChainDto, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
+import { defaultChoice, proofState, replyVerdict } from "../../src/shared/outcome";
 import { fixJsonSchema, REVIEW_PROMPT_VERSION, type ReplyPayload, replyJsonSchema } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
 import { callKey, type FakeScenario, readRecords } from "../support/fake-claude";
@@ -401,6 +402,38 @@ describe("the hidden switch judge-proof", () => {
       expect(byThread.get(101)?.proof).toEqual({ path: "src/judge.ts", line: 1, quote: "", found: false });
       expect(byThread.get(201)?.proof?.found).toBe(false);
       expect(byThread.get(301)).toMatchObject({ verdict: "decision", judgement: null, proof: null });
+    },
+    SLOW,
+  );
+
+  test(
+    "on: a quote that is too short to name code is never found and preselects nothing; a real line is found",
+    async () => {
+      const h = await setup();
+      expect((await h.profile(["judge-proof"])).status).toBe(200);
+      h.scenario({
+        seq: {
+          reply: [
+            {
+              replies: replies([
+                reply(101, { judgement: "already", proof: { path: "src/judge.ts", line: 1, quote: ";" } }),
+                reply(201, { judgement: "invalid", proof: { path: "src/judge.ts", line: 1, quote: "= 10;" } }),
+                reply(301, { judgement: "scope", proof: { path: "src/judge.ts", line: 1, quote: "export const limit = 10;" } }),
+              ]),
+            },
+          ],
+        },
+      });
+      await h.judge([101, 201, 301], false);
+      await h.review.wait();
+      const byThread = new Map((await h.drafts()).map((d) => [(d.payload as ReplyPayload).thread, d.payload as ReplyPayload]));
+      const choice = (t: number) => {
+        const p = byThread.get(t) as ReplyPayload;
+        return [p.proof?.found, defaultChoice(replyVerdict(p), proofState(p))];
+      };
+      expect(choice(101)).toEqual([false, null]);
+      expect(choice(201)).toEqual([false, null]);
+      expect(choice(301)).toEqual([true, "pushback"]);
     },
     SLOW,
   );

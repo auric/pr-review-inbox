@@ -2510,7 +2510,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         cwd: ws.work,
         appDir: ws.app,
         prompt: copies ? withSessionLine(s.prompt, reposLines(copies)[0]) : s.prompt,
-        schema: consultJsonSchema(s.mode),
+        schema: consultJsonSchema(s.mode, s.proof === true),
         maxTurns: sessionMaxTurns(s.mode),
         resume: s.path,
         // A fix session gets the limit of an app fix run.
@@ -2522,7 +2522,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       },
     );
     if (j.cancelled) return cancelledEnding(o);
-    const e = await judgeSession(o, fix ? { ws, asked: s.asked } : null);
+    const e = await judgeSession(o, fix ? { ws, asked: s.asked } : null, s.proof ? ws : null);
     const gaps = readGaps(read?.copies ?? []);
     if (!gaps.length || !e.result) return e;
     // judge.ts ended: an app line in coverage unavailable makes the run incomplete.
@@ -3996,7 +3996,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
       if (pr.my_role !== "AUTHOR") return { status: 409, error: "Ask your session works only on your own pull requests." };
       // The tag suffix is new for each start, so the key leaves it out.
-      const key = [id, "session", source_head, target_head, s.id, sha256(s.prompt.replaceAll(s.tag, ""))].join(":");
+      const profile = profileOf(settings.profiles(), s.profile ?? DEFAULT_PROFILE);
+      const key = [id, "session", source_head, target_head, s.id, profile.id, sha256(s.prompt.replaceAll(s.tag, ""))].join(":");
       const busy = taken(db, key, id, "session");
       if (busy) return busy;
       const record: SessionRecord = {
@@ -4009,6 +4010,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         textBytes: s.textBytes,
         snapshot: s.snapshot,
         mode: s.mode,
+        ...(s.proof && { proof: true }),
       };
       const { id: runId } = db.query(SQL.sessionInsert).get({
         pr: id,
@@ -4017,8 +4019,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         target: target_head,
         now: now(),
         consult: JSON.stringify(record),
+        profile: profile.id,
+        profileName: profile.name,
       }) as { id: number };
-      const profile = profileOf(settings.profiles(), DEFAULT_PROFILE);
       const heads = { ...pr, source_head, target_head };
       const j: Job = {
         id: runId,

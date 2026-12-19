@@ -99,7 +99,7 @@ export function createConsultRoutes(opts: { review: ReviewJobs; settings: Settin
         const s = source();
         if (!s) return c.json(unconfigured, 409);
         if (!settings.sessions()) return c.json<ApiError>({ error: SESSIONS_OFF }, 409);
-        const r = await startSession(s, c.req.valid("param").id, c.req.valid("json"), find);
+        const r = await startSession(s, c.req.valid("param").id, c.req.valid("json"), find, settings.profiles());
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         return c.json<ApiError>({ error: r.error }, r.status);

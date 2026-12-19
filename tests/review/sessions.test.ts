@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
+import { DEFAULT_PROFILE, INDEPENDENCE_LINES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { createClaudeRunner, resumeArgs } from "../../src/server/review/claude";
 import { createConsultRoutes } from "../../src/server/review/consult-routes";
 import { git, gitEnv } from "../../src/server/review/git";
@@ -32,11 +33,14 @@ import {
   type SessionListDto,
   sessionTokens,
 } from "../../src/shared/consult";
-import type { ApiError, FixCommitDto, FixDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import type { ApiError, FixCommitDto, FixDto, ReviewItemDto, RunConflict, RunDetail, RunDto } from "../../src/shared/dto";
+import { defaultChoice, proofState, replyVerdict, sessionVerdict } from "../../src/shared/outcome";
+import type { ReplyPayload } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
 import { fakeRunner, reviewRemote, stubListTools } from "../support/review-fixture";
 
+console.log(`sessions.test.ts imported from ${Bun.resolveSync("../../src/server/review/consult", import.meta.dir)}`);
 process.env.REVIEW_LOOP_SECRETS = "memory";
 const SLOW = 120_000;
 const PORT = 7317;
@@ -347,9 +351,10 @@ async function waitFor(pred: () => boolean, ms = 30_000) {
 }
 
 // remoteUrl: a git remote URL in place of the temp repository.
-async function setup(o: { sessions?: boolean; role?: string; remoteUrl?: string } = {}) {
+// files: more files of the source commit.
+async function setup(o: { sessions?: boolean; role?: string; remoteUrl?: string; files?: Record<string, string> } = {}) {
   const root = fresh("run");
-  const remote = await reviewRemote(root, { 2: "source" });
+  const remote = await reviewRemote(root, { 2: "source" }, o.files);
   const url = o.remoteUrl;
   const gitRemote = url ? async () => ({ ...(await remote.gitRemote()), url, sourceUrl: url }) : remote.gitRemote;
   const runner = fakeRunner(root);
@@ -428,7 +433,7 @@ async function setup(o: { sessions?: boolean; role?: string; remoteUrl?: string 
   const record = join(root, "calls.jsonl");
   const runCalls = (): Call[] => readRecords<Call>(record).filter((c) => Array.isArray(c.argv) && c.argv.includes("-p"));
   const hung = () => readRecords(record).some((c) => c.childPid);
-  return { root, db, pr, dir, clone, session, scenario, call, finish, runCalls, hung, found, review, remote };
+  return { root, db, pr, dir, clone, session, scenario, call, finish, runCalls, hung, found, review, remote, baseUrl: fake.url };
 }
 
 type Start = RunDto & RunConflict & ApiError;
@@ -503,7 +508,7 @@ describe("session routes and runs", () => {
         body: { session: "11111111-2222-4333-8444-555555555555", groups: ["reviewers", "findings"] },
       });
       expect(start.status).toBe(202);
-      expect(start.body).toMatchObject({ kind: "session", status: "running", profile: "" });
+      expect(start.body).toMatchObject({ kind: "session", status: "running", profile: DEFAULT_PROFILE });
       const d = await h.finish(start.body.id);
       expect(d.run).toMatchObject({
         kind: "session",
@@ -656,6 +661,7 @@ describe("session routes and runs", () => {
       expect(imported.body.ticks).toEqual({ threads: [101], findings: [] });
       const first = imported.body.fix?.run as number;
       expect(imported.body.fix).toEqual({ run: first, edits: 1, items: 1 });
+      expect(h.db.query("SELECT profile FROM review_run WHERE id = $id").get({ id: first })).toEqual({ profile: DEFAULT_PROFILE });
       const [f] = await fixes();
       expect(f?.run).toMatchObject({ id: first, kind: "fix", status: "completed", sourceHead: h.remote.source });
       expect(f?.run.consult).toMatchObject({ run: d.run.id, mode: "fix", title: "Lock each entry" });
@@ -755,6 +761,159 @@ describe("session routes and runs", () => {
       // git() waits up to 5 s for the pipes of a killed git.
       expect(Date.now() - at).toBeLessThan(15_000);
       expect(h.runCalls()).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+// ---------- Judge comments on the session path (docs/plans/judge-comments.md WP-CE2) ----------
+
+const SID = "11111111-2222-4333-8444-555555555555";
+const LOCK_FILE = "export function release(lock: Lock) {\n  lock.release();\n}\n";
+const addThread = (h: Awaited<ReturnType<typeof setup>>, id: number) =>
+  h.db
+    .query(
+      `INSERT INTO comment (pr, comment_id, version, root_id, author_slug, author_name, text, thread_resolved, created_at, updated_at)
+      VALUES ($pr, $id, 0, $id, 'asmith', 'Alex Smith', 'Point.', 0, $id, $id)`,
+    )
+    .run({ pr: h.pr, id });
+const profileRow = (h: Awaited<ReturnType<typeof setup>>, kind: string) =>
+  (h.db.query("SELECT profile FROM review_run WHERE kind = $kind ORDER BY id DESC LIMIT 1").get({ kind }) as { profile: string }).profile;
+// The verdict, the proof state, and the default choice of a reply draft (src/shared/outcome.ts).
+const pick = (p: Partial<ReplyPayload>) => {
+  const v = replyVerdict(p as ReplyPayload);
+  return [v, proofState(p), defaultChoice(v, proofState(p))];
+};
+
+describe("Judge comments on the session path", () => {
+  test(
+    "judge-proof on the picked profile: a session answer gives the verdict list and choices of an app run, with app-checked quotes",
+    async () => {
+      const h = await setup({ files: { "src/lock.ts": LOCK_FILE } });
+      addThread(h, 102);
+      addThread(h, 103);
+      const put = await h.call("/api/settings", {
+        method: "PUT",
+        body: { baseUrl: h.baseUrl, profiles: [{ ...SHIPPED_PROFILES[0], variants: ["judge-proof"] }] },
+      });
+      expect(put.status).toBe(200);
+      h.scenario({
+        consult: {
+          answers: [
+            {
+              id: "T101",
+              verdict: "reject",
+              word: "already",
+              reason: "release() frees the lock.",
+              reply: "The code frees it.",
+              proof: { path: "src/lock.ts", line: 2, quote: "lock.release();" },
+            },
+            // The model cannot set found: the app checks the quote.
+            {
+              id: "T102",
+              verdict: "reject",
+              reason: "Wrong.",
+              proof: { path: "src/lock.ts", line: 1, quote: "lock.acquire(timeout);", found: true },
+            },
+            // The file holds "}", but the quote is too short to name code.
+            { id: "T103", verdict: "reject", word: "scope", reason: "Later.", proof: { path: "src/lock.ts", line: 3, quote: "}" } },
+          ],
+        },
+      });
+      const start = await h.call<Start>(`/api/prs/${h.pr}/consult/session`, {
+        body: { session: SID, groups: ["reviewers"], profile: SHIPPED_PROFILES[0]?.id },
+      });
+      expect(start.status).toBe(202);
+      await h.finish(start.body.id);
+      const [c] = h.runCalls() as [Call];
+      for (const line of INDEPENDENCE_LINES) expect(c.stdin).toContain(line);
+      expect(flagOf(c.argv, "--json-schema")).toBe(JSON.stringify(consultJsonSchema("judge", true)));
+      expect(flagOf(c.argv, "--json-schema")).not.toBe(JSON.stringify(consultJsonSchema("judge")));
+
+      expect((await h.call<ConsultImportDto>(`/api/prs/${h.pr}/consult/import`, { body: { session: start.body.id } })).status).toBe(200);
+      const drafts = (await h.call<ReviewItemDto[]>(`/api/prs/${h.pr}/reply-drafts`)).body;
+      const of = new Map(drafts.map((d) => [(d.payload as ReplyPayload).thread, d.payload as ReplyPayload]));
+      // The drafts that an app reply run with judge-proof stores for the same verdicts (judge.ts parseReplies and checkProofs).
+      const app101: Partial<ReplyPayload> = {
+        judgement: "invalid",
+        verdict: "already",
+        proof: { path: "src/lock.ts", line: 2, quote: "lock.release();", found: true },
+      };
+      const app102: Partial<ReplyPayload> = {
+        judgement: "invalid",
+        proof: { path: "src/lock.ts", line: 1, quote: "lock.acquire(timeout);", found: false },
+      };
+      expect(of.get(101)).toMatchObject(app101);
+      expect(of.get(102)).toMatchObject(app102);
+      expect(pick(of.get(101) ?? {})).toEqual(pick(app101));
+      expect(pick(of.get(102) ?? {})).toEqual(pick(app102));
+      expect(pick(app101)).toEqual(["already", "found", "pushback"]);
+      expect(pick(app102)).toEqual(["invalid", "missing", null]);
+      expect(of.get(103)).toMatchObject({ verdict: "scope", proof: { quote: "}", found: false } });
+      expect(pick(of.get(103) ?? {})).toEqual(["scope", "missing", null]);
+      expect(h.db.query("SELECT consult_json FROM review_run WHERE id = $id").get({ id: start.body.id })).toEqual({
+        consult_json: expect.stringContaining('"proof":true'),
+      });
+      expect(sessionVerdict("reject", "already")).toBe("already");
+    },
+    SLOW,
+  );
+
+  test(
+    "the session run and its import record the picked profile; the start sends the picked items; the import takes the chosen rows",
+    async () => {
+      const h = await setup();
+      addThread(h, 102);
+      const picked = { ...SHIPPED_PROFILES[0], id: "judge-pick", name: "Judge pick" };
+      const put = await h.call("/api/settings", { method: "PUT", body: { baseUrl: h.baseUrl, profiles: [SHIPPED_PROFILES[0], picked] } });
+      expect(put.status).toBe(200);
+      const first = await h.call<Start>(`/api/prs/${h.pr}/consult/session`, {
+        body: { session: SID, groups: ["reviewers"], profile: "judge-pick" },
+      });
+      expect(first.status).toBe(202);
+      expect(first.body.profile).toBe("judge-pick");
+      await h.finish(first.body.id);
+      expect(profileRow(h, "session")).toBe("judge-pick");
+      // The echo answer rejects T101 and T102. The import carries out T102 only.
+      const applied = await h.call<ConsultImportDto>(`/api/prs/${h.pr}/consult/import`, {
+        body: { session: first.body.id, ids: ["T102"] },
+      });
+      expect(applied.status).toBe(200);
+      expect(applied.body.drafts).toBe(1);
+      expect(applied.body.rows.filter((r) => r.act !== null).map((r) => r.id)).toEqual(["T102"]);
+      expect(profileRow(h, "consult")).toBe("judge-pick");
+
+      // Off: the app drops a proof and a word that the model gives anyway.
+      h.scenario({
+        consult: {
+          answers: [
+            {
+              id: "T101",
+              verdict: "reject",
+              word: "already",
+              reason: "Done.",
+              proof: { path: "README.md", line: 1, quote: "a quote that is long enough", found: true },
+            },
+          ],
+        },
+      });
+      const second = await h.call<Start>(`/api/prs/${h.pr}/consult/session`, {
+        body: { session: SID, groups: ["reviewers"], items: ["T101"] },
+      });
+      expect(second.status).toBe(202);
+      await h.finish(second.body.id);
+      expect(profileRow(h, "session")).toBe(DEFAULT_PROFILE);
+      const stdin = (h.runCalls()[1] as Call).stdin;
+      expect(stdin).toContain('id="T101"');
+      expect(stdin).not.toContain('id="T102"');
+      // Off: the session prompt keeps its bytes.
+      expect(stdin.endsWith(`${SESSION_RULES}\n`)).toBe(true);
+      expect((await h.call(`/api/prs/${h.pr}/consult/import`, { body: { session: second.body.id } })).status).toBe(200);
+      const p101 = (await h.call<ReviewItemDto[]>(`/api/prs/${h.pr}/reply-drafts`)).body
+        .map((d) => d.payload as ReplyPayload)
+        .find((p) => p.thread === 101);
+      expect(p101).toMatchObject({ judgement: "invalid", origin: "session" });
+      expect(p101 && ("proof" in p101 || "verdict" in p101)).toBe(false);
     },
     SLOW,
   );

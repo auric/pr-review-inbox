@@ -100,10 +100,14 @@ export type SessionStart = {
   textBytes: number;
   mode: SessionMode;
   asked: string[];
+  // docs/plans/judge-comments.md: profile: the ID of the profile that the run records. Absent: the default profile. proof: its
+  // variant "judge-proof" is on.
+  profile?: string;
+  proof?: boolean;
 };
 // consult_json of a session run. No transcript text. mode: absent before part D. A fix run that an import made from the proposal of a
 // session run (consult.ts) holds a copy with run: the session run, and paste: the consult run of the import.
-export type SessionRecord = Omit<SessionStart, "path" | "prompt" | "tag" | "id" | "asked" | "mode"> & {
+export type SessionRecord = Omit<SessionStart, "path" | "prompt" | "tag" | "id" | "asked" | "mode" | "profile"> & {
   session: string;
   tokens: number;
   mode?: SessionMode;
@@ -272,8 +276,8 @@ export const SQL = {
   taskReviewHeads: `UPDATE review_run SET source_head = $head, target_head = $base, merge_base = $base, range_base = $base,
       fetch_via = 'branch' WHERE id = $id`,
   // A session run uses no profile and no --model or --effort flag.
-  sessionInsert: `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, effort, consult_json)
-    VALUES ($pr, 'session', '', '', $key, $source, $target, 'running', $now, 'default', $consult) RETURNING id`,
+  sessionInsert: `INSERT INTO review_run (pr, kind, profile, profile_name, note, idem_key, source_head, target_head, status, started_at, effort, consult_json)
+    VALUES ($pr, 'session', $profile, $profileName, '', $key, $source, $target, 'running', $now, 'default', $consult) RETURNING id`,
   sessionAnswer: "SELECT answer, consult_json FROM review_run WHERE id = $run AND pr = $pr AND kind = 'session' AND answer IS NOT NULL",
 };
 

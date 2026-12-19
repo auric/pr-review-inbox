@@ -17,7 +17,14 @@ import {
   type Variant,
   type Volume,
 } from "../../shared/dto";
-import { FIX_EDIT_RULES, FIX_WHY_RULES, MAX_OBLIGATIONS, PREEXISTING_MAX, REVIEW_PROMPT_VERSION } from "../../shared/review";
+import {
+  FIX_EDIT_RULES,
+  FIX_WHY_RULES,
+  MAX_OBLIGATIONS,
+  MIN_PROOF_CHARS,
+  PREEXISTING_MAX,
+  REVIEW_PROMPT_VERSION,
+} from "../../shared/review";
 import {
   BUILD_TIMEOUT_SEC,
   CHECK_TIMEOUT_SEC,
@@ -500,7 +507,7 @@ export const INDEPENDENCE_LINES = [
 ];
 const MOVED_RULE = "A comment can name lines that the change moved or rewrote. Find the code at the head commit first.";
 const PROOF_PARTS = "Give the path in ./repo, the line, and a short quote.";
-const QUOTE_RULE = "Copy the quote verbatim from that line at the head commit. The app checks it. Never quote a file of ./context.";
+const QUOTE_RULE = `Copy the quote verbatim from that line at the head commit, with at least ${MIN_PROOF_CHARS} characters that are not spaces. The app checks it. Never quote a file of ./context.`;
 // The variant "judge-proof": the verdict words and the proof of a reply run. The judgement rules of replyAgent come first.
 export const JUDGE_PROOF_REPLY_RULES = [
   'For a point of another person, you can also use these values. "already": the code at the head commit already does what the comment asks.',
@@ -519,6 +526,19 @@ export const JUDGE_PROOF_FIX_RULES = [
   PROOF_PARTS,
   QUOTE_RULE,
   "Set proof to null for fixed true and for the other values of why.",
+  ...INDEPENDENCE_LINES,
+];
+
+// The variant "judge-proof" on the session path (src/shared/consult.ts sessionPrompt): the verdict words and the proof of an answer.
+export const JUDGE_PROOF_SESSION_RULES = [
+  'You can also set word. "already" goes with verdict reject: the code at the head commit already does what the comment asks.',
+  '"scope" goes with verdict reject: the change belongs outside this pull request.',
+  '"decision" goes with verdict question: the author must choose between options.',
+  MOVED_RULE,
+  "For verdict accept and verdict reject, set proof to the code that shows the verdict.",
+  PROOF_PARTS,
+  QUOTE_RULE,
+  "Leave out proof for verdict question.",
   ...INDEPENDENCE_LINES,
 ];
 

@@ -5,7 +5,7 @@
 // draft and the fix result disagree. The UI and the PR context file (docs/plans/review-v2/spec.md section 2.8) use the same words.
 // Pure functions only, so the server and bun test run them directly.
 import type { CommitDto, FixCommitDto, FixDto, FixEditDto, ReviewItemDto, RunDto } from "./dto";
-import { codeGone, type FixWhy, type ReplyPayload } from "./review";
+import { codeGone, type FixWhy, type JudgeWord, type ReplyPayload } from "./review";
 import { staleReasons } from "./stale";
 import type { Turn } from "./turn";
 
@@ -442,8 +442,9 @@ export function noteVerdict(n: Pick<FixNote, "fixed" | "why">): Verdict | null {
   return w === "already" || w === "invalid" || w === "scope" || w === "decision" ? w : null;
 }
 
-// The verdict of a session entry (src/shared/consult.ts consultVerdicts).
-export const sessionVerdict = (v: "accept" | "reject" | "question"): Verdict => (v === "accept" ? "valid" : v === "reject" ? "invalid" : v);
+// The verdict of a session entry (src/shared/consult.ts consultVerdicts). word: PlanRow word, which consult.ts sessionWord checked.
+export const sessionVerdict = (v: "accept" | "reject" | "question", word?: JudgeWord | null): Verdict =>
+  word ?? (v === "accept" ? "valid" : v === "reject" ? "invalid" : v);
 
 // found: "Quote found at path:line". missing: "Proof not found". null: no proof field, such as with the switch judge-proof off.
 export type ProofState = "found" | "missing" | null;

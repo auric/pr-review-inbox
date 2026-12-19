@@ -11,10 +11,14 @@ import {
   fixEdit,
   fixResult,
   fixThread,
+  JUDGE_WORDS,
+  type JudgeWord,
   MAX_EDIT_TEXT,
   MAX_FIX_BYTES,
   MAX_FIX_EDITS,
   MAX_FIX_ITEMS,
+  MAX_PROOF_QUOTE,
+  type Proof,
 } from "./review";
 
 export const consultGroups = ["reviewers", "findings", "own", "resolved"] as const;
@@ -160,11 +164,12 @@ function assemble(data: ConsultData, rules: string, tag: string, kept: ConsultIt
 
 // The text for the ticked groups. Items go in group order until the next one passes max. The rest stay out and the text names them.
 // tag: the suffix of the tags. Default: a new random one. rules: false keeps only the data rule, for a paste after a first full copy.
+// ids: the picked items that need a verdict (docs/plans/judge-comments.md section 3). Absent: every item of the ticked groups.
 export function consultText(
   data: ConsultData,
   groups: ReadonlySet<ConsultGroup>,
   mode: ConsultMode,
-  o: { tag?: string; max?: number; rules?: boolean } = {},
+  o: { tag?: string; max?: number; rules?: boolean; ids?: ReadonlySet<string> } = {},
 ): ConsultText {
   const { max = CONSULT_MAX_BYTES } = o;
   const tag = o.tag ?? consultTag(data);
@@ -182,7 +187,7 @@ export function consultText(
     if (!groups.has(g)) continue;
     let opened = false;
     for (const it of data.items) {
-      if (it.group !== g) continue;
+      if (it.group !== g || (o.ids && needsVerdict(g) && !o.ids.has(it.id))) continue;
       const add = size(wrap(it, tag)) + size(SEP) + (opened ? 0 : size(heading(g)) + size(SEP));
       if (bytes + add > max) {
         left.push(it.id);
@@ -212,10 +217,15 @@ const entrySchema = z.object({
   verdict: z.enum(consultVerdicts),
   reason: z.string().trim().min(1).max(MAX_REASON),
   reply: z.string().trim().max(MAX_REPLY).nullish(),
+  // The variant "judge-proof": judge.ts judgeSession sets proof with the app check and keeps only a known word.
+  word: z.enum(JUDGE_WORDS).nullish(),
+  proof: z.object({ path: z.string(), line: z.number(), quote: z.string(), found: z.boolean() }).nullish(),
 });
 export type ConsultEntry = { id: string; verdict: ConsultVerdict; reason: string; reply: string | null };
 
 // n: the entry number, from 1. item: the item of the ID. act: the verdict that Apply carries out. null: skipped, and text says why.
+// word: the verdict word of a run with the variant "judge-proof" (sessionWord). proof: the proof of such a run with the app check.
+// Absent: the variant was off.
 export type PlanRow = {
   n: number;
   id: string;
@@ -225,7 +235,13 @@ export type PlanRow = {
   item: ConsultItem | null;
   act: ConsultVerdict | null;
   text: string;
+  word?: JudgeWord;
+  proof?: Proof | null;
 };
+
+// The word of an entry when its verdict fits it: already and scope reject, and decision asks. null: no word, or a word that does not fit.
+export const sessionWord = (verdict: ConsultVerdict, word: JudgeWord | null | undefined): JudgeWord | null =>
+  word && verdict === (word === "decision" ? "question" : "reject") ? word : null;
 
 function issueText(e: z.ZodError): string {
   const i = e.issues[0];
@@ -274,7 +290,16 @@ export function planAnswer(items: ConsultItem[], entries: unknown[], snapshot: R
     const { id, verdict, reason } = r.data;
     const reply = r.data.reply || null;
     const item = byId.get(id) ?? null;
-    const row = { ...base, verdict, reason, reply, item };
+    const word = sessionWord(verdict, r.data.word);
+    const row = {
+      ...base,
+      verdict,
+      reason,
+      reply,
+      item,
+      ...(word && { word }),
+      ...(r.data.proof !== undefined && { proof: r.data.proof }),
+    };
     const skip = (text: string): PlanRow => ({ ...row, text });
     if ((seen.get(id) ?? 0) > 1) return skip("Duplicate ID. Every entry with this ID is skipped.");
     if (!item) return skip("Unknown ID. It is not an open item of this pull request.");
@@ -300,8 +325,11 @@ export function acceptedTargets(entries: unknown[], asked: Iterable<string>): { 
 }
 
 // POST /api/prs/:id/consult/import. session: the session run (part C). The server reads the entries and the item keys of that run,
-// and the import also adds its proposed fix for each accepted item (part D).
-export const consultImportInput = z.object({ session: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) });
+// and the import also adds its proposed fix for each accepted item (part D). ids: the chosen rows. Absent: every row.
+export const consultImportInput = z.object({
+  session: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  ids: z.array(z.string().regex(CONSULT_ID)).min(1).max(MAX_CONSULT_ENTRIES).optional(),
+});
 export type ConsultImportInput = z.infer<typeof consultImportInput>;
 
 // run: the consult run of the import. rows: the plan that the server carried out. ticks: the accepted threads and findings.
@@ -371,8 +399,13 @@ export const SESSION_FIX_RULES = [
   `- Give notes for at most ${MAX_FIX_ITEMS} items and at most ${MAX_FIX_EDITS} edits. Each old and each new text holds at most ${MAX_EDIT_TEXT.toLocaleString("en-US")} characters. All old and new texts together hold at most ${MAX_FIX_BYTES.toLocaleString("en-US")} bytes.`,
   "- Answer only with the json block in the schema: put the JSON array of the answer into answers, and the notes and edits into fix.",
 ].join("\n");
-export const sessionPrompt = (text: string, mode: SessionMode = "judge") =>
-  `${text}\n${mode === "fix" ? SESSION_FIX_RULES : SESSION_RULES}\n`;
+// extra: more rules before the last line, such as the variant "judge-proof" (catalog.ts JUDGE_PROOF_SESSION_RULES).
+export function sessionPrompt(text: string, mode: SessionMode = "judge", extra: readonly string[] = []): string {
+  const rules = mode === "fix" ? SESSION_FIX_RULES : SESSION_RULES;
+  if (!extra.length) return `${text}\n${rules}\n`;
+  const last = rules.lastIndexOf("\n");
+  return `${text}\n${rules.slice(0, last)}\n${extra.map((l) => `- ${l}`).join("\n")}${rules.slice(last)}\n`;
+}
 // docs/plans/review-v2/linked-repos.md section 7.4: a session run with a read copy gets line after the trust line of the rules. The
 // rules come after the session text, so the last match is in the rules. The stored prompt and the run key keep the text without it.
 export function withSessionLine(prompt: string, line: string): string {
@@ -389,6 +422,24 @@ const answerEntry = z.object({
   reply: z.string().max(MAX_REPLY).optional().describe("Optional reply text, written as the author of the pull request."),
 });
 const answers = z.array(answerEntry).max(MAX_CONSULT_ENTRIES);
+// docs/plans/judge-comments.md, the hidden variant "judge-proof": a verdict word and a proof per entry. Only the variant sends it.
+const proofEntry = answerEntry.extend({
+  word: z
+    .enum(JUDGE_WORDS)
+    .optional()
+    .describe(
+      "already: with verdict reject, the code at the head commit already does it. scope: with verdict reject, the change belongs outside this pull request. decision: with verdict question, the author must choose.",
+    ),
+  proof: z
+    .object({
+      path: z.string().describe("File path in ./repo relative to the repository root, with / separators. Never a file of ./context."),
+      line: z.number().int().min(1).describe("The line of the quote at the head commit."),
+      quote: z.string().max(MAX_PROOF_QUOTE).describe("A quote copied verbatim from that line of the file at the head commit."),
+    })
+    .optional()
+    .describe("For verdict accept and reject: the code at the head commit that shows the verdict. The app checks the quote."),
+});
+const proofAnswers = z.array(proofEntry).max(MAX_CONSULT_ENTRIES);
 // Part D: the fix result of an app fix run (review.ts fixResult) with the targets named by the item IDs of the text.
 const sessionTarget = {
   thread: z.number().int().min(1).optional().describe("For item T123: 123. Leave it out for a finding."),
@@ -399,10 +450,13 @@ const sessionFix = fixResult.extend({
   edits: z.array(fixEdit.extend(sessionTarget)).max(MAX_FIX_EDITS),
 });
 // --json-schema needs an object at the top. planAnswer checks each entry again, so the parse below keeps bad entries as rows.
-export const consultJsonSchema = (mode: SessionMode = "judge"): Record<string, unknown> =>
-  aiJsonSchema(mode === "fix" ? z.object({ answers, fix: sessionFix }) : z.object({ answers }));
-// The caps that judgeSession cuts before the parse (limits.md decision 4).
-export const consultCaps = z.object({ answers, fix: sessionFix.optional() });
+// proof: the variant "judge-proof".
+export const consultJsonSchema = (mode: SessionMode = "judge", proof = false): Record<string, unknown> => {
+  const list = proof ? proofAnswers : answers;
+  return aiJsonSchema(mode === "fix" ? z.object({ answers: list, fix: sessionFix }) : z.object({ answers: list }));
+};
+// The caps that judgeSession cuts before the parse (limits.md decision 4). The proof caps cut nothing in an answer without a proof.
+export const consultCaps = z.object({ answers: proofAnswers, fix: sessionFix.optional() });
 // fix: checked by fixResult and validateFix on the server. A bad fix keeps the answers.
 export const consultOutput = z.object({ answers: z.array(z.unknown()).max(MAX_CONSULT_ENTRIES), fix: z.unknown().optional() });
 
@@ -420,10 +474,17 @@ export type SessionDto = {
 };
 export type SessionListDto = { branch: string; clone: boolean; sessions: SessionDto[] };
 // POST /api/prs/:id/consult/session starts a run. groups: the ticked groups of part A. mode: part D, absent for judge.
+// docs/plans/judge-comments.md: profile: the profile of the app-run choice. The run records it, and its variant "judge-proof" adds the
+// proof. Absent: the default profile. items: the picked items that need a verdict. Absent: every item of the groups.
 export const sessionStartInput = z.object({
   session: z.string().regex(SESSION_ID),
   groups: z.array(z.enum(consultGroups)).min(1).max(consultGroups.length),
   mode: z.enum(sessionModes).optional(),
+  profile: z
+    .string()
+    .regex(/^[a-z0-9-]{1,40}$/)
+    .optional(),
+  items: z.array(z.string().regex(CONSULT_ID)).min(1).max(MAX_CONSULT_ENTRIES).optional(),
 });
 export type SessionStartInput = z.infer<typeof sessionStartInput>;
 // GET /api/prs/:id/consult/session/:run: the answer of an ended run and the item keys at its start, for the answer preview.
