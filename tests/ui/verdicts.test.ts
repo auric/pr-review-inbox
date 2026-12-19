@@ -16,11 +16,15 @@ const words = (s: string) => s.trim().split(/\s+/).length;
 const sentences = (s: string) => s.split(/(?<=[.!?])\s+/);
 
 describe("verdicts.json (measurement.md B6)", () => {
-  test("has one valid entry per VARIANTS name, in VARIANTS order, and no case ID or path", () => {
+  test("has one valid entry per VARIANTS name, in VARIANTS order, and no case ID or path outside the result files", () => {
     const raw = readFileSync(join(ROOT, "src/shared/verdicts.json"), "utf8");
     const file = verdictsFile.parse(JSON.parse(raw));
     expect(Object.keys(file)).toEqual([...VARIANTS]);
-    expect(raw).not.toMatch(/[\\/]|\.json|case-\d/);
+    // record stores the result file paths below eval-results/ (eval-suite-code-review-2026-12-18.md WP-M2), and nothing else.
+    const rest = JSON.stringify(Object.values(file).map(({ files: _, ...v }) => v));
+    expect(rest).not.toMatch(/[\\/]|\.json|case-\d/);
+    for (const f of Object.values(file).flatMap((v) => (v.files ? Object.values(v.files).flatMap((x) => x.split(",")) : [])))
+      expect(f).toMatch(/^(?!\.\.?\/)[\w.-]+(\/[\w.-]+)*\.json(#\d+)?$/);
     for (const [name, v] of Object.entries(file)) {
       if (v.state === "not-measured") {
         expect(v.reason, name).not.toBeNull();

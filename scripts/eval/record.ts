@@ -3,7 +3,9 @@
 
 // docs/plans/review-v2/measurement.md B4 and B6: eval:measure record. It recomputes the verdict of a wave or of stored result files and
 // writes it to src/shared/verdicts.json, docs/eval/results.md, and the generated block of review-ledger.md. No run, no git call, no
-// commit. The written text holds aggregates only: no case ID, no path, and no finding text.
+// commit. The written text holds aggregates only: no case ID and no finding text. verdicts.json also holds the result file paths below
+// their eval-results folder.
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -21,6 +23,7 @@ import {
   verdictsFile,
 } from "../../src/shared/verdicts";
 import { onlyCases, readResult } from "./compare";
+import { labelsRoot, SCOPE_FILE } from "./label";
 import { casesHash, type Plan, type Saved } from "./measure";
 import type { EvalResult } from "./score";
 import { EPS, type Estimates, estimate, storedVerdict, verdictOf, waiverRefusal } from "./verdict";
@@ -35,7 +38,8 @@ A wave folder records each arm that is stopped or final. It refuses a state that
 A result file can end in #<repeat> to keep one repeat, for example r6.json#2.
 The reason is one sentence of at most 12 words, with no digit. It does not replace a measured verdict.
 --probe sets only the probe result of the entry. Without an entry, it makes a not-measured one. The sentence has at most 20 words.
-An arm with more than one variant is not recorded.`;
+An arm with more than one variant is not recorded. The variant files must add exactly <variant>, and the control files must have no variant
+that the variant files lack. Each result file must be in an eval-results folder: verdicts.json stores its path below that folder.`;
 
 const ROOT = resolve(import.meta.dir, "../..");
 export type Paths = { verdicts: string; results: string; ledger: string };
@@ -52,11 +56,38 @@ const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 const iv = (x: { value: number; low: number; high: number } | null) =>
   x ? { value: r6(x.value), low: r6(x.low), high: r6(x.high) } : null;
 
+// The path of a result file below its last eval-results folder, with "/" and its "#k" suffix. measure.ts and ab.ts write results there.
+export function resultPath(spec: string): string {
+  const k = spec.match(/#\d+$/)?.[0] ?? "";
+  const parts = resolve(spec.slice(0, spec.length - k.length)).split(/[\\/]/);
+  const at = parts.lastIndexOf("eval-results");
+  if (at < 0 || at === parts.length - 1)
+    throw new Error("Refused: a result file is not in an eval-results folder, so record cannot store its path.");
+  return `${parts.slice(at + 1).join("/")}${k}`;
+}
+
+// The scope hash of the label store: the parsed scope.json at its root and in each label folder, in path order.
+export function storeScope(): string {
+  const root = labelsRoot();
+  const dirs = existsSync(root)
+    ? readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => `${d.name}/`)
+    : [];
+  const h = createHash("sha256");
+  for (const f of ["", ...dirs].map((d) => `${d}${SCOPE_FILE}`).sort()) {
+    const file = join(root, f);
+    if (existsSync(file)) h.update(`${f}\0${JSON.stringify(JSON.parse(readFileSync(file, "utf8")))}\0`);
+  }
+  return h.digest("hex").slice(0, 16);
+}
+
+type Files = NonNullable<VerdictEntry["files"]>;
 // The entry of a recomputed verdict. Refuses not-measured: it needs --not-measured with a plain reason.
 export function entryOf(
   e: Estimates,
   state: State,
-  o: { design?: ReadonlySet<string>; source: "wave" | "stored"; date: string },
+  o: { design?: ReadonlySet<string>; source: "wave" | "stored"; date: string; files?: Files; scope?: string; waiver?: string },
 ): VerdictEntry {
   if (state === "not-measured")
     throw new Error("Refused: the recomputed state is not-measured. Record it with --not-measured and a plain reason.");
@@ -74,6 +105,10 @@ export function entryOf(
     recorded: o.date,
     source: o.source,
     reason: null,
+    ...(e.warnings.length && { warnings: e.warnings.join("\n") }),
+    ...(o.files && { files: o.files }),
+    ...(o.scope && { scope: o.scope }),
+    ...(o.waiver && { waiver: o.waiver }),
   };
 }
 
@@ -125,7 +160,14 @@ export function write(items: Item[], title: string, paths: Paths = PATHS) {
   const keep = (x: Item): VerdictEntry =>
     x.entry.probe === undefined && old[x.variant]?.probe != null ? { ...x.entry, probe: old[x.variant]?.probe } : x.entry;
   const next: Verdicts = { ...old, ...Object.fromEntries(items.map((x) => [x.variant, keep(x)])) };
-  const ordered = Object.fromEntries(VARIANTS.flatMap((v) => (next[v] ? [[v, next[v]]] : [])));
+  // Without a label store, no scope hash is current, so each stale mark stays.
+  const current = existsSync(labelsRoot()) ? storeScope() : null;
+  const mark = (x: VerdictEntry): VerdictEntry => {
+    if (current === null || x.scope === undefined) return x;
+    const { stale: _, ...rest } = x;
+    return x.scope === current ? rest : { ...rest, stale: true };
+  };
+  const ordered = Object.fromEntries(VARIANTS.flatMap((v) => (next[v] ? [[v, mark(next[v])]] : [])));
   writeFileSync(paths.verdicts, `${JSON.stringify(ordered, null, 2)}\n`);
   const date = items[0]?.entry.recorded ?? "";
   const lines = items.map(
@@ -157,7 +199,9 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     design = new Set(readResult(designFile).cases.map((c) => c.id));
     if (casesHash(design) !== plan.design) throw new Error("Refused: the --design file is not the design set of the wave.");
   } else if (designFile) throw new Error("Refused: the wave ran without a design set. Leave out --design.");
-  const control = readResult(firstJson(join(folder, "control")));
+  const controlFile = firstJson(join(folder, "control"));
+  const control = readResult(controlFile);
+  const scope = storeScope();
   const items: Item[] = [];
   for (const arm of plan.arms) {
     // The verdict of a+b belongs to the pair, not to a or b alone.
@@ -168,7 +212,8 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     const s = st.parts[arm.part];
     if (!s || (s.at !== "stopped" && s.at !== "final") || s.state === null)
       throw new Error(`Refused: arm ${arm.name} is not stopped or final. Record the wave when each arm is done.`);
-    const r = readResult(firstJson(join(folder, `${arm.part}-${arm.variants.join("+")}`)));
+    const armFile = firstJson(join(folder, `${arm.part}-${arm.variants.join("+")}`));
+    const r = readResult(armFile);
     const ids = new Set(r.cases.map((c) => c.id));
     if (casesHash(ids) !== arm.cases) throw new Error(`Refused: the result file of arm ${arm.name} does not hold the cases of the plan.`);
     const e = estimate(
@@ -181,7 +226,12 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     if (guarded) console.log(`Arm ${arm.name}: the zero-width guard changed the stored verdict no-gain to inconclusive.`);
     else if (v.state !== s.state)
       throw new Error(`Refused: arm ${arm.name} recomputes to ${v.state}, but state.json has ${s.state}. Nothing is written.`);
-    const entry = entryOf(e, v.state, { design, source: "wave", date });
+    const files = {
+      control: resultPath(controlFile),
+      variant: resultPath(armFile),
+      ...(designFile && { design: resultPath(designFile) }),
+    };
+    const entry = entryOf(e, v.state, { design, source: "wave", date, files, scope, waiver });
     items.push({ variant: arm.variants[0] as Variant, entry, controlRepeats: e.arms.control.repeats });
   }
   return items;
@@ -246,6 +296,13 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     }
     const asked = values.class as Class | undefined;
     if (!known || !variantFiles || (asked !== undefined && !CLASSES.includes(asked))) throw new Error(RECORD_USAGE);
+    const list = (specs: string) => specs.split(",");
+    const files: Files = {
+      control: list(control).map(resultPath).join(","),
+      variant: list(variantFiles).map(resultPath).join(","),
+      ...(values["cases-from"] && { casesFrom: resultPath(values["cases-from"]) }),
+      ...(values.design && { design: resultPath(values.design) }),
+    };
     const { e, v, design, variants } = await storedVerdict({
       control,
       variant: variantFiles,
@@ -255,9 +312,18 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
       waiver,
       final: values.final === true,
     });
-    if (!variants.includes(first))
-      throw new Error(`Refused: the variant files do not add ${first} to the control. They add: ${variants.join(", ") || "nothing"}.`);
-    const entry = entryOf(e, v.state, { design, source: "stored", date });
+    if (variants.length !== 1 || variants[0] !== first)
+      throw new Error(`Refused: the variant files must add only ${first} to the control. They add: ${variants.join(", ") || "nothing"}.`);
+    // verdict.ts variantsOf: eval:rescore --show-unsure marks a result with unsureShown.
+    const has = (specs: string) =>
+      list(specs).flatMap((spec) => {
+        const r = readResult(spec.replace(/#\d+$/, ""));
+        return [...((r.profile.variants as string[] | undefined) ?? []), ...(r.unsureShown ? ["show-unsure"] : [])];
+      });
+    const added = has(variantFiles);
+    const lacking = [...new Set(has(control))].filter((x) => !added.includes(x));
+    if (lacking.length) throw new Error(`Refused: the control files have variants that the variant files lack: ${lacking.join(", ")}.`);
+    const entry = entryOf(e, v.state, { design, source: "stored", date, files, scope: storeScope(), waiver });
     write([{ variant: first as Variant, entry, controlRepeats: e.arms.control.repeats }], `verdict of ${first}, stored files`, paths);
     console.log(`Recorded ${first}: ${v.state}. ${v.why}`);
     return 0;

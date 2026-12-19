@@ -225,9 +225,9 @@
     "state": "inconclusive",
     "class": "addon",
     "d": {
-      "value": 0.033333,
+      "value": 0.041667,
       "low": 0,
-      "high": 0.0625
+      "high": 0.081967
     },
     "c": {
       "value": 1.420539,
@@ -235,17 +235,24 @@
       "high": 1.64261
     },
     "j": {
-      "value": 0.02439,
-      "low": -0.057143,
-      "high": 0.104651
+      "value": 0.0625,
+      "low": -0.027027,
+      "high": 0.148649
     },
     "costKind": "whole run",
-    "cases": 41,
+    "cases": 40,
     "repeats": 1,
     "design": true,
-    "recorded": "2026-12-02",
+    "recorded": "2026-12-18",
     "source": "stored",
-    "reason": null
+    "reason": null,
+    "warnings": "The compared runs ran more than one CLI version.",
+    "files": {
+      "control": "natural-r6/baseline/2026-11-24T15-21-49-827Z-a84610d33be5.json",
+      "variant": "twice-small/r6/2026-11-29T02-37-28-065Z-d2ef0f2e95f8.json",
+      "design": "natural-r6/baseline/2026-11-24T15-21-49-827Z-a84610d33be5.json"
+    },
+    "scope": "6f906d244ed44052"
   },
   "verify-first": {
     "state": "not-measured",
@@ -265,9 +272,9 @@
     "state": "inconclusive",
     "class": "addon",
     "d": {
-      "value": 0.015625,
+      "value": 0.020833,
       "low": 0,
-      "high": 0.05
+      "high": 0.065217
     },
     "c": {
       "value": 1.162323,
@@ -282,9 +289,15 @@
     "costKind": "add-on",
     "cases": 31,
     "repeats": 2,
-    "design": false,
-    "recorded": "2026-12-04",
+    "design": true,
+    "recorded": "2026-12-18",
     "source": "stored",
-    "reason": null
+    "reason": null,
+    "files": {
+      "control": "wave1/main/control/2026-12-03T17-51-48-647Z-308602701beb.json",
+      "variant": "wave1/main/arm4-what-else/2026-12-04T00-14-52-892Z-308602701beb.json,what-else/holdout-r2/2026-12-04T15-02-51-608Z-351f133445f6.json",
+      "design": "what-else/2026-11-29T07-10-57-315Z-8f76a171ce7f.json"
+    },
+    "scope": "6f906d244ed44052"
   }
 }

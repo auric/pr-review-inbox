@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/measurement.md B6: the recorded verdict of each review variant. `bun run eval:measure -- record` writes
-// verdicts.json. Never edit it by hand. The file holds no case ID and no path.
+// verdicts.json. Never edit it by hand. The file holds no case ID. The only paths are the result files below eval-results/.
 import { z } from "zod";
 import { VARIANTS, type Variant } from "./dto";
 import raw from "./verdicts.json";
@@ -18,7 +18,9 @@ export type Interval = NonNullable<z.infer<typeof interval>>;
 
 // class, cases, repeats, source: null for a not-measured entry. repeats: the repeats of the variant arm. design: a compared case is in the
 // design set. reason: the not-measured text, else null. probe: the result on a probe set, one sentence (record --probe); absent or null
-// when none is recorded.
+// when none is recorded. warnings: the warnings of the verdict, one per line; absent when none. files: the result file lists of the
+// record arguments, each path below its eval-results folder. Strings, not arrays: biome keeps the JSON as record writes it. scope: the scope hash of the label store at the record. stale: a later record found another scope hash.
+// waiver: the --no-design-waiver reason. An entry without these fields predates them.
 export const verdictEntry = z
   .object({
     state: z.enum(STATES),
@@ -34,6 +36,22 @@ export const verdictEntry = z
     source: z.enum(["wave", "stored"]).nullable(),
     reason: z.string().min(1).nullable(),
     probe: z.string().min(1).nullable().optional(),
+    warnings: z.string().min(1).optional(),
+    files: z
+      .object({
+        control: z.string().min(1),
+        variant: z.string().min(1),
+        casesFrom: z.string().min(1).optional(),
+        design: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+    scope: z
+      .string()
+      .regex(/^[0-9a-f]{16}$/)
+      .optional(),
+    waiver: z.string().min(1).optional(),
+    stale: z.literal(true).optional(),
   })
   .strict();
 export type VerdictEntry = z.infer<typeof verdictEntry>;
@@ -56,7 +74,7 @@ const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
 // The status and usage sentences of a variant for the help text. Never more than 20 words per sentence (tests/ui/verdicts.test.ts).
 // Class addon: d counts only the must-finds that the extra step added (measurement.md B1), so it is no difference to the control.
 export function entryText(v: VerdictEntry): string {
-  const probe = v.probe ? ` ${v.probe}` : "";
+  const probe = `${v.stale ? " The known problems changed after this measurement, so the numbers may be out of date." : ""}${v.probe ? ` ${v.probe}` : ""}`;
   if (v.state === "not-measured") return `Not measured. ${v.reason ?? "No result is recorded."}${probe}`;
   const range = (d: Interval) =>
     `known problems found ${pts(d.value)} points${d.high - d.low <= 1e-9 ? ", the same in every run" : ` (90% range ${pts(d.low)} to ${pts(d.high)})`}`;
@@ -92,7 +110,7 @@ export const LEDGER_BEGIN = "<!-- verdicts:begin -->";
 export const LEDGER_END = "<!-- verdicts:end -->";
 // One line of an entry for the ledger block and the results.md section.
 export function entryLine(name: Variant, v: VerdictEntry): string {
-  const probe = v.probe ? ` Probe: ${v.probe}` : "";
+  const probe = `${v.stale ? " Stale: the must-find scope changed after this record." : ""}${v.probe ? ` Probe: ${v.probe}` : ""}`;
   if (v.state === "not-measured") return `- ${name}: not-measured (${v.recorded}). ${v.reason ?? ""}${probe}`.trimEnd();
   return `- ${name}: ${v.state} (${v.recorded}, ${v.source} files), class ${v.class}, d ${ci(v.d, pts)} points, c ${ci(v.c, (n) => n.toFixed(2))}${v.costKind ? ` ${v.costKind}` : ""}, j ${ci(v.j, signed)}, ${v.cases} cases, ${v.repeats} variant repeat${v.repeats === 1 ? "" : "s"}${v.design ? ", design set" : ""}.${probe}`;
 }

@@ -9,14 +9,27 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { EvalBug } from "../../scripts/eval/cases";
 import { casesHash, main as measureMain, type Plan, type Saved } from "../../scripts/eval/measure";
-import { entryOf, main, notMeasured, PATHS, type Paths, probeRefusal, reasonRefusal, write } from "../../scripts/eval/record";
+import {
+  entryOf,
+  main,
+  notMeasured,
+  PATHS,
+  type Paths,
+  probeRefusal,
+  reasonRefusal,
+  resultPath,
+  storeScope,
+  write,
+} from "../../scripts/eval/record";
 import type { CaseRun, EvalCaseInfo, EvalItem, EvalResult, Grounding } from "../../scripts/eval/score";
 import { estimate, MIN_GROUPS, VERDICT_RULE, verdictOf } from "../../scripts/eval/verdict";
-import { LEDGER_BEGIN, LEDGER_END, ledgerBlock, verdictsFile } from "../../src/shared/verdicts";
+import { entryLine, entryText, LEDGER_BEGIN, LEDGER_END, ledgerBlock, type VerdictEntry, verdictsFile } from "../../src/shared/verdicts";
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/record.ts", import.meta.dir)}`);
 
 const TMP = mkdtempSync(join(tmpdir(), "rl-eval-record-test-"));
+// record stores each result path below its eval-results folder.
+const RES = join(TMP, "eval-results");
 const saved = process.env.REVIEW_LOOP_EVAL_LOCAL;
 beforeAll(() => {
   // An empty local folder: no label store, so loadGrounding finds none.
@@ -235,12 +248,12 @@ describe("entryOf and write (measurement.md B4)", () => {
 describe("eval:measure record, stored files and not-measured", () => {
   test("records stored files and refuses a variant that the files do not add; no case ID in any written text", async () => {
     const p = copies();
-    const [c, v] = [join(TMP, "stored", "c.json"), join(TMP, "stored", "v.json")];
+    const [c, v] = [join(RES, "stored", "c.json"), join(RES, "stored", "v.json")];
     save(c, control);
     save(v, costly);
     const wrong = await quiet(() => main(["what-else", c, v], p, DATE));
     expect(wrong.code).toBe(2);
-    expect(wrong.out).toContain("do not add what-else");
+    expect(wrong.out).toContain("must add only what-else");
     const ok = await quiet(() => main(["architecture", c, v], p, DATE));
     expect(ok.code).toBe(0);
     expect(ok.out).toContain("Recorded architecture: fail-cost.");
@@ -272,7 +285,7 @@ describe("eval:measure record, stored files and not-measured", () => {
 
   test("--not-measured refuses to replace a measured verdict", async () => {
     const p = copies();
-    const [c, v] = [join(TMP, "stored", "c2.json"), join(TMP, "stored", "v2.json")];
+    const [c, v] = [join(RES, "stored", "c2.json"), join(RES, "stored", "v2.json")];
     save(c, control);
     save(v, costly);
     expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
@@ -302,7 +315,7 @@ describe("eval:measure record, stored files and not-measured", () => {
     );
     expect(read().obligations).toMatchObject({ reason: "Its replay on the current set has not run.", probe });
     // --probe on a measured entry keeps its numbers, and a later stored record keeps the probe sentence.
-    const [c, v] = [join(TMP, "stored", "c3.json"), join(TMP, "stored", "v3.json")];
+    const [c, v] = [join(RES, "stored", "c3.json"), join(RES, "stored", "v3.json")];
     save(c, control);
     save(v, costly);
     expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
@@ -315,7 +328,7 @@ describe("eval:measure record, stored files and not-measured", () => {
 
   test("--no-design-waiver needs a reason and no --design; stored files print it in the reason of the verdict", async () => {
     const p = copies();
-    const [c, v] = [join(TMP, "stored", "c4.json"), join(TMP, "stored", "v4.json")];
+    const [c, v] = [join(RES, "stored", "c4.json"), join(RES, "stored", "v4.json")];
     // Both arms find no must-find at the same cost, with an empty label store: inconclusive.
     const runs = CASES.map((x) => run(x.id, 1, 1));
     save(c, { ...result(runs), fingerprint: "fp-flat" });
@@ -350,7 +363,7 @@ describe("eval:measure record, a wave folder", () => {
   // A two-block wave: arm 1 stopped with fail-cost at block 1, and the control ran on to block 2 with a much higher cost. A recompute on
   // all control repeats would give c below 1.4, so only the cut to block 1 keeps fail-cost.
   function makeWave(o: { state?: Saved["parts"][string]; design?: string | null; pair?: boolean } = {}) {
-    const dir = join(TMP, `wave-${++n}`);
+    const dir = join(RES, `wave-${++n}`);
     const ctl = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)]));
     save(join(dir, "control", "t-c.json"), ctl);
     save(join(dir, "arm1-architecture", "t-c.json"), costly);
@@ -444,11 +457,11 @@ describe("eval:measure record, a wave folder", () => {
     expect(differs.out).toContain("recomputes to not-measured, but state.json has inconclusive");
     const open = await quiet(() => main([makeWave({ state: { at: "next", b: 2 } })], p, DATE));
     expect(open.out).toContain("is not stopped or final");
-    const design = join(TMP, `design-${++n}.json`);
+    const design = join(RES, `design-${++n}.json`);
     save(design, result([], [], [kase(1)]));
     const hash = casesHash([ID(1)]);
     expect((await quiet(() => main([makeWave({ design: hash })], p, DATE))).out).toContain("Give it with --design");
-    const other = join(TMP, `design-${++n}.json`);
+    const other = join(RES, `design-${++n}.json`);
     save(other, result([], [], [kase(2)]));
     expect((await quiet(() => main([makeWave({ design: hash }), "--design", other], p, DATE))).out).toContain("not the design set");
     expect(text(p)).toBe(before);
@@ -480,5 +493,90 @@ describe("eval:measure record, a wave folder", () => {
     expect(r.out).toContain("Arm architecture@all: the zero-width guard changed the stored verdict no-gain to inconclusive.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture;
     expect(v).toMatchObject({ state: "inconclusive", d: { value: 0, low: 0, high: 0 } });
+  });
+});
+
+describe("eval:measure record, stored facts and the stale mark (eval-suite-code-review-2026-12-18.md A10, WP-M2)", () => {
+  const read = (p: Paths) => verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
+
+  test("refuses variant files that add two variants and control files with a variant that the variant files lack", async () => {
+    const p = copies();
+    const before = text(p);
+    const [c, two, cv] = ["c5", "two5", "cv5"].map((f) => join(RES, "stored", `${f}.json`)) as [string, string, string];
+    save(c, control);
+    save(two, result(costly.runs, ["architecture", "handoff"]));
+    save(cv, result(control.runs, ["handoff"]));
+    const both = await quiet(() => main(["architecture", c, two], p, DATE));
+    expect(both.code).toBe(2);
+    expect(both.out).toContain("must add only architecture to the control. They add: architecture, handoff.");
+    const v = join(RES, "stored", "v5.json");
+    save(v, costly);
+    const onlyControl = await quiet(() => main(["architecture", cv, v], p, DATE));
+    expect(onlyControl.code).toBe(2);
+    expect(onlyControl.out).toContain("the control files have variants that the variant files lack: handoff.");
+    expect(text(p)).toBe(before);
+  });
+
+  test("stores the warnings, the result paths below eval-results with #k, the scope hash, and the waiver; refuses a file outside", async () => {
+    const p = copies();
+    const [c, v, d] = ["c6", "v6", "d6"].map((f) => join(RES, "stored", "m2", `${f}.json`)) as [string, string, string];
+    save(c, control);
+    save(v, { ...costly, requested: { model: "default", effort: "high" } });
+    save(d, result([], [], [kase(1)]));
+    const args = ["architecture", `${c},${c}#2`, v, "--cases-from", v, "--no-design-waiver", "A free pilot."];
+    const r = await quiet(() => main(args, p, DATE));
+    expect(r.code).toBe(0);
+    const e = read(p).architecture;
+    expect(e?.warnings).toBe("The arms ran different models or --effort values.");
+    expect(e?.files).toEqual({
+      control: "stored/m2/c6.json,stored/m2/c6.json#2",
+      variant: "stored/m2/v6.json",
+      casesFrom: "stored/m2/v6.json",
+    });
+    expect(e?.scope).toBe(storeScope());
+    expect(e?.waiver).toBe("A free pilot.");
+    expect(e?.stale).toBeUndefined();
+    expect(text(p)).not.toContain(TMP);
+    const designed = await quiet(() => main(["architecture", c, v, "--design", d], p, DATE));
+    expect(designed.code).toBe(0);
+    expect(read(p).architecture?.files?.design).toBe("stored/m2/d6.json");
+    expect(read(p).architecture?.waiver).toBeUndefined();
+    const outside = join(TMP, "elsewhere", "v6.json");
+    save(outside, costly);
+    const before = text(p);
+    const refused = await quiet(() => main(["architecture", c, outside], p, DATE));
+    expect(refused.code).toBe(2);
+    expect(refused.out).toContain("not in an eval-results folder");
+    expect(text(p)).toBe(before);
+    expect(resultPath(join(RES, "a", "eval-results", "b.json#3"))).toBe("b.json#3");
+  });
+
+  test("a later record marks an entry stale after a scope edit and clears the mark when the scope is back; old entries keep their bytes", async () => {
+    const p = copies();
+    const old = { ...notMeasured("A reason.", DATE), probe: "An old probe." };
+    writeFileSync(p.verdicts, `${JSON.stringify({ handoff: old }, null, 2)}\n`);
+    const [c, v] = [join(RES, "stored", "c7.json"), join(RES, "stored", "v7.json")];
+    save(c, control);
+    save(v, costly);
+    expect((await quiet(() => main(["architecture", c, v], p, DATE))).code).toBe(0);
+    expect(read(p).architecture?.warnings).toBeUndefined();
+    const scopeFile = join(TMP, "local", "labels", "fp-scope-test", "scope.json");
+    save(scopeFile, { format: 1, cases: {} });
+    try {
+      expect((await quiet(() => main(["twice", "--not-measured", "Only a pilot without labels ran."], p, DATE))).code).toBe(0);
+      const stale = read(p).architecture;
+      expect(stale?.stale).toBe(true);
+      expect(entryText(stale as VerdictEntry)).toContain(
+        "The known problems changed after this measurement, so the numbers may be out of date.",
+      );
+      expect(readFileSync(p.ledger, "utf8")).toContain("Stale: the must-find scope changed after this record.");
+      expect(read(p).handoff).toEqual(old);
+    } finally {
+      rmSync(scopeFile);
+    }
+    expect((await quiet(() => main(["twice", "--not-measured", "Only a pilot without labels ran."], p, DATE))).code).toBe(0);
+    expect(read(p).architecture?.stale).toBeUndefined();
+    expect(readFileSync(p.ledger, "utf8")).not.toContain("Stale:");
+    expect(readFileSync(p.ledger, "utf8")).toContain(entryLine("handoff", old));
   });
 });

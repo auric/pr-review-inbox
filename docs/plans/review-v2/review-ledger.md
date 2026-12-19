@@ -138,9 +138,9 @@ Decision values: "user decided" means that the source records a user answer. "re
 - stack: not-measured (2026-12-02). Measured only on its own probe set. Probe: Probe 2026-12-04, 4 cases, 3 repeats: both problems each repeat, as without it, trap hits 0% against 13.3%, usage 1.09x.
 - submodules: not-measured (2026-12-02). Measured only on its own probe set. Probe: Probe 2026-12-04, 3 cases, 3 repeats: both problems each repeat against 1, 0, 1, no false finding, usage 0.52x.
 - twice: not-measured (2026-12-02). Only a two-case pilot without labels ran. Probe: Free check on 41 cases: two merged runs found 30 of 48 known problems against 22 and 25; upper bound.
-- twice-small: inconclusive (2026-12-02, stored files), class addon, d +3.3 (+0.0 to +6.3) points, c 1.42 (1.22 to 1.64) whole run, j +0.024 (-0.057 to +0.105), 41 cases, 1 variant repeat, design set.
+- twice-small: inconclusive (2026-12-18, stored files), class addon, d +4.2 (+0.0 to +8.2) points, c 1.42 (1.22 to 1.64) whole run, j +0.063 (-0.027 to +0.149), 40 cases, 1 variant repeat, design set.
 - verify-first: not-measured (2026-12-18). Built hidden; its verify replay has not run yet.
-- what-else: inconclusive (2026-12-04, stored files), class addon, d +1.6 (+0.0 to +5.0) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats.
+- what-else: inconclusive (2026-12-18, stored files), class addon, d +2.1 (+0.0 to +6.5) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats, design set.
 <!-- verdicts:end -->
 
 ## 4. Order and dependencies

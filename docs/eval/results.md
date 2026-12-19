@@ -771,3 +771,15 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-18: verify-first not measured (eval:measure record)
 
 - verify-first: not-measured (2026-12-18). Built hidden; its verify replay has not run yet.
+
+### 2026-12-18: verdict of what-else, stored files (eval:measure record)
+
+- what-else: inconclusive (2026-12-18, stored files), class addon, d +2.1 (+0.0 to +6.5) points, c 1.16 (1.11 to 1.22) add-on, j -0.048 (-0.148 to +0.056), 31 cases, 2 variant repeats, design set. Control repeats: 2.
+
+### 2026-12-18: verdict of twice-small, stored files (eval:measure record)
+
+- twice-small: inconclusive (2026-12-18, stored files), class addon, d +4.2 (+0.0 to +8.2) points, c 1.42 (1.22 to 1.64) whole run, j +0.063 (-0.027 to +0.149), 40 cases, 1 variant repeat, design set. Control repeats: 2.
+
+### 2026-12-18: verdict of git-history, stored files (eval:measure record)
+
+- git-history: inconclusive (2026-12-18, stored files), class arms, d -14.6 (-35.9 to +8.3) points, c 1.24 (1.00 to 1.64) whole run, j -0.050 (-0.400 to +0.333), 10 cases, 1 variant repeat, design set. Control repeats: 2.
