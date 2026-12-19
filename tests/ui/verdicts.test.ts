@@ -6,7 +6,16 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { VARIANTS } from "../../src/shared/dto";
-import { entryText, ledgerBlock, VERDICTS, type VerdictEntry, verdictChip, verdictsFile, verdictText } from "../../src/shared/verdicts";
+import {
+  entryText,
+  ledgerBlock,
+  STATES,
+  VERDICTS,
+  type VerdictEntry,
+  verdictChip,
+  verdictsFile,
+  verdictText,
+} from "../../src/shared/verdicts";
 import { EXPERIMENTAL, SWITCHES } from "../../src/web/settings/profiles";
 
 const ROOT = resolve(import.meta.dir, "../..");
@@ -94,7 +103,7 @@ describe("the Experimental help texts", () => {
       source: "stored",
       reason: null,
     };
-    for (const state of ["pass", "inconclusive", "no-gain", "harm", "fail-cost", "fail-fp"] as const) {
+    for (const state of STATES.filter((x) => x !== "not-measured")) {
       const t = entryText({ ...base, state });
       for (const s of sentences(t)) expect(words(s), t).toBeLessThanOrEqual(20);
       expect(t).toContain("on 41 cases");
@@ -110,6 +119,20 @@ describe("the Experimental help texts", () => {
     );
     expect(entryText({ ...base, d: null, c: null })).toBe("Measured on 41 cases: gain not proven yet.");
     expect(entryText({ ...base, state: "pass" })).toStartWith("Measured on 41 cases: proven gain.");
+    // eval-suite-code-review-2026-12-18.md C1, C3, C4, and C5.
+    expect(entryText({ ...base, state: "equal-cheaper" })).toStartWith("Measured on 41 cases: same results for less usage.");
+    expect(entryText({ ...base, state: "target", goal: "target", slice: "large" })).toStartWith(
+      "Measured on 41 cases: gain on its target cases.",
+    );
+    expect(entryText({ ...base, state: "trade-off" })).toStartWith("Measured on 41 cases: more problems found, with more false findings.");
+    const futile = entryText({ ...base, futility: 1, level: 0.95 });
+    expect(futile).toBe(
+      "Measured on 41 cases: gain not proven yet. The measurement stopped after block 1 because the result could not reach the limit. Compared with the review without it: known problems found -12.3 points (95% range -45.6 to +78.9), usage 12.34 times.",
+    );
+    for (const s of sentences(futile)) expect(words(s), futile).toBeLessThanOrEqual(20);
+    expect(verdictChip("architecture", { architecture: { ...base, state: "trade-off" } })).toBe(
+      "More problems found, with more false findings. Usage 12.34 times.",
+    );
     // Class addon: d is the credit of the extra step, never a difference to the review without it.
     const addon = { ...base, class: "addon" as const, costKind: "add-on" as const };
     expect(entryText(addon)).toBe(

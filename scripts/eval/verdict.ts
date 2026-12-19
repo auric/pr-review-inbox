@@ -5,8 +5,9 @@
 // Usage: see USAGE. Exit codes: 0 done, 2 a usage error, an unreadable file, or a refusal. The report holds aggregates only: no case
 // ID, no path, and no finding text.
 import { parseArgs } from "node:util";
+import { sameValue } from "../../src/server/review/catalog";
 import type { Variant } from "../../src/shared/dto";
-import { CLASSES, type Class, type State } from "../../src/shared/verdicts";
+import { CLASSES, type Class, GOALS, type Goal, SLICES, type Slice, type State } from "../../src/shared/verdicts";
 import { baseRevision, onlyCases, readResult, refusal } from "./compare";
 import { VERIFY_ONLY } from "./run";
 import {
@@ -30,15 +31,42 @@ import {
   tallies,
 } from "./score";
 
-export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json> | --no-design-waiver "<reason>"] [--final]
+export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json> | --no-design-waiver "<reason>"] [--goal ${GOALS.filter((g) => g !== "cheaper").join("|")}] [--slice ${SLICES.join("|")}] [--final]
 --control, --variant: the result files of each arm. The repeats of several files pool, paired by case ID. A file can end in #<repeat> to keep one repeat, for example r6.json#2.
 --class: the estimator. Default: the class of the variants that the variant profile has and the control profile lacks. arms is allowed on any variant. Another class must be the derived one. A variant that replayed the finder (--replay-find) stays replay under --class arms. A verify-only variant that ran its finder is arms.
 --cases-from: keep only the cases of this result file on both arms.
 --design: the result file of the design set. A compared case in a PR group of it refuses a pass.
 --no-design-waiver: the reason to measure without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no pass.
+--goal: the decision rule (eval-suite-code-review-2026-12-18.md C1 to C4). Default: gain. Goal cheaper needs a control of the same wave, so stored files refuse it.
+--slice: the case slice of goal target (C3). Only goal target takes it.
 --final: this is the planned final block. Without it, no pass.`;
 
-export { CLASSES, type Class, STATES, type State } from "../../src/shared/verdicts";
+export {
+  CLASSES,
+  type Class,
+  GOALS,
+  type Goal,
+  SLICES,
+  type Slice,
+  STATES,
+  type State,
+} from "../../src/shared/verdicts";
+
+// eval-suite-code-review-2026-12-18.md C1 and C2: a model or effort change of a swap arm, by run.ts flag. The flag names the phase.
+export const SWAP_FLAGS = ["model", "effort", "reviewer-effort", "verifier-model", "verifier-effort"] as const;
+export type Swap = { flag: (typeof SWAP_FLAGS)[number]; value: string };
+// The profile field that each flag sets (run.ts evalProfile).
+const SWAP_FIELD: Record<Swap["flag"], string> = {
+  model: "model",
+  effort: "effort",
+  "reviewer-effort": "reviewer.effort",
+  "verifier-model": "verifier.model",
+  "verifier-effort": "verifier.effort",
+};
+// C2: the phase of a swap. run.ts finderChange: the verifier model and effort reach only the verify call, so a verify swap can replay.
+export const swapPhase = (flag: Swap["flag"]) =>
+  flag.startsWith("verifier-") ? "verify" : flag.startsWith("reviewer-") ? "reviewer" : "main";
+export const swapText = (swaps: readonly Swap[]) => swaps.map((w) => `${w.flag}:${w.value}`).join(", ") || "none";
 
 // measurement.md B1: the variants whose extra pass marks its items with pass 2. The removed variant "second-look" stays in the list, so
 // a stored result with it keeps its class.
@@ -374,7 +402,26 @@ export type Estimates = {
   whole?: Delta | null;
   // The interval level of d, c, and j. Absent: 0.9.
   level?: 0.95;
+  // A swap arm (C2): the declared swaps, which explain every profile difference. Absent: the arm is no swap arm.
+  swaps?: Swap[];
 };
+
+// The profile fields of two results that differ, as paths ("verifier.model"), without the revision and the variants. Names only: a
+// profile can hold the prompt and the note of the user.
+export function profileChanges(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
+  const flat = (p: Record<string, unknown>) =>
+    new Map(
+      Object.entries(p).flatMap(([k, v]): [string, unknown][] =>
+        k === "revision" || k === "variants"
+          ? []
+          : v && typeof v === "object" && !Array.isArray(v)
+            ? Object.entries(v).map(([n, x]): [string, unknown] => [`${k}.${n}`, x])
+            : [[k, v]],
+      ),
+    );
+  const [x, y] = [flat(a), flat(b)];
+  return [...new Set([...x.keys(), ...y.keys()])].filter((k) => !sameValue(x.get(k) ?? null, y.get(k) ?? null)).sort();
+}
 
 // The out-of-scope value of the origin rule. It is no module ID and not VOID_TRUTH, and it stays on the copies that d reads.
 const ORIGIN = "origin";
@@ -396,8 +443,9 @@ const fair = (x: Arm, tested: readonly string[]): Arm => ({
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
 // eval-suite-code-review-2026-12-18.md C0.3, A2, A9: a paired case with a run that keptRun drops on either arm leaves both arms. The
 // variants change the prompt version, so only the base version must match. cls replay needs a variant that replayed the finder. level:
-// the interval level of d, c, and j.
-export function estimate(control: Arm, variant: Arm, asked: Class, level: Level = 0.9): Estimates {
+// the interval level of d, c, and j. swaps: the declared swaps of a swap arm (C2). A variant or a profile field that no swap declares
+// refuses, and the declared changes give no warning.
+export function estimate(control: Arm, variant: Arm, asked: Class, level: Level = 0.9, swaps?: readonly Swap[]): Estimates {
   const refused = refusal(control.r, variant.r, true);
   if (refused) throw new Error(`Refused: ${refused}`);
   const [pa, pb] = [basePrompt(control.r), basePrompt(variant.r)];
@@ -413,6 +461,15 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   const b = { ...variant, r: onlyCases(variant.r, keep) };
   const [va, vb] = [variantsOf(a.r), variantsOf(b.r)];
   const tested = [...vb.filter((v) => !va.includes(v)), ...va.filter((v) => !vb.includes(v))];
+  const declared = new Set(swaps?.map((w) => SWAP_FIELD[w.flag]));
+  const hidden = swaps && [
+    ...tested.map((v) => `variant ${v}`),
+    ...profileChanges(a.r.profile, b.r.profile).filter((k) => !declared.has(k)),
+  ];
+  if (hidden?.length)
+    throw new Error(
+      `Refused: the swap arm differs from its control in more than its declared swaps (${swapText(swaps ?? [])}): ${hidden.join(", ")} (C2).`,
+    );
   // Both arms get the mark, so the pair stays paired. The other rows read a and b.
   const [fa, fb] = [fair(a, tested), fair(b, tested)];
   const addOn = cls === "addon" ? addOnDelta(fa, fb, level) : null;
@@ -421,9 +478,12 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   const side = (r: EvalResult) => ({ repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length });
   const cost = costRatio(a.r, b.r, cls === "addon", level);
   const warnings: string[] = [];
-  if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
+  // A swap arm: the check above found only declared profile changes.
+  if (!swaps && baseRevision(a.r, b.r) !== a.r.profile.revision)
+    warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
-  if (ranModel(a.r) !== ranModel(b.r) || (qa && qb && qa.effort !== qb.effort))
+  const swapped = (flag: Swap["flag"]) => swaps?.some((w) => w.flag === flag) === true;
+  if ((ranModel(a.r) !== ranModel(b.r) && !swapped("model")) || (qa && qb && qa.effort !== qb.effort && !swapped("effort")))
     warnings.push("The arms ran different models or --effort values.");
   const cli = { control: cliVersions(a.r), variant: cliVersions(b.r) };
   if (new Set([...cli.control, ...cli.variant]).size > 1) warnings.push("The compared runs ran more than one CLI version.");
@@ -434,6 +494,7 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   // The must-finds of the variant arm before the origin rule.
   const counted = b.r.cases.flatMap((c) => mustFind(c, b.r.volume));
   const notes = [
+    ...(swaps ? [`Swap arm (C2): declared swaps ${swapText(swaps)}. The profiles differ in no other field.`] : []),
     ...(a.r.scope || b.r.scope
       ? [
           `Must-find scope: control ${scopeText(a.r)}, variant ${scopeText(b.r)}. d counts a scoped must-find only when both arms ran its module.`,
@@ -465,31 +526,76 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
     ...(scope && { scope }),
     cli,
     ...(level === 0.95 && { level }),
+    ...(swaps && { swaps: [...swaps] }),
   };
+}
+
+// The one-sided 90% point of the projected final d (eval-suite-code-review-2026-12-18.md C5).
+const FUTILITY_Z = 1.2816;
+
+export type VerdictOptions = {
+  final: boolean;
+  design?: ReadonlySet<string>;
+  waiver?: string;
+  // C0.1: the goal of the arm. Absent: gain.
+  goal?: Goal;
+  // C3, goal target: the estimates of the cases off the slice. The estimates of verdictOf hold the cases on it.
+  off?: Estimates;
+  // C1: the control is a stored file, not a run of the same wave.
+  stored?: boolean;
+  // C5: block b of a wave of `blocks` blocks, and the interval level of its final block. Absent: no futility rule.
+  block?: { b: number; blocks: number; finalLevel: Level };
+};
+// futile: the block at which the futility rule stopped the arm (C5). The state is then inconclusive.
+export type Verdict = { state: State; why: string; futile?: number };
+
+// C5 (user decision 2026-12-18): the stop text when the final d cannot reach T, else null. The conditional SD of the final d at block b
+// is SE_b × sqrt(b × (B − b)) / B, and SE falls as 1 / sqrt(blocks) (docs/eval/grow-set.md 3.1). SE_b comes from the interval of d at
+// its level. A zero-width range gives no SE, so it never stops (as the no-gain rule, user decision 2026-12-04).
+function futility(d: Interval, level: Level, goal: Goal, x: NonNullable<VerdictOptions["block"]>): string | null {
+  if ((goal !== "gain" && goal !== "cheaper") || x.b >= x.blocks || d.high - d.low <= EPS) return null;
+  const se = (d.high - d.low) / (2 * Z[level]);
+  const finalSe = se * Math.sqrt(x.b / x.blocks);
+  const t = goal === "gain" ? Math.max(VERDICT_RULE.gain, Z[x.finalLevel] * finalSe) : -VERDICT_RULE.gain + Z[x.finalLevel] * finalSe;
+  const bound = t - (FUTILITY_Z * se * Math.sqrt(x.b * (x.blocks - x.b))) / x.blocks;
+  return d.value < bound - EPS
+    ? `Stopped for futility at block ${x.b}: d ${pts(d.value)} pts is below ${pts(bound)} pts, so the final d is not likely to reach ${pts(t)} pts (C5).`
+    : null;
 }
 
 // measurement.md B3: the first state of the table that holds. A decisive state needs MIN_GROUPS PR groups in the bootstrap of d, no
 // dropped case, and no unlabelled shown item (eval-suite-code-review-2026-12-18.md C0, user decision 2026-12-18); else the result is
 // inconclusive. A pass also needs the planned final block, no warning, and a design set (--design) with no compared case in it, or a
-// written waiver (user decisions 2026-12-01 and 2026-12-18). design: the IDs of the dev cases.
-export function verdictOf(
-  e: Estimates,
-  o: { final: boolean; design?: ReadonlySet<string>; waiver?: string },
-): { state: State; why: string } {
+// written waiver (user decisions 2026-12-01 and 2026-12-18). design: the IDs of the dev cases. The goals cheaper, target, and trade-off
+// replace the pass rule with C1, C3, and C4. A swap arm needs no design set (C2).
+export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
   const R = VERDICT_RULE;
+  const goal = o.goal ?? "gain";
+  if (goal === "cheaper" && o.stored)
+    throw new Error("Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).");
+  if (goal === "cheaper" && !e.swaps)
+    throw new Error("Refused: goal cheaper needs a swap arm: no variant, and only declared model or effort changes (C1).");
+  const off = goal === "target" ? o.off : undefined;
+  if (goal === "target" && !off) throw new Error("Refused: goal target needs the estimates off its slice (C3).");
   const jLimit = e.cls === "replay" ? R.judgeFp.replay : R.judgeFp.full;
-  const { d, j } = e;
-  const c = e.cost.ratio;
+  const { d } = e;
+  // C3: c and j of a target arm read the cases off the slice.
+  const side = off ?? e;
+  const c = side.cost.ratio;
+  const j = side.j;
   const groups = d?.groups ?? e.groups;
-  const unlabeled = j ? j.unlabeled[0] + j.unlabeled[1] : 0;
+  const unlabeled = [e, off].reduce((s, x) => s + (x?.j ? x.j.unlabeled[0] + x.j.unlabeled[1] : 0), 0);
+  const dropped = (e.dropped ?? 0) + (off?.dropped ?? 0);
   const open = [
     ...(groups < MIN_GROUPS ? [`the bootstrap has ${many(groups, "PR group")}, fewer than ${MIN_GROUPS}`] : []),
-    ...(e.dropped ? [`${many(e.dropped, "paired case")} with a failed or usage-limit run left out`] : []),
+    ...(dropped ? [`${many(dropped, "paired case")} with a failed or usage-limit run left out`] : []),
     ...(unlabeled ? [`${many(unlabeled, "shown item")} without a judge label`] : []),
   ];
   const decide = (state: State, why: string) =>
     open.length ? { state: "inconclusive" as const, why: `${why} No decisive state: ${open.join("; ")}.` } : { state, why };
-  if (c && c.low > R.cost + EPS) return decide("fail-cost", `The lower bound of c is above ${R.cost}.`);
+  // C1: an arm with goal cheaper must cost less, so c above 1.00 stops it.
+  const [cost, costText] = goal === "cheaper" ? [1, "1.00"] : [R.cost, `${R.cost}`];
+  if (c && c.low > cost + EPS) return decide("fail-cost", `The lower bound of c is above ${costText}.`);
   if (!d) return { state: "not-measured", why: "No counted must-find has runs on both arms." };
   // Without a pass-2 item, the add-on estimator counts 0 for each must-find, which would read as no-gain.
   if (e.addOn?.pass2.runs === 0)
@@ -497,31 +603,70 @@ export function verdictOf(
       state: "not-measured",
       why: "No variant run has an item of pass 2. The add-on did not run or found nothing, or the file predates the pass mark.",
     };
-  if (!d.grounded || !j) return { state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." };
+  if (!d.grounded || !j || (off?.d && !off.d.grounded))
+    return { state: "not-measured", why: "An arm has no eval:label labels. Run eval:label on it." };
   if (j.low > jLimit + EPS) return decide("fail-fp", `The lower bound of j is above +${jLimit}.`);
   const lost = (e.cls === "addon" && e.whole) || d;
   if (lost.high < -EPS) return decide("harm", `The upper bound of ${lost === d ? "d" : "the whole-run d"} is below 0.`);
-  // A zero-width range shows no spread, not a small gain, so it never gives no-gain (user decision 2026-12-04).
+  if (off?.d && off.d.high < -EPS) return decide("harm", "The upper bound of d off the slice is below 0.");
+  // A zero-width range shows no spread, not a small gain, so it never gives no-gain (user decision 2026-12-04). C1: goal cheaper has
+  // no no-gain.
   const flat = d.high - d.low <= EPS;
-  if (!flat && d.high < R.gain - EPS) return decide("no-gain", `The upper bound of d is below +${R.gain * 100} points.`);
-  const inDesign = o.design ? e.ids.filter((id) => o.design?.has(id)).length : 0;
-  const waiver = o.design ? undefined : o.waiver?.trim() || undefined;
-  const warned = e.warnings.length;
-  const no = [
-    ...open,
+  if (goal !== "cheaper" && !flat && d.high < R.gain - EPS)
+    return decide("no-gain", `The upper bound of d is below +${R.gain * 100} points.`);
+  const stop = o.block && !open.length ? futility(d, e.level ?? 0.9, goal, o.block) : null;
+  if (stop && o.block) return { state: "inconclusive", why: stop, futile: o.block.b };
+  const inDesign = o.design ? [...e.ids, ...(off?.ids ?? [])].filter((id) => o.design?.has(id)).length : 0;
+  const waiver = o.design || e.swaps ? undefined : o.waiver?.trim() || undefined;
+  const warned = new Set([...e.warnings, ...(off?.warnings ?? [])]).size;
+  const computable = (x: Interval | null): x is Interval => x !== null && Number.isFinite(x.value);
+  const gain = [
     ...(flat && d.high < R.gain - EPS ? ["the range of d has no spread, so it cannot show no-gain"] : []),
     ...(d.value < R.gain - EPS ? [`d is below +${R.gain * 100} points`] : []),
     ...(d.low <= EPS ? ["the lower bound of d is not above 0"] : []),
-    ...(c === null || !Number.isFinite(c.value) ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : []),
-    ...(j.value > jLimit + EPS ? [`j is above +${jLimit}`] : []),
+  ];
+  const costAtMost = !computable(c) ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : [];
+  const fpAtMost = j.value > jLimit + EPS ? [`j is above +${jLimit}`] : [];
+  const rest = {
+    gain: [...gain, ...costAtMost, ...fpAtMost],
+    // C1.
+    cheaper: [
+      ...(d.low <= -R.gain + EPS ? [`the lower bound of d is not above -${R.gain * 100} points`] : []),
+      ...(!computable(c) ? ["c is not computable"] : c.high >= 1 - EPS ? ["the upper bound of c is not below 1.00"] : []),
+      ...fpAtMost,
+      ...(j.low > EPS ? ["the lower bound of j is above 0"] : []),
+    ],
+    // C3. shortcut: the probe form of C3 (75% of the targets in each of 3 repeats on a probe set) is not built, because a wave records
+    // no probe targets; build it when a probe set records them.
+    target: [
+      ...gain.map((x) => `on the slice, ${x}`),
+      ...(!off?.d
+        ? ["off the slice, d is not computable"]
+        : off.d.low <= -R.gain + EPS
+          ? [`off the slice, the lower bound of d is not above -${R.gain * 100} points`]
+          : []),
+      ...costAtMost.map((x) => `off the slice, ${x}`),
+      ...fpAtMost.map((x) => `off the slice, ${x}`),
+    ],
+    // C4.
+    "trade-off": [...gain, ...costAtMost, ...(j.value <= jLimit + EPS ? [`j is not above +${jLimit}, so the gain goal fits`] : [])],
+  }[goal];
+  const no = [
+    ...open,
+    ...rest,
     ...(warned ? [`the report has ${many(warned, "warning")}`] : []),
-    ...(inDesign ? [`${inDesign} compared case${inDesign === 1 ? " is" : "s are"} in the design set`] : []),
-    ...(o.design || waiver ? [] : ["no design set (--design) and no waiver (--no-design-waiver)"]),
+    ...(e.swaps ? [] : inDesign ? [`${inDesign} compared case${inDesign === 1 ? " is" : "s are"} in the design set`] : []),
+    ...(e.swaps || o.design || waiver ? [] : ["no design set (--design) and no waiver (--no-design-waiver)"]),
     ...(o.final ? [] : ["this is not the planned final block"]),
   ];
   const note = waiver ? ` The design rule is waived: ${waiver}.` : "";
-  if (!no.length) return { state: "pass", why: `All pass conditions hold at the planned final block.${note}` };
-  return { state: "inconclusive", why: `No pass: ${no.join("; ")}.${note}` };
+  const rho =
+    goal === "trade-off" && d.value > EPS
+      ? ` ρ = ${num((j.value * e.ids.length) / (d.value * d.mustFinds))} extra judge fp per extra must-find (C4).`
+      : "";
+  const state = ({ gain: "pass", cheaper: "equal-cheaper", target: "target", "trade-off": "trade-off" } as const)[goal];
+  if (!no.length) return { state, why: `All ${state} conditions hold at the planned final block.${note}${rho}` };
+  return { state: "inconclusive", why: `No ${state}: ${no.join("; ")}.${note}${rho}` };
 }
 
 const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
@@ -531,10 +676,11 @@ const signed = (x: number, n = 3) => `${x >= 0 ? "+" : ""}${x.toFixed(n)}`;
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const boot = (groups: number) => `bootstrap over ${many(groups, "PR group")}, seed ${BOOTSTRAP.seed}`;
 // The z value of a two-sided normal interval at each level (docs/eval/grow-set.md 3.1: SE = half-width / z).
-const Z = { 0.9: 1.645, 0.95: 1.96 } as const;
+export const Z = { 0.9: 1.645, 0.95: 1.96 } as const;
 
-// The verdict text. Aggregates only: no case ID, no path, and no finding text.
-export function reportText(e: Estimates, v: { state: State; why: string }): string {
+// The verdict text. Aggregates only: no case ID, no path, and no finding text. goal: the limits line. off: the cases off the slice of
+// goal target.
+export function reportText(e: Estimates, v: { state: State; why: string }, goal: Goal = "gain", off?: Estimates): string {
   const R = VERDICT_RULE;
   const { d, addOn, cost, j } = e;
   const arm = (x: { repeats: number; runs: number }) => `${many(x.repeats, "repeat")}, ${many(x.runs, "run")}`;
@@ -595,10 +741,58 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
       `Information: variant runs with an item of pass 2: ${addOn.pass2.runs} of ${addOn.pass2.of}.`,
     );
   }
+  if (off) {
+    const x = off.d;
+    const c = off.cost.ratio;
+    out.push(
+      `Off the slice: ${many(off.ids.length, "paired case")} in ${many(off.groups, "PR group")}. d ${x ? `${pts(x.value)} pts, ${lv} ${pts(x.low)} to ${pts(x.high)} pts (${many(x.mustFinds, "counted must-find")})` : "not computable"}; c ${c ? ci(c) : "not computable"}; j ${off.j ? `${signed(off.j.value)}, ${lv} ${signed(off.j.low)} to ${signed(off.j.high)}` : "not computable"}.`,
+      ...off.warnings.map((w) => `Warning off the slice: ${w}`),
+    );
+  }
+  const g = `+${R.gain * 100} pts`;
   out.push(
-    `Limits (measurement.md B3): d at least +${R.gain * 100} pts with a lower bound above 0, c at most ${R.cost}, j at most +${jLimit}.`,
+    {
+      gain: `Limits (measurement.md B3): d at least ${g} with a lower bound above 0, c at most ${R.cost}, j at most +${jLimit}.`,
+      cheaper: `Limits (goal cheaper, C1): the lower bound of d above -${R.gain * 100} pts, the upper bound of c below 1.00, j at most +${jLimit} with a lower bound at most 0.`,
+      target: `Limits (goal target, C3): on the slice, d at least ${g} with a lower bound above 0; off the slice, the lower bound of d above -${R.gain * 100} pts, c at most ${R.cost}, j at most +${jLimit}.`,
+      "trade-off": `Limits (goal trade-off, C4): d at least ${g} with a lower bound above 0, c at most ${R.cost}, j above +${jLimit}.`,
+    }[goal],
   );
   return out.join("\n");
+}
+
+// C3: the case IDs of a slice, by the case fields of score.ts slices. A slice by size refuses cases without the large field.
+export function sliceIds(cases: readonly EvalResult["cases"][number][], slice: Slice): Set<string> {
+  if ((slice === "large" || slice === "small") && cases.every((c) => c.large === undefined))
+    throw new Error(`Refused: the cases have no large field, so the slice ${slice} is empty. Build the local set again.`);
+  const task = (c: EvalResult["cases"][number]) => c.hasTask === true || c.task !== undefined;
+  const on = {
+    large: (c: EvalResult["cases"][number]) => c.large === true,
+    small: (c: EvalResult["cases"][number]) => c.large === false,
+    task,
+    "no-task": (c: EvalResult["cases"][number]) => !task(c),
+    clean: (c: EvalResult["cases"][number]) => c.clean === true,
+  }[slice];
+  return new Set(cases.filter(on).map((c) => c.id));
+}
+
+export type JudgeOptions = VerdictOptions & { level?: Level; slice?: Slice; swaps?: readonly Swap[] };
+// The estimates and the verdict of one arm against its control, for verdict.ts, the wave, and record. Goal target estimates the cases
+// on its slice and off it apart (C3). swaps: the declared swaps of a swap arm (C2).
+export function judge(control: Arm, variant: Arm, cls: Class, o: JudgeOptions): { e: Estimates; off?: Estimates; v: Verdict } {
+  if (((o.goal ?? "gain") === "target") !== (o.slice !== undefined))
+    throw new Error("Refused: goal target needs a slice (--slice), and only goal target takes one (C3).");
+  const cut = (x: Arm, ids: ReadonlySet<string>) => ({ ...x, r: onlyCases(x.r, ids) });
+  const est = (ids?: ReadonlySet<string>) =>
+    estimate(ids ? cut(control, ids) : control, ids ? cut(variant, ids) : variant, cls, o.level, o.swaps);
+  if (o.slice === undefined) {
+    const e = est();
+    return { e, v: verdictOf(e, o) };
+  }
+  const on = sliceIds(control.r.cases, o.slice);
+  const e = est(on);
+  const off = est(new Set(control.r.cases.flatMap((c) => (on.has(c.id) ? [] : [c.id]))));
+  return { e, off, v: verdictOf(e, { ...o, off }) };
 }
 
 export type StoredOptions = {
@@ -609,6 +803,8 @@ export type StoredOptions = {
   design?: string;
   waiver?: string;
   final: boolean;
+  goal?: Goal;
+  slice?: Slice;
 };
 // The estimates and the verdict of stored result files: each file is cut to the --cases-from cases before the repeats pool. A file
 // "path#k" keeps repeat k (union.ts armOf). variants: the variants that the variant profile has and the control profile lacks. design:
@@ -630,10 +826,17 @@ export async function storedVerdict(o: StoredOptions) {
     );
   const [control, variant] = [arm(o.control), arm(o.variant)];
   const derived = storedClass(control.r, variant.r);
-  const e: Estimates = { ...estimate(control, variant, chosenClass(o.cls, derived)), derived };
   const design = o.design === undefined ? undefined : designIds(readResult(o.design).cases, [...control.r.cases, ...variant.r.cases]);
   const variants = variantsOf(variant.r).filter((v) => !variantsOf(control.r).includes(v));
-  return { e, v: verdictOf(e, { final: o.final, design, waiver: o.waiver }), design, variants };
+  const j = judge(control, variant, chosenClass(o.cls, derived), {
+    final: o.final,
+    design,
+    waiver: o.waiver,
+    goal: o.goal,
+    slice: o.slice,
+    stored: true,
+  });
+  return { e: { ...j.e, derived } as Estimates, off: j.off, v: j.v, design, variants };
 }
 
 // measurement.md B8: the IDs of the cases that share a PR group with a case of the design set. A design case without the group field
@@ -660,15 +863,26 @@ export async function main(argv: string[]): Promise<number> {
         "cases-from": { type: "string" },
         design: { type: "string" },
         "no-design-waiver": { type: "string" },
+        goal: { type: "string" },
+        slice: { type: "string" },
         final: { type: "boolean" },
       },
     });
     const asked = values.class as Class | undefined;
     const waiver = values["no-design-waiver"];
-    if (!values.control || !values.variant || (asked !== undefined && !CLASSES.includes(asked))) throw new Error(USAGE);
+    const goal = values.goal as Goal | undefined;
+    const slice = values.slice as Slice | undefined;
+    if (
+      !values.control ||
+      !values.variant ||
+      (asked !== undefined && !CLASSES.includes(asked)) ||
+      (goal !== undefined && !GOALS.includes(goal)) ||
+      (slice !== undefined && !SLICES.includes(slice))
+    )
+      throw new Error(USAGE);
     const refused = waiverRefusal(waiver, values.design);
     if (refused) throw new Error(`${refused}\n${USAGE}`);
-    const { e, v } = await storedVerdict({
+    const { e, off, v } = await storedVerdict({
       control: values.control,
       variant: values.variant,
       cls: asked,
@@ -676,8 +890,10 @@ export async function main(argv: string[]): Promise<number> {
       design: values.design,
       waiver,
       final: values.final === true,
+      goal,
+      slice,
     });
-    console.log(reportText(e, v));
+    console.log(reportText(e, v, goal, off));
     return 0;
   } catch (e) {
     console.error((e as Error).message);

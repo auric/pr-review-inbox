@@ -26,9 +26,13 @@ import {
   costRatio,
   type Estimates,
   estimate,
+  judge,
   MIN_GROUPS,
   pool,
+  profileChanges,
   reportText,
+  type State,
+  sliceIds,
   storedVerdict,
   VERDICT_RULE,
   verdictOf,
@@ -917,6 +921,18 @@ describe("verdict.ts CLI", () => {
     expect(cli([...base, "--no-design-waiver", "a model swap"]).code).toBe(0);
   });
 
+  test("C1: --goal cheaper on stored files refuses; --goal target needs --slice; an unknown goal prints the usage", () => {
+    const base = ["--control", files.control, "--variant", files.v1];
+    const cheaper = cli([...base, "--goal", "cheaper"]);
+    expect(cheaper.code).toBe(2);
+    expect(cheaper.stderr).toContain("Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).");
+    expect(cli([...base, "--goal", "target"]).stderr).toContain("goal target needs a slice (--slice)");
+    expect(cli([...base, "--goal", "faster"]).stderr).toContain("Usage: bun scripts/eval/verdict.ts");
+    const trade = cli([...base, "--goal", "trade-off"]);
+    expect(trade.code).toBe(0);
+    expect(trade.stdout).toContain("Limits (goal trade-off, C4)");
+  });
+
   test("a1: the design set is each compared case in a PR group of the --design file (measurement.md B8)", async () => {
     const prior = process.env.REVIEW_LOOP_EVAL_LOCAL;
     process.env.REVIEW_LOOP_EVAL_LOCAL = join(TMP, "no-local");
@@ -929,5 +945,228 @@ describe("verdict.ts CLI", () => {
       if (prior === undefined) delete process.env.REVIEW_LOOP_EVAL_LOCAL;
       else process.env.REVIEW_LOOP_EVAL_LOCAL = prior;
     }
+  });
+});
+
+// eval-suite-code-review-2026-12-18.md C1 to C5 (user decision 2026-12-18): the goals cheaper, target, and trade-off, the swap rule, and
+// the futility stop. Each limit has a value at it and a value just past it.
+describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 to C5)", () => {
+  const iv = (value: number, low: number, high: number) => ({ value, low, high });
+  const dv = (value: number, low: number, high: number, groups = MIN_GROUPS) => ({
+    value,
+    low,
+    high,
+    mustFinds: 10,
+    groups,
+    grounded: true,
+  });
+  const jv = (value: number, low: number, high: number) => ({ value, low, high, a: 0.2, b: 0.2, unlabeled: [0, 0] as [number, number] });
+  const cost = (value: number, low: number, high: number) => ({ ratio: iv(value, low, high), cases: 2, skipped: 0 });
+  const SWAPS = [{ flag: "verifier-model" as const, value: "sonnet" }];
+  // A swap arm at the same recall for less usage.
+  const swap = (o: Partial<Estimates> = {}) =>
+    est({ swaps: SWAPS, d: dv(0, -0.03, 0.03), cost: cost(0.8, 0.7, 0.9), j: jv(0, -0.02, 0.03), ...o });
+  const CHEAP = { final: true, goal: "cheaper" as const };
+  const state = (e: Estimates, o: Parameters<typeof verdictOf>[1]) => verdictOf(e, o).state;
+
+  test("C1 cheaper: each condition at its limit and just past it", () => {
+    expect(verdictOf(swap(), CHEAP)).toEqual({
+      state: "equal-cheaper",
+      why: "All equal-cheaper conditions hold at the planned final block.",
+    });
+    const table: [Partial<Estimates>, State][] = [
+      [{ d: dv(0, -0.0399, 0.03) }, "equal-cheaper"],
+      [{ d: dv(0, -0.04, 0.03) }, "inconclusive"],
+      [{ cost: cost(0.9, 0.8, 0.999) }, "equal-cheaper"],
+      [{ cost: cost(0.95, 0.9, 1) }, "inconclusive"],
+      [{ j: jv(0.07, -0.01, 0.15) }, "equal-cheaper"],
+      [{ j: jv(0.0701, -0.01, 0.15) }, "inconclusive"],
+      [{ j: jv(0.05, 0, 0.1) }, "equal-cheaper"],
+      [{ j: jv(0.05, 0.001, 0.1) }, "inconclusive"],
+      // Replay: L is 0.05.
+      [{ cls: "replay", j: jv(0.05, -0.01, 0.06) }, "equal-cheaper"],
+      [{ cls: "replay", j: jv(0.0501, -0.01, 0.06) }, "inconclusive"],
+      // c above 1.00 stops as fail-cost; a lower bound at 1.00 does not.
+      [{ cost: cost(1.1, 1, 1.2) }, "inconclusive"],
+      [{ cost: cost(1.1, 1.001, 1.2) }, "fail-cost"],
+      // No no-gain for this goal, but harm and fail-fp still stop.
+      [{ d: dv(0, -0.01, 0.01) }, "equal-cheaper"],
+      [{ d: dv(-0.05, -0.09, -0.001) }, "harm"],
+      [{ j: jv(0.1, 0.071, 0.13) }, "fail-fp"],
+      [{ warnings: ["The compared runs ran more than one CLI version."] }, "inconclusive"],
+      [{ d: dv(0, -0.03, 0.03, MIN_GROUPS - 1) }, "inconclusive"],
+    ];
+    for (const [o, want] of table) expect(state(swap(o), CHEAP), JSON.stringify(o)).toBe(want);
+    expect(verdictOf(swap({ cost: cost(0.95, 0.9, 1) }), CHEAP).why).toBe("No equal-cheaper: the upper bound of c is not below 1.00.");
+    expect(verdictOf(swap({ cost: cost(1.1, 1.001, 1.2) }), CHEAP).why).toBe("The lower bound of c is above 1.00.");
+    expect(verdictOf(swap(), { final: false, goal: "cheaper" }).why).toBe("No equal-cheaper: this is not the planned final block.");
+  });
+
+  test("C1 and C2 refusals: a stored control, and goal cheaper on an arm that is no swap arm", () => {
+    expect(() => verdictOf(swap(), { ...CHEAP, stored: true })).toThrow(
+      "Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).",
+    );
+    expect(() => verdictOf(est(), CHEAP)).toThrow("Refused: goal cheaper needs a swap arm");
+  });
+
+  test("C2: a swap arm with goal gain passes without a design set; a variant arm still needs one", () => {
+    const gain = est({ swaps: SWAPS });
+    expect(verdictOf(gain, { final: true })).toEqual({ state: "pass", why: "All pass conditions hold at the planned final block." });
+    expect(verdictOf(gain, { final: true, design: new Set([ID(1)]) }).state).toBe("pass");
+    expect(verdictOf(est(), { final: true }).why).toContain("no design set (--design) and no waiver (--no-design-waiver)");
+  });
+
+  test("C2: estimate refuses a variant or a profile field that no swap declares, and the declared swaps give no warning", () => {
+    const cases = [kase(ID(1))];
+    const runs = (model: string) => [run(ID(1), 1, [item("hit")], { model })];
+    const profile = (o: Record<string, unknown>) => ({ id: "general", name: "General", revision: JSON.stringify(o), ...o });
+    const a: Arm = { r: result(cases, runs("claude-test"), { profile: profile({ verifier: { mode: "on" } }) }) };
+    const arm = (o: Record<string, unknown>, model = "claude-test", requested?: EvalResult["requested"]) => ({
+      r: result(cases, runs(model), { profile: profile(o), ...(requested && { requested }) }),
+    });
+    const sonnet = arm({ verifier: { mode: "on", model: "sonnet" } });
+    expect(estimate(a, sonnet, "arms", 0.9, SWAPS).warnings).toEqual([]);
+    expect(estimate(a, sonnet, "arms", 0.9, SWAPS).scope).toContain("Swap arm (C2): declared swaps verifier-model:sonnet.");
+    // A variant change hidden in a swap arm.
+    expect(() => estimate(a, arm({ verifier: { mode: "on", model: "sonnet" }, variants: ["obligations"] }), "arms", 0.9, SWAPS)).toThrow(
+      "Refused: the swap arm differs from its control in more than its declared swaps (verifier-model:sonnet): variant obligations (C2).",
+    );
+    expect(() => estimate(a, arm({ verifier: { mode: "on", model: "sonnet", effort: "high" } }), "arms", 0.9, SWAPS)).toThrow(
+      "verifier.effort (C2)",
+    );
+    // A model that ran apart needs a declared model swap; without it the warning stays.
+    const other = arm({ verifier: { mode: "on" }, model: "sonnet" }, "claude-other", { model: "sonnet", effort: "medium" });
+    expect(estimate(a, other, "arms", 0.9, [{ flag: "model", value: "sonnet" }]).warnings).toEqual([]);
+    expect(() => estimate(a, other, "arms", 0.9, [])).toThrow("model (C2)");
+    expect(estimate(a, other, "arms").warnings).toContain("The arms ran different models or --effort values.");
+    expect(profileChanges({ a: 1, revision: "x", n: { p: 1 } }, { a: 1, revision: "y", n: { p: 2, q: 3 } })).toEqual(["n.p", "n.q"]);
+  });
+
+  test("C3 target: the slice gives d, off the slice gives c, j, and the guard on d; each condition at its limit and past it", () => {
+    const on = (o: Partial<Estimates> = {}) => est({ cost: cost(3, 2.5, 3.5), j: jv(0.2, 0.1, 0.3), ...o });
+    const off = (o: Partial<Estimates> = {}) => est({ ids: [ID(3)], d: dv(0, -0.03, 0.03, 5), ...o });
+    const target = (e: Estimates, x: Estimates, final = true) => verdictOf(e, { final, goal: "target", off: x, waiver: "a test" });
+    expect(target(on(), off())).toEqual({
+      state: "target",
+      why: "All target conditions hold at the planned final block. The design rule is waived: a test.",
+    });
+    const table: [Partial<Estimates>, Partial<Estimates>, State][] = [
+      [{ d: dv(0.04, 0.01, 0.1) }, {}, "target"],
+      [{ d: dv(0.0399, 0.01, 0.1) }, {}, "inconclusive"],
+      [{ d: dv(0.06, 0.0001, 0.1) }, {}, "target"],
+      [{ d: dv(0.06, 0, 0.1) }, {}, "inconclusive"],
+      [{}, { d: dv(0, -0.0399, 0.03, 5) }, "target"],
+      [{}, { d: dv(0, -0.04, 0.03, 5) }, "inconclusive"],
+      [{}, { d: null }, "inconclusive"],
+      [{}, { cost: cost(1.4, 1.3, 1.5) }, "target"],
+      [{}, { cost: cost(1.4001, 1.3, 1.5) }, "inconclusive"],
+      [{}, { cost: cost(1.5, 1.41, 1.6) }, "fail-cost"],
+      [{}, { j: jv(0.07, -0.01, 0.1) }, "target"],
+      [{}, { j: jv(0.0701, -0.01, 0.1) }, "inconclusive"],
+      [{}, { d: dv(-0.05, -0.09, -0.001, 5) }, "harm"],
+      // C0 counts read the slice: its bootstrap needs MIN_GROUPS PR groups.
+      [{ d: dv(0.06, 0.01, 0.1, MIN_GROUPS - 1) }, {}, "inconclusive"],
+      [{ d: dv(0.01, -0.01, 0.03) }, {}, "no-gain"],
+    ];
+    for (const [a, b, want] of table) expect(target(on(a), off(b)).state, JSON.stringify([a, b])).toBe(want);
+    expect(target(on(), off(), false).why).toBe("No target: this is not the planned final block. The design rule is waived: a test.");
+    expect(target(on({ d: dv(0.0399, 0.01, 0.1) }), off({ cost: cost(1.4001, 1.3, 1.5) })).why).toBe(
+      "No target: on the slice, d is below +4 points; off the slice, c is above 1.4. The design rule is waived: a test.",
+    );
+    expect(() => verdictOf(on(), { final: true, goal: "target" })).toThrow("Refused: goal target needs the estimates off its slice (C3).");
+  });
+
+  test("C4 trade-off: more hits for more noise, with rho in the text; each condition at its limit and past it", () => {
+    const t = (o: Partial<Estimates> = {}) => est({ j: jv(0.08, 0, 0.16), ...o });
+    const TRADE = { final: true, goal: "trade-off" as const, waiver: "a test" };
+    expect(verdictOf(t(), TRADE)).toEqual({
+      state: "trade-off",
+      why: "All trade-off conditions hold at the planned final block. The design rule is waived: a test. ρ = 0.27 extra judge fp per extra must-find (C4).",
+    });
+    const table: [Partial<Estimates>, State][] = [
+      [{ j: jv(0.0701, 0, 0.16) }, "trade-off"],
+      [{ j: jv(0.07, 0, 0.16) }, "inconclusive"],
+      [{ d: dv(0.04, 0.01, 0.1) }, "trade-off"],
+      [{ d: dv(0.0399, 0.01, 0.1) }, "inconclusive"],
+      [{ d: dv(0.06, 0, 0.1) }, "inconclusive"],
+      [{ cost: cost(1.4, 1.3, 1.5) }, "trade-off"],
+      [{ cost: cost(1.4001, 1.3, 1.5) }, "inconclusive"],
+      // The four stops still apply.
+      [{ j: jv(0.1, 0.0701, 0.16) }, "fail-fp"],
+      [{ d: dv(0.01, -0.01, 0.03) }, "no-gain"],
+    ];
+    for (const [o, want] of table) expect(state(t(o), TRADE), JSON.stringify(o)).toBe(want);
+    expect(verdictOf(t({ j: jv(0.07, 0, 0.16) }), TRADE).why).toContain("j is not above +0.07, so the gain goal fits");
+  });
+
+  test("C5 futility: B = 2 stops at block 1 below T - 0.64 x SE_1, with T = max(4, 1.645 x SE_B) for gain", () => {
+    // The 95% interval of block 1: SE_1 = width / 3.92 = 0.1.
+    const half = 0.196;
+    const se = 0.1;
+    const t = Math.max(0.04, 1.645 * se * Math.sqrt(1 / 2));
+    const bound = t - 0.6408 * se;
+    const at = (value: number, goal: "gain" | "cheaper" = "gain", o: Partial<Estimates> = {}) =>
+      verdictOf((goal === "cheaper" ? swap : est)({ level: 0.95, d: dv(value, value - half, value + half), ...o }), {
+        final: false,
+        goal,
+        block: { b: 1, blocks: 2, finalLevel: 0.9 },
+      });
+    const stop = at(bound - 0.0005);
+    expect(stop.state).toBe("inconclusive");
+    expect(stop.futile).toBe(1);
+    expect(stop.why).toBe(
+      "Stopped for futility at block 1: d +5.2 pts is below +5.2 pts, so the final d is not likely to reach +11.6 pts (C5).",
+    );
+    expect(at(bound + 0.0005).futile).toBeUndefined();
+    // Cheaper: T = -4 + 1.645 x SE_B.
+    const cheap = -0.04 + 1.645 * se * Math.sqrt(1 / 2) - 0.6408 * se;
+    expect(at(cheap - 0.0005, "cheaper").futile).toBe(1);
+    expect(at(cheap + 0.0005, "cheaper").futile).toBeUndefined();
+    // B = 3, b = 1: the conditional SD is SE_1 x sqrt(2) / 3, and the final level of a 2-swap phase raises z to 1.96.
+    const three = (value: number) =>
+      verdictOf(est({ level: 0.95, d: dv(value, value - half, value + half) }), {
+        final: false,
+        block: { b: 1, blocks: 3, finalLevel: 0.95 },
+      }).futile;
+    const bound3 = Math.max(0.04, 1.96 * se * Math.sqrt(1 / 3)) - (1.2816 * se * Math.sqrt(2)) / 3;
+    expect(three(bound3 - 0.0005)).toBe(1);
+    expect(three(bound3 + 0.0005)).toBeUndefined();
+    // No stop: a zero-width range, the final block, an open C0 count, and the goals target and trade-off.
+    expect(at(0.01, "gain", { d: dv(0.01, 0.01, 0.01) }).futile).toBeUndefined();
+    expect(
+      verdictOf(est({ d: dv(0.0, -0.1, 0.2) }), { final: true, waiver: "w", block: { b: 2, blocks: 2, finalLevel: 0.9 } }).futile,
+    ).toBeUndefined();
+    expect(at(bound - 0.0005, "gain", { groups: 3, d: { ...dv(0, -half, half), groups: 3 } }).futile).toBeUndefined();
+    const trade = verdictOf(est({ level: 0.95, d: dv(0, -half, half), j: jv(0.08, 0, 0.16) }), {
+      final: false,
+      goal: "trade-off",
+      block: { b: 1, blocks: 2, finalLevel: 0.9 },
+    });
+    expect(trade.futile).toBeUndefined();
+  });
+
+  test("judge: goal target splits the cases by the slice field, and a slice needs goal target", () => {
+    const cases = [kase(ID(1), { large: true }), kase(ID(2), { large: false }), kase(ID(3), { large: true })];
+    const runs = cases.map((c) => run(c.id, 1, [item("hit")]));
+    const arm: Arm = { r: result(cases, runs), g: G };
+    const j = judge(arm, arm, "arms", { final: true, goal: "target", slice: "large" });
+    expect(j.e.ids).toEqual([ID(1), ID(3)]);
+    expect(j.off?.ids).toEqual([ID(2)]);
+    expect(reportText(j.e, j.v, "target", j.off)).toContain("\nOff the slice: 1 paired case in 1 PR group. d +0.0 pts");
+    expect([...sliceIds(cases, "small")]).toEqual([ID(2)]);
+    expect([...sliceIds([kase(ID(4), { task: "t" }), kase(ID(5))], "no-task")]).toEqual([ID(5)]);
+    expect(() => sliceIds([kase(ID(4))], "large")).toThrow("the cases have no large field");
+    expect(() => judge(arm, arm, "arms", { final: true, goal: "target" })).toThrow("goal target needs a slice");
+    expect(() => judge(arm, arm, "arms", { final: true, slice: "large" })).toThrow("only goal target takes one");
+  });
+
+  test("the limits line names the rule of each goal", () => {
+    const v = { state: "inconclusive" as const, why: "Open." };
+    expect(reportText(est(), v)).toContain("\nLimits (measurement.md B3): d at least +4 pts");
+    expect(reportText(est(), v, "cheaper")).toContain(
+      "\nLimits (goal cheaper, C1): the lower bound of d above -4 pts, the upper bound of c below 1.00, j at most +0.07 with a lower bound at most 0.",
+    );
+    expect(reportText(est(), v, "trade-off")).toContain("j above +0.07.");
+    expect(reportText(est(), v, "target")).toContain("off the slice, the lower bound of d above -4 pts");
   });
 });

@@ -193,6 +193,21 @@ describe("entryOf and write (measurement.md B4)", () => {
     expect(() => entryOf(e, "not-measured", { source: "stored", date: DATE })).toThrow("--not-measured");
   });
 
+  test("the entry keeps the goal, the slice, the futility block, and the level only when they differ from an older entry", () => {
+    const e = estimate({ r: control, g: G }, { r: { ...costly, runs: costly.runs }, g: G }, "arms");
+    const plain = entryOf(e, "inconclusive", { source: "wave", date: DATE });
+    expect(Object.keys(plain)).not.toContain("goal");
+    expect(entryOf(e, "inconclusive", { source: "wave", date: DATE, goal: "gain" })).toEqual(plain);
+    const futile = entryOf(e, "inconclusive", { source: "wave", date: DATE, goal: "target", slice: "large", futility: 1 });
+    expect(futile).toMatchObject({ goal: "target", slice: "large", futility: 1 });
+    expect(verdictsFile.parse({ architecture: futile }).architecture).toEqual(futile);
+    expect(entryLine("architecture", futile)).toContain(", goal target on the large slice, class arms,");
+    expect(entryLine("architecture", futile)).toEndWith(". Stopped for futility at block 1.");
+    expect(entryText(futile)).toContain(
+      ": gain not proven yet. The measurement stopped after block 1 because the result could not reach the limit.",
+    );
+  });
+
   test("write sets the entry, appends one section, and rewrites the ledger block; a second write keeps one block", () => {
     const p = copies();
     const before = readFileSync(p.results, "utf8");
@@ -362,7 +377,9 @@ describe("eval:measure record, stored files and not-measured", () => {
 describe("eval:measure record, a wave folder", () => {
   // A two-block wave: arm 1 stopped with fail-cost at block 1, and the control ran on to block 2 with a much higher cost. A recompute on
   // all control repeats would give c below 1.4, so only the cut to block 1 keeps fail-cost.
-  function makeWave(o: { state?: Saved["parts"][string]; design?: string | null; pair?: boolean } = {}) {
+  function makeWave(
+    o: { state?: Saved["parts"][string]; design?: string | null; pair?: boolean; goal?: "trade-off"; swap?: boolean } = {},
+  ) {
     const dir = join(RES, `wave-${++n}`);
     const ctl = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)]));
     save(join(dir, "control", "t-c.json"), ctl);
@@ -383,7 +400,22 @@ describe("eval:measure record, a wave folder", () => {
           class: "arms",
           cases: casesHash(CASES.map((c) => c.id)),
           count: CASES.length,
+          ...(o.goal && { goal: o.goal }),
         },
+        ...(o.swap
+          ? [
+              {
+                part: "arm2",
+                name: "base@all",
+                variants: [],
+                class: "replay" as const,
+                cases: "x",
+                count: CASES.length,
+                goal: "cheaper" as const,
+                swaps: [{ flag: "verifier-model" as const, value: "sonnet" }],
+              },
+            ]
+          : []),
         ...(o.pair
           ? [
               {
@@ -408,7 +440,7 @@ describe("eval:measure record, a wave folder", () => {
       parts: {
         control: { at: "final", b: 2, state: null },
         arm1: o.state ?? { at: "stopped", b: 1, state: "fail-cost" },
-        ...(o.pair && { arm2: { at: "final", b: 2, state: "inconclusive" } as const }),
+        ...((o.pair || o.swap) && { arm2: { at: "final", b: 2, state: "inconclusive" } as const }),
       },
       verdicts: [{ part: "arm1", b: 1, state: "fail-cost", why: "w" }],
     };
@@ -470,6 +502,20 @@ describe("eval:measure record, a wave folder", () => {
     expect(verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture?.design).toBe(true);
   });
 
+  test("C0.1: the record reads the goal and the interval level of the wave, and a swap arm is not recorded", async () => {
+    const p = copies();
+    const r = await quiet(() => main([makeWave({ goal: "trade-off", swap: true })], p, DATE));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Arm base@all is a swap arm without a variant; not recorded.");
+    const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8")));
+    expect(Object.keys(v)).toEqual(["architecture"]);
+    // The stop at block 1 of 2 read the 95% interval, so the entry says so.
+    expect(v.architecture).toMatchObject({ state: "fail-cost", goal: "trade-off", level: 0.95 });
+    expect(readFileSync(p.ledger, "utf8")).toContain(
+      "- architecture: fail-cost (2026-12-02, wave files), goal trade-off, class arms, d +0.0 (+0.0 to +0.0) points, c 3.00 (3.00 to 3.00) whole run, j not computable, 95% intervals, 17 cases, 1 variant repeat.",
+    );
+  });
+
   // Both arms find no must-find at the same cost, with an empty label store: d is 0 to 0 and recomputes to inconclusive.
   function flatWave(state: Saved["parts"][string]) {
     const dir = makeWave({ state });
@@ -493,6 +539,17 @@ describe("eval:measure record, a wave folder", () => {
     expect(r.out).toContain("Arm architecture@all: the zero-width guard changed the stored verdict no-gain to inconclusive.");
     const v = verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture;
     expect(v).toMatchObject({ state: "inconclusive", d: { value: 0, low: 0, high: 0 } });
+  });
+
+  test("C5: a futility stop in state.json must recompute to a futility stop; a zero-width d never gives one", async () => {
+    const p = copies();
+    const before = text(p);
+    const r = await quiet(() => main([flatWave({ at: "stopped", b: 1, state: "inconclusive" })], p, DATE));
+    expect(r.code).toBe(2);
+    expect(r.out).toContain(
+      "Refused: arm architecture@all recomputes to inconclusive, but state.json has inconclusive with a futility stop. Nothing is written.",
+    );
+    expect(text(p)).toBe(before);
   });
 });
 

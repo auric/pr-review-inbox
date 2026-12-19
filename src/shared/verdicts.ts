@@ -7,11 +7,29 @@ import { z } from "zod";
 import { VARIANTS, type Variant } from "./dto";
 import raw from "./verdicts.json";
 
-// scripts/eval/verdict.ts uses these lists. The web build must not import the eval scripts.
-export const STATES = ["fail-cost", "fail-fp", "harm", "no-gain", "pass", "inconclusive", "not-measured"] as const;
+// scripts/eval/verdict.ts uses these lists. The web build must not import the eval scripts. equal-cheaper, target, and trade-off are the
+// states of the goals cheaper, target, and trade-off (eval-suite-code-review-2026-12-18.md C1, C3, C4).
+export const STATES = [
+  "fail-cost",
+  "fail-fp",
+  "harm",
+  "no-gain",
+  "pass",
+  "equal-cheaper",
+  "target",
+  "trade-off",
+  "inconclusive",
+  "not-measured",
+] as const;
 export type State = (typeof STATES)[number];
 export const CLASSES = ["arms", "addon", "replay", "rescore"] as const;
 export type Class = (typeof CLASSES)[number];
+// eval-suite-code-review-2026-12-18.md C0.1 (user decision 2026-12-18): the goal of an arm, fixed before block 1.
+export const GOALS = ["gain", "cheaper", "target", "trade-off"] as const;
+export type Goal = (typeof GOALS)[number];
+// C3: the case slices of a target arm, from the case fields of score.ts EvalCaseInfo.
+export const SLICES = ["large", "small", "task", "no-task", "clean"] as const;
+export type Slice = (typeof SLICES)[number];
 
 const interval = z.object({ value: z.number(), low: z.number(), high: z.number() }).strict().nullable();
 export type Interval = NonNullable<z.infer<typeof interval>>;
@@ -20,7 +38,9 @@ export type Interval = NonNullable<z.infer<typeof interval>>;
 // design set. reason: the not-measured text, else null. probe: the result on a probe set, one sentence (record --probe); absent or null
 // when none is recorded. warnings: the warnings of the verdict, one per line; absent when none. files: the result file lists of the
 // record arguments, each path below its eval-results folder. Strings, not arrays: biome keeps the JSON as record writes it. scope: the scope hash of the label store at the record. stale: a later record found another scope hash.
-// waiver: the --no-design-waiver reason. An entry without these fields predates them.
+// waiver: the --no-design-waiver reason. An entry without these fields predates them. goal: the goal of the arm; absent: gain. slice: the
+// case slice of goal target. futility: the block at which the futility rule stopped the arm (C5). level: the interval level of d, c, and
+// j when it is not 0.9 (a stop before the final block). Absent fields keep the ledger line of an older entry.
 export const verdictEntry = z
   .object({
     state: z.enum(STATES),
@@ -52,6 +72,10 @@ export const verdictEntry = z
       .optional(),
     waiver: z.string().min(1).optional(),
     stale: z.literal(true).optional(),
+    goal: z.enum(GOALS).optional(),
+    slice: z.enum(SLICES).optional(),
+    futility: z.number().int().positive().optional(),
+    level: z.literal(0.95).optional(),
   })
   .strict();
 export type VerdictEntry = z.infer<typeof verdictEntry>;
@@ -68,6 +92,9 @@ const STATE_TEXT: Record<Exclude<State, "not-measured">, string> = {
   harm: "finds fewer problems",
   "fail-cost": "too much usage",
   "fail-fp": "too many false findings",
+  "equal-cheaper": "same results for less usage",
+  target: "gain on its target cases",
+  "trade-off": "more problems found, with more false findings",
 };
 const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
 
@@ -77,7 +104,8 @@ export function entryText(v: VerdictEntry): string {
   const probe = `${v.stale ? " The known problems changed after this measurement, so the numbers may be out of date." : ""}${v.probe ? ` ${v.probe}` : ""}`;
   if (v.state === "not-measured") return `Not measured. ${v.reason ?? "No result is recorded."}${probe}`;
   const range = (d: Interval) =>
-    `known problems found ${pts(d.value)} points${d.high - d.low <= 1e-9 ? ", the same in every run" : ` (90% range ${pts(d.low)} to ${pts(d.high)})`}`;
+    `known problems found ${pts(d.value)} points${d.high - d.low <= 1e-9 ? ", the same in every run" : ` (${(v.level ?? 0.9) * 100}% range ${pts(d.low)} to ${pts(d.high)})`}`;
+  const stopped = v.futility ? ` The measurement stopped after block ${v.futility} because the result could not reach the limit.` : "";
   const times = v.c ? `${v.c.value.toFixed(2)} times` : null;
   let rest: string;
   if (v.class === "addon")
@@ -86,7 +114,7 @@ export function entryText(v: VerdictEntry): string {
     const parts = [...(v.d ? [range(v.d)] : []), ...(times ? [`usage ${times}`] : [])];
     rest = parts.length ? ` Compared with the review without it: ${parts.join(", ")}.` : "";
   }
-  return `Measured on ${v.cases} cases: ${STATE_TEXT[v.state]}.${rest}${probe}`;
+  return `Measured on ${v.cases} cases: ${STATE_TEXT[v.state]}.${stopped}${rest}${probe}`;
 }
 
 export function verdictText(variant: Variant, from: Verdicts = VERDICTS): string {
@@ -112,7 +140,10 @@ export const LEDGER_END = "<!-- verdicts:end -->";
 export function entryLine(name: Variant, v: VerdictEntry): string {
   const probe = `${v.stale ? " Stale: the must-find scope changed after this record." : ""}${v.probe ? ` Probe: ${v.probe}` : ""}`;
   if (v.state === "not-measured") return `- ${name}: not-measured (${v.recorded}). ${v.reason ?? ""}${probe}`.trimEnd();
-  return `- ${name}: ${v.state} (${v.recorded}, ${v.source} files), class ${v.class}, d ${ci(v.d, pts)} points, c ${ci(v.c, (n) => n.toFixed(2))}${v.costKind ? ` ${v.costKind}` : ""}, j ${ci(v.j, signed)}, ${v.cases} cases, ${v.repeats} variant repeat${v.repeats === 1 ? "" : "s"}${v.design ? ", design set" : ""}.${probe}`;
+  const goal = v.goal && v.goal !== "gain" ? `, goal ${v.goal}${v.slice ? ` on the ${v.slice} slice` : ""}` : "";
+  const level = v.level ? `, ${v.level * 100}% intervals` : "";
+  const stopped = v.futility ? ` Stopped for futility at block ${v.futility}.` : "";
+  return `- ${name}: ${v.state} (${v.recorded}, ${v.source} files)${goal}, class ${v.class}, d ${ci(v.d, pts)} points, c ${ci(v.c, (n) => n.toFixed(2))}${v.costKind ? ` ${v.costKind}` : ""}, j ${ci(v.j, signed)}${level}, ${v.cases} cases, ${v.repeats} variant repeat${v.repeats === 1 ? "" : "s"}${v.design ? ", design set" : ""}.${stopped}${probe}`;
 }
 
 export function ledgerBlock(from: Verdicts): string {

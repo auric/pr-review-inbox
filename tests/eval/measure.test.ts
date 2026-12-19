@@ -11,25 +11,42 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setFingerprint } from "../../scripts/eval/cases";
 import {
   advance,
+  armJudge,
+  armRefusal,
   blockOrder,
   casesHash,
   DEPS,
   type Deps,
   FAIL,
+  levelOf,
   main,
   type Plan,
+  POSITIVE,
   parseArm,
   parseGoals,
   parseMeasure,
   planRefusal,
   type Saved,
   type Step,
+  type Swap,
   stepText,
   subsetIds,
+  swapLimit,
 } from "../../scripts/eval/measure";
-import { callsDir, parseOptions } from "../../scripts/eval/run";
+import { callsDir, evalProfile, parseOptions, replayRefusal } from "../../scripts/eval/run";
 import { type CaseRun, type EvalCaseInfo, type EvalResult, groupBootstrap, keptRun } from "../../scripts/eval/score";
-import { chosenClass, classOf, type Estimates, MIN_GROUPS, reportText, storedClass, verdictOf } from "../../scripts/eval/verdict";
+import {
+  chosenClass,
+  classOf,
+  type Estimates,
+  estimate,
+  MIN_GROUPS,
+  profileChanges,
+  reportText,
+  storedClass,
+  verdictOf,
+} from "../../scripts/eval/verdict";
+import { profileRevision, promptVersion, verifierEffort } from "../../src/server/review/catalog";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
 import { makeNaturalSet, type NaturalSet } from "../support/seed-fixture";
@@ -191,6 +208,8 @@ type Call = {
   replay?: string | null;
   variants?: string[];
   cases?: number;
+  // The run.ts arguments.
+  args?: string[];
 };
 type Script = {
   limit?: (c: Call) => boolean;
@@ -223,6 +242,7 @@ function standIns(s: Script = {}) {
         replay: p.replayFind,
         variants,
         cases: list.length,
+        args: argv,
       };
       calls.push(call);
       if (s.leak) console.log(`Run of ${list.join(", ")}.`);
@@ -237,6 +257,14 @@ function standIns(s: Script = {}) {
         mkdirSync(callsDir(join(p.out, "x.json")), { recursive: true });
         file = join(p.out, "2026-12-02T00-00-00-000Z-abc123.json");
         r = synth(list, variants, p.repeat);
+        // As run.ts evalProfile and its requested field: the model and verifier flags reach the profile, and a replay names its recording.
+        const verifier = { ...(p.verifierModel && { model: p.verifierModel }), ...(p.verifierEffort && { effort: p.verifierEffort }) };
+        r.profile = { ...r.profile, ...(p.model && { model: p.model }), ...(Object.keys(verifier).length && { verifier }) };
+        r.requested = {
+          model: p.model ?? "default",
+          effort: p.effort ?? "default",
+          ...(p.replayFind && { replayOf: basename(p.replayFind) }),
+        };
       }
       const cost = s.cost?.[variants.join("+")] ?? 1;
       // startedAt: the number of the run call, so a test sees which call made a run.
@@ -413,6 +441,56 @@ describe("block order and arm states (measurement.md B2)", () => {
     );
   });
 
+  test("C5: a futile inconclusive verdict stops the arm before the final block; a positive state needs the final block", () => {
+    const labelled: Step = { at: "labelled", b: 1 };
+    expect(advance(labelled, { kind: "verdict", state: "inconclusive", blocks: 2, futile: true })).toEqual({
+      at: "stopped",
+      b: 1,
+      state: "inconclusive",
+    });
+    expect(stepText({ at: "stopped", b: 1, state: "inconclusive" })).toBe("stopped(inconclusive, block 1)");
+    expect(() => advance({ at: "labelled", b: 2 }, { kind: "verdict", state: "inconclusive", blocks: 2, futile: true })).toThrow(
+      "A futility stop needs the state inconclusive before the final block, not inconclusive in block 2 of 2.",
+    );
+    expect(() => advance(labelled, { kind: "verdict", state: "no-gain", blocks: 2, futile: true })).toThrow("A futility stop needs");
+    expect(POSITIVE).toEqual(["pass", "equal-cheaper", "target", "trade-off"]);
+    for (const state of POSITIVE) {
+      expect(() => advance(labelled, { kind: "verdict", state, blocks: 2 })).toThrow("in block 1 of 2 is not allowed.");
+      expect(advance({ at: "labelled", b: 2 }, { kind: "verdict", state, blocks: 2 })).toEqual({ at: "final", b: 2, state });
+    }
+  });
+
+  test("C1 to C4: the arm rules, the swap limit per phase, the interval level, and the verdict options of each arm", () => {
+    const sw = (...flags: Swap["flag"][]) => ({ swaps: flags.map((flag) => ({ flag, value: "x" })) });
+    expect(armRefusal({ variants: ["architecture"] }, "gain", sw("model").swaps)).toBe("a swap needs an arm without a variant (C2).");
+    expect(armRefusal({ variants: ["architecture"] }, "cheaper", [])).toBe("goal cheaper needs an arm without a variant (C1).");
+    expect(armRefusal({ variants: [] }, "target", [])).toBe("goal target needs a variant (C3, C4).");
+    expect(armRefusal({ variants: [] }, "trade-off", [])).toBe("goal trade-off needs a variant (C3, C4).");
+    expect(armRefusal({ variants: [] }, "cheaper", [])).toBeNull();
+    expect(armRefusal({ variants: ["architecture"] }, "trade-off", [])).toBeNull();
+    // A swap arm counts once in each phase that it changes; the A/A arm (no swap) counts in none.
+    const three = [sw("verifier-model"), sw("verifier-effort"), sw("verifier-model", "verifier-effort")];
+    expect(swapLimit(three)).toBe("Refused: 3 swap arms change the verify phase. C2 allows at most 2 on one control.");
+    expect(swapLimit([sw("verifier-model"), sw("verifier-effort", "model"), sw("model"), sw()])).toBeNull();
+    const two = [sw(), sw("verifier-model"), sw("verifier-model", "verifier-effort"), sw("model")];
+    expect([0, 1, 2, 3].map((k) => levelOf(two, k, 2, 2))).toEqual([0.9, 0.95, 0.95, 0.9]);
+    expect([0, 3].map((k) => levelOf(two, k, 1, 2))).toEqual([0.95, 0.95]);
+    expect(armJudge([{ variants: [], goal: "cheaper", ...sw("verifier-model") }], 0, 1, 2)).toEqual({
+      final: false,
+      level: 0.95,
+      goal: "cheaper",
+      swaps: [{ flag: "verifier-model", value: "x" }],
+      block: { b: 1, blocks: 2, finalLevel: 0.9 },
+    });
+    // A plan.json made before the goal field: goal gain, and a variant arm is no swap arm.
+    expect(armJudge([{ variants: ["architecture"] }], 0, 2, 2)).toEqual({
+      final: true,
+      level: 0.9,
+      goal: "gain",
+      block: { b: 2, blocks: 2, finalLevel: 0.9 },
+    });
+  });
+
   test("planRefusal names the first setting that differs from plan.json", () => {
     const key = {
       blocks: 2,
@@ -445,17 +523,23 @@ describe("block order and arm states (measurement.md B2)", () => {
     );
   });
 
-  test("--goal and --swap: one goal per arm, gain by default; swaps only on a cheaper arm, with run.ts flags and valid values", () => {
-    expect(parseGoals([], [], 2)).toEqual({ goals: ["gain", "gain"], swaps: [[], []] });
-    expect(parseGoals(["2=cheaper"], ["2=verifier-model:sonnet", "2=effort:low"], 2)).toEqual({
+  test("--goal, --swap, and --slice: one goal per arm, gain by default; swaps on a gain or cheaper arm; a slice on each target arm", () => {
+    expect(parseGoals([], [], 2)).toEqual({ goals: ["gain", "gain"], swaps: [[], []], slices: [undefined, undefined] });
+    expect(parseGoals(["2=cheaper"], ["2=verifier-model:sonnet", "2=effort:low", "1=model:sonnet"], 2)).toEqual({
       goals: ["gain", "cheaper"],
       swaps: [
-        [],
+        [{ flag: "model", value: "sonnet" }],
         [
           { flag: "verifier-model", value: "sonnet" },
           { flag: "effort", value: "low" },
         ],
       ],
+      slices: [undefined, undefined],
+    });
+    expect(parseGoals(["1=target"], [], 2, ["1=large"])).toEqual({
+      goals: ["target", "gain"],
+      swaps: [[], []],
+      slices: ["large", undefined],
     });
     const error = (g: string[], w: string[]) => {
       const x = parseGoals(g, w, 2);
@@ -465,7 +549,15 @@ describe("block order and arm states (measurement.md B2)", () => {
     expect(error(["x=gain"], [])).toContain("give the arm number");
     expect(error(["1=faster"], [])).toBe("--goal 1=faster: the goal must be one of gain, cheaper, target, trade-off.");
     expect(error(["1=gain", "1=target"], [])).toBe("--goal: arm 1 has more than one goal.");
-    expect(error([], ["1=model:sonnet"])).toBe("--swap 1=model:sonnet: only an arm with goal cheaper has swaps (C1).");
+    expect(error(["1=trade-off"], ["1=model:sonnet"])).toBe("--swap 1=model:sonnet: only an arm with goal gain or cheaper has swaps (C2).");
+    expect(error(["1=target"], [])).toBe("--goal 1=target: give its slice with --slice 1=<slice> (C3).");
+    const slice = (g: string[], x: string[]) => {
+      const r = parseGoals(g, [], 2, x);
+      return "error" in r ? r.error : null;
+    };
+    expect(slice([], ["1=large"])).toBe("--slice 1=large: only an arm with goal target has a slice (C3).");
+    expect(slice(["1=target"], ["1=huge"])).toBe("--slice 1=huge: the slice must be one of large, small, task, no-task, clean.");
+    expect(slice(["1=target"], ["1=large", "1=small"])).toBe("--slice: arm 1 has more than one slice.");
     expect(error(["1=cheaper"], ["1=prompt:x"])).toContain(
       "with a flag of model, effort, reviewer-effort, verifier-model, verifier-effort",
     );
@@ -923,7 +1015,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     async () => {
       const results = folder("goal");
       const more = ["--goal", "2=cheaper", "--swap", "2=verifier-model:sonnet"];
-      const arms = "architecture@all,obligations@all";
+      const arms = "architecture@all,@all";
       const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
       const first = await capture(() => main(argv(results, arms, more), s.deps));
       expect(first.code).toBe(3);
@@ -935,7 +1027,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       for (const changed of [
         argv(results, arms),
         argv(results, arms, ["--goal", "2=cheaper", "--swap", "2=verifier-model:haiku"]),
-        argv(results, arms, ["--goal", "1=target", ...more]),
+        argv(results, arms, ["--goal", "1=trade-off", ...more]),
       ]) {
         const again = standIns();
         const { code, text } = await capture(() => main(changed, again.deps));
@@ -945,11 +1037,233 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       }
       const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", folder("goal-dry"), ...more], s.deps));
       expect(dry.text).toContain(
-        "Arm 2 obligations@all: class replay, goal cheaper, 2 cases, declared swaps verifier-model:sonnet (the runs do not apply them yet).",
+        "Arm 2 base@all: class replay, goal cheaper, 2 cases, swap arm with swaps verifier-model:sonnet, replays the finder calls of the control.",
       );
     },
     SLOW,
   );
+
+  test(
+    "C2: swap arms apply their swaps to their runs; a verifier swap and the A/A arm replay the control; the verdict gets goal and swaps",
+    async () => {
+      const results = folder("swap");
+      const seen: unknown[] = [];
+      const s = standIns({
+        verdict: (c, v, cls, o) => {
+          seen.push([cls, o.goal, o.swaps, o.level, o.block]);
+          return DEPS.verdict(c, v, cls, o);
+        },
+      });
+      const more = [
+        ...["--goal", "1=cheaper", "--goal", "2=cheaper", "--swap", "2=verifier-model:sonnet", "--swap", "2=verifier-effort:medium"],
+        ...["--swap", "3=model:sonnet"],
+      ];
+      const one = argv(results, "@all,@all,@all", more).map((x) => (x === "2" ? "1" : x));
+      const { code, text } = await capture(() => main(one, s.deps));
+      expect(code).toBe(0);
+      expect(text).toContain("Note: no --v-from file, so the C5 check of the gain arms is skipped.");
+      const control = fileIn(join(results, "control"));
+      const first = (dir: string) => runs(s.calls).find((c) => c.part === dir) as Call;
+      const [aa, sonnet, model] = ["arm1-base", "arm2-base", "arm3-base"].map(first) as [Call, Call, Call];
+      const after = (c: Call, flag: string) => {
+        const args = c.args ?? [];
+        return args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
+      };
+      expect([aa.replay, sonnet.replay, model.replay]).toEqual([control, control, null]);
+      for (const c of [aa, sonnet, model]) expect(c.args).not.toContain("--variants");
+      expect([after(aa, "--verifier-model"), after(aa, "--model"), after(aa, "--effort")]).toEqual([null, "opus", "medium"]);
+      expect([after(sonnet, "--verifier-model"), after(sonnet, "--verifier-effort"), after(sonnet, "--model")]).toEqual([
+        "sonnet",
+        "medium",
+        "opus",
+      ]);
+      // A model swap replaces the --model of the wave.
+      expect(model.args?.filter((x) => x === "--model")).toHaveLength(1);
+      expect(after(model, "--model")).toBe("sonnet");
+      const block = { b: 1, blocks: 1, finalLevel: 0.9 };
+      expect(seen).toEqual([
+        ["replay", "cheaper", [], 0.9, block],
+        [
+          "replay",
+          "cheaper",
+          [
+            { flag: "verifier-model", value: "sonnet" },
+            { flag: "verifier-effort", value: "medium" },
+          ],
+          0.9,
+          block,
+        ],
+        ["arms", "gain", [{ flag: "model", value: "sonnet" }], 0.9, block],
+      ]);
+      // The synthetic cases hold no must-find, so the real verdict ran the swap check and found nothing to measure.
+      expect(steps(results)).toEqual({
+        control: "final(done, block 1)",
+        arm1: "final(not-measured, block 1)",
+        arm2: "final(not-measured, block 1)",
+        arm3: "final(not-measured, block 1)",
+      });
+      const plan = read<Plan>(join(results, "plan.json"));
+      expect(plan.arms.map((a) => [a.name, a.class, a.goal])).toEqual([
+        ["base@all", "replay", "cheaper"],
+        ["base@all", "replay", "cheaper"],
+        ["base@all", "arms", "gain"],
+      ]);
+      // The run.ts side of the same arguments: its option parser, its profile, and its replay check. The shipped profile already
+      // has verifier effort medium, so the Sonnet arm changes only the verifier model.
+      const side = (c: Call) => {
+        const o = parseOptions(c.args ?? []);
+        if ("error" in o) throw new Error(o.error);
+        const p = evalProfile(o);
+        if ("error" in p) throw new Error(p.error);
+        const profile = { ...p.profile, revision: profileRevision(p.profile) };
+        // As run.ts main writes requested.
+        const requested = {
+          model: profile.model ?? "default",
+          effort: profile.effort ?? "default",
+          verifier: profile.verifier.mode,
+          verifierEffort: verifierEffort(profile),
+          ...(profile.verifier.model && { verifierModel: profile.verifier.model }),
+          reviewerMode: profile.reviewer.mode,
+          ...(o.replayFind && { replayOf: basename(o.replayFind) }),
+          recheck: o.recheck,
+        };
+        return { o, profile, requested };
+      };
+      const ctl = side(first("control"));
+      const rec: EvalResult = {
+        ...synth([...ids], [], 1),
+        promptVersion: promptVersion(ctl.profile),
+        profile: ctl.profile as unknown as EvalResult["profile"],
+        requested: ctl.requested,
+        runs: ids.map((id) => caseRun(id, 1, 1, false)),
+      };
+      mkdirSync(callsDir(control), { recursive: true });
+      const arm = (c: Call) => {
+        const x = side(c);
+        expect(replayRefusal(rec, x.o, x.profile)).toBeNull();
+        return { ...rec, profile: x.profile as unknown as EvalResult["profile"], requested: x.requested };
+      };
+      const [same, other] = [arm(aa), arm(sonnet)];
+      expect(profileChanges(rec.profile, same.profile)).toEqual([]);
+      expect(profileChanges(rec.profile, other.profile)).toEqual(["verifier.model"]);
+      const declared = [
+        { flag: "verifier-model" as const, value: "sonnet" },
+        { flag: "verifier-effort" as const, value: "medium" },
+      ];
+      for (const [r, swaps] of [
+        [same, []],
+        [other, declared],
+      ] as const) {
+        const e = estimate({ r: rec }, { r }, "replay", 0.9, swaps);
+        expect([e.cls, e.warnings]).toEqual(["replay", []]);
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "C5: a futility stop leaves the arm stopped(inconclusive) after block 1, and it runs no more",
+    async () => {
+      const results = folder("futile");
+      const s = standIns({
+        verdict: () => ({ state: "inconclusive", why: "Stopped for futility at block 1.", futile: 1, text: "Verdict: inconclusive." }),
+      });
+      const { code, text } = await capture(() => main(argv(results, "architecture@all"), s.deps));
+      expect(code).toBe(0);
+      expect(steps(results)).toEqual({ control: "final(done, block 1)", arm1: "stopped(inconclusive, block 1)" });
+      expect(runs(s.calls).map((c) => [c.part, c.repeat])).toEqual([
+        ["control", 1],
+        ["arm1-architecture", 1],
+      ]);
+      expect(text).toContain("arm 1 architecture@all: stopped(inconclusive, block 1). Stopped for futility at block 1.");
+    },
+    SLOW,
+  );
+
+  test("C1 and C2 refusals before any run: a swap or goal cheaper on a variant arm, and 3 swap arms in one phase", async () => {
+    const dry = (arms: string, more: string[]) =>
+      capture(() => main(["--arms", arms, "--blocks", "2", "--results", folder("refuse"), ...more], standIns().deps));
+    const swap = await dry("architecture@all", ["--swap", "1=model:sonnet"]);
+    expect(swap.code).toBe(2);
+    expect(swap.text).toBe("Refused: arm 1 architecture@all: a swap needs an arm without a variant (C2).");
+    expect((await dry("architecture@all", ["--goal", "1=cheaper"])).text).toBe(
+      "Refused: arm 1 architecture@all: goal cheaper needs an arm without a variant (C1).",
+    );
+    const three = await dry("@all,@all,@all", [
+      ...["--swap", "1=verifier-model:sonnet", "--swap", "2=verifier-model:haiku", "--swap", "3=verifier-effort:high"],
+    ]);
+    expect(three.code).toBe(2);
+    expect(three.text).toBe("Refused: 3 swap arms change the verify phase. C2 allows at most 2 on one control.");
+  });
+
+  test("C5: --v-from gives V from the A/A of its repeats 1 and 2, and a gain arm of class arms with a wide SE_B does not start", async () => {
+    // Two cases with two must-finds each. Repeat 1 finds B1 of the first case, repeat 2 B1 of the second, so the A/A d has a range.
+    const bugAt = (id: string) => ({
+      id,
+      path: "zebra/g.ts",
+      side: "new" as const,
+      lines: [10, 10] as [number, number],
+      severityMin: "major" as const,
+      module: "core" as const,
+      note: "n",
+    });
+    const hit = {
+      path: "zebra/g.ts",
+      side: "new",
+      line: 10,
+      lineEnd: 10,
+      anchorState: "exact",
+      severity: "major",
+      finderSeverity: "major",
+      verdict: "confirmed",
+      check: "checked",
+      group: "main",
+      status: "new",
+      title: "t",
+      body: "b",
+      category: "logic",
+      module: null,
+      trigger: null,
+      confidence: "high",
+      evidenceStatus: "code",
+      agent: null,
+    } as unknown as CaseRun["items"][number];
+    const stored = synth(ids, [], 2);
+    stored.cases = ids.map((id) => ({ ...info(id), bugs: [bugAt("B1"), bugAt("B2")] }));
+    stored.runs = [
+      { ...caseRun(ids[0] as string, 1, 1, false), items: [hit] },
+      caseRun(ids[1] as string, 1, 1, false),
+      caseRun(ids[0] as string, 2, 1, false),
+      { ...caseRun(ids[1] as string, 2, 1, false), items: [hit] },
+    ];
+    const file = join(TMP, "v-from.json");
+    writeFileSync(file, JSON.stringify(stored));
+    const dry = (arms: string, more: string[] = []) =>
+      capture(() => main(["--arms", arms, "--blocks", "2", "--results", folder("vfrom"), ...more], standIns().deps));
+    const d = estimate(
+      { r: { ...stored, runs: stored.runs.filter((x) => x.repeat === 1) } },
+      { r: { ...stored, runs: stored.runs.filter((x) => x.repeat === 2) } },
+      "arms",
+    ).d;
+    if (!d) throw new Error("no d");
+    const v = d.mustFinds * ((d.high - d.low) / 3.29) ** 2;
+    const wide = await dry("architecture@all", ["--v-from", file]);
+    expect(wide.code).toBe(2);
+    expect(wide.text).toBe(
+      `Refused: C5 check, arm 1 architecture@all: V ${v.toFixed(3)} (1 against 1, from --v-from), M 4, 2 blocks: 1.645 × SE_B = ${(1.645 * Math.sqrt(v / 8) * 100).toFixed(1)} pts. It is above 6 pts, so the arm cannot show a gain. Give it more cases or blocks.`,
+    );
+    // Another class has a smaller V; a cheaper arm has no such check.
+    const replay = await dry("obligations@all", ["--v-from", file]);
+    expect(replay.text).toContain(
+      "Note: arm 1 obligations@all has class replay. The V of --v-from is of class arms, so the C5 check skips it.",
+    );
+    expect((await dry("@all", ["--goal", "1=cheaper", "--v-from", file])).text).not.toMatch(/Note:|C5 check/);
+    const one = join(TMP, "v-from-one.json");
+    writeFileSync(one, JSON.stringify({ ...stored, runs: stored.runs.filter((x) => x.repeat === 1) }));
+    expect((await dry("architecture@all", ["--v-from", one])).text).toBe(
+      "Refused: --v-from needs a result with 2 repeats whose A/A gives an interval of d (C5).",
+    );
+  });
 
   test(
     "the design set reaches the verdict by PR group: a wave case in a PR group of a design case counts as a design case",

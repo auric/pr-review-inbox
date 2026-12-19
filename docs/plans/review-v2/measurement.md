@@ -47,7 +47,11 @@ The class comes from code, not from a per-variant choice.
 - The estimators pair by case ID in memory, so labels keep working and no fingerprint cut is needed.
 - The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with stored runs.
 - `plan.json` keeps the goal of each arm: gain (default), cheaper, target, or trade-off (`--goal <n>=<goal>`, C0.1). A later block refuses a change of it. A plan.json without the field reads as gain.
-- An arm with goal cheaper can declare model or effort swaps by run.ts flag (`--swap <n>=<flag>:<value>`). plan.json keeps them for WP-M5. The runs do not apply them yet.
+- A swap arm is `@<subset>`: the shipped profile without a variant. Its model or effort swaps use run.ts flags (`--swap <n>=<flag>:<value>`, goal gain or cheaper). plan.json keeps them, and its runs apply them (C2).
+- A swap arm with only verifier swaps, or with no swap, replays the finder calls of the control. run.ts `finderChange` shows that the verifier model and effort reach only the verify call.
+- At most 2 swap arms per phase (main, reviewer, verify) on one control. With 2, their final verdicts read the 95% interval (C2).
+- A target arm declares its case slice with `--slice <n>=<slice>`: large, small, task, no-task, or clean (case fields of score.ts slices). plan.json keeps it.
+- `--v-from <stored control.json>`: before block 1, the A/A of its repeats 1 and 2 gives V. A gain arm of class arms does not start when z × SE_B is above 6 points (C5). SE_B = sqrt(V / (B × M)) (grow-set.md 3.1). Without the flag, a note says that the check is skipped.
 - The final block runs each failed run once more. A run that fails again leaves its case out of the verdict (C0.3).
 - Before the control runs again, a replay arm drops its runs whose control run is not kept. They replay the new finder calls (A12).
 - `--resume` compares the model that the saved runs ran, not the requested `--model` string. A new run of another model stops the resume with exit 2 (A4).
@@ -63,10 +67,29 @@ d is the recall delta, c the cost ratio, j the judge fp delta, each with a 90% i
 | harm | upper bound of d below 0 |
 | no-gain | upper bound of d below +4 |
 | pass | at the planned final block, on cases outside the 10-case subset: d at least +4, lower bound above 0, c at most 1.4, j within its limit |
+| equal-cheaper | goal cheaper, at the final block: lower bound of d above −4, upper bound of c below 1.00, j at most L, lower bound of j at most 0 (C1) |
+| target | goal target, at the final block: on the slice, d at least +4 with a lower bound above 0; off the slice, lower bound of d above −4, c at most 1.4, j at most L (C3) |
+| trade-off | goal trade-off, at the final block: d at least +4, lower bound above 0, c at most 1.4, j above L; the text gives ρ (C4) |
 | inconclusive | all other results; the text gives d, its interval, and c |
 | not-measured | with a reason |
 
-Stops after a block apply only to the four fail states. A pass is never declared early, and block counts are fixed.
+Stops after a block apply only to the four fail states and to the futility rule. A pass, equal-cheaper, target, or trade-off is never declared early, and block counts are fixed.
+
+Goals (user decision 2026-12-18, research/eval-suite-code-review-2026-12-18.md C1 to C5, WP-M5). L is the j limit: 0.05 for a replay, else 0.07.
+
+- Gain is the default. A plan.json or a call without a goal reads as gain, and the stored pairs keep their states.
+- Cheaper needs a swap arm and a control of the same wave. The verdict CLI refuses it on stored files. It has no no-gain. fail-cost reads c above 1.00.
+- A swap arm differs from its control only in its declared swaps. A variant or another profile field refuses. The declared swaps give no warning.
+- A swap arm needs no design set for a pass or equal-cheaper (C2). Harm or no-gain of a swap on r6 stops the paid run.
+- Target: d reads the cases on the slice, and c and j read the cases off it. The C0 group count reads the slice. Harm also reads d off the slice.
+- Target does not build the probe form of C3. A wave records no probe targets.
+- Trade-off keeps all four stops, fail-fp too. With j at most L, the text says that the gain goal fits. ρ = (j × cases) / (d × M).
+- Target and trade-off need a variant. They keep the design rule of a pass.
+- Futility (C5): before the final block, goals gain and cheaper stop as inconclusive with the mark "stopped for futility at block b".
+- The stop holds when d < T − 1.2816 × SE_b × sqrt(b × (B − b)) / B. SE_b is the width of d over 2z at its level.
+- SE_B = SE_b × sqrt(b / B). T is max(+4, z × SE_B) for gain and −4 + z × SE_B for cheaper, with z of the final level.
+- A zero-width range of d never stops for futility, as for no-gain. An open C0 count never stops it either.
+- record stores the goal, the slice, the futility block, and the level of a stop before the final block. It does not record a swap arm.
 
 Interval level (A13, C5): before the final block, d, c, and j use the 95% interval, so a stop needs more evidence. The final block uses the 90% interval. The report names the level.
 

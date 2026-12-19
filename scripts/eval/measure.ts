@@ -17,35 +17,44 @@ import { onlyCases, readResult } from "./compare";
 import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles, scoped } from "./label";
 import { localRefusal, rescore, showUnsure } from "./rescore";
 import { checkoutState, dropRuns, parseOptions, main as runMain } from "./run";
-import { type EvalResult, endedOnLimit, keptRun, type Level } from "./score";
+import { type EvalResult, endedOnLimit, keptRun, type Level, mustFind } from "./score";
 import {
   type Arm,
+  type Verdict as ArmVerdict,
   type Class,
   classOf,
   designIds,
+  EPS,
   estimate,
+  GOALS,
+  type Goal,
+  type JudgeOptions,
+  judge,
   reportText,
+  SLICES,
+  type Slice,
   type State,
+  SWAP_FLAGS,
+  type Swap,
+  swapPhase,
+  swapText,
   VERDICT_RULE,
   main as verdictMain,
-  verdictOf,
   waiverRefusal,
+  Z,
 } from "./verdict";
 
-// eval-suite-code-review-2026-12-18.md C0.1 (user decision 2026-12-18): the goal of each arm, fixed in plan.json before block 1.
-export const GOALS = ["gain", "cheaper", "target", "trade-off"] as const;
-export type Goal = (typeof GOALS)[number];
-// C1 and C2: the declared model or effort changes of a cheaper arm, by run.ts flag. The flag names the phase.
-export const SWAP_FLAGS = ["model", "effort", "reviewer-effort", "verifier-model", "verifier-effort"] as const;
-export type Swap = { flag: (typeof SWAP_FLAGS)[number]; value: string };
+export { GOALS, type Goal, SWAP_FLAGS, type Swap } from "./verdict";
 
-export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
-       bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--final]
+export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
+       bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--goal <goal>] [--slice <slice>] [--final]
        bun run eval:measure -- record <wave folder> | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
-An arm is <variant>[+<variant>]@<subset>. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
+An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --goal: the goal of arm n (1 is the first arm): ${GOALS.join(", ")}. Default: gain. plan.json keeps it, and a later block refuses a change.
---swap: a model or effort change of arm n with goal cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). plan.json keeps it. The runs do not apply it yet.
+--swap: a model or effort change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
+--slice: the case slice of arm n with goal target: ${SLICES.join(", ")} (C3). plan.json keeps it.
+--v-from: a stored control result with 2 repeats or more. The A/A of its repeats 1 and 2 gives V. A gain arm of class arms does not start when 1.645 × SE_B is above 6 points (C5). Without it, the check is skipped.
 --effort: the effort of all runs. Default: medium. --design: the result file of the design set. A compared case in it refuses a pass.
 --no-design-waiver: the reason to run without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no arm passes.
 A result file of verdict can end in #<repeat> to keep one repeat, for example r6.json#2.
@@ -61,7 +70,8 @@ export type Subset = { kind: "in" | "out"; file: string } | { kind: "large" } | 
 // part: the key in plan.json and state.json. dir: the folder of its result file in the results folder. name: the arm without the
 // path of its subset.
 export type ArmSpec = { part: string; dir: string; name: string; variants: string[]; subset: Subset; cls: Class };
-export type WaveArm = ArmSpec & { ids: string[]; goal: Goal; swaps: Swap[] };
+// slice: goal target only (C3).
+export type WaveArm = ArmSpec & { ids: string[]; goal: Goal; swaps: Swap[]; slice?: Slice };
 export type Wave = {
   results: string;
   blocks: number;
@@ -87,10 +97,11 @@ export const casesHash = (ids: Iterable<string>) =>
     .update([...ids].sort().join("\n"))
     .digest("hex");
 
+// An arm without a variant (@<subset>) is a swap arm (C2). Its name and folder say "base".
 export function parseArm(spec: string, n: number): ArmSpec {
   const at = spec.indexOf("@");
   if (at < 0) throw new Error(`Refused: arm ${n} needs @<subset>.`);
-  const variants = spec.slice(0, at).split("+");
+  const variants = at === 0 ? [] : spec.slice(0, at).split("+");
   const bad = variants.filter((v) => !(VARIANTS as readonly string[]).includes(v));
   if (bad.length || new Set(variants).size !== variants.length)
     throw new Error(`Refused: arm ${n} must name each variant once, from ${VARIANTS.join(", ")}.`);
@@ -103,7 +114,7 @@ export function parseArm(spec: string, n: number): ArmSpec {
   else if (kind === "large" && colon < 0) subset = { kind };
   else if (kind === "all" && colon < 0) subset = { kind };
   else throw new Error(`Refused: the subset of arm ${n} must be in:<result.json>, out:<result.json>, large, or all.`);
-  const v = variants.join("+");
+  const v = variants.join("+") || "base";
   return { part: `arm${n}`, dir: `arm${n}-${v}`, name: `${v}@${kind}`, variants, subset, cls: classOf(variants) };
 }
 
@@ -144,10 +155,13 @@ export type Event =
   | { kind: "start"; b: number }
   | { kind: "ran" }
   | { kind: "labelled" }
-  | { kind: "verdict"; state: State; blocks: number }
+  // futile: the futility rule stopped the arm (C5). Its state is inconclusive.
+  | { kind: "verdict"; state: State; blocks: number; futile?: boolean }
   | { kind: "control"; live: boolean; blocks: number };
-// measurement.md B3: only these states stop an arm before its final block.
+// measurement.md B3: only these states, and the futility rule (C5), stop an arm before its final block.
 export const FAIL: readonly State[] = ["fail-cost", "fail-fp", "harm", "no-gain"];
+// The states that need the planned final block.
+export const POSITIVE: readonly State[] = ["pass", "equal-cheaper", "target", "trade-off"];
 
 export const stepText = (s: Step) =>
   s.at === "planned"
@@ -167,11 +181,12 @@ export const stepText = (s: Step) =>
 //   ran(b)        eval:label exits 0                           labelled(b)
 //   ran(b)        eval:label exits 3 or fails                  ran(b)
 //   labelled(b)   arm verdict fail-cost, fail-fp, harm, no-gain stopped(state, b)
+//   labelled(b)   arm verdict inconclusive and futile, b < B   stopped(inconclusive, b)
 //   labelled(b)   arm verdict at b = B                         final(state, b)
 //   labelled(b)   arm verdict otherwise, b < B                 next(b + 1)
 //   labelled(b)   control, an arm is next(b + 1)               next(b + 1)
 //   labelled(b)   control, no arm is next(b + 1)               final(done, b)
-// Each other pair throws.
+// Each other pair throws, and so does a positive state (POSITIVE) or a futile verdict at b = B.
 export function advance(s: Step, e: Event): Step {
   const bad = () => new Error(`Invalid transition: ${stepText(s)} on ${e.kind}.`);
   switch (e.kind) {
@@ -187,8 +202,13 @@ export function advance(s: Step, e: Event): Step {
     case "verdict":
       if (s.at !== "labelled") throw bad();
       // measurement.md B3: a pass is never declared before the planned final block.
-      if (e.state === "pass" && s.b < e.blocks) throw new Error(`A pass in block ${s.b} of ${e.blocks} is not allowed.`);
-      if (FAIL.includes(e.state)) return { at: "stopped", b: s.b, state: e.state };
+      if (POSITIVE.includes(e.state) && s.b < e.blocks)
+        throw new Error(`A ${e.state === "pass" ? "pass" : `state ${e.state}`} in block ${s.b} of ${e.blocks} is not allowed.`);
+      if (e.futile && (e.state !== "inconclusive" || s.b >= e.blocks))
+        throw new Error(
+          `A futility stop needs the state inconclusive before the final block, not ${e.state} in block ${s.b} of ${e.blocks}.`,
+        );
+      if (FAIL.includes(e.state) || e.futile) return { at: "stopped", b: s.b, state: e.state };
       return s.b >= e.blocks ? { at: "final", b: s.b, state: e.state } : { at: "next", b: s.b + 1 };
     case "control":
       if (s.at !== "labelled") throw bad();
@@ -205,7 +225,17 @@ type PlanKey = {
   effort: string;
   design: string | null;
   control: { cases: string; count: number };
-  arms: { part: string; name: string; variants: string[]; class: Class; cases: string; count: number; goal?: Goal; swaps?: Swap[] }[];
+  arms: {
+    part: string;
+    name: string;
+    variants: string[];
+    class: Class;
+    cases: string;
+    count: number;
+    goal?: Goal;
+    swaps?: Swap[];
+    slice?: Slice;
+  }[];
 };
 // plan.json: never a case ID, a path, or a token. cases: casesHash of the case IDs.
 export type Plan = PlanKey & {
@@ -235,6 +265,7 @@ const planKey = (w: Wave): PlanKey => ({
     count: a.ids.length,
     goal: a.goal,
     swaps: a.swaps,
+    ...(a.slice && { slice: a.slice }),
   })),
 });
 
@@ -247,13 +278,13 @@ export function planRefusal(p: PlanKey, now: PlanKey): string | null {
   if (p.design !== now.design) return `${it} another --design set.`;
   // A plan.json made before the goal field: its arms had goal gain and no swap.
   const full = (x: PlanKey["arms"]) => x.map((a) => ({ ...a, goal: a.goal ?? "gain", swaps: a.swaps ?? [] }));
-  const swaps = (x: Swap[]) => x.map((w) => `${w.flag}:${w.value}`).join(", ") || "none";
+  const goal = (x: { goal: Goal; slice?: Slice }) => `${x.goal}${x.slice ? ` on slice ${x.slice}` : ""}`;
   const [arms, mine] = [full(p.arms), full(now.arms)];
   for (const [k, a] of arms.entries()) {
     const b = mine[k];
     if (b?.part !== a.part || b.name !== a.name) break;
-    if (b.goal !== a.goal || swaps(b.swaps) !== swaps(a.swaps))
-      return `${it} arm ${k + 1} with goal ${a.goal} and swaps ${swaps(a.swaps)}, but this command has goal ${b.goal} and swaps ${swaps(b.swaps)}. The goal is fixed before block 1.`;
+    if (goal(b) !== goal(a) || swapText(b.swaps) !== swapText(a.swaps))
+      return `${it} arm ${k + 1} with goal ${goal(a)} and swaps ${swapText(a.swaps)}, but this command has goal ${goal(b)} and swaps ${swapText(b.swaps)}. The goal is fixed before block 1.`;
   }
   if (JSON.stringify(arms) !== JSON.stringify(mine) || p.control.cases !== now.control.cases)
     return `${it} other arms or cases: ${p.arms.map((a) => a.name).join(", ")}. Give the arms of the wave, or use a new folder.`;
@@ -302,12 +333,21 @@ export function resolveWave(o: Options): Wave {
   if (!existsSync(join(localDir(), "MANIFEST.json")))
     throw new Error("No local set. Build it with bun run eval:local, and point REVIEW_LOOP_EVAL_LOCAL at its folder (docs/eval/local.md).");
   const all = loadCases("all", setDir("local"));
-  const arms = o.arms.map((spec, k) => {
+  const arms = o.arms.map((spec, k): WaveArm => {
     const a = parseArm(spec, k + 1);
+    const goal = o.goals[k] ?? "gain";
+    const swaps = o.swaps[k] ?? [];
+    const why = armRefusal(a, goal, swaps);
+    if (why) throw new Error(`Refused: arm ${k + 1} ${a.name}: ${why}`);
     const ids = subsetIds(a.subset, all, k + 1);
     if (!ids.length) throw new Error(`Refused: arm ${k + 1} ${a.name} has no case.`);
-    return { ...a, ids, goal: o.goals[k] ?? "gain", swaps: o.swaps[k] ?? [] };
+    // C2: verifier swaps reach only the verify call (run.ts finderChange), so such a swap arm, and one with no swap, replays the control.
+    const cls = a.variants.length || swaps.some((w) => swapPhase(w.flag) !== "verify") ? a.cls : "replay";
+    const slice = o.slices[k];
+    return { ...a, cls, ids, goal, swaps, ...(slice && { slice }) };
   });
+  const limit = swapLimit(arms);
+  if (limit) throw new Error(limit);
   const design = o.design === null ? null : readResult(o.design).cases;
   const union = new Set(arms.flatMap((a) => a.ids));
   return {
@@ -324,6 +364,50 @@ export function resolveWave(o: Options): Wave {
     waiver: o.waiver,
     all: all.map((c) => c.id),
   };
+}
+
+// Why an arm cannot have its goal or swaps, or null. C1 and C2: a swap or the goal cheaper needs an arm without a variant. C3 and C4:
+// target and trade-off are rules for switches.
+export function armRefusal(a: Pick<ArmSpec, "variants">, goal: Goal, swaps: readonly Swap[]): string | null {
+  if (a.variants.length && swaps.length) return "a swap needs an arm without a variant (C2).";
+  if (a.variants.length && goal === "cheaper") return "goal cheaper needs an arm without a variant (C1).";
+  if (!a.variants.length && (goal === "target" || goal === "trade-off")) return `goal ${goal} needs a variant (C3, C4).`;
+  return null;
+}
+
+// The phases that each arm changes by its swaps.
+const phasesOf = (a: { swaps?: readonly Swap[] }) => new Set((a.swaps ?? []).map((w) => swapPhase(w.flag)));
+// C2 (user decision 2026-12-18): at most 2 swap arms per phase on one control. Else the refusal.
+export function swapLimit(arms: readonly { swaps?: readonly Swap[] }[]): string | null {
+  for (const p of ["main", "reviewer", "verify"] as const) {
+    const n = arms.filter((a) => phasesOf(a).has(p)).length;
+    if (n > 2) return `Refused: ${n} swap arms change the ${p} phase. C2 allows at most 2 on one control.`;
+  }
+  return null;
+}
+
+type PlanArm = { variants: string[]; goal?: Goal; swaps?: Swap[]; slice?: Slice };
+// The verdict options of arm k at block b of a wave: its goal, swaps, slice, interval level, and futility block. The wave and record.ts
+// both use it, so a recorded state reads the rules of the wave. The control is a run of the same wave (C1).
+export function armJudge(arms: readonly PlanArm[], k: number, b: number, blocks: number): JudgeOptions & { level: Level } {
+  const a = arms[k] as PlanArm;
+  return {
+    final: b === blocks,
+    level: levelOf(arms, k, b, blocks),
+    goal: a.goal ?? "gain",
+    ...(a.slice && { slice: a.slice }),
+    // C2: an arm without a variant is a swap arm.
+    ...(a.variants.length === 0 && { swaps: a.swaps ?? [] }),
+    block: { b, blocks, finalLevel: levelOf(arms, k, blocks, blocks) },
+  };
+}
+
+// A13 and C2: the interval level of the verdict of arm k at block b. 95% before the final block, and at it for a swap arm in a phase that
+// 2 swap arms change. record.ts uses it too, so a recorded state reads the level of the wave.
+export function levelOf(arms: readonly { swaps?: readonly Swap[] }[], k: number, b: number, blocks: number): Level {
+  if (b < blocks) return 0.95;
+  const two = [...phasesOf(arms[k] ?? {})].some((p) => arms.filter((a) => phasesOf(a).has(p)).length === 2);
+  return two ? 0.95 : 0.9;
 }
 
 const runsOf = (w: Wave, part: string) => {
@@ -356,12 +440,12 @@ export function planText(w: Wave): string {
     `Control: the shipped profile without a variant, ${many(w.control.length, "case")}.`,
     ...w.arms.map(
       (a) =>
-        `Arm ${a.part.slice(3)} ${a.name}: class ${a.cls}, goal ${a.goal}, ${many(a.ids.length, "case")}${a.cls === "rescore" ? ", no run (eval:rescore --show-unsure of the control)" : ""}${a.swaps.length ? `, declared swaps ${a.swaps.map((x) => `${x.flag}:${x.value}`).join(", ")} (the runs do not apply them yet)` : ""}.`,
+        `Arm ${a.part.slice(3)} ${a.name}: class ${a.cls}, goal ${a.goal}${a.slice ? ` on slice ${a.slice}` : ""}, ${many(a.ids.length, "case")}${a.cls === "rescore" ? ", no run (eval:rescore --show-unsure of the control)" : ""}${a.variants.length ? "" : `, swap arm ${a.swaps.length ? `with swaps ${swapText(a.swaps)}` : "without a swap"}${a.cls === "replay" ? ", replays the finder calls of the control" : ""}`}.`,
     ),
     "Block order:",
     ...orders.map((x) => `  ${x}`),
     `Runs per block: ${perBlock} (${parts.map((p) => `${nameOf(w, p)} ${runsOf(w, p)}`).join(", ")}). Total runs: ${perBlock * w.blocks} at most. An arm that stops early runs fewer.`,
-    "After each block: eval:label on each file with new runs, then the verdict of each arm. Only fail-cost, fail-fp, harm, and no-gain stop an arm early, by the 95% interval before the final block and the 90% interval at it. A pass needs the final block.",
+    "After each block: eval:label on each file with new runs, then the verdict of each arm. Only fail-cost, fail-fp, harm, no-gain, and the futility rule of goals gain and cheaper (C5) stop an arm early, by the 95% interval before the final block and the 90% interval at it. A pass, equal-cheaper, target, or trade-off needs the final block.",
     "The final block runs each failed run once more. A replay arm runs again each case whose control run runs again.",
     `Files in ${w.results}: ${files.join("; ")}.`,
     `eval:label keeps its answers in ${labelsRoot()}. A paid run writes only there and in the results folder.`,
@@ -399,19 +483,14 @@ function writeJson(file: string, value: unknown) {
 
 type Main = (argv: string[]) => Promise<number>;
 type Check = { ok: true; version: string } | { ok: false; message: string };
-export type Verdict = { state: State; why: string; text: string };
+export type Verdict = ArmVerdict & { text: string };
 export type Deps = {
   run: Main;
   label: Main;
   // The auth route check of the app (claude.ts): authMethod must be claude.ai. It starts no model call.
   check: (runner: string[] | null) => Promise<Check>;
   checkout: () => Promise<{ commit: string; dirty: boolean }>;
-  verdict: (
-    control: Arm,
-    variant: Arm,
-    cls: Class,
-    o: { final: boolean; level: Level; design?: ReadonlySet<string>; waiver?: string },
-  ) => Verdict;
+  verdict: (control: Arm, variant: Arm, cls: Class, o: JudgeOptions & { level: Level }) => Verdict;
 };
 export const DEPS: Deps = {
   run: runMain,
@@ -419,9 +498,8 @@ export const DEPS: Deps = {
   check: (runner) => createClaudeRunner({ command: runner ?? undefined }).check(),
   checkout: checkoutState,
   verdict: (control, variant, cls, o) => {
-    const e = estimate(control, variant, cls, o.level);
-    const v = verdictOf(e, o);
-    return { ...v, text: reportText(e, v) };
+    const { e, off, v } = judge(control, variant, cls, o);
+    return { ...v, text: reportText(e, v, o.goal, off) };
   },
 };
 
@@ -462,12 +540,21 @@ export type Options = {
   // By arm index.
   goals: Goal[];
   swaps: Swap[][];
+  slices: (Slice | undefined)[];
+  // --v-from: the stored control for the C5 check. null: no check.
+  vFrom: string | null;
 };
 
-// --goal and --swap: the goal and the swaps of each arm, or the error. n: the arm count.
-export function parseGoals(goal: string[], swap: string[], n: number): { goals: Goal[]; swaps: Swap[][] } | { error: string } {
+// --goal, --swap, and --slice: the goal, the swaps, and the slice of each arm, or the error. n: the arm count.
+export function parseGoals(
+  goal: string[],
+  swap: string[],
+  n: number,
+  slice: string[] = [],
+): { goals: Goal[]; swaps: Swap[][]; slices: (Slice | undefined)[] } | { error: string } {
   const goals: Goal[] = Array.from({ length: n }, () => "gain");
   const swaps: Swap[][] = Array.from({ length: n }, () => []);
+  const slices: (Slice | undefined)[] = Array.from({ length: n }, () => undefined);
   const armOf = (x: string, flag: string) => {
     const k = Number(x.slice(0, x.indexOf("=")));
     return Number.isInteger(k) && k >= 1 && k <= n ? k - 1 : `${flag} ${x}: give the arm number 1 to ${n}, then =.`;
@@ -491,11 +578,23 @@ export function parseGoals(goal: string[], swap: string[], n: number): { goals: 
     if (!SWAP_FLAGS.includes(flag)) return { error: `--swap ${x}: give <n>=<flag>:<value>, with a flag of ${SWAP_FLAGS.join(", ")}.` };
     const ok = flag.endsWith("model") ? modelName.safeParse(value).success : (EFFORTS as readonly string[]).includes(value);
     if (!ok) return { error: `--swap ${x}: the value is no ${flag.endsWith("model") ? "model name" : "effort"}.` };
-    if (goals[k] !== "cheaper") return { error: `--swap ${x}: only an arm with goal cheaper has swaps (C1).` };
+    if (goals[k] !== "cheaper" && goals[k] !== "gain")
+      return { error: `--swap ${x}: only an arm with goal gain or cheaper has swaps (C2).` };
     if (swaps[k]?.some((w) => w.flag === flag)) return { error: `--swap: arm ${k + 1} has more than one ${flag} swap.` };
     swaps[k]?.push({ flag, value });
   }
-  return { goals, swaps };
+  for (const x of slice) {
+    const k = armOf(x, "--slice");
+    if (typeof k === "string") return { error: k };
+    const name = x.slice(x.indexOf("=") + 1);
+    if (!(SLICES as readonly string[]).includes(name)) return { error: `--slice ${x}: the slice must be one of ${SLICES.join(", ")}.` };
+    if (goals[k] !== "target") return { error: `--slice ${x}: only an arm with goal target has a slice (C3).` };
+    if (slices[k]) return { error: `--slice: arm ${k + 1} has more than one slice.` };
+    slices[k] = name as Slice;
+  }
+  const bare = goals.findIndex((g, k) => g === "target" && !slices[k]);
+  if (bare >= 0) return { error: `--goal ${bare + 1}=target: give its slice with --slice ${bare + 1}=<slice> (C3).` };
+  return { goals, swaps, slices };
 }
 
 export function parseMeasure(argv: string[]): Options | { error: string } {
@@ -513,6 +612,8 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
     real?: boolean;
     goal?: string[];
     swap?: string[];
+    slice?: string[];
+    "v-from"?: string;
   };
   try {
     v = parseArgs({
@@ -530,6 +631,8 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
         real: { type: "boolean", default: false },
         goal: { type: "string", multiple: true },
         swap: { type: "string", multiple: true },
+        slice: { type: "string", multiple: true },
+        "v-from": { type: "string" },
       },
     }).values;
   } catch (e) {
@@ -548,10 +651,11 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
   if (!(EFFORTS as readonly string[]).includes(effort)) return { error: `--effort must be one of ${EFFORTS.join(", ")}.` };
   const real = v.real === true || runner !== null;
   if (real && !model) return { error: "--real needs --model, so each run pins the same model." };
-  const g = parseGoals(v.goal ?? [], v.swap ?? [], v.arms.split(",").length);
+  const g = parseGoals(v.goal ?? [], v.swap ?? [], v.arms.split(",").length, v.slice ?? []);
   if ("error" in g) return g;
   return {
     ...g,
+    vFrom: v["v-from"] === undefined ? null : resolve(v["v-from"]),
     arms: v.arms.split(","),
     blocks: repeat.repeat,
     model: model?.data ?? null,
@@ -570,11 +674,20 @@ function runArgs(w: Wave, part: string, b: number, file: string | null): string[
   const control = fileOf(w, CONTROL);
   // Without --replay-find, a replay arm would run its finder live.
   if (a?.cls === "replay" && !control) throw new Error("Refused: the replay arm needs the result file of the control.");
+  // C2: a swap replaces the wave value of its flag.
+  const swap = (flag: Swap["flag"]) => a?.swaps.find((x) => x.flag === flag)?.value;
+  const model = swap("model") ?? w.model;
+  const phase = (["reviewer-effort", "verifier-model", "verifier-effort"] as const).flatMap((f) => {
+    const value = swap(f);
+    return value ? [`--${f}`, value] : [];
+  });
   return [
     ...["--set", "local", "--cases", (a?.ids ?? w.control).join(","), "--repeat", String(b)],
-    ...(a ? ["--variants", a.variants.join(",")] : []),
-    ...(w.model ? ["--model", w.model] : []),
-    ...["--effort", w.effort],
+    // A swap arm runs the profile of the control: no --variants, as the control.
+    ...(a?.variants.length ? ["--variants", a.variants.join(",")] : []),
+    ...(model ? ["--model", model] : []),
+    ...["--effort", swap("effort") ?? w.effort],
+    ...phase,
     // run.ts recorder: repeat b replays <case>-<b>-<k>.json, so the control must have run repeat b first.
     ...(a?.cls === "replay" && control ? ["--replay-find", control] : []),
     ...(file ? ["--resume", file] : ["--out", join(w.results, dirOf(w, part))]),
@@ -778,9 +891,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
       let v: Verdict;
       try {
         v = deps.verdict(arm(control), arm(readResult(fileOf(w, a.dir) as string)), a.cls, {
-          final: b === w.blocks,
-          // A13 and C5: the stop states read the 95% interval before the final block.
-          level: b < w.blocks ? 0.95 : 0.9,
+          ...armJudge(w.arms, w.arms.indexOf(a), b, w.blocks),
           ...(w.dev && { design: w.dev }),
           ...(w.waiver && { waiver: w.waiver }),
         });
@@ -789,7 +900,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
         return 2;
       }
       st.verdicts.push({ part: a.part, b, state: v.state, why: v.why });
-      set(a.part, advance(s, { kind: "verdict", state: v.state, blocks: w.blocks }));
+      set(a.part, advance(s, { kind: "verdict", state: v.state, blocks: w.blocks, futile: v.futile !== undefined }));
       console.log(`${tag} ${nameOf(w, a.part)}: verdict ${v.state}, ${stepText(stateOf(a.part))}\n${v.text.replace(/^/gm, "  ")}`);
     }
     const next = w.arms.some((a) => stateOf(a.part).at === "next");
@@ -798,6 +909,44 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
   }
   console.log(["", "The wave is complete.", ...summary()].join("\n"));
   return 0;
+}
+
+// C5 (user decision 2026-12-18): a gain arm of class arms does not start when z × SE_B is above 6 points, with z of the level of its final
+// block. V comes from the A/A of repeats 1 and 2 of a stored control. docs/eval/grow-set.md 3.1: SE² = V / M, and the V of B against B
+// repeats is the V of 1 against 1 over B. The other classes have a smaller V, so the V of class arms does not apply to them.
+const MAX_HALF = 0.06;
+export function powerCheck(w: Wave, file: string | null): { refused: string | null; notes: string[] } {
+  const gain = w.arms.filter((a) => a.goal === "gain");
+  if (!gain.length) return { refused: null, notes: [] };
+  if (file === null) return { refused: null, notes: ["Note: no --v-from file, so the C5 check of the gain arms is skipped."] };
+  const stored = scoped(readResult(file));
+  const g = loadGrounding(stored);
+  const repeat = (k: number): Arm => ({ r: { ...stored, runs: stored.runs.filter((x) => x.repeat === k) }, g });
+  const d = estimate(repeat(1), repeat(2), "arms").d;
+  if (!d || d.high - d.low <= EPS)
+    return { refused: "Refused: --v-from needs a result with 2 repeats whose A/A gives an interval of d (C5).", notes: [] };
+  const v = d.mustFinds * ((d.high - d.low) / (2 * Z[0.9])) ** 2;
+  const notes: string[] = [];
+  for (const a of gain) {
+    const name = nameOf(w, a.part);
+    if (a.cls !== "arms") {
+      notes.push(`Note: ${name} has class ${a.cls}. The V of --v-from is of class arms, so the C5 check skips it.`);
+      continue;
+    }
+    const cases = stored.cases.filter((c) => a.ids.includes(c.id));
+    if (cases.length < a.ids.length) {
+      notes.push(`Note: --v-from lacks ${many(a.ids.length - cases.length, "case")} of ${name}, so the C5 check skips it.`);
+      continue;
+    }
+    const m = cases.reduce((s, c) => s + mustFind(c, stored.volume).length, 0);
+    const z = Z[levelOf(w.arms, w.arms.indexOf(a), w.blocks, w.blocks)];
+    const half = z * Math.sqrt(v / (w.blocks * m));
+    const line = `C5 check, ${name}: V ${v.toFixed(3)} (1 against 1, from --v-from), M ${m}, ${many(w.blocks, "block")}: ${z} × SE_B = ${(half * 100).toFixed(1)} pts.`;
+    if (half > MAX_HALF + EPS)
+      return { refused: `Refused: ${line} It is above 6 pts, so the arm cannot show a gain. Give it more cases or blocks.`, notes };
+    notes.push(line);
+  }
+  return { refused: null, notes };
 }
 
 // eval:measure verdict: verdict.ts with the derived class. The control and the variant are the first two arguments.
@@ -835,6 +984,21 @@ export async function main(argv: string[], deps: Deps = DEPS): Promise<number> {
   if (refused) {
     console.error(refused);
     return 2;
+  }
+  // C5: the check runs before block 1 only.
+  if (!plan) {
+    let power: ReturnType<typeof powerCheck>;
+    try {
+      power = powerCheck(w, o.vFrom);
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+    for (const n of power.notes) console.log(n);
+    if (power.refused) {
+      console.error(power.refused);
+      return 2;
+    }
   }
   if (!w.real) {
     console.log(planText(w));
