@@ -50,6 +50,7 @@ import {
   SEQUENCER,
   SPARSE,
   savePatch,
+  savePatchSync,
   setupHash,
   setupMark,
   slug,
@@ -226,6 +227,33 @@ describe("task worktree", () => {
       expect(existsSync(join(wt.repo, "CLAUDE.md"))).toBe(false);
       expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("keep\n");
       expect(lstatSync(victim).isDirectory()).toBe(true);
+    },
+    SLOW,
+  );
+
+  test(
+    "the patch keeps a racily clean file: same size, same mtime as the index",
+    async () => {
+      const s = await setup();
+      const wt = await s.open();
+      // A test cannot set ctime. Git for Windows stores the birth time as ctime, so Linux gets the same stat match here.
+      await wtGit(wt, ["config", "--worktree", "core.trustctime", "false"]);
+      const file = join(wt.repo, "README.md");
+      const text = readFileSync(file, "utf8");
+      const t = Math.floor(Date.now() / 1000) - 100;
+      utimesSync(file, t, t);
+      await wtGit(wt, ["update-index", "-q", "--refresh"]);
+      utimesSync(join(wt.admin, "index"), t, t);
+      writeFileSync(
+        file,
+        text.replace(/[^\n]/, (c) => (c === "x" ? "y" : "x")),
+      );
+      utimesSync(file, t, t);
+      const out = join(s.root, "patches", "racy.patch");
+      expect(await savePatch(wt, out, ["README.md"])).toBe(out);
+      expect(readFileSync(out, "utf8")).toContain("diff --git a/README.md b/README.md");
+      expect(savePatchSync(wt, out, ["README.md"])).toBe(out);
+      expect(readFileSync(out, "utf8")).toContain("diff --git a/README.md b/README.md");
     },
     SLOW,
   );

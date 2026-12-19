@@ -16,7 +16,9 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -561,6 +563,14 @@ export function linksOn(repo: string, p: string): string[] {
   return out;
 }
 
+// A copy with a new mtime disables the racy-git check: a file rewritten at the same size in the checkout tick looks unchanged.
+function copyIndex(wt: Worktree, to: string) {
+  const from = join(wt.admin, "index");
+  copyFileSync(from, to);
+  const st = statSync(from);
+  utimesSync(to, st.atime, st.mtime);
+}
+
 // Saves the changes of paths as a binary patch against HEAD, for the user and for Resume (spec.md section 6.7). A copy of the index
 // keeps the skip-worktree bits, so the files that sparse checkout hides do not show as deleted. Links are left out. only: the patch
 // holds these paths only; a paused merge or rebase has other staged paths (spec.md section 6.18.4).
@@ -570,7 +580,7 @@ export async function savePatch(wt: Worktree, file: string, paths: string[], onl
   const tmp = mkdtempSync(join(tmpdir(), "rl-patch-"));
   try {
     const index = join(tmp, "index");
-    copyFileSync(join(wt.admin, "index"), index);
+    copyIndex(wt, index);
     const extra = { GIT_INDEX_FILE: index };
     await wtGit(wt, ["add", "-A", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"], { stdin: `${list.join("\0")}\0`, extra });
     const diff = await wtGit(
@@ -595,7 +605,7 @@ export function savePatchSync(wt: Worktree, file: string, paths: string[]): stri
   try {
     const index = join(tmp, "index");
     const from = join(tmp, "paths");
-    copyFileSync(join(wt.admin, "index"), index);
+    copyIndex(wt, index);
     writeFileSync(from, `${list.join("\0")}\0`);
     const git = (args: string[]) =>
       gitSync(
