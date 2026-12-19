@@ -137,6 +137,28 @@ async function runDone(page: Page, kind: string, path: string, start: () => Prom
   await page.locator(`#runline [data-run-kind='${kind}'][data-run-id='${id}'][data-run-state='done']`).waitFor({ timeout: RUN_MS });
 }
 
+// Turns the hidden switch judge-proof of the Review profile on or off through the settings API. It has no control in the editor
+// until probe G-CE-P passes (docs/plans/judge-comments.md).
+async function judgeProof(page: Page, on: boolean) {
+  const status = await page.evaluate(async (on) => {
+    const headers = {
+      "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
+      "Content-Type": "application/json",
+    };
+    const s = (await (await fetch("/api/settings", { headers })).json()) as {
+      baseUrl: string;
+      profiles: { id: string; variants?: string[] }[];
+    };
+    const profiles = s.profiles.map((p) =>
+      p.id === "general"
+        ? { ...p, variants: [...(p.variants ?? []).filter((v) => v !== "judge-proof"), ...(on ? ["judge-proof"] : [])] }
+        : p,
+    );
+    return (await fetch("/api/settings", { method: "PUT", headers, body: JSON.stringify({ baseUrl: s.baseUrl, profiles }) })).status;
+  }, on);
+  if (status !== 200) throw new Error(`PUT /api/settings failed with ${status}`);
+}
+
 async function openPr(page: Page, title: string) {
   await row(page, title).click();
   await page.locator("#s-threads").waitFor();
@@ -221,17 +243,28 @@ async function shots(browser: Browser) {
   await toTop(page.locator("#s-drafts"), 64);
   await save(page, "discard-reason");
 
-  // Fix it on my own PR: a review, reply drafts, then the Fix list.
+  // Judge comments on my own PR: a review, then F opens the sheet with the three reviewer comments ticked. The hidden switch
+  // judge-proof is on for the judge and fix runs only, so the review runs and Settings keep the shipped prompt version.
   await openPr(page, "Release the write lock after each entry");
   await review(page);
-  await runDone(page, "reply", "/reply-run", () => page.locator("#replies-btn").click());
+  await judgeProof(page, true);
   await page.locator("#fix-btn").focus();
   await page.keyboard.press("Shift+F");
-  const list = page.getByRole("dialog", { name: "Fix comments on your pull request" });
-  await list.waitFor();
-  await save(page, "fix-list");
-  // The fix run of the two ticked threads. The first thread then shows its outcome line, its reply draft, and its fix card.
-  await runDone(page, "fix", "/fix-run", () => list.getByRole("button", { name: /^Propose fixes for / }).click());
+  const sheet = page.getByRole("dialog", { name: "Judge comments", exact: true });
+  await sheet.getByRole("button", { name: "Judge 3 comments" }).waitFor();
+  await save(page, "judge-comments");
+  // The judge run, then the fix run that the server starts for the valid and partly valid comments (scripts/demo.ts REPLIES).
+  await runDone(page, "reply", "/reply-run", () => sheet.getByRole("button", { name: "Judge 3 comments" }).click());
+  await sheet.locator("[data-judge-row='2000']").getByText("Fix proposed").waitFor({ timeout: RUN_MS });
+  await sheet.locator("[data-judge-row='2020']").getByText("Quote found at").waitFor();
+  await sheet.locator("[data-judge-row='2020']").getByRole("button", { name: "Details" }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await save(page, "judge-verdicts");
+  await sheet.locator("[data-judge-row='2020'] [data-nav='head']").focus();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  await judgeProof(page, false);
+  // The first thread shows its outcome line, its reply draft, and its fix card.
   const head = page.locator("#th-2000");
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await page.locator("#t-2000 [data-fix] [data-edit]").waitFor();

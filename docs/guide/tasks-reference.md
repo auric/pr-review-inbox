@@ -36,7 +36,7 @@ A review, Fix, reply drafts, Explain, Write description, or "Ask the session" ru
 
 While a run holds a pull request, these buttons of that pull request are off and say why:
 
-- Start review, Ask, the Explain button, and "Propose fixes for <n>" in the Fix list.
+- Start review, Ask, the Explain button, and the start buttons of Judge comments.
 - Ask in a talk, and "Ask the session".
 
 An example: "Claude is reviewing this pull request." While a question or a talk runs, Start review and the other buttons that hold the pull request wait too. An example: "Claude is answering a question on this pull request."

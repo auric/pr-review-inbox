@@ -123,7 +123,7 @@ export type ReplyCtx = {
   newest: (it: ReviewItemDto) => void;
   // Focuses the line of this thread in the diff.
   diff: (thread: number) => void;
-  // The user's own pull request: the judgement sets the default tick of the Fix list.
+  // The user's own pull request: the judgement sets the default choice in Judge comments.
   author: boolean;
   // docs/plans/review-v2/spec.md section 2.7: Keep and Dismiss of a note suggestion on the card, and the threads that cites name.
   // card: the ID of the card element, for the focus after the choice. name: the starter of a thread, null when it is gone.
@@ -424,7 +424,7 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
   const chip =
     j &&
     (ctx.author && !askerSide(j) ? (
-      <Hint label="The judgement sets the default tick in the Fix list.">
+      <Hint label="The judgement sets the default choice in Judge comments.">
         <span className="inline-flex">
           <JudgementChip j={j} />
         </span>

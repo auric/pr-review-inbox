@@ -186,6 +186,11 @@ base("a comment that the app just posted is in the copy before the next check", 
   await expect(confirm).toBeHidden();
   // The check interval is 60 s. The timeout stays far below it.
   await expect(async () => {
+    // A failed pass can leave the dialog open, and the More menu is then behind it.
+    if (await copyDialog(page).isVisible()) {
+      await page.keyboard.press("Escape");
+      await expect(copyDialog(page)).toBeHidden();
+    }
     await more(page, "Copy for your session…");
     const box = copyDialog(page);
     await expect(box.locator("#consult-size")).toHaveText(/ items, /, { timeout: 1000 });
@@ -257,9 +262,9 @@ test("the answer of your session: the preview, Apply makes reply drafts, discard
   const row = (id: string) => box.locator(`[data-consult-row='${id}']`);
   await expect(row(`T${LOCK}`)).toContainText("Reply draft “Not valid” with the reason.");
   await expect(row(`T${LOOP}`)).toContainText("Reply draft “Question” with the reply text.");
-  await expect(row(`T${OWN}`)).toContainText("Tick in the Fix list. Judgement “Valid”.");
+  await expect(row(`T${OWN}`)).toContainText("Tick in Judge comments. Judgement “Valid”.");
   await expect(row(`F${blocker}`)).toContainText("Discard the finding. The reason stays on it.");
-  await expect(row(`F${minor}`)).toContainText("Tick in the Fix list.");
+  await expect(row(`F${minor}`)).toContainText("Tick in Judge comments.");
   await expect(row(`T${DONE}`)).toContainText("Skipped. Resolved thread: context only. No change.");
   await expect(row("T42")).toContainText("Skipped. Unknown ID.");
   // Nothing changes before Apply.
@@ -499,7 +504,7 @@ test("Ask your session to propose fixes: the mode and its cost, the preview, App
   const answer = answerDialog(page);
   await expect(answer.locator("#consult-plan")).toHaveText("3 changes, 0 skipped.", { timeout: RUN_MS });
   await expect(answer.locator(`[data-consult-row='T${LOCK}']`)).toContainText(
-    "Tick in the Fix list. Judgement “Valid”. Adds 1 proposed edit from your session.",
+    "Tick in Judge comments. Judgement “Valid”. Adds 1 proposed edit from your session.",
   );
   await expect(answer.locator(`[data-consult-row='T${LOOP}']`)).not.toContainText("proposed edit");
   await expect(page.locator(`#t-${LOCK} [data-fix]`)).toHaveCount(0);

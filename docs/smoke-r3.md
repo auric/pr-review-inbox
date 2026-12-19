@@ -40,7 +40,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 
 1. Open the test pull request. Click "Draft replies". Wait for the end of the run. Open each thread.
 2. Expect a judgement chip on each reply draft: Valid, Partly valid, Not valid, or Question. Expect no chip on T7, because its draft has no judgement ("no action"). Expect Fix in the footer of each open thread, whatever its chip. Expect "Copy prompt for Claude Code" in the More menu of each open thread. Record the chip of each thread.
-3. On T1, click Fix in the thread footer. Expect the Fix list with only T1 ticked. Click "Propose fixes for 1". Expect "Proposing a fix." and "Fix: checking 1 point" in the bottom bar. Wait for the end of the run. Expect a fix card under T1 with the note and each edit as a diff with a checkbox. Read every edit.
+3. On T1, click Fix in the thread footer. Expect the Judge comments sheet with only T1 ticked. Click "Propose fixes for 1". Expect "Proposing a fix." and "Fix: checking 1 point" in the bottom bar. Wait for the end of the run. Expect a fix card under T1 with the note and each edit as a diff with a checkbox. Read every edit.
 4. Click Log on the fix card. Expect no Edit, Write, or Agent tool in the init line. Count the proposed edits and the edits that the coverage lists as skipped. Close the log.
 5. Add a pre-commit hook in the clone. Write `<CLONE>/.git/hooks/pre-commit` with the two lines `#!/bin/sh` and `echo pre-commit >> "$HOME/rl-smoke-hook.txt"`. On Linux, run `chmod +x` on it.
 6. Click the fix bar button "Apply 1 edit from 1 comment". Expect the Apply dialog with "No folder set". Click "Set the folder". Enter `<CLONE>`. Click "Save folder". Expect the folder path, "On <source branch> at <short hash>", and no clone problem.
@@ -57,7 +57,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 ## B. Fix the default ticks, untick one edit, and a failing hook
 
 1. On Windows only: make a second clone with `git clone -c core.autocrlf=true <repository URL> <CLONE2>` on the source branch. In the Apply dialog of part B, click Change and set `<CLONE2>`. Use `<CLONE2>` as `<CLONE>` in this part. On Linux, keep the first clone.
-2. Click "Fix" next to "Draft replies". Its badge counts the open threads with a live message. Expect the Fix list with ticks on each thread whose draft is Valid or Partly valid and not posted. Expect T1 unticked with "Fixed in <short>", because a fix commit holds its edit. Click "Propose fixes for <k>". Wait for the end of the run.
+2. Click "Judge comments" in the header. Its badge counts the reviewer comments without a current verdict, so expect 0. Expect the Verdicts screen, because each comment has a verdict. Expect the choice Fix on each row that is Valid or Partly valid and not posted. Expect T1 with "Fixed in <short>" and a choice that you cannot change, because a fix commit holds its edit. Click "Propose fixes for <k>". Wait for the end of the run.
 3. Untick one edit. Expect the fix bar to count the remaining edits and comments. Open the Apply dialog. Expect the default message "Fix <k> review comments on PR <n>" with one body line per thread.
 4. Write `<CLONE>/.git/hooks/commit-msg` with the two lines `#!/bin/sh` and `echo "smoke: commit-msg refused" >&2; exit 1`. On Linux, run `chmod +x` on it.
 5. Click "Apply and commit". Expect "The commit failed. The edits stay staged. Fix the problem, then commit in your clone, or Undo." with "smoke: commit-msg refused" in the dialog. Close the dialog. Expect the same staged text on the fix card. Run `git -C <CLONE> diff --cached --stat`. Expect only the files of the ticked edits.
@@ -148,16 +148,16 @@ Fix for threads and for review findings ships with docs/plans/fix-ux.md WP2 to W
 
 1. As the PR author, write two comments on the test pull request. T8 asks for one small change in a text source file. T9 asks for a change that the code already has. Click "Check now".
 2. Expect no reply draft for T8 and T9, because your message is the newest in each. If no thread waits for you, expect the Draft replies hint "Your message is the newest in each open thread. They wait for the other person."
-3. Expect the action bar button "Fix N" to be enabled. Click it. Expect the picker with one checkbox per open, unresolved thread with a live message. Expect T8 and T9 in the list and unticked. Expect ticks only on threads with a Valid or Partly valid draft.
+3. Expect the header button "Judge comments" to be enabled. Press F. If the Verdicts screen opens, click "Judge more comments". Expect one checkbox per open, unresolved thread with a live message. Expect T8 and T9 unticked in the group "Your own threads". Expect ticks only on reviewer comments without a current verdict.
 4. Tick only T8 and T9. Click "Propose fixes for 2". Wait for the end of the run. Expect edits for T8. Expect T9 with no edit and a reason that says the code is already right. Do not apply.
 5. Click Log on the fix card. Expect no Edit, Write, or Agent tool in the init line. Close the log.
-6. Focus T8 and press f. Expect the Fix list with only T8 ticked. Press Enter on "Propose fixes for 1". Expect a fix run for T8 only. Wait for the end of the run. Do not apply.
-7. Resolve T9 in Bitbucket. Click "Check now". Press F. Expect T9 absent from the picker and the count of resolved threads in the picker text. Close the picker.
+6. Focus T8 and press f. Expect the Judge comments sheet with only T8 ticked. Press Enter on "Propose fixes for 1". Expect a fix run for T8 only. Wait for the end of the run. Do not apply.
+7. Resolve T9 in Bitbucket. Click "Check now". Press F. Expect T9 absent from the sheet. Close the sheet.
 8. Ask the second user for a test pull request where you are a reviewer. Open it. Do not post on it. If none exists, record this step as not run. Expect no Fix button in the action bar. Focus a thread and press f. Expect the toast "Fix works only on your own pull requests."
 9. Delete T8 and T9 in Bitbucket by hand.
-10. Run a review on the test pull request. Accept one finding that names a real change. Do not post it. Click Fix in the draft row of the finding. Expect the Fix list with only that finding ticked, in the group "Review findings that you did not post". Click "Propose fixes for 1". Expect a fix card under the finding.
+10. Run a review on the test pull request. Accept one finding that names a real change. Do not post it. Click Fix in the draft row of the finding. Expect the Judge comments sheet with only that finding ticked, in the group "Findings". Click "Propose fixes for 1". Expect a fix card under the finding.
 11. Apply the edit and commit in your clone. Expect the finding to show "Fixed in <short>" and to leave Ready to post. Expect p to post nothing for it.
-12. Click Restore on the finding. Expect "Accepted", the note "Fixed in <short>. You restored it.", and the finding back in Ready to post. Press F. Expect the finding ticked in the Fix list. Close the list. Click Undo on the fix card. Expect "Accepted" and no "Fixed in". Discard the finding.
+12. Click Restore on the finding. Expect "Accepted", the note "Fixed in <short>. You restored it.", and the finding back in Ready to post. Press F. Expect the finding ticked in the Judge comments sheet. Close the sheet. Click Undo on the fix card. Expect "Accepted" and no "Fixed in". Discard the finding.
 
 ## K. Consult the session that wrote the code
 
@@ -173,7 +173,7 @@ Part A (package S1, changed 2026-10-20), part C (package S2), and part D (packag
 4b. Accept the review finding and post it. Within 10 seconds, open the dialog and click "Copy items only". Expect the posted comment as a T item and no F item for the finding. Do not wait for the next check.
 7. In the text of step 4, find a comment with several lines. Expect each line of the comment text indented by 4 spaces, so no comment line starts a tag.
 8. Open the dialog again and copy again. Expect a new suffix in every tag.
-9. Open More. Expect no "Paste the answer…". Press F. Expect the Fix list footer with "Copy for your session" and no paste link. Close the list.
+9. Open More. Expect no "Paste the answer…". Press F. If the Verdicts screen opens, click "Judge more comments". Expect "Copy for your session" in the footer and no paste link. Close the sheet.
 10. Optional: push the commit of the session yourself. Click "Check now". Click "Review changes since", then Draft replies. Expect reply drafts for the answered threads. Nobody answered the finding of step 4b. If the run finds it fixed, open its thread under "Waiting on others". Expect the reply draft "Fixed at <short hash>. Thanks." in it, with "Resolve after posting" ticked.
 11. If you do not keep the commit, reset `<CLONE>` to the earlier head yourself.
 12. Open Settings, Clones. Expect the switch "Let PR Review Inbox find and consult your Claude Code sessions" off, and its text about the folder, branch, time, and title lines and the plan quota. Open the test pull request and open More. Expect no "Ask your session…".
@@ -191,7 +191,7 @@ Part D (package S3): steps 20 to 27. Run them after step 19 and a B16 PASS. The 
 21. Pick "Judge and propose fixes". Expect the cost line to add "Judge and propose fixes allows up to 62 turns instead of 12." Close the dialog and open it again. Expect "Judge and propose fixes" still picked.
 22. Pick the session of step 5. Click "Ask the session". Expect "Your session is answering and proposing fixes…". Run `git -C <CLONE> status` meanwhile. Expect no change.
 23. Wait for the end. Expect the Session row "N answers, M edits". Expect the preview row of each accepted item with an edit to say "Adds K proposed edits from your session." Expect no fix card and no Fix bar before Apply. Record N, M, the turn count from the log, and the run time.
-24. Click "Apply N changes". Expect the result line with "Added the fix of your session". Expect no "Open the Fix list" button. Click Close. Expect a fix card "from your session" under each accepted thread or finding with an edit, and the bar "Fix from your session: M edits proposed". Expect nothing new on the pull request in Bitbucket.
+24. Click "Apply N changes". Expect the result line with "Added the fix of your session". Expect no "Open Judge comments" button. Click Close. Expect a fix card "from your session" under each accepted thread or finding with an edit, and the bar "Fix from your session: M edits proposed". Expect nothing new on the pull request in Bitbucket.
 25. Click Log on a fix card. Expect the log of the Session run. Click "Review edits". Expect the focus on the first card. Read each edit. Untick one edit if it is wrong.
 26. Click "Apply …" in the bar. Commit in your clone. Expect one new commit with only the ticked edits, and a "Fixed in <short>" draft under each fixed thread. Do not push. Click Undo on the card. Expect the clone back at its earlier head.
 27. Open "Show the answer" in the Session row and click Apply again, then Undo in the result view. Expect the announcement "Removed the fix of your session." and no fix card from that run. Discard the remaining session drafts. Turn the switch off.

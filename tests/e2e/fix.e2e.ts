@@ -89,7 +89,7 @@ const fixCard = (page: Page, id: number) => thread(page, id).locator("[data-fix]
 const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
 const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ (comments?|findings?)$/ });
 // The Judge comments sheet (docs/plans/judge-comments.md), which grew from the Fix list.
-const fixList = (page: Page) => page.getByRole("dialog", { name: "Judge comments" });
+const fixList = (page: Page) => page.getByRole("dialog", { name: "Judge comments", exact: true });
 // One row of screen 1, found by the text of its comment.
 const pickRow = (page: Page, text: string) => fixList(page).getByRole("listitem").filter({ hasText: text });
 // One finding row of screen 1, found by the text of its finding.
@@ -1070,7 +1070,7 @@ test("a reviewer PR has no Fix; f and F show why", async ({ page }) => {
   await expect(thread(page, 1000003).getByRole("button", { name: "More for this thread" })).toBeVisible();
   await expect(thread(page, 1000003).getByRole("button", { name: "Fix", exact: true })).toHaveCount(0);
   await page.keyboard.press("f");
-  await expect(toast(page)).toContainText("Fix works only on your own pull requests.");
+  await expect(toast(page)).toContainText("Judge comments works only on your own pull requests.");
   await page.keyboard.press("Shift+F");
   await expect(fixList(page)).toHaveCount(0);
   expect(await writes()).toEqual([]);

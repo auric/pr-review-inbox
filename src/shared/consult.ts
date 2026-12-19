@@ -130,7 +130,7 @@ const RULES: Record<ConsultMode, (tag: string) => string> = {
       "- Do not change files. Do not commit or push. Do not post comments.",
       "- Give a verdict for each open item. Read the resolved items for context. Do not answer them.",
       "- You can disagree with the reviewer and with PR Review Inbox. Use the code at the head commit and your memory of the work.",
-      "- verdict accept: the point is valid and needs a code change. PR Review Inbox ticks it in its Fix list.",
+      "- verdict accept: the point is valid and needs a code change. PR Review Inbox ticks it for a fix.",
       "- verdict reject: the point is not valid. PR Review Inbox drafts a reply to a thread from reply, else from reason. It discards a finding and keeps the reason.",
       "- A point that the code at the head commit already settles: verdict reject, with a reply that names path:line.",
       "- verdict question: you need an answer before you can judge. Put the question in reply or reason. PR Review Inbox drafts it as a reply.",
@@ -259,11 +259,11 @@ export function actionText(kind: ConsultItem["kind"], verdict: ConsultVerdict, r
   if (kind === "thread") {
     if (verdict === "reject") return `Reply draft “Not valid” with ${from}.`;
     if (verdict === "question") return `Reply draft “Question” with ${from}.`;
-    return reply ? "Tick in the Fix list. Reply draft “Valid” with the reply text." : "Tick in the Fix list. Judgement “Valid”.";
+    return reply ? "Tick in Judge comments. Reply draft “Valid” with the reply text." : "Tick in Judge comments. Judgement “Valid”.";
   }
   if (verdict === "reject") return `Discard the finding. The reason stays on it.${unused}`;
   if (verdict === "question") return "Note the question on the finding. A finding that is not posted has no thread for a reply.";
-  return `Tick in the Fix list.${unused}`;
+  return `Tick in Judge comments.${unused}`;
 }
 
 const idOf = (e: unknown) =>

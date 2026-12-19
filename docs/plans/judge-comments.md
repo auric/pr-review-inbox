@@ -1,6 +1,6 @@
 # Judge comments: evaluate all reviewer comments of an own PR in one run
 
-Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Not built.
+Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Code complete on 2026-12-19: WP-CE1 to WP-CE4 are built. The hidden switch `judge-proof` stays hidden until the paid probe G-CE-P. Gates G-CE-P, G-CE-S, and U61 and smoke part P (docs/smoke-r3.md) are open.
 
 User request (2026-12-18): on an own PR, a colleague leaves several comments and suggestions, each with a Fix button. The user wants one run that evaluates all of them, with the app run or with the user's own session. Claude must be able to push back, because the colleague can be wrong and often uses the same AI.
 

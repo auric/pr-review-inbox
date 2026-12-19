@@ -1,18 +1,59 @@
 # Fix, Ask, and consult your session
 
-This page covers three ways to work with Claude on a pull request: Fix it, Ask, and your own Claude Code session.
+This page covers three ways to work with Claude on a pull request: Judge comments and Fix it, Ask, and your own Claude Code session.
 
-## Fix it
+## Judge comments and Fix it
 
-On your own pull request, Fix proposes edits for review comments and findings. Claude never runs in your clone. The fix run is read-only.
+On your own pull request, "Judge comments · N" in the header checks the reviewer comments against the code. N counts the reviewer comments without a current verdict. Claude never runs in your clone. Each run is read-only.
 
-1. Press `f` to open the Fix list. It holds the open threads and the review findings. Valid threads and accepted findings start ticked.
-2. Click "Propose fixes for <n>". A read-only run checks each ticked point and proposes exact edits.
-3. Review each edit.
-4. Click Apply. It commits the edits into your clone and drafts "Fixed in X: <what changed>" in each fixed thread.
-5. Push the commit yourself. Before the push, Undo removes the commit and brings back the reply draft that it replaced.
+1. Press `F`, or click "Judge comments". The sheet lists the groups "Reviewer comments", "Your own threads", and "Findings".
+2. Check the ticks. Reviewer comments without a current verdict start ticked. One run judges at most 25 comments, so the rows after 25 start unticked.
+3. Keep "Then propose fixes for the valid comments" on, and click "Judge K comments".
+4. A read-only run judges each ticked comment. Then a second run proposes edits for the Valid and Partly valid comments.
+5. On the Verdicts screen, pick Fix, Push back, or Reply only for each row. Then use the batch buttons.
+6. Push the commit yourself. Before the push, Undo removes the commit and brings back the reply draft that it replaced.
 
-![The Fix list](../screenshots/fix-list.webp)
+![The Judge comments sheet with three reviewer comments ticked](../screenshots/judge-comments.webp)
+
+On the first screen:
+
+- A comment with a current verdict starts unticked, and its verdict waits on the Verdicts screen. When you tick it, it goes to a fix run without a new verdict.
+- Your own threads and findings need no verdict. "Propose fixes for M" sends them to a fix run.
+- "Judge with" picks the app run with its profile. With the session switch on, it also offers your session (see [Ask the session from the app](#ask-the-session-from-the-app)).
+- "Verdicts (N)" opens the Verdicts screen without a new run.
+
+The thread button "Fix" (key `f`) opens the same sheet with only that thread ticked. On a finding draft, `f` ticks only that finding.
+
+### The Verdicts screen
+
+Each row shows the author, the place, the comment, the verdict, and the reason. The arrow before the author opens the full comment, the reply draft, and the count of proposed edits.
+
+- Verdicts: Valid, Partly valid, Not valid, and Question. A fix run can also give Already done, Out of scope, or Needs your decision.
+- When the verdict cites the code, the app looks for the quote in the file at the head commit. The row shows "Quote found at path:line" or "Proof not found". A found quote proves only that the text exists, not that the argument is right.
+- Default choice: Fix for Valid and Partly valid, and Reply only for Question. Push back is the default only for a verdict that refuses a fix and has a found quote. A row with "Proof not found" or "Needs your decision" has no default.
+
+![The Verdicts screen with a found quote, a missing proof, and a proposed fix](../screenshots/judge-verdicts.webp)
+
+The choices:
+
+- Fix: the row joins "Propose fixes for K" or "Apply K fixes…". Fix on a row that refuses a fix asks for edits anyway. One run takes all such rows.
+- Push back: the row keeps its reply draft, which says why the comment is wrong. On a Valid row with a proposed fix, Push back asks for your reason, drafts a "Won't fix" reply, and declines the fix.
+- Reply only: the row keeps its reply draft and gets no fix.
+
+The batch buttons:
+
+- "Propose fixes for K" starts one fix run for the Fix rows without edits.
+- "Apply K fixes…" opens the Apply dialog. It commits the edits of the Fix rows into your clone in one commit.
+- "Accept K replies" accepts the reply drafts of the Push back and Reply only rows. They go to Ready to post.
+
+Nothing posts from the sheet. A reply posts only when you confirm the post, as every draft.
+
+Other row states:
+
+- "Out of date": the thread got a new message after the verdict. The row leaves the batch buttons and counts in N again.
+- "Code changed": the head moved and the commented line is gone.
+- "Not judged: <reason>": the run gave no verdict for the comment. The app runs one second pass for such comments, then shows the reason.
+- "Judge more comments" goes back to the first screen with the comments that need a verdict ticked.
 
 Apply and the reply drafts:
 
@@ -20,7 +61,7 @@ Apply and the reply drafts:
 - A reply that you edited or accepted stays as it is. The "Fixed in" text waits under it as a revision.
 - A commit with only a part of the edits of a thread says "Partly fixed in X" and proposes no resolve.
 
-On the pull request of a Jira task, Fix opens the Task view, because the task owns the branch.
+On the pull request of a Jira task, Judge comments opens the Task view, because the task owns the branch. On a pull request of another author, the sheet does not open.
 
 ### When the run gives no fix
 
@@ -29,7 +70,7 @@ The card says why: Already done, Not valid, Out of scope, Unclear, or Needs your
 - For the first four, the run drafts your answer to the commenter. The card points to the draft.
 - A decision or a risk card offers "Fix anyway". It asks the run for edits despite the note.
 - "Don't fix…" asks for your reason, drafts a "Won't fix" reply, and folds the proposal until you Undo it.
-- The Fix list shows the outcome of each row. A row without a fix starts unticked.
+- Judge comments shows the outcome of each row.
 
 ![A thread with its outcome line, the reply draft, and the fix card](../screenshots/fix-thread.webp)
 
@@ -91,4 +132,6 @@ To collect points from several pull requests in one session, copy the first with
 2. The app lists your sessions on the branch of your own pull request.
 3. Click "Ask the session". Each question resumes a read-only copy of the session with the same points.
 
-Its verdicts tick the Fix list and draft replies. "Judge and propose fixes" also lets the session propose edits for the points that it accepts. The app checks the edits, and their fix cards show "from your session". Nothing applies until you click.
+In Judge comments, "Judge with" can pick "Your session · <title>". The session then judges the ticked comments, your own threads, and findings. The answer opens with a verdict and a checkbox for each row. Apply takes only the ticked rows. Items past the text size limit of 200 KB show "Not judged: over the size limit."
+
+Its verdicts tick the points in Judge comments and draft replies. "Judge and propose fixes" also lets the session propose edits for the points that it accepts. The app checks the edits, and their fix cards show "from your session". Nothing applies until you click.

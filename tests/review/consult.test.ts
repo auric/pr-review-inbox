@@ -202,7 +202,7 @@ describe("planAnswer", () => {
     expect(rows.map((r) => [r.id, r.act, r.text])).toEqual([
       ["T1", "reject", "Reply draft “Not valid” with the reason."],
       ["F2", "reject", "Discard the finding. The reason stays on it. The reply text is not used: the finding is not posted."],
-      ["T3", "accept", "Tick in the Fix list. Judgement “Valid”."],
+      ["T3", "accept", "Tick in Judge comments. Judgement “Valid”."],
     ]);
     const more = planAnswer(
       items,
@@ -743,7 +743,7 @@ describe("POST /prs/:id/consult/import and undo", () => {
     const dto = (await res.json()) as ConsultImportDto;
     expect(dto.rows.map((r) => r.text)).toEqual([
       "Changed after the run started. Ask again to judge the current state.",
-      "Tick in the Fix list.",
+      "Tick in Judge comments.",
     ]);
     expect(dto.drafts).toBe(0);
     expect(s.item(30).status).toBe("accepted");

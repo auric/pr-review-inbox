@@ -4,7 +4,7 @@
 // Demo: the app on 127.0.0.1:7399 against a fake Bitbucket with synthetic data. No real server, data folder, or credential store.
 // Reviews run the fake Claude Code CLI against a temp git remote. No real CLI and no network.
 // The data covers every inbox group and every thread turn. Task IDs use the fictional key ABC. A fake Jira serves each ABC task.
-// My PR 1004 shows Fix it: judgements, fix edits, and Apply into a temp clone that the demo makes and deletes.
+// My PR 1004 shows Judge comments: verdicts with checked quotes, fix edits, and Apply into a temp clone that the demo makes and deletes.
 import "../tests/support/no-real-claude";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -67,8 +67,47 @@ const FIX = {
   coverage: { read: ["src/cache/flush.ts", "README.md"], skipped: [], unavailable: [], notChecked: [] },
 };
 
+// Judge comments (docs/plans/judge-comments.md) on PR 1004: 2000 is valid, 2010 is partly valid, and 2020 is not valid. The proofs show
+// only with the hidden switch judge-proof, which scripts/screenshots.ts turns on for its judge shots. Then 2000 and 2020 have a found
+// quote, a line of src/cache/flush.ts at the source head (tests/support/review-fixture.ts FLUSH_HEAD), and README.md does not hold the
+// quote of 2010. Every reply run gets this result, so a reply run on another PR drops each reply as unrequested.
+const judged = (thread: number, o: Record<string, unknown>) => ({
+  thread,
+  action: "reply",
+  evidenceStatus: "code",
+  resolve: false,
+  resolveEvidence: "",
+  cites: [],
+  group: null,
+  ...o,
+});
+const REPLIES = {
+  summary: "Judged 3 comments.",
+  replies: [
+    judged(2000, {
+      body: "Good catch. I will release the lock in a `finally` block.",
+      reason: "write() can throw before the release, and the lock then stays held.",
+      judgement: "valid",
+      proof: { path: "src/cache/flush.ts", line: 5, quote: "lock.release();" },
+    }),
+    judged(2010, {
+      body: "I will add one line about the lock order to the README.",
+      reason: "The README has no word about locks. One line is enough.",
+      judgement: "partly",
+      proof: { path: "README.md", line: 3, quote: "flush() takes the write lock once per entry." },
+    }),
+    judged(2020, {
+      body: "The PR takes the lock per entry on purpose, so the readers can run between two entries.",
+      reason: "The description asks for a lock per entry, so a long flush does not block the readers.",
+      judgement: "invalid",
+      proof: { path: "src/cache/flush.ts", line: 3, quote: "const lock = cache.lock();" },
+    }),
+  ],
+  coverage: { read: ["src/cache/flush.ts", "README.md"], skipped: [], unavailable: [], notChecked: [] },
+  notes: [],
+};
+
 // The fake CLI, its stream, and the git remote. PR 81 has new commits, so its head is the "next" commit.
-// Reply runs judge the threads valid, partly, invalid, question, and null in turn (tests/support/fake-claude.ts).
 const claudeDir = mkdtempSync(join(tmpdir(), "review-loop-demo-claude-"));
 const runner = fakeRunner(claudeDir);
 
@@ -572,6 +611,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   fixture: claudeStream(claudeDir, "tree", "claude-synthetic/review-agent-tree.jsonl", DEMO_RESULT),
   // Two synthetic claude.ai connectors in the profile MCP dialog.
   mcpStatus: CONNECTOR_STATUS,
+  replies: REPLIES,
   fix: FIX,
   answered: ANSWERED,
   verify: VERIFY,
@@ -960,7 +1000,7 @@ own.fromRef.latestCommit = remote.source;
 for (const r of [own.fromRef, own.toRef] as unknown as { repository: { links: unknown } }[])
   r.repository.links = { self: [{ href: `${fake.url}/users/${FAKE_USER}/repos/sample-repo-1/browse` }] };
 (own.toRef as { latestCommit: string }).latestCommit = remote.target;
-// Fix it (plan r3): my PR. The reviewer asks for three changes. A reply run judges them valid, partly valid, and not valid.
+// Judge comments: my PR. The reviewer asks for three changes. The judge run finds them valid, partly valid, and not valid (REPLIES).
 // The demo clone below is the clone of PROJ1/sample-repo-4, so Apply commits there.
 const fixing = makePr({
   project: "PROJ1",
@@ -1796,7 +1836,7 @@ void review.start();
 console.log(`PR Review Inbox demo: http://127.0.0.1:${server.port}/ (pid ${process.pid})`);
 console.log(`Fake Bitbucket: ${fake.url}. Fake Jira: ${jira.url}. Data: ${dataDir}`);
 console.log(`Follow by URL: paste ${fake.url}/projects/PROJ3/repos/tools/pull-requests/5 into the filter.`);
-console.log(`Fix it: open "Release the write lock after each entry", draft replies, then fix. Apply commits in ${cloneDir}.`);
+console.log(`Judge comments: open "Release the write lock after each entry" and press F. Apply commits in ${cloneDir}.`);
 console.log(`Several repositories: scripts/screenshots.ts builds ${MULTI_KEY} of PROJ1/app through the API, after ABC-10688.`);
 
 async function stop() {

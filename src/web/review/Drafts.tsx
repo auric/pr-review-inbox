@@ -110,7 +110,7 @@ export type DraftCtx = {
   onFrom: (agent: string) => void;
   // Plan r2 UI-DIFF: focuses the line of the draft in the diff.
   onShowInDiff: (id: number) => void;
-  // Your own PR: opens the Fix list with only this finding ticked. null: a PR of another author.
+  // Your own PR: opens Judge comments with only this finding ticked. null: a PR of another author.
   onFix: ((id: number) => void) | null;
   triage: TriageCtx;
   // spec.md sections 2.1 and 2.20: the link "Ask <runner> about this" opens or closes the talk under a finding or question card.

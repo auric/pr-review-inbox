@@ -52,10 +52,10 @@ export type ReviewApi = {
   triage(key: "accept" | "edit" | "discard"): void;
   // A reply-draft run for one thread (replies.md step 6).
   draftReply(thread: number): void;
-  // Keys f and F (plan pr-view-v4 section 6): the Fix list. thread absent: the default ticks. null: no current thread.
+  // Keys f and F (plan pr-view-v4 section 6): Judge comments. thread absent: the default ticks. null: no current thread.
   // key: a shortcut key opens the list, so it shows no animation.
   fix(thread?: number | null, key?: boolean): void;
-  // Key f on a finding draft: the Fix list with only that finding ticked.
+  // Key f on a finding draft: Judge comments with only that finding ticked.
   fixFinding(id: number, key?: boolean): void;
   // Plan r2 UI-DIFF: opens a draft and focuses it, for "Go to draft" in the diff.
   openDraft(id: number): void;
@@ -91,9 +91,9 @@ export type ReviewUi = {
   // Plan r2 UI-DIFF: the finding drafts, the source head of their run, and the reply draft of each thread. checked: the run had the
   // check step, so each draft card shows its check chip. why: uncheckedWhy of the run.
   diff: { drafts: ReviewItemDto[]; head: string | null; replies: ReadonlyMap<number, ReviewItemDto>; checked: boolean; why: string | null };
-  // Plan pr-view-v4 2.11 and 2.12: the fix parts of the bottom bar, the Fix list and the apply dialog, and the runner prompt.
+  // Plan pr-view-v4 2.11 and 2.12: the fix parts of the bottom bar, the Judge comments sheet and the apply dialog, and the runner prompt.
   fix: { bar: ReactNode; dialog: ReactNode; copyPrompt: FixUi["copyPrompt"] };
-  // docs/plans/session-consult.md parts A to C: the More menu items, the Fix list footer link, the session run row, and their dialogs.
+  // docs/plans/session-consult.md parts A to C: the More menu items, the Judge comments footer link, the session run row, and their dialogs.
   consult: ConsultUi;
 };
 

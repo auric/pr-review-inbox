@@ -129,7 +129,7 @@ Run this part after part S. You need a second Bitbucket user who can comment on 
 5. Click "Sort the comments" again, keep the default choices, and click "Send 1 group to Claude", or pick Fix for both. Expect the checks, the commit, and the own review, then "Your change has new commits that are not on the server yet." Open the Log tab. Expect the group "PR comments" with "Comments: <n> fixed, <m> pushed back." Check Bitbucket: no new commit on the task branch yet.
 6. Click "Go to the PR" in "More actions". Expect "Fixed in <short>: <what changed>" in the fixed thread and Claude's reason in a pushed-back thread. Accept both drafts. Check Bitbucket: no reply yet.
 7. Go back to the Task view. Expect "Your change has new commits that are not on the server yet. 2 replies wait." with "Push and post 2 replies". Click it. Expect a confirm with the branch and each reply text. Click "Push and post". Check Bitbucket: the task branch has the new commit, and both replies show under their threads. Record when a "Fixed in" reply did not post: the view then says "The replies wait until the server shows the pushed commits." and later offers "Post 1 reply".
-8. Open the PR in the PR view and press f. Expect the Task view of `<KEY6>`, not the Fix list. Close the task.
+8. Open the PR in the PR view and press f. Expect the Task view of `<KEY6>`, not the Judge comments sheet. Close the task.
 
 ## N. Several repositories: a repository and its submodule
 

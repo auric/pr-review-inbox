@@ -70,7 +70,7 @@ export type DetailApi = {
   showInDiff(): void;
   // Plan pr-view-v4 2.4: q opens Ask in the panel slot with the focus in its box.
   ask(): void;
-  // Plan pr-view-v4 section 6: f opens the Fix list with the current thread or finding ticked. F opens it with the default ticks.
+  // Plan pr-view-v4 section 6: f opens Judge comments with the current thread or finding ticked. F opens it with the default ticks.
   fix(list: boolean): void;
   // x: the Resolve or Reopen button of the current thread. A closed thread opens first.
   resolve(): void;

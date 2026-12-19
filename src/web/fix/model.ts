@@ -233,7 +233,7 @@ export function leftOutText(t: Pick<FixTargets, "resolved" | "deleted">): string
   return parts.length ? `Not in the list: ${parts.join(", ")}.` : "";
 }
 
-export const OWN_ONLY = "Fix works only on your own pull requests.";
+export const OWN_ONLY = "Judge comments works only on your own pull requests.";
 
 // ---------- Edits and their selection ----------
 
