@@ -17,6 +17,7 @@ import { PROFILES_VERSION, writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { removePathSync } from "../../src/server/remove";
 import {
+  GIT_SERVER,
   type ListTools,
   type Profile,
   profileOf,
@@ -32,6 +33,7 @@ import { createClaudeRunner, type RunOutcome } from "../../src/server/review/cla
 import type { Stack, StackPr } from "../../src/server/review/context-files";
 import { parseDiff } from "../../src/server/review/diffmap";
 import { git, gitEnv } from "../../src/server/review/git";
+import { LINE_HISTORY_TOOL } from "../../src/server/review/git-mcp";
 import { saveInstructionSettings } from "../../src/server/review/instructions";
 import { createReviewJobs, RECHECK_POSTED, type ReviewJobs, type ReviewJobsOptions, type Runner } from "../../src/server/review/jobs";
 import { openedFiles } from "../../src/server/review/judge";
@@ -448,15 +450,25 @@ export async function checkoutState() {
   }
 }
 
+// The CLI names an MCP tool mcp__<server key>__<tool>. jobs.ts registers the git server under the key GIT_SERVER.
+const LINE_HISTORY = `mcp__${GIT_SERVER}__${LINE_HISTORY_TOOL}`;
+
 // docs/plans/review-v3.md WP-V13: the rl-reviewer calls and the files that the finder opened (judge.ts openedFiles). The verify
-// phase does not count.
-export function runFacts(events: RunEvent[]): { agentCalls: number; opened: string[]; toolsPerCall: number } {
+// phase does not count. line-history-probe-plan-2026-12-19.md WP-LHM2: lineHistory counts the git_line_history calls per phase.
+export function runFacts(events: RunEvent[]): {
+  agentCalls: number;
+  opened: string[];
+  toolsPerCall: number;
+  lineHistory: { find: number; check: number };
+} {
   const find = events.filter((e) => eventPhase(e) === "find");
   const calls = find.filter((e) => e.tool === "Agent" && e.agent === REVIEWER);
+  const history = (phase: "find" | "check") => events.filter((e) => e.tool === LINE_HISTORY && eventPhase(e) === phase).length;
   return {
     agentCalls: calls.length,
     opened: [...openedFiles(find)].sort(),
     toolsPerCall: Math.max(0, ...calls.map((c) => find.filter((e) => e.parent === c.id).length)),
+    lineHistory: { find: history("find"), check: history("check") },
   };
 }
 
@@ -1312,7 +1324,11 @@ export async function main(argv: string[]): Promise<number> {
           : "";
         const error = !run.error ? "" : o.ordinals ? " (an error: the result file holds it)" : ` (${run.error})`;
         const mention = run.mentioned === undefined ? "" : `, mention ${run.mentioned ? "yes" : "no"}`;
-        console.log(`[${n}/${total}] ${name(c.id)} #${repeat}: ${run.status}${time}, ${shown} shown, ${recall}${mention}${error}${gaps}`);
+        const lh = run.lineHistory;
+        const history = lh && lh.find + lh.check ? `, line history ${lh.find} find + ${lh.check} check` : "";
+        console.log(
+          `[${n}/${total}] ${name(c.id)} #${repeat}: ${run.status}${time}, ${shown} shown, ${recall}${mention}${history}${error}${gaps}`,
+        );
       }
     console.log(`\n${summaryText(result, score(result), name)}\nResult: ${file}`);
     return stopping ? 130 : 0;

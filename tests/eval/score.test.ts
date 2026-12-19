@@ -283,6 +283,13 @@ describe("opened-file facts (docs/plans/review-v3.md WP-V13)", () => {
     expect(s.cases.b?.partsRead).toEqual({ mean: 1, min: 1, max: 1 });
   });
 
+  test("lineHistory (WP-LHM2) does not change the score, and an old result file without it scores the same", () => {
+    expect(RESULT.runs.some((r) => "lineHistory" in r)).toBe(false);
+    const counted: EvalResult = { ...RESULT, runs: RESULT.runs.map((r) => ({ ...r, lineHistory: { find: 2, check: 1 } })) };
+    expect(score(counted)).toEqual(score(RESULT));
+    expect(summaryText(counted)).toBe(summaryText(RESULT));
+  });
+
   test("compare shows bugOpened, agentCalls, parts, and partsRead, and an old result file shows -", () => {
     expect(score(RESULT).suite.bugOpened).toBeNull();
     expect(score(RESULT).suite.agentCalls).toBeNull();

@@ -158,6 +158,9 @@ export type CaseRun = {
   agentCalls?: number;
   opened?: string[];
   toolsPerCall?: number;
+  // line-history-probe-plan-2026-12-19.md WP-LHM2 (run.ts runFacts): the git_line_history calls of the find and check phases, also those
+  // inside rl-reviewer calls. Absent in files made before this field existed.
+  lineHistory?: { find: number; check: number };
   // docs/plans/review-v3.md WP-V14 (run.ts partFacts): the part files of the run, and those that an rl-reviewer call read. Absent in
   // files made before these fields existed.
   parts?: number;

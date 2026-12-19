@@ -309,8 +309,25 @@ describe("eval harness without --real (AC-M2)", () => {
       agentCalls: 2,
       opened: ["lib/e.ts", "src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/g.ts"],
       toolsPerCall: 5,
+      lineHistory: { find: 0, check: 0 },
     });
-    expect(runFacts([])).toEqual({ agentCalls: 0, opened: [], toolsPerCall: 0 });
+    expect(runFacts([])).toEqual({ agentCalls: 0, opened: [], toolsPerCall: 0, lineHistory: { find: 0, check: 0 } });
+  });
+
+  test("runFacts counts the git_line_history calls of the find and check phases, also inside rl-reviewer calls", () => {
+    const parser = createStreamParser({ cwd: join(TMP, "run"), allowedTools: new Set() });
+    const use = (id: string, name: string) => ({ type: "tool_use", id, name, input: { path: "src/a.ts", start_line: 1 } });
+    const say = (parent: string | null, ...content: unknown[]) =>
+      parser.line(JSON.stringify({ type: "assistant", parent_tool_use_id: parent, session_id: "s", message: { content } }));
+    const history = "mcp__rl-git__git_line_history";
+    say(null, { type: "tool_use", id: "a1", name: "Agent", input: { subagent_type: "rl-reviewer", description: "Part 1" } });
+    say("a1", use("r1", history), use("r2", history), use("r3", "mcp__rl-git__git_blame"));
+    say(null, use("m1", history));
+    const find = parser.events();
+    const check = find.map((e) => ({ ...e, id: `${CHECK_EVENT}${e.id}`, parent: e.parent && `${CHECK_EVENT}${e.parent}` }));
+    expect(runFacts([...find, ...check.slice(0, 2)]).lineHistory).toEqual({ find: 3, check: 1 });
+    expect(runFacts(check).lineHistory).toEqual({ find: 0, check: 3 });
+    expect(runFacts(find.filter((e) => e.tool !== history)).lineHistory).toEqual({ find: 0, check: 0 });
   });
 
   test("--verifier sets the verify mode of the run profile and keeps its verifier model and effort", () => {
