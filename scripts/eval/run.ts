@@ -382,12 +382,18 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
   return null;
 }
 
+// The models that the kept runs of a result ran. CaseRun.model holds the model of the init event, so "default" or an alias gives the
+// model that it resolved to. Empty: no kept run records a model.
+export const ranModels = (r: EvalResult) => new Set(r.runs.flatMap((x) => (keptRun(x) && x.model ? [x.model] : [])));
+
 // --resume: why the saved result cannot continue in this run, or null. now: the header of this run. ids: its case IDs. Only the kept
 // runs must fit in ids x now.repeat, because the other runs run again. A different commit or CLI version is allowed: Claude Code
-// updates itself almost daily, and a baseline can take more than a day.
+// updates itself almost daily, and a baseline can take more than a day. eval-suite-code-review-2026-12-18.md A4: when the saved runs
+// record their model, the requested model string is not compared here. main compares the model of each new run with ranModels.
 export function resumeRefusal(saved: EvalResult, now: EvalResult, ids: string[]): string | null {
   const it = "Refused: --resume";
-  const asked = (r: EvalResult) => ({ recheck: false, ...r.requested }) as Record<string, unknown>;
+  const ran = ranModels(saved).size > 0;
+  const asked = (r: EvalResult) => ({ recheck: false, ...r.requested, ...(ran && { model: undefined }) }) as Record<string, unknown>;
   const fields: [string, unknown, unknown][] = [
     ["prompt version", saved.promptVersion, now.promptVersion],
     ["profile version", saved.profileVersion, now.profileVersion],
@@ -1046,6 +1052,15 @@ function save(file: string, r: EvalResult) {
   renameSync(`${file}.tmp`, file);
 }
 
+// eval-suite-code-review-2026-12-18.md A12: removes the runs that drop() picks from a result file. The next --resume runs them again and
+// removes their calls. Returns the count.
+export function dropRuns(file: string, drop: (r: CaseRun) => boolean): number {
+  const r = readResult(file);
+  const left = r.runs.filter((x) => !drop(x));
+  if (left.length < r.runs.length) save(file, { ...r, runs: left });
+  return r.runs.length - left.length;
+}
+
 export async function main(argv: string[]): Promise<number> {
   // spec.md section 2.13: the reply cases of fixtures/eval/replies.
   if (argv.includes("--replies")) return (await import("./replies")).mainReplies(argv.filter((a) => a !== "--replies"));
@@ -1181,7 +1196,17 @@ export async function main(argv: string[]): Promise<number> {
         return 2;
       }
       const ids = cases.map((c) => c.id);
-      const refused = resumeRefusal(saved, result, ids);
+      // A4: when the saved runs record their model, the model that ran decides, so the --model value leaves the revision check too.
+      const asRan = ranModels(saved).size
+        ? {
+            ...result,
+            profile: {
+              ...result.profile,
+              revision: profileRevision({ ...profile, model: (saved.profile.model as string | null) ?? null }),
+            },
+          }
+        : result;
+      const refused = resumeRefusal(saved, asRan, ids);
       if (refused) {
         console.error(refused);
         return 2;
@@ -1206,7 +1231,7 @@ export async function main(argv: string[]): Promise<number> {
       const pairs = new Set(kept.map((r) => `${r.case}\n${r.repeat}`));
       mkdirSync(callsDir(file), { recursive: true });
       for (const f of readdirSync(callsDir(file))) {
-        const m = /^(.*)-(\d+)-\d+\.json$/.exec(f);
+        const m = /^(.*)-(\d+)-(?:\d+|recheck)\.json$/.exec(f);
         if (m && !pairs.has(`${m[1]}\n${m[2]}`)) rmSync(join(callsDir(file), f), { force: true });
       }
       save(file, result);
@@ -1253,6 +1278,7 @@ export async function main(argv: string[]): Promise<number> {
     const total = cases.length * o.repeat;
     const name = (id: string) => (o.ordinals ? `case ${cases.findIndex((c) => c.id === id) + 1}` : id);
     const done = new Set(result.runs.map((r) => `${r.case}\n${r.repeat}`));
+    const ran = o.resume ? ranModels(result) : new Set<string>();
     let n = 0;
     for (let repeat = 1; repeat <= o.repeat && !stopping; repeat++)
       for (const c of cases) {
@@ -1260,6 +1286,12 @@ export async function main(argv: string[]): Promise<number> {
         n++;
         if (done.has(`${c.id}\n${repeat}`)) continue;
         const { run, head, base, earlier } = await runCase(c, repeat, ctx);
+        if (ran.size && run.model && !ran.has(run.model)) {
+          console.error(
+            `Refused: --resume: the saved result ran model ${[...ran].join(", ")}, but this run ran ${run.model}. The file keeps the saved runs.`,
+          );
+          return 2;
+        }
         if (!info.has(c.id) && head && (earlier || !o.rereview)) {
           info.set(c.id, caseInfo(c, base, head, earlier));
           result.cases = [...info.values()];

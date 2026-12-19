@@ -19,6 +19,7 @@ import {
   judgeFpDeltas,
   keptRun,
   keptRuns,
+  type Level,
   mustFind,
   NOISE_RULE,
   noiseRule,
@@ -83,7 +84,7 @@ export const MIN_GROUPS = 17;
 
 // One result of an arm with its eval:label labels.
 export type Arm = { r: EvalResult; g?: Grounding };
-// value: the estimate. low, high: the 90% interval of the PR-group bootstrap (BOOTSTRAP).
+// value: the estimate. low, high: the interval of the PR-group bootstrap (BOOTSTRAP) at the level of the estimates (90% by default).
 export type Interval = { value: number; low: number; high: number };
 
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
@@ -172,7 +173,7 @@ export type AddOn = Delta & {
 // item outside pass 2 raised it. judge.ts mergeFound and the twice arms set pass 2 on the add-on items only. An item without a pass (a
 // risk finding of the check, or a run without the add-on) is no add-on item. d is the mean over the counted must-finds of the share of
 // the variant runs of their case that credit them. Both arms hold the same cases (estimate). Only the kept runs (keptRun) count.
-export function addOnDelta(controlArm: Arm, variantArm: Arm): AddOn | null {
+export function addOnDelta(controlArm: Arm, variantArm: Arm, level: Level = 0.9): AddOn | null {
   const [control, variant] = [controlArm, variantArm].map((x) => ({ ...x, r: keptRuns(x.r) })) as [Arm, Arm];
   const grounded = tallies(control.r, control.g).grounded && tallies(variant.r, variant.g).grounded;
   const tc = tallies(control.r, grounded ? control.g : undefined);
@@ -226,7 +227,7 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm): AddOn | null {
   const order = [...sums.credited.keys()].sort((p, q) => p - q);
   return {
     value: mean(all),
-    ...groupBootstrap(groups),
+    ...groupBootstrap(groups, level),
     mustFinds: all.length,
     groups: groups.length,
     grounded,
@@ -262,11 +263,11 @@ const caseMean = (runs: CaseRun[], f: (x: CaseRun) => number | null) => {
 };
 
 // The geometric mean of positive ratios, with the bootstrap interval of the mean of their logs. null: no ratio.
-function geoMean(xs: { group: string; ratio: number }[]): Interval | null {
+function geoMean(xs: { group: string; ratio: number }[], level: Level): Interval | null {
   if (!xs.length) return null;
   const byGroup = new Map<string, number[]>();
   for (const x of xs) push(byGroup, x.group, Math.log(x.ratio));
-  const { low, high } = groupBootstrap([...byGroup.values()]);
+  const { low, high } = groupBootstrap([...byGroup.values()], level);
   return { value: Math.exp(mean(xs.map((x) => Math.log(x.ratio)))), low: Math.exp(low), high: Math.exp(high) };
 }
 
@@ -291,7 +292,7 @@ export type Cost = {
 
 // measurement.md B1 and question 3 (user decision 2026-12-01): the geometric mean of the per-case paired ratios of the mean run cost,
 // variant over control. addOn: each case ratio is (control + pass-2 find + check-phase delta) over control instead.
-export function costRatio(control: EvalResult, variant: EvalResult, addOn = false): Cost {
+export function costRatio(control: EvalResult, variant: EvalResult, addOn = false, level: Level = 0.9): Cost {
   const per = control.cases.flatMap((c) => {
     const ra = control.runs.filter((x) => x.case === c.id && keptRun(x));
     const rb = variant.runs.filter((x) => x.case === c.id && keptRun(x));
@@ -302,7 +303,10 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
     return [{ group: groupOf(c), ca, cb, p2, check: ka === null || kb === null ? null : kb - ka, runs: rb }];
   });
   const costed = per.flatMap((x) => (x.ca !== null && x.ca > 0 && x.cb !== null && x.cb > 0 ? [{ ...x, ca: x.ca, cb: x.cb }] : []));
-  const whole = geoMean(costed.map((x) => ({ group: x.group, ratio: x.cb / x.ca })));
+  const whole = geoMean(
+    costed.map((x) => ({ group: x.group, ratio: x.cb / x.ca })),
+    level,
+  );
   const out = { cases: costed.length, skipped: per.length - costed.length };
   if (!addOn) return { ratio: whole, ...out };
   const runs = costed.flatMap((x) => x.runs);
@@ -320,7 +324,10 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
       ? whole
       : pass2 === null || check === null
         ? null
-        : geoMean(costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })));
+        : geoMean(
+            costed.map((x) => ({ group: x.group, ratio: (x.ca + (x.p2 as number) + (x.check as number)) / x.ca })),
+            level,
+          );
   return { ratio, ...out, addOn: { pass2, missing, runs: runs.length, check, whole, estimator } };
 }
 
@@ -328,7 +335,7 @@ export function costRatio(control: EvalResult, variant: EvalResult, addOn = fals
 // the unmatched shown items without a judge label on each arm.
 export type JudgeFp = Interval & { a: number; b: number; unlabeled: [number, number] };
 
-function judgeFp(control: Arm, variant: Arm): JudgeFp | null {
+function judgeFp(control: Arm, variant: Arm, level: Level): JudgeFp | null {
   const rule = noiseRule(control.r, variant.r, control.g, variant.g);
   const ds = judgeFpDeltas(control.r, variant.r, control.g, variant.g);
   if (!rule || !ds?.length) return null;
@@ -336,7 +343,7 @@ function judgeFp(control: Arm, variant: Arm): JudgeFp | null {
   for (const x of ds) push(byGroup, x.group, x.delta);
   return {
     value: mean(ds.map((x) => x.delta)),
-    ...groupBootstrap([...byGroup.values()]),
+    ...groupBootstrap([...byGroup.values()], level),
     a: rule.judgeFp.a,
     b: rule.judgeFp.b,
     unlabeled: rule.unlabeled,
@@ -365,6 +372,8 @@ export type Estimates = {
   dropped?: number;
   // The add-on class only: the whole-run d (pairedDelta), which harm reads. The add-on d counts credits only, so it cannot fall below 0.
   whole?: Delta | null;
+  // The interval level of d, c, and j. Absent: 0.9.
+  level?: 0.95;
 };
 
 // The out-of-scope value of the origin rule. It is no module ID and not VOID_TRUTH, and it stays on the copies that d reads.
@@ -386,8 +395,9 @@ const fair = (x: Arm, tested: readonly string[]): Arm => ({
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
 // eval-suite-code-review-2026-12-18.md C0.3, A2, A9: a paired case with a run that keptRun drops on either arm leaves both arms. The
-// variants change the prompt version, so only the base version must match. cls replay needs a variant that replayed the finder.
-export function estimate(control: Arm, variant: Arm, asked: Class): Estimates {
+// variants change the prompt version, so only the base version must match. cls replay needs a variant that replayed the finder. level:
+// the interval level of d, c, and j.
+export function estimate(control: Arm, variant: Arm, asked: Class, level: Level = 0.9): Estimates {
   const refused = refusal(control.r, variant.r, true);
   if (refused) throw new Error(`Refused: ${refused}`);
   const [pa, pb] = [basePrompt(control.r), basePrompt(variant.r)];
@@ -405,11 +415,11 @@ export function estimate(control: Arm, variant: Arm, asked: Class): Estimates {
   const tested = [...vb.filter((v) => !va.includes(v)), ...va.filter((v) => !vb.includes(v))];
   // Both arms get the mark, so the pair stays paired. The other rows read a and b.
   const [fa, fb] = [fair(a, tested), fair(b, tested)];
-  const addOn = cls === "addon" ? addOnDelta(fa, fb) : null;
-  const pd = pairedDelta(fa.r, fb.r, fa.g, fb.g);
+  const addOn = cls === "addon" ? addOnDelta(fa, fb, level) : null;
+  const pd = pairedDelta(fa.r, fb.r, fa.g, fb.g, level);
   const whole = pd && { value: pd.delta, low: pd.low, high: pd.high, mustFinds: pd.mustFinds, groups: pd.groups, grounded: pd.grounded };
   const side = (r: EvalResult) => ({ repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length });
-  const cost = costRatio(a.r, b.r, cls === "addon");
+  const cost = costRatio(a.r, b.r, cls === "addon", level);
   const warnings: string[] = [];
   if (baseRevision(a.r, b.r) !== a.r.profile.revision) warnings.push("The arms differ in more than their variants (profile revision).");
   const [qa, qb] = [a.r.requested, b.r.requested];
@@ -448,12 +458,13 @@ export function estimate(control: Arm, variant: Arm, asked: Class): Estimates {
     d: cls === "addon" ? addOn : whole,
     addOn,
     cost,
-    j: judgeFp(a, b),
+    j: judgeFp(a, b, level),
     warnings,
     dropped: paired.length - ids.length,
     ...(cls === "addon" && { whole }),
     ...(scope && { scope }),
     cli,
+    ...(level === 0.95 && { level }),
   };
 }
 
@@ -519,14 +530,16 @@ const num = (x: number, n = 2) => x.toFixed(n);
 const signed = (x: number, n = 3) => `${x >= 0 ? "+" : ""}${x.toFixed(n)}`;
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const boot = (groups: number) => `bootstrap over ${many(groups, "PR group")}, seed ${BOOTSTRAP.seed}`;
-// The z value of a two-sided 90% normal interval (docs/eval/grow-set.md 3.1: SE = half-width / 1.645).
-const Z90 = 1.645;
+// The z value of a two-sided normal interval at each level (docs/eval/grow-set.md 3.1: SE = half-width / z).
+const Z = { 0.9: 1.645, 0.95: 1.96 } as const;
 
 // The verdict text. Aggregates only: no case ID, no path, and no finding text.
 export function reportText(e: Estimates, v: { state: State; why: string }): string {
   const R = VERDICT_RULE;
   const { d, addOn, cost, j } = e;
   const arm = (x: { repeats: number; runs: number }) => `${many(x.repeats, "repeat")}, ${many(x.runs, "run")}`;
+  const level = e.level ?? 0.9;
+  const lv = `${level * 100}% interval`;
   const out = [
     `Verdict: ${v.state}. ${v.why}`,
     `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
@@ -539,17 +552,17 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   ];
   const what = e.cls === "addon" ? "must-finds that a run shows and that no item outside pass 2 raised" : "variant - control hit rate";
   const delta = (x: Delta) =>
-    `${pts(x.value)} pts, 90% interval ${pts(x.low)} to ${pts(x.high)} pts (${x.grounded ? "matcher" : "line match, not grounded"}, ${many(x.mustFinds, "counted must-find")}, ${boot(x.groups)}).`;
+    `${pts(x.value)} pts, ${lv} ${pts(x.low)} to ${pts(x.high)} pts (${x.grounded ? "matcher" : "line match, not grounded"}, ${many(x.mustFinds, "counted must-find")}, ${boot(x.groups)}).`;
   out.push(d ? `d (${what}): ${delta(d)}` : "d: not computable. No counted must-find has runs on both arms.");
   if (e.cls === "addon" && e.whole !== undefined)
     out.push(`Whole-run d (variant - control hit rate; harm reads it): ${e.whole ? delta(e.whole) : "not computable."}`);
   if (d) {
-    const se = (d.high - d.low) / 2 / Z90;
+    const se = (d.high - d.low) / 2 / Z[level];
     out.push(
-      `Information: V = M × SE² = ${num(d.mustFinds * se * se, 3)} (M ${d.mustFinds}, SE ${num(se * 100)} pts from the 90% interval; docs/eval/grow-set.md 3.1).`,
+      `Information: V = M × SE² = ${num(d.mustFinds * se * se, 3)} (M ${d.mustFinds}, SE ${num(se * 100)} pts from the ${lv}; docs/eval/grow-set.md 3.1).`,
     );
   }
-  const ci = (x: Interval) => `${num(x.value)}, 90% interval ${num(x.low)} to ${num(x.high)}`;
+  const ci = (x: Interval) => `${num(x.value)}, ${lv} ${num(x.low)} to ${num(x.high)}`;
   const skipped = cost.skipped ? `, ${many(cost.skipped, "case")} without a cost left out` : "";
   if (cost.addOn) {
     const a = cost.addOn;
@@ -569,7 +582,7 @@ export function reportText(e: Estimates, v: { state: State; why: string }): stri
   const jLimit = e.cls === "replay" ? R.judgeFp.replay : R.judgeFp.full;
   out.push(
     j
-      ? `j (judge fp per run, variant - control): ${signed(j.value)}, 90% interval ${signed(j.low)} to ${signed(j.high)}; control ${num(j.a, 3)}, variant ${num(j.b, 3)}; limit +${jLimit}${j.unlabeled[0] || j.unlabeled[1] ? `; unlabelled shown items: control ${j.unlabeled[0]}, variant ${j.unlabeled[1]}` : ""}.`
+      ? `j (judge fp per run, variant - control): ${signed(j.value)}, ${lv} ${signed(j.low)} to ${signed(j.high)}; control ${num(j.a, 3)}, variant ${num(j.b, 3)}; limit +${jLimit}${j.unlabeled[0] || j.unlabeled[1] ? `; unlabelled shown items: control ${j.unlabeled[0]}, variant ${j.unlabeled[1]}` : ""}.`
       : "j: not computable. An arm has no eval:label labels.",
   );
   if (addOn) {
@@ -618,12 +631,16 @@ export async function storedVerdict(o: StoredOptions) {
   const [control, variant] = [arm(o.control), arm(o.variant)];
   const derived = storedClass(control.r, variant.r);
   const e: Estimates = { ...estimate(control, variant, chosenClass(o.cls, derived)), derived };
-  // A design file without the group field still names its own cases by ID.
-  const dev = o.design === undefined ? undefined : new Set(readResult(o.design).cases.flatMap((c) => [c.id, groupOf(c)]));
-  const design =
-    dev && new Set([...control.r.cases, ...variant.r.cases].filter((c) => dev.has(c.id) || dev.has(groupOf(c))).map((c) => c.id));
+  const design = o.design === undefined ? undefined : designIds(readResult(o.design).cases, [...control.r.cases, ...variant.r.cases]);
   const variants = variantsOf(variant.r).filter((v) => !variantsOf(control.r).includes(v));
   return { e, v: verdictOf(e, { final: o.final, design, waiver: o.waiver }), design, variants };
+}
+
+// measurement.md B8: the IDs of the cases that share a PR group with a case of the design set. A design case without the group field
+// still names its own case by ID.
+export function designIds(design: readonly { id: string; group?: string }[], cases: readonly { id: string; group?: string }[]) {
+  const dev = new Set(design.flatMap((c) => [c.id, groupOf(c)]));
+  return new Set(cases.filter((c) => dev.has(c.id) || dev.has(groupOf(c))).map((c) => c.id));
 }
 
 // The refusal of a --no-design-waiver option, or null. design: the --design option. With a design set, no rule is left to waive.

@@ -114,6 +114,10 @@ describe("eval --resume with the fake CLI", () => {
       writeFileSync(file, JSON.stringify({ ...full, runs: [full.runs[0], failed] }));
       writeFileSync(join(calls, `${TASK}-1-9.json`), "{}");
       writeFileSync(join(calls, `${CLEAN}-2-9.json`), "{}");
+      // A12: the re-check calls of the runs that run again go too. The re-check call of the kept run stays.
+      writeFileSync(join(calls, `${TASK}-1-recheck.json`), "{}");
+      writeFileSync(join(calls, `${CLEAN}-2-recheck.json`), "{}");
+      writeFileSync(join(calls, `${CLEAN}-1-recheck.json`), "{}");
       const before = modelCalls("record");
 
       const r = await bun([RUN, ...base, "--repeat", "2", "--resume", file, "--runner", process.execPath, FAKE, s]);
@@ -141,7 +145,15 @@ describe("eval --resume with the fake CLI", () => {
       // The calls of the kept run stay as they were. The stray calls are gone, and each run that ran again has its calls.
       expect(readFileSync(join(calls, `${CLEAN}-1-1.json`), "utf8")).toBe(keptCalls);
       expect(readdirSync(calls).sort()).toEqual(
-        [`${CLEAN}-1-1.json`, `${CLEAN}-2-1.json`, `${TASK}-1-1.json`, `${TASK}-1-2.json`, `${TASK}-2-1.json`, `${TASK}-2-2.json`].sort(),
+        [
+          `${CLEAN}-1-1.json`,
+          `${CLEAN}-1-recheck.json`,
+          `${CLEAN}-2-1.json`,
+          `${TASK}-1-1.json`,
+          `${TASK}-1-2.json`,
+          `${TASK}-2-1.json`,
+          `${TASK}-2-2.json`,
+        ].sort(),
       );
     },
     SLOW,
@@ -195,10 +207,55 @@ describe("eval --resume with the fake CLI", () => {
     },
     SLOW,
   );
+
+  test(
+    "A4: the model that ran decides: a full model ID resumes a default run of that model, and a new run of another model is refused",
+    async () => {
+      expect(file).not.toBe("");
+      // The fake CLI reports claude-haiku-5-5 in its init event. The saved result asked for default. Each copy keeps one run, so the
+      // resume runs one case.
+      const cut = read(file);
+      expect(cut.requested?.model).toBe("default");
+      expect(new Set(cut.runs.map((x) => x.model))).toEqual(new Set(["claude-haiku-5-5"]));
+      const copy = (name: string, f: (x: CaseRun) => CaseRun) => {
+        const dir = join(TMP, name);
+        mkdirSync(dir);
+        const to = join(dir, "r.json");
+        writeFileSync(to, JSON.stringify({ ...cut, runs: cut.runs.slice(0, 1).map(f) }));
+        return to;
+      };
+      const same = copy("model-same", (x) => x);
+      const ok = await bun([
+        RUN,
+        ...base,
+        "--resume",
+        same,
+        "--model",
+        "claude-haiku-5-5",
+        "--runner",
+        process.execPath,
+        FAKE,
+        scenario("model-same"),
+      ]);
+      expect(ok.stderr).toBe("");
+      expect(ok.code).toBe(0);
+      expect(read(same).runs).toHaveLength(2);
+
+      const other = copy("model-other", (x) => ({ ...x, model: "claude-opus-5-5" }));
+      const no = await bun([RUN, ...base, "--resume", other, "--runner", process.execPath, FAKE, scenario("model-other")]);
+      expect(no.code).toBe(2);
+      expect(no.stderr).toContain(
+        "Refused: --resume: the saved result ran model claude-opus-5-5, but this run ran claude-haiku-5-5. The file keeps the saved runs.",
+      );
+      expect(read(other).runs).toHaveLength(1);
+    },
+    SLOW,
+  );
 });
 
 describe("resumeRefusal", () => {
-  const run = (id: string, repeat: number, status = "completed") => ({ case: id, repeat, status, errorKind: null }) as CaseRun;
+  const run = (id: string, repeat: number, status = "completed", model?: string) =>
+    ({ case: id, repeat, status, errorKind: null, ...(model && { model }) }) as CaseRun;
   const saved = (): EvalResult => ({
     format: 1,
     createdAt: "2026-11-14T00:00:00.000Z",
@@ -260,6 +317,18 @@ describe("resumeRefusal", () => {
     expect(refused({ requested: { ...asked, effort: "low" } })).toBe(`${it} requested effort high, but this run has low.`);
     expect(refused({ requested: { ...asked, replayOf: "x.json" } })).toBe(`${it} requested replayOf none, but this run has x.json.`);
     expect(refused({ requested: { ...asked, notes: true } })).toBe(`${it} requested notes none, but this run has true.`);
+  });
+
+  test("A4: with recorded run models, the requested model string is not compared; without them, it is", () => {
+    const asked = saved().requested as NonNullable<EvalResult["requested"]>;
+    const ran = { ...saved(), runs: [run("a", 1, "completed", "claude-opus-5-5"), run("b", 1)] };
+    expect(resumeRefusal(ran, now({ requested: { ...asked, model: "claude-opus-5-5" } }), ["a", "b"])).toBeNull();
+    expect(resumeRefusal(saved(), now({ requested: { ...asked, model: "claude-opus-5-5" } }), ["a", "b"])).toBe(
+      `${it} requested model default, but this run has claude-opus-5-5.`,
+    );
+    // A failed run does not count as the model that ran.
+    const failed = { ...saved(), runs: [run("a", 1, "failed", "claude-opus-5-5")] };
+    expect(resumeRefusal(failed, now({ requested: { ...asked, model: "sonnet" } }), ["a", "b"])).toContain("requested model default");
   });
 
   test("the finished runs must fit the cases and the repeats of this run; a failed run need not", () => {

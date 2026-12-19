@@ -19,6 +19,7 @@ import {
   main,
   type Plan,
   parseArm,
+  parseGoals,
   parseMeasure,
   planRefusal,
   type Saved,
@@ -27,7 +28,7 @@ import {
   subsetIds,
 } from "../../scripts/eval/measure";
 import { callsDir, parseOptions } from "../../scripts/eval/run";
-import { type CaseRun, type EvalCaseInfo, type EvalResult, keptRun } from "../../scripts/eval/score";
+import { type CaseRun, type EvalCaseInfo, type EvalResult, groupBootstrap, keptRun } from "../../scripts/eval/score";
 import { chosenClass, classOf, type Estimates, MIN_GROUPS, reportText, storedClass, verdictOf } from "../../scripts/eval/verdict";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
@@ -193,6 +194,8 @@ type Call = {
 };
 type Script = {
   limit?: (c: Call) => boolean;
+  // A run that fails without a usage limit, as a failed check phase leaves it.
+  fail?: (c: Call, id: string, repeat: number) => boolean;
   labelCode?: (part: string, n: number) => number;
   cost?: Record<string, number>;
   checkout?: () => { commit: string; dirty: boolean };
@@ -236,8 +239,14 @@ function standIns(s: Script = {}) {
         r = synth(list, variants, p.repeat);
       }
       const cost = s.cost?.[variants.join("+")] ?? 1;
+      // startedAt: the number of the run call, so a test sees which call made a run.
+      const made = (id: string, k: number): CaseRun => ({
+        ...caseRun(id, k, cost, limit),
+        ...(s.fail?.(call, id, k) && { status: "failed" as const, errorKind: "process" as const }),
+        startedAt: runs(calls).length,
+      });
       for (let k = 1; k <= p.repeat; k++)
-        for (const id of list) if (!r.runs.some((x) => x.case === id && x.repeat === k)) r.runs.push(caseRun(id, k, cost, limit));
+        for (const id of list) if (!r.runs.some((x) => x.case === id && x.repeat === k)) r.runs.push(made(id, k));
       writeFileSync(file, JSON.stringify(r));
       return 0;
     },
@@ -422,6 +431,71 @@ describe("block order and arm states (measurement.md B2)", () => {
     expect(planRefusal(key, { ...key, effort: "high" })).toContain("--effort medium");
     expect(planRefusal(key, { ...key, design: "d" })).toContain("another --design set");
     expect(planRefusal(key, { ...key, arms: [] })).toContain("other arms or cases: architecture@all");
+    // C0.1: a plan.json made before the goal field reads as goal gain with no swap.
+    const arm = key.arms[0] as (typeof key.arms)[number];
+    const gain = { ...key, arms: [{ ...arm, goal: "gain" as const, swaps: [] }] };
+    expect(planRefusal(key, gain)).toBeNull();
+    expect(
+      planRefusal(gain, {
+        ...key,
+        arms: [{ ...arm, goal: "cheaper" as const, swaps: [{ flag: "verifier-model" as const, value: "sonnet" }] }],
+      }),
+    ).toBe(
+      "Refused: the wave in this folder ran arm 1 with goal gain and swaps none, but this command has goal cheaper and swaps verifier-model:sonnet. The goal is fixed before block 1.",
+    );
+  });
+
+  test("--goal and --swap: one goal per arm, gain by default; swaps only on a cheaper arm, with run.ts flags and valid values", () => {
+    expect(parseGoals([], [], 2)).toEqual({ goals: ["gain", "gain"], swaps: [[], []] });
+    expect(parseGoals(["2=cheaper"], ["2=verifier-model:sonnet", "2=effort:low"], 2)).toEqual({
+      goals: ["gain", "cheaper"],
+      swaps: [
+        [],
+        [
+          { flag: "verifier-model", value: "sonnet" },
+          { flag: "effort", value: "low" },
+        ],
+      ],
+    });
+    const error = (g: string[], w: string[]) => {
+      const x = parseGoals(g, w, 2);
+      return "error" in x ? x.error : null;
+    };
+    expect(error(["3=gain"], [])).toBe("--goal 3=gain: give the arm number 1 to 2, then =.");
+    expect(error(["x=gain"], [])).toContain("give the arm number");
+    expect(error(["1=faster"], [])).toBe("--goal 1=faster: the goal must be one of gain, cheaper, target, trade-off.");
+    expect(error(["1=gain", "1=target"], [])).toBe("--goal: arm 1 has more than one goal.");
+    expect(error([], ["1=model:sonnet"])).toBe("--swap 1=model:sonnet: only an arm with goal cheaper has swaps (C1).");
+    expect(error(["1=cheaper"], ["1=prompt:x"])).toContain(
+      "with a flag of model, effort, reviewer-effort, verifier-model, verifier-effort",
+    );
+    expect(error(["1=cheaper"], ["1=effort:fast"])).toBe("--swap 1=effort:fast: the value is no effort.");
+    expect(error(["1=cheaper"], ["1=model:a b"])).toBe("--swap 1=model:a b: the value is no model name.");
+    expect(error(["1=cheaper"], ["1=model:sonnet", "1=model:haiku"])).toBe("--swap: arm 1 has more than one model swap.");
+    const o = parseMeasure([
+      "--arms",
+      "architecture@all,obligations@all",
+      "--blocks",
+      "2",
+      "--results",
+      "r",
+      "--goal",
+      "2=cheaper",
+      "--swap",
+      "2=verifier-effort:low",
+    ]);
+    expect("error" in o ? o.error : o.goals).toEqual(["gain", "cheaper"]);
+    expect(parseMeasure(["--arms", "architecture@all", "--blocks", "2", "--results", "r", "--goal", "2=gain"])).toEqual({
+      error: "--goal 2=gain: give the arm number 1 to 1, then =.",
+    });
+  });
+
+  test("groupBootstrap: the 95% interval holds the 90% interval, and 0.9 stays the default (A13)", () => {
+    const groups = Array.from({ length: 18 }, (_, k) => [((k * 7) % 11) / 10 - 0.5, ((k * 5) % 13) / 10 - 0.6]);
+    const [d90, d95] = [groupBootstrap(groups), groupBootstrap(groups, 0.95)];
+    expect(groupBootstrap(groups, 0.9)).toEqual(d90);
+    expect(d95.low).toBeLessThan(d90.low);
+    expect(d95.high).toBeGreaterThan(d90.high);
   });
 });
 
@@ -514,8 +588,8 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     expect(existsSync(results)).toBe(false);
     expect(text).toContain("eval:measure plan: 2 blocks, model not given (--real needs it), effort medium.");
     expect(text).toContain("Control: the shipped profile without a variant, 2 cases.");
-    expect(text).toContain("Arm 1 what-else@out: class addon, 1 case.");
-    expect(text).toContain("Arm 3 show-unsure@in: class rescore, 1 case, no run (eval:rescore --show-unsure of the control).");
+    expect(text).toContain("Arm 1 what-else@out: class addon, goal gain, 1 case.");
+    expect(text).toContain("Arm 3 show-unsure@in: class rescore, goal gain, 1 case, no run (eval:rescore --show-unsure of the control).");
     expect(text).toContain("Block 1: control, arm 2 obligations@all, arm 3 show-unsure@in, arm 1 what-else@out.");
     expect(text).toContain("Block 2: arm 1 what-else@out, control, arm 2 obligations@all, arm 3 show-unsure@in.");
     expect(text).toContain(
@@ -780,6 +854,8 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
           arm2: "final(not-measured, block 2)",
         });
         expect(text).toContain("[block 1/2] arm 1 architecture@all: verdict fail-cost, stopped(fail-cost, block 1)");
+        // A13: the stop before the final block reads the 95% interval.
+        expect(text).toContain("c (variant over control run cost): 3.00, 95% interval 3.00 to 3.00");
         expect(stateOf(results).verdicts.map((v) => [v.part, v.b, v.state])).toEqual([
           ["arm1", 1, "fail-cost"],
           ["arm2", 1, "not-measured"],
@@ -820,6 +896,156 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
       expect(finals).toEqual([false, true]);
       expect(waivers).toEqual(["A free pilot.", "A free pilot."]);
       expect(steps(results).arm1).toBe("final(pass, block 2)");
+    },
+    SLOW,
+  );
+
+  test(
+    "A13: the verdict reads the 95% interval before the final block and the 90% interval at it",
+    async () => {
+      const results = folder("level");
+      const levels: number[] = [];
+      const s = standIns({
+        verdict: (_c, _v, _cls, o) => {
+          levels.push(o.level);
+          return { state: "inconclusive", why: "Open.", text: "Verdict: inconclusive." };
+        },
+      });
+      const three = argv(results, "architecture@all").map((x) => (x === "2" ? "3" : x));
+      expect((await capture(() => main(three, s.deps))).code).toBe(0);
+      expect(levels).toEqual([0.95, 0.95, 0.9]);
+    },
+    SLOW,
+  );
+
+  test(
+    "C0.1: plan.json keeps the goal and the swaps of each arm, and a later block refuses a change of them",
+    async () => {
+      const results = folder("goal");
+      const more = ["--goal", "2=cheaper", "--swap", "2=verifier-model:sonnet"];
+      const arms = "architecture@all,obligations@all";
+      const s = standIns({ limit: (c) => c.part === "control" && c.repeat === 2 });
+      const first = await capture(() => main(argv(results, arms, more), s.deps));
+      expect(first.code).toBe(3);
+      const plan = read<Plan>(join(results, "plan.json"));
+      expect(plan.arms.map((a) => [a.goal, a.swaps])).toEqual([
+        ["gain", []],
+        ["cheaper", [{ flag: "verifier-model", value: "sonnet" }]],
+      ]);
+      for (const changed of [
+        argv(results, arms),
+        argv(results, arms, ["--goal", "2=cheaper", "--swap", "2=verifier-model:haiku"]),
+        argv(results, arms, ["--goal", "1=target", ...more]),
+      ]) {
+        const again = standIns();
+        const { code, text } = await capture(() => main(changed, again.deps));
+        expect(code).toBe(2);
+        expect(text).toContain("The goal is fixed before block 1.");
+        expect(again.calls).toEqual([]);
+      }
+      const dry = await capture(() => main(["--arms", arms, "--blocks", "2", "--results", folder("goal-dry"), ...more], s.deps));
+      expect(dry.text).toContain(
+        "Arm 2 obligations@all: class replay, goal cheaper, 2 cases, declared swaps verifier-model:sonnet (the runs do not apply them yet).",
+      );
+    },
+    SLOW,
+  );
+
+  test(
+    "the design set reaches the verdict by PR group: a wave case in a PR group of a design case counts as a design case",
+    async () => {
+      const results = folder("design");
+      process.env.REVIEW_LOOP_EVAL_LOCAL = wideSet();
+      try {
+        // The design file names one case of PR group pr102 by another case ID, and one case without a group by its ID.
+        const design = join(TMP, `design-${folders}.json`);
+        const r = synth([], [], 1);
+        writeFileSync(design, JSON.stringify({ ...r, cases: [{ ...info("other-case"), group: "pr102" }, info(EXTRA[0] as string)] }));
+        const seen: string[][] = [];
+        const s = standIns({
+          verdict: (_c, _v, _cls, o) => {
+            seen.push([...(o.design ?? [])].sort());
+            return { state: "inconclusive", why: "Open.", text: "Verdict: inconclusive." };
+          },
+        });
+        expect((await capture(() => main(argv(results, "architecture@all", ["--design", design]), s.deps))).code).toBe(0);
+        expect(seen).toEqual([[EXTRA[0], EXTRA[1]].sort(), [EXTRA[0], EXTRA[1]].sort()] as string[][]);
+        // plan.json keeps the hash of the IDs of the design file.
+        expect(read<Plan>(join(results, "plan.json")).design).toBe(casesHash(["other-case", EXTRA[0] as string]));
+      } finally {
+        process.env.REVIEW_LOOP_EVAL_LOCAL = nat.dir;
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "A12: a control run that failed runs again in the next block, and the replay arm drops and reruns its run of that case",
+    async () => {
+      const results = folder("replay-rerun");
+      const [a] = ids as [string];
+      // The first control call fails case a of repeat 1, as a failed check phase leaves it.
+      const s = standIns({ fail: (c, id, k) => c.part === "control" && c.repeat === 1 && id === a && k === 1 });
+      const { code, text } = await capture(() => main(argv(results, "obligations@all"), s.deps));
+      expect(code).toBe(0);
+      expect(runs(s.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual([
+        "control#1",
+        "arm1-obligations#1",
+        "control#2",
+        "arm1-obligations#2",
+      ]);
+      const control = read(fileIn(join(results, "control")));
+      const replay = read(fileIn(join(results, "arm1-obligations")));
+      const at = (r: EvalResult) => r.runs.find((x) => x.case === a && x.repeat === 1) as CaseRun;
+      expect(at(control).status).toBe("completed");
+      // The kept replay run of case a, repeat 1, came after the control ran it again in block 2.
+      expect(at(replay).startedAt).toBeGreaterThan(at(control).startedAt as number);
+      expect(replay.runs).toHaveLength(4);
+      expect(text).toContain("[block 2/2] arm 1 obligations@all: 1 run dropped. Their control runs run again, so they run again too.");
+      noCaseId(text);
+    },
+    SLOW,
+  );
+
+  test(
+    "C0.3: the final block runs a failed run once more; a run that fails again stays failed, and no third try runs",
+    async () => {
+      const once = folder("final-once");
+      const [a, b] = ids as [string, string];
+      let n = 0;
+      // The first call of block 2 fails case b of repeat 2. The second call runs it again.
+      const s1 = standIns({ fail: (c, id, k) => c.part === "arm1-architecture" && c.repeat === 2 && id === b && k === 2 && ++n === 1 });
+      const r1 = await capture(() => main(argv(once, "architecture@all"), s1.deps));
+      expect(r1.code).toBe(0);
+      expect(runs(s1.calls).map((c) => `${c.part}#${c.repeat}`)).toEqual([
+        "control#1",
+        "arm1-architecture#1",
+        "arm1-architecture#2",
+        "arm1-architecture#2",
+        "control#2",
+      ]);
+      expect(read(fileIn(join(once, "arm1-architecture"))).runs.every(keptRun)).toBe(true);
+
+      const twice = folder("final-twice");
+      const s2 = standIns({ fail: (c, id, k) => c.part === "control" && id === a && k === 2 });
+      const r2 = await capture(() => main(argv(twice, "architecture@all"), s2.deps));
+      expect(r2.code).toBe(0);
+      expect(
+        runs(s2.calls)
+          .filter((c) => c.part === "control")
+          .map((c) => c.repeat),
+      ).toEqual([1, 2, 2]);
+      expect(r2.text).toContain("1 failed (after one more try; the verdict leaves their cases out)");
+      // A failed run of an earlier block waits for the next block.
+      const early = folder("early");
+      const s3 = standIns({ fail: (c, id, k) => c.repeat === 1 && c.part === "control" && id === a && k === 1 });
+      const r3 = await capture(() => main(argv(early, "architecture@all"), s3.deps));
+      expect(
+        runs(s3.calls)
+          .filter((c) => c.part === "control")
+          .map((c) => c.repeat),
+      ).toEqual([1, 2]);
+      expect(r3.text).toContain("1 failed (a later block runs them again)");
     },
     SLOW,
   );

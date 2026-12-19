@@ -1010,15 +1010,16 @@ const seeded = (seed: number) => () => {
 export const BOOTSTRAP = { seed: 2026, samples: 2000 } as const;
 
 // review-quality-2026.md E5, information only: the mean over the counted must-finds of both results of the hit rate in B minus the hit
-// rate in A. The hit rate of a must-find is the share of the kept runs (keptRun) of its case that show it. The 90% interval comes from
-// a bootstrap over the PR groups (the case group, else the case ID). Grounded when both results have labels, else by the line match on
-// both sides.
+// rate in A. The hit rate of a must-find is the share of the kept runs (keptRun) of its case that show it. The interval at level comes
+// from a bootstrap over the PR groups (the case group, else the case ID). Grounded when both results have labels, else by the line match
+// on both sides.
 // null: no must-find has runs in both results.
 export function pairedDelta(
   a: EvalResult,
   b: EvalResult,
   ga?: Grounding,
   gb?: Grounding,
+  level: Level = 0.9,
 ): { delta: number; low: number; high: number; mustFinds: number; groups: number; grounded: boolean } | null {
   const [ka, kb] = [keptRuns(a), keptRuns(b)];
   let ta = tallies(ka, ga);
@@ -1045,19 +1046,22 @@ export function pairedDelta(
   const groups = [...byGroup.values()];
   const all = groups.flat();
   if (!all.length) return null;
-  return { delta: mean(all), ...groupBootstrap(groups), mustFinds: all.length, groups: groups.length, grounded };
+  return { delta: mean(all), ...groupBootstrap(groups, level), mustFinds: all.length, groups: groups.length, grounded };
 }
 
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
 
-// The 90% interval of the mean of all values, by a bootstrap over the groups (BOOTSTRAP). groups: at least one value in all.
-export function groupBootstrap(groups: number[][]): { low: number; high: number } {
+// The two-sided interval levels. eval-suite-code-review-2026-12-18.md C5 and A13: 0.95 before the final block of a wave, else 0.9.
+export type Level = 0.9 | 0.95;
+// The interval at level of the mean of all values, by a bootstrap over the groups (BOOTSTRAP). groups: at least one value in all.
+export function groupBootstrap(groups: number[][], level: Level = 0.9): { low: number; high: number } {
   const next = seeded(BOOTSTRAP.seed);
   const means = Array.from({ length: BOOTSTRAP.samples }, () =>
     mean(Array.from({ length: groups.length }, () => groups[Math.floor(next() * groups.length)] ?? []).flat()),
   ).sort((x, y) => x - y);
   const at = (q: number) => means[Math.min(means.length - 1, Math.floor(q * means.length))] as number;
-  return { low: at(0.05), high: at(0.95) };
+  // Literal tails: 1 - 0.9 is not 0.1 in floating point, and the index of a computed tail can move by one sample.
+  return level === 0.95 ? { low: at(0.025), high: at(0.975) } : { low: at(0.05), high: at(0.95) };
 }
 
 // review-quality-2026.md section 2, noise rule of 2026-11-21: the limits for a verify-only replay and for a full candidate run. noiseShare:

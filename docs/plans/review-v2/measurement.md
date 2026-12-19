@@ -46,6 +46,11 @@ The class comes from code, not from a per-variant choice.
 - Case subsets come from a stored result file: `in:<result.json>`, `out:<result.json>` (holdout), `large` (case field), or `all`. No case ID goes into the repo.
 - The estimators pair by case ID in memory, so labels keep working and no fingerprint cut is needed.
 - The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with stored runs.
+- `plan.json` keeps the goal of each arm: gain (default), cheaper, target, or trade-off (`--goal <n>=<goal>`, C0.1). A later block refuses a change of it. A plan.json without the field reads as gain.
+- An arm with goal cheaper can declare model or effort swaps by run.ts flag (`--swap <n>=<flag>:<value>`). plan.json keeps them for WP-M5. The runs do not apply them yet.
+- The final block runs each failed run once more. A run that fails again leaves its case out of the verdict (C0.3).
+- Before the control runs again, a replay arm drops its runs whose control run is not kept. They replay the new finder calls (A12).
+- `--resume` compares the model that the saved runs ran, not the requested `--model` string. A new run of another model stops the resume with exit 2 (A4).
 
 ### B3. Verdict
 
@@ -62,6 +67,10 @@ d is the recall delta, c the cost ratio, j the judge fp delta, each with a 90% i
 | not-measured | with a reason |
 
 Stops after a block apply only to the four fail states. A pass is never declared early, and block counts are fixed.
+
+Interval level (A13, C5): before the final block, d, c, and j use the 95% interval, so a stop needs more evidence. The final block uses the 90% interval. The report names the level.
+
+The design set (`--design`) counts by PR group: a compared case in a PR group of a design case counts as a design case.
 
 Deviation (user, 2026-12-04): a zero-width range never gives no-gain. The rule changed after a wave result was seen: an add-on arm with 0 credits in one repeat got a 0-to-0 range and stopped. The bootstrap unit is the case group, so the range showed no spread, not a small gain.
 
