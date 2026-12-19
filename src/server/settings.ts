@@ -93,6 +93,8 @@ function retire(list: Profile[]): Profile[] {
   return list.filter((p) => !gone.includes(p)).map((p) => (p === general ? { ...p, modules: [...new Set([...p.modules, ...add])] } : p));
 }
 const checkSecondsOf = (c: Config | null) => c?.checkSeconds ?? DEFAULT_CHECK_SECONDS;
+// jira-wait-attachments.md section 3: the switch needs the attachment policy answer, also in a config that the user edited.
+const autoAttachmentsOf = (c: Config | null) => c?.autoAttachments === true && c.askAttachments === false;
 export const branchPrefixesOf = (c: Config | null): string[] => c?.taskBranchPrefixes ?? [...DEFAULT_BRANCH_PREFIXES];
 
 const originOf = (url: string) => new URL(url).origin;
@@ -187,6 +189,7 @@ export function createSettings(
       sessions: c?.sessions === true,
       usageResume: c?.usageResume === true,
       askAttachments: c?.askAttachments !== false,
+      autoAttachments: autoAttachmentsOf(c),
       taskPlanCheck: c?.taskPlanCheck !== false,
       taskPrTexts: c?.taskPrTexts === true,
       taskBranchPrefixes: branchPrefixesOf(c),
@@ -433,6 +436,7 @@ export function createSettings(
           }
           const prev = current();
           const old = rulesOf(prev);
+          const ask = input.askAttachments === undefined ? prev?.askAttachments : input.askAttachments ? undefined : false;
           const localFields = {
             taskRules: input.taskRules
               ? input.taskRules.map((r): StoredRule => (old.some((o) => o.timedOut && sameRule(o, r)) ? { ...r, timedOut: true } : r))
@@ -454,7 +458,8 @@ export function createSettings(
             feedbackMemories: prev?.feedbackMemories,
             sessions: input.sessions === undefined ? prev?.sessions : input.sessions || undefined,
             usageResume: input.usageResume === undefined ? prev?.usageResume : input.usageResume || undefined,
-            askAttachments: input.askAttachments === undefined ? prev?.askAttachments : input.askAttachments ? undefined : false,
+            askAttachments: ask,
+            autoAttachments: ask === false && (input.autoAttachments ?? prev?.autoAttachments) === true ? true : undefined,
             taskPlanCheck: input.taskPlanCheck === undefined ? prev?.taskPlanCheck : input.taskPlanCheck ? undefined : false,
             taskPrTexts: input.taskPrTexts === undefined ? prev?.taskPrTexts : input.taskPrTexts || undefined,
             taskBranchPrefixes: input.taskBranchPrefixes ?? prev?.taskBranchPrefixes,
@@ -602,6 +607,8 @@ export function createSettings(
     sessions: () => current()?.sessions === true,
     // "Resume by itself after a usage limit". Off without a config.
     usageResume: () => current()?.usageResume === true,
+    // "Include Jira attachments in pull request runs". Off without a config.
+    autoAttachments: () => autoAttachmentsOf(current()),
     // false: no config yet. An absent switch keeps its value.
     saveGlobalInstructions: (s: { on?: boolean; memories?: boolean }) =>
       serial(async () => {

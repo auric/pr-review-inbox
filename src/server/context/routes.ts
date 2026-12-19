@@ -6,7 +6,7 @@
 // Jira gets a request on a POST here, on a Jira settings save, and at run start (task-fetch.ts autoFetch).
 // jira-context.md section 4.8: GET /prs/:id/task-fetch gives the fetch state of each task key.
 import type { Database } from "bun:sqlite";
-import { mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import {
@@ -26,7 +26,8 @@ import { log } from "../log";
 import { removePathSync } from "../remove";
 import type { ReviewJobs } from "../review/jobs";
 import type { Settings } from "../settings";
-import { openFolder, RASTER_TYPE, type Raster, rasterOfFile, resolveFile, safeName, sniffFile, store, taskDir } from "./attachments";
+import { openFolder, RASTER_TYPE, type Raster, rasterOfFile, resolveFile, safeName, sniffFile, taskDir } from "./attachments";
+import { downloadPrFile, type PrFileRow } from "./pr-files";
 import { ContextError, type ContextErrorKind, type ContextSource } from "./source";
 import { fetchGen, fetchStates, jiraSaved, readShared, type TaskFetchDto, writeFetch } from "./task-fetch";
 
@@ -84,17 +85,7 @@ const fileParams = validator("param", (v: Record<string, string>, c) => {
 });
 
 type Row = { key: string; source: "jira"; json: string; fetched_at: number };
-type FileRow = {
-  att_id: string;
-  filename: string;
-  size: number;
-  file: string;
-  sha256: string;
-  image: number;
-  text: number;
-  include: number;
-  downloaded_at: number;
-};
+type FileRow = PrFileRow;
 const FILE_COLUMNS = "att_id, filename, size, file, sha256, image, text, include, downloaded_at";
 // task_attachment has no pdf column, so the stored file tells. A missing file is no PDF.
 function pdfOf(dataDir: string, file: string): boolean {
@@ -152,8 +143,6 @@ export function createContextRoutes(opts: {
 }) {
   const { settings, review, live } = opts;
   const opener = opts.openFolder ?? openFolder;
-  // Bytes of the downloads that run, per PR row ID. The PR cap counts them.
-  const running = new Map<number, number>();
   // The row and the stored file of an attachment, or null.
   const fileOf = (p: { id: number; key: string; att: string }) => {
     const db = settings.db();
@@ -288,82 +277,28 @@ export function createContextRoutes(opts: {
         meta = r.issue.attachments?.find((a) => a.id === att);
         if (!meta) return c.json<ApiError>({ error: LIST_CHANGED }, 409);
       }
-      if (meta.size > MAX_ATTACHMENT_BYTES)
-        return c.json<ApiError>({ error: `The file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.` }, 413);
-      const { used } = db
-        .query("SELECT COALESCE(SUM(size), 0) AS used FROM task_attachment WHERE pr = $id AND NOT (key = $key AND att_id = $att)")
-        .get({ id, key, att }) as { used: number };
-      if (used + (running.get(id) ?? 0) + meta.size > MAX_PR_ATTACHMENT_BYTES)
+      const r = await downloadPrFile(db, review.dataDir, jira, id, key, meta);
+      if (r.type === "failed") {
+        const e = r.error;
+        log(`Jira download failed: ${e.message}`);
+        // A 404 on a text that was not read again: read the issue once. A new list without this ID needs a new pick.
+        if (e.kind === "not_found" && !stale) {
+          const again = await reread(db, id, key, jira, gen);
+          if ("error" in again) return c.json<ApiError>({ error: again.error }, again.status);
+          if (!again.issue.attachments?.some((a) => a.id === att)) return c.json<ApiError>({ error: LIST_CHANGED }, 409);
+        }
+        return c.json<ApiError>({ error: DOWNLOAD_FAILED[e.kind] }, 502);
+      }
+      if (r.type === "tooBig") return c.json<ApiError>({ error: `The file is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.` }, 413);
+      if (r.type === "prCap")
         return c.json<ApiError>(
           { error: `The files of this pull request would pass ${MAX_PR_ATTACHMENT_BYTES / 1024 / 1024} MB. Delete files first.` },
           413,
         );
-      const listed = meta;
-      const file = `${taskDir(db, id, key)}/${att}-${safeName(meta.filename)}`;
-      running.set(id, (running.get(id) ?? 0) + meta.size);
-      let made: Awaited<ReturnType<typeof store>>;
-      try {
-        made = await store(review.dataDir, file, (write) => jira.download(listed, write));
-      } catch (e) {
-        if (e instanceof ContextError) {
-          log(`Jira download failed: ${e.message}`);
-          // A 404 on a text that was not read again: read the issue once. A new list without this ID needs a new pick.
-          if (e.kind === "not_found" && !stale) {
-            const r = await reread(db, id, key, jira, gen);
-            if ("error" in r) return c.json<ApiError>({ error: r.error }, r.status);
-            if (!r.issue.attachments?.some((a) => a.id === att)) return c.json<ApiError>({ error: LIST_CHANGED }, 409);
-          }
-          return c.json<ApiError>({ error: DOWNLOAD_FAILED[e.kind] }, 502);
-        }
-        if ((e as { code?: unknown }).code === "EEXIST") return c.json<ApiError>({ error: "This file is downloading." }, 409);
-        throw e;
-      } finally {
-        const left = (running.get(id) ?? 0) - meta.size;
-        if (left > 0) running.set(id, left);
-        else running.delete(id);
-      }
-      const row: FileRow = {
-        att_id: att,
-        filename: meta.filename,
-        size: meta.size,
-        file,
-        sha256: made.sha256,
-        image: made.image ? 1 : 0,
-        text: made.text ? 1 : 0,
-        include: 0,
-        downloaded_at: Date.now(),
-      };
-      // The task can go away during the download. mime: the media type that Jira lists, for display only. image and text come
-      // from the file bytes.
-      const saved = db.transaction(() => {
-        if (!hasContext(db, id, key)) return false;
-        db.query(
-          `INSERT INTO task_attachment (pr, key, att_id, filename, mime, size, file, sha256, image, text, include, downloaded_at)
-            VALUES ($pr, $key, $att, $filename, $mime, $size, $file, $sha256, $image, $text, 0, $at)
-            ON CONFLICT (pr, key, att_id) DO UPDATE SET filename = excluded.filename, mime = excluded.mime, size = excluded.size,
-              file = excluded.file, sha256 = excluded.sha256, image = excluded.image, text = excluded.text, include = 0,
-              downloaded_at = excluded.downloaded_at`,
-        ).run({
-          pr: id,
-          key,
-          att,
-          filename: meta.filename,
-          mime: meta.mimeType,
-          size: meta.size,
-          file,
-          sha256: row.sha256,
-          image: row.image,
-          text: row.text,
-          at: row.downloaded_at,
-        });
-        return true;
-      })();
-      if (!saved) {
-        rmSync(resolveFile(review.dataDir, file) as string, { force: true });
-        return c.json(noTask, 404);
-      }
+      if (r.type === "busy") return c.json<ApiError>({ error: "This file is downloading." }, 409);
+      if (r.type === "noTask") return c.json(noTask, 404);
       live.broadcast("changed", { prs: [id] });
-      return c.json(fileDto(row, made.pdf), 200);
+      return c.json(fileDto(r.row, r.pdf), 200);
     })
     .get("/prs/:id/task-context/:key/files/:att", fileParams, (c) => {
       // Save: always a download, never shown by the browser.
@@ -399,7 +334,10 @@ export function createContextRoutes(opts: {
         if (!db) return c.json(unconfigured, 409);
         const { id, key, att } = c.req.valid("param");
         const row = db
-          .query(`UPDATE task_attachment SET include = $include WHERE pr = $id AND key = $key AND att_id = $att RETURNING ${FILE_COLUMNS}`)
+          .query(
+            `UPDATE task_attachment SET include = $include, excluded = 1 - $include WHERE pr = $id AND key = $key AND att_id = $att
+              RETURNING ${FILE_COLUMNS}`,
+          )
           .get({ id, key, att, include: c.req.valid("json").include ? 1 : 0 }) as FileRow | null;
         if (!row) return c.json(noFile, 404);
         live.broadcast("changed", { prs: [id] });

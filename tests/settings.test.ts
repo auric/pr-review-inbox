@@ -88,6 +88,7 @@ describe("settings API", () => {
       sessions: false,
       usageResume: false,
       askAttachments: true,
+      autoAttachments: false,
       taskPlanCheck: true,
       taskPrTexts: false,
       taskBranchPrefixes: ["feature/", "bugfix/", "hotfix/"],
@@ -144,6 +145,7 @@ describe("settings API", () => {
       sessions: false,
       usageResume: false,
       askAttachments: true,
+      autoAttachments: false,
       taskPlanCheck: true,
       taskPrTexts: false,
       taskBranchPrefixes: ["feature/", "bugfix/", "hotfix/"],
@@ -414,6 +416,40 @@ describe("settings API", () => {
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), askAttachments: "off" }));
     again.settings.close();
     expect((await setup().get()).askAttachments).toBe(true);
+  });
+
+  test("Jira attachments in PR runs start off, need the policy answer, and turn off when the policy question turns on", async () => {
+    const s = setup();
+    expect((await s.put({ baseUrl: fake.url, token: FAKE_TOKEN })).status).toBe(200);
+    const file = join(dir, "config.json");
+    const stored = () => JSON.parse(readFileSync(file, "utf8")).autoAttachments;
+    const state = async () => {
+      const d = await s.get();
+      return [d.askAttachments, d.autoAttachments, s.settings.autoAttachments()];
+    };
+    expect(await state()).toEqual([true, false, false]);
+    // While the policy question is on, the switch stays off.
+    expect(await (await s.put({ baseUrl: fake.url, autoAttachments: true })).json()).toMatchObject({ autoAttachments: false });
+    expect(stored()).toBeUndefined();
+    const before = fake.requests.length;
+    // The policy dialog saves both.
+    expect((await s.put({ baseUrl: fake.url, askAttachments: false, autoAttachments: true })).status).toBe(200);
+    expect([fake.requests.length, stored(), await state()]).toEqual([before, true, [false, true, true]]);
+    expect((await s.put({ baseUrl: fake.url, markAi: false })).status).toBe(200);
+    expect(stored()).toBe(true);
+    expect((await s.put({ baseUrl: fake.url, autoAttachments: "yes" })).status).toBe(400);
+    expect((await s.put({ baseUrl: fake.url, autoAttachments: false })).status).toBe(200);
+    expect([stored(), await state()]).toEqual([undefined, [false, false, false]]);
+    expect((await s.put({ baseUrl: fake.url, autoAttachments: true })).status).toBe(200);
+    expect(await state()).toEqual([false, true, true]);
+    // On for the policy question turns the switch off.
+    expect((await s.put({ baseUrl: fake.url, askAttachments: true })).status).toBe(200);
+    expect([stored(), await state()]).toEqual([undefined, [true, false, false]]);
+    // A hand edit without the policy answer reads as off.
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), autoAttachments: true }));
+    s.settings.close();
+    const again = setup();
+    expect([(await again.get()).autoAttachments, again.settings.autoAttachments()]).toEqual([false, false]);
   });
 
   test("the plan check starts on, off is stored, and on removes the key (spec.md section 6.22.10)", async () => {

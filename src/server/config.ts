@@ -49,6 +49,9 @@ const config = z.object({
   usageResume: z.boolean().optional().catch(undefined),
   // Absent: on. Off: the user acknowledged the company AI policy for task attachments, so "Include in runs" does not ask.
   askAttachments: z.boolean().optional().catch(undefined),
+  // Absent: off. On: PR runs download and get the Jira attachments of the task (jira-wait-attachments.md section 3). Only true while
+  // askAttachments is false.
+  autoAttachments: z.boolean().optional().catch(undefined),
   // Absent: on. Off: a new plan gets no plan check run (docs/plans/review-v2/spec.md section 6.22.10).
   taskPlanCheck: z.boolean().optional().catch(undefined),
   // Absent: off. On: a part that enters self_reviewed starts the PR text run of each repository (pr-texts-per-repo.md section 2.4).

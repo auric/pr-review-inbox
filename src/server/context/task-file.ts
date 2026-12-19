@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // context/task.md of a run (plan r2 WP0): the imported task text of the PR. The workspace puts the UNTRUSTED banner before it.
-// Plan r3 S-ATT: task.md lists every attachment. The included ones go to context/attachments/.
+// Plan r3 S-ATT: task.md lists every attachment. The included ones go to context/attachments/. autoPlan picks the files that the
+// automatic download at run start gets (docs/plans/review-v2/jira-wait-attachments.md section 3).
 // docs/plans/review-v2/spec.md section 6.17: a Build task has its own files (task_file), with or without a PR.
 // spec.md section 6.20.3: a task that builds its Jira sub-tasks also gets context/subtasks.md. The files of a sub-task go to
 // context/attachments/<sub-task key>/.
@@ -13,6 +14,7 @@ import {
   type AttachmentMeta,
   type IssueContext,
   type IssueLink,
+  listedKind,
   listedOnly,
   RUN_IMAGE_BYTES,
   RUN_IMAGES,
@@ -45,6 +47,8 @@ type FileRow = {
   file: string;
   text: number;
   include: number;
+  // task_attachment only: 1 after the user cleared the box (jira-wait-attachments.md section 3).
+  excluded?: number;
   // task_file only: the sub-task key of the file. null: the task key.
   issue?: string | null;
 };
@@ -150,23 +154,45 @@ function issueSection(
 const attachmentLine = (a: AttachmentMeta, state: string) =>
   `- ${oneLine(a.filename)}: ${a.size} bytes, ${oneLine(a.mimeType ?? "unknown type")}. ${state}`;
 
-// dir: the folder of the file under ./attachments/, such as "ABC-12/" for a sub-task. "" for the task key.
-type Includer = { attachments: AttachmentFile[]; state: (id: string, d: FileRow | undefined, dir?: string) => string };
-
-// The file name of an attachment without its sub-task folder.
-const fileOf = (name: string) => name.slice(name.lastIndexOf("/") + 1);
+type Kind = "image" | "pdf" | "text";
+// dir: the folder of the file under ./attachments/, such as "ABC-12/" for a sub-task. "" for the task key. reserve: counts a listed
+// file without a row as if it were included. false: another task takes the ID, or the file passes a cap.
+type Includer = {
+  attachments: AttachmentFile[];
+  state: (id: string, d: FileRow | undefined, dir?: string) => string;
+  reserve: (id: string, kind: Kind, size: number) => boolean;
+};
 
 // The run caps of one run. state gives the task.md state of one attachment and adds an included file to attachments.
-// dataDir: the data folder of the run. null: no attachment is included.
-function includer(dataDir: string | null): Includer {
+// dataDir: the data folder of the run. null: no attachment is included. auto: the Settings switch "Include Jira attachments in pull
+// request runs" (jira-wait-attachments.md section 3) also includes a row that the user did not clear.
+function includer(dataDir: string | null, auto = false): Includer {
   const attachments: AttachmentFile[] = [];
+  const ids = new Set<string>();
   let images = 0;
   let textBytes = 0;
   let pdfBytes = 0;
+  // Why a file stays out of the run, or null and the file counts.
+  const take = (kind: Kind, size: number): string | null => {
+    if (kind === "pdf") {
+      if (size > RUN_PDF_BYTES) return `Not included: PDFs over ${RUN_PDF_BYTES / MB} MB are listed only.`;
+      if (pdfBytes + size > RUN_PDF_TOTAL) return `Not included: a run gets at most ${RUN_PDF_TOTAL / MB} MB of PDFs.`;
+      pdfBytes += size;
+    } else if (kind === "image") {
+      if (size > RUN_IMAGE_BYTES) return `Not included: images over ${RUN_IMAGE_BYTES / MB} MB are listed only.`;
+      if (images === RUN_IMAGES) return `Not included: a run gets at most ${RUN_IMAGES} images.`;
+      images++;
+    } else {
+      const bytes = Math.min(size, RUN_TEXT_BYTES);
+      if (textBytes + bytes > RUN_TEXT_TOTAL) return `Not included: a run gets at most ${RUN_TEXT_TOTAL / MB} MB of text files.`;
+      textBytes += bytes;
+    }
+    return null;
+  };
   const state = (id: string, d: FileRow | undefined, dir = ""): string => {
     if (!d) return "Not downloaded.";
-    if (!d.include) return "Not included.";
-    if (attachments.some((a) => fileOf(a.name).startsWith(`${id}.`))) return "Not included: another task lists the same file.";
+    if (!d.include && !(auto && d.excluded === 0)) return "Not included.";
+    if (ids.has(id)) return "Not included: another task lists the same file.";
     const src = dataDir === null ? null : resolveFile(dataDir, d.file);
     let kind: Raster | "pdf" | null;
     try {
@@ -175,35 +201,37 @@ function includer(dataDir: string | null): Includer {
     } catch {
       return "Not included: the file is missing.";
     }
-    let name: string;
-    if (kind === "pdf") {
-      if (d.size > RUN_PDF_BYTES) return `Not included: PDFs over ${RUN_PDF_BYTES / MB} MB are listed only.`;
-      if (pdfBytes + d.size > RUN_PDF_TOTAL) return `Not included: a run gets at most ${RUN_PDF_TOTAL / MB} MB of PDFs.`;
-      pdfBytes += d.size;
-      name = `${id}.pdf`;
-    } else if (kind) {
-      if (d.size > RUN_IMAGE_BYTES) return `Not included: images over ${RUN_IMAGE_BYTES / MB} MB are listed only.`;
-      if (images === RUN_IMAGES) return `Not included: a run gets at most ${RUN_IMAGES} images.`;
-      images++;
-      name = `${id}.${kind}`;
-    } else if (d.text) {
-      const bytes = Math.min(d.size, RUN_TEXT_BYTES);
-      if (textBytes + bytes > RUN_TEXT_TOTAL) return `Not included: a run gets at most ${RUN_TEXT_TOTAL / MB} MB of text files.`;
-      textBytes += bytes;
-      name = `${id}.txt`;
-    } else {
-      return "Not included: only images, PDFs, and text files go to runs.";
-    }
-    name = `${dir}${name}`;
+    const k: Kind | null = kind === "pdf" ? "pdf" : kind ? "image" : d.text ? "text" : null;
+    if (!k) return "Not included: only images, PDFs, and text files go to runs.";
+    const why = take(k, d.size);
+    if (why) return why;
+    ids.add(id);
+    const name = `${dir}${id}.${kind ?? "txt"}`;
     attachments.push({ name, src, text: kind === null });
     return `Included as ./attachments/${name}${d.size > RUN_TEXT_BYTES && kind === null ? `, cut at ${RUN_TEXT_BYTES / 1024} KB` : ""}.`;
   };
-  return { attachments, state };
+  const reserve = (id: string, kind: Kind, size: number) => {
+    if (ids.has(id) || take(kind, size)) return false;
+    ids.add(id);
+    return true;
+  };
+  return { attachments, state, reserve };
 }
 
-// The task.md section of one issue with its files. The listing comes first, then the downloaded files that it no longer names: a
-// refetch can drop a listed file that the user downloaded before. missing: the state of a listed file without a row. dir: the folder
-// of the issue files, as in Includer. head, extra, related: as in issueSection.
+// The file name of an attachment without its sub-task folder.
+const fileOf = (name: string) => name.slice(name.lastIndexOf("/") + 1);
+
+// The listing of one issue: the listed files, then the downloaded files that it no longer names.
+const listedOf = (i: IssueContext, mine: FileRow[]): AttachmentMeta[] => [
+  ...(i.attachments ?? []),
+  ...mine
+    .filter((d) => !i.attachments?.some((a) => a.id === d.att_id))
+    .map((d) => ({ id: d.att_id, filename: d.filename, mimeType: d.mime, size: d.size, created: null })),
+];
+
+// The task.md section of one issue with its files, in the order of listedOf: a refetch can drop a listed file that the user downloaded
+// before. missing: the state of a listed file without a row. dir: the folder of the issue files, as in Includer. head, extra, related:
+// as in issueSection.
 function renderIssue(
   r: Omit<TaskRow, "json">,
   i: IssueContext,
@@ -215,13 +243,7 @@ function renderIssue(
   extra: string[] = [],
   related = true,
 ): string[] {
-  const listed: AttachmentMeta[] = [
-    ...(i.attachments ?? []),
-    ...mine
-      .filter((d) => !i.attachments?.some((a) => a.id === d.att_id))
-      .map((d) => ({ id: d.att_id, filename: d.filename, mimeType: d.mime, size: d.size, created: null })),
-  ];
-  const lines = listed.map((a) => {
+  const lines = listedOf(i, mine).map((a) => {
     const d = mine.find((x) => x.att_id === a.id);
     return attachmentLine(a, !d && missing ? missing(a) : inc.state(a.id, d, dir));
   });
@@ -307,20 +329,24 @@ function familySection(i: IssueContext, parents: TaskParents): string[] {
   return out;
 }
 
+const prFiles = (db: Database, pr: number) =>
+  db.query(`SELECT key, ${FILE_COLUMNS}, excluded FROM task_attachment WHERE pr = $pr ORDER BY key, att_id`).all({ pr }) as (FileRow & {
+    key: string;
+  })[];
+
 // The task files of a PR run and its attachments for context/attachments/. dataDir: the data folder of the run.
-// Without dataDir, no attachment is included. parents: as in TaskParents.
+// Without dataDir, no attachment is included. parents: as in TaskParents. auto: as in includer.
 export function taskContext(
   db: Database,
   pr: number,
   dataDir: string | null,
   parents?: TaskParents,
+  auto = false,
 ): { files: ContextFile[]; attachments: AttachmentFile[] } {
   const rows = db.query("SELECT key, source, json, fetched_at FROM task_context WHERE pr = $pr ORDER BY key").all({ pr }) as TaskRow[];
   if (!rows.length) return { files: [], attachments: [] };
-  const downloaded = db
-    .query(`SELECT key, ${FILE_COLUMNS} FROM task_attachment WHERE pr = $pr ORDER BY key, att_id`)
-    .all({ pr }) as (FileRow & { key: string })[];
-  const inc = includer(dataDir);
+  const downloaded = prFiles(db, pr);
+  const inc = includer(dataDir, auto);
   const out: string[] = [];
   for (const r of rows) {
     const i = JSON.parse(r.json) as IssueContext;
@@ -336,6 +362,36 @@ export function taskContext(
   }
   out.push(...otherPrs(db, pr, rows));
   return { files: [{ name: TASK_FILE, text: out.join("\n") }], attachments: inc.attachments };
+}
+
+// jira-wait-attachments.md section 3: the listed files without a row that a run with the switch on gets, in the order and inside the
+// caps of taskContext. A row counts as taskContext counts it. Listed only and text over RUN_TEXT_TOTAL get no download. origin: the
+// origin of the Jira source. A text of another origin lists IDs that this Jira can give to other files, so its files count as stale.
+export function autoPlan(
+  db: Database,
+  pr: number,
+  dataDir: string,
+  origin: string,
+): { files: { key: string; meta: AttachmentMeta }[]; stale: number } {
+  const rows = db.query("SELECT key, json FROM task_context WHERE pr = $pr ORDER BY key").all({ pr }) as { key: string; json: string }[];
+  const downloaded = prFiles(db, pr);
+  const inc = includer(dataDir, true);
+  const files: { key: string; meta: AttachmentMeta }[] = [];
+  let stale = 0;
+  for (const r of rows) {
+    const i = JSON.parse(r.json) as IssueContext;
+    const mine = downloaded.filter((d) => d.key === r.key);
+    for (const a of listedOf(i, mine)) {
+      const d = mine.find((x) => x.att_id === a.id);
+      const kind = listedKind(a.mimeType);
+      if (d) inc.state(a.id, d);
+      else if (kind && !listedOnly(a) && !(kind === "text" && a.size > RUN_TEXT_TOTAL) && inc.reserve(a.id, kind, a.size)) {
+        if (i.origin === origin) files.push({ key: r.key, meta: a });
+        else stale++;
+      }
+    }
+  }
+  return { files, stale };
 }
 
 export const MAX_OTHER_PRS = 20;
@@ -483,7 +539,7 @@ function subtasksText(db: Database, t: TaskRef, parent: IssueContext, all: FileR
     "",
   ];
   // The files of another sub-task stay out of a part run.
-  const other: Includer = { attachments: [], state: (_id, d) => (d ? "Not included." : "Not downloaded.") };
+  const other: Includer = { attachments: [], state: (_id, d) => (d ? "Not included." : "Not downloaded."), reserve: () => false };
   for (const s of rows) {
     if (s.issue_json === null) {
       out.push(`## Sub-task ${s.key}: ${oneLine(s.summary)}`, "", `- Status: ${oneLine(s.status ?? "(none)")}`);

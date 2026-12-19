@@ -1,16 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The Jira parent and sub-tasks in task.md of a PR run (profile option jiraFamily), and the WP-JC5 sections.
+// The Jira parent and sub-tasks in task.md of a PR run (profile option jiraFamily), the WP-JC5 sections, and the plan of the automatic
+// attachment download (WP-JA1).
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { store } from "../../src/server/context/attachments";
 import { CAPS, createJiraSource } from "../../src/server/context/jira";
 import type { IssueParent } from "../../src/server/context/source";
-import { MAX_OTHER_PRS, MAX_SUBTASK_LINES, taskContext, taskFileContext, taskParents } from "../../src/server/context/task-file";
+import { autoPlan, MAX_OTHER_PRS, MAX_SUBTASK_LINES, taskContext, taskFileContext, taskParents } from "../../src/server/context/task-file";
 import { openDb } from "../../src/server/storage/db";
-import type { IssueContext } from "../../src/shared/dto";
+import {
+  type AttachmentMeta,
+  type IssueContext,
+  RUN_IMAGE_BYTES,
+  RUN_IMAGES,
+  RUN_PDF_BYTES,
+  RUN_PDF_TOTAL,
+  RUN_TEXT_BYTES,
+  RUN_TEXT_TOTAL,
+} from "../../src/shared/dto";
 import { key } from "../support/fake-bitbucket";
-import { type FakeJira, JIRA_TOKEN, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
+import { type FakeJira, JIRA_TOKEN, pngOf, SUBTASK_PARENT, startFakeJira } from "../support/fake-jira";
 
 console.log(`Code under test: ${Bun.resolveSync("../../src/server/context/task-file", import.meta.dir)}`);
 
@@ -414,5 +428,74 @@ describe("taskParents", () => {
       "Jira parent read for a review: cannot read the Jira CA file.",
     ]);
     expect(text(db, pr, new Map())).not.toContain("### Parent");
+  });
+});
+
+describe("autoPlan (jira-wait-attachments.md section 3)", () => {
+  const ORIGIN = "https://jira.example.test";
+  const att = (id: number | string, mimeType: string | null, size: number): AttachmentMeta => ({
+    id: `${id}`,
+    filename: `f${id}`,
+    mimeType,
+    size,
+    created: null,
+  });
+  const ids = (p: ReturnType<typeof autoPlan>) => p.files.map((f) => `${f.key}/${f.meta.id}`);
+  const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+
+  test("the caps of includer() apply in its order; a stored file counts as a run counts it; listed-only and big text get no download", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "rl-plan-"));
+    try {
+      const { db, pr } = dbWith({
+        ...ISSUE,
+        key: "ABC-1",
+        origin: ORIGIN,
+        attachments: [
+          att(98, "image/png", 100),
+          att(99, "image/png", 100),
+          ...range(100, 21).map((i) => att(i, "image/png", 100)),
+          ...range(200, 5).map((i) => att(i, "application/pdf", RUN_PDF_BYTES)),
+          att(305, "text/plain", RUN_TEXT_TOTAL + 1),
+          ...range(300, 5).map((i) => att(i, "text/plain", RUN_TEXT_BYTES)),
+          att(400, "application/vnd.ms-excel", 10),
+          att(401, "image/png", RUN_IMAGE_BYTES + 1),
+        ],
+      });
+      // 99: an automatic row, so the switch includes it. 98: a cleared box, so it counts for nothing and gets no new download.
+      for (const [id, excluded] of [
+        ["98", 1],
+        ["99", 0],
+      ] as const) {
+        const rel = `x/${pr}/ABC-1/${id}-f${id}`;
+        await store(dataDir, rel, (write) => write(pngOf(100)));
+        db.query(
+          `INSERT INTO task_attachment (pr, key, att_id, filename, mime, size, file, sha256, image, text, include, excluded, downloaded_at)
+            VALUES ($pr, 'ABC-1', $id, 'f', 'image/png', 100, $rel, '', 1, 0, 0, $excluded, 0)`,
+        ).run({ pr, id, rel, excluded });
+      }
+      const p = autoPlan(db, pr, dataDir, ORIGIN);
+      expect(ids(p)).toEqual(
+        [...range(100, RUN_IMAGES - 1), ...range(200, RUN_PDF_TOTAL / RUN_PDF_BYTES), ...range(300, RUN_TEXT_TOTAL / RUN_TEXT_BYTES)].map(
+          (i) => `ABC-1/${i}`,
+        ),
+      );
+      expect(p.files[0]?.meta).toEqual(att(100, "image/png", 100));
+      expect(p.stale).toBe(0);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an ID that an earlier key takes gets no second download; a text of another Jira URL counts as stale and takes its place", () => {
+    const { db, pr } = dbWith(
+      { ...ISSUE, key: "ABC-1", origin: ORIGIN, attachments: [att(1, "image/png", 100)] },
+      { ...ISSUE, key: "ABC-2", origin: ORIGIN, attachments: [att(1, "image/png", 100), att(2, "text/plain", 10)] },
+      { ...ISSUE, key: "ABC-3", origin: "https://old-jira.example.test", attachments: [att(3, "image/png", 100), att(4, null, 10)] },
+      { ...ISSUE, key: "ABC-4", attachments: [att(5, "image/png", 100)] },
+    );
+    const p = autoPlan(db, pr, "unused", ORIGIN);
+    expect(ids(p)).toEqual(["ABC-1/1", "ABC-2/2"]);
+    // ABC-4 has no origin: it comes from before the field, so its IDs can belong to another Jira.
+    expect(p.stale).toBe(2);
   });
 });

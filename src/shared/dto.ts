@@ -381,6 +381,8 @@ export const settingsInput = z.object({
   usageResume: z.boolean().optional(),
   // Absent keeps the stored value. Off records the company AI policy acknowledgement for task attachments.
   askAttachments: z.boolean().optional(),
+  // Absent keeps the stored value. On needs askAttachments off. askAttachments on turns it off.
+  autoAttachments: z.boolean().optional(),
   // Absent keeps the stored value. Off: a new plan gets no plan check run (spec.md section 6.22.10).
   taskPlanCheck: z.boolean().optional(),
   // Absent keeps the stored value. On: the PR texts start when a part build ends (pr-texts-per-repo.md section 2.4).
@@ -425,6 +427,8 @@ export type SettingsDto = {
   usageResume: boolean;
   // Ask the company AI policy question before a task attachment is included in runs. Default on.
   askAttachments: boolean;
+  // "Include Jira attachments in pull request runs" (jira-wait-attachments.md section 3). Default off.
+  autoAttachments: boolean;
   // "Check each plan with a second Claude run" (spec.md section 6.22.9). Default on.
   taskPlanCheck: boolean;
   // "Write the PR texts when the build ends" (pr-texts-per-repo.md section 2.4). Default off.

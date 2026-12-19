@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 67;
+const LATEST = 68;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -2279,6 +2279,30 @@ test("migration from a version-65 database keeps the run rows, takes kind advice
     expect(db.query("SELECT name FROM sqlite_master WHERE tbl_name = 'review_run' AND type = 'index' ORDER BY name").all()).toEqual(
       ["review_run_item", "review_run_parent", "review_run_pr", "review_run_running", "review_run_task"].map((name) => ({ name })),
     );
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- The cleared box of a PR attachment (071_attachment_excluded.sql) ----------
+
+test("migration from a version-67 database keeps the attachment rows with excluded 0", () => {
+  const path = join(dir, "v67.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "071");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 67");
+  old.exec(`INSERT INTO pull_request (id, project, repo, pr_id) VALUES (1, 'P', 'r', 2);
+    INSERT INTO task_context (pr, key, source, json, fetched_at) VALUES (1, 'ABC-1', 'jira', '{}', 1);
+    INSERT INTO task_attachment (pr, key, att_id, filename, mime, size, file, sha256, image, text, include, downloaded_at)
+    VALUES (1, 'ABC-1', '10', 'a.png', 'image/png', 3, 'x/a.png', 's', 1, 0, 1, 1);`);
+  const rows = old.query("SELECT * FROM task_attachment").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM task_attachment").all()).toEqual(rows.map((r) => ({ ...r, excluded: 0 })));
   } finally {
     db.close();
   }

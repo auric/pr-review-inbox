@@ -9,9 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { type Config, dbPath, writeConfig } from "../../src/server/config";
+import { autoDownload } from "../../src/server/context/pr-files";
 import { createContextRoutes, LIST_CHANGED } from "../../src/server/context/routes";
+import type { ContextSource } from "../../src/server/context/source";
 import type { TaskFetchDto } from "../../src/server/context/task-fetch";
-import { taskFiles } from "../../src/server/context/task-file";
+import { taskContext, taskFiles } from "../../src/server/context/task-file";
 import { createLive } from "../../src/server/live";
 import { createReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
@@ -491,6 +493,59 @@ describe("task attachments (plan r3 S-ATT)", () => {
     expect(files(s.pr)).toEqual([]);
     expect(s.db.query("SELECT COUNT(*) AS n FROM task_attachment").get()).toEqual({ n: 0 });
     expect((await s.call("DELETE", `${base(s.pr)}/files/10100`)).status).toBe(204);
+  });
+
+  test("WP-JA1: PUT false sets excluded 1, true sets it 0; a new download of a row without its file keeps excluded", async () => {
+    const s = await fetched();
+    await s.download("10100");
+    const put = async (include: boolean) => expect((await s.call("PUT", `${base(s.pr)}/files/10100`, { include })).status).toBe(200);
+    const cols = () => s.db.query("SELECT include, excluded FROM task_attachment WHERE att_id = '10100'").get();
+    expect(cols()).toEqual({ include: 0, excluded: 0 });
+    await put(false);
+    expect(cols()).toEqual({ include: 0, excluded: 1 });
+    // The Settings switch leaves a cleared file out of runs.
+    expect(taskContext(s.db, s.pr, dir, undefined, true).attachments).toEqual([]);
+    await put(true);
+    expect(cols()).toEqual({ include: 1, excluded: 0 });
+    expect(taskContext(s.db, s.pr, dir).attachments.map((a) => a.name)).toEqual(["10100.png"]);
+    await put(false);
+    rmSync(join(folder(s.pr), "10100-screenshot.png"));
+    expect((await s.download("10100")).status).toBe(200);
+    expect(cols()).toEqual({ include: 0, excluded: 1 });
+  });
+
+  test("WP-JA1: the PR cap counts an automatic download that runs", async () => {
+    const s = await fetched();
+    const path = key("GET", attachmentPath("10100", "screenshot.png"));
+    const ok = jira.routes[path] as Reply;
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let asked = 0;
+    jira.routes[path] = async () => {
+      asked++;
+      await gate;
+      return ok;
+    };
+    // 10101 (512 bytes) fits beside the stored bytes, but not beside the 2048 bytes of 10100 that download.
+    s.db
+      .query(
+        `INSERT INTO task_attachment (pr, key, att_id, filename, mime, size, file, sha256, image, text, include, downloaded_at)
+          VALUES ($pr, $key, '1', 'old.bin', NULL, $size, 'x/old.bin', '', 0, 0, 0, 1)`,
+      )
+      .run({ pr: s.pr, key: ISSUE_KEY, size: MAX_PR_ATTACHMENT_BYTES - 2500 });
+    const auto = autoDownload(s.db, dir, (await s.settings.jira()) as ContextSource, s.pr, new AbortController().signal);
+    for (const end = Date.now() + 10_000; asked === 0; await Bun.sleep(10))
+      if (Date.now() > end) throw new Error("the automatic download never reached Jira");
+    expect(await s.download("10101")).toEqual({
+      status: 413,
+      body: { error: "The files of this pull request would pass 500 MB. Delete files first." },
+    } as never);
+    release();
+    // After 10100 lands, the automatic download of 10101 meets the cap too.
+    expect(await auto).toEqual({ downloaded: 1, missed: 1 });
+    expect(files(s.pr)).toEqual(["10100-screenshot.png"]);
   });
 
   test("removing the task deletes its attachment rows and its folder", async () => {
