@@ -142,7 +142,7 @@ describe("detail keys", () => {
   });
 
   // Plan pr-view-v4 section 6: f fixes the current thread, F opens the Fix list. The detail decides about a reviewer PR.
-  test("f and F open the Fix list; they do nothing while typing, in the help, or without a PR", () => {
+  test("f and F open Judge comments; they do nothing while typing, in the help, or without a PR", () => {
     expect(reduceKey({ ...S, selected: 20 }, "f", C)).toMatchObject({ effect: "fix", state: { focus: "detail", mobile: "detail" } });
     expect(reduceKey({ ...S, selected: 20, focus: "detail" }, "F", C)).toMatchObject({ effect: "fix-list", handled: true });
     expect(reduceKey({ ...S, selected: 20 }, "f", { ...C, typing: true }).handled).toBe(false);
@@ -151,8 +151,8 @@ describe("detail keys", () => {
     // After g, f is the second key of "g f".
     expect(reduceKey(reduceKey({ ...S, selected: 20 }, "g", C).state, "f", C).effect).toBe("files");
     const text = (k: string) => HELP_KEYS.flatMap((g) => g.keys).find((x) => x.keys[0] === k && !x.second)?.text;
-    expect(text("f")).toBe("Your pull request: open the Fix list with the current thread or finding ticked");
-    expect(text("F")).toBe("Your pull request: open the Fix list");
+    expect(text("f")).toBe("Your pull request: open Judge comments with the current thread or finding ticked");
+    expect(text("F")).toBe("Your pull request: open Judge comments");
   });
 
   test("x resolves or reopens the current thread; it does nothing while typing, in a dialog, behind the post confirm, in the help, or without a PR", () => {

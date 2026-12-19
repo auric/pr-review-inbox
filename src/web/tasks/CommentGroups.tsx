@@ -5,17 +5,12 @@
 // with one choice. Fix groups go to the part session with "Send N groups". Push back and Reply only keep the draft of the sort, which
 // the user accepts and posts from the PR view.
 import type { TaskPartDto } from "../../shared/dto";
+import { ChoiceToggle } from "../components/ChoiceToggle";
 import { Badge } from "../components/ui/badge";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { type CommentChoice, type CommentPicks, choiceOf } from "./model";
 
 type Sorted = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>;
 
-const CHOICES: { value: CommentChoice; label: string }[] = [
-  { value: "fix", label: "Fix" },
-  { value: "pushback", label: "Push back" },
-  { value: "reply", label: "Reply only" },
-];
 const JUDGEMENT: Record<string, string> = {
   valid: "Valid",
   partly: "Partly valid",
@@ -46,29 +41,12 @@ export function CommentGroups(props: {
                 <span id={label} className="text-sm font-semibold">
                   Group {g.n}
                 </span>
-                <ToggleGroup
-                  aria-labelledby={label}
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
-                  className="flex-wrap"
+                <ChoiceToggle
+                  labelledBy={label}
                   disabled={props.disabled}
-                  value={[choiceOf(g, props.picks)]}
-                  onValueChange={(v) => {
-                    const c = v[0] as CommentChoice | undefined;
-                    if (c) props.onPick(g.n, c);
-                  }}
-                >
-                  {CHOICES.map((c) => (
-                    <ToggleGroupItem
-                      key={c.value}
-                      value={c.value}
-                      className="aria-pressed:bg-foreground aria-pressed:font-semibold aria-pressed:text-background"
-                    >
-                      {c.label}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                  value={choiceOf(g, props.picks)}
+                  onChange={(c) => c && props.onPick(g.n, c)}
+                />
               </div>
               <ul className="m-0 grid list-none gap-1.5 p-0">
                 {g.threads.map((x) => (

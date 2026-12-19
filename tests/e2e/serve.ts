@@ -960,11 +960,12 @@ r[key("POST", "/__control/posts")] = async (req) => {
     const root = S.findComment(postsA.activities(), change.resolve);
     postsA.threads.set(change.resolve, { version: root.version, resolved: true, at: Date.now() });
   }
-  // Alex answers a comment of PR A, for example the general comment with the questions of a review.
+  // Alex answers a comment of PR A, for example the general comment with the questions of a review. pr 1004: a comment of PR D.
   if (change.answer !== undefined) {
     const at = Date.now();
-    const comment = { id: 4_900_000 + postsA.posted.length, version: 0, text: change.answer.text, author: S.clone(alex) };
-    postsA.posted.push({
+    const [to, base] = change.answer.pr === 1004 ? [postsD, 4_950_000] : [postsA, 4_900_000];
+    const comment = { id: base + to.posted.length, version: 0, text: change.answer.text, author: S.clone(alex) };
+    to.posted.push({
       parentId: change.answer.parent,
       comment: { ...comment, createdDate: at, updatedDate: at, comments: [], threadResolved: false },
     });

@@ -352,8 +352,8 @@ describe("Fix list", () => {
     expect(findingFixWhy(findings[5])).toBe("This finding is fixed in fffffff. Restore it to fix it again.");
     expect(findingFixWhy(findings[6])).toBe("This finding is posted. Fix its thread instead.");
     expect(findingFixWhy(findings[7])).toBe("This finding has no place in the code. Fix needs one.");
-    expect(findingFixWhy(undefined)).toBe("Move to a finding first. F opens the Fix list.");
-    expect(findingFixWhy(reply(10))).toBe("Move to a finding first. F opens the Fix list.");
+    expect(findingFixWhy(undefined)).toBe("Move to a finding first. F opens Judge comments.");
+    expect(findingFixWhy(reply(10))).toBe("Move to a finding first. F opens Judge comments.");
   });
 
   test("the card keys of threads and findings never collide", () => {
@@ -375,7 +375,7 @@ describe("Fix list", () => {
     expect(threadFixWhy(by(20))).toBeNull();
     expect(threadFixWhy(by(30))).toBe("This thread is resolved. Fix works only on open threads.");
     expect(threadFixWhy(by(31))).toBe("Every message of this thread is deleted. Fix needs a live message.");
-    expect(threadFixWhy(undefined)).toBe("Move to a thread first. F opens the Fix list.");
+    expect(threadFixWhy(undefined)).toBe("Move to a thread first. F opens Judge comments.");
   });
 });
 

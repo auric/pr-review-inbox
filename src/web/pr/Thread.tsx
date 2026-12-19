@@ -133,7 +133,7 @@ export type ThreadCtx = {
   onShowInDiff: (thread: number) => void;
   // The user's own pull request: open threads get Fix and the runner prompt (plan pr-view-v4 2.8).
   author: boolean;
-  // Opens the Fix list with only this thread ticked.
+  // Opens Judge comments with only this thread ticked.
   onFix: (thread: number) => void;
   // Copies the runner prompt of the thread. Call it in the click handler. Resolves to the next step, or null.
   copyPrompt: (thread: number) => Promise<PromptCopy | null>;

@@ -88,12 +88,18 @@ const fixCard = (page: Page, id: number) => thread(page, id).locator("[data-fix]
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
 const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
 const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ (comments?|findings?)$/ });
-const fixList = (page: Page) => page.getByRole("dialog", { name: "Fix comments on your pull request" });
-// One row of the Fix list, found by the text of its comment.
+// The Judge comments sheet (docs/plans/judge-comments.md), which grew from the Fix list.
+const fixList = (page: Page) => page.getByRole("dialog", { name: "Judge comments" });
+// One row of screen 1, found by the text of its comment.
 const pickRow = (page: Page, text: string) => fixList(page).getByRole("listitem").filter({ hasText: text });
-// One finding row of the Fix list, found by the text of its finding.
+// One finding row of screen 1, found by the text of its finding.
 const pickFinding = (page: Page, text: string) =>
-  fixList(page).getByRole("list", { name: "Review findings that you did not post" }).getByRole("listitem").filter({ hasText: text });
+  fixList(page).getByRole("list", { name: "Findings" }).getByRole("listitem").filter({ hasText: text });
+// The check boxes of the rows of screen 1. The footer option "Then propose fixes" is not a row.
+const rowBoxes = (page: Page) => fixList(page).getByRole("listitem").getByRole("checkbox");
+const ticked = (page: Page) => fixList(page).getByRole("listitem").getByRole("checkbox", { checked: true });
+// One row of the Verdicts screen.
+const verdictRow = (page: Page, id: number) => fixList(page).locator(`[data-judge-row='${id}']`);
 // The minor finding of the fake review: lock.release() does not run when write() throws.
 const RELEASE = "does not run when";
 const toast = (page: Page) => page.locator("[data-slot='toast']");
@@ -170,13 +176,28 @@ const fixFinding = (finding: number) => ({
   coverage: { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] },
 });
 
-// Fix in the thread footer opens the Fix list with only that thread ticked. Propose starts the run.
+// Fix in the thread footer opens screen 1 with only that thread ticked. Its comment has a verdict, so Propose starts the run.
 async function fixOne(page: Page, id: number) {
   await thread(page, id).getByRole("button", { name: "Fix", exact: true }).click();
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(ticked(page)).toHaveCount(1);
   await list.getByRole("button", { name: "Propose fixes for 1" }).click();
   await expect(list).toBeHidden();
+}
+
+// POST /api/prs/:id/fix-run for these threads, as Propose of the Fix list did. The Judge comments sheet sends a comment without a
+// verdict to a judge run first.
+async function startFix(page: Page, threads: number[]) {
+  const status = await page.evaluate(async (threads) => {
+    const headers = {
+      "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
+      "Content-Type": "application/json",
+    };
+    const prs = (await (await fetch("/api/prs", { headers })).json()) as { id: number; prId: number }[];
+    const id = prs.find((p) => p.prId === 1004)?.id;
+    return (await fetch(`/api/prs/${id}/fix-run`, { method: "POST", headers, body: JSON.stringify({ threads }) })).status;
+  }, threads);
+  expect(status).toBe(202);
 }
 
 // Sets the clone folder in the apply dialog.
@@ -192,18 +213,19 @@ async function setClone(page: Page, path: string) {
   await expect(box).toContainText("On fix/flush-lock at");
 }
 
-test("the Fix list ticks the valid threads; the edits show, one is unticked, Apply commits it, and the Fixed in reply posts after the push", async ({
+test("the Verdicts screen picks Fix for the valid threads; the edits show, one is unticked, Apply commits it, and the Fixed in reply posts after the push", async ({
   page,
 }) => {
   await connect(page);
-  // Fix is never disabled. It counts the open threads with a live message, with or without a reply draft.
-  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Fix, 2 open threads");
+  // The button is never disabled. It counts the reviewer comments without a current verdict.
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 2 comments without a current verdict");
   await draftReplies(page);
   await control("claude", { stream: "tree", fix: FIX });
 
+  // Both comments have a verdict, so the sheet opens on the Verdicts screen with Fix chosen for both.
   await page.locator("#fix-btn").click();
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(list.locator("[data-judge-row] [aria-pressed='true']")).toHaveText(["Fix", "Fix"]);
   const propose = list.getByRole("button", { name: "Propose fixes for 2" });
   await expect(propose).toBeFocused();
   await propose.click();
@@ -554,7 +576,7 @@ test("Fix on my own comment runs without a reply draft; the edit shows, Apply co
 }) => {
   await connect(page);
   await control("state", { own: true });
-  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Fix, 3 open threads");
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 2 comments without a current verdict");
   // My comment is the newest message, so the thread waits for the reviewer: no Draft reply, but Fix.
   await openThread(page, OWN);
   await expect(thread(page, OWN).getByRole("button", { name: "Draft reply" })).toHaveCount(0);
@@ -563,9 +585,8 @@ test("Fix on my own comment runs without a reply draft; the edit shows, Apply co
   await thread(page, OWN).getByRole("button", { name: "Fix", exact: true }).click();
   const own = pickRow(page, "Note to self");
   await expect(own).toContainText("Your comment");
-  await expect(own).toContainText("No judgement yet");
   await expect(own.getByRole("checkbox")).toBeChecked();
-  await expect(fixList(page).getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(ticked(page)).toHaveCount(1);
   await fixList(page).getByRole("button", { name: "Propose fixes for 1" }).click();
   await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   expect(await runStdin()).toContain(`\nFix threads: ${OWN} (comment ${OWN})\n`);
@@ -582,7 +603,7 @@ test("Fix on my own comment runs without a reply draft; the edit shows, Apply co
   const short = git(path, ["rev-parse", "--short", "HEAD"]);
   await expect(fixCard(page, OWN)).toContainText(`Committed ${short} on fix/flush-lock in your clone.`);
   await expect(draft(page, OWN)).toContainText(`Fixed in ${short}.`);
-  // The fixed thread starts unticked in the Fix list.
+  // The fixed thread starts unticked on screen 1.
   await page.locator("#fix-btn").click();
   await expect(pickRow(page, "Note to self")).toContainText(`Fixed in ${short}`);
   await expect(pickRow(page, "Note to self").getByRole("checkbox")).not.toBeChecked();
@@ -591,7 +612,7 @@ test("Fix on my own comment runs without a reply draft; the edit shows, Apply co
   expect(await writes()).toEqual([]);
 });
 
-test("the Fix list: three rows, my own comment unticked; F opens it, the reasons show as text, and Propose sends the two ticked threads", async ({
+test("judged comments: F opens the Verdicts screen; the choices change the batch; screen 1 lists all three rows; Propose sends the two Fix rows", async ({
   page,
 }) => {
   await connect(page);
@@ -603,32 +624,40 @@ test("the Fix list: three rows, my own comment unticked; F opens it, the reasons
   await page.locator("#fix-btn").focus();
   await page.keyboard.press("Shift+F");
   const list = fixList(page);
-  await expect(list.getByRole("checkbox")).toHaveCount(3);
-  // A key opens the list and its backdrop at once.
+  await expect(list.getByRole("list", { name: "Verdicts" }).getByRole("listitem")).toHaveCount(2);
+  // A key opens the sheet and its backdrop at once.
   expect(await motion(list)).toEqual({ name: "none", running: 0 });
   expect(await motion(page.locator("[data-slot='dialog-overlay']"))).toEqual({ name: "none", running: 0 });
+  await expect(verdictRow(page, LOCK)).toContainText("Valid");
+  await expect(verdictRow(page, LOOP)).toContainText("Partly valid");
+  const propose = list.getByRole("button", { name: /^Propose fixes for \d+$/ });
+  await expect(propose).toHaveText("Propose fixes for 2");
+  await expect(propose).toBeFocused();
+
+  // Reply only on both rows: no fix to propose, and the reply drafts can be accepted.
+  for (const id of [LOCK, LOOP]) await verdictRow(page, id).getByRole("button", { name: "Reply only" }).click();
+  await expect(propose).toHaveCount(0);
+  await expect(list.getByRole("button", { name: "Accept 2 replies" })).toBeVisible();
+  for (const id of [LOCK, LOOP]) await verdictRow(page, id).getByRole("button", { name: "Fix", exact: true }).click();
+  await expect(propose).toHaveText("Propose fixes for 2");
+
+  // Screen 1 lists all three rows. The judged comments and my own comment start unticked, and each row names its rule.
+  await list.getByRole("button", { name: "Judge more comments" }).click();
+  await expect(rowBoxes(page)).toHaveCount(3);
+  await expect(ticked(page)).toHaveCount(0);
   await expect(pickRow(page, "Release the lock")).toContainText("Valid");
   await expect(pickRow(page, "Take the lock once")).toContainText("Partly valid");
   await expect(pickRow(page, "Note to self")).toContainText("Your comment");
-  await expect(pickRow(page, "Release the lock").getByRole("checkbox")).toBeChecked();
-  await expect(pickRow(page, "Take the lock once").getByRole("checkbox")).toBeChecked();
-  await expect(pickRow(page, "Note to self").getByRole("checkbox")).not.toBeChecked();
-  await expect(list.locator("#fix-why")).toContainText("Nothing posts. Profile: Review.");
-
-  // No tick: Propose stays focusable, and the reason is text.
-  await pickRow(page, "Release the lock").getByRole("checkbox").uncheck();
-  await pickRow(page, "Take the lock once").getByRole("checkbox").uncheck();
-  const propose = list.getByRole("button", { name: /^Propose fixes for \d+$/ });
-  await expect(propose).toHaveText("Propose fixes for 0");
-  await expect(propose).toHaveAttribute("aria-disabled", "true");
-  await expect(list.locator("#fix-why")).toHaveText("Tick at least one thread or finding.");
-  await pickRow(page, "Release the lock").getByRole("checkbox").check();
-  await pickRow(page, "Take the lock once").getByRole("checkbox").check();
-  await expect(propose).toHaveText("Propose fixes for 2");
+  await expect(pickRow(page, "Release the lock").getByRole("checkbox")).toHaveAccessibleDescription(
+    /Not ticked by default: judged Valid\./,
+  );
+  await expect(list.locator("#judge-why")).toHaveText("Tick at least one comment.");
+  await list.getByRole("button", { name: /^Verdicts/ }).click();
+  await expect(propose).toBeFocused();
   await propose.click();
   await expect(list).toBeHidden();
 
-  // The run shows in the bottom bar and on each thread. Its prompt lists the two ticked threads only.
+  // The run shows in the bottom bar and on each thread. Its prompt lists the two Fix rows only.
   // The running card answers Propose in an open thread, so it does not move.
   await expect(page.locator("[data-fixbar]")).toContainText("Fix: checking 2 points and proposing edits", { timeout: RUN_MS });
   await expect(fixCard(page, LOCK)).toContainText("Claude is proposing a fix…");
@@ -636,12 +665,12 @@ test("the Fix list: three rows, my own comment unticked; F opens it, the reasons
   await expect(fixCard(page, LOOP)).toContainText("Claude is proposing a fix…");
   await expect.poll(runStdin, { timeout: RUN_MS }).toContain(`\nFix threads: ${LOCK} (comment ${LOCK}), ${LOOP} (comment ${LOOP})\n`);
 
-  // A busy slot: the Fix list names the active run, and Propose waits. A click opens the list with its fade and zoom.
+  // A busy slot: the sheet names the active run, and Propose waits. A click opens the sheet with its fade and zoom.
   await page.locator("#fix-btn").click();
   await expect(list).not.toHaveAttribute("data-instant");
   expect((await motion(list)).name).toBe("enter");
   expect((await motion(page.locator("[data-slot='dialog-overlay']"))).name).toBe("enter");
-  await expect(list.locator("#fix-why")).toContainText("Propose fixes when a run ends.");
+  await expect(list.locator("#judge-busy")).toContainText("Propose fixes when a run ends.");
   await expect(list.getByRole("button", { name: /^Propose fixes for/ })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
@@ -665,11 +694,11 @@ test("Fix on an accepted finding: its edit shows under it, Apply commits it, it 
   await expect(post).toContainText("Ready to post: 1 inline comment");
   await control("claude", { stream: "tree", fix: fixFinding(id) });
 
-  // Fix on the row opens the Fix list with only this finding ticked.
+  // Fix on the row opens screen 1 with only this finding ticked.
   await openDraft(page, id);
   await row.getByRole("button", { name: "Fix", exact: true }).click();
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(ticked(page)).toHaveCount(1);
   const pick = pickFinding(page, RELEASE);
   await expect(pick).toContainText("Minor");
   await expect(pick).toContainText("src/cache/flush.ts:5");
@@ -717,7 +746,7 @@ test("Fix on an accepted finding: its edit shows under it, Apply commits it, it 
   await expect(row).toHaveAccessibleName(`Draft, fixed in ${short}. flush.ts:5.`);
   await expect(post).toHaveCount(0);
   await expect(page.locator("[data-reply-draft]")).toHaveCount(0);
-  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Fix, 2 open threads, 2 open findings");
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 2 comments without a current verdict");
 
   // Undo: the clone goes back, and the finding is accepted again.
   await card.getByRole("button", { name: "Undo" }).click();
@@ -752,7 +781,7 @@ test("Fix on an accepted finding: its edit shows under it, Apply commits it, it 
   expect(await writes()).toEqual([]);
 });
 
-test("one run takes threads and findings: f on a finding ticks only it; F ticks the valid threads and the accepted finding", async ({
+test("one run takes threads and findings: f on a finding ticks only it; F ticks the accepted finding, and the judged threads join it", async ({
   page,
 }) => {
   await connect(page);
@@ -763,20 +792,24 @@ test("one run takes threads and findings: f on a finding ticks only it; F ticks 
   await page.locator(`#d-${id}`).getByRole("button", { name: "Accept" }).click();
   await expect(page.locator(`#dh-${id}`)).toContainText("Accepted");
 
-  // f on the focused finding opens the list with only that finding ticked.
+  // f on the focused finding opens screen 1 with only that finding ticked.
   await page.locator(`#dh-${id}`).focus();
   await page.keyboard.press("f");
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(1);
+  await expect(ticked(page)).toHaveCount(1);
   await expect(pickFinding(page, RELEASE).getByRole("checkbox")).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
 
-  // F: the valid and partly valid threads and the accepted finding start ticked. The new findings do not.
+  // F: the accepted finding starts ticked. The new findings do not. The judged threads need no verdict, so they start unticked, and
+  // a tick sends them to the same fix run.
   await control("claude", { stream: "tree", hang: true });
   await page.locator("#fix-btn").click();
-  await expect(list.getByRole("checkbox")).toHaveCount(5);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(3);
+  await expect(rowBoxes(page)).toHaveCount(5);
+  await expect(ticked(page)).toHaveCount(1);
+  const comments = fixList(page).getByRole("list", { name: "Reviewer comments" }).getByRole("listitem");
+  for (const text of ["Release the lock", "Take the lock once"]) await comments.filter({ hasText: text }).getByRole("checkbox").check();
+  await expect(ticked(page)).toHaveCount(3);
   const blocker = pickFinding(page, "Take the lock once, before the loop.");
   await expect(blocker).toContainText("Blocker");
   await expect(blocker).toContainText("Not accepted yet");
@@ -840,14 +873,20 @@ test("no-fix notes: Already done points to its reply draft; a decision offers Fi
   await connect(page);
   await control("state", { own: true });
   await control("claude", { stream: "tree", fix: NOFIX });
-  // No reply draft yet, so the Fix list ticks nothing at the start.
+  // No comment has a verdict yet, so the sheet ticks both for a judge run. A tick on my own comment adds Propose for it alone.
   await page.locator("#fix-btn").click();
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  for (const text of ["Release the lock", "Take the lock once", "Note to self"]) await pickRow(page, text).getByRole("checkbox").check();
-  await list.getByRole("button", { name: "Propose fixes for 3" }).click();
+  await expect(ticked(page)).toHaveCount(2);
+  await pickRow(page, "Note to self").getByRole("checkbox").check();
+  await expect(list.getByRole("button", { name: "Judge 2 comments" })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
+  // The notes need one fix run on comments without a verdict. The sheet judges such comments first, so the API starts the run.
+  await startFix(page, [LOCK, LOOP, OWN]);
   await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  // Propose opened the threads of its run. The API start does not, so the test opens them.
+  for (const id of [LOCK, LOOP, OWN]) await openThread(page, id);
 
   // Already done: the label, the reason, and a pointer to the reply draft. The card never repeats the answer.
   const lock = fixCard(page, LOCK);
@@ -890,12 +929,15 @@ test("no-fix notes: Already done points to its reply draft; a decision offers Fi
   await expect(own).toContainText("Open a terminal in your clone of PROJ1/sample-repo-4, run claude, and paste.");
   expect((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n")).toContain(`Comment ${OWN} by `);
 
-  // The Fix list shows each outcome, and a no-fix row starts unticked.
+  // Screen 1 shows each outcome, and a no-fix row starts unticked. The notes give verdicts, so the sheet opens on the Verdicts screen.
   await page.locator("#fix-btn").click();
+  await expect(verdictRow(page, LOCK)).toContainText("Already done");
+  await expect(verdictRow(page, LOOP)).toContainText("Needs your decision");
+  await list.getByRole("button", { name: "Judge more comments" }).click();
   await expect(pickRow(page, "Release the lock")).toContainText("Already done");
   await expect(pickRow(page, "Take the lock once")).toContainText("Needs your decision");
   await expect(pickRow(page, "Note to self")).toContainText("Needs your decision");
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(ticked(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
 
@@ -971,6 +1013,7 @@ test("Don't fix with a reason drafts Won't fix and folds the proposal; a reload 
   await card.getByRole("button", { name: "Go to the draft" }).click();
   await expect(draft(page, LOCK)).toBeFocused();
   await page.locator("#fix-btn").click();
+  await fixList(page).getByRole("button", { name: "Judge more comments" }).click();
   await expect(pickRow(page, "Release the lock")).toContainText("Declined");
   await expect(pickRow(page, "Release the lock").getByRole("checkbox")).not.toBeChecked();
   await page.keyboard.press("Escape");

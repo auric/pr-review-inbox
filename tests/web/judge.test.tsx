@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/judge-comments.md WP-CE3: the pure rules and the static markup of the Judge comments sheet. The rows of the Verdicts
+// screen with their verdict, proof, and default choice (criterion 4), the batch buttons with "Fix anyway" in one run and the reason of a
+// push-back on a valid comment (criterion 7), an out-of-date row (criterion 10), the "Judge with" options (criterion 11), the header
+// entry (criterion 13), the chain state, and the picked items that a session run left out.
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { CommentDto, FixDto, FixEditDto, JudgeChainDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
+import type { FixNote, ReplyPayload } from "../../src/shared/review";
+import {
+  chainText,
+  chainView,
+  judgeBatch,
+  judgeEntry,
+  judgeReason,
+  judgeRows,
+  judgeWith,
+  needsReason,
+  OVER_LIMIT,
+  overLimit,
+  sessionGroups,
+} from "../../src/web/fix/judge";
+import { buildThreads } from "../../src/web/pr/threads";
+
+// src/web/api.ts reads the session token from the page when it loads. The components import it, so they load under this stub.
+const g = globalThis as { document?: unknown };
+const stub = g.document === undefined;
+if (stub) g.document = { querySelector: () => null };
+const { JudgeWithField } = await import("../../src/web/fix/FixPicker");
+const { JudgeButton, VerdictRow } = await import("../../src/web/fix/Verdicts");
+if (stub) delete g.document;
+
+console.log(`judge.test.tsx imported from ${Bun.resolveSync("../../src/web/fix/judge", import.meta.dir)}`);
+
+const ME = "jdoe";
+const comment = (id: number, o: Partial<CommentDto> = {}): CommentDto => ({
+  id,
+  version: 0,
+  parentId: null,
+  rootId: id,
+  authorSlug: "asmith",
+  authorName: "Alex Smith",
+  authorLogin: "asmith",
+  text: `Point ${id}.`,
+  anchor: null,
+  threadResolved: false,
+  createdAt: id,
+  updatedAt: id,
+  unread: false,
+  deleted: false,
+  ...o,
+});
+const build = (cs: CommentDto[]) => buildThreads(cs, new Set(), ME, { role: "AUTHOR", authorSlug: ME, authorName: "Jordan Doe" });
+// A current draft that answers the newest message of its thread (replyTo: the root), so it is not out of date.
+const reply = (thread: number, p: Partial<ReplyPayload> = {}, o: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
+  id: thread + 1000,
+  run: 1,
+  kind: "reply",
+  body: `Reply ${thread}.`,
+  payload: {
+    thread,
+    action: "reply",
+    body: `Reply ${thread}.`,
+    reason: `Reason ${thread}.`,
+    evidenceStatus: "code",
+    replyTo: thread,
+    ...p,
+  },
+  anchor: null,
+  status: "new",
+  revision: 1,
+  edited: false,
+  ...o,
+});
+const found = (line: number) => ({ path: "src/cache/flush.ts", line, quote: "lock.release();", found: true });
+const missing = { path: "src/cache/flush.ts", line: 9, quote: "nothing like this", found: false };
+const run = (id: number, o: Partial<RunDto> = {}): RunDto => ({
+  id,
+  pr: 7,
+  kind: "reply",
+  profile: "general",
+  profileName: "General",
+  explain: false,
+  note: "",
+  status: "completed",
+  errorKind: null,
+  errorText: null,
+  sourceHead: "a".repeat(40),
+  targetHead: "b".repeat(40),
+  mergeBase: "c".repeat(40),
+  via: "pull-request-ref",
+  sessionId: null,
+  cliVersion: "2.1.295",
+  model: "m",
+  effort: null,
+  effortDefault: null,
+  effortNow: false,
+  usage: null,
+  summary: null,
+  startedAt: 1_000,
+  finishedAt: 2_000,
+  stale: null,
+  hasRaw: true,
+  since: null,
+  question: null,
+  findings: 0,
+  ...o,
+});
+const edit = (id: number, thread: number): FixEditDto => ({ id, thread, path: `src/${id}.ts`, added: 1, removed: 1, rows: [] });
+const note = (thread: number, o: Partial<FixNote> = {}): FixNote => ({
+  thread,
+  fixed: true,
+  reason: `Fixed ${thread}.`,
+  why: null,
+  reply: "",
+  ...o,
+});
+const fixRun = (id: number, o: Partial<FixDto> = {}): FixDto => ({
+  run: run(id, { kind: "fix" }),
+  threads: [],
+  edits: [],
+  commits: [],
+  ...o,
+});
+
+// Reviewer threads 10 to 16, my own thread 20, and a resolved thread 30.
+const threads = build([
+  comment(10),
+  comment(11),
+  comment(12),
+  comment(13),
+  comment(14),
+  comment(15),
+  comment(16),
+  comment(20, { authorSlug: ME, authorName: "Jordan Doe", authorLogin: ME }),
+  comment(30, { threadResolved: true }),
+]);
+const replies = [
+  reply(10, { judgement: "valid", proof: found(5) }),
+  reply(11, { judgement: "invalid", proof: found(5) }),
+  reply(12, { judgement: "invalid", verdict: "already", proof: missing }),
+  reply(13, { judgement: null, verdict: "decision", proof: null }),
+  reply(14, { judgement: "question" }),
+  // Out of date: a newer message came after the draft.
+  reply(15, { judgement: "valid", replyTo: 1 }),
+  reply(20, { judgement: "settled" }),
+];
+const rowsOf = (o: { fixes?: FixDto[]; chain?: Parameters<typeof judgeRows>[0]["chain"] } = {}) =>
+  judgeRows({ threads, replies, fixes: o.fixes, chain: o.chain ?? null });
+
+describe("the Verdicts rows", () => {
+  test("one row per reviewer comment with a verdict; your own and resolved threads are absent; 16 has none yet", () => {
+    const { rows, need } = rowsOf();
+    expect(rows.map((r) => r.thread).sort()).toEqual([10, 11, 12, 13, 14, 15]);
+    // N: no verdict yet (16), or an out-of-date one (15).
+    expect(need.sort()).toEqual([15, 16]);
+  });
+
+  test("criterion 4: a missing quote shows Proof not found and has no default choice; a found quote preselects Push back", () => {
+    const by = new Map(rowsOf().rows.map((r) => [r.thread, r]));
+    expect(by.get(12)).toMatchObject({ verdict: "already", proof: "missing", at: null, choice: null });
+    expect(by.get(11)).toMatchObject({ verdict: "invalid", proof: "found", at: "src/cache/flush.ts:5", choice: "pushback" });
+    expect(by.get(10)).toMatchObject({ verdict: "valid", choice: "fix", reason: "Reason 10." });
+    // Needs your decision preselects nothing. A question preselects Reply only. Without a proof field (switch off) nothing is pushed back.
+    expect(by.get(13)).toMatchObject({ verdict: "decision", choice: null });
+    expect(by.get(14)).toMatchObject({ verdict: "question", proof: null, choice: "reply" });
+    const html = renderToStaticMarkup(
+      <ul>
+        <VerdictRow r={by.get(12) as never} choice={null} open={false} onChoice={() => {}} onOpen={() => {}} />
+      </ul>,
+    );
+    expect(html).toContain("Proof not found");
+    expect(html).toContain("Already done");
+    expect(html).not.toContain('aria-pressed="true"');
+    const pushed = renderToStaticMarkup(
+      <ul>
+        <VerdictRow r={by.get(11) as never} choice="pushback" open={false} onChoice={() => {}} onOpen={() => {}} />
+      </ul>,
+    );
+    expect(pushed.replace(/<[^>]+>/g, "")).toContain("Quote found at src/cache/flush.ts:5");
+    expect(pushed).toMatch(/aria-pressed="true"[^>]*>Push back</);
+  });
+
+  test("a fix note with edits keeps the reply verdict; a no-fix note gives its own verdict and proof", () => {
+    const fixes = [
+      fixRun(50, {
+        threads: [note(10), note(16, { fixed: false, why: "scope", proof: found(3) })],
+        edits: [edit(1, 10)],
+      }),
+    ];
+    const nofix = reply(16, { judgement: "invalid", origin: "nofix" }, { run: 50 });
+    const { rows, need } = judgeRows({ threads, replies: [...replies, nofix], fixes, chain: null });
+    const by = new Map(rows.map((r) => [r.thread, r]));
+    expect(by.get(10)).toMatchObject({ verdict: "valid", edits: 1, fix: 50, outcome: "Fix proposed", choice: "fix" });
+    expect(by.get(16)).toMatchObject({ verdict: "scope", proof: "found", at: "src/cache/flush.ts:3", choice: "pushback" });
+    expect(need).toEqual([15]);
+  });
+
+  test("a no-fix note without a verdict word keeps its row in its own state, with no choice and no batch button", () => {
+    const fixes = [fixRun(51, { threads: [note(16, { fixed: false, why: "dropped" })] })];
+    const { rows, need } = judgeRows({ threads, replies, fixes, chain: null });
+    const r = rows.find((x) => x.thread === 16);
+    expect(r).toMatchObject({ verdict: null, choice: null, item: { state: "dropped" } });
+    expect(need).not.toContain(16);
+    const b = judgeBatch(rows, new Map([[16, "fix" as const]]));
+    expect([...b.propose, ...b.apply]).not.toContain(16);
+  });
+
+  test("Code changed: the row can be judged again, but it does not count in N", () => {
+    const moved = build([comment(10, { orphanedAt: 500 })]);
+    const draft = reply(10, { judgement: "valid" }, { drafted: { kind: "reply", startedAt: 100, finishedAt: 200, head: "a".repeat(40) } });
+    const { rows, need, again } = judgeRows({ threads: moved, replies: [draft], fixes: undefined, chain: null, prHead: "d".repeat(40) });
+    expect(rows[0]).toMatchObject({ code: true, stale: false, item: { markers: ["code"] } });
+    expect(need).toEqual([]);
+    expect(again).toEqual([10]);
+  });
+});
+
+describe("the batch buttons", () => {
+  test("criterion 7: Fix on two refused rows starts one run with Fix anyway; a valid Fix row joins it", () => {
+    const { rows } = rowsOf();
+    const picks = new Map([
+      [11, "fix" as const],
+      [13, "fix" as const],
+    ]);
+    const b = judgeBatch(rows, picks);
+    expect(b.propose.sort()).toEqual([10, 11, 13]);
+    expect(b.anyway).toBe(true);
+    // Without a refused row, the run is a plain fix run.
+    expect(judgeBatch(rows, new Map()).anyway).toBe(false);
+  });
+
+  test("criterion 7: Push back on a valid comment needs the reason first; its Won't fix draft then joins Accept", () => {
+    const { rows } = rowsOf();
+    const valid = rows.find((r) => r.thread === 10);
+    expect(valid && needsReason(valid, "pushback")).toBe(true);
+    expect(judgeBatch(rows, new Map([[10, "pushback" as const]])).accept.map((d) => d.id)).not.toContain(1010);
+    // fix-routes.ts decline: the "Won't fix" draft replaces the draft with the verdict, and it has no verdict of its own.
+    const declined = reply(
+      10,
+      { judgement: null, origin: "nofix", reason: "You declined the fix.", declined: { run: 50 } },
+      { run: 50, body: "Won't fix: on purpose." },
+    );
+    const fixes = [fixRun(50, { threads: [note(10, { declined: { reason: "On purpose.", draft: 1010 } })], edits: [edit(1, 10)] })];
+    const after = judgeRows({ threads, replies: [declined, ...replies.slice(1)], fixes, chain: null }).rows;
+    const wont = after.find((r) => r.thread === 10);
+    expect(wont).toMatchObject({ choice: "pushback", done: true, item: { state: "wont" } });
+    expect(judgeBatch(after, new Map()).accept.map((d) => d.id)).toContain(1010);
+    // Won't fix has only Accept (section 5), so the row locks its choice. It stays on the screen after Accept and after the post.
+    const locked = renderToStaticMarkup(
+      <ul>
+        <VerdictRow r={wont as never} choice="pushback" open={false} onChoice={() => {}} onOpen={() => {}} />
+      </ul>,
+    );
+    expect(locked).toMatch(/aria-pressed="true"[^>]*>Push back</);
+    expect(locked.match(/<button[^>]*aria-pressed[^>]*>/g)?.every((b) => b.includes("disabled"))).toBe(true);
+    for (const status of ["accepted", "posted"] as const) {
+      const later = judgeRows({ threads, replies: [{ ...declined, status }, ...replies.slice(1)], fixes, chain: null }).rows;
+      expect(later.find((r) => r.thread === 10)).toMatchObject({ choice: "pushback", declined: true });
+    }
+  });
+
+  test("Accept takes the open drafts of Push back and Reply only; Apply takes the Fix rows with edits", () => {
+    const fixes = [fixRun(50, { threads: [note(10)], edits: [edit(1, 10)] })];
+    const b = judgeBatch(rowsOf({ fixes }).rows, new Map());
+    expect(b.apply).toEqual([10]);
+    expect(b.propose).toEqual([]);
+    expect(b.accept.map((d) => d.id).sort()).toEqual([1011, 1014]);
+  });
+
+  test("criterion 10: an out-of-date row joins no batch button and counts in N", () => {
+    const { rows, need } = rowsOf();
+    const stale = rows.find((r) => r.thread === 15);
+    expect(stale).toMatchObject({ stale: true, verdict: "valid" });
+    expect(need).toContain(15);
+    const b = judgeBatch(rows, new Map([[15, "fix" as const]]));
+    expect([...b.propose, ...b.apply, ...b.accept.map((d) => (d.payload as ReplyPayload).thread)]).not.toContain(15);
+  });
+
+  test("an accepted draft is in Ready to post already, so Accept leaves it out", () => {
+    const accepted = reply(14, { judgement: "question" }, { status: "accepted" });
+    const rows = judgeRows({ threads, replies: [...replies.filter((r) => r.id !== 1014), accepted], fixes: undefined, chain: null }).rows;
+    expect(judgeBatch(rows, new Map()).accept.map((d) => d.id)).toEqual([1011]);
+  });
+});
+
+describe("the chain", () => {
+  const chain = (o: Partial<JudgeChainDto> = {}): JudgeChainDto => ({
+    threads: [10, 16],
+    fix: true,
+    state: "done",
+    runs: { second: 61, fix: null },
+    notJudged: [{ thread: 16, reason: "the second run gave no verdict." }],
+    stopped: null,
+    ...o,
+  });
+
+  test("the started judge run shows as judging before GET runs lists it; its rows wait", () => {
+    const v = chainView([], { run: 60, threads: [10, 16] });
+    expect(v).toMatchObject({ root: 60, threads: [10, 16], running: "judge", failed: null });
+    expect(chainText(v)).toBe("Judging 2 comments…");
+    const rows = rowsOf({ chain: v }).rows;
+    expect(rows.find((r) => r.thread === 16)).toMatchObject({ judging: true, choice: null, notJudged: null });
+  });
+
+  test("criterion 5 in the UI: a thread without a verdict after the second pass reads Not judged with the reason", () => {
+    const runs = [
+      run(61, { summary: { summary: "", coverage: NO_COVERAGE, risks: [], dropped: [], judge: { root: 60, step: "second" } } }),
+      judgeRun(chain()),
+    ];
+    const v = chainView(runs, null);
+    expect(v).toMatchObject({ root: 60, running: null, threads: [10, 16] });
+    expect(chainText(v)).toBeNull();
+    const { rows, need } = rowsOf({ chain: v });
+    expect(rows.find((r) => r.thread === 16)).toMatchObject({ judging: false, notJudged: "the second run gave no verdict." });
+    expect(need).toContain(16);
+  });
+
+  test("a running fix step and a stopped chain give their lines", () => {
+    const fixing = [
+      run(62, { kind: "fix", status: "running", finishedAt: null, judge: { root: 60, step: "fix" } }),
+      judgeRun(chain({ state: "fixing" })),
+    ];
+    expect(chainText(chainView(fixing, null))).toBe("Proposing fixes for the valid comments…");
+    const stopped = [judgeRun(chain({ stopped: "The app stopped during the run." }))];
+    expect(chainText(chainView(stopped, null))).toBe("The app stopped during the run.");
+  });
+
+  test("a judge run that failed has no chain record: its rows read Not judged and the line names the error", () => {
+    const v = chainView([run(60, { status: "failed", summary: null, errorText: "The CLI exited with code 1." })], {
+      run: 60,
+      threads: [16],
+    });
+    expect(chainText(v)).toBe("The judge run did not finish: The CLI exited with code 1.");
+    expect(rowsOf({ chain: v }).rows.find((r) => r.thread === 16)).toMatchObject({ notJudged: "the run did not finish." });
+  });
+});
+
+describe("the entry and screen 1", () => {
+  test("criterion 13: a reviewer gets no button; a live task PR opens its Task view; your own PR opens the sheet", () => {
+    expect(judgeEntry("REVIEWER", false)).toBe("none");
+    expect(judgeEntry(null, false)).toBe("none");
+    expect(judgeEntry("AUTHOR", true)).toBe("task");
+    expect(judgeEntry("AUTHOR", false)).toBe("sheet");
+    const html = renderToStaticMarkup(<JudgeButton count={2} onClick={() => {}} />);
+    expect(html).toContain("Judge comments");
+    expect(html).toContain('aria-label="Judge comments, 2 comments without a current verdict"');
+    expect(html).toContain('aria-keyshortcuts="Shift+F"');
+    expect(html).not.toContain(">Fix<");
+  });
+
+  test("criterion 11: with the session opt-in off, Judge with offers only the app run", () => {
+    const off = judgeWith("Review", false, { id: "s1", title: "Flush lock" });
+    expect(off).toEqual([{ kind: "app", label: "PR Review Inbox run · Review" }]);
+    const html = renderToStaticMarkup(<JudgeWithField options={off} value="app" onChange={() => {}} />);
+    expect(html).toContain("PR Review Inbox run · Review");
+    expect(html).not.toContain("Your session");
+    const on = judgeWith("Review", true, { id: "s1", title: "Flush lock" });
+    expect(on.map((o) => o.label)).toEqual(["PR Review Inbox run · Review", "Your session · Flush lock"]);
+    expect(renderToStaticMarkup(<JudgeWithField options={on} value="session" onChange={() => {}} />)).toContain(
+      "Your session · Flush lock",
+    );
+  });
+
+  test("the reason under the Judge button: sync, Explain with the fix option, a busy slot, no tick, the cap, and ok", () => {
+    const base = { ticked: 2, synced: true, profile: { name: "Review", explain: false }, fix: true, busy: null as string | null };
+    const kind = (o: Partial<typeof base> & { max?: number }) => judgeReason({ ...base, ...o }).kind;
+    expect(kind({ synced: false })).toBe("sync");
+    expect(kind({ profile: { name: "Explain", explain: true } })).toBe("explain");
+    // Without the fix option, the Explain profile only judges.
+    expect(kind({ profile: { name: "Explain", explain: true }, fix: false })).toBe("ok");
+    expect(kind({ busy: "A review runs on this pull request." })).toBe("busy");
+    expect(kind({ ticked: 0 })).toBe("none");
+    expect(kind({ ticked: 26 })).toBe("many");
+    expect(kind({ ticked: 26, max: 500 })).toBe("ok");
+    expect(judgeReason(base).text).toBe(
+      "A read-only run judges each comment, then proposes edits for the valid ones. You pick what to do with each verdict. Nothing posts. Profile: Review.",
+    );
+  });
+
+  test("a session run asks the consult groups of its ticked rows; a posted finding is in the group findings", () => {
+    expect(sessionGroups({ reviewers: 2, own: [], findings: 0 })).toEqual(["reviewers"]);
+    expect(sessionGroups({ reviewers: 0, own: ["own", "posted"], findings: 0 })).toEqual(["own", "findings"]);
+    expect(sessionGroups({ reviewers: 1, own: ["posted"], findings: 0 })).toEqual(["reviewers", "findings"]);
+  });
+
+  test("a session run that left picked items out because of the size cap names them", () => {
+    expect(overLimit(["T10", "T11", "F3"], { T10: "k", F3: "k" })).toEqual(["T11"]);
+    expect(OVER_LIMIT).toBe("Not judged: over the size limit.");
+  });
+});
+
+const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
+function judgeRun(c: JudgeChainDto): RunDto {
+  return run(60, { summary: { summary: "", coverage: NO_COVERAGE, risks: [], dropped: [], judge: { root: 60, step: "judge", chain: c } } });
+}

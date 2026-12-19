@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/judge-comments.md WP-CE3: the Judge comments sheet on an own PR. F opens it with the reviewer comments ticked; one click
+// judges them and proposes fixes for the valid ones (criterion 1). A wrong comment gets "Not valid", a push-back draft with a found
+// quote, and no edit (criterion 3). "Apply 1 fix…" makes one commit, and Undo restores the clone (criterion 8). The fake Bitbucket gets
+// no write before the post confirm (criterion 9). A new message marks its row "Out of date", takes it out of the batch buttons, and
+// raises N (criterion 10). The hidden switch judge-proof is on through the settings API, as G-CE-P has not passed.
+// Runs against serve.ts only: the fake Bitbucket with the author PR 1004, a temp git remote with temp clones, and the fake CLI.
+import { execFileSync } from "node:child_process";
+import { test as base, expect, type Page } from "@playwright/test";
+import { APP_PORT, COMMIT_MS, cloneState, control, E2E_TOKEN, FAKE_URL, makeClone, openApp, posts, runStdin, writes } from "./control";
+
+const APP = `http://127.0.0.1:${APP_PORT}`;
+const TITLE = "Release the write lock after each entry";
+const PR_PATH = "/rest/api/1.0/projects/PROJ1/repos/sample-repo-4/pull-requests/1004";
+const RUN_MS = 60_000;
+// PR 1004: two general threads by the reviewer Alex. Each newest message is the root, so both wait for the author.
+const LOCK = 5000001;
+const LOOP = 5000002;
+
+const NO_COVERAGE = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
+const answer = (thread: number, o: Record<string, unknown>) => ({
+  thread,
+  action: "reply",
+  evidenceStatus: "code",
+  resolve: false,
+  resolveEvidence: "",
+  cites: [],
+  group: null,
+  ...o,
+});
+// The judge step: LOCK is valid; LOOP is wrong, because the PR takes the lock per entry on purpose. Both quotes are lines of
+// src/cache/flush.ts at the source head of PR 1004 (tests/support/review-fixture.ts FLUSH_HEAD).
+const VERDICTS = {
+  summary: "Judged 2 comments.",
+  replies: [
+    answer(LOCK, {
+      body: "Good catch. I will release the lock in a `finally` block.",
+      reason: "write() can throw before the release.",
+      judgement: "valid",
+      proof: { path: "src/cache/flush.ts", line: 5, quote: "lock.release();" },
+    }),
+    answer(LOOP, {
+      body: "The PR takes the lock per entry on purpose, so other writers can run between entries.",
+      reason: "The title of the PR asks for a lock per entry.",
+      judgement: "invalid",
+      proof: { path: "src/cache/flush.ts", line: 3, quote: "const lock = cache.lock();" },
+    }),
+  ],
+  coverage: NO_COVERAGE,
+  notes: [],
+};
+// The fix step takes only the valid thread LOCK.
+const FIX = {
+  summary: "One fix.",
+  threads: [{ thread: LOCK, fixed: true, reason: "Release the lock in a `finally` block.", proof: null }],
+  edits: [
+    {
+      thread: LOCK,
+      path: "src/cache/flush.ts",
+      old: "    write(entry);\n    lock.release();\n",
+      new: "    try {\n      write(entry);\n    } finally {\n      lock.release();\n    }\n",
+    },
+  ],
+  coverage: NO_COVERAGE,
+};
+
+const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
+  seen: [
+    async ({ context }, use) => {
+      const seen = { urls: [] as string[], logs: [] as string[] };
+      context.on("request", (r) => seen.urls.push(r.url()));
+      context.on("console", (m) => seen.logs.push(m.text()));
+      context.on("weberror", (e) => seen.logs.push(e.error().message));
+      await control("reset");
+      await use(seen);
+      expect(seen.urls.filter((u) => !u.startsWith(`${APP}/`))).toEqual([]);
+      expect(seen.logs.filter((l) => l.includes(E2E_TOKEN))).toEqual([]);
+      expect(seen.logs.filter((l) => /Content Security Policy|Content-Security-Policy/i.test(l))).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+const sheet = (page: Page) => page.getByRole("dialog", { name: "Judge comments" });
+const row = (page: Page, id: number) => sheet(page).locator(`[data-judge-row='${id}']`);
+const pick = (page: Page, list: string) => sheet(page).getByRole("list", { name: list }).getByRole("checkbox");
+const pressed = (page: Page, id: number) => row(page, id).locator("[aria-pressed='true']");
+const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
+const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ comments?$/ });
+const git = (path: string, args: string[]) => execFileSync("git", ["-C", path, ...args], { encoding: "utf8" }).trim();
+
+// Saves the token, turns on the hidden switch judge-proof of the Review profile through the settings API, and opens PR 1004.
+async function connect(page: Page) {
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  const status = await page.evaluate(async () => {
+    const headers = {
+      "X-RL-Session": document.querySelector<HTMLMetaElement>('meta[name="rl-session"]')?.content ?? "",
+      "Content-Type": "application/json",
+    };
+    const s = (await (await fetch("/api/settings", { headers })).json()) as { baseUrl: string; profiles: { variants?: string[] }[] };
+    const [first, ...rest] = s.profiles;
+    const profiles = [{ ...first, variants: [...(first?.variants ?? []), "judge-proof"] }, ...rest];
+    return (await fetch("/api/settings", { method: "PUT", headers, body: JSON.stringify({ baseUrl: s.baseUrl, profiles }) })).status;
+  });
+  expect(status).toBe(200);
+  await control("state", { author: true });
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+}
+
+// F opens the sheet with both reviewer comments ticked. Ctrl+Enter judges them; the sheet shows the Verdicts screen.
+async function judge(page: Page, fix: boolean) {
+  await page.locator("#fix-btn").focus();
+  await page.keyboard.press("Shift+F");
+  const box = sheet(page);
+  await expect(pick(page, "Reviewer comments")).toHaveCount(2);
+  await expect(pick(page, "Reviewer comments").and(page.locator(":checked"))).toHaveCount(2);
+  const start = box.getByRole("button", { name: "Judge 2 comments" });
+  await expect(start).toBeFocused();
+  await expect(box.getByText("Judge with: PR Review Inbox run · Review")).toBeVisible();
+  const option = box.getByRole("checkbox", { name: "Then propose fixes for the valid comments" });
+  await expect(option).toBeChecked();
+  if (!fix) await option.uncheck();
+  await start.focus();
+  await page.keyboard.press("Control+Enter");
+  await expect(box.locator("#judge-state")).toContainText(/Judging 2 comments…|Proposing fixes|^$/);
+  await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  if (fix) await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(row(page, LOCK)).toContainText("Valid", { timeout: RUN_MS });
+}
+
+test("one click judges both reviewer comments and proposes the valid fix; Accept and Apply; nothing reaches Bitbucket before the confirm", async ({
+  page,
+}) => {
+  await connect(page);
+  // N: both reviewer comments have no verdict yet.
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 2 comments without a current verdict");
+  await expect(page.locator("#fix-btn")).toContainText("Judge comments");
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX });
+  await judge(page, true);
+
+  // The fix step got only the valid thread.
+  await expect.poll(runStdin, { timeout: RUN_MS }).toContain(`\nFix threads: ${LOCK} (comment ${LOCK})\n`);
+  // Criterion 1 and 3: each row has one verdict with its checked quote. The valid one has a proposal and starts on Fix. The wrong one
+  // starts on Push back and has no edit.
+  await expect(row(page, LOCK)).toContainText("Quote found at src/cache/flush.ts:5");
+  await expect(row(page, LOCK)).toContainText("Fix proposed");
+  await expect(pressed(page, LOCK)).toHaveText("Fix");
+  await expect(row(page, LOOP)).toContainText("Not valid");
+  await expect(row(page, LOOP)).toContainText("Quote found at src/cache/flush.ts:3");
+  await expect(row(page, LOOP)).not.toContainText("Fix proposed");
+  await expect(pressed(page, LOOP)).toHaveText("Push back");
+  await expect(page.locator(`#t-${LOOP} [data-fix] [data-fix-edit]`)).toHaveCount(0);
+  // The open sheet hides the page from the accessibility tree, so the check reads the label.
+  await expect(page.locator("#fix-btn")).toHaveAttribute("aria-label", "Judge comments, 0 comments without a current verdict");
+
+  // Enter expands a row: the comment, the reply draft, and the edit count of its fix.
+  await row(page, LOOP)
+    .getByRole("button", { name: /^Details/ })
+    .press("Enter");
+  await expect(row(page, LOOP)).toContainText("The PR takes the lock per entry on purpose");
+
+  // Accept takes the push-back draft. It goes to Ready to post. Nothing posts.
+  const accept = sheet(page).getByRole("button", { name: "Accept 1 reply" });
+  await accept.click();
+  await expect(sheet(page).getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
+  expect(await writes()).toEqual([]);
+
+  // Criterion 8: Apply opens the apply dialog with the one edit of the Fix row. It makes one commit; Undo restores the clone.
+  const path = await makeClone(1004);
+  const before = (await cloneState(path)).head;
+  await sheet(page).getByRole("button", { name: "Apply 1 fix…" }).click();
+  const box = applyDialog(page);
+  await expect(box).toHaveAccessibleName("Apply 1 edit from 1 comment");
+  await box.getByRole("button", { name: "Set the folder" }).click();
+  const form = page.getByRole("dialog", { name: "Your clone of PROJ1/sample-repo-4" });
+  await form.getByLabel("Clone folder").fill(path);
+  await form.getByRole("button", { name: "Save folder" }).click();
+  await expect(form).toBeHidden({ timeout: COMMIT_MS });
+  await box.getByRole("button", { name: "Apply and commit" }).click();
+  await expect(box).toBeHidden({ timeout: COMMIT_MS });
+  expect(git(path, ["rev-parse", "HEAD^"])).toBe(before);
+  expect(git(path, ["diff", "--name-only", "HEAD^", "HEAD"])).toBe("src/cache/flush.ts");
+  expect(git(path, ["status", "--porcelain"])).toBe("");
+  const card = page.locator(`#t-${LOCK} [data-fix]`);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await cloneState(path)).head, { timeout: COMMIT_MS }).toBe(before);
+  expect(await writes()).toEqual([]);
+
+  // Up and Down move between the row heads. Push back on the valid row with a proposal is "Don't fix" with a reason. The focus stays
+  // in the sheet, and the "Won't fix" draft waits for its Accept.
+  await page.locator("#fix-btn").click();
+  // The sheet opens on the Verdicts screen with the focus on its primary button.
+  await expect(sheet(page).getByRole("button", { name: "Apply 1 fix…" })).toBeFocused();
+  const heads = sheet(page).locator("[data-judge-row] [data-nav='head']");
+  await expect(heads).toHaveCount(2);
+  await heads.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(heads.last()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(heads.first()).toBeFocused();
+  const lockHead = row(page, LOCK).getByRole("button", { name: /^Details/ });
+  await row(page, LOCK).getByRole("button", { name: "Push back" }).click();
+  const why = row(page, LOCK).getByLabel("Why not fix it?");
+  await expect(why).toBeFocused();
+  await why.fill("The caller releases the lock.");
+  await why.press("Control+Enter");
+  await expect(row(page, LOCK)).toContainText("Won't fix");
+  await expect(pressed(page, LOCK)).toHaveText("Push back");
+  await expect(lockHead).toBeFocused();
+  await expect(sheet(page).getByRole("button", { name: "Accept 1 reply" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  expect(await writes()).toEqual([]);
+
+  // Criterion 9: the post confirm sends exactly the accepted push-back.
+  await expect(page.getByText("Ready to post: 1 reply", { exact: true })).toBeVisible();
+  await page.locator("#post-btn").click();
+  const confirm = page.getByRole("dialog", { name: "Post 1 reply to PROJ1/sample-repo-4 #1004?" });
+  await confirm.getByRole("button", { name: "Post", exact: true }).click();
+  await expect(confirm).toBeHidden();
+  expect(await writes()).toEqual([`POST ${PR_PATH}/comments`]);
+});
+
+test("a new message marks its row Out of date, takes it out of the batch buttons, and raises N; f opens one comment", async ({ page }) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS });
+  await judge(page, false);
+  // The open sheet hides the page from the accessibility tree, so the check reads the label.
+  await expect(page.locator("#fix-btn")).toHaveAttribute("aria-label", "Judge comments, 0 comments without a current verdict");
+  const box = sheet(page);
+  await expect(box.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
+  await expect(box.getByRole("button", { name: "Accept 1 reply" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+
+  // Alex answers LOOP. Its push-back draft is out of date.
+  await posts({ answer: { parent: LOOP, text: "The PR title says per entry, but the ticket asks for one lock.", pr: 1004 } });
+  await control("state", {});
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 1 comment without a current verdict", { timeout: RUN_MS });
+  await page.locator("#fix-btn").click();
+  // N > 0 opens screen 1 with the out-of-date comment ticked. Its verdict waits on the Verdicts screen.
+  await expect(box.getByRole("button", { name: "Judge 1 comment" })).toBeVisible();
+  await box.getByRole("button", { name: /^Verdicts/ }).click();
+  await expect(row(page, LOOP)).toContainText("Out of date");
+  await expect(box.getByRole("button", { name: /^Accept \d/ })).toHaveCount(0);
+  await expect(box.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // f on the thread opens screen 1 with only that comment ticked. The out-of-date comment gets a new judge run.
+  await page.locator(`#th-${LOOP}`).click();
+  await page.keyboard.press("f");
+  await expect(pick(page, "Reviewer comments").and(page.locator(":checked"))).toHaveCount(1);
+  await expect(box.getByRole("button", { name: "Judge 1 comment" })).toBeVisible();
+  await expect(box.getByRole("button", { name: /^Propose fixes/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  // A comment with a current Valid verdict needs no new verdict, so it goes to a fix run, as in the Fix list.
+  await page.locator(`#th-${LOCK}`).click();
+  await page.keyboard.press("f");
+  await expect(box.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
+  await expect(box.getByRole("button", { name: /^Judge \d/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  expect(await writes()).toEqual([]);
+});

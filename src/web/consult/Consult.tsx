@@ -4,6 +4,8 @@
 // Session consult dialogs (docs/plans/session-consult.md parts A, C, and D). "Copy for your session" copies a validate-and-implement
 // prompt with the items of the ticked groups. "Ask your session" forks the session directly; the dialog shows what each entry of its
 // answer does and applies it after a click. In part D the session also proposes edits, and Apply adds them as fix cards. Nothing posts.
+// A run from the Judge comments sheet (docs/plans/judge-comments.md section 3) also shows the verdict and the checked quote of each row,
+// a choice per row, and the picked items that the run left out.
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, CircleStop, ClipboardCopy, History, Info, LoaderCircle, Send, Undo2, Wrench } from "lucide-react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
@@ -35,8 +37,10 @@ import {
   sessionModes,
 } from "../../shared/consult";
 import type { PrRow } from "../../shared/dto";
+import { defaultChoice, VERDICT as JUDGED, proofState, sessionVerdict } from "../../shared/outcome";
 import { dialogKeys } from "../fix/CloneDialog";
 import { fixesKey } from "../fix/data";
+import { OVER_LIMIT, overLimit } from "../fix/judge";
 import type { FixTarget } from "../fix/model";
 import { useMeta } from "../meta";
 import { agoLong } from "../pr/threads";
@@ -52,6 +56,7 @@ import {
   consultKey,
   loadGroups,
   loadMode,
+  loadPicked,
   postSessionImport,
   postUndo,
   saveGroups,
@@ -89,7 +94,7 @@ export type ConsultUi = {
   dialog: ReactNode;
 };
 
-// openFix: opens the Fix list with exactly these targets ticked.
+// openFix: opens Judge comments with exactly these targets ticked.
 export function useConsult(pr: PrRow, o: { announce: (text: string) => void; openFix: (targets: FixTarget[]) => void }): ConsultUi {
   const [open, setOpen] = useState<Open | null>(null);
   const author = pr.role === "AUTHOR";
@@ -282,14 +287,47 @@ function CopyBody({ pr, announce, onClose, finalFocus, onSession }: Body & { onS
 
 // ---------- The answer of a session run ----------
 
-// done: the rows of an applied answer.
-function PlanTable({ rows, done }: { rows: PlanRow[]; done?: boolean }) {
+// The choice of a row of a Judge comments run. on: the row is in the import. set: the user changes it.
+type RowPick = { on: (r: PlanRow) => boolean; set: (r: PlanRow, on: boolean) => void };
+
+// The verdict and the checked quote of a Judge comments row (judge-comments.md section 3).
+function JudgedCell({ r }: { r: PlanRow }) {
+  if (!r.verdict) return <>–</>;
+  const proof = proofState(r);
+  return (
+    <>
+      {JUDGED[sessionVerdict(r.verdict, r.word)]}
+      {proof && (
+        <div className="text-xs font-normal whitespace-normal text-muted-foreground">
+          {proof === "found" && r.proof ? (
+            <>
+              Quote found at{" "}
+              <code translate="no" className="font-mono [overflow-wrap:anywhere]">
+                {r.proof.path}:{r.proof.line}
+              </code>
+            </>
+          ) : (
+            "Proof not found"
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// done: the rows of an applied answer. pick: a Judge comments run, so each row shows its verdict word, its quote, and a checkbox.
+function PlanTable({ rows, done, pick }: { rows: PlanRow[]; done?: boolean; pick?: RowPick }) {
   return (
     <div className="max-h-[45dvh] overflow-auto rounded-md border">
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">What the app {done ? "did" : "does"} with each entry</caption>
         <thead className="sticky top-0 bg-popover text-xs text-muted-foreground">
           <tr>
+            {pick && (
+              <th scope="col" className="w-8 px-2 py-1.5 text-left font-semibold">
+                <span className="sr-only">Use</span>
+              </th>
+            )}
             <th scope="col" className="px-2 py-1.5 text-left font-semibold">
               Item
             </th>
@@ -304,13 +342,26 @@ function PlanTable({ rows, done }: { rows: PlanRow[]; done?: boolean }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.n} data-consult-row={r.id || r.n} data-skipped={r.act ? undefined : true} className="border-t align-top">
+              {pick && (
+                <td className="px-2 py-1.5">
+                  {r.act && (
+                    <input
+                      type="checkbox"
+                      className="m-0 mt-[3px] accent-foreground"
+                      checked={pick.on(r)}
+                      aria-label={`Use the answer for ${r.item?.label ?? r.id}`}
+                      onChange={(e) => pick.set(r, e.target.checked)}
+                    />
+                  )}
+                </td>
+              )}
               <td className="px-2 py-1.5">
                 <code translate="no" className="font-mono text-xs">
                   {r.id || `Entry ${r.n}`}
                 </code>
                 {r.item && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.item.label}</div>}
               </td>
-              <td className="px-2 py-1.5 whitespace-nowrap">{r.verdict ? VERDICT[r.verdict] : "–"}</td>
+              <td className="px-2 py-1.5 whitespace-nowrap">{pick ? <JudgedCell r={r} /> : r.verdict ? VERDICT[r.verdict] : "–"}</td>
               <td className="px-2 py-1.5 [overflow-wrap:anywhere]">
                 <span className={cn(!r.act && "text-muted-foreground")}>{r.act ? r.text : `Skipped. ${r.text}`}</span>
                 {r.reason && <div className="text-xs text-muted-foreground">Reason: {r.reason}</div>}
@@ -346,18 +397,29 @@ type Changes = { onChanged: () => void; onFix: (t: FixTarget[]) => void };
 // given: the answer of a session run (part C) with the item keys at its start. edits: part D, the count of proposed edits per item ID.
 type Given = { run: number; entries: unknown[]; snapshot: Record<string, string>; edits: Record<string, number>; title: string };
 
+// Section 3: a row starts chosen when its verdict has a default choice. A push-back without a found quote starts unchosen.
+const startsOn = (r: PlanRow) => !!r.verdict && defaultChoice(sessionVerdict(r.verdict, r.word), proofState(r)) !== null;
+
 function AnswerBody({ pr, announce, onClose, onChanged, onFix, finalFocus, given }: Body & Changes & { given: Given }) {
   const q = useConsultData(pr.id, true);
   const [done, setDone] = useState<ConsultImportDto | null>(null);
   const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const rows = q.data ? withFix(planAnswer(q.data.items, given.entries, given.snapshot), given.edits) : null;
-  const changes = rows?.filter((r) => r.act).length ?? 0;
+  // The picked items of a Judge comments run. Absent: a run from the More menu, so every row applies, as before.
+  const [picked] = useState(() => loadPicked(given.run));
+  const judged = picked !== undefined;
+  const on = (r: PlanRow) => !!r.act && (chosen.get(r.id) ?? (!judged || startsOn(r)));
+  const pick: RowPick | undefined = judged ? { on, set: (r, v) => setChosen((m) => new Map(m).set(r.id, v)) } : undefined;
+  const ids = rows?.filter(on).map((r) => r.id) ?? [];
+  const changes = ids.length;
+  const left = picked ? overLimit(picked, given.snapshot) : [];
 
   const apply = async () => {
     if (!changes || busy) return;
     setBusy(true);
     try {
-      const d = await postSessionImport(pr.id, given.run);
+      const d = await postSessionImport(pr.id, given.run, judged ? ids : undefined);
       setDone(d);
       onChanged();
       announce(`Applied. ${resultText(d)}`);
@@ -414,7 +476,7 @@ function AnswerBody({ pr, announce, onClose, onChanged, onFix, finalFocus, given
             The reply drafts wait under their threads. Accept them to put them in Ready to post.{" "}
             {done.fix
               ? "The proposed edits wait under their threads and findings. Review them, then click Apply in the bar at the bottom. Nothing is written before that."
-              : "A Fix list tick stays as the default tick."}
+              : "Its ticks stay as the default ticks in Judge comments."}
           </p>
         </>
       ) : (
@@ -426,7 +488,21 @@ function AnswerBody({ pr, announce, onClose, onChanged, onFix, finalFocus, given
               <p id="consult-plan" className="m-0 text-sm text-ink-2">
                 {plural(changes, "change")}, {rows.length - changes} skipped.
               </p>
-              {rows.length > 0 && <PlanTable rows={rows} />}
+              {rows.length > 0 && <PlanTable rows={rows} pick={pick} />}
+              {left.length > 0 && (
+                <ul aria-label="Not judged" className="m-0 grid list-none gap-0.5 p-0 text-sm">
+                  {left.map((id) => (
+                    <li key={id} data-consult-left={id}>
+                      <code translate="no" className="font-mono text-xs">
+                        {id}
+                      </code>{" "}
+                      <span className="text-ink-2">
+                        {q.data?.items.find((it) => it.id === id)?.label ?? ""} {OVER_LIMIT}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           )}
         </>
@@ -444,7 +520,7 @@ function AnswerBody({ pr, announce, onClose, onChanged, onFix, finalFocus, given
             {ticks.length > 0 && !done.fix && (
               <Button id="consult-fix" onClick={() => onFix(ticks)}>
                 <Wrench aria-hidden data-icon="inline-start" />
-                Open the Fix list ({ticks.length} ticked)
+                Open Judge comments ({ticks.length} ticked)
               </Button>
             )}
           </>

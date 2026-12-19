@@ -41,7 +41,8 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
 });
 
 const copyDialog = (page: Page) => page.getByRole("dialog", { name: "Copy for your session" });
-const fixList = (page: Page) => page.getByRole("dialog", { name: "Fix comments on your pull request" });
+// The Judge comments sheet, which grew from the Fix list (docs/plans/judge-comments.md).
+const fixList = (page: Page) => page.getByRole("dialog", { name: "Judge comments" });
 const said = (page: Page) => page.locator("p[role='status'].sr-only");
 const runRow = (page: Page) => page.locator("#runline [data-run-kind='review']");
 // The Windows clipboard gives CRLF line ends.
@@ -268,9 +269,9 @@ test("the answer of your session: the preview, Apply makes reply drafts, discard
   await expect(box.locator("#consult-result")).toHaveText(
     "Applied. Made 3 reply drafts. Discarded 1 finding. Marked 1 finding. 2 items ticked for a fix.",
   );
-  await box.getByRole("button", { name: "Open the Fix list (2 ticked)" }).click();
+  await box.getByRole("button", { name: "Open Judge comments (2 ticked)" }).click();
   const list = fixList(page);
-  await expect(list.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(list.getByRole("listitem").getByRole("checkbox", { checked: true })).toHaveCount(2);
   await expect(list.getByRole("button", { name: "Propose fixes for 2" })).toBeVisible();
   await expect(list.getByRole("listitem").filter({ hasText: "Note to self" }).getByRole("checkbox")).toBeChecked();
   await expect(list.getByRole("listitem").filter({ hasText: MINOR }).getByRole("checkbox")).toBeChecked();
@@ -288,7 +289,7 @@ test("the answer of your session: the preview, Apply makes reply drafts, discard
   await expect(drafts.locator(`[data-draft='${minor}'] [data-session-note]`)).toHaveText(
     "Your session: Valid. A throw leaves the lock held.",
   );
-  // The default ticks of the Fix list keep the accepts.
+  // The default ticks of screen 1 keep the accepts.
   await page.locator("#fix-btn").click();
   await expect(fixList(page).getByRole("listitem").filter({ hasText: "Note to self" }).getByRole("checkbox")).toBeChecked();
   await expect(fixList(page).getByRole("listitem").filter({ hasText: MINOR }).getByRole("checkbox")).toBeChecked();
@@ -304,6 +305,63 @@ test("the answer of your session: the preview, Apply makes reply drafts, discard
   await page.locator("#fix-btn").click();
   await expect(fixList(page).getByRole("button", { name: /Paste/ })).toHaveCount(0);
   await fixList(page).getByRole("button", { name: "Cancel" }).click();
+});
+
+// docs/plans/judge-comments.md section 3: "Judge with: Your session" sends only the ticked comments. Its answer shows the verdict of
+// each row, a refused row without a found quote starts unticked, and Apply sends the ticked rows only.
+test("Judge comments with your session: the ticked comments go to the session, a push-back without a quote starts unticked, and Apply takes the ticked rows only", async ({
+  page,
+}) => {
+  await connect(page);
+  await sessions();
+  await optIn(page);
+  await control("claude", {
+    stream: "session",
+    consult: {
+      answers: [
+        { id: `T${LOCK}`, verdict: "reject", reason: "The finally block is already there." },
+        { id: `T${LOOP}`, verdict: "accept", reason: "The loop takes the lock per entry." },
+      ],
+    },
+  });
+  await page.locator("#fix-btn").click();
+  const sheet = fixList(page);
+  const comments = sheet.getByRole("list", { name: "Reviewer comments" }).getByRole("checkbox");
+  // Only LOCK and LOOP go to the session.
+  for (const box of await comments.all()) await box.uncheck();
+  for (const text of ["Release the lock", "Take the lock once"])
+    await sheet
+      .getByRole("list", { name: "Reviewer comments" })
+      .getByRole("listitem")
+      .filter({ hasText: text })
+      .getByRole("checkbox")
+      .check();
+  await sheet.getByRole("radio", { name: /^Your session · / }).check();
+  await sheet.getByRole("checkbox", { name: "Then propose fixes for the valid comments" }).uncheck();
+  await expect(sheet.locator("#judge-why")).toContainText("The resume loads its whole history");
+  await sheet.getByRole("button", { name: "Judge 2 comments" }).click();
+  await expect(sheet).toBeHidden();
+
+  const box = answerDialog(page);
+  await expect(box.locator("#consult-plan")).toHaveText("1 change, 1 skipped.", { timeout: RUN_MS });
+  const use = (id: string) => box.locator(`[data-consult-row='${id}']`).getByRole("checkbox");
+  await expect(box.locator(`[data-consult-row='T${LOCK}']`)).toContainText("Not valid");
+  await expect(use(`T${LOCK}`)).not.toBeChecked();
+  await expect(use(`T${LOOP}`)).toBeChecked();
+  await expect(box.locator("[data-consult-left]")).toHaveCount(0);
+  await box.getByRole("button", { name: "Apply 1 change" }).click();
+  await expect(box.locator("#consult-result")).toHaveText("Applied. Made 1 reply draft. 1 item ticked for a fix.");
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  // The refused row was not chosen, so LOCK has no session draft.
+  await expect(page.locator(`#t-${LOCK} [data-reply-draft]`)).toHaveCount(0);
+  // The run forked the session, and its stdin names only the two ticked comments.
+  const a = await runArgv();
+  expect(a?.argv).toContain("--fork-session");
+  expect(a?.stdin).toContain(`T${LOCK}`);
+  expect(a?.stdin).toContain(`T${LOOP}`);
+  expect(a?.stdin).not.toContain(`T${INLINE}`);
+  expect(a?.stdin).not.toContain(`T${OWN}`);
 });
 
 test("Undo after Apply removes the session drafts, brings the finding back, and changes nothing on the forge", async ({ page }) => {

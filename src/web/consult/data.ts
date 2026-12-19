@@ -5,6 +5,7 @@
 // live.ts invalidates it with the PR. Storage can be off or full, so each read and write has a fallback.
 import { useQuery } from "@tanstack/react-query";
 import {
+  CONSULT_ID,
   type ConsultData,
   type ConsultGroup,
   type ConsultImportDto,
@@ -34,8 +35,9 @@ export const useConsultData = (pr: number, enabled: boolean) =>
   });
 
 // Part C: the server reads the entries and the item keys of the session run. Part D: it also adds the proposed fix of the run.
-export const postSessionImport = async (pr: number, session: number) =>
-  read<ConsultImportDto>(await api.api.prs[":id"].consult.import.$post({ ...param(pr), json: { session } }));
+// ids: the chosen rows of a Judge comments run (docs/plans/judge-comments.md section 3). Absent: every row.
+export const postSessionImport = async (pr: number, session: number, ids?: string[]) =>
+  read<ConsultImportDto>(await api.api.prs[":id"].consult.import.$post({ ...param(pr), json: { session, ...(ids && { ids }) } }));
 
 export const postUndo = async (pr: number, run: number) =>
   read<ConsultUndoDto>(await api.api.prs[":id"].consult[":run"].undo.$post({ param: { id: String(pr), run: String(run) } }));
@@ -97,5 +99,26 @@ export function loadGroups(): Set<ConsultGroup> {
 export function saveGroups(groups: ReadonlySet<ConsultGroup>) {
   try {
     localStorage.setItem(GROUPS, JSON.stringify([...groups]));
+  } catch {}
+}
+
+// docs/plans/judge-comments.md section 3: the consult IDs that Judge comments picked for a session run. The server keeps no picked
+// list, so the answer dialog finds the items that the run left out with it. The list keeps the newest 20 runs.
+const PICKED = "rl:judge-picked";
+const PICKED_RUNS = 20;
+export function loadPicked(run: number): string[] | undefined {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PICKED) ?? "[]") as unknown;
+    const hit = Array.isArray(raw) ? (raw as unknown[]).find((x) => Array.isArray(x) && x[0] === run) : undefined;
+    const ids = Array.isArray(hit) ? (hit[1] as unknown) : undefined;
+    if (Array.isArray(ids)) return ids.filter((id): id is string => typeof id === "string" && CONSULT_ID.test(id));
+  } catch {}
+  return undefined;
+}
+export function savePicked(run: number, ids: string[]) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PICKED) ?? "[]") as unknown;
+    const old = Array.isArray(raw) ? (raw as unknown[]).filter((x) => !(Array.isArray(x) && x[0] === run)) : [];
+    localStorage.setItem(PICKED, JSON.stringify([[run, ids], ...old].slice(0, PICKED_RUNS)));
   } catch {}
 }

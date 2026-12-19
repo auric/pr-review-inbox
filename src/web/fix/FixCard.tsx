@@ -181,7 +181,13 @@ function Commit({ c, target, busy, ctx }: { c: FixCommitDto; target: FixTarget; 
 const WONT_FIX = "Won't fix: ";
 
 // "Don't fix": the reason field. Ctrl+Enter declines. Esc closes the field.
-function DeclineField(props: { id: string; finding: boolean; busy: boolean; onCancel: () => void; onSubmit: (reason: string) => void }) {
+export function DeclineField(props: {
+  id: string;
+  finding: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (reason: string) => void;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [empty, setEmpty] = useState(false);
   useLayoutEffect(() => {

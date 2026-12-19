@@ -70,7 +70,7 @@ export const fixable = (it: ReviewItemDto) =>
 
 // The f key and the Fix action on one finding. null: the Fix list can tick it. Else the reason, as a toast.
 export function findingFixWhy(it: ReviewItemDto | undefined): string | null {
-  if (it?.kind !== "finding") return "Move to a finding first. F opens the Fix list.";
+  if (it?.kind !== "finding") return "Move to a finding first. F opens Judge comments.";
   if (it.status === "posted") return "This finding is posted. Fix its thread instead.";
   if (it.status === "discarded") {
     const f = it.payload.fixed;
@@ -191,7 +191,7 @@ export function fixTargets(
 
 // The f key on one thread. null: the Fix list can tick it. Else the reason, as a toast.
 export function threadFixWhy(t: ThreadModel | undefined): string | null {
-  if (!t) return "Move to a thread first. F opens the Fix list.";
+  if (!t) return "Move to a thread first. F opens Judge comments.";
   if (!t.last) return "Every message of this thread is deleted. Fix needs a live message.";
   if (t.turn === "resolved") return "This thread is resolved. Fix works only on open threads.";
   return null;

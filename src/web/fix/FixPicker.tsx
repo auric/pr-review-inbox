@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The Fix list (plan pr-view-v4 2.12, docs/plans/fix-ux.md Option A): one checkbox per open thread with a live message, and one per
-// open review finding that you did not post. "Propose fixes for K" starts one fix run with the ticked rows. Each reason that blocks
-// the run shows as text.
+// The Judge comments sheet (docs/plans/judge-comments.md section 3), which grew from the Fix list (plan pr-view-v4 2.12, fix-ux.md
+// Option A). Screen 1 lists the reviewer comments, your own threads, and the findings with a checkbox each. "Judge K comments" judges
+// the ticked comments. Your own threads and findings need no verdict, so "Propose fixes for M" starts a fix run for them. Screen 2 is
+// Verdicts.tsx. Each reason that blocks a run shows as text.
 import { Check, CircleAlert, CircleCheck, ClipboardCopy, GitCommitHorizontal, Hourglass } from "lucide-react";
-import { useRef } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
+import { VERDICT } from "../../shared/outcome";
+import { MAX_REPLY_THREADS } from "../../shared/review";
 import { Severity } from "../review/Drafts";
 import { SEVERITY } from "../review/model";
-import { JudgementChip } from "../review/ReplyDraft";
 import { dialogKeys } from "./CloneDialog";
+import type { JudgeRow, JudgeWith } from "./judge";
 import {
   cardKey,
   type FixFindingRow,
@@ -21,7 +25,6 @@ import {
   type FixReason,
   type FixRow,
   type FixTargets,
-  JUDGEMENT,
   leftOutText,
   NOTHING_TO_FIX,
   outcomeText,
@@ -51,7 +54,7 @@ function Outcome({ o }: { o: FixOutcome }) {
   );
 }
 
-// The rule of the default tick of a row (fixTargets why).
+// The rule of the default tick of a row.
 const Why = ({ id, text }: { id: string; text: string }) => (
   <span id={id} className="col-span-2 col-start-2 text-xs text-muted-foreground">
     {text}
@@ -60,9 +63,22 @@ const Why = ({ id, text }: { id: string; text: string }) => (
 
 const fixedIn = (short: string): FixOutcome => ({ label: "Fixed in", short, noFix: false });
 
-function Row({ r, ticked, onTick }: { r: FixRow; ticked: boolean; onTick: Tick }) {
+// A reviewer comment that needs a verdict starts ticked: none yet, or an out-of-date one (section 3, Entry). Your own threads keep the
+// tick rules of the Fix list. over: the comment is past the 25 comments of one run (section 4).
+function threadWhy(r: FixRow, need: boolean, over: boolean, v: JudgeRow | undefined): string {
+  if (r.badge) return r.why;
+  if (over) return `Not ticked by default: one run judges at most ${MAX_REPLY_THREADS} comments.`;
+  if (need) return v?.stale ? "Ticked by default: its verdict is out of date." : "Ticked by default: no verdict yet.";
+  const judged = v?.verdict ? VERDICT[v.verdict] : v?.outcome;
+  return judged ? `Not ticked by default: judged ${judged}. Its verdict waits on the Verdicts screen.` : "Not ticked by default.";
+}
+
+function Row(props: { r: FixRow; v: JudgeRow | undefined; need: boolean; over: boolean; ticked: boolean; onTick: Tick }) {
+  const { r, v, ticked, onTick } = props;
   const about = `fx-pick-${r.thread}-about`;
   const outcome = r.outcome ?? (r.fixed ? fixedIn(r.fixed) : null);
+  // The fix outcome comes first, as in the Fix list. Then the verdict.
+  const state = outcome ? outcomeText(outcome) : v?.verdict ? VERDICT[v.verdict] : r.badge ? null : "No verdict yet";
   return (
     <li className="border-b">
       <label className={rowBox}>
@@ -87,22 +103,30 @@ function Row({ r, ticked, onTick }: { r: FixRow; ticked: boolean; onTick: Tick }
         </span>
         {/* The description of the checkbox repeats this column for screen readers. */}
         <span aria-hidden className="justify-self-end text-xs text-muted-foreground">
-          {outcome ? <Outcome o={outcome} /> : r.judgement ? <JudgementChip j={r.judgement} /> : "No judgement yet"}
+          {outcome ? (
+            <Outcome o={outcome} />
+          ) : v?.verdict ? (
+            <Badge variant="outline" data-verdict={v.verdict}>
+              {VERDICT[v.verdict]}
+            </Badge>
+          ) : (
+            state
+          )}
         </span>
         <span id={about} className="col-span-2 col-start-2 truncate text-sm text-ink-2">
           <span className="sr-only">
-            {outcome ? `${outcomeText(outcome)}. ` : r.judgement ? `${JUDGEMENT[r.judgement]}. ` : "No judgement yet. "}
+            {state ? `${state}. ` : ""}
             {r.badge === "own" ? "Your comment. " : r.badge === "posted" ? "Posted finding. " : ""}
           </span>
           {r.text}
         </span>
-        <Why id={`${about}-why`} text={r.why} />
+        <Why id={`${about}-why`} text={threadWhy(r, props.need, props.over, v)} />
       </label>
     </li>
   );
 }
 
-// One open finding: severity, place, and state, then the title. The state explains the tick at the start.
+// One open finding: severity, place, and state, then the title.
 function FindingRow({ r, ticked, onTick }: { r: FixFindingRow; ticked: boolean; onTick: Tick }) {
   const about = `fx-pick-f${r.finding}-about`;
   const outcome = r.outcome ?? (r.fixed ? fixedIn(r.fixed) : null);
@@ -149,118 +173,228 @@ function FindingRow({ r, ticked, onTick }: { r: FixFindingRow; ticked: boolean; 
   );
 }
 
-// prKey: "PROJ/repo #id". ticks: the cardKey of each ticked row. reason: fixReason for the current ticks. starting: the POST is out.
-export function FixPicker(props: {
-  open: boolean;
-  // A shortcut key opened the list (DialogContent instant).
-  instant: boolean;
-  prKey: string;
+function Group({ title, n, first, children }: { title: string; n: number; first: boolean; children: ReactNode }) {
+  return (
+    <>
+      <h3 className={`${groupHead} ${first ? "" : "mt-3"}`}>
+        {title} <span className="font-medium">{n}</span>
+      </h3>
+      <ul aria-label={title} className="m-0 list-none border-t p-0">
+        {children}
+      </ul>
+    </>
+  );
+}
+
+// Screen 1: the rows in three groups. need: the reviewer comments that need a verdict. over: those of them past the cap of one run.
+// verdicts: the Verdicts row of each judged thread.
+export function PickBody(props: {
   targets: FixTargets;
   ticks: ReadonlySet<string>;
-  reason: FixReason;
-  starting: boolean;
+  need: ReadonlySet<number>;
+  over: ReadonlySet<number>;
+  verdicts: ReadonlyMap<number, JudgeRow>;
   onTick: Tick;
-  onPropose: () => void;
+}) {
+  const { targets, ticks } = props;
+  const reviewers = targets.rows.filter((r) => !r.badge);
+  const own = targets.rows.filter((r) => r.badge);
+  const left = leftOutText(targets);
+  if (!targets.rows.length && !targets.findings.length)
+    return (
+      <Alert role="note">
+        <CircleCheck aria-hidden />
+        <AlertTitle>{NOTHING_TO_FIX.title}</AlertTitle>
+        <AlertDescription>
+          {NOTHING_TO_FIX.text}
+          {left && ` ${left}`}
+        </AlertDescription>
+      </Alert>
+    );
+  const row = (r: FixRow) => (
+    <Row
+      key={r.thread}
+      r={r}
+      v={props.verdicts.get(r.thread)}
+      need={props.need.has(r.thread)}
+      over={props.over.has(r.thread)}
+      ticked={ticks.has(cardKey({ kind: "thread", id: r.thread }))}
+      onTick={props.onTick}
+    />
+  );
+  return (
+    <div className="grid gap-1">
+      {reviewers.length > 0 && (
+        <Group title="Reviewer comments" n={reviewers.length} first>
+          {reviewers.map(row)}
+        </Group>
+      )}
+      {own.length > 0 && (
+        <Group title="Your own threads" n={own.length} first={!reviewers.length}>
+          {own.map(row)}
+        </Group>
+      )}
+      {targets.findings.length > 0 && (
+        <Group title="Findings" n={targets.findings.length} first={!targets.rows.length}>
+          {targets.findings.map((r) => (
+            <FindingRow key={r.finding} r={r} ticked={ticks.has(cardKey({ kind: "finding", id: r.finding }))} onTick={props.onTick} />
+          ))}
+        </Group>
+      )}
+      {left && <p className="m-0 mt-1.5 text-xs text-muted-foreground">{left}</p>}
+    </div>
+  );
+}
+
+// "Judge with" (section 3). One option shows as a line; two show as radios. A session option without a session is disabled.
+export function JudgeWithField(props: { options: JudgeWith[]; value: JudgeWith["kind"]; onChange: (k: JudgeWith["kind"]) => void }) {
+  const [only] = props.options;
+  if (props.options.length === 1 && only) return <p className="m-0 text-sm text-ink-2">Judge with: {only.label}</p>;
+  return (
+    <FieldSet className="gap-0">
+      <FieldLegend variant="label">Judge with</FieldLegend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {props.options.map((o) => (
+          <label
+            key={o.kind}
+            className="inline-flex cursor-pointer items-center gap-2 py-1 text-sm has-disabled:cursor-default has-disabled:opacity-60"
+          >
+            <input
+              type="radio"
+              name="judge-with"
+              className="m-0 accent-foreground"
+              checked={props.value === o.kind}
+              disabled={o.kind === "session" && o.session === null}
+              onChange={() => props.onChange(o.kind)}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </FieldSet>
+  );
+}
+
+// A start button with its reason. whyId: the ID of the reason line. primary: the filled button, which Ctrl+Enter runs.
+type Start = {
+  id: string;
+  whyId: string;
+  text: string;
+  why: FixReason;
+  run: () => void;
+  starting: boolean;
+  primary: boolean;
+  ref?: RefObject<HTMLButtonElement | null>;
+};
+
+// Screen 1 footer: Judge with, the fix option, the reasons, and the start buttons.
+export function PickFooter(props: {
+  options: JudgeWith[];
+  with: JudgeWith["kind"];
+  onWith: (k: JudgeWith["kind"]) => void;
+  fix: boolean;
+  onFix: (on: boolean) => void;
+  starts: Start[];
+  // The count of rows on the Verdicts screen, and the switch to it.
+  verdicts: number;
+  onVerdicts: () => void;
   onClose: () => void;
-  // Closes the list and opens "Copy for your session" (docs/plans/session-consult.md part A).
   onConsult: () => void;
 }) {
-  const { targets, reason, ticks } = props;
-  const propose = useRef<HTMLButtonElement>(null);
-  const blocked = reason.kind !== "ok";
-  const { rows, findings } = targets;
-  const any = rows.length + findings.length > 0;
-  const left = leftOutText(targets);
-  const k =
-    rows.filter((r) => ticks.has(cardKey({ kind: "thread", id: r.thread }))).length +
-    findings.filter((r) => ticks.has(cardKey({ kind: "finding", id: r.finding }))).length;
-  const ReasonIcon = reason.kind === "busy" ? Hourglass : CircleAlert;
+  return (
+    <div className="grid gap-2">
+      <JudgeWithField options={props.options} value={props.with} onChange={props.onWith} />
+      <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" className="m-0 accent-foreground" checked={props.fix} onChange={(e) => props.onFix(e.target.checked)} />
+        Then propose fixes for the valid comments
+      </label>
+      {props.starts.map((s) => (
+        <p key={s.id} id={s.whyId} className="m-0 flex items-start gap-1.5 text-sm text-muted-foreground">
+          {s.why.kind !== "ok" &&
+            (s.why.kind === "busy" ? (
+              <Hourglass aria-hidden className={`${icon} mt-0.5`} />
+            ) : (
+              <CircleAlert aria-hidden className={`${icon} mt-0.5`} />
+            ))}
+          {s.why.text}
+        </p>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        {props.starts.map((s) => (
+          <Button
+            key={s.id}
+            ref={s.ref}
+            id={s.id}
+            variant={s.primary ? "default" : "outline"}
+            disabled={s.why.kind !== "ok" || s.starting}
+            focusableWhenDisabled
+            aria-describedby={s.whyId}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
+            onClick={s.run}
+          >
+            {s.text}
+          </Button>
+        ))}
+        <Button variant="outline" onClick={props.onClose}>
+          Cancel
+        </Button>
+        <span className="flex-1" />
+        {props.verdicts > 0 && (
+          <Button id="judge-verdicts" variant="ghost" size="sm" className="text-ink-2" onClick={props.onVerdicts}>
+            Verdicts ({props.verdicts})
+          </Button>
+        )}
+        <Button id="fix-consult" variant="ghost" size="sm" className="text-ink-2" onClick={props.onConsult}>
+          <ClipboardCopy aria-hidden data-icon="inline-start" />
+          Copy for your session
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// The sheet. view: screen 1 (pick) or screen 2 (verdicts). onPrimary: Ctrl+Enter. initialFocus: the primary button of the view.
+export function JudgeSheet(props: {
+  open: boolean;
+  // A shortcut key opened the sheet (DialogContent instant).
+  instant: boolean;
+  prKey: string;
+  view: "pick" | "verdicts";
+  body: ReactNode;
+  footer: ReactNode;
+  initialFocus: RefObject<HTMLButtonElement | null> | true;
+  onPrimary: () => void;
+  onClose: () => void;
+}) {
+  const close = dialogKeys(props.onClose);
   return (
     <Dialog open={props.open} onOpenChange={(on) => !on && props.onClose()}>
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[620px]"
+        className="flex flex-col sm:max-w-[680px]"
         instant={props.instant}
-        onKeyDown={dialogKeys(props.onClose)}
-        initialFocus={any && !blocked ? propose : true}
+        initialFocus={props.initialFocus}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+            e.preventDefault();
+            props.onPrimary();
+          }
+          close(e);
+        }}
       >
         <DialogHeader>
-          <DialogTitle>Fix comments on your pull request</DialogTitle>
+          <DialogTitle>Judge comments</DialogTitle>
           <DialogDescription>
-            <span translate="no">{props.prKey}</span>. Pick the points to fix. Your clone stays untouched until you Apply.
+            <span translate="no">{props.prKey}</span>.{" "}
+            {props.view === "pick"
+              ? "Pick the comments to judge. A read-only run checks each one against the code and can push back."
+              : "Pick what to do with each verdict. Your clone stays untouched until you Apply. Nothing posts before your confirm."}
           </DialogDescription>
         </DialogHeader>
-        {any ? (
-          <div className="grid gap-1">
-            {rows.length > 0 && (
-              <>
-                <h3 className={groupHead}>
-                  Open threads <span className="font-medium">{rows.length}</span>
-                </h3>
-                <ul aria-label="Open threads" className="m-0 list-none border-t p-0">
-                  {rows.map((r) => (
-                    <Row key={r.thread} r={r} ticked={ticks.has(cardKey({ kind: "thread", id: r.thread }))} onTick={props.onTick} />
-                  ))}
-                </ul>
-              </>
-            )}
-            {findings.length > 0 && (
-              <>
-                <h3 className={`${groupHead} ${rows.length ? "mt-3" : ""}`}>
-                  Review findings that you did not post <span className="font-medium">{findings.length}</span>
-                </h3>
-                <ul aria-label="Review findings that you did not post" className="m-0 list-none border-t p-0">
-                  {findings.map((r) => (
-                    <FindingRow
-                      key={r.finding}
-                      r={r}
-                      ticked={ticks.has(cardKey({ kind: "finding", id: r.finding }))}
-                      onTick={props.onTick}
-                    />
-                  ))}
-                </ul>
-              </>
-            )}
-            {left && <p className="m-0 mt-1.5 text-xs text-muted-foreground">{left}</p>}
-          </div>
-        ) : (
-          <Alert role="note">
-            <CircleCheck aria-hidden />
-            <AlertTitle>{NOTHING_TO_FIX.title}</AlertTitle>
-            <AlertDescription>
-              {NOTHING_TO_FIX.text}
-              {left && ` ${left}`}
-            </AlertDescription>
-          </Alert>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {any && (
-            <p id="fix-why" className="m-0 flex w-full items-start gap-1.5 text-sm text-muted-foreground">
-              {blocked && <ReasonIcon aria-hidden className={`${icon} mt-0.5`} />}
-              {reason.text}
-            </p>
-          )}
-          {any && (
-            <Button
-              ref={propose}
-              id="fix-propose"
-              disabled={blocked || props.starting}
-              focusableWhenDisabled
-              aria-describedby="fix-why"
-              className="aria-disabled:cursor-default aria-disabled:opacity-50"
-              onClick={props.onPropose}
-            >
-              Propose fixes for {k}
-            </Button>
-          )}
-          <Button variant="outline" onClick={props.onClose}>
-            {any ? "Cancel" : "Close"}
-          </Button>
-          <span className="flex-1" />
-          <Button id="fix-consult" variant="ghost" size="sm" className="text-ink-2" onClick={props.onConsult}>
-            <ClipboardCopy aria-hidden data-icon="inline-start" />
-            Copy for your session
-          </Button>
+        {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
+        <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain p-1">
+          {props.body}
         </div>
+        {props.footer}
       </DialogContent>
     </Dialog>
   );

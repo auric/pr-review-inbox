@@ -118,7 +118,8 @@ const DETAIL: Record<string, Effect> = {
   e: "edit",
   d: "discard",
   p: "post",
-  // Plan pr-view-v4 section 6: f fixes the current thread, F opens the Fix list. A reviewer PR gives a toast.
+  // Plan pr-view-v4 section 6 and judge-comments.md section 3: f opens Judge comments with the current thread, F opens it. A reviewer PR
+  // gives a toast.
   f: "fix",
   F: "fix-list",
   // docs/plans/review-v2/spec.md section 3.1: w opens the Explain page.
@@ -255,8 +256,8 @@ export const HELP_KEYS: { group: string; keys: { keys: string[]; second?: string
         text: "Accept, edit, or discard the current draft or question. a again undoes an accept, d again restores.",
       },
       { keys: ["p"], text: "Post the accepted items, after a confirm" },
-      { keys: ["f"], text: "Your pull request: open the Fix list with the current thread or finding ticked" },
-      { keys: ["F"], text: "Your pull request: open the Fix list" },
+      { keys: ["f"], text: "Your pull request: open Judge comments with the current thread or finding ticked" },
+      { keys: ["F"], text: "Your pull request: open Judge comments" },
       { keys: ["x"], text: "Resolve the current thread on the server, or reopen it when it is resolved" },
       { keys: ["Ctrl", "Enter"], text: "In a reply box: show the reply and its destination before it posts" },
     ],

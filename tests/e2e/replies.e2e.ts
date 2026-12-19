@@ -558,7 +558,7 @@ test("the outcome line follows the reply and the fix; a Not valid reply next to 
   // Fix in the footer of LOCK proposes one edit. The edit is ticked, so the note says that the reply and the fix disagree.
   await control("claude", { stream: "tree", fix: FIX_LOCK });
   await thread(page, LOCK).getByRole("button", { name: "Fix", exact: true }).click();
-  const list = page.getByRole("dialog", { name: "Fix comments on your pull request" });
+  const list = page.getByRole("dialog", { name: "Judge comments" });
   await list.getByRole("button", { name: "Propose fixes for 1" }).click();
   await expect(list).toBeHidden();
   const fixCard = thread(page, LOCK).locator("[data-fix]");

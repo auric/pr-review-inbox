@@ -188,15 +188,20 @@ export function useReview(
   const explainId = explainRun?.id ?? null;
 
   // ---------- Fix it (plan r3 UI-FIX) ----------
-  // useConsult comes after useFix, so the Fix list footer reads it through this ref.
+  // useConsult comes after useFix, so the Judge comments sheet reads it through these refs.
   const onConsult = useRef(() => {});
+  const onSession = useRef((_: number) => {});
   const fix = useFix(pr, {
     meta,
     hints: o.hints,
     threads: o.threads,
     replies: replies.data,
     findings: ds,
-    profile: { name: st.state.name, explain: meta.profiles.find((p) => p.id === st.state.profile)?.explain ?? false },
+    profile: {
+      id: st.state.profile,
+      name: st.state.name,
+      explain: meta.profiles.find((p) => p.id === st.state.profile)?.explain ?? false,
+    },
     busy: st.busy,
     synced: pr.synced,
     announce: o.announce,
@@ -206,11 +211,13 @@ export function useReview(
     show: o.show,
     showFindings: tr.showFindings,
     onConsult: () => onConsult.current(),
+    onSession: (run) => onSession.current(run),
     onTask: o.onTask,
   });
   onFix.current = fix.openFinding;
   const consult = useConsult(pr, { announce: o.announce, openFix: fix.openWith });
   onConsult.current = () => consult.copy("fix-btn");
+  onSession.current = (run) => consult.session("fix-btn", run);
 
   // ---------- Note suggestions and cites on the draft cards (docs/plans/review-v2/spec.md section 2.7) ----------
   const noteSend = useNoteSend(pr.id);

@@ -1,30 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Fix it on the own pull request (plan r3 UI-FIX, pr-view-v4 2.11 and 2.12, docs/plans/fix-ux.md): the Fix button and the Fix list,
-// the fix runs, the fix card of each thread and finding, the runner prompt, and the fix part of the bottom bar with the apply dialog.
+// Fix it on the own pull request (plan r3 UI-FIX, pr-view-v4 2.11 and 2.12, docs/plans/fix-ux.md): the Judge comments button and sheet
+// (docs/plans/judge-comments.md section 3), the fix runs, the fix card of each thread and finding, the runner prompt, and the fix part of
+// the bottom bar with the apply dialog.
 // The fix part shows while a fix run runs, and while an edit is ticked, as the post part shows while an item is accepted.
 import { useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, Wrench } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
+import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
 import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict } from "../../shared/dto";
+import type { Choice } from "../../shared/outcome";
+import { MAX_REPLY_THREADS } from "../../shared/review";
+import { savePicked, useSessions, useStartSession } from "../consult/data";
 import type { PromptCopy } from "../pr/Thread";
 import type { ThreadModel } from "../pr/threads";
 import { planKey } from "../publish/data";
-import { replyKey } from "../review/data";
+import { replyKey, sendItem, usePrRuns } from "../review/data";
 import { lineText, plural, shortHash } from "../review/model";
+import { sizeText } from "../review/tasks";
 import type { Focus } from "../review/useReview";
+import { usePr, useSettings } from "../shell/data";
 import { Hint, type Hints } from "../shell/Hint";
 import { failText, prKey, repoOf } from "../shell/model";
 import { ApplyDialog, type ApplyTarget } from "./ApplyDialog";
 import { CloneFolder } from "./CloneDialog";
-import { cloneKey, declineFix, fixesKey, getClone, undeclineFix, undoFix, useClone, useClones, useFixes, useStartFix } from "./data";
+import {
+  cloneKey,
+  declineFix,
+  fixesKey,
+  getClone,
+  undeclineFix,
+  undoFix,
+  useClone,
+  useClones,
+  useFixes,
+  useStartFix,
+  useStartJudge,
+} from "./data";
 import { FixCard, type FixCtx } from "./FixCard";
-import { FixPicker } from "./FixPicker";
+import { JudgeSheet, PickBody, PickFooter } from "./FixPicker";
 import { handoffText } from "./handoff";
+import { chainText, chainView, type JudgeWith, judgeBatch, judgeEntry, judgeReason, judgeRows, judgeWith, sessionGroups } from "./judge";
 import {
   type Asked,
   applyText,
@@ -34,16 +54,18 @@ import {
   fixReason,
   fixState,
   fixTargets,
+  freeEdits,
   noteDraft,
   OWN_ONLY,
   selection,
   threadFixWhy,
 } from "./model";
+import { JudgeButton, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
 const icon = "size-[15px] shrink-0";
 
 export type FixUi = {
-  // "Fix N" next to Draft replies. false on a pull request of another author.
+  // "Judge comments N" next to Draft replies. false on a pull request of another author.
   button: ReactNode;
   // The fix card of each thread, keyed by thread ID.
   cards: ReadonlyMap<number, ReactNode>;
@@ -51,16 +73,17 @@ export type FixUi = {
   findingCards: ReadonlyMap<number, ReactNode>;
   // The fix parts of the bottom bar, or false.
   bar: ReactNode;
-  // The apply dialog and the Fix list.
+  // The apply dialog and the Judge comments sheet.
   dialog: ReactNode;
   fixes: FixDto[] | undefined;
-  // Opens the Fix list. thread absent: the default ticks. A thread ID: only that thread is ticked. null: no current thread.
+  // Opens the sheet. thread absent: screen 1 with the comments that need a verdict ticked, or the Verdicts screen when none needs one.
+  // A thread ID: screen 1 with only that thread ticked. null: no current thread.
   // A pull request of another author, a resolved thread, or a thread without a live message gives a toast.
-  // key: a shortcut key opens the list, so it shows no animation.
+  // key: a shortcut key opens the sheet, so it shows no animation.
   open: (thread?: number | null, key?: boolean) => void;
-  // Opens the Fix list with only this finding ticked. A pull request of another author or a closed finding gives a toast.
+  // Opens screen 1 with only this finding ticked. A pull request of another author or a closed finding gives a toast.
   openFinding: (id: number, key?: boolean) => void;
-  // Opens the Fix list with exactly these targets ticked: the accepts of a session answer (session-consult.md part C).
+  // Opens screen 1 with exactly these targets ticked: the accepts of a session answer (session-consult.md part C).
   openWith: (targets: FixTarget[]) => void;
   // Copies the runner prompt of the thread. Call it in the click handler. Resolves to the next step, or null.
   copyPrompt: (thread: number) => Promise<PromptCopy | null>;
@@ -113,8 +136,8 @@ export function useFix(
     replies: ReviewItemDto[] | undefined;
     // The finding drafts of the newest review run, in screen order.
     findings: ReviewItemDto[];
-    // The brief profile. Each fix run uses it.
-    profile: { name: string; explain: boolean };
+    // The brief profile. Each fix run uses it, and a session run of the sheet records it.
+    profile: { id: string; name: string; explain: boolean };
     // The run-slot note (W1 or W2) of useSlots, or null.
     busy: string | null;
     // The server has the source and target head of the PR.
@@ -127,8 +150,10 @@ export function useFix(
     show: (threads: number[]) => void;
     // Opens these finding drafts, so their fix cards mount.
     showFindings: (ids: number[]) => void;
-    // "Copy for your session" in the Fix list footer.
+    // "Copy for your session" in the sheet footer.
     onConsult: () => void;
+    // A session run that the sheet started: its dialog.
+    onSession: (run: number) => void;
     // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. null: Fix works here.
     onTask: (() => void) | null;
   },
@@ -153,50 +178,163 @@ export function useFix(
   const list = fixes.data;
   const { announce, focusAfter } = o;
 
-  // ---------- The Fix list ----------
+  // ---------- The Judge comments sheet (docs/plans/judge-comments.md section 3) ----------
   const targets = useMemo(() => fixTargets(o.threads, o.replies, list, o.findings), [o.threads, o.replies, list, o.findings]);
-  // The cardKey of each ticked row while the Fix list is open. null: closed.
-  const [pick, setPick] = useState<ReadonlySet<string> | null>(null);
+  const runs = usePrRuns(pr.id).data;
+  const prHead = usePr(pr.id).data?.sourceHead ?? null;
+  // The judge run that this page started, with its ticked threads. It shows before GET runs lists it.
+  const [started, setStarted] = useState<{ run: number; threads: number[] } | null>(null);
+  const chain = useMemo(() => (author ? chainView(runs, started) : null), [author, runs, started]);
+  const judged = useMemo(
+    () => judgeRows({ threads: o.threads, replies: o.replies, fixes: list, chain, prHead }),
+    [o.threads, o.replies, list, chain, prHead],
+  );
+  const need = useMemo(() => new Set(judged.need), [judged.need]);
+  const judgeAgain = useMemo(() => new Set(judged.again), [judged.again]);
+  // Section 4: one run judges at most 25 comments, so the rest start unticked.
+  const over = useMemo(() => new Set(judged.need.slice(MAX_REPLY_THREADS)), [judged.need]);
+  const verdicts = useMemo(() => new Map(judged.rows.map((r) => [r.thread, r])), [judged.rows]);
+  // The open sheet: its screen and the cardKey of each ticked row of screen 1. null: closed.
+  const [sheet, setSheet] = useState<{ view: "pick" | "verdicts"; ticks: ReadonlySet<string> } | null>(null);
   const [keyed, setKeyed] = useState(false);
+  const [withKind, setWith] = useState<JudgeWith["kind"]>("app");
+  const [fixAfter, setFixAfter] = useState(true);
+  // Screen 2: the choice of the user per thread, and the rows with their details open.
+  const [picks, setPicks] = useState<ReadonlyMap<number, Choice | null>>(new Map());
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  const [accepting, setAccepting] = useState(false);
+  const sessionsOn = useSettings().data?.sessions === true;
+  // Criterion 11: the app reads the transcript list only with the opt-in on, while screen 1 shows.
+  const sessionList = useSessions(pr.id, author && sessionsOn && sheet?.view === "pick").data;
+  // The first session is the default of the session picker: in the clone, else the newest.
+  const session = sessionList?.sessions[0] ?? null;
+  const options = judgeWith(o.profile.name, sessionsOn, session);
+  const bySession = withKind === "session" && sessionsOn && session !== null;
+  const startJudge = useStartJudge(pr.id);
+  const startSession = useStartSession(pr.id);
+  const primary = useRef<HTMLButtonElement>(null);
+  const verdictFocus = useRef<HTMLButtonElement>(null);
+  // A switch of the screen unmounts the clicked button, so the focus goes to the primary button of the new screen.
+  const view0 = useRef<"pick" | "verdicts" | null>(null);
+  const shownView = sheet?.view ?? null;
+  useEffect(() => {
+    const was = view0.current;
+    view0.current = shownView;
+    if (!shownView || !was || was === shownView) return;
+    const to = shownView === "pick" ? primary.current : (verdictFocus.current ?? document.getElementById("judge-state"));
+    to?.focus({ preventScroll: true });
+  }, [shownView]);
+
   const tick = (kind: FixTarget["kind"], id: number) => cardKey({ kind, id });
-  const tickedThreads = pick ? targets.rows.flatMap((r) => (pick.has(tick("thread", r.thread)) ? [r.thread] : [])) : [];
-  const tickedFindings = pick ? targets.findings.flatMap((r) => (pick.has(tick("finding", r.finding)) ? [r.finding] : [])) : [];
+  const sheetTicks = sheet?.ticks ?? NO_TICKS;
+  const tickedOf = (own: boolean) =>
+    targets.rows.flatMap((r) => (!!r.badge === own && sheetTicks.has(tick("thread", r.thread)) ? [r.thread] : []));
+  const reviewerTicks = tickedOf(false);
+  const ownTicks = tickedOf(true);
+  const tickedFindings = targets.findings.flatMap((r) => (sheetTicks.has(tick("finding", r.finding)) ? [r.finding] : []));
+  // Your session judges every kind. The app run judges the reviewer comments without a current verdict. A comment with a current
+  // verdict, your own threads, and findings go to a fix run, as in the Fix list.
+  const toJudge = bySession ? reviewerTicks : reviewerTicks.filter((t) => judgeAgain.has(t));
+  const toFix = bySession ? [] : [...reviewerTicks.filter((t) => !judgeAgain.has(t)), ...ownTicks];
+  const judgeK = bySession ? reviewerTicks.length + ownTicks.length + tickedFindings.length : toJudge.length;
+  const proposeM = bySession ? 0 : toFix.length + tickedFindings.length;
   const rowCount = targets.rows.length + targets.findings.length;
-  const reason = fixReason({
-    rows: rowCount,
-    ticked: tickedThreads.length + tickedFindings.length,
+  const reason = fixReason({ rows: rowCount, ticked: proposeM, synced: o.synced, profile: o.profile, busy: o.busy });
+  const why = judgeReason({
+    ticked: judgeK,
     synced: o.synced,
     profile: o.profile,
+    fix: fixAfter && !bySession,
     busy: o.busy,
+    max: bySession ? MAX_CONSULT_ENTRIES : undefined,
   });
+  const judgeWhy =
+    bySession && session && why.kind === "ok"
+      ? {
+          kind: why.kind,
+          text: `Your session judges each item${fixAfter ? " and proposes edits for the valid ones" : ""}. The resume loads its whole history: ${sizeText(session.bytes)}, up to about ${session.tokens.toLocaleString()} tokens of your plan quota. Nothing posts.`,
+        }
+      : why;
 
-  const showList = (ticks: Iterable<string>, key: boolean) => {
+  // Criterion 13: a reviewer gets the reason, and a live task PR opens its Task view.
+  const entry = judgeEntry(pr.role, o.onTask !== null);
+  const enter = () => {
+    if (entry === "task") o.onTask?.();
+    else if (entry === "none") toast.add({ title: OWN_ONLY });
+    return entry === "sheet";
+  };
+  const showSheet = (ticks: Iterable<string>, key: boolean, view: "pick" | "verdicts" = "pick") => {
     setKeyed(key);
-    setPick(new Set(ticks));
+    setSheet({ view, ticks: new Set(ticks) });
   };
   const open = (thread?: number | null, key = false) => {
-    if (o.onTask) return o.onTask();
-    if (!author) return void toast.add({ title: OWN_ONLY });
+    if (!enter()) return;
     if (thread === undefined) {
-      const rows = targets.rows.flatMap((r) => (r.tick ? [tick("thread", r.thread)] : []));
-      return showList([...rows, ...targets.findings.flatMap((r) => (r.tick ? [tick("finding", r.finding)] : []))], key);
+      // Your own threads and findings keep the default ticks of the Fix list.
+      const rest = [
+        ...targets.rows.flatMap((r) => (r.badge && r.tick ? [tick("thread", r.thread)] : [])),
+        ...targets.findings.flatMap((r) => (r.tick ? [tick("finding", r.finding)] : [])),
+      ];
+      const first = judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t));
+      return showSheet([...first, ...rest], key, first.length || rest.length || !judged.rows.length ? "pick" : "verdicts");
     }
     const t = threads.current.find((x) => x.id === thread);
     const why = threadFixWhy(t);
     if (why !== null || !t) return void toast.add({ title: why ?? "" });
-    showList([tick("thread", t.id)], key);
+    showSheet([tick("thread", t.id)], key);
   };
   const openFinding = (id: number, key = false) => {
-    if (o.onTask) return o.onTask();
-    if (!author) return void toast.add({ title: OWN_ONLY });
+    if (!enter()) return;
     const why = findingFixWhy(findings.current.find((x) => x.id === id));
     if (why !== null) return void toast.add({ title: why });
-    showList([tick("finding", id)], key);
+    showSheet([tick("finding", id)], key);
   };
   const openWith = (targets: FixTarget[]) => {
-    if (o.onTask) return o.onTask();
-    if (!author) return void toast.add({ title: OWN_ONLY });
-    showList(targets.map(cardKey), false);
+    if (!enter()) return;
+    showSheet(targets.map(cardKey), false);
+  };
+
+  // Step 1 of the chain, or a session run with the ticked items. The sheet stays open on the Verdicts screen for an app run.
+  const judge = () => {
+    if (judgeWhy.kind !== "ok" || startJudge.isPending || startSession.isPending) return;
+    if (bySession && session) {
+      const items = [...reviewerTicks, ...ownTicks].map((t) => `T${t}`).concat(tickedFindings.map((f) => `F${f}`));
+      const groups = sessionGroups({
+        reviewers: reviewerTicks.length,
+        own: ownTicks.map((t) => targets.rows.find((r) => r.thread === t)?.badge ?? null),
+        findings: tickedFindings.length,
+      });
+      startSession.mutate(
+        { session: session.id, groups, mode: fixAfter ? "fix" : "judge", profile: o.profile.id, items },
+        {
+          onSuccess: (r) => {
+            if ("conflict" in r) return o.slotTaken(r.conflict);
+            setSheet(null);
+            savePicked(r.run.id, items);
+            announce(`Asked ${session.title ?? "your session"} about ${plural(items.length, "item")}.`);
+            o.onSession(r.run.id);
+          },
+          onError: (e) => toast.add({ title: "The session was not asked", description: failText(e) }),
+        },
+      );
+      return;
+    }
+    const threads = toJudge;
+    startJudge.mutate(
+      { threads, fix: fixAfter },
+      {
+        onSuccess: (r) => {
+          if ("conflict" in r) return o.slotTaken(r.conflict);
+          setStarted({ run: r.run.id, threads });
+          // The new verdicts bring their own default choices.
+          setPicks((m) => new Map([...m].filter(([t]) => !threads.includes(t))));
+          setSheet((s) => s && { ...s, view: "verdicts" });
+          announce(`Judging ${plural(threads.length, "comment")}.`);
+          focusAfter({ id: "judge-state", block: "nearest", flash: false });
+        },
+        onError: (e) => toast.add({ title: "The judge run did not start", description: failText(e) }),
+      },
+    );
   };
 
   // focus: the element that takes the focus after the start, or null. anyway: "Fix anyway" for the one target.
@@ -209,7 +347,7 @@ export function useFix(
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
           setAsked({ run: r.run.id, threads: ts, findings: fs });
-          setPick(null);
+          setSheet(null);
           o.show(ts);
           o.showFindings(fs);
           void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
@@ -220,11 +358,12 @@ export function useFix(
       },
     );
   };
+  // Screen 1: the ticked rows that need no new verdict go to a fix run.
   const propose = () => {
     if (reason.kind !== "ok" || start.isPending) return;
-    runFor(tickedThreads, tickedFindings);
+    runFor(toFix, tickedFindings);
   };
-  // Fix again and Fix anyway on a card: the same checks as the Fix list with one ticked row.
+  // Fix again and Fix anyway on a card: the same checks as screen 1 with one ticked row.
   const again = (t: FixTarget, anyway = false) => {
     if (start.isPending) return;
     const why = fixReason({ rows: rowCount, ticked: 1, synced: o.synced, profile: o.profile, busy: o.busy });
@@ -286,7 +425,8 @@ export function useFix(
   };
 
   // "Don't fix" with a reason, or its undo with reason null. The card keeps the focus, so a keyboard user stays at the outcome.
-  const decline = async (t: FixTarget, run: number, reason: string | null) => {
+  // focus: the element that takes the focus after it. The Verdicts screen keeps the focus in its row.
+  const decline = async (t: FixTarget, run: number, reason: string | null, focus = `fx-${cardKey(t)}`) => {
     const key = cardKey(t);
     if (declining.has(key)) return false;
     setDeclining((s) => new Set(s).add(key));
@@ -301,7 +441,7 @@ export function useFix(
             ? "Declined. A “Won't fix” reply draft is in the thread."
             : "Declined. The finding is discarded.",
       );
-      focusAfter({ id: `fx-${key}`, block: "nearest", flash: false });
+      focusAfter({ id: focus, block: "nearest", flash: false });
       return true;
     } catch (e) {
       toast.add({ title: reason === null ? "The undo did not run" : "The decline did not save", description: failText(e) });
@@ -442,30 +582,200 @@ export function useFix(
     </>
   );
 
+  // ---------- Screen 2: the batch actions ----------
+  const batch = judgeBatch(judged.rows, picks);
+  // One commit holds the edits of one fix run, so Apply takes the newest run of the Fix rows.
+  const applyRun = list?.find((f) => batch.apply.some((t) => verdicts.get(t)?.fix === f.run.id)) ?? null;
+  const applyThreads = applyRun ? batch.apply.filter((t) => verdicts.get(t)?.fix === applyRun.run.id) : [];
+  const shown = { ...batch, apply: applyThreads };
+  const proposeChosen = () => {
+    if (start.isPending || o.busy || !batch.propose.length) return;
+    runFor(batch.propose, [], null, batch.anyway);
+  };
+  const applyChosen = () => {
+    if (!applyRun) return;
+    // The edit ticks of the cards count, as in the bar: an unticked edit stays out. An untouched edit of an older run is unticked.
+    const newest = applyRun === list?.[0];
+    const edits = freeEdits(applyRun).filter(
+      (e) => e.thread !== undefined && applyThreads.includes(e.thread) && (ticks.get(e.id) ?? newest),
+    );
+    if (!edits.length) return void toast.add({ title: "Each edit of these comments is unticked. Tick an edit under its thread first." });
+    const first = edits[0]?.thread;
+    setSheet(null);
+    focusTo.current = null;
+    setTarget({
+      run: applyRun.run.id,
+      edits: edits.map((e) => e.id),
+      threads: applyThreads,
+      findings: [],
+      first: first === undefined ? null : { kind: "thread", id: first },
+    });
+  };
+  const acceptChosen = async () => {
+    if (accepting || !batch.accept.length) return;
+    setAccepting(true);
+    let done = 0;
+    try {
+      for (const it of batch.accept) {
+        const r = await sendItem(it.id, { action: "accept", revision: it.revision });
+        if ("item" in r) done++;
+      }
+    } catch (e) {
+      toast.add({ title: "Some replies were not accepted", description: failText(e) });
+    } finally {
+      setAccepting(false);
+      void qc.invalidateQueries({ queryKey: replyKey(pr.id) });
+      void qc.invalidateQueries({ queryKey: planKey(pr.id) });
+    }
+    const left = batch.accept.length - done;
+    announce(
+      left
+        ? `Accepted ${plural(done, "reply", "replies")}. ${plural(left, "draft")} changed in another page. Check them in the threads.`
+        : `Accepted ${plural(done, "reply", "replies")}. They post only after your confirm.`,
+    );
+  };
+  const rowActs = {
+    onDecline: (r: { thread: number }, run: number, reason: string) =>
+      void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
+        if (ok) setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
+      }),
+    onShow: (r: { thread: number }) => {
+      setSheet(null);
+      o.show([r.thread]);
+      focusAfter({ id: `t-${r.thread}`, block: "start", flash: true });
+    },
+  };
+  const declineKeys = new Set([...declining].flatMap((k) => (k.startsWith("f") ? [] : [Number(k)])));
+
+  // Screen 1 start buttons: Judge for the reviewer comments, Propose fixes for your own threads and findings. The first one with rows
+  // is the primary.
+  const starts = [
+    ...(judgeK > 0 || proposeM === 0
+      ? [
+          {
+            id: "judge-start",
+            whyId: "judge-why",
+            text: `Judge ${plural(judgeK, "comment")}`,
+            why: judgeWhy,
+            run: judge,
+            starting: startJudge.isPending || startSession.isPending,
+            primary: true,
+          },
+        ]
+      : []),
+    ...(proposeM > 0
+      ? [
+          {
+            id: "fix-propose",
+            whyId: "fix-why",
+            text: `Propose fixes for ${proposeM}`,
+            why: reason,
+            run: propose,
+            starting: start.isPending,
+            primary: judgeK === 0,
+          },
+        ]
+      : []),
+  ].map((x) => ({ ...x, ref: x.primary ? primary : undefined }));
+  const view = sheet?.view ?? "pick";
+  const onPrimary = () => {
+    if (view === "pick") return (starts.find((x) => x.primary) ?? starts[0])?.run();
+    if (shown.propose.length) return proposeChosen();
+    if (shown.apply.length) return applyChosen();
+    if (shown.accept.length) void acceptChosen();
+  };
+  const toggle = (key: string, on: boolean) =>
+    setSheet((p) => {
+      if (!p) return p;
+      const out = new Set(p.ticks);
+      if (on) out.add(key);
+      else out.delete(key);
+      return { ...p, ticks: out };
+    });
+
   const dialog = author && (
     <>
-      <FixPicker
-        open={pick !== null}
+      <JudgeSheet
+        open={sheet !== null}
         instant={keyed}
         prKey={prKey(pr)}
-        targets={targets}
-        ticks={pick ?? NO_TICKS}
-        reason={reason}
-        starting={start.isPending}
-        onTick={(key, on) =>
-          setPick((p) => {
-            const out = new Set(p);
-            if (on) out.add(key);
-            else out.delete(key);
-            return out;
-          })
+        view={view}
+        initialFocus={view === "pick" ? primary : verdictFocus}
+        onPrimary={onPrimary}
+        onClose={() => setSheet(null)}
+        body={
+          view === "pick" ? (
+            <PickBody targets={targets} ticks={sheetTicks} need={need} over={over} verdicts={verdicts} onTick={toggle} />
+          ) : (
+            <VerdictsBody
+              rows={judged.rows}
+              picks={picks}
+              open={opened}
+              state={chainText(chain)}
+              onChoice={(t, c) => setPicks((m) => new Map(m).set(t, c))}
+              onOpen={(t) =>
+                setOpened((s) => {
+                  const out = new Set(s);
+                  if (!out.delete(t)) out.add(t);
+                  return out;
+                })
+              }
+              acts={rowActs}
+              declining={declineKeys}
+            />
+          )
         }
-        onPropose={propose}
-        onClose={() => setPick(null)}
-        onConsult={() => {
-          setPick(null);
-          o.onConsult();
-        }}
+        footer={
+          view === "pick" ? (
+            <PickFooter
+              options={options}
+              with={bySession ? "session" : "app"}
+              onWith={setWith}
+              fix={fixAfter}
+              onFix={setFixAfter}
+              starts={starts}
+              verdicts={judged.rows.length}
+              onVerdicts={() => setSheet((p) => p && { ...p, view: "verdicts" })}
+              onClose={() => setSheet(null)}
+              onConsult={() => {
+                setSheet(null);
+                o.onConsult();
+              }}
+            />
+          ) : (
+            <VerdictsFooter
+              batch={shown}
+              busy={o.busy && `${o.busy} Propose fixes when a run ends.`}
+              starting={start.isPending}
+              onPropose={proposeChosen}
+              onApply={applyChosen}
+              onAccept={() => void acceptChosen()}
+              accepting={accepting}
+              primaryRef={verdictFocus}
+              extra={
+                <>
+                  <span className="flex-1" />
+                  <Button
+                    id="judge-more"
+                    variant="ghost"
+                    size="sm"
+                    className="text-ink-2"
+                    onClick={() =>
+                      setSheet(
+                        (p) => p && { view: "pick", ticks: new Set(judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t))) },
+                      )
+                    }
+                  >
+                    Judge more comments
+                  </Button>
+                  <Button variant="outline" onClick={() => setSheet(null)}>
+                    Close
+                  </Button>
+                </>
+              }
+            />
+          )
+        }
       />
       <ApplyDialog
         target={target}
@@ -489,24 +799,10 @@ export function useFix(
     </>
   );
 
-  const found = targets.findings.length;
   return {
-    button: author && (
-      <Hint label="Choose the threads and findings to fix. Key: F. The f key fixes the current thread or finding.">
-        <Button
-          id="fix-btn"
-          size="sm"
-          variant="outline"
-          aria-label={`Fix, ${plural(targets.rows.length, "open thread")}${found ? `, ${plural(found, "open finding")}` : ""}`}
-          aria-keyshortcuts="Shift+F"
-          onClick={() => open()}
-        >
-          <Wrench aria-hidden data-icon="inline-start" />
-          Fix
-          <span aria-hidden className="rounded-[4px] bg-sel px-1 text-xs font-semibold text-ink-2">
-            {rowCount}
-          </span>
-        </Button>
+    button: entry !== "none" && (
+      <Hint label="Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread.">
+        <JudgeButton count={need.size} onClick={() => open()} />
       </Hint>
     ),
     cards,

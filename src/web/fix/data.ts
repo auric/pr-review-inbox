@@ -75,6 +75,13 @@ export const useStartFix = (pr: number) =>
     ),
   );
 
+// POST /api/prs/:id/reply-run with judge: the judge step of a Judge comments chain (docs/plans/judge-comments.md section 9). fix: the
+// option "Then propose fixes for the valid comments".
+export const useStartJudge = (pr: number) =>
+  useStart(pr, async ({ fix, ...o }: RunStart & { threads: number[]; fix: boolean }) =>
+    started(await api.api.prs[":id"]["reply-run"].$post({ ...param(pr), json: { ...runBody(o), judge: { fix } } })),
+  );
+
 // 409 with problems: a clone check failed. 409 without problems: another refusal, such as a failed hook with the stderr tail;
 // then the edits stay staged. 502: the forge did not give the pull request, so the user can try again.
 export type CommitOutcome = { ok: FixCommitDto } | { status: 409 | 502; error: string; problems: FixConflict["problems"] };
