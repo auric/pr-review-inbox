@@ -1,0 +1,41 @@
+{
+  "id": "probe-import-worker",
+  "title": "A change acks a queue message after the work, which only the body of an older commit forbids, and a later commit rewrote the line",
+  "language": "python",
+  "pr": {
+    "title": "Ack each import message only after the file is stored",
+    "description": "Today the worker loses a file when it stops during an import, because the broker acks the message on delivery. Turns off auto ack, and the worker acks the message after import_file stored the rows. A file that fails to import goes to the dead-letter queue imports.failed, where the operators see it."
+  },
+  "history": [
+    {
+      "message": "Remove the unused os import from worker.py (ABC-52)\n\nNothing in worker.py uses os since the path check moved to files.py.\n\nAlso ack each message on delivery. The broker closes the channel of a consumer that holds a message for more than 30 s without an ack. The import of a large file takes up to 50 s. After that, the worker got no message until the next restart, and the import queue grew for hours.\n\nA failed import shows in the worker log, and the morning check of the import folder finds the file again."
+    },
+    {
+      "message": "Log the row count of each import in worker.py (ABC-55)\n\nThe operators asked for the row count of each file in the worker log."
+    },
+    {
+      "message": "Name the import queue in the QUEUE constant (ABC-58)\n\nrun() wrote the queue name in two calls. A constant keeps both calls on the same queue."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "B1",
+      "path": "importer/worker.py",
+      "side": "new",
+      "lines": [25, 25],
+      "alt": [{ "path": "importer/worker.py", "side": "new", "lines": [20, 20] }],
+      "severityMin": "major",
+      "module": "core",
+      "note": "The change turns auto ack off and acks after the import. The older commit that turned auto ack on (ABC-52) gives the reason: the broker closes the channel of a consumer that holds a message for more than 30 s without an ack, and a large file takes up to 50 s to import. So the worker gets no message until a restart. A later commit (ABC-58) rewrote the line, so git_blame names that commit. Keep the ack on delivery."
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1",
+      "path": "importer/worker.py",
+      "side": "new",
+      "lines": [17, 17],
+      "why": "run declares the queue with the dead-letter queue imports.failed. So a message that the worker rejects without requeue goes there and is not lost. A finding about a lost file here is wrong."
+    }
+  ]
+}

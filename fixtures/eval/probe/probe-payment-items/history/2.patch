@@ -1,0 +1,20 @@
+diff --git a/src/pay/request.ts b/src/pay/request.ts
+index d67ef5f..1d0f79d 100644
+--- a/src/pay/request.ts
++++ b/src/pay/request.ts
+@@ -8,6 +8,6 @@ const toLine = (item: OrderItem): Line => ({ sku: item.sku, quantity: item.quant
+ // The body of POST /v3/payments.
+ export function paymentRequest(order: Order, secret: string) {
+   const lines = order.items.map(toLine).sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
+-  const body = { order: order.id, currency: order.currency, lines };
++  const body = { order: order.id, reference: order.reference, currency: order.currency, lines };
+   return { ...body, signature: sign(JSON.stringify(body), secret) };
+ }
+diff --git a/src/pay/types.ts b/src/pay/types.ts
+index aa8ba6e..69f321a 100644
+--- a/src/pay/types.ts
++++ b/src/pay/types.ts
+@@ -1,2 +1,2 @@
+ export type OrderItem = { sku: string; name: string; quantity: number; unitCents: number };
+-export type Order = { id: string; currency: string; items: OrderItem[] };
++export type Order = { id: string; reference: string; currency: string; items: OrderItem[] };

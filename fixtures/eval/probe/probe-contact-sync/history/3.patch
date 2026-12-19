@@ -1,0 +1,33 @@
+diff --git a/crm/partner.py b/crm/partner.py
+index 5195d23..7e6e83b 100644
+--- a/crm/partner.py
++++ b/crm/partner.py
+@@ -2,6 +2,8 @@ import requests
+ 
+ from .settings import PARTNER_TOKEN, PARTNER_URL
+ 
++TIMEOUT = 10
++
+ 
+ def _session() -> requests.Session:
+     s = requests.Session()
+@@ -10,16 +12,16 @@ def _session() -> requests.Session:
+ 
+ 
+ def create_contact(contact: dict) -> str:
+-    r = _session().post(f"{PARTNER_URL}/contacts/", json=contact)
++    r = _session().post(f"{PARTNER_URL}/contacts/", json=contact, timeout=TIMEOUT)
+     r.raise_for_status()
+     return r.json()["id"]
+ 
+ 
+ def update_contact(contact_id: str, contact: dict) -> None:
+-    r = _session().post(f"{PARTNER_URL}/contacts/{contact_id}/", json=contact)
++    r = _session().post(f"{PARTNER_URL}/contacts/{contact_id}/", json=contact, timeout=TIMEOUT)
+     r.raise_for_status()
+ 
+ 
+ def delete_contact(contact_id: str) -> None:
+-    r = _session().delete(f"{PARTNER_URL}/contacts/{contact_id}/")
++    r = _session().delete(f"{PARTNER_URL}/contacts/{contact_id}/", timeout=TIMEOUT)
+     r.raise_for_status()

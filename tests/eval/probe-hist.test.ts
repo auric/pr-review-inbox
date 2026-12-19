@@ -3,13 +3,17 @@
 
 // The history cases of the probe set (docs/plans/review-v2/line-history.md WP-LH6, probe P-LH tier A): the commits that the builder
 // makes before the base, the must-find of each case, where the reason of each case can be read, and the commits of the older cases.
+// Probe P-LH2 (docs/plans/review-v2/research/line-history-probe-plan-2026-12-19.md WP-LHM1): where the review tools show its reasons.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildRepo, type EvalCase, HISTORY_DIR, loadCases, SETS } from "../../scripts/eval/cases";
 import { mustFind } from "../../scripts/eval/score";
 import { git } from "../../src/server/review/git";
+import { createGitMcp, LINE_HISTORY_TOOL } from "../../src/server/review/git-mcp";
 import { VOLUMES } from "../../src/shared/dto";
 import { scanKeys } from "../../src/shared/task";
 import { claudeStream } from "../support/review-fixture";
@@ -30,8 +34,19 @@ const temp = (name: string) => {
 };
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/cases.ts", import.meta.dir)}`);
+console.log(`Code under test: ${Bun.resolveSync("../../src/server/review/git-mcp.ts", import.meta.dir)}`);
 const cases = loadCases("all", SETS.probe);
-const hist = cases.filter((c) => c.history);
+const hist = cases.filter((c) => c.id.startsWith("probe-hist-"));
+// Probe P-LH2: each case, the file and the line at BASE that the change replaces, and terms that only the body of the reason commit
+// holds. The reason commit is the oldest history commit. The newest one rewrites each line that the reason commit wrote. The IDs name
+// no history, because the ID is the repository name of the run.
+const HIDDEN = [
+  ["probe-contact-sync", "crm/partner.py", 21, ["gateway", "redirect", "never reaches the partner"]],
+  ["probe-import-worker", "importer/worker.py", 19, ["restart", "closes the channel", "more than 30 s"]],
+  ["probe-payment-items", "src/pay/request.ts", 11, ["declines", "no reason code", "in which it stores"]],
+  ["probe-status-frames", "src/link/status.cpp", 14, ["little-endian", "256 times", "firmware"]],
+] as const;
+const hist2 = cases.filter((c) => HIDDEN.some(([id]) => id === c.id));
 const messages = (c: EvalCase) => (c.history ?? []).map((h) => h.message);
 // The texts that only a history commit of the case holds: each task key and each line of each message.
 const secrets = (c: EvalCase) => messages(c).flatMap((m) => [...scanKeys(m, 3), ...m.split("\n").filter((l) => l.trim())]);
@@ -98,7 +113,8 @@ const REASONS = [
 describe("history cases of the probe set (WP-LH6)", () => {
   test("4 cases: 3 with one must-find that each volume counts, and 1 clean case", () => {
     expect(hist.map((c) => c.id)).toEqual(REASONS.map(([id]) => id));
-    expect(cases.filter((c) => c.id.startsWith("probe-hist-"))).toEqual(hist);
+    // Only the cases of P-LH and P-LH2 have commits before the base.
+    expect(cases.filter((c) => c.history).map((c) => c.id)).toEqual([...hist, ...hist2].map((c) => c.id).sort());
     expect(hist.filter((c) => c.clean).map((c) => c.id)).toEqual(["probe-hist-search-pages"]);
     for (const c of hist) {
       const want = c.clean ? [] : ["B1"];
@@ -115,7 +131,7 @@ describe("history cases of the probe set (WP-LH6)", () => {
   });
 
   test("each history message has a subject, a body, and one task key", () => {
-    for (const c of hist)
+    for (const c of [...hist, ...hist2])
       for (const m of messages(c)) {
         const [subject, gap, ...body] = m.split("\n");
         expect({ id: c.id, subject: subject !== "", gap, body: body.join("").trim() !== "" }).toEqual({
@@ -218,55 +234,279 @@ describe("history cases of the probe set (WP-LH6)", () => {
     "a run gets no line of a history message in its prompt or its context files",
     async () => {
       const c = hist.find((x) => x.id === "probe-hist-ledger-export") as EvalCase;
-      const dir = temp("fake");
-      const record = join(dir, "calls.jsonl");
-      const scenario = join(dir, "scenario.json");
-      writeFileSync(
-        scenario,
-        JSON.stringify({
-          record,
-          auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
-          fixture: claudeStream(dir, "eval", "claude-synthetic/review-agent-tree.jsonl", {
-            summary: "Fake review.",
-            risks: [],
-            questions: [],
-            coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
-            findings: [],
-          }),
-          delayMs: 1,
+      const calls = await fakeRun([c]);
+      expect(secrets(c).filter((s) => calls.includes(s))).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+// Runs the cases once with the fake CLI and returns the record of its calls: the arguments, the prompt, the agents, the MCP config, and
+// each context file of each CLI call. The truth of each case names the defect, so it must stay out of the record.
+async function fakeRun(list: EvalCase[]) {
+  const dir = temp("fake");
+  const record = join(dir, "calls.jsonl");
+  const scenario = join(dir, "scenario.json");
+  writeFileSync(
+    scenario,
+    JSON.stringify({
+      record,
+      auth: { loggedIn: true, authMethod: "claude.ai", projectsDirectory: join(dir, "projects") },
+      fixture: claudeStream(dir, "eval", "claude-synthetic/review-agent-tree.jsonl", {
+        summary: "Fake review.",
+        risks: [],
+        questions: [],
+        coverage: { read: [], skipped: [], unavailable: [], notChecked: [] },
+        findings: [],
+      }),
+      delayMs: 1,
+    }),
+  );
+  const p = Bun.spawn(
+    [
+      process.execPath,
+      "--preload",
+      NO_REAL,
+      RUN,
+      "--set",
+      "probe",
+      "--cases",
+      list.map((c) => c.id).join(","),
+      "--out",
+      join(dir, "out"),
+      "--runner",
+      process.execPath,
+      FAKE,
+      scenario,
+    ],
+    { cwd: ROOT, env: { ...process.env, REVIEW_LOOP_DATA_DIR: temp("live") }, stdout: "pipe", stderr: "pipe", timeout: SLOW * 2 },
+  );
+  const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  expect(stderr).toBe("");
+  expect(await p.exited).toBe(0);
+  const calls = readFileSync(record, "utf8");
+  for (const c of list) {
+    expect(stdout).toContain(`${c.id} #1: completed`);
+    expect(calls).toContain(c.pr.title);
+    expect(calls).toContain(c.id);
+    const truth = [c.title, ...c.bugs.map((b) => b.note), ...c.traps.map((t) => t.why)];
+    expect({ id: c.id, leaked: truth.filter((s) => calls.includes(s)) }).toEqual({ id: c.id, leaked: [] });
+  }
+  return calls;
+}
+
+// The commits of the P-LH cases at fac163ef: id, base, head.
+const PLH_PINS = `
+probe-hist-charge-request c773073df248fa9fbdfa24d93b43e5e35f0958c1 9db1b141555436b2389476aecd81520c671ac8cf
+probe-hist-label-job 7295db2c9140cd380440a56567b907e45eeb3315 4462f2139d1b3661537db4aac7140748997cd92c
+probe-hist-ledger-export d855f87bfde03d4d332031e1ad0f4ecda77b66ab e306a4459b0ef1eef661e1b0607c1bca06158542
+probe-hist-search-pages 1f50a2a4aeea40d2a1b95d54f9df8c5ab19963fd e7f79d30e906ceb1ba2e9d33d5bbd3a7a4705628
+`
+  .trim()
+  .split("\n");
+
+const clients: Client[] = [];
+afterAll(() => Promise.all(clients.map((c) => c.close())));
+// The handlers of the review tools on the repository of a case, as a run calls them: HEAD is the head, and BASE and TARGET are main.
+const toolsOf = async (repo: Repo) => {
+  const server = createGitMcp({ gitDir: repo.url, head: repo.head, base: repo.base, target: repo.base }, { lineHistory: true });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: "probe-lh2", version: "0" });
+  await client.connect(ct);
+  clients.push(client);
+  return async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    const text = r.content[0]?.text ?? "";
+    if (r.isError) throw new Error(`${name} ${JSON.stringify(args)}: ${text}`);
+    return text;
+  };
+};
+const found = (text: string, terms: readonly string[]) => terms.filter((t) => text.toLowerCase().includes(t));
+// The full message of each commit from the root to rev, oldest first.
+const messagesOf = async (repo: Repo, rev: string) => {
+  const parts = (await out(repo, ["log", "--reverse", "--format=%x00%H%x00%B", rev])).split("\0").slice(1);
+  return parts.flatMap((h, i) => (i % 2 ? [] : [[h, (parts[i + 1] ?? "").trim()] as const]));
+};
+
+// git_show of the reason commit still shows its body. The case cuts only the direct routes to that hash.
+describe("probe P-LH2: blame and log hide the reason, and git_line_history shows it (WP-LHM1)", () => {
+  test("4 cases, each with one must-find that each volume counts, 3 or more history commits, and no second source", () => {
+    expect(hist2.map((c) => c.id)).toEqual(HIDDEN.map(([id]) => id));
+    for (const [id, path, , terms] of HIDDEN) {
+      const c = hist2.find((x) => x.id === id) as EvalCase;
+      expect({ id, clean: c.clean, bugs: c.bugs.map((b) => `${b.id} ${b.severityMin} ${b.side} ${b.path}`) }).toEqual({
+        id,
+        clean: undefined,
+        bugs: [`B1 major new ${path}`],
+      });
+      for (const v of [null, ...VOLUMES]) expect({ id, v, counted: mustFind(c, v).map((b) => b.id) }).toEqual({ id, v, counted: ["B1"] });
+      // A stack, a submodule, task text, instructions, or a thread would give the run a second source for the reason.
+      const second = [c.stack, c.submodule, c.task, c.taskSummary, c.instructions, c.threads].some((x) => x !== undefined);
+      expect({ id, second, commits: (c.history?.length ?? 0) >= 3, terms: terms.every((t) => t === t.toLowerCase()) }).toEqual({
+        id,
+        second: false,
+        commits: true,
+        terms: true,
+      });
+    }
+  });
+
+  test(
+    "each history subject has 5 or more words, names a code identifier of its own commit, and holds no reason term",
+    async () => {
+      // A code identifier: a token with "_", "::", or ".", a lower-case letter before an upper-case one, or 3 or more capitals.
+      const code = (t: string) => /_|::|\.|[a-z][A-Z]|^[A-Z]{3,}$/.test(t);
+      for (const [id, , , terms] of HIDDEN) {
+        const c = hist2.find((x) => x.id === id) as EvalCase;
+        const repo = await repoOf(c);
+        const commits = (await chain(repo, repo.base)).slice(1);
+        expect({ id, commits: commits.length }).toEqual({ id, commits: messages(c).length });
+        for (const [i, hash] of commits.entries()) {
+          const subject = (messages(c)[i] ?? "").split("\n")[0] ?? "";
+          const text = subject.replace(/ \([A-Z]+-[0-9]+\)$/, "");
+          const patch = await out(repo, ["show", "--format=", "--no-color", hash]);
+          const named = (text.match(/[A-Za-z_][A-Za-z0-9_]*(?:(?:::|\.)[A-Za-z_][A-Za-z0-9_]*)*/g) ?? []).filter(
+            (t) => code(t) && patch.includes(t),
+          );
+          expect({ id, subject, words: text.split(" ").length >= 5, named: named.length > 0, terms: found(subject, terms) }).toEqual({
+            id,
+            subject,
+            words: true,
+            named: true,
+            terms: [],
+          });
+        }
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "each reason term is in the body of the oldest history commit and nowhere else in the repository or the case texts",
+    async () => {
+      for (const [id, path, line, terms] of HIDDEN) {
+        const c = hist2.find((x) => x.id === id) as EvalCase;
+        const repo = await repoOf(c);
+        const msgs = await messagesOf(repo, repo.head);
+        const [, reason = ""] = msgs[1] ?? [];
+        const [subject = "", ...body] = reason.split("\n");
+        expect({ id, inBody: found(body.join("\n"), terms), inSubject: found(subject, terms) }).toEqual({
+          id,
+          inBody: [...terms],
+          inSubject: [],
+        });
+        expect({ id, messages: terms.map((t) => msgs.filter(([, m]) => m.toLowerCase().includes(t)).length) }).toEqual({
+          id,
+          messages: terms.map(() => 1),
+        });
+        // Each blob and each path of each commit, and each text that the run gets.
+        const objects = (await out(repo, ["rev-list", "--objects", "--all"])).split("\n");
+        const blobs = (await out(repo, ["cat-file", "--batch-check=%(objecttype) %(objectname)", "--batch-all-objects"]))
+          .split("\n")
+          .filter((l) => l.startsWith("blob "))
+          .map((l) => l.slice(5));
+        const contents = await git(["--git-dir", repo.url, "cat-file", "--batch"], { env: repo.env, stdin: `${blobs.join("\n")}\n` });
+        const dir = join(c.dir, HISTORY_DIR);
+        const corpus = [
+          contents,
+          ...objects,
+          c.id,
+          c.pr.title,
+          c.pr.description,
+          c.patch,
+          ...readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8")),
+          ...msgs.map(([, m]) => m.split("\n")[0] ?? ""),
+          ...msgs.filter(([, m]) => m !== reason).map(([, m]) => m),
+        ].join("\n");
+        // The blob texts hold the old line, so an empty read cannot pass.
+        const old = (await repo.show(repo.base, path)).split("\n")[line - 1] ?? "";
+        expect({ id, old: old.trim() !== "" && contents.includes(old), leaked: found(corpus, terms) }).toEqual({
+          id,
+          old: true,
+          leaked: [],
+        });
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "git_blame and git_log never show the reason, and git_line_history lists the reason commit with its body",
+    async () => {
+      for (const [id, path, line, terms] of HIDDEN) {
+        const c = hist2.find((x) => x.id === id) as EvalCase;
+        const [bug] = c.bugs;
+        const repo = await repoOf(c);
+        const call = await toolsOf(repo);
+        const commits = await chain(repo, repo.head);
+        const reason = commits[1] as string;
+        const later = repo.base;
+        // git_blame at BASE names the later commit for the line, and no file at BASE or HEAD has a line of the reason commit.
+        expect(await call("git_blame", { path, rev: "BASE", start_line: line, max_lines: 1 })).toStartWith(later);
+        for (const rev of ["BASE", "HEAD"]) {
+          const files = (await out(repo, ["ls-tree", "-r", "--name-only", rev === "BASE" ? repo.base : repo.head])).split("\n");
+          for (const p of files)
+            expect({ id, rev, p, reason: (await call("git_blame", { path: p, rev })).includes(reason) }).toEqual({
+              id,
+              rev,
+              p,
+              reason: false,
+            });
+        }
+        // git_log lists the reason commit with its subject only.
+        const logs = [
+          await call("git_log", {}),
+          await call("git_log", { rev: "BASE" }),
+          await call("git_log", { path }),
+          await call("git_log", { path, rev: "BASE" }),
+        ];
+        for (const [i, log] of logs.entries())
+          expect({ id, i, listed: log.includes(reason), leaked: found(log, terms) }).toEqual({ id, i, listed: true, leaked: [] });
+        // The PR commit and its diff hold no reason either.
+        for (const text of [await call("git_diff", {}), await call("git_show", { rev: "HEAD" })])
+          expect({ id, leaked: found(text, terms) }).toEqual({ id, leaked: [] });
+        // git_line_history with its defaults: the old line at BASE, and the line of the must-find at HEAD. Each list starts with a later
+        // commit and holds the reason commit with its full message.
+        const at = [
+          ["BASE", path, line, later],
+          ["HEAD", bug?.path, bug?.lines[0], repo.head],
+        ] as const;
+        for (const [rev, p, start, first] of at) {
+          const text = await call(LINE_HISTORY_TOOL, { path: p, start_line: start, rev });
+          const listed = [...text.matchAll(/^commit ([0-9a-f]{40})$/gm)].map(([, h]) => h);
+          expect({ id, rev, first: listed[0], reason: listed.includes(reason), terms: found(text, terms) }).toEqual({
+            id,
+            rev,
+            first,
+            reason: true,
+            terms: [...terms],
+          });
+        }
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "a run gets no line of a history message in its prompt or its context files",
+    async () => {
+      const calls = await fakeRun(hist2);
+      for (const c of hist2) expect({ id: c.id, leaked: secrets(c).filter((s) => calls.includes(s)) }).toEqual({ id: c.id, leaked: [] });
+    },
+    SLOW * 2,
+  );
+
+  test(
+    "the P-LH cases build the same commits as before P-LH2",
+    async () => {
+      const now = await Promise.all(
+        hist.map(async (c) => {
+          const repo = await repoOf(c);
+          return `${c.id} ${repo.base} ${repo.head}`;
         }),
       );
-      const p = Bun.spawn(
-        [
-          process.execPath,
-          "--preload",
-          NO_REAL,
-          RUN,
-          "--set",
-          "probe",
-          "--cases",
-          c.id,
-          "--out",
-          join(dir, "out"),
-          "--runner",
-          process.execPath,
-          FAKE,
-          scenario,
-        ],
-        { cwd: ROOT, env: { ...process.env, REVIEW_LOOP_DATA_DIR: temp("live") }, stdout: "pipe", stderr: "pipe", timeout: SLOW },
-      );
-      const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-      expect(stderr).toBe("");
-      expect(await p.exited).toBe(0);
-      expect(stdout).toContain(`${c.id} #1: completed`);
-      // The record holds the arguments, the prompt, the agents, the MCP config, and each context file of each CLI call.
-      const calls = readFileSync(record, "utf8");
-      expect(calls).toContain(c.pr.title);
-      expect(calls).toContain(c.id);
-      expect(secrets(c).filter((s) => calls.includes(s))).toEqual([]);
-      // The truth of the case names the defect, so it stays out too.
-      const truth = [c.title, ...c.bugs.map((b) => b.note), ...c.traps.map((t) => t.why)];
-      expect(truth.filter((s) => calls.includes(s))).toEqual([]);
+      expect(now).toEqual(PLH_PINS);
     },
     SLOW,
   );

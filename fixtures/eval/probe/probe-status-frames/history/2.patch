@@ -1,0 +1,26 @@
+diff --git a/src/link/status.cpp b/src/link/status.cpp
+index 61aa78b..cd0a964 100644
+--- a/src/link/status.cpp
++++ b/src/link/status.cpp
+@@ -15,3 +15,9 @@ std::vector<uint8_t> Status::serialize() const {
+ void sendStatus(Link& link, const Status& status) {
+   for (const auto& frame : encodeFrames(kTypeStatus, status.serialize())) link.send(frame);
+ }
++
++bool Status::empty() const {
++  for (const uint16_t c : counters)
++    if (c != 0) return false;
++  return true;
++}
+diff --git a/src/link/status.hpp b/src/link/status.hpp
+index fdc264f..802c8ff 100644
+--- a/src/link/status.hpp
++++ b/src/link/status.hpp
+@@ -12,6 +12,7 @@ struct Status {
+   static constexpr std::size_t kBytes = 62;
+   std::array<uint16_t, kBytes / 2> counters{};
+   std::vector<uint8_t> serialize() const;
++  bool empty() const;
+ };
+ 
+ void sendStatus(Link& link, const Status& status);

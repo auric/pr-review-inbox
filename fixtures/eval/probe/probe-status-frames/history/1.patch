@@ -1,0 +1,36 @@
+diff --git a/src/link/status.cpp b/src/link/status.cpp
+index a1cca6f..61aa78b 100644
+--- a/src/link/status.cpp
++++ b/src/link/status.cpp
+@@ -6,18 +6,12 @@ std::vector<uint8_t> Status::serialize() const {
+   std::vector<uint8_t> out;
+   out.reserve(kBytes);
+   for (const uint16_t c : counters) {
+-    out.push_back(static_cast<uint8_t>(c >> 8));
+     out.push_back(static_cast<uint8_t>(c & 0xff));
++    out.push_back(static_cast<uint8_t>(c >> 8));
+   }
+   return out;
+ }
+ 
+-uint32_t Status::total() const {
+-  uint32_t sum = 0;
+-  for (const uint16_t c : counters) sum += c;
+-  return sum;
+-}
+-
+ void sendStatus(Link& link, const Status& status) {
+   for (const auto& frame : encodeFrames(kTypeStatus, status.serialize())) link.send(frame);
+ }
+diff --git a/src/link/status.hpp b/src/link/status.hpp
+index 68f11ab..fdc264f 100644
+--- a/src/link/status.hpp
++++ b/src/link/status.hpp
+@@ -12,7 +12,6 @@ struct Status {
+   static constexpr std::size_t kBytes = 62;
+   std::array<uint16_t, kBytes / 2> counters{};
+   std::vector<uint8_t> serialize() const;
+-  uint32_t total() const;
+ };
+ 
+ void sendStatus(Link& link, const Status& status);

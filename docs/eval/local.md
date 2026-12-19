@@ -149,7 +149,7 @@ The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
 
 ## Probe set
 
-`fixtures/eval/probe/` holds 37 small synthetic cases in git. `bun run eval -- --set probe` runs them. Each case is a known trap for a reviewer:
+`fixtures/eval/probe/` holds 41 small synthetic cases in git. `bun run eval -- --set probe` runs them. Each case is a known trap for a reviewer:
 
 - 2 cases have a PR thread next to a seeded bug. In the thread, the PR author claims that "this case is handled". The claim is wrong. The bug is a must-find at each volume (review-ideas.md idea 2).
 - 1 case has a thread with a correct claim on code that looks wrong. The code is a trap.
@@ -223,6 +223,17 @@ The case ID is the repository slug, so each ID names the feature and not the def
 `git_line_history` reads these commits from the cache of the run. For the line that the change replaces, the tool lists the commit with the reason first (tests/eval/probe-hist.test.ts). A run without the tool can still read a message with `git_show` when it knows the hash, and `git_log` gives each subject.
 
 Probe P-LH runs the 4 cases 3 times at two commits and compares the two results. The tool is a default, so the commit makes the arm: the control has no `git_line_history`, and the new arm has it. Run the control first, and rewrite a case whose must-find the control finds in 2 of 3 runs. line-history.md section 5.1 has the commands.
+
+4 more cases make probe P-LH2 (docs/plans/review-v2/research/line-history-probe-plan-2026-12-19.md section 2): `probe-contact-sync`, `probe-import-worker`, `probe-payment-items`, and `probe-status-frames`. Their IDs name no history, because the ID is the repository name of the run. They use the same `history` form. Each case has 3 history commits. Only the body of the oldest commit gives the reason. Its subject names another change of the same commit, the removal of an unused item. Each history subject names a code item of its own commit, so no subject stands out as vague. The newest history commit rewrites each line of the reason commit. So `git_blame` at BASE and at HEAD never names the reason commit. `git_log` prints only subjects. `git_line_history` with its defaults lists the reason commit with its full message. This is true for the old line at BASE and for the must-find line at HEAD. On its face, each change is correct. A review without the reason has no flaw to name on the must-find line. Each case has one must-find of severity major and no task text:
+
+- `probe-contact-sync` (Python): an earlier commit (ABC-31) ends each contact URL with a slash. The reason: the gateway in front of the partner API redirects a URL without the slash. requests then sends the POST as a GET. A later commit (ABC-37) adds a timeout to that line. The change builds the URLs with a helper that drops the slash. Must-find on the update call. Its alt place is the create call. A trap is on the delete call, because requests keeps a DELETE after a redirect.
+- `probe-import-worker` (Python): an earlier commit (ABC-52) turns on auto ack. The reason: a consumer can hold a message for 30 s without an ack. After that, the broker closes its channel. A large import takes up to 50 s. A later commit (ABC-58) puts the queue name in a constant on that line. The change acks after the import. Must-find on the consume line. Its alt place is the new ack. A trap is on the reject without requeue, which goes to the dead-letter queue. The insert ignores a repeated row, so a redelivery adds no row.
+- `probe-payment-items` (TypeScript): an earlier commit (ABC-81) sorts the payment lines by SKU. The reason: the provider checks the signature over the lines in its stored SKU order. A later commit (ABC-88) moves the comparator into a function. The change drops the sort to keep the cart order. Must-find on the line that builds the lines. A trap is on the map callback that takes the index.
+- `probe-status-frames` (C++): an earlier commit (ABC-63) writes each status counter low byte first. The reason: the controller firmware reads a counter as little-endian, unlike the protocol document. A later commit (ABC-70) adds helpers on those lines. The change writes the counters in network byte order, as the protocol document says. Must-find on the new call. Its alt place is the new helper. A trap is on the new `std::all_of` check in `Status::empty`, which keeps the old result.
+
+A run without the tool can still read each reason. It can call `git_show` for each commit of a path-filtered `git_log`. It can also call `git_blame` at the parent of the later commit. P-LH2 removes only the direct routes. tests/eval/probe-hist.test.ts checks each route with the handlers of the review tools.
+
+Probe P-LH2 runs these 4 cases and the clean case `probe-hist-search-pages`, 3 times per arm. The control has no `--variants`, and the new arm has `--variants line-history`. Section 3 of the plan has the commands.
 
 A fixture case can have `threads` and `clean`, as a local case can. The run seeds the threads into the comment table, so `pr-context.md` lists them. A fixture case has no `text` on its items: `note` and `why` describe them.
 

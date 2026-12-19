@@ -1,0 +1,13 @@
+diff --git a/crm/partner.py b/crm/partner.py
+index aeaabd5..5195d23 100644
+--- a/crm/partner.py
++++ b/crm/partner.py
+@@ -18,3 +18,8 @@ def create_contact(contact: dict) -> str:
+ def update_contact(contact_id: str, contact: dict) -> None:
+     r = _session().post(f"{PARTNER_URL}/contacts/{contact_id}/", json=contact)
+     r.raise_for_status()
++
++
++def delete_contact(contact_id: str) -> None:
++    r = _session().delete(f"{PARTNER_URL}/contacts/{contact_id}/")
++    r.raise_for_status()

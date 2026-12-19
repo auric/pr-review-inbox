@@ -49,7 +49,7 @@ claude --version
 claude auth status   # authMethod must be claude.ai
 ```
 
-Stage 1, from a clean checkout with WP-LHM1. `<P-LH2>` is the comma list of the 5 probe case IDs. Without `--real`, a command prints its plan and runs nothing.
+Stage 1, from a clean checkout with WP-LHM1. `<P-LH2>` is the comma list of the 5 probe case IDs: `probe-contact-sync,probe-import-worker,probe-payment-items,probe-status-frames,probe-hist-search-pages` (the last one is the clean case). Without `--real`, a command prints its plan and runs nothing.
 
 ```
 bun run eval -- --set probe --cases <P-LH2> --repeat 3 --model claude-opus-5-5 --effort medium --out eval-results/line-history/p-lh2-control
@@ -121,7 +121,7 @@ Sources: baseline-v10 cost $204.45 for 82 runs ($2.49 per run, $94 to $110 per 4
 
 | Step | Tier | Files | Change | Proof | Main risk |
 |---|---|---|---|---|---|
-| WP-LHM1 | implementer-xhigh | fixtures/eval/probe/probe-hist2-* (new), tests/eval/probe-hist.test.ts, docs/eval/local.md | 4 new target cases by the facts of section 2. P-LH stays as it is. | Tests by git commands: the reason is only in an older body; blame at the head names a later commit; git_line_history lists the reason commit. The old probe cases build the same commits. | The answer leaks into the diff, a subject, or the task text. The builder is shared with the stack and submodule cases (cases.ts:413-419). |
+| WP-LHM1 | implementer-xhigh | fixtures/eval/probe/probe-contact-sync, probe-import-worker, probe-payment-items, probe-status-frames (new, built), tests/eval/probe-hist.test.ts, docs/eval/local.md | 4 new target cases by the facts of section 2. P-LH stays as it is. | Tests by git commands: the reason is only in an older body; blame at the head names a later commit; git_line_history lists the reason commit. The old probe cases build the same commits. | The answer leaks into the diff, a subject, or the task text. The builder is shared with the stack and submodule cases (cases.ts:413-419). |
 | WP-LHM2 | implementer | scripts/eval/run.ts, scripts/eval/score.ts (CaseRun field), the runFacts test | G1 | A synthetic event list gives the count per phase. Control mutation: count the find phase only, and the test turns red. | The tool name in the events (unverified). |
 | Stages 1 and 2 | runner, paid, user go | Results and the probe sentence | Section 3 | The probe form by hand; the call share | Rewrite rounds raise the cost. |
 | WP-LHM3 | implementer-xhigh | src/shared/verdicts.ts, scripts/eval/verdict.ts, tests/eval/verdict.test.ts, measurement.md B3 | G2 | The stored pairs and the A/A keep their states. An arm with the probe slice stops on fail-cost at block 1 with 18 groups. Control mutation: read the groups of the empty slice, and the test turns red. | A wrong side read hides an off-slice harm. |

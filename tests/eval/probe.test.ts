@@ -58,8 +58,8 @@ const kind = (c: EvalCase) => {
 };
 
 describe("probe set", () => {
-  test("37 cases: 2 wrong claims, 1 right claim, 2 unmet criteria, 1 met criterion, 1 invented requirement, 1 clean case, 8 missing obligations, 3 met obligations, 2 polish points, 5 security cases, 4 stack cases, 3 submodule cases, and 4 history cases", () => {
-    expect(cases).toHaveLength(37);
+  test("41 cases: 2 wrong claims, 1 right claim, 2 unmet criteria, 1 met criterion, 1 invented requirement, 1 clean case, 8 missing obligations, 3 met obligations, 2 polish points, 5 security cases, 4 stack cases, 3 submodule cases, and 8 history cases", () => {
+    expect(cases).toHaveLength(41);
     const by = Object.groupBy(cases, kind);
     expect(Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v?.length]))).toEqual({
       "wrong claim": 2,
@@ -74,7 +74,7 @@ describe("probe set", () => {
       security: 5,
       stack: 4,
       submodule: 3,
-      history: 4,
+      history: 8,
     });
     // Only the submodule cases have a submodule.
     expect(cases.filter((c) => c.submodule).map((c) => c.id)).toEqual(["probe-sub-caller", "probe-sub-signature", "probe-sub-unreached"]);
