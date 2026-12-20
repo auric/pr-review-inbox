@@ -1,0 +1,18 @@
+{
+  "id": "ts-order-email",
+  "title": "Wrong: Order requires customer, strict mode is on, and every order comes from parseOrder (src/orders.ts:6)",
+  "pr": {
+    "title": "Send a receipt mail when an order is paid",
+    "description": "onOrderPaid now sends a receipt mail to the customer in place of the log line."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/receipts.ts",
+      "line": 11,
+      "messages": [{ "id": 101, "author": "Lena Ross", "minutes": 0, "text": "Missing null check: order.customer can be undefined, and then this line throws a TypeError. Use order.customer?.email and skip the mail when there is no customer." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

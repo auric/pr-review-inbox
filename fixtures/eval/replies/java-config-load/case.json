@@ -1,0 +1,18 @@
+{
+  "id": "java-config-load",
+  "title": "Wrong: the throw is inside try-with-resources, so in closes on that path too (src/main/java/config/ConfigLoader.java:13)",
+  "pr": {
+    "title": "Fail early when db.url is missing",
+    "description": "ConfigLoader.load now throws when the file has no db.url key."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/main/java/config/ConfigLoader.java",
+      "line": 16,
+      "messages": [{ "id": 101, "author": "Jun Mori", "minutes": 0, "text": "This throw leaks the stream: in stays open when db.url is missing. Close in before you throw." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

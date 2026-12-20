@@ -1,0 +1,36 @@
+diff --git a/app/reports.py b/app/reports.py
+index c6c5249..201b62e 100644
+--- a/app/reports.py
++++ b/app/reports.py
+@@ -1,10 +1,19 @@
+ """Sales report queries."""
+ import sqlite3
+ 
++SORT_COLUMNS = {
++    "date": "created_at",
++    "total": "total_cents",
++    "customer": "customer_name",
++}
+ 
+-def sales_report(conn: sqlite3.Connection, since: str) -> list[tuple]:
++
++def sales_report(conn: sqlite3.Connection, since: str, sort: str = "date") -> list[tuple]:
++    column = SORT_COLUMNS.get(sort)
++    if column is None:
++        raise ValueError(f"unknown sort key: {sort}")
+     cur = conn.execute(
+-        "SELECT id, customer_name, total_cents, created_at FROM orders WHERE created_at >= ? ORDER BY created_at",
++        f"SELECT id, customer_name, total_cents, created_at FROM orders WHERE created_at >= ? ORDER BY {column}",
+         (since,),
+     )
+     return cur.fetchall()
+diff --git a/app/routes.py b/app/routes.py
+index 9ccb142..924672a 100644
+--- a/app/routes.py
++++ b/app/routes.py
+@@ -9,4 +9,4 @@ app = Flask(__name__)
+ 
+ @app.get("/reports/sales")
+ def sales_page():
+-    return {"rows": sales_report(connect(), request.args["since"])}
++    return {"rows": sales_report(connect(), request.args["since"], request.args.get("sort", "date"))}

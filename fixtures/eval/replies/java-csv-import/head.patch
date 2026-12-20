@@ -1,0 +1,34 @@
+diff --git a/src/main/java/importer/CsvImporter.java b/src/main/java/importer/CsvImporter.java
+index 85cd915..a623851 100644
+--- a/src/main/java/importer/CsvImporter.java
++++ b/src/main/java/importer/CsvImporter.java
+@@ -18,4 +18,14 @@ public final class CsvImporter {
+         }
+         return rows;
+     }
++
++    /** Returns the column names of the first line. */
++    public String[] readHeader(String path) throws IOException {
++        BufferedReader reader = new BufferedReader(new FileReader(path));
++        String first = reader.readLine();
++        if (first == null) {
++            throw new IOException("empty file: " + path);
++        }
++        return first.split(",");
++    }
+ }
+diff --git a/src/main/java/importer/ImportJob.java b/src/main/java/importer/ImportJob.java
+index 181b49b..132c557 100644
+--- a/src/main/java/importer/ImportJob.java
++++ b/src/main/java/importer/ImportJob.java
+@@ -14,6 +14,10 @@ public final class ImportJob {
+         int rows = 0;
+         try (Stream<Path> files = Files.list(folder)) {
+             for (Path file : files.toList()) {
++                String[] header = importer.readHeader(file.toString());
++                if (header.length < 2) {
++                    continue;
++                }
+                 List<String[]> data = importer.readRows(file.toString());
+                 rows += data.size();
+             }

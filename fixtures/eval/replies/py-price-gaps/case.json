@@ -1,0 +1,18 @@
+{
+  "id": "py-price-gaps",
+  "title": "Wrong: at the last i, prices[i + 1] is the last price, and range(len(prices)) would raise IndexError (app/prices.py:12)",
+  "pr": {
+    "title": "Add largest_jump to the price checks",
+    "description": "The alert job flags a product when its price moves too much between two updates."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "app/prices.py",
+      "line": 11,
+      "messages": [{ "id": 101, "author": "Bob Lee", "minutes": 0, "text": "Off by one: range(len(prices) - 1) stops one index early, so the last price is never compared. Use range(len(prices))." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

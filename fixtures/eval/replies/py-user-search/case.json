@@ -1,0 +1,18 @@
+{
+  "id": "py-user-search",
+  "title": "Valid: search_users puts the q parameter into the SQL text with an f-string",
+  "pr": {
+    "title": "Search users by name on the admin page",
+    "description": "The admin page gets a search box. GET /admin/users/search?q=... returns the users whose name contains q."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "app/users.py",
+      "line": 16,
+      "messages": [{ "id": 101, "author": "Frank Moss", "minutes": 0, "text": "SQL injection: term comes from the q query parameter and goes into the SQL text. A q of x' OR '1'='1 returns every user. Pass it as a parameter: WHERE name LIKE ? with (f\"%{term}%\",)." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

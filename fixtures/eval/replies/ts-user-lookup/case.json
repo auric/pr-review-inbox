@@ -1,0 +1,18 @@
+{
+  "id": "ts-user-lookup",
+  "title": "Valid: findUser returns undefined for an unknown id, and the non-null assertion hides it",
+  "pr": {
+    "title": "Add a greeting endpoint",
+    "description": "GET /greeting?id=<user id> returns a greeting with the name of the user."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/handlers.ts",
+      "line": 14,
+      "messages": [{ "id": 101, "author": "Kim Tran", "minutes": 0, "text": "findUser returns undefined for an unknown id, and the ! only hides that from the compiler. A request with an unknown id throws a TypeError at user.name and returns 500. Return 404 as profileHandler does." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

@@ -1,0 +1,14 @@
+diff --git a/src/handlers.ts b/src/handlers.ts
+index 7fbc3e6..8381f1e 100644
+--- a/src/handlers.ts
++++ b/src/handlers.ts
+@@ -8,3 +8,9 @@ export function profileHandler(query: { id: string }): Reply {
+   if (!user) return { status: 404, body: "no such user" };
+   return { status: 200, body: JSON.stringify(user) };
+ }
++
++// GET /greeting?id=<user id>
++export function greetingHandler(query: { id: string }): Reply {
++  const user = findUser(query.id)!;
++  return { status: 200, body: `Hello, ${user.name}!` };
++}

@@ -1,0 +1,11 @@
+diff --git a/src/paging.ts b/src/paging.ts
+index 1d8e2f2..3662dab 100644
+--- a/src/paging.ts
++++ b/src/paging.ts
+@@ -6,5 +6,5 @@ export function pageOf<T>(all: T[], page: number, size: number): Page<T> {
+ }
+ 
+ export function pageCount(total: number, size: number): number {
+-  return Math.ceil(total / size);
++  return Math.max(1, Math.floor(total / size));
+ }

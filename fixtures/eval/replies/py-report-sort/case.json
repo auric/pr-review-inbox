@@ -1,0 +1,18 @@
+{
+  "id": "py-report-sort",
+  "title": "Wrong: the f-string inserts only a value of SORT_COLUMNS, and an unknown key raises (app/reports.py:12)",
+  "pr": {
+    "title": "Sort the sales report",
+    "description": "The sales report takes a sort key: date, total, or customer. The default stays date."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "app/reports.py",
+      "line": 16,
+      "messages": [{ "id": 101, "author": "Grace Hill", "minutes": 0, "text": "SQL injection: the sort value comes from the request and goes into the SQL text through an f-string. Pass it as a query parameter instead." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

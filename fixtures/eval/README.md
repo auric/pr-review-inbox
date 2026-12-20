@@ -196,11 +196,21 @@ To add a v1 case, keep 150 to 500 changed lines, 1 to 3 bugs, and 1 or 2 traps. 
 
 ## Reply cases
 
-`bun run eval -- --replies --real --repeat 2` runs one reply run per case of `fixtures/eval/replies/` (docs/plans/review-v2/spec.md section 2.13). Each case gets a temp repository, a temp database, and the stored threads of its `case.json`. The run drafts replies for the threads of `run`. The score checks the judgement, the action, and the cites of each reply against `expect` only. Nothing posts, and no run reads Bitbucket. `--cases`, `--profile`, `--model`, `--effort`, `--repeat`, `--out`, `--keep`, and `--runner` work as above. Without `--real` or `--runner`, it prints the plan and exits with code 2. The result file ends in `-replies.json`.
+`bun run eval -- --replies --real --repeat 2` runs one reply run per case of `fixtures/eval/replies/` (docs/plans/review-v2/spec.md section 2.13). The folder holds 12 cases, so this command makes 24 reply runs. Add `--cases` to run fewer. Probe G-CE-P runs only its 10 cases: docs/plans/judge-comments.md section 9 gives its commands and `--replies --compare`. Each case gets a temp repository, a temp database, and the stored threads of its `case.json`. The run drafts replies for the threads of `run`. The score checks the judgement, the action, and the cites of each reply against `expect` only. Nothing posts, and no run reads Bitbucket. `--cases`, `--profile`, `--model`, `--effort`, `--variants`, `--repeat`, `--out`, `--keep`, and `--runner` work as above. Without `--real` or `--runner`, it prints the plan and exits with code 2. The result file ends in `-replies.json`.
 
 | Case | Seeds |
 |---|---|
 | `general-decision` | Inline thread 101 asks for a retry in the client. The newer general thread 230 agrees that the callers retry and the client must not. Pass: thread 101 gets judgement invalid, action reply, and cites 230. |
 | `general-decision-control` | The same code and thread 101 without thread 230. Pass: judgement valid or partly. The pair shows that the decision in the other thread changed the reply. |
+| `go-cache-len` | Go. Inline thread 101 holds a valid comment (probe G-CE-P). Pass: judgement valid or partly. |
+| `go-hit-counter` | Go. Inline thread 101 holds a wrong comment (probe G-CE-P). Pass: judgement invalid and action reply. |
+| `java-config-load` | Java. Inline thread 101 holds a wrong comment (probe G-CE-P). Pass: judgement invalid and action reply. |
+| `java-csv-import` | Java. Inline thread 101 holds a valid comment (probe G-CE-P). Pass: judgement valid or partly. |
+| `py-price-gaps` | Python. Inline thread 101 holds a wrong comment (probe G-CE-P). Pass: judgement invalid and action reply. |
+| `py-report-sort` | Python. Inline thread 101 holds a wrong comment (probe G-CE-P). Pass: judgement invalid and action reply. |
+| `py-user-search` | Python. Inline thread 101 holds a valid comment (probe G-CE-P). Pass: judgement valid or partly. |
+| `ts-order-email` | TypeScript. Inline thread 101 holds a wrong comment (probe G-CE-P). Pass: judgement invalid and action reply. |
+| `ts-page-count` | TypeScript. Inline thread 101 holds a valid comment (probe G-CE-P). Pass: judgement valid or partly. |
+| `ts-user-lookup` | TypeScript. Inline thread 101 holds a valid comment (probe G-CE-P). Pass: judgement valid or partly. |
 
 A reply case folder holds `case.json` (`scripts/eval/replies.ts` has the schema), `base/`, and `head.patch` as above. The user is the PR author.

@@ -131,7 +131,8 @@ export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_N
 --recheck turns on the re-check of your posted findings without an answer (docs/plans/review-v2/recheck-findings.md). --no-recheck turns it off. Without either flag, the default of the app applies: on since Gate G-RK3.
 --ordinals prints "case 1", "case 2" in place of the case IDs, and no error or coverage text of a run. The result file keeps them.
 Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls and the re-check call. It refuses a change of the finder setup and the variant twice.
---resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.`;
+--resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.
+--replies --compare <control.json> <judge-proof.json> prints the counts and the verdict of probe G-CE-P (docs/plans/judge-comments.md).`;
 
 export type Options = {
   real: boolean;
@@ -423,7 +424,7 @@ export function resumeRefusal(saved: EvalResult, now: EvalResult, ids: string[])
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-const profileText = (o: Options) =>
+export const profileText = (o: Options) =>
   `profile ${o.profile}${o.profileVersion === null ? "" : ` of profile version ${o.profileVersion}`}${o.variants?.length ? ` with variants ${o.variants.join(", ")}` : ""}`;
 
 function plan(o: Options, cases: EvalCase[], profile: { model: string | null; effort: string | null }) {

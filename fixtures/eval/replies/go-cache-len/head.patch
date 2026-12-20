@@ -1,0 +1,13 @@
+diff --git a/cache/cache.go b/cache/cache.go
+index cb34b6f..3633347 100644
+--- a/cache/cache.go
++++ b/cache/cache.go
+@@ -25,3 +25,8 @@ func (c *Cache) Set(key, value string) {
+ 	defer c.mu.Unlock()
+ 	c.items[key] = value
+ }
++
++// Len returns the number of cached items.
++func (c *Cache) Len() int {
++	return len(c.items)
++}

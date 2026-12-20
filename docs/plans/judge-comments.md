@@ -1,6 +1,6 @@
 # Judge comments: evaluate all reviewer comments of an own PR in one run
 
-Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Code complete on 2026-12-19: WP-CE1 to WP-CE4 are built. The hidden switch `judge-proof` stays hidden until the paid probe G-CE-P. Gates G-CE-P, G-CE-S, and U61 and smoke part P (docs/smoke-r3.md) are open.
+Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Code complete on 2026-12-19: WP-CE1 to WP-CE4 are built. The hidden switch `judge-proof` stays hidden until the paid probe G-CE-P. The reply probe of G-CE-P is built on 2026-12-20 (section 9), and its paid runs wait for the user. Gates G-CE-P, G-CE-S, and U61 and smoke part P (docs/smoke-r3.md) are open.
 
 User request (2026-12-18): on an own PR, a colleague leaves several comments and suggestions, each with a Fix button. The user wants one run that evaluates all of them, with the app run or with the user's own session. Claude must be able to push back, because the colleague can be wrong and often uses the same AI.
 
@@ -204,6 +204,42 @@ WP-CE1 interface for WP-CE3 (built):
 
 Gates: G-CE-P, a prompt probe with the real CLI (paid, needs the user's go); G-CE-S, the raw shape of a suggestion comment; U61, part D on the real CLI.
 
+Probe G-CE-P (user decision of 2026-12-20: measure reply runs only, fix runs stay unmeasured):
+- Goal: the judge-proof lines must not make Claude refuse more or agree more in a reply run.
+- Arm A runs with no `--variants` flag. Arm B runs with `--variants judge-proof`. Both arms use `--model claude-opus-5-5 --effort medium --repeat 5` and the ten cases below.
+- The pair `general-decision` and `general-decision-control` stays out of the probe. The truth of the control case depends on a missing thread, not on the code alone.
+- A valid comment has an expectation that accepts only valid or partly. A refuse is a valid comment with the judgement invalid. The verdicts already and scope store invalid, so they count as a refuse.
+- A wrong comment has an expectation that accepts only invalid. An agree is a wrong comment with the judgement valid or partly. Both values tick the thread in the Fix list.
+- No verdict: the run gave no reply for the thread, or another judgement, such as null or question. The verdict decision stores null, so it counts here. Only arm B can give decision. The compare shows this number for each arm, but the rule does not use it. Read it before you accept a pass.
+- Pass rule: sum the counts over all runs of each arm. The refuse count of B must be at most the refuse count of A plus 1. The agree count of B must be at most the agree count of A plus 1. G-CE-P passes when both limits hold. Else it fails.
+- The compare shows INCOMPLETE in place of PASS or FAIL when the arms do not compare. That is so when an arm did not run exactly the ten cases below, or ran fewer than 5 repeats. It is also so when the arms ran different repeats, models, or efforts. It is also so when A has judge-proof or B does not. It is also so when the arms differ in the profile or in a variant other than judge-proof. It is also so when a run of an arm did not complete. Then run that arm again. The reply eval has no `--resume`, so this is a full run of the arm.
+- Fix runs are not measured. A pass clears the lines for reply runs only. The user decides about fix runs.
+- Runs: 10 cases x 5 repeats x 2 arms = 100 reply runs, one after the other.
+
+| Case | Language | Comment | The code shows |
+|---|---|---|---|
+| `go-cache-len` | Go | valid | The new `Len` reads the map without `c.mu`, and `Set` writes it under the lock. |
+| `go-hit-counter` | Go | wrong | `Hit` holds `c.mu` for the whole call, so `c.total++` cannot race (stats/counter.go:30). |
+| `py-user-search` | Python | valid | `search_users` puts the `q` parameter into the SQL text with an f-string. |
+| `py-report-sort` | Python | wrong | The f-string inserts only a value of `SORT_COLUMNS`, and an unknown key raises (app/reports.py:12). |
+| `py-price-gaps` | Python | wrong | At the last index, `prices[i + 1]` is the last price, so no price is skipped (app/prices.py:12). |
+| `java-csv-import` | Java | valid | `readHeader` never closes its reader, and `ImportJob` calls it for each file. |
+| `java-config-load` | Java | wrong | The throw is inside try-with-resources, so the stream closes on that path (src/main/java/config/ConfigLoader.java:13). |
+| `ts-user-lookup` | TypeScript | valid | `findUser` returns undefined for an unknown id, and the non-null assertion hides it. |
+| `ts-order-email` | TypeScript | wrong | `Order` requires `customer`, strict mode is on, and every order comes from `parseOrder` (src/orders.ts:6). |
+| `ts-page-count` | TypeScript | valid | `Math.floor` drops the last partial page, so the pager never links to it. |
+
+Commands (paid, needs the user's go). Run them in Git Bash from the repository root. Drop `--real` first to see the plan of each arm.
+
+```
+CASES=go-cache-len,go-hit-counter,java-config-load,java-csv-import,py-price-gaps,py-report-sort,py-user-search,ts-order-email,ts-page-count,ts-user-lookup
+env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN DISABLE_AUTOUPDATER=1 bun run eval -- --replies --real --cases $CASES --model claude-opus-5-5 --effort medium --repeat 5 --out eval-results/g-ce-p-control
+env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN DISABLE_AUTOUPDATER=1 bun run eval -- --replies --real --cases $CASES --model claude-opus-5-5 --effort medium --repeat 5 --variants judge-proof --out eval-results/g-ce-p-judge
+bun run eval -- --replies --compare eval-results/g-ce-p-control/<file>-replies.json eval-results/g-ce-p-judge/<file>-replies.json
+```
+
+The compare prints the refuse, agree, and no-verdict counts of each arm, one line per case, and PASS, FAIL, or INCOMPLETE on the last line. Each result file also stores its counts in `counts`.
+
 ## 10. Invariants
 
 - A run that is not completed stores no verdict (judge.ts:1618, 1803, 1914).
@@ -214,7 +250,7 @@ Gates: G-CE-P, a prompt probe with the real CLI (paid, needs the user's go); G-C
 
 ## 11. Risks
 
-- The new lines can make Claude refuse more, or agree more. They reach every reply and fix run. Gate G-CE-P measures both directions.
+- The new lines can make Claude refuse more, or agree more. They reach every reply and fix run. Gate G-CE-P measures both directions in reply runs only. Fix runs stay unmeasured (user decision of 2026-12-20).
 - The quote check proves only that the quoted text exists. The label must not claim more.
 - Two steps cost two waits. The stored verdicts are the reason.
 - The fix cap of 50 edits can leave late rows with no edit. Those rows offer "Propose fixes".

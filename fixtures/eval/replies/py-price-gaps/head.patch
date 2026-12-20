@@ -1,0 +1,16 @@
+diff --git a/app/prices.py b/app/prices.py
+index 73ede76..f5f5f46 100644
+--- a/app/prices.py
++++ b/app/prices.py
+@@ -3,3 +3,11 @@
+ 
+ def is_sorted(prices: list[float]) -> bool:
+     return all(prices[i] <= prices[i + 1] for i in range(len(prices) - 1))
++
++
++def largest_jump(prices: list[float]) -> float:
++    """The largest rise or fall between two neighbouring prices. 0.0 for fewer than two prices."""
++    best = 0.0
++    for i in range(len(prices) - 1):
++        best = max(best, abs(prices[i + 1] - prices[i]))
++    return best

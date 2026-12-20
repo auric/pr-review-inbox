@@ -1268,7 +1268,37 @@ export type ReplyEvalResult = {
   repeat: number;
   cases: ReplyCaseInfo[];
   runs: ReplyRun[];
+  // replyCounts of runs. Absent in results made before probe G-CE-P.
+  counts?: ReplyTotals;
 };
+// docs/plans/judge-comments.md, probe G-CE-P. Counts of threads over all runs. valid: threads whose expectation accepts only valid
+// or partly. wrong: threads whose expectation accepts only invalid. refuse: a valid thread got invalid; judgementOf stores the verdicts
+// already and scope as invalid. agree: a wrong thread got valid or partly, which ticks the thread in the Fix list. none: a valid or
+// wrong thread with no reply, or with a judgement that is not valid, partly, or invalid.
+export type ReplyCounts = { valid: number; refuse: number; wrong: number; agree: number; none: number };
+export type ReplyTotals = ReplyCounts & { cases: Record<string, ReplyCounts> };
+const AGREE: readonly string[] = ["valid", "partly"];
+
+export function replyCounts(r: ReplyEvalResult): ReplyTotals {
+  const zero = (): ReplyCounts => ({ valid: 0, refuse: 0, wrong: 0, agree: 0, none: 0 });
+  const out: ReplyTotals = { ...zero(), cases: {} };
+  for (const c of r.cases) {
+    const n = zero();
+    for (const x of r.runs.filter((y) => y.case === c.id))
+      for (const e of c.expect) {
+        const valid = e.judgement.every((j) => AGREE.includes(j));
+        if (!valid && !e.judgement.every((j) => j === "invalid")) continue;
+        const got = x.replies.find((y) => y.thread === e.thread)?.judgement ?? null;
+        n[valid ? "valid" : "wrong"]++;
+        if (got !== "invalid" && !AGREE.includes(got ?? "")) n.none++;
+        else if (valid && got === "invalid") n.refuse++;
+        else if (!valid && got !== "invalid") n.agree++;
+      }
+    out.cases[c.id] = n;
+    for (const k of ["valid", "refuse", "wrong", "agree", "none"] as const) out[k] += n[k];
+  }
+  return out;
+}
 // The share of runs whose replies meet each expectation, per check and in total. null: no run of the case.
 export type ReplyScore = Record<string, { runs: number; judgement: number; action: number; cites: number; pass: number } | null>;
 

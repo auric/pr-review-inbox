@@ -1,0 +1,14 @@
+diff --git a/src/main/java/config/ConfigLoader.java b/src/main/java/config/ConfigLoader.java
+index bfc8d85..fe29531 100644
+--- a/src/main/java/config/ConfigLoader.java
++++ b/src/main/java/config/ConfigLoader.java
+@@ -12,6 +12,9 @@ public final class ConfigLoader {
+         Properties props = new Properties();
+         try (InputStream in = Files.newInputStream(file)) {
+             props.load(in);
++            if (!props.containsKey("db.url")) {
++                throw new IOException("missing db.url in " + file);
++            }
+         }
+         return props;
+     }

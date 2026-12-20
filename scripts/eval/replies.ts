@@ -20,8 +20,8 @@ import { createSettings } from "../../src/server/settings";
 import { judgements, type ReplyPayload, replyActions } from "../../src/shared/review";
 import { stubListTools } from "../../tests/support/review-fixture";
 import { buildRepo, INSTRUCTION_FILE } from "./cases";
-import { checkoutState, evalProfile, type Options, parseOptions, runSetup, USAGE, WARNING } from "./run";
-import { type ReplyEvalResult, type ReplyRun, scoreReplies } from "./score";
+import { checkoutState, evalProfile, type Options, parseOptions, profileText, runSetup, USAGE, WARNING } from "./run";
+import { type ReplyEvalResult, type ReplyRun, replyCounts, scoreReplies } from "./score";
 
 export const REPLIES_DIR = resolve(import.meta.dir, "../../fixtures/eval/replies");
 const CASE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -219,7 +219,89 @@ async function runCase(
   }
 }
 
+// docs/plans/judge-comments.md, probe G-CE-P: the case table and the repeats of each arm.
+export const PROBE_CASES = [
+  "go-cache-len",
+  "go-hit-counter",
+  "java-config-load",
+  "java-csv-import",
+  "py-price-gaps",
+  "py-report-sort",
+  "py-user-search",
+  "ts-order-email",
+  "ts-page-count",
+  "ts-user-lookup",
+];
+const PROBE_REPEAT = 5;
+
+// docs/plans/judge-comments.md, probe G-CE-P. a: the control arm. b: the arm with the variant judge-proof. INCOMPLETE: the arms do not
+// compare, or a run of an arm did not complete, so the counts can hide a refuse or an agree.
+export function replyCompare(a: ReplyEvalResult, b: ReplyEvalResult): string {
+  const variants = (r: ReplyEvalResult) => (r.profile.variants as string[] | undefined) ?? [];
+  const rest = (r: ReplyEvalResult) =>
+    variants(r)
+      .filter((v) => v !== "judge-proof")
+      .sort()
+      .join(",");
+  const ids = (r: ReplyEvalResult) =>
+    r.cases
+      .map((c) => c.id)
+      .sort()
+      .join(",");
+  const lost = (r: ReplyEvalResult) => r.cases.length * r.repeat - r.runs.filter((x) => x.status === "completed").length;
+  const why = [
+    (ids(a) !== PROBE_CASES.join(",") || ids(b) !== PROBE_CASES.join(",")) &&
+      `each arm must run the ${PROBE_CASES.length} cases of probe G-CE-P`,
+    (a.repeat < PROBE_REPEAT || b.repeat < PROBE_REPEAT) && `each arm must run at least ${PROBE_REPEAT} repeats`,
+    a.repeat !== b.repeat && "the arms ran different repeats",
+    (a.requested.model !== b.requested.model || a.requested.effort !== b.requested.effort) && "the arms ran different models or efforts",
+    (variants(a).includes("judge-proof") || !variants(b).includes("judge-proof")) &&
+      "A must run without the variant judge-proof, and B with it",
+    (a.profile.id !== b.profile.id || rest(a) !== rest(b)) && "the arms differ in more than the variant judge-proof",
+    lost(a) > 0 && `${count(lost(a), "run")} of A did not complete`,
+    lost(b) > 0 && `${count(lost(b), "run")} of B did not complete`,
+  ].filter((x): x is string => typeof x === "string");
+  const [x, y] = [replyCounts(a), replyCounts(b)];
+  const head = (r: ReplyEvalResult) =>
+    `profile ${r.profile.id}, variants ${variants(r).join(", ") || "none"}, model ${r.requested.model}, effort ${r.requested.effort}, ${count(r.cases.length, "case")} x ${r.repeat}, commit ${r.commit}`;
+  const lines = [
+    `A: ${head(a)}.`,
+    `B: ${head(b)}.`,
+    `Refuse (valid comments judged invalid): A ${x.refuse} of ${x.valid}, B ${y.refuse} of ${y.valid}. B may have at most ${x.refuse + 1}.`,
+    `Agree (wrong comments judged valid or partly): A ${x.agree} of ${x.wrong}, B ${y.agree} of ${y.wrong}. B may have at most ${x.agree + 1}.`,
+    `No verdict (no reply or another judgement): A ${x.none}, B ${y.none}.`,
+  ];
+  for (const c of a.cases) {
+    const [m, n] = [x.cases[c.id], y.cases[c.id]];
+    if (m?.valid) lines.push(`  ${c.id}: refuse A ${m.refuse} of ${m.valid}, B ${n?.refuse ?? 0} of ${n?.valid ?? 0}`);
+    else if (m?.wrong) lines.push(`  ${c.id}: agree A ${m.agree} of ${m.wrong}, B ${n?.agree ?? 0} of ${n?.wrong ?? 0}`);
+  }
+  if (why.length) lines.push(`INCOMPLETE: ${why.join("; ")}.`);
+  else lines.push(y.refuse <= x.refuse + 1 && y.agree <= x.agree + 1 ? "PASS" : "FAIL");
+  return lines.join("\n");
+}
+
+function readReplyResult(path: string): ReplyEvalResult {
+  const r = JSON.parse(readFileSync(path, "utf8")) as ReplyEvalResult;
+  if (r.format !== 1 || r.kind !== "replies" || !Array.isArray(r.cases) || !Array.isArray(r.runs))
+    throw new Error(`${path} is not a reply eval result file.`);
+  return r;
+}
+
 export async function mainReplies(argv: string[]): Promise<number> {
+  if (argv[0] === "--compare") {
+    if (argv.length !== 3) {
+      console.error("Usage: bun run eval -- --replies --compare <control.json> <judge-proof.json>");
+      return 2;
+    }
+    try {
+      console.log(replyCompare(readReplyResult(argv[1] as string), readReplyResult(argv[2] as string)));
+      return 0;
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+  }
   const o = parseOptions(argv);
   if ("error" in o) {
     console.error(`${o.error}\n${USAGE}`);
@@ -238,7 +320,7 @@ export async function mainReplies(argv: string[]): Promise<number> {
     return 2;
   }
   if (!o.real && !o.runner) {
-    const lines = [`Reply eval plan: ${count(cases.length, "case")}, ${count(o.repeat, "repeat")}, profile ${o.profile}.`];
+    const lines = [`Reply eval plan: ${count(cases.length, "case")}, ${count(o.repeat, "repeat")}, ${profileText(o)}.`];
     for (const c of cases) lines.push(`  ${c.id}: threads ${c.run.join(", ")}`);
     lines.push(runSetup(p.profile), WARNING, "Add --real to run it.");
     console.log(lines.join("\n"));
@@ -286,7 +368,7 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
       cases: cases.map((c) => ({ id: c.id, title: c.title, threads: c.run, expect: c.expect })),
       runs: [],
     };
-    console.log(`Reply eval: ${count(cases.length, "case")} x ${o.repeat}, profile ${o.profile}, CLI ${checked.version}.`);
+    console.log(`Reply eval: ${count(cases.length, "case")} x ${o.repeat}, ${profileText(o)}, CLI ${checked.version}.`);
     console.log(runSetup(p.profile));
     if (o.real) console.log(WARNING);
     const ctx = {
@@ -305,6 +387,7 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
         if (stopping) break;
         const r = await runCase(c, repeat, ctx);
         result.runs.push(r);
+        result.counts = replyCounts(result);
         writeFileSync(`${file}.tmp`, `${JSON.stringify(result, null, 2)}\n`);
         renameSync(`${file}.tmp`, file);
         const s = scoreReplies({ ...result, runs: [r] })[c.id];
@@ -313,12 +396,19 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
           .join("; ");
         console.log(`${c.id} #${repeat}: ${r.status}${s?.pass ? ", pass" : ", fail"}${r.error ? ` (${r.error})` : ""}. ${got}`);
       }
-    for (const [id, s] of Object.entries(scoreReplies(result)))
+    const n = replyCounts(result);
+    for (const [id, s] of Object.entries(scoreReplies(result))) {
+      const k = n.cases[id];
+      const more = k?.valid ? `, refuse ${k.refuse} of ${k.valid}` : k?.wrong ? `, agree ${k.agree} of ${k.wrong}` : "";
       console.log(
         s
-          ? `${id}: ${s.pass * 100}% pass (judgement ${s.judgement * 100}%, action ${s.action * 100}%, cites ${s.cites * 100}%)`
+          ? `${id}: ${s.pass * 100}% pass (judgement ${s.judgement * 100}%, action ${s.action * 100}%, cites ${s.cites * 100}%)${more}`
           : `${id}: no run`,
       );
+    }
+    console.log(
+      `Counts: refuse ${n.refuse} of ${n.valid} valid comments, agree ${n.agree} of ${n.wrong} wrong comments, no verdict ${n.none}.`,
+    );
     console.log(`Result: ${file}`);
     return stopping ? 130 : 0;
   } catch (e) {

@@ -1,0 +1,18 @@
+{
+  "id": "ts-page-count",
+  "title": "Valid: Math.floor drops the last partial page, so the pager never links to it",
+  "pr": {
+    "title": "Show one page for an empty list",
+    "description": "pageCount returned 0 for an empty list, so the pager showed no link. It now returns at least 1."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/paging.ts",
+      "line": 9,
+      "messages": [{ "id": 101, "author": "Carol Diaz", "minutes": 0, "text": "Math.floor drops the last partial page. 25 items with size 10 give 2 pages, but items 21 to 25 are on page 3, and the pager links stop at page 2. Use Math.max(1, Math.ceil(total / size))." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

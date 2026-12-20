@@ -1,0 +1,18 @@
+{
+  "id": "go-cache-len",
+  "title": "Valid: Len reads c.items without c.mu, while Set writes the map under the lock",
+  "pr": {
+    "title": "Add Cache.Len for the metrics page",
+    "description": "The metrics page shows the number of cached items. Cache.Len returns it."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "cache/cache.go",
+      "line": 31,
+      "messages": [{ "id": 101, "author": "Dana Park", "minutes": 0, "text": "Len reads c.items without taking c.mu. Set writes the map under the lock from other goroutines, so this is a data race, and go test -race reports it. Lock c.mu here as Get does." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

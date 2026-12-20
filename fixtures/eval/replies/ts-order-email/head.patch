@@ -1,0 +1,33 @@
+diff --git a/src/checkout.ts b/src/checkout.ts
+index 91e62e8..e2f365a 100644
+--- a/src/checkout.ts
++++ b/src/checkout.ts
+@@ -1,7 +1,6 @@
+ import { parseOrder } from "./orders";
+-import { receiptSubject } from "./receipts";
++import { type Mail, receiptEmail } from "./receipts";
+ 
+-export function onOrderPaid(raw: unknown, log: (line: string) => void): void {
+-  const order = parseOrder(raw);
+-  log(receiptSubject(order));
++export function onOrderPaid(raw: unknown, send: (mail: Mail) => void): void {
++  send(receiptEmail(parseOrder(raw)));
+ }
+diff --git a/src/receipts.ts b/src/receipts.ts
+index f46dda4..2e528ba 100644
+--- a/src/receipts.ts
++++ b/src/receipts.ts
+@@ -3,3 +3,13 @@ import type { Order } from "./orders";
+ export function receiptSubject(order: Order): string {
+   return `Your order ${order.id}`;
+ }
++
++export type Mail = { to: string; subject: string; body: string };
++
++export function receiptEmail(order: Order): Mail {
++  return {
++    to: order.customer.email,
++    subject: receiptSubject(order),
++    body: `Hello ${order.customer.name}, your total is ${order.total.toFixed(2)}.`,
++  };
++}
