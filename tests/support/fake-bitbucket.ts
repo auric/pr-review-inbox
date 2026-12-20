@@ -50,6 +50,8 @@ export function startFakeBitbucket(opts: FakeOptions = {}) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: opts.port ?? 0,
+    // Held replies can outlast the 10 s default idle limit on slow CI runners.
+    idleTimeout: 0,
     tls: opts.https
       ? { cert: readFileSync(join(TLS_DIR, "server.pem"), "utf8"), key: readFileSync(join(TLS_DIR, "server.key"), "utf8") }
       : undefined,
