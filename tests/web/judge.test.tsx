@@ -28,7 +28,7 @@ import { buildThreads } from "../../src/web/pr/threads";
 const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
-const { JudgeWithField } = await import("../../src/web/fix/FixPicker");
+const { JudgeSheet, JudgeWithField } = await import("../../src/web/fix/FixPicker");
 const { JudgeButton, VerdictRow } = await import("../../src/web/fix/Verdicts");
 if (stub) delete g.document;
 
@@ -339,6 +339,29 @@ describe("the chain", () => {
 });
 
 describe("the entry and screen 1", () => {
+  test("the panel has aria-modal false and no overlay", () => {
+    const html = renderToStaticMarkup(
+      <JudgeSheet
+        opened={1}
+        instant={false}
+        prKey="PROJ/repo #7"
+        view="pick"
+        body={<p>The rows.</p>}
+        footer={null}
+        initialFocus={{ current: null }}
+        onPrimary={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="false"');
+    expect(html).toContain('aria-labelledby="judge-panel-title"');
+    expect(html).toContain('id="judge-panel-title"');
+    expect(html).toContain("The rows.");
+    expect(html).not.toContain("dialog-overlay");
+    expect(html).not.toContain("backdrop");
+  });
+
   test("criterion 13: a reviewer gets no button; a live task PR opens its Task view; your own PR opens the sheet", () => {
     expect(judgeEntry("REVIEWER", false)).toBe("none");
     expect(judgeEntry(null, false)).toBe("none");

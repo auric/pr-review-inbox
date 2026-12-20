@@ -75,6 +75,10 @@ export type FixUi = {
   bar: ReactNode;
   // The apply dialog and the Judge comments sheet.
   dialog: ReactNode;
+  // The Judge comments sheet is open. It is a layer of the Esc order (keys.ts "judge").
+  sheetOpen: boolean;
+  // Closes the sheet. The focus goes back to the opener when it was in the sheet.
+  closeSheet: () => void;
   fixes: FixDto[] | undefined;
   // Opens the sheet. thread absent: screen 1 with the comments that need a verdict ticked, or the Verdicts screen when none needs one.
   // A thread ID: screen 1 with only that thread ticked. null: no current thread.
@@ -194,8 +198,10 @@ export function useFix(
   // Section 4: one run judges at most 25 comments, so the rest start unticked.
   const over = useMemo(() => new Set(judged.need.slice(MAX_REPLY_THREADS)), [judged.need]);
   const verdicts = useMemo(() => new Map(judged.rows.map((r) => [r.thread, r])), [judged.rows]);
-  // The open sheet: its screen and the cardKey of each ticked row of screen 1. null: closed.
-  const [sheet, setSheet] = useState<{ view: "pick" | "verdicts"; ticks: ReadonlySet<string> } | null>(null);
+  // The open sheet: its screen, the cardKey of each ticked row of screen 1, and the count of opens. null: closed.
+  const [sheet, setSheet] = useState<{ view: "pick" | "verdicts"; ticks: ReadonlySet<string>; n: number } | null>(null);
+  // The element that had the focus before the sheet opened.
+  const opener = useRef<HTMLElement | null>(null);
   const [keyed, setKeyed] = useState(false);
   const [withKind, setWith] = useState<JudgeWith["kind"]>("app");
   const [fixAfter, setFixAfter] = useState(true);
@@ -264,8 +270,19 @@ export function useFix(
     return entry === "sheet";
   };
   const showSheet = (ticks: Iterable<string>, key: boolean, view: "pick" | "verdicts" = "pick") => {
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && !at.closest("#judge-panel")) opener.current = at;
     setKeyed(key);
-    setSheet({ view, ticks: new Set(ticks) });
+    setSheet((p) => ({ view, ticks: new Set(ticks), n: (p?.n ?? 0) + 1 }));
+  };
+  // A close that leaves the focus in the page keeps it there. Show in the thread and the run starts set their own focus after this.
+  const closeSheet = () => {
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("#judge-panel")) {
+      const back = opener.current?.isConnected ? opener.current : document.getElementById("fix-btn");
+      back?.focus({ preventScroll: true });
+    }
+    setSheet(null);
   };
   const open = (thread?: number | null, key = false) => {
     if (!enter()) return;
@@ -309,7 +326,7 @@ export function useFix(
         {
           onSuccess: (r) => {
             if ("conflict" in r) return o.slotTaken(r.conflict);
-            setSheet(null);
+            closeSheet();
             savePicked(r.run.id, items);
             announce(`Asked ${session.title ?? "your session"} about ${plural(items.length, "item")}.`);
             o.onSession(r.run.id);
@@ -347,7 +364,7 @@ export function useFix(
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
           setAsked({ run: r.run.id, threads: ts, findings: fs });
-          setSheet(null);
+          closeSheet();
           o.show(ts);
           o.showFindings(fs);
           void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
@@ -601,7 +618,7 @@ export function useFix(
     );
     if (!edits.length) return void toast.add({ title: "Each edit of these comments is unticked. Tick an edit under its thread first." });
     const first = edits[0]?.thread;
-    setSheet(null);
+    closeSheet();
     focusTo.current = null;
     setTarget({
       run: applyRun.run.id,
@@ -640,7 +657,7 @@ export function useFix(
         if (ok) setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
       }),
     onShow: (r: { thread: number }) => {
-      setSheet(null);
+      closeSheet();
       o.show([r.thread]);
       focusAfter({ id: `t-${r.thread}`, block: "start", flash: true });
     },
@@ -696,13 +713,13 @@ export function useFix(
   const dialog = author && (
     <>
       <JudgeSheet
-        open={sheet !== null}
+        opened={sheet?.n ?? 0}
         instant={keyed}
         prKey={prKey(pr)}
         view={view}
         initialFocus={view === "pick" ? primary : verdictFocus}
         onPrimary={onPrimary}
-        onClose={() => setSheet(null)}
+        onClose={closeSheet}
         body={
           view === "pick" ? (
             <PickBody targets={targets} ticks={sheetTicks} need={need} over={over} verdicts={verdicts} onTick={toggle} />
@@ -736,9 +753,9 @@ export function useFix(
               starts={starts}
               verdicts={judged.rows.length}
               onVerdicts={() => setSheet((p) => p && { ...p, view: "verdicts" })}
-              onClose={() => setSheet(null)}
+              onClose={closeSheet}
               onConsult={() => {
-                setSheet(null);
+                closeSheet();
                 o.onConsult();
               }}
             />
@@ -762,13 +779,18 @@ export function useFix(
                     className="text-ink-2"
                     onClick={() =>
                       setSheet(
-                        (p) => p && { view: "pick", ticks: new Set(judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t))) },
+                        (p) =>
+                          p && {
+                            ...p,
+                            view: "pick",
+                            ticks: new Set(judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t))),
+                          },
                       )
                     }
                   >
                     Judge more comments
                   </Button>
-                  <Button variant="outline" onClick={() => setSheet(null)}>
+                  <Button variant="outline" onClick={closeSheet}>
                     Close
                   </Button>
                 </>
@@ -809,6 +831,8 @@ export function useFix(
     findingCards,
     bar,
     dialog,
+    sheetOpen: sheet !== null,
+    closeSheet,
     fixes: list,
     open,
     openFinding,

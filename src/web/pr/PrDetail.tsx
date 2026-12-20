@@ -654,9 +654,10 @@ export function PrDetail({
     },
     // prototype/v3 Esc order: an edit, the brief, the post confirm, the run log. Ask comes after the dialogs (plan pr-view-v4 4.4).
     // Ask uses the "brief" layer of keys.ts: both are the panel slot, and only one is open.
-    // The Explain page hides the brief, Ask, and the post confirm. Only the run log shows over it.
+    // The Explain page hides the brief, Ask, and the post confirm. Only the run log and the Judge comments panel show over it.
+    // The Judge comments panel comes after the run log and before Ask (docs/plans/judge-panel.md WP1).
     layer(target) {
-      if (explain) return review.sheet ? "log" : null;
+      if (explain) return review.sheet ? "log" : review.fix.sheetOpen ? "judge" : null;
       const l = review.api.layer(target);
       if (l === "brief") return l;
       if (bar.api.isOpen) return "confirm";

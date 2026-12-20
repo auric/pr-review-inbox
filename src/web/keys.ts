@@ -28,7 +28,8 @@ export type KeyContext = {
   settingsLocked: boolean;
   // ms.
   now: number;
-  // The open layer of the detail that Esc closes first: the review brief, the post confirm, or the run log (prototype/v3 Esc order).
+  // The open layer of the detail that Esc closes first: the review brief, the post confirm, the run log, or the Judge comments panel
+  // (prototype/v3 Esc order, docs/plans/judge-panel.md WP1).
   // A triage edit, a line field, and a reply box close themselves on Esc.
   layer?: Layer;
   // One pane at a time (below 760 px). Esc and ← in the detail then go back in the browser history (plan pr-view-v4 section 5).
@@ -42,7 +43,7 @@ export type KeyContext = {
   explain?: boolean;
 };
 
-export type Layer = "brief" | "confirm" | "log" | null;
+export type Layer = "brief" | "confirm" | "log" | "judge" | null;
 
 export type Effect =
   | "focus-filter"
@@ -79,6 +80,7 @@ export type Effect =
   | "close-brief"
   | "close-confirm"
   | "close-log"
+  | "close-judge"
   // The shell goes back in the browser history. Without an earlier entry of the app, it shows the list.
   | "back"
   | "full-on"

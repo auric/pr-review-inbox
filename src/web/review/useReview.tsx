@@ -92,7 +92,7 @@ export type ReviewUi = {
   // check step, so each draft card shows its check chip. why: uncheckedWhy of the run.
   diff: { drafts: ReviewItemDto[]; head: string | null; replies: ReadonlyMap<number, ReviewItemDto>; checked: boolean; why: string | null };
   // Plan pr-view-v4 2.11 and 2.12: the fix parts of the bottom bar, the Judge comments sheet and the apply dialog, and the runner prompt.
-  fix: { bar: ReactNode; dialog: ReactNode; copyPrompt: FixUi["copyPrompt"] };
+  fix: { bar: ReactNode; dialog: ReactNode; sheetOpen: boolean; copyPrompt: FixUi["copyPrompt"] };
   // docs/plans/session-consult.md parts A to C: the More menu items, the Judge comments footer link, the session run row, and their dialogs.
   consult: ConsultUi;
 };
@@ -442,11 +442,11 @@ export function useReview(
       toast.add({ title: `Move to a finding or a question first. Then t asks ${short} about it.` });
     },
     layer(target) {
-      const inSheet = target instanceof Node && !!document.getElementById("run-log")?.contains(target);
+      const inSheet = target instanceof Element && !!target.closest("#run-log, #judge-panel");
       if (st.composer && !inSheet) return "brief";
-      return log ? "log" : null;
+      return log ? "log" : fix.sheetOpen ? "judge" : null;
     },
-    close: (layer) => (layer === "brief" ? st.closeBrief() : closeLog()),
+    close: (layer) => (layer === "brief" ? st.closeBrief() : layer === "judge" ? fix.closeSheet() : closeLog()),
   };
 
   const head = latest?.sourceHead ?? null;
@@ -572,7 +572,7 @@ export function useReview(
     ),
     api,
     diff: forDiff,
-    fix: { bar: fix.bar, dialog: fix.dialog, copyPrompt: fix.copyPrompt },
+    fix: { bar: fix.bar, dialog: fix.dialog, sheetOpen: fix.sheetOpen, copyPrompt: fix.copyPrompt },
     consult,
   };
 }

@@ -5,18 +5,16 @@
 // Option A). Screen 1 lists the reviewer comments, your own threads, and the findings with a checkbox each. "Judge K comments" judges
 // the ticked comments. Your own threads and findings need no verdict, so "Propose fixes for M" starts a fix run for them. Screen 2 is
 // Verdicts.tsx. Each reason that blocks a run shows as text.
-import { Check, CircleAlert, CircleCheck, ClipboardCopy, GitCommitHorizontal, Hourglass } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { Check, CircleAlert, CircleCheck, ClipboardCopy, GitCommitHorizontal, Hourglass, X } from "lucide-react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { VERDICT } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { Severity } from "../review/Drafts";
 import { SEVERITY } from "../review/model";
-import { dialogKeys } from "./CloneDialog";
 import type { JudgeRow, JudgeWith } from "./judge";
 import {
   cardKey,
@@ -353,49 +351,74 @@ export function PickFooter(props: {
   );
 }
 
-// The sheet. view: screen 1 (pick) or screen 2 (verdicts). onPrimary: Ctrl+Enter. initialFocus: the primary button of the view.
+// The sheet: a non-modal panel at the right edge, as the run log (docs/plans/judge-panel.md WP1). The page stays live beside it. view:
+// screen 1 (pick) or screen 2 (verdicts). onPrimary: Ctrl+Enter. initialFocus: the primary button of the view; the panel itself takes
+// the focus when the view has none. The shell key handler closes it on Esc (keys.ts layer "judge").
 export function JudgeSheet(props: {
-  open: boolean;
-  // A shortcut key opened the sheet (DialogContent instant).
+  // 0: closed. Each open adds one, so a new open moves the focus in again.
+  opened: number;
+  // A shortcut key opened the sheet: it shows with no animation.
   instant: boolean;
   prKey: string;
   view: "pick" | "verdicts";
   body: ReactNode;
   footer: ReactNode;
-  initialFocus: RefObject<HTMLButtonElement | null> | true;
+  initialFocus: RefObject<HTMLButtonElement | null>;
   onPrimary: () => void;
   onClose: () => void;
 }) {
-  const close = dialogKeys(props.onClose);
+  const box = useRef<HTMLElement>(null);
+  const { opened, initialFocus } = props;
+  useLayoutEffect(() => {
+    if (opened) (initialFocus.current ?? box.current)?.focus({ preventScroll: true });
+  }, [opened, initialFocus]);
+  if (!opened) return null;
   return (
-    <Dialog open={props.open} onOpenChange={(on) => !on && props.onClose()}>
-      <DialogContent
-        className="flex flex-col sm:max-w-[680px]"
-        instant={props.instant}
-        initialFocus={props.initialFocus}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
-            e.preventDefault();
-            props.onPrimary();
-          }
-          close(e);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Judge comments</DialogTitle>
-          <DialogDescription>
-            <span translate="no">{props.prKey}</span>.{" "}
-            {props.view === "pick"
-              ? "Pick the comments to judge. A read-only run checks each one against the code and can push back."
-              : "Pick what to do with each verdict. Your clone stays untouched until you Apply. Nothing posts before your confirm."}
-          </DialogDescription>
-        </DialogHeader>
-        {/* relative: the sr-only spans inside position against the body, so they cannot make the dialog itself scroll. */}
-        <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain p-1">
-          {props.body}
-        </div>
-        {props.footer}
-      </DialogContent>
-    </Dialog>
+    <aside
+      ref={box}
+      id="judge-panel"
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="judge-panel-title"
+      aria-describedby="judge-panel-desc"
+      tabIndex={-1}
+      data-instant={props.instant || undefined}
+      className="rl-sheet flex flex-col gap-4 border-l border-rule-strong bg-pane p-4 text-sm outline-none animate-in fade-in-0 slide-in-from-right-4 duration-150 ease-(--ease-out) data-instant:animate-none motion-reduce:animate-none"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.defaultPrevented) {
+          e.preventDefault();
+          props.onPrimary();
+        }
+        // Esc goes on to the shell, which closes the layers in their order. Other keys stay in the panel.
+        if (e.key !== "Escape") e.stopPropagation();
+      }}
+    >
+      <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2">
+        <h2 id="judge-panel-title" className="m-0 font-heading text-base leading-none font-medium">
+          Judge comments
+        </h2>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-mt-2 -mr-2 text-ink-2"
+          aria-label="Close Judge comments"
+          title="Close. Key: Esc"
+          onClick={props.onClose}
+        >
+          <X aria-hidden />
+        </Button>
+        <p id="judge-panel-desc" className="col-span-full m-0 text-sm text-muted-foreground">
+          <span translate="no">{props.prKey}</span>.{" "}
+          {props.view === "pick"
+            ? "Pick the comments to judge. A read-only run checks each one against the code and can push back."
+            : "Pick what to do with each verdict. Your clone stays untouched until you Apply. Nothing posts before your confirm."}
+        </p>
+      </header>
+      {/* relative: the sr-only spans inside position against the body, so they cannot make the panel itself scroll. */}
+      <div data-dialog-body className="relative -m-1 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain p-1">
+        {props.body}
+      </div>
+      {props.footer}
+    </aside>
   );
 }

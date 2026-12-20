@@ -749,6 +749,12 @@ details[open] > summary .rl-chev {
   width: min(520px, 100%);
   box-shadow: -12px 0 32px var(--shade);
 }
+/* The run log opens beside the Judge comments panel when the pane holds both sheets, else over it (docs/plans/judge-panel.md WP1). */
+@container detail (min-width: 1040px) {
+  #judge-panel ~ #run-log {
+    right: 520px;
+  }
+}
 /* Subagent calls nest with the thin neutral line of the reply tree. The fold chevron hangs in a gutter left of the status column. */
 .rl-log {
   --g: 16px;

@@ -157,8 +157,8 @@ test("one click judges both reviewer comments and proposes the valid fix; Accept
   await expect(row(page, LOOP)).not.toContainText("Fix proposed");
   await expect(pressed(page, LOOP)).toHaveText("Push back");
   await expect(page.locator(`#t-${LOOP} [data-fix] [data-fix-edit]`)).toHaveCount(0);
-  // The open sheet hides the page from the accessibility tree, so the check reads the label.
-  await expect(page.locator("#fix-btn")).toHaveAttribute("aria-label", "Judge comments, 0 comments without a current verdict");
+  // The open panel is not modal: the page keeps its accessible names (docs/plans/judge-panel.md WP1).
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 0 comments without a current verdict");
 
   // Enter expands a row: the comment, the reply draft, and the edit count of its fix.
   await row(page, LOOP)
@@ -217,6 +217,8 @@ test("one click judges both reviewer comments and proposes the valid fix; Accept
   await expect(sheet(page).getByRole("button", { name: "Accept 1 reply" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet(page)).toBeHidden();
+  // The focus goes back to the opener.
+  await expect(page.locator("#fix-btn")).toBeFocused();
   expect(await writes()).toEqual([]);
 
   // Criterion 9: the post confirm sends exactly the accepted push-back.
@@ -232,8 +234,7 @@ test("a new message marks its row Out of date, takes it out of the batch buttons
   await connect(page);
   await control("claude", { stream: "tree", replies: VERDICTS });
   await judge(page, false);
-  // The open sheet hides the page from the accessibility tree, so the check reads the label.
-  await expect(page.locator("#fix-btn")).toHaveAttribute("aria-label", "Judge comments, 0 comments without a current verdict");
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 0 comments without a current verdict");
   const box = sheet(page);
   await expect(box.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
   await expect(box.getByRole("button", { name: "Accept 1 reply" })).toBeVisible();
@@ -268,5 +269,81 @@ test("a new message marks its row Out of date, takes it out of the batch buttons
   await expect(box.getByRole("button", { name: /^Judge \d/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(box).toBeHidden();
+  expect(await writes()).toEqual([]);
+});
+
+test("the panel leaves the page live: a shell key works in the page while the judge run works; Esc closes the log, then the panel", async ({
+  page,
+}) => {
+  await connect(page);
+  // The run hangs, so the judge step stays running.
+  await control("claude", { stream: "tree", hang: true });
+  await page.locator("#fix-btn").focus();
+  await page.keyboard.press("Shift+F");
+  const box = sheet(page);
+  await expect(box).toHaveAttribute("aria-modal", "false");
+  await box.getByRole("button", { name: "Judge 2 comments" }).click();
+  await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "running", { timeout: RUN_MS });
+  await expect(box).toBeVisible();
+  await expect(page.locator("[data-slot='dialog-overlay']")).toHaveCount(0);
+
+  // A click in the page leaves the panel open. With the focus in the page, the shell key 3 opens the run log.
+  await page.locator(`#th-${LOOP}`).click();
+  await expect(box).toBeVisible();
+  await page.keyboard.press("3");
+  const log = page.locator("#run-log");
+  await expect(log).toBeVisible();
+  await expect(box).toBeVisible();
+  // The log opens over the panel when the pane cannot hold two 520 px sheets, and beside it when it can.
+  const pane = () => page.locator(".rl-detail").evaluate((e) => e.clientWidth);
+  const right = () => log.evaluate((e) => getComputedStyle(e).right);
+  expect(await pane()).toBeLessThan(1040);
+  expect(await right()).toBe("0px");
+  await page.setViewportSize({ width: 2600, height: 800 });
+  await expect.poll(pane).toBeGreaterThanOrEqual(1040);
+  await expect.poll(right).toBe("520px");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(right).toBe("0px");
+
+  // Esc closes the log first, then the panel. The focus stays in the page, and the run goes on.
+  await page.keyboard.press("Escape");
+  await expect(log).toBeHidden();
+  await expect(box).toBeVisible();
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+  await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "running");
+
+  // With the focus in the panel, the shell keys stay off. Esc gives the focus back to the opener.
+  await page.keyboard.press("Shift+F");
+  await expect(box).toBeVisible();
+  expect(await box.evaluate((e) => e.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("3");
+  await expect(log).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+
+  await page.locator("#runline").getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+
+  // The close button gives the focus back to the opener.
+  await page.locator(`#th-${LOOP}`).focus();
+  await page.keyboard.press("Shift+F");
+  await expect(box).toBeVisible();
+  await box.getByRole("button", { name: "Close Judge comments" }).click();
+  await expect(box).toBeHidden();
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+
+  // The narrow layout: Esc closes the panel before Back, so the PR stays.
+  await page.setViewportSize({ width: 400, height: 860 });
+  await page.locator(`#th-${LOOP}`).focus();
+  await page.keyboard.press("Shift+F");
+  await expect(box).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+  await expect(page.locator(".rl-list")).toBeHidden();
   expect(await writes()).toEqual([]);
 });

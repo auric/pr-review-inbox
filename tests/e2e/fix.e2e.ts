@@ -625,9 +625,9 @@ test("judged comments: F opens the Verdicts screen; the choices change the batch
   await page.keyboard.press("Shift+F");
   const list = fixList(page);
   await expect(list.getByRole("list", { name: "Verdicts" }).getByRole("listitem")).toHaveCount(2);
-  // A key opens the sheet and its backdrop at once.
+  // A key opens the panel at once. It has no backdrop (docs/plans/judge-panel.md WP1).
   expect(await motion(list)).toEqual({ name: "none", running: 0 });
-  expect(await motion(page.locator("[data-slot='dialog-overlay']"))).toEqual({ name: "none", running: 0 });
+  await expect(page.locator("[data-slot='dialog-overlay']")).toHaveCount(0);
   await expect(verdictRow(page, LOCK)).toContainText("Valid");
   await expect(verdictRow(page, LOOP)).toContainText("Partly valid");
   const propose = list.getByRole("button", { name: /^Propose fixes for \d+$/ });
@@ -665,11 +665,10 @@ test("judged comments: F opens the Verdicts screen; the choices change the batch
   await expect(fixCard(page, LOOP)).toContainText("Claude is proposing a fix…");
   await expect.poll(runStdin, { timeout: RUN_MS }).toContain(`\nFix threads: ${LOCK} (comment ${LOCK}), ${LOOP} (comment ${LOOP})\n`);
 
-  // A busy slot: the sheet names the active run, and Propose waits. A click opens the sheet with its fade and zoom.
+  // A busy slot: the sheet names the active run, and Propose waits. A click opens the panel with its fade and slide.
   await page.locator("#fix-btn").click();
   await expect(list).not.toHaveAttribute("data-instant");
   expect((await motion(list)).name).toBe("enter");
-  expect((await motion(page.locator("[data-slot='dialog-overlay']"))).name).toBe("enter");
   await expect(list.locator("#judge-busy")).toContainText("Propose fixes when a run ends.");
   await expect(list.getByRole("button", { name: /^Propose fixes for/ })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");

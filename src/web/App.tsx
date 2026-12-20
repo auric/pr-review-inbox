@@ -582,7 +582,7 @@ function Shell({ stale }: { stale: boolean }) {
       else if (effect === "post") api?.post();
       else if (effect === "fix" || effect === "fix-list") api?.fix(effect === "fix-list");
       else if (effect === "resolve") api?.resolve();
-      else if (effect === "close-brief" || effect === "close-confirm" || effect === "close-log")
+      else if (effect === "close-brief" || effect === "close-confirm" || effect === "close-log" || effect === "close-judge")
         api?.close(effect.slice(6) as Exclude<Layer, null>);
     }
   });
