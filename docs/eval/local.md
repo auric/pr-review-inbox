@@ -117,7 +117,7 @@ A `--freeze` build also makes cases at heads that the app did not review (docs/e
 - The PR title and the description come from the PR row of the build. They can belong to a later head. `eval:pr-text` marks such a case.
 - MANIFEST.json `commentHeads` holds `comments` (the comments that pass the rule), `heads`, `cases`, and `bugs` (the must-finds of these cases). It also counts the comments left out: `missingCommits` (an anchor commit is not in `--cache`), `noMergeBase`, and `otherBase` (an old-side line whose anchor starts at another commit). The build prints them on the "Comment heads" line.
 - A comment that makes a comment head does not count in `skipped.otherOtherHead`. `sources.other` counts it when it joins a case or is on the lines of another comment of the case. It does not count a comment that `commentHeads` lists as left out.
-- Triage each new comment must-find. Mark a question, a nit, or a style point as `"void"` in `labels/scope.json` at the root of the label store. Allow about 2 minutes for each comment (unverified).
+- Triage each new comment must-find with `eval:triage` (see "Monthly flow"). Mark a question, a nit, or a style point as `void`. Allow about 2 minutes for each comment (unverified).
 
 ### Mirror cache
 
@@ -127,7 +127,7 @@ The app cache holds only the commits that the app fetched. Most comment heads ne
 2. For each repository folder `<data folder>/git/<project>/<repo>.git`, run `git clone --mirror <clone URL> <mirror>/<project>/<repo>.git`. Use your own git login. Keep the two folder names of the app cache.
 3. Write one line into `<mirror>/<project>/<repo>.git/objects/info/alternates`: the absolute path of `<data folder>/git/<project>/<repo>.git/objects`, with forward slashes. The mirror then also gives each commit of the app cache, so the old heads still build.
 4. Check one head of an old case: `git --git-dir <mirror>/<project>/<repo>.git cat-file -t <commit>` prints `commit`.
-5. Before each later build, run `git --git-dir <mirror>/<project>/<repo>.git remote update`.
+5. Before each later build, delete the alternates file, run `git --git-dir <mirror>/<project>/<repo>.git remote update`, then write the alternates line again. With the line in place, a fetch skips each object that the app cache already has. The app cache can later drop that object, and the mirror then breaks.
 6. Build with `--cache <mirror>`. Read the "Comment heads" line. Its count of comments with a commit that is not in the cache gives the real yield.
 
 - Never write into the app cache. The alternates file is in the mirror, and the builder runs only `cat-file`, `diff`, and `merge-base` on `--cache`.
@@ -140,9 +140,17 @@ The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
 1. Close the app.
 2. Build the next set: `bun run eval:local -- --freeze <last set folder> --out <new folder> --clean N`. Add `--cache <mirror>` for the comment heads. Use a new folder for each build, and keep the last set folder. Never build into the folder of a set that has results. This step takes about 10 minutes.
 3. Read the "Frozen" line. A `newer` count above 0 means that old copies hold decisions that you changed later. The copies keep the old decisions. The build gives only the count.
-4. Triage the new must-finds. Write their marks into `labels/scope.json` at the root of the label store of the new set. Allow about 1 minute for each new must-find.
-5. Run `bun run eval:pr-text` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`. Run it after each build and before the next build. On a frozen set it marks only the new cases. A copied case keeps the mark of its own build.
-6. Run the eval commands with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
+4. Run `bun run eval:pr-text` with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`. Run it after each build and before the next build. On a frozen set it marks only the new cases. A copied case keeps the mark of its own build.
+5. Run `bun run eval:triage -- sheet --set <new folder>`. It writes `labels/triage-sheet.md` with each new must-find that needs a mark. Write one word after each `mark:`: `keep` (a later push fixed a real defect), `void` (a question, a nit, a style point, or wrong), or a module ID such as `simplify`, `tests`, or `docs`. Allow about 1 minute for each posted finding and 2 minutes for each comment (unverified).
+6. Run `bun run eval:triage -- apply --set <new folder>`, then `bun run eval:triage -- status --set <new folder> --dev <first frozen set folder>`. Compare the holdout line with the target below.
+7. Run the eval commands with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
+
+- `--set` has no default. Never pass the folder of an older set: a changed mark marks its stored verdicts stale.
+- The sheet lists only the must-finds of new cases (not in MANIFEST.json `frozen.ids`) that are not nits and have no mark in the root `labels/scope.json`. Comments come first. Each entry has the case ID, the gold key, the source, the origin, the place, the text, and 3 code lines on each side from the bundle. `sheet` refuses to replace an existing sheet. Delete it after the last apply.
+- `apply` writes only the root `labels/scope.json` of `--set`. `keep` and an empty mark write nothing. `--blank void` marks each empty entry `void`, so you can stop early. You can apply after each sitting: a second apply of the same sheet changes nothing.
+- `apply` refuses the whole sheet and writes nothing when an entry names an unknown case or bug, marks a frozen case, changes an existing mark, or has another word.
+- `status` splits dev and holdout as `eval:measure --design` does. It counts a must-find that is not a nit and has no root mark. It prints the counted must-finds, the PR groups, and the cases with none, for dev and holdout. It also prints the holdout count for each origin variant (measurement.md B9). An empty mark counts, so the holdout count is too high until the sheet has no empty mark.
+- The three commands print counts only. The sheet holds comment text and code, so it stays in the set folder.
 
 - Dev and holdout: each case of a PR group of the first frozen set is a dev case. Each later case of such a group is dev too. Each case of a new group is a holdout case (docs/eval/grow-set.md section 6.2). `group` in case.json names the PR group.
 - The first paid check needs 150 counted holdout must-finds in 45 or more PR groups (docs/eval/grow-set.md section 6.1).

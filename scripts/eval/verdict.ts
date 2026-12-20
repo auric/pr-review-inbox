@@ -428,7 +428,7 @@ const ORIGIN = "origin";
 // measurement.md B9 (user decision 2026-12-10): a must-find that a review run with a compared variant found gives that variant no fair
 // verdict. tested: the variants that only one arm runs. Such a must-find leaves d, and it stays gold. A must-find without origin (a
 // case built before the field) and a comment of a reviewer count.
-const biased = (b: ScoredBug, tested: readonly string[]) => Array.isArray(b.origin) && b.origin.some((v) => tested.includes(v));
+export const biased = (b: ScoredBug, tested: readonly string[]) => Array.isArray(b.origin) && b.origin.some((v) => tested.includes(v));
 const fair = (x: Arm, tested: readonly string[]): Arm => ({
   ...x,
   r: {

@@ -298,7 +298,7 @@ export function loadGrounding(r: EvalResult): Grounding | undefined {
 
 // docs/plans/review-v2/measurement.md: scope.json in the label folder maps the gold key of a bug to the module whose check it needs.
 // A truth edit changes the set fingerprint and orphans the labels, so the scope stays out of case.json.
-const scopeFile = z.object({
+export const scopeFile = z.object({
   format: z.literal(1),
   cases: z.record(z.string(), z.record(z.string().regex(/^bug:/), z.enum([...MODULE_IDS, VOID_TRUTH]))),
 });

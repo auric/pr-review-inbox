@@ -229,6 +229,7 @@ Changes:
 - The stage 3 cost assumes about 75 cases at $2.63 per control run and 1.25 times that for the arm. The upper end allows 1.3 times for larger PRs. 2 of the 11 new cases are large.
 - As built (GS3): a `--freeze` build has no switch for the comment heads. With the app cache as `--cache`, r7 already gets the comment heads whose commits the app cache holds. A head that r7 holds keeps its copy in r8, also when the mirror then gives more comments for it. To avoid that, make the mirror first and build r7 with `--cache <mirror>`. Stages 0 and 1 are then one build.
 - Stage 3 with the origin rule (measurement.md B9): the target of 150 must-finds is a count for each variant. A must-find from a run with the variant does not count for it.
+- Triage and the stage exit: docs/plans/review-v2/grow-set-build.md. `bun run eval:triage -- status` prints the stage-exit count: the counted holdout must-finds and PR groups.
 
 ## 7. Invariants
 
