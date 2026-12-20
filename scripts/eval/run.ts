@@ -47,6 +47,7 @@ import {
   type IssueContext,
   MODULE_IDS,
   modelName,
+  profileInput,
   profileList,
   REVIEWER_MODES,
   type ReviewerMode,
@@ -343,11 +344,26 @@ export const VERIFY_ONLY: readonly string[] = [
   "security2-verify",
   "verify2",
 ];
+// A recorded profile with the profileInput default of each field, top level or one level down, that its app version did not have. The
+// recorded values win, so a removed field and an unknown module or variant still count as a change. A profile that does not parse stays as it is.
+export function withDefaults(p: Record<string, unknown>): Record<string, unknown> {
+  const r = profileInput.safeParse(p);
+  if (!r.success) return p;
+  const d: Record<string, unknown> = r.data;
+  const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  return Object.fromEntries(
+    [...new Set([...Object.keys(d), ...Object.keys(p)])].map((k) => {
+      const [x, y] = [d[k], p[k]];
+      return [k, y === undefined ? x : plain(x) && plain(y) ? { ...x, ...y } : y];
+    }),
+  );
+}
+
 // The profile fields of a and b that differ and reach a finder or salvage call. catalog.ts checked(): the verify mode changes the finder
 // prompt. The verifier effort, model, and outcome, and the verify-only variants, reach only the verify call.
 export function finderChange(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
   const side = (p: Record<string, unknown>): Record<string, unknown> => ({
-    ...p,
+    ...withDefaults(p),
     revision: undefined,
     verifier: (p.verifier as { mode?: string } | undefined)?.mode,
     variants: ((p.variants as string[] | undefined) ?? []).filter((x) => !VERIFY_ONLY.includes(x)),

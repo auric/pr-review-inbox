@@ -9,7 +9,7 @@ import { sameValue } from "../../src/server/review/catalog";
 import type { Variant } from "../../src/shared/dto";
 import { CLASSES, type Class, GOALS, type Goal, SLICES, type Slice, type State } from "../../src/shared/verdicts";
 import { baseRevision, onlyCases, readResult, refusal } from "./compare";
-import { VERIFY_ONLY } from "./run";
+import { VERIFY_ONLY, withDefaults } from "./run";
 import {
   BOOTSTRAP,
   type CaseRun,
@@ -419,7 +419,7 @@ export function profileChanges(a: Record<string, unknown>, b: Record<string, unk
             : [[k, v]],
       ),
     );
-  const [x, y] = [flat(a), flat(b)];
+  const [x, y] = [flat(withDefaults(a)), flat(withDefaults(b))];
   return [...new Set([...x.keys(), ...y.keys()])].filter((k) => !sameValue(x.get(k) ?? null, y.get(k) ?? null)).sort();
 }
 

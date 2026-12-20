@@ -37,13 +37,14 @@ import {
   WARNING,
 } from "../../scripts/eval/run";
 import { type EvalResult, score } from "../../scripts/eval/score";
+import { profileChanges } from "../../scripts/eval/verdict";
 import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, SHIPPED_PROFILES, shippedProfileAt } from "../../src/server/review/catalog";
 import { git } from "../../src/server/review/git";
 import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { createStreamParser } from "../../src/server/review/stream";
 import { movedGitlinks } from "../../src/server/review/submodules";
-import { DEFAULT_VERIFIER } from "../../src/shared/dto";
+import { DEFAULT_REVIEWER, DEFAULT_VERIFIER } from "../../src/shared/dto";
 import { REVIEW_PROMPT_VERSION, reviewJsonSchema, unsureRecheckJsonSchema, verifyJsonSchema } from "../../src/shared/review";
 import { CHECK_EVENT, type RunEvent } from "../../src/shared/run-log";
 import { readRecords, schemaKind } from "../support/fake-claude";
@@ -252,6 +253,23 @@ describe("eval harness without --real (AC-M2)", () => {
     // A removed finder variant in an old recording still counts as a finder change.
     expect(finderChange(base, { ...p.profile, variants: ["security2"] })).toEqual(["variants"]);
     expect(finderChange(base, { ...p.profile, variants: ["broad", "verify2"] })).toEqual(["variants"]);
+  });
+
+  test("a recorded profile without a later field compares as the profileInput default of the field", () => {
+    const p = evalProfile(parseOptions([]) as Options);
+    if ("error" in p) throw new Error(p.error);
+    const { waitJira: _w, reviewer, ...rest } = p.profile;
+    const { mode: _m, ...oldReviewer } = reviewer;
+    const old = { ...rest, reviewer: oldReviewer, revision: "a" };
+    expect(p.profile.waitJira).toBe(false);
+    expect(reviewer.mode).toBe(DEFAULT_REVIEWER.mode);
+    expect(finderChange(old, p.profile)).toEqual([]);
+    expect(profileChanges(old, p.profile)).toEqual([]);
+    expect(finderChange(old, { ...p.profile, waitJira: true })).toEqual(["waitJira"]);
+    expect(profileChanges(old, { ...p.profile, waitJira: true })).toEqual(["waitJira"]);
+    expect(finderChange(old, { ...p.profile, reviewer: { ...reviewer, mode: "off" } })).toEqual(["reviewer"]);
+    // A field that this version does not know still counts as a change.
+    expect(finderChange({ ...old, removedField: true }, p.profile)).toEqual(["removedField"]);
   });
 
   test("the result case keeps the case fields clean, group, hasTask, large, and task", () => {
