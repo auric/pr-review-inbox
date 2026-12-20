@@ -104,12 +104,12 @@ describe("reply eval", () => {
   });
 
   test(
-    "the G-CE-P cases: one inline thread each on an added line, 5 valid and 5 wrong comments, and each repository builds",
+    "the G-CE-P cases: one inline thread each on an added line, 6 valid and 6 wrong comments, and each repository builds",
     async () => {
       expect(loadReplyCases("all").map((c) => c.id)).toEqual([...PAIR.split(","), ...PROBE_CASES].sort());
       const probe = loadReplyCases(PROBE_CASES.join(","));
       const kind = (c: (typeof probe)[number]) => (c.expect[0]?.judgement.includes("invalid") ? "wrong" : "valid");
-      expect(probe.map(kind).sort()).toEqual([...Array(5).fill("valid"), ...Array(5).fill("wrong")]);
+      expect(probe.map(kind).sort()).toEqual([...Array(6).fill("valid"), ...Array(6).fill("wrong")]);
       for (const c of probe) {
         const t = c.threads[0] as (typeof c.threads)[number];
         expect([c.threads.length, c.run, c.expect.length, t.messages.length]).toEqual([1, [t.id], 1, 1]);
@@ -124,17 +124,17 @@ describe("reply eval", () => {
   );
 
   test("G-CE-P counts: refuse on valid comments, agree on wrong comments, and the rest as no verdict", () => {
-    const ids = "go-cache-len,go-hit-counter";
+    const ids = "cpp-job-retry,cpp-device-label";
     const reply = (judgement: string | null) => [{ thread: 101, judgement, action: "reply", cites: [] }];
     const counts = replyCounts(
       result(
         [
-          run("go-cache-len", 1, reply("invalid")),
-          run("go-cache-len", 2, reply("partly")),
-          run("go-cache-len", 3, reply("question")),
-          run("go-hit-counter", 1, reply("partly")),
-          run("go-hit-counter", 2, reply("invalid")),
-          run("go-hit-counter", 3, [], "failed"),
+          run("cpp-job-retry", 1, reply("invalid")),
+          run("cpp-job-retry", 2, reply("partly")),
+          run("cpp-job-retry", 3, reply("question")),
+          run("cpp-device-label", 1, reply("partly")),
+          run("cpp-device-label", 2, reply("invalid")),
+          run("cpp-device-label", 3, [], "failed"),
         ],
         ids,
       ),
@@ -146,8 +146,8 @@ describe("reply eval", () => {
       agree: 1,
       none: 2,
       cases: {
-        "go-cache-len": { valid: 3, refuse: 1, wrong: 0, agree: 0, none: 1 },
-        "go-hit-counter": { valid: 0, refuse: 0, wrong: 3, agree: 1, none: 1 },
+        "cpp-job-retry": { valid: 3, refuse: 1, wrong: 0, agree: 0, none: 1 },
+        "cpp-device-label": { valid: 0, refuse: 0, wrong: 3, agree: 1, none: 1 },
       },
     });
   });
@@ -172,10 +172,10 @@ describe("reply eval", () => {
     const verdict = (a: ReplyEvalResult, b: ReplyEvalResult) => replyCompare(a, b).split("\n").at(-1);
     const control = arm([]);
     const pass = replyCompare(control, arm(["judge-proof"], { refuse: 1, agree: 1 }));
-    expect(pass).toContain("Refuse (valid comments judged invalid): A 0 of 25, B 1 of 25. B may have at most 1.");
-    expect(pass).toContain("Agree (wrong comments judged valid or partly): A 0 of 25, B 1 of 25. B may have at most 1.");
-    expect(pass).toContain("  go-cache-len: refuse A 0 of 5, B 1 of 5");
-    expect(pass).toContain("  go-hit-counter: agree A 0 of 5, B 1 of 5");
+    expect(pass).toContain("Refuse (valid comments judged invalid): A 0 of 30, B 1 of 30. B may have at most 1.");
+    expect(pass).toContain("Agree (wrong comments judged valid or partly): A 0 of 30, B 1 of 30. B may have at most 1.");
+    expect(pass).toContain("  cpp-job-retry: refuse A 0 of 5, B 1 of 5");
+    expect(pass).toContain("  cpp-device-label: agree A 0 of 5, B 1 of 5");
     expect(pass.split("\n").at(-1)).toBe("PASS");
     expect(verdict(control, arm(["judge-proof"], { refuse: 2 }))).toBe("FAIL");
     expect(verdict(control, arm(["judge-proof"], { agree: 2 }))).toBe("FAIL");
@@ -183,9 +183,9 @@ describe("reply eval", () => {
     expect(verdict(control, arm(["judge-proof"], { drop: 1 }))).toBe("INCOMPLETE: 1 run of B did not complete.");
     expect(verdict(control, arm(["judge-proof", "what-else"]))).toBe("INCOMPLETE: the arms differ in more than the variant judge-proof.");
     // A 1 x 1 smoke pair does not give a verdict.
-    const one = { ids: "go-cache-len", repeat: 1 };
+    const one = { ids: "cpp-job-retry", repeat: 1 };
     expect(verdict(arm([], one), arm(["judge-proof"], one))).toBe(
-      "INCOMPLETE: each arm must run the 10 cases of probe G-CE-P; each arm must run at least 5 repeats.",
+      "INCOMPLETE: each arm must run the 12 cases of probe G-CE-P; each arm must run at least 5 repeats.",
     );
     const dir = temp("compare");
     const [a, b] = [join(dir, "a.json"), join(dir, "b.json")];
@@ -206,7 +206,7 @@ describe("reply eval", () => {
       RUN,
       "--replies",
       "--cases",
-      "go-cache-len",
+      "cpp-job-retry",
       "--variants",
       "judge-proof",
       "--model",

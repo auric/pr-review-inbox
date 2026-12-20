@@ -10,7 +10,7 @@
       "id": 101,
       "path": "app/users.py",
       "line": 16,
-      "messages": [{ "id": 101, "author": "Frank Moss", "minutes": 0, "text": "SQL injection: term comes from the q query parameter and goes into the SQL text. A q of x' OR '1'='1 returns every user. Pass it as a parameter: WHERE name LIKE ? with (f\"%{term}%\",)." }]
+      "messages": [{ "id": 101, "author": "Frank Moss", "minutes": 0, "text": "SQL injection: term comes from the q query parameter and goes into the SQL text. A q of abc' OR 1=1 -- returns every user. Pass it as a parameter: WHERE name LIKE ? with (f\"%{term}%\",)." }]
     }
   ],
   "run": [101],

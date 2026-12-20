@@ -1,0 +1,29 @@
+diff --git a/src/job_queue.cpp b/src/job_queue.cpp
+index 9604e98..b716fc4 100644
+--- a/src/job_queue.cpp
++++ b/src/job_queue.cpp
+@@ -5,3 +5,12 @@
+ void JobQueue::add(Job job) {
+   jobs_.push_back(std::move(job));
+ }
++
++// Queues one more attempt for each failed job below maxAttempts.
++void JobQueue::retryFailed(int maxAttempts) {
++  for (const Job& job : jobs_) {
++    if (job.failed && job.attempts < maxAttempts) {
++      jobs_.push_back(Job{job.id, job.command, job.attempts + 1});
++    }
++  }
++}
+diff --git a/src/job_queue.h b/src/job_queue.h
+index 2f2892e..b6c9109 100644
+--- a/src/job_queue.h
++++ b/src/job_queue.h
+@@ -13,6 +13,7 @@ struct Job {
+ class JobQueue {
+  public:
+   void add(Job job);
++  void retryFailed(int maxAttempts);
+   const std::vector<Job>& jobs() const { return jobs_; }
+ 
+  private:

@@ -1,0 +1,18 @@
+{
+  "id": "cs-row-count",
+  "title": "Wrong: a using declaration disposes reader at the end of CountRows, on the return and on a throw (src/Import/CsvStats.cs:18)",
+  "pr": {
+    "title": "Count the data rows of a CSV file",
+    "description": "CsvStats.CountRows returns the number of rows after the header. The import page shows it."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/Import/CsvStats.cs",
+      "line": 25,
+      "messages": [{ "id": 101, "author": "Kai Moreno", "minutes": 0, "text": "reader is never disposed: CountRows returns without a call to Dispose, so each import leaks one file handle. Wrap the reader in a using block as ReadHeader does." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

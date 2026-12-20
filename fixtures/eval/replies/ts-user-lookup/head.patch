@@ -1,14 +1,17 @@
 diff --git a/src/handlers.ts b/src/handlers.ts
-index 7fbc3e6..8381f1e 100644
+index 7fbc3e6..30a6db6 100644
 --- a/src/handlers.ts
 +++ b/src/handlers.ts
-@@ -8,3 +8,9 @@ export function profileHandler(query: { id: string }): Reply {
+@@ -8,3 +8,12 @@ export function profileHandler(query: { id: string }): Reply {
    if (!user) return { status: 404, body: "no such user" };
    return { status: 200, body: JSON.stringify(user) };
  }
 +
++const USER_ID = /^[a-z0-9-]{1,36}$/;
++
 +// GET /greeting?id=<user id>
 +export function greetingHandler(query: { id: string }): Reply {
++  if (!USER_ID.test(query.id)) return { status: 400, body: "bad id" };
 +  const user = findUser(query.id)!;
 +  return { status: 200, body: `Hello, ${user.name}!` };
 +}

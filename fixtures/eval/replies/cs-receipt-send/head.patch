@@ -1,0 +1,23 @@
+diff --git a/src/Checkout/CheckoutService.cs b/src/Checkout/CheckoutService.cs
+index 3602149..01b2a16 100644
+--- a/src/Checkout/CheckoutService.cs
++++ b/src/Checkout/CheckoutService.cs
+@@ -17,5 +17,18 @@ public sealed class CheckoutService
+     {
+         order.Status = OrderStatus.Paid;
+         _log($"Order {order.Id} paid.");
++        try
++        {
++            SendReceipt(order);
++        }
++        catch (MailException e)
++        {
++            _log($"Receipt for order {order.Id} not sent: {e.Message}");
++        }
++    }
++
++    private async void SendReceipt(Order order)
++    {
++        await _mail.SendAsync(order.Email, $"Receipt for order {order.Id}", "Thank you for your order.");
+     }
+ }

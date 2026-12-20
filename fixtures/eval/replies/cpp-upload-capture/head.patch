@@ -1,0 +1,16 @@
+diff --git a/src/uploader.cpp b/src/uploader.cpp
+index a2f3309..35c5fb3 100644
+--- a/src/uploader.cpp
++++ b/src/uploader.cpp
+@@ -11,8 +11,10 @@ std::string baseName(const std::string& path) {
+ 
+ }  // namespace
+ 
++// Runs on the UI thread. The pool sends the file, so the UI does not wait for the network.
+ void Uploader::upload(const std::string& path) {
+-  send(baseName(path), path);
++  const std::string name = baseName(path);
++  pool_.post([&] { send(name, path); });
+ }
+ 
+ void Uploader::send(const std::string& name, const std::string& path) {

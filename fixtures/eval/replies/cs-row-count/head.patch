@@ -1,0 +1,22 @@
+diff --git a/src/Import/CsvStats.cs b/src/Import/CsvStats.cs
+index 721398d..4a38500 100644
+--- a/src/Import/CsvStats.cs
++++ b/src/Import/CsvStats.cs
+@@ -11,4 +11,17 @@ public static class CsvStats
+             return reader.ReadLine() ?? "";
+         }
+     }
++
++    // Counts the data rows of the file. The first line is the header.
++    public static int CountRows(string path)
++    {
++        using var reader = new StreamReader(path);
++        reader.ReadLine();
++        var rows = 0;
++        while (reader.ReadLine() is not null)
++        {
++            rows++;
++        }
++        return rows;
++    }
+ }

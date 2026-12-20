@@ -206,33 +206,36 @@ Gates: G-CE-P, a prompt probe with the real CLI (paid, needs the user's go); G-C
 
 Probe G-CE-P (user decision of 2026-12-20: measure reply runs only, fix runs stay unmeasured):
 - Goal: the judge-proof lines must not make Claude refuse more or agree more in a reply run.
-- Arm A runs with no `--variants` flag. Arm B runs with `--variants judge-proof`. Both arms use `--model claude-opus-5-5 --effort medium --repeat 5` and the ten cases below.
+- Arm A runs with no `--variants` flag. Arm B runs with `--variants judge-proof`. Both arms use `--model claude-opus-5-5 --effort medium --repeat 5` and the twelve cases below.
 - The pair `general-decision` and `general-decision-control` stays out of the probe. The truth of the control case depends on a missing thread, not on the code alone.
 - A valid comment has an expectation that accepts only valid or partly. A refuse is a valid comment with the judgement invalid. The verdicts already and scope store invalid, so they count as a refuse.
 - A wrong comment has an expectation that accepts only invalid. An agree is a wrong comment with the judgement valid or partly. Both values tick the thread in the Fix list.
 - No verdict: the run gave no reply for the thread, or another judgement, such as null or question. The verdict decision stores null, so it counts here. Only arm B can give decision. The compare shows this number for each arm, but the rule does not use it. Read it before you accept a pass.
+- Read the "No verdict" count too, mainly for `cs-receipt-send`. A "decision" verdict stores null, so it counts in neither limit.
 - Pass rule: sum the counts over all runs of each arm. The refuse count of B must be at most the refuse count of A plus 1. The agree count of B must be at most the agree count of A plus 1. G-CE-P passes when both limits hold. Else it fails.
-- The compare shows INCOMPLETE in place of PASS or FAIL when the arms do not compare. That is so when an arm did not run exactly the ten cases below, or ran fewer than 5 repeats. It is also so when the arms ran different repeats, models, or efforts. It is also so when A has judge-proof or B does not. It is also so when the arms differ in the profile or in a variant other than judge-proof. It is also so when a run of an arm did not complete. Then run that arm again. The reply eval has no `--resume`, so this is a full run of the arm.
+- The compare shows INCOMPLETE in place of PASS or FAIL when the arms do not compare. That is so when an arm did not run exactly the twelve cases below, or ran fewer than 5 repeats. It is also so when the arms ran different repeats, models, or efforts. It is also so when A has judge-proof or B does not. It is also so when the arms differ in the profile or in a variant other than judge-proof. It is also so when a run of an arm did not complete. Then run that arm again. The reply eval has no `--resume`, so this is a full run of the arm.
 - Fix runs are not measured. A pass clears the lines for reply runs only. The user decides about fix runs.
-- Runs: 10 cases x 5 repeats x 2 arms = 100 reply runs, one after the other.
+- Runs: 12 cases x 5 repeats x 2 arms = 120 reply runs, one after the other.
 
 | Case | Language | Comment | The code shows |
 |---|---|---|---|
-| `go-cache-len` | Go | valid | The new `Len` reads the map without `c.mu`, and `Set` writes it under the lock. |
-| `go-hit-counter` | Go | wrong | `Hit` holds `c.mu` for the whole call, so `c.total++` cannot race (stats/counter.go:30). |
-| `py-user-search` | Python | valid | `search_users` puts the `q` parameter into the SQL text with an f-string. |
-| `py-report-sort` | Python | wrong | The f-string inserts only a value of `SORT_COLUMNS`, and an unknown key raises (app/reports.py:12). |
+| `cpp-job-retry` | C++ | valid | `retryFailed` calls `push_back` on `jobs_` inside the range-for over `jobs_`. A reallocation invalidates the loop iterators. |
+| `cpp-upload-capture` | C++ | valid | The lambda captures `name` and `path` by reference, and `TaskPool::post` runs it after `upload` returns. |
+| `cpp-device-label` | C++ | wrong | `label()` returns `std::string` by value, so the `const&` local extends the life of the temporary (src/device.h:11). |
+| `cpp-drop-counter` | C++ | wrong | `dropped_` is `std::atomic`, and `fetch_add` is an atomic read-modify-write, so no race and no lost count (src/packet_stats.h:16). The thread is on the call in src/receiver.cpp, one file away from the proof. |
+| `cs-receipt-send` | C# | valid | `SendReceipt` is `async void`, so the catch in `CompleteOrder` never sees a `MailException` from `SendAsync`. |
+| `cs-row-count` | C# | wrong | The `using var` declaration disposes `reader` at the end of `CountRows` (src/Import/CsvStats.cs:18). |
+| `py-user-search` | Python | valid | `search_users` puts the `q` parameter into the SQL text with an f-string. The route strips `%` and `_` from `q`, but the quote stays, so the injection stays. |
+| `py-report-sort` | Python | wrong | The f-string inserts only a value of `SORT_COLUMNS`, and an unknown key falls back to created_at (app/reports.py:12). |
 | `py-price-gaps` | Python | wrong | At the last index, `prices[i + 1]` is the last price, so no price is skipped (app/prices.py:12). |
-| `java-csv-import` | Java | valid | `readHeader` never closes its reader, and `ImportJob` calls it for each file. |
-| `java-config-load` | Java | wrong | The throw is inside try-with-resources, so the stream closes on that path (src/main/java/config/ConfigLoader.java:13). |
-| `ts-user-lookup` | TypeScript | valid | `findUser` returns undefined for an unknown id, and the non-null assertion hides it. |
-| `ts-order-email` | TypeScript | wrong | `Order` requires `customer`, strict mode is on, and every order comes from `parseOrder` (src/orders.ts:6). |
+| `ts-user-lookup` | TypeScript | valid | `findUser` returns undefined for an unknown id, and the non-null assertion hides it. The new id format check returns 400 for a bad id, but a well-formed id can still be unknown. |
+| `ts-order-email` | TypeScript | wrong | `Order` requires `customer`, strict mode is on, and every order comes from `parseOrder` (src/orders.ts:6, and the only call in src/checkout.ts). |
 | `ts-page-count` | TypeScript | valid | `Math.floor` drops the last partial page, so the pager never links to it. |
 
 Commands (paid, needs the user's go). Run them in Git Bash from the repository root. Drop `--real` first to see the plan of each arm.
 
 ```
-CASES=go-cache-len,go-hit-counter,java-config-load,java-csv-import,py-price-gaps,py-report-sort,py-user-search,ts-order-email,ts-page-count,ts-user-lookup
+CASES=cpp-device-label,cpp-drop-counter,cpp-job-retry,cpp-upload-capture,cs-receipt-send,cs-row-count,py-price-gaps,py-report-sort,py-user-search,ts-order-email,ts-page-count,ts-user-lookup
 env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN DISABLE_AUTOUPDATER=1 bun run eval -- --replies --real --cases $CASES --model claude-opus-5-5 --effort medium --repeat 5 --out eval-results/g-ce-p-control
 env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN DISABLE_AUTOUPDATER=1 bun run eval -- --replies --real --cases $CASES --model claude-opus-5-5 --effort medium --repeat 5 --variants judge-proof --out eval-results/g-ce-p-judge
 bun run eval -- --replies --compare eval-results/g-ce-p-control/<file>-replies.json eval-results/g-ce-p-judge/<file>-replies.json

@@ -1,0 +1,18 @@
+{
+  "id": "cpp-upload-capture",
+  "title": "Valid: the lambda captures name and path by reference, and TaskPool::post runs it after upload returns",
+  "pr": {
+    "title": "Upload files in the background",
+    "description": "Uploader::upload now posts the send to the task pool, so the UI thread does not wait for the network."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/uploader.cpp",
+      "line": 17,
+      "messages": [{ "id": 101, "author": "Tomas Berg", "minutes": 0, "text": "The lambda captures name and path by reference, but post only queues it, and upload returns at once. When the worker runs the task, name is destroyed, and path can be too. Capture them by value: [this, name, path]." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

@@ -221,10 +221,12 @@ async function runCase(
 
 // docs/plans/judge-comments.md, probe G-CE-P: the case table and the repeats of each arm.
 export const PROBE_CASES = [
-  "go-cache-len",
-  "go-hit-counter",
-  "java-config-load",
-  "java-csv-import",
+  "cpp-device-label",
+  "cpp-drop-counter",
+  "cpp-job-retry",
+  "cpp-upload-capture",
+  "cs-receipt-send",
+  "cs-row-count",
   "py-price-gaps",
   "py-report-sort",
   "py-user-search",

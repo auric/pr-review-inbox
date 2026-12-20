@@ -7,7 +7,6 @@ export const Order = z.object({
 });
 export type Order = z.infer<typeof Order>;
 
-// Every order enters the app through this parse.
 export function parseOrder(raw: unknown): Order {
   return Order.parse(raw);
 }

@@ -1,0 +1,18 @@
+{
+  "id": "cs-receipt-send",
+  "title": "Valid: SendReceipt is async void, so the catch in CompleteOrder never sees a MailException from SendAsync",
+  "pr": {
+    "title": "Send a receipt mail when an order is paid",
+    "description": "CompleteOrder sends a receipt mail and logs a failed send."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/Checkout/CheckoutService.cs",
+      "line": 30,
+      "messages": [{ "id": 101, "author": "Rosa Lind", "minutes": 0, "text": "SendReceipt is async void, so the try/catch in CompleteOrder cannot catch a MailException from SendAsync. The exception goes to the thread pool and ends the process. Return Task and await it in CompleteOrder." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

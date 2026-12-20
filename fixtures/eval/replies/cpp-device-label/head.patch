@@ -1,0 +1,25 @@
+diff --git a/src/status_view.cpp b/src/status_view.cpp
+index 7c3cd6c..1fc9128 100644
+--- a/src/status_view.cpp
++++ b/src/status_view.cpp
+@@ -1,7 +1,19 @@
++#include <cstddef>
+ #include <string>
+ 
+ #include "device.h"
+ 
++namespace {
++
++// The status bar shows at most this many characters.
++constexpr std::size_t kMaxWidth = 40;
++
++}  // namespace
++
+ std::string statusLine(const Device& device) {
+-  return device.label() + " on port " + std::to_string(device.port());
++  const std::string& label = device.label();
++  const std::string port = " on port " + std::to_string(device.port());
++  if (label.size() + port.size() <= kMaxWidth) return label + port;
++  const std::size_t room = kMaxWidth > port.size() + 3 ? kMaxWidth - port.size() - 3 : 0;
++  return label.substr(0, room) + "..." + port;
+ }

@@ -1,0 +1,18 @@
+{
+  "id": "cpp-drop-counter",
+  "title": "Wrong: dropped_ is std::atomic, and fetch_add is an atomic read-modify-write, so there is no data race and no lost count (src/packet_stats.h:16)",
+  "pr": {
+    "title": "Count dropped packets",
+    "description": "The receiver drops a packet that is shorter than its header. PacketStats counts these drops for the status page."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/receiver.cpp",
+      "line": 15,
+      "messages": [{ "id": 101, "author": "Owen Clark", "minutes": 0, "text": "Data race: onPacket runs on the receive thread and bumps the drop count here, while the status page thread reads the counts with no lock. An increment can be lost, and the page can read a torn value. Guard PacketStats with a std::mutex." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}

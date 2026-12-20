@@ -1,0 +1,18 @@
+{
+  "id": "cpp-job-retry",
+  "title": "Valid: retryFailed calls push_back on jobs_ inside the range-for over jobs_, so a reallocation invalidates the loop iterators",
+  "pr": {
+    "title": "Retry failed jobs",
+    "description": "JobQueue::retryFailed queues one more attempt for each failed job below the attempt limit."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/job_queue.cpp",
+      "line": 13,
+      "messages": [{ "id": 101, "author": "Mira Holt", "minutes": 0, "text": "push_back on jobs_ inside the range-for over jobs_ is undefined behavior. When the vector grows, it reallocates, and then the loop iterator and job dangle. Collect the retries in a local vector and append them after the loop." }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }]
+}

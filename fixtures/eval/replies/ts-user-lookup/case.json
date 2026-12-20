@@ -9,7 +9,7 @@
     {
       "id": 101,
       "path": "src/handlers.ts",
-      "line": 14,
+      "line": 17,
       "messages": [{ "id": 101, "author": "Kim Tran", "minutes": 0, "text": "findUser returns undefined for an unknown id, and the ! only hides that from the compiler. A request with an unknown id throws a TypeError at user.name and returns 500. Return 404 as profileHandler does." }]
     }
   ],

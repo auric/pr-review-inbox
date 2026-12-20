@@ -1,8 +1,8 @@
 diff --git a/app/reports.py b/app/reports.py
-index c6c5249..201b62e 100644
+index c6c5249..aff39cc 100644
 --- a/app/reports.py
 +++ b/app/reports.py
-@@ -1,10 +1,19 @@
+@@ -1,10 +1,17 @@
  """Sales report queries."""
  import sqlite3
  
@@ -15,9 +15,7 @@ index c6c5249..201b62e 100644
 -def sales_report(conn: sqlite3.Connection, since: str) -> list[tuple]:
 +
 +def sales_report(conn: sqlite3.Connection, since: str, sort: str = "date") -> list[tuple]:
-+    column = SORT_COLUMNS.get(sort)
-+    if column is None:
-+        raise ValueError(f"unknown sort key: {sort}")
++    column = SORT_COLUMNS.get(sort, SORT_COLUMNS["date"])
      cur = conn.execute(
 -        "SELECT id, customer_name, total_cents, created_at FROM orders WHERE created_at >= ? ORDER BY created_at",
 +        f"SELECT id, customer_name, total_cents, created_at FROM orders WHERE created_at >= ? ORDER BY {column}",

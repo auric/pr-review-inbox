@@ -1,5 +1,5 @@
 diff --git a/app/routes.py b/app/routes.py
-index b06da62..4b86569 100644
+index b06da62..4aec684 100644
 --- a/app/routes.py
 +++ b/app/routes.py
 @@ -1,8 +1,8 @@
@@ -13,13 +13,14 @@ index b06da62..4b86569 100644
  
  app = Flask(__name__)
  
-@@ -12,6 +12,11 @@ def users_page():
+@@ -12,6 +12,12 @@ def users_page():
      return {"users": list_users(connect())}
  
  
 +@app.get("/admin/users/search")
 +def search_page():
-+    return {"users": search_users(connect(), request.args.get("q", ""))}
++    term = request.args.get("q", "").replace("%", "").replace("_", "")
++    return {"users": search_users(connect(), term)}
 +
 +
  @app.get("/admin/users/<int:user_id>")

@@ -1,0 +1,40 @@
+diff --git a/src/packet_stats.h b/src/packet_stats.h
+index 04fd210..9245085 100644
+--- a/src/packet_stats.h
++++ b/src/packet_stats.h
+@@ -7,8 +7,11 @@
+ class PacketStats {
+  public:
+   void onReceived() { received_.fetch_add(1, std::memory_order_relaxed); }
++  void onDropped() { dropped_.fetch_add(1, std::memory_order_relaxed); }
+   std::uint64_t received() const { return received_.load(std::memory_order_relaxed); }
++  std::uint64_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
+ 
+  private:
+   std::atomic<std::uint64_t> received_{0};
++  std::atomic<std::uint64_t> dropped_{0};
+ };
+diff --git a/src/receiver.cpp b/src/receiver.cpp
+index 4043b76..0698c0a 100644
+--- a/src/receiver.cpp
++++ b/src/receiver.cpp
+@@ -2,9 +2,18 @@
+ 
+ #include "packet_stats.h"
+ 
++namespace {
++
++constexpr std::size_t kHeaderSize = 8;
++
++}  // namespace
++
+ // Runs on the receive thread for each packet.
+ void onPacket(PacketStats& stats, const unsigned char* data, std::size_t size) {
+   (void)data;
+-  (void)size;
++  if (size < kHeaderSize) {
++    stats.onDropped();
++    return;
++  }
+   stats.onReceived();
+ }

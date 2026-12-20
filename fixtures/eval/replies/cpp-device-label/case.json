@@ -1,0 +1,18 @@
+{
+  "id": "cpp-device-label",
+  "title": "Wrong: label() returns std::string by value, and a const& local extends the life of that temporary (src/device.h:11)",
+  "pr": {
+    "title": "Shorten long device labels in the status bar",
+    "description": "statusLine cuts the device label so that the line fits in 40 characters."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/status_view.cpp",
+      "line": 14,
+      "messages": [{ "id": 101, "author": "Nina Shah", "minutes": 0, "text": "Dangling reference: device.label() returns a temporary, and label binds to it. The temporary is destroyed at the end of this statement, so the next lines read freed memory. Use std::string label = device.label();" }]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "action": "reply", "cites": [] }]
+}
