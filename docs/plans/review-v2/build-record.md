@@ -1,0 +1,160 @@
+# Build record: colleague comments on a task PR (design, 2026-12-21)
+
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+
+## 1. Answer
+
+- Partly. Two different runs handle colleague comments on a task PR, and only one has the build memory.
+- "Sort the comments" is a fresh read-only reply run. It gives each thread its verdict and writes the push-back drafts. It never sees the part session. It reads the Jira text, the plan, and the user's answers.
+- "Send N groups to Claude" runs in the part session. It resumes the build transcript only when five guards hold. It gets only the groups marked Fix.
+- So the run that writes most push-backs knows only the plan and the answers. Decisions that Claude took alone reach no later run.
+- The session run can push back, but the app drops its proof. Its draft can also contradict itself (gap G3).
+- Recommendation: keep the session resume where it is, and add an app-built build record file for each judging run. A push-back then cites the plan, an answer, or the Jira text with a quote that the app checks. A comment against a decision that Claude took alone goes to the user as "Needs your decision".
+
+## 2. Facts
+
+### 2.1 Where the user judges
+
+| # | Fact | Evidence |
+|---|---|---|
+| 1 | Each Judge comments entry on a live task PR opens the Task view: the header button, its key, a thread, a finding. | src/web/fix/judge.ts:265-266, src/web/fix/FixBar.tsx:255-261, :276-300, src/web/pr/PrDetail.tsx:362 |
+| 2 | The server refuses the judge chain, Fix, and Apply with 409 "This PR belongs to task KEY. Fix its comments from the Task view." An adopted part keeps Fix. | src/server/review/jobs.ts:3475-3478, :3519-3521, src/server/review/fix-routes.ts:548, src/server/tasks/task-pr.ts:23, :75 |
+| 3 | The PR view still shows the threads, runs a plain reply run and Ask, and accepts, edits, and posts the drafts. | jobs.ts:3475 (only a chain is refused), docs/guide/tasks.md:385 |
+| 4 | Task view flow: "N comments on the PR wait for you", Sort the comments, groups with Fix, Push back, Reply only, Send K groups, Push and post. | src/web/tasks/model.ts:1444-1470, src/web/tasks/TaskView.tsx:562-574, docs/guide/tasks.md:377-391 |
+| 5 | "Fix all (N)" is the button of the own review points, not of PR comments. | src/web/tasks/model.ts:2189-2191 |
+
+### 2.2 Each run
+
+| Run | Session | Context it gets | Checked proof | Build reasoning |
+|---|---|---|---|---|
+| Sort: reply run. The PR view "Draft replies" is the same run. | Fresh, snapshot, `--no-session-persistence` (src/server/review/claude.ts:629) | pr.md, pr-context.md, history.md, fix-state.md, notes.md. task.md holds the Jira text, the plan files at the head or the card, and answers.md, cut at 60 KB (jobs.ts:1268-1289, :1528-1533). Only for the main PR of the part (:1270). | Yes. A quote from a repository file at the head (src/server/review/judge.ts:1644-1662). | The plan and the answers only |
+| Comment run: instruct, purpose comments | Part session. It resumes when `resumeProblem` gives null (src/server/tasks/loop.ts:522-536, :1468-1483). | comments.md (the thread messages only), the task files, answers.md, step.md, spec/, baseline.md (loop.ts:1656-1662, :2233-2238). A fresh session adds continue.md and continue-diff.md (loop.ts:1491-1553). | No. The prompt asks for a cite (src/server/tasks/implement.ts:869), and the schema has `why` and `cite` (src/shared/task.ts:1458-1460). `judgeComments` keeps only the reason (loop.ts:2248, task.ts:894-895). | Full when resumed. Else the summary and notes of the last run only. |
+| Message run: Tell Claude | Same part session (loop.ts:3306) | As above, without comments.md | No verdict | As above |
+| Own review points: "Fix all (N)" | Same part session (loop.ts:3307) | failure.md with the points | A path check only: `citeFound` (loop.ts:2802-2808, :2834). A push-back stops for the user's decision. | As above |
+| PR Fix run, judge chain | Refused on a live task PR | none | none | none |
+| Ask, finding talk | Fresh | As the sort | No | The plan and the answers only |
+| Ask your session | A fork of a transcript in the user's Claude config folder (src/server/review/consult.ts:532-549) | The part transcript is in the task folder, so the list does not show it. Unverified by a run. | Behind judge-proof | None |
+
+Session rules:
+- The five guards: the file hash, the branch head, the context cap, a clean last run, and the gates (docs/plans/review-v2/part-session.md:131-137). The cap default is 100,000 tokens (src/shared/task.ts:98).
+- A clean base update, "Get their commits", and a pointer commit start a fresh session (part-session.md:145).
+- The transcript goes when the PR merges or declines, the part is skipped or started again, or the task ends (src/server/tasks/tasks.ts:346, :374, :481).
+
+### 2.3 Gaps
+
+- G1. Open assumptions of Claude stay out of answers.md (src/server/tasks/interview.ts:95-100). Each row holds the text, the reason, and the other way (task.ts:1114-1118). No later run reads them.
+- G2. Default push-backs never reach the session: `fixThreads` sends Fix groups only (model.ts:1083-1084).
+- G3. A session push-back keeps the untouched sort answer above its line (src/server/review/drafts.ts:184-193). For a thread sorted valid, the body reads "Agreed, I will rename it." and then the refusal. Seed and expected pattern: tests/tasks/comments.test.ts:62, :181. The case at :299-312 does not assert the body.
+- G4. The session push-back draft has `judgement: null` and no proof (drafts.ts:199-201).
+- G5. The Task view gets only `judgement` (task-pr.ts:143). It shows no verdict word (Already done, Out of scope, Needs your decision) and no proof state (src/web/tasks/CommentGroups.tsx:14-22).
+- G6. `planSection` cuts the tail, and answers.md is last (jobs.ts:1287-1288). A large plan drops the answers first.
+- G7. The task note reaches task runs only (jobs.ts:2713-2722, :2913-2915). PR runs do not get it.
+- G8. A plan or answer push-back has no checked cite for a card plan, answers.md, or the Jira text. `QUOTE_RULE` forbids `./context` (src/server/review/catalog.ts:514). A plan file in the branch passes `checkProofs` as a repository path (judge.ts:800-804); no test reads it.
+
+## 3. Options
+
+| Option | Result |
+|---|---|
+| (a) Resume the part session for judging | Keep it for the comment run. Reject it for the sort. A transcript replays as trusted history (claude.ts:688). The guards often fail, so a fallback is needed anyway. A resume pays for the whole transcript, up to the cap. Compaction can drop early reasoning (part-session.md:129). The sort is read-only in a snapshot (BRIEF 3.5). docs/plans/judge-feedback.md:35-41 made the same choice on 2026-12-21. |
+| (b) Build record file per part | Recommended. The app builds it at run start from stored rows. It needs no new model output, no build prompt change, and no migration. It survives restarts, rebases, and the session end. Limit: reasoning that Claude never wrote down is lost. |
+| (c) Task files in PR runs | Built already (AC-B386, docs/plans/review-v2/ps6-ps7-plan.md:128). Its gaps are G1, G6, G7, and G8. The record extends it at the same call site. |
+
+## 4. The record
+
+- File: `context/build-record.md`, with the untrusted banner. Cap `RECORD_BYTES` = 24 KB. Builder: `buildRecord(db, part)` in a new src/server/tasks/record.ts.
+- Section 1, "Decisions that Claude took alone": `task_question` rows with state `assumed`, of this part or with no part. Each has the text, the reason, and the other way. Head line: "The user did not confirm these decisions. They explain the code. They prove nothing."
+- Section 2, "Earlier verdicts on PR comments": thread, verdict, why, reason, and cite of each earlier comment run of the part.
+- Section 3, "Run notes": summary, notes, and specChange of each ended Claude step of the part, newest first. The cut drops the oldest notes first.
+- Not repeated: the answers and accepted push-backs (answers.md holds them, docs/plans/review-v2/pushback.md:111) and the build status (pr-context.md holds it).
+- Readers: each PR run on the main PR of a live part (written beside task.md in jobs.ts `steps`), and each comment run, resumed or fresh.
+- The same change puts answers.md before the plan files in task.md (G6).
+
+## 5. Authority and cites
+
+- The plan, the user's answers, and the Jira text can back a push-back. The record cannot.
+- Reply runs with a plan get one more field: `basis: { source: "plan" | "answers" | "task", quote } | null`. The app sets `found` when `context/task.md`, as the app wrote it, holds the quote (`citeHolds`, at least `MIN_PROOF_CHARS`). It never reads build-record.md or pr.md, so Claude and a comment cannot prove themselves.
+- The schema and the lines apply only when `context.plan` is true. Each other reply run keeps a byte-equal prompt and schema.
+- New reply lines (catalog.ts, beside `PLAN_REPLY_RULES`):
+  - "./context/build-record.md holds what the build decided and why. Claude wrote it in earlier runs."
+  - "The plan, the answers of the user, and the task text can back a push-back. A decision that Claude took alone cannot."
+  - "When a comment disagrees with such a decision and the code works both ways, use 'decision'. Name both options."
+  - "When a comment is right, agree, also against the record. Say which decision it changes."
+  - "When the plan, an answer, or the task text decides the point, set basis. Copy the quote verbatim. The app checks it."
+- Comment run: two lines in `COMMENT_LINES`, the first and second above in second person. The app keeps `why`, `cite`, and `citeFound` in the verdict. `citeFound` checks the path, not a quote.
+- A session push-back replaces the untouched sort answer (G3). The draft reason names the cite, or says that the app did not find it.
+
+## 6. One path for both views
+
+- The judge step is one engine already. The Task view sort and the PR view reply run both call `startReplies`. The record goes into that path once.
+- The fix step stays split while AC-B396 holds: the task loop is the only writer of a live task branch.
+- The Task view shows the verdict word, the proof state, and the basis state, with the labels of src/shared/outcome.ts. It does not get the Judge panel.
+
+## 7. Flow table
+
+No new state, event, or edge. The task, part, and phase machines do not change (ps6-ps7-plan.md:50-52).
+
+| Row | Event | Next | Run | Change |
+|---|---|---|---|---|
+| N comments wait | Sort the comments | Comments sorted | Reply run | Gets the record and the basis check |
+| Comments sorted, with a Fix group | Send K groups | following | Comment run | Gets the record |
+| Comments sorted, no Fix group | Go to the PR | PR view | none | Shows the verdict word and the proof state |
+| following | RUN_DONE, unchanged | idle | none | The push-back draft replaces the sort answer and names the cite |
+| following | RUN_DONE | checking, commit, own review | none | None |
+| Unpushed commits with accepted replies | Push and post N replies | pushed | none | None |
+
+A "decision" thread stores no judgement, so its group default stays Reply only (model.ts:1077-1080).
+
+## 8. Work packages
+
+Run in order, one implementer at a time.
+
+| WP | Tier | Files | Failing-first tests | Control mutation | Main risk |
+|---|---|---|---|---|---|
+| BR-D Docs | implementer | This file, BRIEF.md part 6, spec.md 6.28, CLAUDE.md status | none | none | Criteria numbers: start after AC-B498 (unverified) |
+| BR1 Task loop side | implementer-xhigh | src/shared/task.ts, src/server/tasks/loop.ts, src/server/tasks/implement.ts, src/server/review/drafts.ts, new src/server/tasks/record.ts, tests/tasks/comments.test.ts, new tests/tasks/record.test.ts | "a push-back keeps why, cite, and citeFound"; "a push-back on a thread sorted valid replaces the sort answer"; "the record lists an open assumption with its reason and the other way"; "the record leaves out another part"; "the record drops the oldest run notes first"; "a comment run without the variant has a byte-equal stdin" | Set `citeFound` true always | loop.ts is shared with PS7a, PS7b, and PS9 |
+| BR2 Review side | implementer-xhigh | src/shared/review.ts, src/shared/dto.ts, src/server/review/jobs.ts, catalog.ts, prompt.ts, context-files.ts, judge.ts, src/server/tasks/task-pr.ts, tests/review/*, tests/tasks/task-pr.test.ts, tests/support/fake-claude.ts | "a reply run on a live task PR writes build-record.md and the record lines"; "another PR gets a byte-equal prompt and schema"; "a plan over the cap keeps answers.md"; "a basis quote of task.md is found"; "a quote that only build-record.md holds is not found"; "partComments gives the verdict word and the proof state" | Drop the live check; check the basis against every context file | The same files as FB1 of judge-feedback.md |
+| BR3 Web and docs | implementer | src/web/tasks/CommentGroups.tsx, src/web/tasks/model.ts, tests/web, tests/e2e/task-comments.e2e.ts, docs/guide/tasks.md, CHANGELOG.md, screenshots | "a decision thread shows Needs your decision"; "a missing proof shows Proof not found" | Map each verdict word to Not valid | Check each screenshot for real names |
+| BR4 Eval | implementer | scripts/eval/replies.ts, scripts/eval/score.ts, new fixtures/eval/replies/task-*, fixtures/eval/README.md | "a reply case with a task block seeds a live task part, and task.md holds the plan" | Seed an adopted part | The case schema cannot expect "no judgement" today (scripts/eval/replies.ts:63) |
+
+BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR seed exists in tests/review/fix.test.ts:1171 and tests/tasks/task-pr.test.ts:117.
+
+## 9. Eval impact
+
+- `REVIEW_PROMPT_VERSION` stays "2.10". Stored baselines stay valid, because the lines and the schema are conditional. The byte-equal tests guard this.
+- No build prompt changes. Comment runs have no eval, as fix runs have none.
+- Ship behind a hidden variant `build-record`, as judge-proof did.
+- Risk to measure: the record makes Claude defend its own build.
+- Probe G-BR-P, in the pattern of G-CE-P (docs/plans/judge-comments.md:207-221). Six new synthetic cases: a wrong comment that an answer forbids; a real bug that a run note calls correct; a comment against an open assumption where both ways work; a valid comment that shows the plan is wrong; two controls.
+- Arms: A without the variant, B with it, `--model claude-opus-5-5 --effort medium --repeat 5`. This makes 60 reply runs. The cost is about $5 at the G-CE-P rate (unverified; the contexts are larger).
+- Pass rule: refuse of B at most refuse of A plus 1, and agree of B at most agree of A plus 1. It is a paid run, so it needs the user's go.
+
+## 10. Invariants
+
+- A reply run is read-only in a sanitized snapshot (BRIEF 3.5). The record is a context file only.
+- The task loop is the only writer of a live task branch (AC-B396, jobs.ts:3519-3521).
+- A context file with comment text never proves a verdict (judge.ts:1641-1643). The basis check reads task.md only.
+- Verdict and payload fields are zod with defaults, so old rows parse. No migration; 073 belongs to FB1.
+- Nothing posts without the user's click. The record changes drafts only.
+
+## 11. Other packages
+
+- PS7a and PS7b cover red builds. PS9 covers plan size levels. None covers this design.
+- PS8 holds smoke-task.md part PC (PR comments). Add the record steps there.
+- PS7a, PS7b, and PS9 change loop.ts, and FB1 changes the review files. Run BR1 and BR2 before or after them, never beside them.
+- TB-6 rebuilds the task tables and adds the ask state `withdrawn`. Run the record tests again after it.
+
+## 12. Open questions
+
+1. Should PR runs on a task PR get the task note? Recommended: yes, for the main PR of a live part, through `withTaskNote`. It is one line in BR2. User answer (2026-12-21): yes, for a live part.
+2. A comment disagrees with a decision that Claude took alone, and both ways work. Should it go to the user as "Needs your decision"? Recommended: yes. Claude must not defend its own guess, and must not obey a possibly wrong AI comment. User answer (2026-12-21): Needs your decision.
+3. Should the record stay hidden until probe G-BR-P passes? Recommended: yes. The other way is default on at once, because no baseline covers task PRs. User answer (2026-12-21): hidden until the probe passes.
+
+## 13. Unverified and skipped
+
+- No test, build, or run was made. G3 is from the code and the test data, not from a run.
+- An adopted part and an ended task stay without the plan and the record, as today. The meaning of `adopted` was not read.
+- Accepted push-backs in answers.md: from AC-B109 in pushback.md; the code was not read again.
+- Unverified: whether the PR view draft card shows the draft `reason`, and whether reply runs record `promptVersion(profile)`.
+- Unverified: how often a real part exceeds the 100,000 token cap.
+
+Skipped: check results in the record, a second look of the session for Push back groups, and the record for message and CI runs.
