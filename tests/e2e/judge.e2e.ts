@@ -288,7 +288,12 @@ test("the panel leaves the page live: a shell key works in the page while the ju
   await expect(page.locator("[data-slot='dialog-overlay']")).toHaveCount(0);
 
   // A click in the page leaves the panel open. With the focus in the page, the shell key 3 opens the run log.
-  await page.locator(`#th-${LOOP}`).click();
+  // The panel covers the right 520 px of the pane, so the click goes to the left end of the thread head. At 1180 px the panel covers
+  // the center of the head on every runner.
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.locator(`#th-${LOOP}`).click({ position: { x: 16, y: 16 } });
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(box).toBeVisible();
   await page.keyboard.press("3");
   const log = page.locator("#run-log");
