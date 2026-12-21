@@ -1299,7 +1299,8 @@ describe("index.lock of another program", () => {
   };
   const LOCKED = "index.lock': File exists.";
   // The first git command of Apply and Undo that meets the lock. With -q it exits without a text.
-  const REFRESH = "git update-index failed (exit 128): ";
+  // The index refresh takes the lock only when an entry needs it. Else the next git command reports the lock.
+  const REFRESH = /^git update-index failed \(exit 128\): $|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
 
   test(
     "Apply and Undo in a linked worktree wait for a lock that goes away",
@@ -1337,7 +1338,7 @@ describe("index.lock of another program", () => {
       const started = Date.now();
       const no = await s.apply(s.ids);
       expect([no.status, no.body.problems]).toEqual([409, []]);
-      expect(no.body.error).toBe(REFRESH);
+      expect(no.body.error).toMatch(REFRESH);
       // The app waited for 3 s. The test timeout is the upper bound, because a git start is slow on a busy PC.
       expect(Date.now() - started).toBeGreaterThanOrEqual(3_000);
       expect(existsSync(lock)).toBe(true);
@@ -1350,7 +1351,7 @@ describe("index.lock of another program", () => {
       writeFileSync(lock, "");
       const u = await s.undo(r.body.id);
       expect(u.status).toBe(409);
-      expect(u.body.error).toBe(REFRESH);
+      expect(u.body.error).toMatch(REFRESH);
       expect(existsSync(lock)).toBe(true);
       expect(s.row(r.body.id).state).toBe("committed");
       expect(await cg(clone, ["rev-parse", "HEAD"])).toBe(r.body.commit as string);

@@ -966,7 +966,7 @@ test("no-fix notes: Already done points to its reply draft; a decision offers Fi
   const loop = fixCard(page, LOOP);
   await expect(loop).toContainText("Needs your decision");
   await expect(loop).toContainText("Take the lock once per batch, or keep one lock per entry. Which one do you want?");
-  await expect(loop.getByRole("button")).toHaveText(["Log", "Fix anyway", "Don't fix…"]);
+  await expect(loop.getByRole("button")).toHaveText(["Log", "Fix anyway", "Don't fix…", "Tell Claude…"]);
   await expect(draft(page, LOOP)).toHaveCount(0);
 
   // Edits could not be applied: the drop reason, Fix again, and Copy prompt. Never a reply.
@@ -976,7 +976,7 @@ test("no-fix notes: Already done points to its reply draft; a decision offers Fi
   await expect(drops).toHaveCount(1);
   await expect(drops).toContainText("dropped:");
   await expect(drops).toContainText("README.md");
-  await expect(own.getByRole("button")).toHaveText(["Log", "Fix again", "Copy prompt"]);
+  await expect(own.getByRole("button")).toHaveText(["Log", "Fix again", "Copy prompt", "Tell Claude…"]);
   await expect(draft(page, OWN)).toHaveCount(0);
   await own.getByRole("button", { name: "Copy prompt" }).click();
   await expect(own).toContainText("Open a terminal in your clone of PROJ1/sample-repo-4, run claude, and paste.");
