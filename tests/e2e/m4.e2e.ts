@@ -54,7 +54,7 @@ const runLog = (page: Page) => page.getByRole("dialog", { name: "Review run log"
 const field = (page: Page, label: string, n: number) => page.getByLabel(`${label} of profile ${n}`, { exact: true });
 const status = (page: Page) => page.locator("#profiles-status");
 // COPY_WORDS of src/web/settings/profiles.ts.
-const LANG = "Language checklists (C++, C, Python, C#)";
+const LANG = "Language checklists (C++, C, Python, C#, Rust)";
 // Opens the closed "More checks" fold of profile n (from 1).
 async function openMoreChecks(page: Page, n: number) {
   const fold = page.locator(`#profile-${n - 1}-more-checks`);

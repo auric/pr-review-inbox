@@ -101,8 +101,8 @@ describe("finding v2 (AC-R14)", () => {
     expect(reviewResult.safeParse({ ...V1_RESULT, findings: [{ ...V1_FINDING, cause: { path: "a" } }] }).success).toBe(false);
   });
 
-  test("the review prompts ship as prompt version 2.10 (2.10: the re-review finder gets no posted findings)", () => {
-    expect(REVIEW_PROMPT_VERSION).toBe("2.10");
+  test("the review prompts ship as prompt version 2.11 (2.11: the Rust checklist and three corrected lines)", () => {
+    expect(REVIEW_PROMPT_VERSION).toBe("2.11");
   });
 });
 

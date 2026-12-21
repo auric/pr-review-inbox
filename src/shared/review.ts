@@ -25,7 +25,9 @@ const lineNo = z.number().int().min(1);
 // "2.9": the lines of the former variant "preexisting" are always on, and the CLI schemas ask for the mark (docs/plans/review-v3.md WP-V6).
 // The check of the former variant "risk-check" is always on, without risk question items (docs/plans/review-v2/risk-check.md WP-RC3).
 // "2.10": the re-review finder gets no posted findings. The re-check phase has its own prompt (docs/plans/review-v2/recheck-findings.md).
-export const REVIEW_PROMPT_VERSION = "2.10";
+// "2.11": the Rust language checklist, and three corrected lines: C++ atomics, C++ windows, and C# structs
+// (docs/plans/review-v2/language-checks.md WP-LC1).
+export const REVIEW_PROMPT_VERSION = "2.11";
 
 const place = {
   path: z.string().describe("File path relative to the repository root, with / separators."),

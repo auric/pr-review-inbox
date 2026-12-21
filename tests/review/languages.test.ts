@@ -29,13 +29,16 @@ const langs = (...paths: string[]) => languagesOf(paths.map((p) => file(p)));
 const longSentences = (text: string) => text.split(/(?<=[.?!])\s+/).filter((s) => s.split(/\s+/).filter(Boolean).length > 20);
 
 describe("language map", () => {
-  test("C++, C, Python, and C# suffixes map to their lists, in any case", () => {
+  test("C++, C, Python, C#, and Rust suffixes map to their lists, in any case", () => {
     for (const ext of [".cpp", ".cc", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++", ".tcc", ".ipp", ".inl", ".tpp", ".ixx", ".cppm"])
       expect(langs(`src/a${ext}`)).toEqual(["cpp"]);
     expect(langs("src/A.CPP", "include/B.Hpp")).toEqual(["cpp"]);
     expect(langs("lib/a.c")).toEqual(["c"]);
     for (const ext of [".py", ".pyi", ".PYW"]) expect(langs(`tools/a${ext}`)).toEqual(["python"]);
     for (const ext of [".cs", ".CS", ".csx"]) expect(langs(`src/A${ext}`)).toEqual(["csharp"]);
+    for (const ext of [".rs", ".RS"]) expect(langs(`src/lib${ext}`)).toEqual(["rust"]);
+    expect(langs("src/lib.rs", "native/a.cpp", "native/a.h")).toEqual(["cpp", "rust"]);
+    expect(langs("Cargo.toml", "Cargo.lock")).toEqual([]);
     expect(
       langs("src/app.ts", "README.md", "Makefile", "dir.cpp/notes", ".py", ".cs", "a.m", "Pages/A.razor", "Views/A.cshtml", "a.csproj"),
     ).toEqual([]);
@@ -48,8 +51,8 @@ describe("language map", () => {
   });
 
   test("the result follows LANGUAGES order and holds each language once", () => {
-    expect(LANGUAGES).toEqual(["cpp", "c", "python", "csharp"]);
-    expect(langs("u.cs", "x.py", "y.c", "z.cpp", "w.py", "v.hpp")).toEqual(["cpp", "c", "python", "csharp"]);
+    expect(LANGUAGES).toEqual(["cpp", "c", "python", "csharp", "rust"]);
+    expect(langs("v.rs", "u.cs", "x.py", "y.c", "z.cpp", "w.py", "v.hpp")).toEqual(["cpp", "c", "python", "csharp", "rust"]);
   });
 
   test("a deleted file counts by its old path; a rename by its new path; a binary file not at all", () => {

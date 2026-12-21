@@ -1921,6 +1921,7 @@ describe("language checks", () => {
   const NATIVE = {
     "native/hash.cpp": "int hash(int x) { return x * 31; }\n",
     "native/hash.h": "int hash(int x);\n",
+    "native/lib.rs": "pub fn hash(x: i32) -> i32 { x.wrapping_mul(31) }\n",
     "tools/check.py": "print(1)\n",
   };
   const INTRO = LANGUAGE_INTRO[0] as string;
@@ -1940,11 +1941,12 @@ describe("language checks", () => {
       } finally {
         spy.mockRestore();
       }
-      expect(lines.some((l) => /^Review run \d+ language checks: cpp, python\.$/.test(l))).toBe(true);
+      expect(lines.some((l) => /^Review run \d+ language checks: cpp, python, rust\.$/.test(l))).toBe(true);
       for (const name of ["rl-main", "rl-reviewer"]) {
         const prompt = review[name]?.prompt ?? "";
         expect(prompt).toContain(`\n${LANGUAGE_INTRO.join("\n")}\nC++ list:\n- lifetime: `);
         expect(prompt).toContain("\nPython list:\n- defaults: ");
+        expect(prompt).toContain("\nRust list:\n- memory: ");
         // .h maps to C++. The C list needs a .c file.
         expect(prompt).not.toContain("\nC list:");
         expect(prompt.indexOf(INTRO)).toBeGreaterThan(prompt.indexOf("Set severity by what the merge must wait for."));

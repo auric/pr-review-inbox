@@ -47,7 +47,7 @@ The "Advanced" fold summary names their values, such as "Advisor off, Check step
 The checks add checklists to the review:
 
 - Security, Threads and races, Performance, Tests, Compatibility, Simplify (what to delete).
-- In the closed fold "More checks": Docs and comments, Project rules, Matches the task, and the language checklists for C++, C, Python, and C#.
+- In the closed fold "More checks": Docs and comments, Project rules, Matches the task, and the language checklists for C++, C, Python, C#, and Rust.
 
 The checks use the same groups as the review brief.
 

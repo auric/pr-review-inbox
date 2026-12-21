@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Language checks now cover Rust. A review of .rs files gets a Rust checklist, such as unsafe code, C and C++ calls, panics, integer overflow, async tasks, and locks.
+- Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
 - Build a Jira task: when Claude pushes back on a PR comment in the part session, its reply replaces the earlier draft of "Sort the comments", so the reply no longer agrees and refuses at once. The draft reason names Claude's cite, or says that the app did not find it.
 - Runs and profiles on Opus 5.6, Sonnet 5.6, and Fable 5.2 now show their default effort.
 - Reply drafts: Claude now judges each comment by the code. It pushes back only with proof: a quote of the code at the head commit, which the app checks. In Judge comments, the judge step can also give "Already done", "Out of scope", or "Needs your decision".

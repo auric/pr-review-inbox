@@ -39,7 +39,7 @@ Status: decided, 2026-10-22. design.md gives the reasons, the alternatives, and 
 ### 1.1 What the user sees
 
 - The brief (r) shows "Review" with a few checkboxes, a three-step volume, and one primary button "Start review". The profile picker shows only when the user has 2 or more review profiles. A checkbox or volume change saves to the profile at once, and a line says "Applies to every review with this setup."
-- Shown checkboxes: "Security", "Threads and races", "Performance", "Tests", "Compatibility", "Simplify (what to delete)". Under "More checks": "Docs and comments", "Project rules", "Matches the task", "Language checklists (C++, C, Python, C#)".
+- Shown checkboxes: "Security", "Threads and races", "Performance", "Tests", "Compatibility", "Simplify (what to delete)". Under "More checks": "Docs and comments", "Project rules", "Matches the task", "Language checklists (C++, C, Python, C#, Rust)".
 - Volume: "Only what matters", "Balanced", "Show everything". One line under it says what it does (section 1.4).
 - While the run works, the run line says "Finding problems…" and then "Checking 9 findings…". The log groups the checking events under "Check".
 - After the run, the Drafts header says the ledger with the card words of one SEVERITY source (blocker, major, minor, nit), then "more" for the fold and "question" for open questions, for example "1 blocker · 2 minors · 1 more · 1 question". Each severity counts the main list only. Then the main list. Then a fold "More (4)". The run record has one line "3 refuted by the check · 1 duplicate". It opens a list with the reason of each point and Restore.
@@ -87,7 +87,7 @@ Stored form (PROFILES_VERSION 7, catalog.ts storeProfiles and resolveProfiles): 
 | rules | Project rules | on | "Check the changed files against the project instructions. Each instruction file names the paths that it applies to." / "Use a rule only for files in its scope." / "In rule, copy the exact sentence of the rule. The app checks the quote against the loaded instructions." / "Report a rule finding only when the change breaks the rule, not when old code breaks it." |
 | intent | Matches the task | on | "Compare the change with the goal in ./context/pr.md and ./context/task.md." / "List each acceptance criterion of the tasks. When task.md does not hold them, read them with an issue tool, if the MCP list has one." / "Report a stated requirement or acceptance criterion that the change does not meet. Quote it in evidence." / "Put a criterion that the code cannot show into coverage notChecked, with the reason." / "Report a change that the goal does not explain only when it changes behavior for users." (prompt version 2.7, review-questions.md) |
 
-- languageChecks stays its own boolean field and shows as "Language checklists (C++, C, Python, C#)" among the checkboxes. withLanguages (languages.ts) stays.
+- languageChecks stays its own boolean field and shows as "Language checklists (C++, C, Python, C#, Rust)" among the checkboxes. withLanguages (languages.ts) stays.
 - rules adds nothing when the run has no project instructions. intent adds nothing when pr.md has no description and task.md does not exist. The coverage then says "Project rules: no instructions loaded." or "Matches the task: no description or task."
 - A module ID that the app does not know is dropped on parse (zod catch on each entry).
 
@@ -450,15 +450,15 @@ Status: the opt-in variant "line-history", the Experimental switch "Line history
 - The second check of a failed check (jobs.ts verifyPhase) is the verify rules for named candidates. It equals rl-verifier without the report line. So it holds the lines as the verify agents do.
 - The remote sentence: a review kind gets the sentence of AC-R36, then 'A key on a "Task keys" line of git_line_history is a second exception.' Ask and Discuss get 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.'
 - A stored profile with "git-history" drops that name on read and keeps "line-history". `PROFILES_VERSION` stays 9.
-- Review quality groups by the prompt version text, so runs with the variant show as "2.10+line-history".
+- Review quality groups by the prompt version text, so runs with the variant show as "2.11+line-history".
 
 Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test.ts, tests/review/jobs.test.ts, tests/review/twice.test.ts; the default-off checks in tests/review/verify.test.ts, discuss.test.ts, describe.test.ts, check-salvage.test.ts, tests/tasks/loop.test.ts, tasks.test.ts, and plan-check.test.ts). AC-LH1 to AC-LH10 are in line-history.md section 2.6.
 
-1. AC-LH11. `REVIEW_PROMPT_VERSION` stays "2.10". Without the variant, each pinned prompt of prompt 2.10 keeps its bytes, and no run has the tool.
+1. AC-LH11. The variant does not raise `REVIEW_PROMPT_VERSION`. Without the variant, each pinned prompt keeps its bytes, and no run has the tool.
 2. AC-LH12. With the variant, seven agents hold the two lines once, in one piece, at the place of the table. They are rl-main, rl-reviewer, the verify lead, rl-verifier, the recheck agent, Ask, and Discuss. No other agent holds one.
 3. AC-LH13. The variant "line-history" adds no line of `HISTORY_LINES`.
 4. AC-LH14. `mcpLines` gives the texts of the table with keys. Without keys, it keeps the bytes of prompt 2.10.
-5. AC-LH15. `VARIANTS` holds "line-history" and not the removed "git-history". No shipped profile has "line-history". `promptVersion` gives "2.10+line-history".
+5. AC-LH15. `VARIANTS` holds "line-history" and not the removed "git-history". No shipped profile has "line-history". `promptVersion` gives "2.11+line-history".
 6. AC-LH16. The keys of `verdicts.json` equal `VARIANTS`.
 7. AC-LH17. With the variant, each run of the table has the tool or not, as the table says. Without it, no run has the tool. With the tool, `mcp.json` holds `--line-history` in the rl-git args. Each agent of that run then lists `mcp__rl-git__git_line_history` in its tools.
 8. AC-LH18. Pairing: in each run kind, an agent prompt with the lines has `mcp__rl-git__git_line_history` in its tools. The rl-git args then hold `--line-history`.

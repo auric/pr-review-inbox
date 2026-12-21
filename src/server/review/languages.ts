@@ -22,13 +22,13 @@ export const CHECKLISTS = {
       "copy: Check that a class that owns a resource defines or deletes copy and move. A shallow copy of an owner is a finding. [major]",
       "inheritance: Check for object slicing, and for a base without a virtual destructor that code deletes through a base pointer. [major]",
       "races: Check that each shared mutable object has one lock or atomic rule, and that every access follows it. [major]",
-      "atomics: Check that each memory order weaker than seq_cst has a release and acquire pair on the same object. [major]",
+      "atomics: Relaxed order is correct for a plain counter. An atomic that publishes other data needs a release store and an acquire load. [major]",
       "locks: Check the lock order across mutexes, callbacks under a lock, and condition waits without a predicate loop. [major]",
       "threads: Check that each thread joins on every path. No object may end while another thread still uses it. [major]",
       "abi: When a header or an exported type changes, Grep its users. A layout, signature, or default change that breaks them is a finding. [major]",
       "templates: Check templates with the types that callers pass: a wrong overload by ADL, a silent conversion, or a missing constraint. [minor]",
       "const: Report a missing const only when code can change shared state through it, or a const caller breaks. [minor]",
-      "windows: Check each handle against the correct failure value, INVALID_HANDLE_VALUE or NULL, and CloseHandle on every path. Read GetLastError at once after the failed call. [major]",
+      "windows: Check each handle against its failure value, INVALID_HANDLE_VALUE or NULL. Use its own close function on every path. Read GetLastError at once after the failed call. [major]",
       "windows-types: On Windows, long is 32 bits. Check truncation of size_t and pointers to DWORD, LONG, or int. Free memory in the module that allocated it. [major]",
     ],
     skip: [
@@ -95,7 +95,7 @@ export const CHECKLISTS = {
       "equality: Check that a type that overrides Equals also overrides GetHashCode on the same fields. Check for a mutable hash key. [major]",
       "strings: Check compare, sort, ToUpper, and ToLower for culture. Keys, identifiers, and protocol text need StringComparison.Ordinal or the invariant culture. [major]",
       "time: Check for DateTime.Now in stored, sent, or compared times. Use DateTime.UtcNow or DateTimeOffset, and check DateTimeKind on parse. [major]",
-      "structs: Check for a change to a copy of a mutable struct: a property, a readonly field, or a foreach variable. [major]",
+      "structs: A method call that changes a struct in a property, a readonly field, or a foreach variable changes a copy. [major]",
       "queries: Check IQueryable and EF Core code for a query in a loop (N+1). Check for client evaluation over a large table. [major]",
       "events: Check that each += on a long-lived publisher has a -= when the subscriber ends. Else the handler keeps the subscriber alive. [major]",
       "unity: In Unity code, check for ?., ??, or is null on a UnityEngine.Object. They skip the destroyed-object check of ==. [major]",
@@ -104,6 +104,30 @@ export const CHECKLISTS = {
       "var or an explicit type, and an expression body or a block body",
       "a missing ConfigureAwait(false) in application code, or in a library that does not use it",
       "a missing sealed, readonly, or static modifier that changes no behavior",
+    ],
+  },
+  rust: {
+    title: "Rust",
+    items: [
+      "memory: Check each unsafe block against the safety rules of the functions that it calls. Safe code in the same module can break them too. While a &mut is live, only pointers made from it may touch its data. [major]",
+      "unwind: Check unsafe code that calls a closure or trait method of the caller while a value is half moved. A panic there can drop the value twice. [major]",
+      "races: Check each unsafe impl of Send or Sync against its fields and the bounds on its type parameters. Relaxed order must not publish other data. [major]",
+      "abi: Compare each extern declaration, callback, and repr(C) type with the C or C++ header. The compiler cannot check that they match. [major]",
+      "ffi: Check values from C before they become a Rust enum, bool, reference, or slice. An unknown enum value is undefined behavior. from_raw_parts needs a non-null pointer, also for length 0. [major]",
+      "ownership: Check that each into_raw gets exactly one from_raw, and that the module that allocated memory also frees it. Struct fields drop in declaration order, so a handle must come before its context. [major]",
+      "panics: Check for unwrap, expect, indexing, division, and slice ranges that outside input can make panic. A panic out of an extern C function aborts the process. [major]",
+      "integers: By default, a release build wraps on overflow. An as cast to a smaller integer drops bits without an error. Check sizes, offsets, and counts that come from input. [major]",
+      "bounds: Check each length and count from input before a slice or an allocation uses it. chunks_exact skips the remainder, and zip stops at the shorter side. [major]",
+      "errors: Check for let _ =, ok(), and unwrap_or_default that hide an error and go on with a wrong result. A BufWriter that drops without flush hides write errors. [major]",
+      "async-tasks: A dropped future stops at its last await. With select!, timeout, or abort, check for half-done state and for bytes that read_exact or write_all lose. A dropped JoinHandle loses the error of its task. [major]",
+      "locks: A guard made in the head of a match or if let lives through the body. Check for a second lock there. let _ = drops a permit or other guard at once. [major]",
+      "packaging: A Cargo feature must only add, because one build joins the features of all users. For a published crate, a new enum variant without non_exhaustive, a required trait method, or a lost Send breaks users. [major]",
+      "unsafe-calls: Path::join drops the base when its argument is absolute. Check paths from outside input. [major]",
+    ],
+    skip: [
+      "an unwrap in a test, or on a Mutex lock where it passes on the panic of another thread",
+      "a missing SAFETY comment on an unsafe block that is correct",
+      "a clone or an Arc that changes no behavior",
     ],
   },
 } as const;
@@ -126,6 +150,7 @@ const EXT: Record<string, Language> = {
   ".pyw": "python",
   ".cs": "csharp",
   ".csx": "csharp",
+  ".rs": "rust",
 };
 
 // The languages of the text files in the diff, in LANGUAGES order. A deleted file counts by its old path.

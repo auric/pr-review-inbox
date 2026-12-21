@@ -689,7 +689,7 @@ describe("review v2 finder prompt", () => {
     // recheck-findings.md section 6.5: the agent of the re-check phase is a review agent too.
     const recheck = postedRecheckAgent(known, run).prompt;
     expect({ version: REVIEW_PROMPT_VERSION, finder: sha(finder), check: sha(check), recheck: sha(recheck) }).toEqual({
-      version: "2.10",
+      version: "2.11",
       finder: "102ad80998240e252b02fd8c7bfbdd34feb8bbf1b8f88f4a15b14d16c65996d5",
       check: "0a59ec7ddbea1ce1d107f86cb68b044ae77677d4bebccd6a22d27cdf3779b42f",
       recheck: "74cf309f6cb410cce0cc56ee996aab30b7af4ddc0ed31267ec112cadf9c4d130",
@@ -887,7 +887,7 @@ describe("review v3 prompt switches", () => {
     for (const v of ["twice-small", "show-unsure", "what-else"] as const) expect(texts(withVariants(v))).toBe(texts(general));
   });
 
-  test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.10)", () => {
+  test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.11)", () => {
     const threads = [{ thread: 1, replyTo: 2 }];
     const kinds: Record<string, string[]> = {
       review: [mainAgent(general, FULL).prompt, reviewerAgent(general, FULL).prompt, buildPrompt(full)],
@@ -914,7 +914,7 @@ describe("review v3 prompt switches", () => {
           model: null,
           effort: null,
           goal: "G",
-        }),
+        }).replace(/^- Rust: .*\n/m, ""), // The categories of each list. Without Rust, the prompt of 2.10.
       ],
     };
     expect(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, sha(v.join("\n---\n"))]))).toEqual({
@@ -932,11 +932,29 @@ describe("review v3 prompt switches", () => {
     expect(SHIPPED_PROFILES.map((p) => p.variants)).toEqual([[], []]);
   });
 
-  test("the finder language lines keep their bytes", () => {
-    // The default lines keep their bytes (hash of 91e60d0).
-    const all = [...LANGUAGES];
-    expect(sha(languageLines(all).join("\n"))).toBe("38ea7d89f9d2cb6449864e94c40499261e8ea3ad6f1ec261710855c07dbc0809");
-    expect(languageLines(all)).toContain(SKIP_COMMON);
+  test("the finder language lines keep their bytes, except the three corrected lines of prompt 2.11", () => {
+    // language-checks.md section 3: the old text of each corrected line.
+    const old: Record<string, string> = {
+      "- atomics: ":
+        "- atomics: Check that each memory order weaker than seq_cst has a release and acquire pair on the same object. [major]",
+      "- windows: ":
+        "- windows: Check each handle against the correct failure value, INVALID_HANDLE_VALUE or NULL, and CloseHandle on every path. Read GetLastError at once after the failed call. [major]",
+      "- structs: ":
+        "- structs: Check for a change to a copy of a mutable struct: a property, a readonly field, or a foreach variable. [major]",
+    };
+    const lines = languageLines(LANGUAGES.filter((l) => l !== "rust"));
+    const before = lines.map((l) => old[l.slice(0, l.indexOf(": ") + 2)] ?? l);
+    expect(lines.filter((l, i) => l !== before[i])).toEqual([
+      "- atomics: Relaxed order is correct for a plain counter. An atomic that publishes other data needs a release store and an acquire load. [major]",
+      "- windows: Check each handle against its failure value, INVALID_HANDLE_VALUE or NULL. Use its own close function on every path. Read GetLastError at once after the failed call. [major]",
+      "- structs: A method call that changes a struct in a property, a readonly field, or a foreach variable changes a copy. [major]",
+    ]);
+    // The hash of 91e60d0 (C++, C, Python, and C#).
+    expect(sha(before.join("\n"))).toBe("38ea7d89f9d2cb6449864e94c40499261e8ea3ad6f1ec261710855c07dbc0809");
+    // A change without a .rs, C++, or C# file: the hash of prompt 2.10.
+    expect(sha(languageLines(["c", "python"]).join("\n"))).toBe("f29c774211cc92da1ee569da7484c29d53f03d612ea567ef8b334d6b51c84ab0");
+    expect(sha(languageLines(["rust"]).join("\n"))).toBe("e7ffad0fb99c5c6ce154108adee6c75c1057c4232f560ea8d84c82269c557d6a");
+    expect(lines).toContain(SKIP_COMMON);
   });
 
   // focused-passes.md section 4.5.
@@ -1028,7 +1046,7 @@ describe("review v3 prompt switches", () => {
 
   test("the prompt version gets the sorted variants; profileRevision and the parse keep old profiles as they were", () => {
     expect(promptVersion(general)).toBe(REVIEW_PROMPT_VERSION);
-    expect(promptVersion(withVariants("handoff", "architecture"))).toBe("2.10+architecture+handoff");
+    expect(promptVersion(withVariants("handoff", "architecture"))).toBe("2.11+architecture+handoff");
     expect(VARIANTS).toEqual([
       "architecture",
       "blind-spots",

@@ -216,14 +216,14 @@ describe("line history on demand (line-history.md, the opt-in variant line-histo
     expect(long).toEqual([]);
   });
 
-  test("AC-LH15: line-history is an opt-in variant; the removed git-history drops on read; the prompt version stays 2.10", () => {
+  test("AC-LH15: line-history is an opt-in variant; the removed git-history drops on read; the prompt version gets only the suffix", () => {
     expect(VARIANTS).not.toContain("git-history");
     expect(VARIANTS).toContain("line-history");
     expect(profileInput.parse({ ...general, variants: ["line-history", "git-history"] }).variants).toEqual(["line-history"]);
     expect(SHIPPED_PROFILES.some((p) => p.variants.includes("line-history"))).toBe(false);
-    expect(REVIEW_PROMPT_VERSION).toBe("2.10");
-    expect(promptVersion(general)).toBe("2.10");
-    expect(promptVersion(LH)).toBe("2.10+line-history");
+    expect(REVIEW_PROMPT_VERSION).toBe("2.11");
+    expect(promptVersion(general)).toBe("2.11");
+    expect(promptVersion(LH)).toBe("2.11+line-history");
   });
 
   test("the run log names the tool", () => {
