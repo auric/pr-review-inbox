@@ -75,6 +75,7 @@ async function setup() {
   const runner = fakeRunner(root);
   const stream = claudeStream(root, "b6", "claude-synthetic/review-flat.jsonl");
   const capped = claudeStream(root, "capped", "claude-synthetic/max-turns-notes.jsonl");
+  const limited = claudeStream(root, "limit", "claude-synthetic/usage-limit.jsonl");
   const scenario = (o: Omit<FakeScenario, "record" | "auth" | "fixture"> = {}) => runner.write({ fixture: stream, ...o });
   scenario();
 
@@ -157,7 +158,30 @@ async function setup() {
     cleanup.unshift(() => again.stop());
     again.open();
   };
-  return { db, own, pr, comment, review, scenario, capped, json, judge, run, chain, drafts, verdicts, runCalls, kinds, profile, restarted };
+  // The judge_json column of a run row, parsed.
+  const stored = (id: number) =>
+    JSON.parse((db.query("SELECT judge_json FROM review_run WHERE id = $id").get({ id }) as { judge_json: string }).judge_json);
+  return {
+    db,
+    own,
+    pr,
+    comment,
+    review,
+    scenario,
+    capped,
+    limited,
+    json,
+    judge,
+    run,
+    chain,
+    stored,
+    drafts,
+    verdicts,
+    runCalls,
+    kinds,
+    profile,
+    restarted,
+  };
 }
 
 describe("the run chain (design section 5)", () => {
@@ -186,6 +210,9 @@ describe("the run chain (design section 5)", () => {
       expect(c.notJudged).toEqual([{ thread: 301, reason: "the second run gave no verdict." }]);
       expect(c.runs.second).not.toBeNull();
       expect(c.runs.fix).not.toBeNull();
+      // The run row and the summary hold the same record at the chain end.
+      expect((await h.run(r.body.id)).judge).toEqual({ root: r.body.id, step: "judge", chain: c });
+      expect((await h.run(c.runs.second as number)).judge).toEqual({ root: r.body.id, step: "second" });
       expect((await h.run(c.runs.second as number)).summary?.judge).toEqual({ root: r.body.id, step: "second" });
       expect((await h.run(c.runs.fix as number)).summary?.judge).toEqual({ root: r.body.id, step: "fix" });
       expect(await h.verdicts()).toEqual({ 101: "valid", 201: "invalid" });
@@ -316,6 +343,135 @@ describe("the run chain (design section 5)", () => {
       await h.review.stop();
       expect(await h.chain(r.body.id)).toMatchObject({ state: "done", stopped: "The app stopped during the run." });
       expect(h.kinds()).toEqual(["reply", "fix"]);
+    },
+    SLOW,
+  );
+
+  // docs/plans/judge-panel.md WP2: the chain record is in the run row from the launch of the judge step.
+  test(
+    "the run list during the judge step gives judge.chain.threads",
+    async () => {
+      const h = await setup();
+      h.scenario({ seq: { reply: [{ hang: true }] } });
+      const r = await h.judge([101, 201]);
+      expect(r.body.judge?.chain?.threads).toEqual([101, 201]);
+      expect(await waitFor(() => h.runCalls().length === 1)).toBe(true);
+      const listed = (await h.json<RunDto[]>(`/api/prs/${h.own}/runs`)).body.find((x) => x.id === r.body.id);
+      expect(listed?.status).toBe("running");
+      expect(listed?.judge).toEqual({
+        root: r.body.id,
+        step: "judge",
+        chain: { threads: [101, 201], fix: true, state: "judging", runs: { second: null, fix: null }, notJudged: [], stopped: null },
+      });
+      expect(h.stored(r.body.id)).toEqual(listed?.judge);
+      // Cancel ends the chain. The record stays with the reason of each thread.
+      expect((await h.json(`/api/runs/${r.body.id}/cancel`, { method: "POST" })).status).toBe(202);
+      await h.review.wait();
+      const root = await h.run(r.body.id);
+      expect(root.status).toBe("cancelled");
+      expect(root.judge?.chain).toMatchObject({
+        state: "done",
+        notJudged: [
+          { thread: 101, reason: "the first run was cancelled." },
+          { thread: 201, reason: "the first run was cancelled." },
+        ],
+        runs: { second: null, fix: null },
+      });
+      expect(h.kinds()).toEqual(["reply"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a failed judge step keeps its chain record",
+    async () => {
+      const h = await setup();
+      h.scenario({ seq: { reply: [{ fixture: h.limited, exitCode: 1 }] } });
+      const r = await h.judge([101, 201]);
+      await h.review.wait();
+      const root = await h.run(r.body.id);
+      expect(root).toMatchObject({ status: "failed", errorKind: "usage_limit", summary: null });
+      expect(root.judge).toEqual({
+        root: r.body.id,
+        step: "judge",
+        chain: {
+          threads: [101, 201],
+          fix: true,
+          state: "done",
+          runs: { second: null, fix: null },
+          notJudged: [
+            { thread: 101, reason: "the first run failed (usage_limit)." },
+            { thread: 201, reason: "the first run failed (usage_limit)." },
+          ],
+          stopped: null,
+        },
+      });
+      expect(h.stored(r.body.id)).toEqual(root.judge);
+      expect(h.kinds()).toEqual(["reply"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a restart in the judge step marks the chain stopped",
+    async () => {
+      const h = await setup();
+      h.scenario({ seq: { reply: [{ hang: true }] } });
+      const r = await h.judge([101]);
+      expect(await waitFor(() => h.runCalls().length === 1)).toBe(true);
+      h.restarted();
+      const root = await h.run(r.body.id);
+      expect(root).toMatchObject({ status: "failed", errorKind: "restart" });
+      expect(root.judge).toMatchObject({
+        root: r.body.id,
+        step: "judge",
+        chain: { threads: [101], state: "done", stopped: "The app stopped during the run." },
+      });
+      // The old jobs object ends its step later. The chain starts nothing more.
+      await h.review.stop();
+      expect((await h.run(r.body.id)).judge?.chain).toMatchObject({ state: "done", stopped: "The app stopped during the run." });
+      expect(h.kinds()).toEqual(["reply"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the salvage of the judge step stores the chain state salvage",
+    async () => {
+      const h = await setup();
+      h.scenario({ seq: { reply: [{ fixture: h.capped }, { hang: true }] } });
+      const r = await h.judge([101], false);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      expect(h.stored(r.body.id).chain.state).toBe("salvage");
+      expect((await h.run(r.body.id)).judge?.chain?.state).toBe("salvage");
+      expect((await h.json(`/api/runs/${r.body.id}/cancel`, { method: "POST" })).status).toBe(202);
+      await h.review.wait();
+      expect(h.stored(r.body.id).chain.state).toBe("done");
+    },
+    SLOW,
+  );
+
+  test(
+    "a run row from before the judge_json column gives judge from its summary",
+    async () => {
+      const h = await setup();
+      const chain: JudgeChainDto = {
+        threads: [101],
+        fix: false,
+        state: "done",
+        runs: { second: null, fix: null },
+        notJudged: [],
+        stopped: null,
+      };
+      const { id } = h.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+          VALUES ($pr, 'reply', 'general', '', 'old', 'h', 't', 'completed', 1, 2) RETURNING id`,
+        )
+        .get({ pr: h.own }) as { id: number };
+      const summary = { summary: "Judged.", risks: [], coverage: NO_COVERAGE, dropped: [], judge: { root: id, step: "judge", chain } };
+      h.db.query("UPDATE review_run SET summary_json = $s WHERE id = $id").run({ id, s: JSON.stringify(summary) });
+      expect((await h.run(id)).judge).toEqual({ root: id, step: "judge", chain });
     },
     SLOW,
   );

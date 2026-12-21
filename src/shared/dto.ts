@@ -739,7 +739,8 @@ export type RunSummary = Pick<ValidatedResult, "summary" | "risks" | "coverage" 
 export type JudgeStep = "judge" | "second" | "fix";
 // The states of the run chain (src/server/review/judge.ts chainStep). salvage: the judge step runs its salvage in the same run row.
 export type ChainState = "idle" | "judging" | "salvage" | "second" | "fixing" | "done";
-// The chain record on the summary of the judge run. The server writes it at the end of each step, in the tick that starts the next step.
+// The chain record of the judge run. RunDto.judge holds it from the launch of the judge step, and the server writes it again at each state
+// change. The summary of the judge run gets a copy at the end of each step, in the tick that starts the next step.
 // threads: the ticked threads. fix: the option "Then propose fixes for the valid comments". runs: the runs of the later steps, null
 // until they start. notJudged: the threads that have no verdict after the last judge step, with the reason ("Not judged: <reason>").
 // stopped: why a later step did not start, or "The app stopped during the run." after a restart, else null. The restart recovery
@@ -855,8 +856,9 @@ export type RunDto = {
   checkRisks?: number;
   // Phase checking only: the check also lists the obligations of the change (docs/plans/review-v2/obligations.md section 4.1).
   checkObligations?: true;
-  // A running step of a Judge comments chain (docs/plans/judge-comments.md section 5). An ended step has summary.judge instead.
-  judge?: { root: number; step: JudgeStep };
+  // A step of a Judge comments chain, running or ended (docs/plans/judge-panel.md WP2). chain: on the judge run only, from its launch.
+  // A run from before migration 072 gives summary.judge here.
+  judge?: NonNullable<RunSummary["judge"]>;
   // A session run only: the transcript that it forked and the text that it got, with no transcript text. tokens: sessionTokens(bytes).
   // mode: consult.ts sessionModes, absent for runs made before part D. run: on a fix run that an import made from the proposal of a
   // session run (session-consult.md part D), that session run.

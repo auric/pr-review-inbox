@@ -81,6 +81,8 @@ export type RunRow = {
   consult_json: string | null;
   // An ask run only: the ask run that it follows (docs/plans/review-v2/spec.md section 2.15).
   parent_run: number | null;
+  // A step of a Judge comments chain: RunDto.judge. null: no chain step, or a run from before migration 072 (summary_json has it).
+  judge_json: string | null;
   findings: number;
 };
 
@@ -179,7 +181,7 @@ export const SQL = {
   run: `SELECT r.id, r.pr, r.kind, r.profile, r.profile_name, r.explain, r.note, r.source_head, r.target_head, r.merge_base, r.fetch_via, r.status, r.error_kind, r.error_text,
       r.session_id, r.cli_version, r.model, r.effort, r.effort_default, r.usage_json, r.summary_json, r.raw_output IS NOT NULL AS has_raw, r.log_cleared_at, r.started_at, r.finished_at,
       p.source_head AS pr_source, p.target_head AS pr_target, r.since_head, r.range_base, r.question, r.answer, r.fix_json, r.tasks_json, r.instructions_json, r.skills_json,
-      r.consult_json, r.related_json, r.parent_run,
+      r.consult_json, r.related_json, r.parent_run, r.judge_json,
       ${OPEN_FINDINGS} AS findings
     FROM review_run r JOIN pull_request p ON p.id = r.pr`,
   workspace: "UPDATE review_run SET merge_base = $base, range_base = $range, fetch_via = $via WHERE id = $id",
@@ -389,6 +391,8 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
   const resolved = noFlag && r.effort_default === null ? resolve(r.model) : null;
   const source = r.pr_source !== null && r.pr_source !== r.source_head;
   const target = r.pr_target !== null && r.pr_target !== r.target_head;
+  const summary = r.summary_json ? (JSON.parse(r.summary_json) as RunSummary) : null;
+  const judge = r.judge_json ? (JSON.parse(r.judge_json) as NonNullable<RunDto["judge"]>) : summary?.judge;
   return {
     id: r.id,
     pr: r.pr,
@@ -411,7 +415,7 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
     effortDefault: noFlag ? (r.effort_default ?? resolved) : null,
     effortNow: resolved !== null,
     usage: r.usage_json ? (JSON.parse(r.usage_json) as RunUsage) : null,
-    summary: r.summary_json ? (JSON.parse(r.summary_json) as RunSummary) : null,
+    summary,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
     stale: source || target ? { source, target } : null,
@@ -424,6 +428,7 @@ export function toRunDto(r: RunRow, resolve = effortsNow()): RunDto {
     ...(r.skills_json !== null && { skills: JSON.parse(r.skills_json) as NonNullable<RunDto["skills"]> }),
     ...(r.related_json !== null && { related: JSON.parse(r.related_json) as NonNullable<RunDto["related"]> }),
     findings: r.findings,
+    ...(judge && { judge }),
     ...(r.consult_json !== null && { consult: sessionOf(JSON.parse(r.consult_json) as SessionRecord) }),
   };
 }

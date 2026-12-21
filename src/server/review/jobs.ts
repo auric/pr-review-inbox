@@ -351,13 +351,18 @@ const IMPLEMENT_SKILLS = "context/skills";
 type UserStdio = Extract<UserMcpEntry, { type: "stdio" }>;
 // The notification of a review, re-review, or explain run end. One tab claims it (src/web/notify.ts). A cancelled run gives none.
 const RUN_NOTE = "INSERT INTO event (pr, kind, ref, created_at) VALUES ($pr, $kind, $ref, $now) ON CONFLICT DO NOTHING";
-// docs/plans/judge-comments.md section 5: the chain record on the summary of its judge run. A failed judge run has no summary and no record.
+// docs/plans/judge-comments.md section 5: the copy of the chain record on the summary of its judge run. A failed judge run has no summary
+// and no copy. src/web/fix/judge.ts reads the copy until judge-panel.md WP3.
 const JUDGE_CHAIN =
   "UPDATE review_run SET summary_json = json_set(summary_json, '$.judge.chain', json($chain)) WHERE id = $id AND summary_json IS NOT NULL";
+// docs/plans/judge-panel.md WP2: RunDto.judge of a chain step, from the launch of its run.
+const JUDGE_ROW = "UPDATE review_run SET judge_json = $json WHERE id = $id";
 const STOPPED_TEXT = "The app stopped during the run.";
 // The chain lives in memory, so a chain record that is not done at the first open lost its running step. chainStep: restart gives done.
 const JUDGE_RECOVER = `UPDATE review_run SET summary_json = json_set(summary_json, '$.judge.chain.state', 'done', '$.judge.chain.stopped', $text)
   WHERE summary_json IS NOT NULL AND json_extract(summary_json, '$.judge.chain.state') IN ('judging', 'salvage', 'second', 'fixing')`;
+const JUDGE_ROW_RECOVER = `UPDATE review_run SET judge_json = json_set(judge_json, '$.chain.state', 'done', '$.chain.stopped', $text)
+  WHERE json_extract(judge_json, '$.chain.state') IN ('judging', 'salvage', 'second', 'fixing')`;
 
 // The reason of "Not judged: <reason>" for the threads that a judge step left without a verdict.
 function notJudgedReason(step: JudgeStep, event: ChainEvent, e: Ending): string {
@@ -528,11 +533,18 @@ type Job = {
   next?: Job;
 };
 
-// The record of one Judge comments chain, shared by its step jobs. It lives in memory only, so an app restart ends the chain with its
-// running step. profile: the profile of the judge step, for the later steps.
+// The record of one Judge comments chain, shared by its step jobs. Only the jobs move it, so an app restart ends the chain with its
+// running step. storeChain writes it to the judge run row. profile: the profile of the judge step, for the later steps.
 type Chain = JudgeChainDto & { root: number; pr: number; profile: string };
 // The start of a chain step. fix: the judge step, which makes the chain. c and step: a later step of that chain.
 type JudgeStart = { fix: boolean } | { c: Chain; step: Exclude<JudgeStep, "judge"> };
+
+// docs/plans/judge-panel.md WP2: each state change of the chain writes the record to the judge run row and to its summary copy.
+function storeChain(db: Database, c: Chain) {
+  const { root, pr: _, profile: __, ...chain } = c;
+  db.query(JUDGE_ROW).run({ id: root, json: JSON.stringify({ root, step: "judge", chain }) });
+  db.query(JUDGE_CHAIN).run({ id: root, chain: JSON.stringify(chain) });
+}
 
 // thorough-review.md D1: the run folder, runner, and servers of one arm. gaps: the app lines of its servers and skills.
 type Arm = { ws: Workspace; runner: Runner; mcpServers: Record<string, McpServerSpec>; used: McpUse[]; gaps: string[] };
@@ -717,6 +729,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         recoverTasks(db, now(), dataDir);
         db.query(SQL.recover).run({ text: STOPPED_TEXT, now: now() });
         db.query(JUDGE_RECOVER).run({ text: STOPPED_TEXT });
+        db.query(JUDGE_ROW_RECOVER).run({ text: STOPPED_TEXT });
       })();
       // A failed recovery runs again at the next open.
       recovered.add(db);
@@ -1877,6 +1890,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const cut = j.chain?.step === "judge" ? salvageCut(o) : null;
       if (!cut || !j.chain) return noted(await judgeReplies(o, reply, servers, gaps, live, ws));
       j.chain.c.state = chainStep(j.chain.c.state, "cut", { fix: j.chain.c.fix, valid: false })?.state ?? j.chain.c.state;
+      storeChain(j.db, j.chain.c);
+      notify(j.id, j.pr);
       const line = replySalvageLine(cut, Math.max(profile.maxTurns, MIN_EDIT_TURNS));
       const s = await salvagePhase(j, ws, o, {
         profile,
@@ -2573,7 +2588,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // docs/plans/judge-comments.md section 5: one move of the run chain at the end of step j. The moves come from chainStep only. The
-  // verdicts of a judge step are stored before this runs. The chain record goes on the summary of the judge run.
+  // verdicts of a judge step are stored before this runs. The chain record goes on the judge run row and its summary.
   function advance(j: Job, e: Ending, ended: boolean) {
     if (!j.chain) return;
     const { c, step } = j.chain;
@@ -2623,8 +2638,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       move = chainStep(c.state, "refused", ctx()) ?? { state: "done", effect: "end" };
       c.state = move.state;
     }
-    const { root: _, pr: __, profile: ___, ...chain } = c;
-    j.db.query(JUDGE_CHAIN).run({ id: c.root, chain: JSON.stringify(chain) });
+    storeChain(j.db, c);
     notify(c.root, c.pr);
   }
 
@@ -3138,18 +3152,16 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   const withPhase = (db: Database, r: RunDto): RunDto => {
     const j = r.status === "running" ? [...active, ...extras].find((x) => x.id === r.id && x.db === db) : undefined;
-    const chain = j && "chain" in j && j.chain ? { judge: { root: j.chain.c.root, step: j.chain.step } } : null;
-    const out = chain ? { ...r, ...chain } : r;
     return j?.phase
       ? {
-          ...out,
+          ...r,
           phase: j.phase,
           ...(j.phase === "checking" && j.candidates !== undefined && { candidates: j.candidates }),
           ...(j.phase === "checking" && j.checkQuestions && { checkQuestions: j.checkQuestions }),
           ...(j.phase === "checking" && j.checkRisks && { checkRisks: j.checkRisks }),
           ...(j.phase === "checking" && j.checkObligations && { checkObligations: true as const }),
         }
-      : out;
+      : r;
   };
 
   // Cancels the pool runs and the runs beside the pool that pick selects. false: pick selects none.
@@ -3298,6 +3310,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       parent,
       item: discuss?.item ?? null,
     }) as { id: number };
+    const chain = o.judge && chainOf(runId, pr.id, profile, threads ?? [], o.judge);
+    if (chain?.step === "judge") storeChain(db, chain.c);
+    else if (chain) db.query(JUDGE_ROW).run({ id: runId, json: JSON.stringify({ root: chain.c.root, step: chain.step }) });
     return begin(
       {
         id: runId,
@@ -3319,7 +3334,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         cancelled: false,
         done: Promise.resolve(),
         ...(discuss && { discuss }),
-        ...(o.judge && { chain: chainOf(runId, pr.id, profile, threads ?? [], o.judge) }),
+        ...(chain && { chain }),
         runner: newRunner(),
       },
       pr,
