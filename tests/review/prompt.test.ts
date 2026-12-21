@@ -38,7 +38,6 @@ import {
   RECHECK_RULES,
   RETIRED_PROFILES,
   type ReviewContext,
-  recheckAgent,
   replyAgent,
   replySalvageAgent,
   resolveProfiles,
@@ -54,6 +53,7 @@ import {
   SUBMODULE_LINES,
   SUBMODULE_VERIFY,
   salvageAgent,
+  secondCheckAgent,
   sharedRules,
   storeProfiles,
   upgradeProfile,
@@ -978,8 +978,6 @@ describe("review v3 prompt switches", () => {
       "judge-proof",
       "line-history",
       "obligations",
-      "recheck",
-      "recheck-plain",
       "show-unsure",
       "spec-focus",
       "stack",
@@ -1003,6 +1001,8 @@ describe("review v3 prompt switches", () => {
     retired.push("second-look", "lenses3", "verify-scope");
     // Removed 2026-12-19 (user decision of 2026-12-18).
     retired.push("git-history", "style55");
+    // Removed 2026-12-21 after the paid probe failed (docs/plans/review-v2/recheck-unsure.md).
+    retired.push("recheck", "recheck-plain");
     expect(
       profileInput.parse({ ...old, variants: ["handoff", ...retired.slice(-5), "bogus", 7, "architecture", "handoff"] }).variants,
     ).toEqual(["architecture", "handoff"]);
@@ -1421,7 +1421,7 @@ describe("the hidden variant verify-first", () => {
           }
   });
 
-  test("it changes no finder prompt, no rl-verifier, salvage, or recheck prompt, and no stdin prompt", () => {
+  test("it changes no finder prompt, no rl-verifier, salvage, or second check prompt, and no stdin prompt", () => {
     for (const c of contexts) {
       expect(mainAgent(on, c).prompt).toBe(mainAgent(general, c).prompt);
       expect(reviewerAgent(on, c).prompt).toBe(reviewerAgent(general, c).prompt);
@@ -1430,7 +1430,7 @@ describe("the hidden variant verify-first", () => {
           expect(verifierAgent(on, c, q, r).prompt).toBe(verifierAgent(general, c, q, r).prompt);
           expect(checkSalvageAgent(on, c, q, r, "turns").prompt).toBe(checkSalvageAgent(general, c, q, r, "turns").prompt);
         }
-      for (const plain of flags) expect(recheckAgent(on, c, plain).prompt).toBe(recheckAgent(general, c, plain).prompt);
+      expect(secondCheckAgent(on, c).prompt).toBe(secondCheckAgent(general, c).prompt);
     }
     expect(salvageAgent(on).prompt).toBe(salvageAgent(general).prompt);
     expect(buildVerifyPrompt({ ...input, profile: on, count: 2, risks: 1, rereview: false })).toBe(

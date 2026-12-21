@@ -1,6 +1,6 @@
 # Recheck unsure findings and check budget
 
-Status: design of 2026-12-10. It covers the user's request about low-confidence findings. The user decided on 2026-12-10 that the check budget fix belongs here too. WP-CB1, WP-CB2, and WP-R1 are built. WP-R2 and WP-R3 are not started.
+Status: design of 2026-12-10. It covers the user's request about low-confidence findings. The user decided on 2026-12-10 that the check budget fix belongs here too. WP-CB1 and WP-CB2 are built and stay. WP-R1 was built and then removed on 2026-12-21 (user decisions of 2026-12-11 and 2026-12-21), because the paid probe failed: the recheck arm rechecked 14 findings and settled 2, and both were wrong; the plain arm settled 2, and both were correct; the probe cost $58.56. WP-R2 and WP-R3 are dropped. The check salvage tests are in tests/review/check-salvage.test.ts. The second check of a failed check keeps the prompt of the plain arm (catalog.ts secondCheckAgent).
 
 ## 1. Request
 

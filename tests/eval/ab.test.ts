@@ -636,7 +636,7 @@ describe("eval:ab arguments", () => {
     ])
       expect(parseAb(["--candidate-variants", retired])).toMatchObject({
         error: expect.stringContaining(
-          "--variants must be a comma list of architecture, blind-spots, handoff, judge-proof, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+          "--variants must be a comma list of architecture, blind-spots, handoff, judge-proof, line-history, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
         ),
       });
   });

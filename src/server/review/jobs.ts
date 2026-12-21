@@ -76,7 +76,6 @@ import {
   reviewJsonSchema,
   type Severity,
   type ShownExplain,
-  unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../shared/review";
 import { CHECK_EVENT, LIMIT_HINTS, passEvent, RECHECK_EVENT, type RunEvent, SALVAGE_EVENT } from "../../shared/run-log";
@@ -138,9 +137,6 @@ import {
   promptVersion,
   REVIEWER,
   type ReviewContext,
-  recheckAgent,
-  recheckMaxTurns,
-  recheckMode,
   replyAgent,
   replySalvageAgent,
   reposLines,
@@ -149,6 +145,7 @@ import {
   SALVAGE_MAX_TURNS,
   SALVAGE_TIME_MS,
   salvageAgent,
+  secondCheckAgent,
   skillLines,
   taskDescribeAgent,
   twice,
@@ -198,8 +195,6 @@ import {
   prContextFile,
   questionFile,
   questionsFile,
-  RECHECK_FILE,
-  recheckFile,
   type Stack,
   salvageNotesFile,
 } from "./context-files";
@@ -254,7 +249,6 @@ import {
   type PlacedObligations,
   placeAnswers,
   placeObligations,
-  recheckTargets,
   type StoredRisk,
   salvaged,
   salvagedReply,
@@ -280,11 +274,11 @@ import {
   buildFixPrompt,
   buildPostedRecheckPrompt,
   buildPrompt,
-  buildRecheckPrompt,
   buildReplyPrompt,
   buildReplySalvagePrompt,
   buildRereviewPrompt,
   buildSalvagePrompt,
+  buildSecondCheckPrompt,
   buildVerifyPrompt,
   noteSection,
   type PromptInput,
@@ -2403,7 +2397,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         },
       );
       j.db.transaction(() => upsertEvents(j.db, j.id, s.events.map(saved)))();
-      // A recheck process in this workspace must not read these notes.
+      // A second check in this workspace must not read these notes.
       rmSync(join(ws.context, file.name), { force: true });
       check.salvage = { o: s, line };
       check.endedAt = now();
@@ -2434,9 +2428,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         {
           cwd: ws.work,
           appDir: ws.app,
-          prompt: buildRecheckPrompt({ ...r.input, named, reasons: false, rereview: r.rereview }),
+          prompt: buildSecondCheckPrompt({ ...r.input, named, rereview: r.rereview }),
           schema: verifyJsonSchema(),
-          main: withMcp(withSkills(recheckAgent(profile, context, true), folders, always, task), used, task ? "task" : true),
+          main: withMcp(withSkills(secondCheckAgent(profile, context), folders, always, task), used, task ? "task" : true),
           maxTurns: turns,
           model: profile.verifier.model ?? profile.model,
           effort: verifierEffort(profile),
@@ -2454,66 +2448,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       );
       j.db.transaction(() => upsertEvents(j.db, j.id, o4.events.map(second)))();
       check.second = { o: o4, named, startedAt: at, endedAt: now() };
-      next = base + o4.events.reduce((m, e) => Math.max(m, e.seq), -1) + 1;
       if (j.cancelled) {
         const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
         const salvage = check.salvage ? usageOf(check.salvage.o) : null;
         return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(spent, salvage), usageOf(o4)) };
       }
-    }
-    // docs/plans/review-v2/spec.md section 1.11: one fresh process checks the unsure candidates again. It runs in the same workspace,
-    // run row, and run slot, with no Agent tool. The control arm "recheck-plain" gets the verify rules and schema and no recheck.md.
-    const mode = recheckMode(profile);
-    const first = mode ? recheckTargets(found.candidates, check) : [];
-    if (mode && first.length) {
-      const plain = mode === "plain";
-      const named = first.map((v) => v.candidate);
-      const turns = recheckMaxTurns(profile, named.length, plain);
-      if (!plain) writeFileSync(join(ws.context, RECHECK_FILE), recheckFile(first).text);
-      log(
-        `Review run ${j.id}: rechecks ${named.length} unsure ${named.length === 1 ? "candidate" : "candidates"}${plain ? " with the plain rules" : ""}, turn cap ${turns}.`,
-      );
-      const again = (e: RunEvent): RunEvent => ({
-        ...e,
-        id: `${pre}recheck:${e.id}`,
-        parent: e.parent === null ? null : `${pre}recheck:${e.parent}`,
-        seq: e.seq + next,
-      });
-      const main = withMcp(
-        withSkills(recheckAgent(profile, context, plain), folders, always, task),
-        used,
-        task ? "task" : true,
-        lineHistory(profile),
-      );
-      // No await since the cancel check above, so a later Cancel reaches the new process.
-      const o3 = await (r.runner ?? j.runner).run(
-        {
-          cwd: ws.work,
-          appDir: ws.app,
-          prompt: buildRecheckPrompt({ ...r.input, named, reasons: !plain, rereview: r.rereview }),
-          schema: plain ? verifyJsonSchema() : unsureRecheckJsonSchema(),
-          main,
-          maxTurns: turns,
-          model: profile.verifier.model ?? profile.model,
-          effort: verifierEffort(profile),
-          advisor: profile.advisor,
-          agents: {},
-          mcpServers: r.mcpServers,
-        },
-        (events) => {
-          j.db.transaction(() => upsertEvents(j.db, j.id, events.map(again)))();
-          notify(j.id);
-        },
-      );
-      j.db.transaction(() => upsertEvents(j.db, j.id, o3.events.map(again)))();
-      if (j.cancelled) {
-        const spent = addUsage(r.findUsage === undefined ? usageOf(o) : r.findUsage, usageOf(o2));
-        const salvage = check.salvage ? usageOf(check.salvage.o) : null;
-        const more = check.second ? usageOf(check.second.o) : null;
-        return { ...cancelledCheck(o, o2), usage: addUsage(addUsage(addUsage(spent, salvage), more), usageOf(o3)) };
-      }
-      check.recheck = { o: o3, named };
-      check.endedAt = now();
     }
     return {
       check,

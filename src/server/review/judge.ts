@@ -19,7 +19,6 @@ import {
   type ObligationOutcome,
   type Obligations,
   obligationOutcomes,
-  type RecheckCounts,
   type RiskOutcome,
   type RunPhase,
   type RunSummary,
@@ -73,15 +72,13 @@ import {
   type Severity,
   type StoredFinding,
   severities,
-  type UnsureRecheckVerdict,
-  unsureRecheckResult,
   type VerifyMark,
   type VerifyVerdict,
   type VerifyVerdictName,
   verifyResult,
 } from "../../shared/review";
 import { eventPhase, LIMIT_HINTS, type RunErrorKind, type RunEvent, type RunStatus } from "../../shared/run-log";
-import { GIT_SERVER, type Profile, RECHECKER } from "./catalog";
+import { GIT_SERVER, type Profile } from "./catalog";
 import type { RunOutcome } from "./claude";
 import { blobBytes } from "./clone";
 import type { Candidate } from "./context-files";
@@ -499,8 +496,6 @@ export function addUsage(a: RunUsage | null, b: RunUsage | null): RunUsage | nul
 // finder questions after them, numbered from written + 1 (context-files.ts candidatesFile). risks: the finder risks after the
 // questions, numbered from written + asked + 1. Absent: none (docs/plans/review-v2/risk-check.md section 4.6). obligations: the check
 // also listed the obligations of the change (docs/plans/review-v2/obligations.md section 4.1). Absent: no.
-// recheck (spec.md section 1.11): the recheck process. named: the candidate numbers that it got (recheckTargets). endedAt then holds
-// the end of the recheck. Absent: no recheck process.
 // salvage (spec.md section 1.6, check salvage): the process that read the notes of a check at its turn cap or time limit. o of the
 // CheckRun stays the check process. line: the first coverage line when its result counts (verdictRun). Absent: no salvage process.
 // cap: the turn cap of the check process. Absent: unknown. second: the second check of the candidates that a failed check left
@@ -514,7 +509,6 @@ export type CheckRun = {
   risks?: number;
   obligations?: boolean;
   cap?: number;
-  recheck?: { o: RunOutcome; named: number[] };
   salvage?: { o: RunOutcome; line: string };
   second?: { o: RunOutcome; named: number[]; startedAt: number; endedAt: number };
 };
@@ -580,21 +574,6 @@ export function effectiveVerdicts(candidates: readonly Candidate[], verdicts: Re
     out.set(n, ok ? v : { ...v, verdict: "unsure", duplicateOf: null });
   }
   return out;
-}
-
-// spec.md section 1.11: the first verdicts that a recheck starts from, in candidate order. A target is a candidate of candidates.md
-// that is new (not carried), not pre-existing, and unsure by effectiveVerdicts. Empty: the check failed with no valid salvage result,
-// its result fails the verify schema, or no candidate fits. settle reads the same verdicts, so it applies a recheck only to these candidates.
-export function recheckTargets(candidates: readonly Candidate[], check: CheckRun): VerifyVerdict[] {
-  const o = verdictRun(check);
-  const parsed = o.status === "completed" ? parseCut(verifyResult, o.result?.structured_output) : null;
-  if (!parsed?.success) return [];
-  const listed = candidates.slice(0, check.written);
-  const got = effectiveVerdicts(listed, verdictsOf(parsed.data.verdicts, check.written, check.asked, check.risks).verdicts);
-  return listed.flatMap((c) => {
-    const v = got.get(c.n);
-    return v?.verdict === "unsure" && c.from === null && c.finding.preexisting !== true ? [v] : [];
-  });
 }
 
 const atMostMinor = (s: Severity): Severity => (s === "blocker" || s === "major" ? "minor" : s);
@@ -666,13 +645,13 @@ export type SettleInput = {
 
 const OBLIGATION_LIST = verifyResult.pick({ obligations: true });
 
-const mark = (v: VerifyVerdict, by = "rl-verify"): VerifyMark => ({
+const mark = (v: VerifyVerdict): VerifyMark => ({
   verdict: v.verdict,
   severity: v.severity,
   reason: v.reason,
   evidence: v.evidence,
   duplicateOf: null,
-  by,
+  by: "rl-verify",
 });
 
 // docs/plans/review-v2/risk-check.md section 4.4: what settle knows about one finder risk. verify: the verify step is on. fits: the
@@ -931,7 +910,6 @@ export function settle(f: Found, s: SettleInput): Ending {
   // obligations.md section 4.5: a check with zero blocks only lists the obligations, so none of its lines is a gap (AC-R54).
   const own = s.check?.obligations === true && s.check.written + s.check.asked + (s.check.risks ?? 0) === 0;
   let listed: Obligation[] | undefined;
-  const again = s.check?.recheck;
   // The second check: exactly one verdict for a named candidate counts. A verdict for another block and a second verdict drop.
   const second = s.check?.second;
   const secondResult = second?.o.status === "completed" ? parseCut(verifyResult, second.o.result?.structured_output) : null;
@@ -946,10 +924,10 @@ export function settle(f: Found, s: SettleInput): Ending {
     const sv = s.check.salvage;
     const o = verdictRun(s.check);
     const saved = sv?.o === o ? sv : undefined;
-    // spec.md sections 1.6 and 1.11: the check phase holds the usage of the salvage and the recheck processes too.
-    const spent = addUsage(addUsage(usageOf(s.check.o), sv ? usageOf(sv.o) : null), again ? usageOf(again.o) : null);
+    // spec.md section 1.6: the check phase holds the usage of the salvage process too.
+    const spent = addUsage(usageOf(s.check.o), sv ? usageOf(sv.o) : null);
     raw = cap(
-      `${raw}\n# Check phase\n\n${rawOutput(s.check.o)}${sv ? `\n# Check salvage\n\n${rawOutput(sv.o)}` : ""}${second ? `\n# Second check\n\n${rawOutput(second.o)}` : ""}${again ? `\n# Recheck\n\n${rawOutput(again.o)}` : ""}`,
+      `${raw}\n# Check phase\n\n${rawOutput(s.check.o)}${sv ? `\n# Check salvage\n\n${rawOutput(sv.o)}` : ""}${second ? `\n# Second check\n\n${rawOutput(second.o)}` : ""}`,
     );
     phases.push({ name: "check", startedAt: s.check.startedAt, endedAt: s.check.endedAt, usage: spent });
     usage = addUsage(usage, spent);
@@ -1000,33 +978,6 @@ export function settle(f: Found, s: SettleInput): Ending {
     }
     if (second) coverage.unavailable = union(coverage.unavailable, unavailable(second.o, s.servers, []));
   }
-  // spec.md section 1.11, D-R5: a recheck verdict replaces the first verdict of a named candidate in one case only. The recheck gave
-  // that candidate exactly one verdict: confirmed, refuted, or unsure. Each other outcome keeps the first verdict. A recheck without a
-  // valid result adds one notChecked line and no gap, so the run does not become incomplete.
-  const rechecked = new Map<number, UnsureRecheckVerdict>();
-  let recheck: RecheckCounts | undefined;
-  if (again) {
-    const parsed = again.o.status === "completed" ? parseCut(unsureRecheckResult, again.o.result?.structured_output) : null;
-    if (parsed?.success) {
-      for (const n of again.named) {
-        const [v, more] = parsed.data.verdicts.filter((x) => x.candidate === n);
-        if (v && !more && v.verdict !== "question" && v.verdict !== "duplicate" && got.get(n)?.verdict === "unsure") rechecked.set(n, v);
-      }
-      const c = parsed.data.coverage;
-      coverage.read = union(coverage.read, c.read);
-      coverage.notChecked.push(...[...parsed.cuts, ...c.skipped, ...c.notChecked, ...c.unavailable].map((x) => `Recheck: ${x}`));
-    } else {
-      const n = again.named.length;
-      coverage.notChecked.push(
-        `The recheck of ${n} unsure ${n === 1 ? "finding" : "findings"} did not finish. ${n === 1 ? "It stays" : "They stay"} unsure.`,
-      );
-    }
-    coverage.unavailable = union(coverage.unavailable, unavailable(again.o, s.servers, []));
-    for (const [n, v] of rechecked) got.set(n, v);
-    const count = (name: VerifyVerdictName) => [...rechecked.values()].filter((v) => v.verdict === name).length;
-    const [confirmed, refuted] = [count("confirmed"), count("refuted")];
-    recheck = { asked: again.named.length, confirmed, refuted, unsure: again.named.length - confirmed - refuted };
-  }
   const verify: VerifySummary = {
     candidates: f.candidates.length,
     confirmed: 0,
@@ -1035,7 +986,6 @@ export function settle(f: Found, s: SettleInput): Ending {
     questions: 0,
     duplicates: 0,
     unchecked: 0,
-    ...(recheck && { recheck }),
     ...(!s.verify && { off: true as const }),
     ...(s.check?.o.cut && { cut: s.check.o.cut }),
     ...(s.check?.o.cut === "turns" && s.check.cap !== undefined && { turns: s.check.cap }),
@@ -1059,9 +1009,7 @@ export function settle(f: Found, s: SettleInput): Ending {
     if (v) verify[COUNT[v.verdict]]++;
     else verify.unchecked++;
     const pre = c.from === null && c.finding.preexisting === true;
-    // spec.md section 1.11: a recheck refute always demotes, also when the profile hides refuted findings.
-    const re = rechecked.get(c.n);
-    const out = capOf(c.finding, v, c.from !== null, !pre && (s.demote === true || neverHidden(c.finding) || re !== undefined));
+    const out = capOf(c.finding, v, c.from !== null, !pre && (s.demote === true || neverHidden(c.finding)));
     const link = { n: c.n, duplicateOf: v?.verdict === "duplicate" ? v.duplicateOf : null };
     if (pre && (out.kind === "question" || (out.status === "new" && out.severity !== "blocker" && out.severity !== "major"))) {
       low++;
@@ -1081,18 +1029,14 @@ export function settle(f: Found, s: SettleInput): Ending {
       });
       continue;
     }
-    // The new text of a confirmed recheck waits in the payload. The title and the body of the finding stay.
-    const text = re?.verdict === "confirmed" && re.rewrite ? { title: re.rewrite.title.trim(), body: re.rewrite.body.trim() } : null;
-    const rewrite = text?.body && (text.title !== (c.finding.title ?? "").trim() || text.body !== c.finding.body.trim()) ? text : null;
     const payload: FindingPayload = {
       ...c.finding,
       severity: out.severity,
-      ...(v && { verify: mark(v, re ? RECHECKER : undefined) }),
+      ...(v && { verify: mark(v) }),
       ...(out.severity !== c.finding.severity && { finderSeverity: c.finding.severity }),
       ...(out.status === "discarded" && { discardedBy: "verify" as const }),
       ...(out.demoted && { demoted: true as const }),
       ...(s.showUnsure && { showUnsure: true as const }),
-      ...(rewrite && { recheckRevision: rewrite }),
     };
     const item = findingItem(payload, out.status);
     if (pre && out.status === "new") {
@@ -1635,12 +1579,6 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
     ["listed", ...obligationOutcomes],
   );
   if (obligations) obligations.list = summaries.flatMap((s) => s.obligations?.list ?? []);
-  // spec.md section 1.11: each arm rechecks its own candidates.
-  const recheck = add(
-    summaries.map((s) => s.verify?.recheck),
-    ["asked", "confirmed", "refuted", "unsure"],
-  );
-  if (verify && recheck) verify.recheck = recheck;
   const phase = (name: RunPhase["name"]): RunPhase[] => {
     const list = summaries.flatMap((s) => s.phases?.filter((p) => p.name === name) ?? []);
     if (!list.length) return [];

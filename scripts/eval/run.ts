@@ -66,7 +66,6 @@ import {
   REVIEW_PROMPT_VERSION,
   type ReplyPayload,
   recheckJsonSchema,
-  unsureRecheckJsonSchema,
   verifyJsonSchema,
 } from "../../src/shared/review";
 import { eventPhase, type RunEvent } from "../../src/shared/run-log";
@@ -336,9 +335,11 @@ export function evalProfile(o: Options) {
 export const callsDir = (result: string) => result.replace(/\.json$/, ".calls");
 type Recorded = { kind: "find" | "verify" | "recheck"; outcome: RunOutcome };
 // obligations.md section 8: the variants that change only the verify prompt or the display after the check. A replay can change them. The removed verify-only
-// variants "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
+// variants "recheck", "recheck-plain", "verify-scope", "refute-issue", "security2-verify", and "verify2" stay in the list, so a recording made with one of them still replays.
 export const VERIFY_ONLY: readonly string[] = [
-  ...(["obligations", "recheck", "recheck-plain", "show-unsure", "verify-first"] satisfies Variant[]),
+  ...(["obligations", "show-unsure", "verify-first"] satisfies Variant[]),
+  "recheck",
+  "recheck-plain",
   "verify-scope",
   "refute-issue",
   "security2-verify",
@@ -752,15 +753,13 @@ export function caseInfo(c: EvalCase, base: string, head: string, earlier?: Earl
   };
 }
 
-// The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). The recheck call of the variant recheck
-// has unsureRecheckJsonSchema. The re-check phase of posted findings has its own schema too (recheck-findings.md section 6.6). The
-// check salvage and the second check of a failed check (jobs.ts verifyPhase) have the verify schema, so a replay runs them live. Each
-// other schema is a finder or salvage call.
+// The variant obligations gives the verify call its own schema (review.ts verifyJsonSchema). The re-check phase of posted findings has
+// its own schema too (recheck-findings.md section 6.6). The check salvage and the second check of a failed check (jobs.ts verifyPhase)
+// have the verify schema, so a replay runs them live. Each other schema is a finder or salvage call.
 export const callKind = (spec: object): Recorded["kind"] => {
   if (!("schema" in spec)) return "find";
   if (sameValue(spec.schema, recheckJsonSchema())) return "recheck";
-  const check = [verifyJsonSchema(false), verifyJsonSchema(true), unsureRecheckJsonSchema()];
-  return check.some((x) => sameValue(spec.schema, x)) ? "verify" : "find";
+  return [false, true].some((o) => sameValue(spec.schema, verifyJsonSchema(o))) ? "verify" : "find";
 };
 
 // Records each CLI call of one case run in ctx.calls. With ctx.replay, a finder or salvage call returns its recorded outcome, and

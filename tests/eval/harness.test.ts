@@ -45,7 +45,7 @@ import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { createStreamParser } from "../../src/server/review/stream";
 import { movedGitlinks } from "../../src/server/review/submodules";
 import { DEFAULT_REVIEWER, DEFAULT_VERIFIER } from "../../src/shared/dto";
-import { REVIEW_PROMPT_VERSION, reviewJsonSchema, unsureRecheckJsonSchema, verifyJsonSchema } from "../../src/shared/review";
+import { REVIEW_PROMPT_VERSION, reviewJsonSchema, verifyJsonSchema } from "../../src/shared/review";
 import { CHECK_EVENT, type RunEvent } from "../../src/shared/run-log";
 import { readRecords, schemaKind } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
@@ -215,16 +215,16 @@ describe("eval harness without --real (AC-M2)", () => {
     // The removed verify-only variants stay in VERIFY_ONLY, so an old recording with one of them still replays.
     expect(VERIFY_ONLY).toEqual([
       "obligations",
-      "recheck",
-      "recheck-plain",
       "show-unsure",
       "verify-first",
+      "recheck",
+      "recheck-plain",
       "verify-scope",
       "refute-issue",
       "security2-verify",
       "verify2",
     ]);
-    // spec.md section 1.11: the recheck variants add a process after the check. The finder and the first check keep their bytes.
+    // spec.md section 1.11: the removed recheck variants kept the bytes of the finder and the first check.
     expect(finderChange(base, { ...p.profile, variants: ["recheck", "show-unsure"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["recheck-plain", "show-unsure"] })).toEqual([]);
     expect(finderChange(base, { ...p.profile, variants: ["show-unsure"] })).toEqual([]);
@@ -245,8 +245,6 @@ describe("eval harness without --real (AC-M2)", () => {
     // A replay runs each verify call live, also one with the obligations schema.
     expect(callKind({ schema: verifyJsonSchema() })).toBe("verify");
     expect(callKind({ schema: verifyJsonSchema(true) })).toBe("verify");
-    // The recheck call has its own schema. A replay must run it live too.
-    expect(callKind({ schema: unsureRecheckJsonSchema() })).toBe("verify");
     expect(callKind({ schema: reviewJsonSchema() })).toBe("find");
     expect(callKind({})).toBe("find");
     expect(finderChange(base, { ...p.profile, variants: ["security2-verify"] })).toEqual([]);
@@ -400,7 +398,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, handoff, judge-proof, line-history, obligations, recheck, recheck-plain, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, handoff, judge-proof, line-history, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {
@@ -1166,8 +1164,6 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(refusal(["--variants", "obligations"])).toBeNull();
       expect(refusal(["--variants", "handoff"])).toContain("the recording ran finder prompt version");
       // The miss analysis of 2026-11-28: spec-focus changes the finder.
-      expect(refusal(["--variants", "recheck,show-unsure"])).toBeNull();
-      expect(refusal(["--variants", "recheck-plain,show-unsure"])).toBeNull();
       // eval-method-review-2026-12-18.md section 4b: verify-first replays on a recording without it.
       expect(refusal(["--variants", "verify-first"])).toBeNull();
       expect(refusal(["--variants", "spec-focus"])).toContain("the recording ran finder prompt version");
@@ -1221,9 +1217,9 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
   );
 
   test(
-    "spec.md section 1.11: --replay-find accepts the recheck variants with show-unsure and runs the check and the recheck live",
+    "a result item names the agent of its verdict in checkBy",
     async () => {
-      const dir = temp("recheck");
+      const dir = temp("check-by");
       const [task] = loadCases("probe-task-csv-quoting", SETS.probe);
       const bug = task?.bugs[0];
       if (!task || !bug) throw new Error("The case probe-task-csv-quoting or its bug is missing.");
@@ -1287,34 +1283,7 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       };
       const rec = await run("record", [finding], []);
       expect(rec.kinds).toEqual(["review", "verify"]);
-      // A result without a recheck names the first check.
       expect(rec.run?.items.map((i) => [i.verdict, i.checkBy])).toEqual([["confirmed", "rl-verify"]]);
-      expect(rec.run?.verify).not.toHaveProperty("recheck");
-
-      // A live finder of these scenarios finds nothing, so the item comes from the recording. The first verify call gives unsure,
-      // and the second one is the recheck.
-      const unsure = {
-        candidate: 1,
-        verdict: "unsure",
-        severity: "major",
-        reason: "No file shows it.",
-        evidence: "",
-        duplicateOf: null,
-        question: "",
-      };
-      const seq = {
-        verify: [{ verify: { verdicts: [unsure], coverage } }, { verify: { verdicts: [{ ...unsure, verdict: "confirmed" }], coverage } }],
-      };
-      for (const v of ["recheck", "recheck-plain"]) {
-        const again = await run(v, [], ["--replay-find", rec.file, "--variants", `${v},show-unsure`], { seq });
-        expect(again.kinds).toEqual(["verify", "verify"]);
-        expect(again.run?.items.map((i) => [i.path, i.line, i.verdict, i.checkBy])).toEqual([
-          [bug.path, bug.lines[0], "confirmed", "rl-recheck"],
-        ]);
-        expect(again.run?.verify?.recheck).toEqual({ asked: 1, confirmed: 1, refuted: 0, unsure: 0 });
-        // The replay records all three calls: the replayed finder call, the check, and the recheck.
-        expect(readdirSync(callsDir(again.file)).sort()).toEqual([`${task.id}-1-1.json`, `${task.id}-1-2.json`, `${task.id}-1-3.json`]);
-      }
     },
     SLOW,
   );

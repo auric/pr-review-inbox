@@ -374,11 +374,11 @@ Wrong file (validate.ts relocate): when the anchor of a finding drops with "file
 48. AC-R47. Review quality shows the risk sums and the posted and discarded risk findings per profile and prompt version. It shows the posted and discarded question items with `fromRisk` when there are any. A group without finderRisks runs shows no risk line. Eval run files hold the counts only.
 49. AC-R74. A finder process of a review or re-review that passes its time limit with notes starts one salvage run with `--max-turns 6`, SALVAGE_TIME_MS, and the cause "passed its time limit" in stdin and the agent prompt. Its findings go through the check, and coverage.notChecked and the Salvage event hold the time limit line. Without notes, the run fails with kind process and REVIEW_TIME_TEXT, and no salvage run starts. A cancel during that salvage run stops it, and the run ends cancelled. Each half of a Thorough review handles its own time limit.
 50. AC-R75. Each limit message names its setting with the exact LIMIT_HINTS sentence: REVIEW_TIME_TEXT, the salvage line after the turn cap, the failed review text after the finder turn cap, and the task part text after two cut build runs. The run line, the run log, and the task status show that sentence as a link to its Settings section: Run limits, the profile of the run, or Tasks. A run with its own time keeps TIME_LIMIT_TEXT.
-51. AC-R89. A check with blocks that ends at its turn cap, or at its time limit with notes, starts one salvage run on its notes (section 1.6, check salvage). It runs in the same workspace with the verify schema without obligations, `--max-turns 6`, the verifier model and effort, and no Agent tool. settle reads its verdicts: a block without a verdict stays unchecked, coverage.skipped starts with the salvage line, and the run is incomplete. The check phase holds both processes. No notes, a failed salvage, or an invalid or empty salvage result end as before with `verify.failed`. A cancel during the salvage cancels the run. Each half of a Thorough review salvages its own check. The recheck runs only on the verdicts of a check or a salvage that counts (tests/review/recheck-unsure.test.ts).
+51. AC-R89. A check with blocks that ends at its turn cap, or at its time limit with notes, starts one salvage run on its notes (section 1.6, check salvage). It runs in the same workspace with the verify schema without obligations, `--max-turns 6`, the verifier model and effort, and no Agent tool. settle reads its verdicts: a block without a verdict stays unchecked, coverage.skipped starts with the salvage line, and the run is incomplete. The check phase holds both processes. No notes, a failed salvage, or an invalid or empty salvage result end as before with `verify.failed`. A cancel during the salvage cancels the run. Each half of a Thorough review salvages its own check. Tests: tests/review/check-salvage.test.ts.
 
-### 1.11 Recheck of unsure findings (docs/plans/review-v2/recheck-unsure.md, WP-R1, user answers of 2026-12-10)
+### 1.11 Recheck of unsure findings (removed 2026-12-21; docs/plans/review-v2/recheck-unsure.md, WP-R1)
 
-Status: built as two hidden variants. "recheck" is the feature. "recheck-plain" is the control arm of the probe only, and WP-R3 removes it after the probe. The profile editor has no switch for them (WP-R2 adds it). Neither variant is measured.
+Status: removed on 2026-12-21 (user decisions of 2026-12-11 and 2026-12-21). The paid probe failed: the recheck arm settled 2 of 14 rechecked findings, and both were wrong. The plain arm settled 2, and both were correct. A stored profile drops both names on read. A stored run keeps `verify.recheck`, `verify.by` "rl-recheck", and its `check:recheck:` events, and it still renders. `VERIFY_ONLY` keeps both names as plain strings, so an old recording still replays. The text below is the design record only.
 
 - Trigger (D-R1). The profile has a variant, the check finished with a valid result or its salvage gave one (section 1.6, check salvage), and at least one target exists. A target is a candidate in candidates.md that is new, not pre-existing, and unsure after the first check. New means not carried. judge.ts `recheckTargets` gives the targets from `effectiveVerdicts`. Without a target, no recheck process starts. "recheck" wins over "recheck-plain".
 - Process (D-R2). One fresh `claude -p` runs right after the check in the same workspace, run row, and run slot. It is no resume and no follow-up message, so it does not start from its own first answer. It keeps ./context/candidates.md, so each verdict keeps its candidate number. It gets the verifier model and effort, the advisor, the MCP servers, and the skills of the check. It gets the tools of the check without the Agent tool. The job phase stays "checking". Its event IDs get "recheck:" after the check prefix: "check:recheck:", or "check:pass<k>:recheck:" in a Thorough run.
@@ -414,7 +414,7 @@ Status: built as two hidden variants. "recheck" is the feature. "recheck-plain" 
 - Eval. Both names are in `VERIFY_ONLY`, and `callKind` reads the recheck schema as a verify call. So `--replay-find` and `--candidate-replay` replay the finder calls and run the check and the recheck live. Each item of a result file holds `checkBy`, the value of payload `verify.by`. With it, the probe finds the items that the recheck settled. eval:measure refuses an arm that holds "recheck" and "show-unsure" together. `classOf` gives them different classes (replay and rescore). The probe runs through `bun run eval` with `--replay-find`.
 - Not built: a recheck of risks, questions, obligations, and carried findings. Also not built: a recheck once after `mergeRuns`, the UI of the waiting new text, and the profile switch.
 
-Acceptance criteria (tests/review/recheck-unsure.test.ts, tests/eval/harness.test.ts):
+Acceptance criteria (removed 2026-12-21 with the variants; no test checks them now):
 
 1. AC-R80. With neither variant, each prompt and each --json-schema keep their bytes. With a variant, the finder prompts (rl-main, rl-reviewer, the salvage run) keep their bytes. So do the prompts of rl-verify and rl-verifier, the verify stdin, the verify --json-schema, and candidates.md. `promptVersion` ends in "+recheck" or "+recheck-plain".
 2. AC-R81. A run with the variant and no target starts no recheck process. Its summary has no `verify.recheck`.
@@ -438,7 +438,7 @@ Status: the opt-in variant "line-history", the Experimental switch "Line history
 | Run | Tool | Lines | Key lines (with a picked MCP tool) |
 |---|---|---|---|
 | Review and re-review: rl-main, rl-reviewer | yes | yes, after ARCHITECTURE_LINES | ISSUE_LINES, then KEY_LINES |
-| Verify: lead and rl-verifier. Recheck (section 1.11). | yes | yes, after the context block | ISSUE_LINES, then KEY_LINES |
+| Verify: lead and rl-verifier. | yes | yes, after the context block | ISSUE_LINES, then KEY_LINES |
 | Run 2 of a Thorough review | yes | yes | as run 1 |
 | Own review of a task, and its critic | yes | yes | ISSUE_LINES with ISSUE_TASK_LINE first (mode "task"), then KEY_LINES |
 | Ask, Discuss | yes | yes, before the trust lines | "Some tools in this list can read issues from the issue tracker.", the read-only line, then KEY_LINES |
@@ -447,12 +447,12 @@ Status: the opt-in variant "line-history", the Experimental switch "Line history
 | Reply, fix, describe. The PR text and the second opinion of a task. | yes | no | none |
 | Task steps: interview, spec, plan check, implement, repair | no | no | none |
 
-- The recheck is the verify rules for named candidates (section 1.11). Its plain arm equals rl-verifier without the report line. So it holds the lines as the verify agents do.
+- The second check of a failed check (jobs.ts verifyPhase) is the verify rules for named candidates. It equals rl-verifier without the report line. So it holds the lines as the verify agents do.
 - The remote sentence: a review kind gets the sentence of AC-R36, then 'A key on a "Task keys" line of git_line_history is a second exception.' Ask and Discuss get 'The one exception is a key on a "Task keys" line of git_line_history in a query to an issue tool.'
 - A stored profile with "git-history" drops that name on read and keeps "line-history". `PROFILES_VERSION` stays 9.
 - Review quality groups by the prompt version text, so runs with the variant show as "2.10+line-history".
 
-Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test.ts, tests/review/jobs.test.ts, tests/review/twice.test.ts; the default-off checks in tests/review/verify.test.ts, discuss.test.ts, describe.test.ts, recheck-unsure.test.ts, tests/tasks/loop.test.ts, tasks.test.ts, and plan-check.test.ts). AC-LH1 to AC-LH10 are in line-history.md section 2.6.
+Acceptance criteria (tests/review/line-history.test.ts, tests/review/prompt.test.ts, tests/review/jobs.test.ts, tests/review/twice.test.ts; the default-off checks in tests/review/verify.test.ts, discuss.test.ts, describe.test.ts, check-salvage.test.ts, tests/tasks/loop.test.ts, tasks.test.ts, and plan-check.test.ts). AC-LH1 to AC-LH10 are in line-history.md section 2.6.
 
 1. AC-LH11. `REVIEW_PROMPT_VERSION` stays "2.10". Without the variant, each pinned prompt of prompt 2.10 keeps its bytes, and no run has the tool.
 2. AC-LH12. With the variant, seven agents hold the two lines once, in one piece, at the place of the table. They are rl-main, rl-reviewer, the verify lead, rl-verifier, the recheck agent, Ask, and Discuss. No other agent holds one.

@@ -34,13 +34,13 @@ import {
   promptVersion,
   REMOTE_RULE,
   type ReviewContext,
-  recheckAgent,
   replanAgent,
   replyAgent,
   reviewerAgent,
   SHIPPED_PROFILES,
   SPEC_FOCUS_LINES,
   salvageAgent,
+  secondCheckAgent,
   specAgent,
   TOOL_LABELS,
   verifierAgent,
@@ -95,9 +95,8 @@ const withLines = (p: Shipped, c: ReviewContext) => ({
   "verify with questions, risks, and obligations": verifyAgent(p, c, true, true, true),
   "rl-verifier": verifierAgent(p, c),
   "rl-verifier with questions and risks": verifierAgent(p, c, true, true),
-  // spec.md section 1.11: the recheck is the verify rules for named candidates. Its plain arm is rl-verifier without the report line.
-  recheck: recheckAgent(p, c),
-  "recheck-plain": recheckAgent(p, c, true),
+  // jobs.ts verifyPhase: the second check is rl-verifier without the report line.
+  "second check": secondCheckAgent(p, c),
   ask: askAgent(p, c),
   "ask follow-up": askAgent(p, c, true),
   discuss: discussAgent(p, c),
@@ -150,7 +149,7 @@ describe("line history on demand (line-history.md, the opt-in variant line-histo
         expect(once(agent(LH, c).prompt).next).toBe("Do not report the points below. The check step refutes them, so they only cost time:");
       }
       const last = contextBlock(c).at(-1);
-      for (const a of [verifyAgent(LH, c), verifierAgent(LH, c), verifyAgent(LH, c, true, true, true), recheckAgent(LH, c)]) {
+      for (const a of [verifyAgent(LH, c), verifierAgent(LH, c), verifyAgent(LH, c, true, true, true), secondCheckAgent(LH, c)]) {
         const v = once(a.prompt);
         expect(v.l[v.k - 1]).toBe(last);
         expect(v.next).toBe(VERIFY_FIRST);
@@ -185,7 +184,7 @@ describe("line history on demand (line-history.md, the opt-in variant line-histo
     expect(mcpLines(far, true)).toEqual([tool, remote(` ${ISSUE_REMOTE_RULE}`), ...ISSUE_LINES]);
     const files = [ISSUE_LINES[0], ISSUE_FILES_LINE, ISSUE_LINES[2], ISSUE_LINES[3]] as string[];
     expect(mcpLines(far, "files")).toEqual([tool, remote(` ${ISSUE_REMOTE_RULE}`), ...files]);
-    // With the variant: review, re-review, verify, the recheck, and the own review of a task.
+    // With the variant: review, re-review, verify, and the own review of a task.
     expect(mcpLines(local, true, true)).toEqual([tool, ...ISSUE_LINES, ...KEY_LINES]);
     expect(mcpLines(far, true, true)).toEqual([tool, remote(` ${ISSUE_REMOTE_RULE} ${KEY_REMOTE_RULE}`), ...ISSUE_LINES, ...KEY_LINES]);
     expect(KEY_REMOTE_RULE).toBe('A key on a "Task keys" line of git_line_history is a second exception.');

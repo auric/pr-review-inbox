@@ -768,6 +768,16 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-11: probe result of line-history (eval:measure record)
 
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: On 2026-12-11, probe P-LH: the plain git tools already reached the old reason commits.
+
+### 2026-12-11: recheck probe failed, both variants removed
+
+- Paid probe of "recheck" against the control arm "recheck-plain" (docs/plans/review-v2/recheck-unsure.md section 11).
+- recheck arm: 14 findings rechecked, 2 settled, and both settled verdicts were wrong.
+- recheck-plain arm: 2 settled, both correct, and 0 wrong.
+- Cost of the probe: $58.56.
+- Decision (user, 2026-12-11): remove both hidden variants. The check salvage (WP-CB2) stays.
+- The code removal landed on main on 2026-12-21 (user approval of 2026-12-21). The second check of a failed check keeps the prompt of the plain arm.
+
 ### 2026-12-18: verify-first not measured (eval:measure record)
 
 - verify-first: not-measured (2026-12-18). Built hidden; its verify replay has not run yet.

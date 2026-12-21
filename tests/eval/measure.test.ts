@@ -1389,12 +1389,15 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
       const clean = caseFile("e2e-clean", [nat.mergeHost]);
       const before = snapshot(TMP);
       const repoResults = snapshot(join(ROOT, "eval-results"));
-      const deps: Deps = { ...DEPS, checkout: async () => ({ commit: "abc123", dirty: false }) };
-      const { code, text } = await capture(() => main(argv(results, `spec-focus@in:${clean},recheck@in:${clean}`), deps));
+      // obligations adds a verify call on a case without candidates, so the real verdict stops its arm at block 1 with fail-cost.
+      // This test checks resume, replay, and the write scope, so no arm stops early.
+      const verdict: Deps["verdict"] = () => ({ state: "not-measured", why: "Stand-in.", text: "Verdict: not-measured." });
+      const deps: Deps = { ...DEPS, checkout: async () => ({ commit: "abc123", dirty: false }), verdict };
+      const { code, text } = await capture(() => main(argv(results, `spec-focus@in:${clean},obligations@in:${clean}`), deps));
       expect(text).not.toContain("The usage limit");
       expect(code).toBe(0);
       const control = fileIn(join(results, "control"));
-      const replay = fileIn(join(results, "arm2-recheck"));
+      const replay = fileIn(join(results, "arm2-obligations"));
       const spec = fileIn(join(results, "arm1-spec-focus"));
       for (const f of [control, replay, spec]) {
         const r = read(f);
@@ -1405,7 +1408,7 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
         expect(r.requested?.effort).toBe("medium");
       }
       expect(read(replay).requested?.replayOf).toBe(basename(control));
-      expect(read(replay).profile.variants).toEqual(["recheck"]);
+      expect(read(replay).profile.variants).toEqual(["obligations"]);
       expect(read(spec).profile.variants).toEqual(["spec-focus"]);
       expect(read(control).profile.variants).toEqual([]);
       // The replay arm takes its finder calls of repeat 2 from the control recording of repeat 2.

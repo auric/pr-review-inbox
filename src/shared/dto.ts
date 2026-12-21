@@ -234,12 +234,11 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // "spec-focus": the miss analysis of 2026-11-28
 // (docs/plans/review-v2/review-ledger.md). "twice-small" and "show-unsure": docs/eval/results.md, section "2026-11-29 next
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
-// section 8. "recheck" and "recheck-plain": docs/plans/review-v2/spec.md section 1.11 (WP-R1). "recheck-plain" is the control arm of the
-// probe only. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
+// section 8. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
-// "verify-scope", "git-history", "style55") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
+// "verify-scope", "git-history", "style55", "recheck", "recheck-plain") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
 // "risk-check" as defaults.
 export const VARIANTS = [
   "architecture",
@@ -248,8 +247,6 @@ export const VARIANTS = [
   "judge-proof",
   "line-history",
   "obligations",
-  "recheck",
-  "recheck-plain",
   "show-unsure",
   "spec-focus",
   "stack",
@@ -679,8 +676,8 @@ export type ProfileDto = {
 export type RunUsage = { costUsd: number; turns: number; durationMs: number; tokens: Record<string, unknown>; advisor?: string[] };
 // docs/plans/review-v2/spec.md section 1.8: the verdict counts of a review run. unchecked: the candidates without a verdict, because
 // the verify phase is off, failed, or gave none. failed: the verify phase ended without a result. A run with no candidates has zeros.
-// recheck (spec.md section 1.11): a recheck process started. asked: the candidates that it got. unsure: asked minus confirmed and
-// refuted. The other counts hold the verdicts after the recheck. Absent: no recheck process.
+// recheck (spec.md section 1.11): a stored run of the removed variant "recheck" or "recheck-plain". asked: the candidates that its
+// recheck process got. unsure: asked minus confirmed and refuted. Absent: no recheck process.
 // off: the profile had the check step off. cut: the limit or guard that ended the check process before its result (stream.ts
 // Verdict.cut). turns: the turn cap of that process, with cut "turns". second: the second check of the candidates that a failed check
 // left without a verdict. asked: the candidates that it got. settled: those that got a verdict from it. Each is absent when it does not
