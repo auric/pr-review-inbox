@@ -87,6 +87,9 @@ export type WorkspaceInput = {
   attachments?: AttachmentFile[];
   // A re-review: the head that its base run reviewed.
   since?: string;
+  // A fix run: the commit of the cache that it reads in place of the PR head (clone.ts FixBase). It must be a descendant of the PR head,
+  // or have an ancestor with the tree of the PR head.
+  head?: string;
   // The fetch and `worktree add` of a run.
   long?: LongGit;
   // stacked-prs.md section 5.4: the target ref of the parent PR, for example refs/heads/main. Server text.
@@ -106,6 +109,7 @@ export type Workspace = {
   context: string;
   app: string;
   cache: string;
+  // The commit in ./repo: WorkspaceInput.head, else the PR head.
   sourceHead: string;
   targetHead: string;
   mergeBase: string;
@@ -118,7 +122,7 @@ export type Workspace = {
   diff: string;
   // The submodule folders and the read copies of the run folder. twinWorkspace adds its own worktree of each.
   nested?: SnapshotRepo[];
-  // Points refs/rl/<PR ID>/<ref> at the source head. gc then keeps the head after a force push.
+  // Points refs/rl/<PR ID>/<ref> at sourceHead. gc then keeps the head after a force push.
   keep: (ref?: string) => Promise<void>;
   // Deletes the run folder and its worktree entry.
   remove: () => Promise<void>;
@@ -478,10 +482,15 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
   const parentBase =
     input.parentTarget === undefined ? null : await parentBaseOf(dataDir, cache, pr, input.remote, input.parentTarget, input.long ?? {});
   const g = (args: string[], extra: Record<string, string> = {}) => git([`--git-dir=${cache}`, ...args], { env: { ...env, ...extra } });
+  const head = input.head ?? pr.sourceHead;
+  if (input.head !== undefined)
+    await g(["cat-file", "-e", `${head}^{commit}`]).catch(() => {
+      throw new WorkspaceError("The app cache does not hold the fix commit that this run reads. Push the commit or undo it first.");
+    });
   const keep = async (ref = "reviewed") => {
     const full = `refs/rl/${pr.ref.id}/${ref}`;
     if (!REF.test(full)) throw new WorkspaceError(`Invalid ref: ${full}`);
-    await locked(cache, () => g(["update-ref", full, pr.sourceHead]));
+    await locked(cache, () => g(["update-ref", full, head]));
   };
 
   const run = join(dataDir, "runs", runId);
@@ -502,15 +511,15 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
   try {
     mkdirSync(context, { recursive: true });
     mkdirSync(app, { recursive: true });
-    await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "add", "--detach", repo, pr.sourceHead], { env, ...input.long }));
-    await addNested(work, repo, await linksAt(cache, env, pr.sourceHead), nested, env, input.long);
+    await locked(cache, () => git([`--git-dir=${cache}`, "worktree", "add", "--detach", repo, head], { env, ...input.long }));
+    await addNested(work, repo, await linksAt(cache, env, head), nested, env, input.long);
 
     const rangeBase = input.since === undefined ? mergeBase : ((await rangeBaseOf(g, input.since, mergeBase)) ?? mergeBase);
-    const diff = await g(["diff", ...diffArgs, mergeBase, pr.sourceHead]);
+    const diff = await g(["diff", ...diffArgs, mergeBase, head]);
     writeFileSync(join(context, "pr.md"), prText(pr, input.comments));
     for (const f of files) writeFileSync(join(context, f.name), UNTRUSTED + f.text);
     if (attachments.length) await copyAttachments(join(dataDir, "attachments"), join(context, "attachments"), attachments);
-    const heads = { sourceHead: pr.sourceHead, targetHead: pr.targetHead };
+    const heads = { sourceHead: head, targetHead: pr.targetHead };
     return { run, work, repo, context, app, cache, ...heads, mergeBase, rangeBase, parentBase, via, diff, nested, keep, remove };
   } catch (e) {
     await remove();

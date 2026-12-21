@@ -1477,9 +1477,13 @@ export type FixCommitDto = {
   createdAt: number;
 };
 
-// GET /api/prs/:id/fixes gives FixDto[], newest first, at most 10. Each note names exactly one of thread and finding.
+// GET /api/prs/:id/fixes gives FixDto[], newest first: the newest 10 fix runs without a follow-up text, the follow-ups between them, and
+// each older run with a fix commit that is not undone. Each note names exactly one of thread and finding. base: the FixCommitDto.id of
+// the unpushed fix commit that the run read, so the edits stand on it. Absent: the run read the PR head (run.sourceHead). When that
+// commit is undone, the server refuses the edits.
 export type FixDto = {
   run: RunDto;
+  base?: number;
   threads: FixNote[];
   edits: FixEditDto[];
   commits: FixCommitDto[];

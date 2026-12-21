@@ -6,6 +6,10 @@
 - Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
 - Build a Jira task: when Claude pushes back on a PR comment in the part session, its reply replaces the earlier draft of "Sort the comments", so the reply no longer agrees and refuses at once. The draft reason names Claude's cite, or says that the app did not find it.
 - Runs and profiles on Opus 5.6, Sonnet 5.6, and Fable 5.2 now show their default effort.
+- Fix it: each fix run now reads the fix commits that you did not push yet, so a second batch of fixes builds on the first. When the app has no exact copy of such a commit, it asks you to push the commit or undo it first.
+- Fix it: a second fix of the same thread is a new commit on top of the first. The reply draft says "Fixed in X and Y", and Undo of Y goes back to X.
+- Fix it: Apply and Undo now wait up to 3 s when another program holds the git index of your clone.
+- Fix it: Undo now also closes a fix commit that you already reset away in your clone.
 - Reply drafts: Claude now judges each comment by the code. It pushes back only with proof: a quote of the code at the head commit, which the app checks. In Judge comments, the judge step can also give "Already done", "Out of scope", or "Needs your decision".
 - Fix it: when a git worktree of your clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows the folder and "A worktree of <clone>.", and Open folder opens it. Two worktrees on the same branch block Apply.
 - Review profiles: the new switch "Wait for the Jira task". With it on, a pull request run waits up to 100 s for each task text. It tries again after errors, and a stored copy counts. Off by default.

@@ -177,6 +177,7 @@ import {
   sweepCwdFolders,
   type UserMcpEntry,
 } from "./claude";
+import { type FixBase, fixBase } from "./clone";
 import { codegraphEntry, codegraphIndex, INDEX_TIMEOUT_MS, indexCodegraph } from "./codegraph";
 import { type Connector, listConnectors } from "./connectors";
 import {
@@ -505,6 +506,8 @@ type Job = {
   anyway?: boolean;
   // A follow-up fix run ("Tell Claude", docs/plans/judge-feedback.md section 4.2). question stays null.
   tell?: FixInput;
+  // A fix run on fix commits that the PR does not hold (docs/plans/judge-feedback.md section 4.3). Absent: it reads the PR head.
+  base?: FixBase;
   carry: Carry | null;
   // A review or re-review run only (docs/plans/review-v2/recheck-findings.md section 6.1): the user's posted findings whose thread has
   // no answer, newest first, at most MAX_EARLIER. postedLeft: the older ones over that cap. recheck: the result of the re-check phase,
@@ -698,16 +701,20 @@ export type StartResult =
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-// docs/plans/judge-feedback.md section 4.4: the points of a fix run with a live fix commit, as "thread N" or "finding N". pushed: only
-// the commits that the pull request holds.
-function committed(db: Database, pr: number, points: FixPoint[], pushed = false): Set<string> {
+// docs/plans/judge-feedback.md section 4.4: the points of a fix run with a live fix commit, as "thread N" or "finding N". inRepo: only
+// the commits that ./repo holds: those of the pull request, and those of the base of the run (null: the PR head).
+function committed(db: Database, pr: number, points: FixPoint[], inRepo?: { base: FixBase | null }): Set<string> {
   return new Set(
     points.flatMap((t) => {
       const c = liveFixCommit(db, pr, t);
-      return c && (!pushed || c.pushed) ? [t.thread !== undefined ? `thread ${t.thread}` : `finding ${t.finding}`] : [];
+      return c && (!inRepo || c.pushed || inRepo.base?.commits.some((x) => x.id === c.id))
+        ? [t.thread !== undefined ? `thread ${t.thread}` : `finding ${t.finding}`]
+        : [];
     }),
   );
 }
+// section 4.3: the refusal of a fix run on a fix commit that the app cannot read.
+const noCopy = (short: string) => `Push commit ${short} or undo it first. The app has no exact copy of it.`;
 const commitShare = (keys: Set<string>, points: FixPoint[]): "none" | "some" | "all" =>
   keys.size === 0 ? "none" : keys.size === points.length ? "all" : "some";
 
@@ -1533,6 +1540,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         files: [...files, ...extra, ...(notedBg ? [notedBg.file] : []), ...(read ? [reposFile(read.copies)] : [])],
         attachments,
         ...(carry && { since: carry.since }),
+        ...(j.base && { head: j.base.head }),
         ...(parentTarget !== undefined && { parentTarget }),
         ...(read && { nested: read.nested }),
         long: { signal: j.abort.signal, timeoutMs: RUN_TIMEOUT_MS },
@@ -1646,7 +1654,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
               threads: fix,
               findings: j.findings,
               anyway: j.anyway,
-              ...(j.tell && { tell: { text: j.tell.text, commits: commitShare(committed(j.db, j.pr, points, true), points) } }),
+              ...(j.tell && {
+                tell: { text: j.tell.text, commits: commitShare(committed(j.db, j.pr, points, { base: j.base ?? null }), points) },
+              }),
+              ...(j.base && { unpushed: j.base.commits.map((c) => c.short) }),
             }),
             schema: fixJsonSchema(proof, !!j.tell),
             main: fixAgent(profile, context, !!j.tell),
@@ -3302,6 +3313,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       findings?: number[];
       anyway?: boolean;
       tell?: FixInput;
+      base?: FixBase;
       carry?: Carry;
       // The start of a review or re-review run passes unanswered(). Each other run kind checks no posted finding.
       posted?: ReturnType<typeof unanswered>;
@@ -3346,6 +3358,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (chain?.step === "judge") storeChain(db, chain.c);
     else if (chain) db.query(JUDGE_ROW).run({ id: runId, json: JSON.stringify({ root: chain.c.root, step: chain.step }) });
     if (o.tell) db.query(SQL.fixInput).run({ id: runId, json: JSON.stringify(o.tell) });
+    if (o.base) db.query(SQL.fixBase).run({ id: runId, base: o.base.id });
     return begin(
       {
         id: runId,
@@ -3359,6 +3372,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         findings,
         anyway,
         ...(o.tell && { tell: o.tell }),
+        ...(o.base && { base: o.base }),
         carry,
         posted,
         postedLeft,
@@ -3513,6 +3527,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (live) return { status: 409, error: taskPrText(live.key) };
       if (judge.fix && profile.explain)
         return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
+      const { blocked } = fixBase(db, id, source_head);
+      if (judge.fix && blocked) return { status: 409, error: noCopy(blocked) };
     }
     const picked = list !== undefined && !bulk;
     const found = replyThreads(db, pr, list, MAX_REPLY_THREADS, bulk);
@@ -3564,6 +3580,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const at = [...threads.map((t) => `${t.thread}@${t.replyTo}`), ...findings.map((f) => `finding${f}`)];
     const anyway = pick.anyway === true;
     const tell = pick.tell && { text: pick.tell.text, output: pick.tell.output ?? "" };
+    const { base, blocked, open } = fixBase(db, id, source_head);
     if (tell) {
       const points: FixPoint[] = [...threads.map((t) => ({ thread: t.thread })), ...findings.map((finding) => ({ finding }))];
       for (const t of points) {
@@ -3575,12 +3592,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 ? `Thread ${t.thread} has no fix result or verdict to rework.`
                 : `Finding ${t.finding} has no fix result to rework.`,
           };
-        // docs/plans/judge-feedback.md section 4.3: the snapshot holds a fix commit only when the pull request holds it.
+        // docs/plans/judge-feedback.md section 4.3: ./repo must hold the commit of each target. Two app-branch commits of one run are
+        // siblings, so the base can lack one.
         const c = liveFixCommit(db, id, t);
-        if (c && !c.pushed)
-          return { status: 409, error: c.short ? `Push commit ${c.short} or undo it first.` : "Undo the staged fix first." };
+        if (c && !c.short) return { status: 409, error: "Undo the staged fix first." };
+        if (c && !blocked && open.has(c.id) && !base?.commits.some((x) => x.id === c.id))
+          return { status: 409, error: `Push commit ${c.short} or undo it first.` };
       }
     }
+    if (blocked) return { status: 409, error: noCopy(blocked) };
     const key = [
       id,
       "fix",
@@ -3592,12 +3612,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(anyway ? ["anyway"] : []),
       ...(tell ? ["tell", sha256(JSON.stringify([tell.text, tell.output]))] : []),
       ...(chain ? ["judge", chain.c.root] : []),
+      ...(base ? ["base", base.id] : []),
     ].join(":");
     return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "fix", {
       threads,
       findings,
       anyway,
-      ...(tell && { tell: { ...tell, threads: threads.map((t) => t.thread), findings, anyway, base: source_head } }),
+      ...(tell && { tell: { ...tell, threads: threads.map((t) => t.thread), findings, anyway, base: base?.head ?? source_head } }),
+      ...(base && { base }),
       ...(chain && { judge: chain }),
     });
   }

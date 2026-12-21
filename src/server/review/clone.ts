@@ -28,7 +28,7 @@ export const CLONE_TEXT: Record<CloneProblem, string> = {
   detached: "HEAD is detached. Check out the source branch of the pull request.",
   branch: "The clone is on another branch. Check out the source branch of the pull request.",
   several: "Two or more worktrees of the clone have the source branch checked out. Keep it in one worktree.",
-  no_base: "The clone branch does not contain the commit that the fix run read. Pull, or run the fix again.",
+  no_base: "The clone branch does not contain the commit that the fix run read. Pull, or push your branch, then run the fix again.",
   behind: "The clone does not have the newest commit of the pull request. Pull first.",
   diverged: "The clone branch and the pull request branch diverged. Merge or rebase in your clone first.",
   dirty: "The clone has changes to tracked files. Commit or stash them first.",
@@ -40,6 +40,25 @@ export const cloneProblem = (kind: CloneProblem) => ({ kind, text: CLONE_TEXT[ki
 
 // The user's env: the user's own config, identity, signing, and hooks.
 const inClone = (path: string, args: string[], stdin?: string) => git(args, { cwd: path, env: userGitEnv(), stdin, timeoutMs: CLONE_MS });
+// The error of git (2.56, lockfile.c unable_to_lock_message) when another process holds the index. For the same case,
+// `update-index -q --refresh` exits 128 with no text (builtin/update-index.c). A failed hook gives exit 1 (builtin/commit.c), so its
+// stderr never matches. shortcut: a git with translated messages gets no retry, except for the refresh.
+const INDEX_LOCKED = /^git update-index failed \(exit 128\): $|^git \S+ failed \(exit 128\): [\s\S]*index\.lock': File exists/;
+export const indexLocked = (e: unknown) => e instanceof GitError && INDEX_LOCKED.test(e.message);
+const LOCK_MS = 3_000;
+const LOCK_PAUSE_MS = 100;
+// A git command that writes the index of the clone. It waits up to LOCK_MS for the lock of another process, then throws the git error.
+// git takes the lock before it changes a file or runs a hook, so a second try is safe. The app never deletes the lock file.
+async function onIndex(path: string, args: string[], stdin?: string): Promise<string> {
+  const end = Date.now() + LOCK_MS;
+  for (;;)
+    try {
+      return await inClone(path, args, stdin);
+    } catch (e) {
+      if (!indexLocked(e) || Date.now() >= end) throw e;
+      await Bun.sleep(LOCK_PAUSE_MS);
+    }
+}
 const succeeds = (p: Promise<unknown>) =>
   p.then(
     () => true,
@@ -84,7 +103,7 @@ export async function prFolder(clone: string, branch: string, dataDir: string): 
   return found.length === 1 ? { path: found[0] as string, several: false } : { path: clone, several: found.length > 1 };
 }
 
-// branch: the PR source branch. base: the source head S of the fix run. live: the PR source head L.
+// branch: the PR source branch. base: the commit of the clone that the fix run read. live: the PR source head L.
 export type CloneWant = { branch: string; base?: string; live?: string };
 
 // The plan r3 checks before Apply. Each problem has a fixed text.
@@ -248,7 +267,7 @@ export async function buildPatch(
 
 // `apply --index` and `reset --keep` trust the stat data in the index file. `status --no-optional-locks` does not write it, and
 // a git with another core.autocrlf can smudge a racily clean entry. The refresh records the stat data of unchanged files.
-const refreshIndex = (path: string) => inClone(path, ["update-index", "-q", "--refresh"]);
+const refreshIndex = (path: string) => onIndex(path, ["update-index", "-q", "--refresh"]);
 
 // git-apply(1): all or nothing. --index needs the index to equal the worktree for each touched path.
 // The check runs alone first, so the caller can record the apply. Untracked files that collide fail the check.
@@ -257,11 +276,11 @@ export async function applyCheck(path: string, patch: string, reverse = false) {
   return succeeds(inClone(path, ["apply", "--index", "--whitespace=nowarn", "--check", ...(reverse ? ["-R"] : [])], patch));
 }
 export const applyIndex = (path: string, patch: string, reverse = false) =>
-  inClone(path, ["apply", "--index", "--whitespace=nowarn", ...(reverse ? ["-R"] : [])], patch);
+  onIndex(path, ["apply", "--index", "--whitespace=nowarn", ...(reverse ? ["-R"] : [])], patch);
 
 // `git commit -F -` with the user's hooks and signing. Returns HEAD. A hook or signing failure throws a GitError with the stderr tail.
 export async function commitIndex(path: string, message: string): Promise<{ commit: string; short: string }> {
-  await inClone(path, ["commit", "-q", "-F", "-"], message);
+  await onIndex(path, ["commit", "-q", "-F", "-"], message);
   return {
     commit: (await inClone(path, ["rev-parse", "--verify", "HEAD^{commit}"])).trim(),
     short: (await inClone(path, ["rev-parse", "--short", "HEAD"])).trim(),
@@ -295,7 +314,37 @@ export async function cacheCommit(
   return { commit, short: (await git([`--git-dir=${cache}`, "rev-parse", "--short", commit], { env })).trim() };
 }
 
-// The ref of a cache commit. The fix run keeps its head at refs/rl/<pr>/fix/<run>, so the commits use another folder.
+// docs/plans/judge-feedback.md section 4.3: the identity of a copy commit. It never leaves the cache.
+const COPY_IDENTITY = { name: "PR Review Inbox", email: "pr-review-inbox@example.invalid" };
+
+// The copy of clone commit `commit` in the cache: the patch on `parent`, a commit of the cache. null: the cache lacks the parent, or the
+// tree differs from the tree of the commit, for example because a hook changed a file. The clone gives only its tree hash.
+export async function copyCommit(
+  cache: string,
+  env: Record<string, string>,
+  at: { clone: string; commit: string; parent: string },
+  patch: string,
+  message: string,
+): Promise<string | null> {
+  const g = (args: string[], index?: string, stdin?: string) =>
+    git([`--git-dir=${cache}`, ...args], { env: index ? { ...env, GIT_INDEX_FILE: index } : env, stdin });
+  if (!(await succeeds(g(["cat-file", "-e", `${at.parent}^{commit}`])))) return null;
+  const dir = mkdtempSync(join(tmpdir(), "rl-fix-"));
+  try {
+    const index = join(dir, "index");
+    await g(["read-tree", at.parent], index);
+    // git-apply(1): --cached needs no working tree, so it runs in the bare cache.
+    if (!(await succeeds(g(["apply", "--cached", "--whitespace=nowarn"], index, patch)))) return null;
+    const tree = (await g(["write-tree"], index)).trim();
+    if (tree !== (await inClone(at.clone, ["rev-parse", "--verify", `${at.commit}^{tree}`])).trim()) return null;
+    return (await cacheCommit(cache, env, { base: at.parent, tree }, message, COPY_IDENTITY)).commit;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The ref of a cache commit or of the copy of a clone commit. The fix run keeps its head at refs/rl/<pr>/fix/<run>, so the commits use
+// another folder.
 export const fixRef = (prId: number, id: number) => `refs/rl/${prId}/fix-commit/${id}`;
 
 // A staged or committed fix commit can still need the cache commits under refs/rl/<PR ID>/ for its undo or its fetch.
@@ -352,6 +401,58 @@ export async function treeEntries(cache: string, env: Record<string, string>, tr
   return out;
 }
 
+// The commit of the cache with the tree of a fix commit c: an app-branch commit itself, or the copy of a clone commit, else NULL.
+export const IN_CACHE = "CASE c.mode WHEN 'cache' THEN c.commit_hash ELSE c.copy_hash END";
+const BASES = `SELECT c.id, c.commit_hash AS hash, c.short_hash AS short, c.before_head AS before, ${IN_CACHE} AS copy,
+    COALESCE(c.pr_head, r.source_head) AS prHead,
+    EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
+  FROM fix_commit c JOIN review_run r ON r.id = c.run WHERE c.pr = $pr AND c.state = 'committed' ORDER BY c.id DESC`;
+type BaseRow = { id: number; hash: string; short: string; before: string; copy: string | null; prHead: string; pushed: number };
+// The commits from r down to `head`, newest first. end: the parent of the last one.
+function stackOf(rows: BaseRow[], r: BaseRow, head: string | null) {
+  const commits = [r];
+  let end = r.before;
+  while (end !== head) {
+    const next = rows.find((x) => x.hash === end && !commits.includes(x));
+    if (!next) break;
+    commits.push(next);
+    end = next.before;
+  }
+  return { commits, end };
+}
+
+// The committed fix commits that fix commit `id` stands on, with itself.
+export const stackIds = (db: Database, pr: number, id: number): number[] => {
+  const rows = db.query(BASES).all({ pr }) as BaseRow[];
+  const r = rows.find((x) => x.id === id);
+  return r ? stackOf(rows, r, null).commits.map((c) => c.id) : [];
+};
+
+// The commit that a fix run reads. id: the fix_commit row. head: the commit in the cache. commits: the fix commits between the PR head
+// and it, oldest first.
+export type FixBase = { id: number; head: string; commits: { id: number; short: string }[] };
+
+// docs/plans/judge-feedback.md section 4.3: the newest fix commit that the pull request does not hold, when it stands on the PR head.
+// base null: the run reads the PR head. blocked: the short hash of that commit when the cache has no exact copy of it.
+// open: the unpushed commits that count. A commit on an older PR head does not count when the PR moved: the user can have rebased it.
+export function fixBase(db: Database, pr: number, head: string): { base: FixBase | null; blocked: string | null; open: Set<number> } {
+  const rows = db.query(BASES).all({ pr }) as BaseRow[];
+  const open = rows
+    .filter((r) => !r.pushed)
+    .map((r) => ({ r, ...stackOf(rows, r, head) }))
+    .filter((s) => s.end === head || s.r.prHead === head);
+  const top = open[0];
+  const ids = new Set(open.map((s) => s.r.id));
+  if (!top) return { base: null, blocked: null, open: ids };
+  const { r, commits, end } = top;
+  if (end !== head || r.copy === null || commits.some((c) => c.copy === null)) return { base: null, blocked: r.short, open: ids };
+  return {
+    base: { id: r.id, head: r.copy, commits: commits.map((c) => ({ id: c.id, short: c.short })).reverse() },
+    blocked: null,
+    open: ids,
+  };
+}
+
 // The staged paths of the clone against HEAD.
 export async function stagedPaths(path: string): Promise<string[]> {
   return (await inClone(path, ["diff-index", "--cached", "--name-only", "-z", "--no-renames", "HEAD"])).split("\0").filter(Boolean);
@@ -365,7 +466,7 @@ export async function cloneHead(path: string): Promise<{ head: string | null; br
 
 export async function resetKeep(path: string, to: string) {
   await refreshIndex(path);
-  await inClone(path, ["reset", "-q", "--keep", to]);
+  await onIndex(path, ["reset", "-q", "--keep", to]);
 }
 
 export type FixCommitRow = {

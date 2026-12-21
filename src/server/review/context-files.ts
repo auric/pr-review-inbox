@@ -653,19 +653,20 @@ const FOLLOW = {
       EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
     FROM fix_commit c WHERE c.run = $run ORDER BY c.id DESC`,
   // The newest fix commit of the PR that holds an edit of the point and is not undone.
-  live: `SELECT c.short_hash AS short, EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
+  live: `SELECT c.id, c.short_hash AS short, EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
     FROM fix_commit c WHERE c.pr = $pr AND c.state <> 'undone' AND EXISTS (SELECT 1 FROM fix_edit e JOIN json_each(c.edits_json) j
       ON j.value = e.id WHERE e.thread IS $thread AND e.item IS $item) ORDER BY c.id DESC LIMIT 1`,
 };
 type CommitRow = { short: string | null; state: "committed" | "staged" | "undone"; edits_json: string; pushed: number };
 
 // docs/plans/judge-feedback.md section 4.3: the live fix commit of a point. pushed: the PR commits list it. null: no such commit.
-export function liveFixCommit(db: Database, pr: number, t: FixPoint): { short: string | null; pushed: boolean } | null {
+export function liveFixCommit(db: Database, pr: number, t: FixPoint): { id: number; short: string | null; pushed: boolean } | null {
   const r = db.query(FOLLOW.live).get({ pr, thread: t.thread ?? null, item: t.finding ?? null }) as {
+    id: number;
     short: string | null;
     pushed: number;
   } | null;
-  return r && { short: r.short, pushed: r.pushed === 1 };
+  return r && { id: r.id, short: r.short, pushed: r.pushed === 1 };
 }
 
 // The verdict of the current reply draft of a thread that is not posted, or null.

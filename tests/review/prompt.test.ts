@@ -325,6 +325,15 @@ describe("run prompts", () => {
     });
   });
 
+  test("judge-feedback.md FB2: one line names the fix commits that the pull request does not hold; an empty list adds nothing", () => {
+    const plain = buildFixPrompt({ ...input, threads });
+    expect(buildFixPrompt({ ...input, threads, unpushed: [] })).toBe(plain);
+    const line = "./repo also holds fix commits of the user that the pull request does not hold yet: aaa, bbb. Build on them.\n\n";
+    const on = buildFixPrompt({ ...input, threads, unpushed: ["aaa", "bbb"] });
+    expect(on).toContain(`\n\n${line}`);
+    expect(on.replace(line, "")).toBe(plain);
+  });
+
   test("judge-feedback.md FB1: a tell run puts the text alone in Your instructions, names fix-follow.md, and asks for kept with evidence", () => {
     const text = "TELL-CANARY the build fails.";
     const open = buildFixPrompt({ ...input, threads, tell: { text, commits: "none" } });

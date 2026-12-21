@@ -1,6 +1,6 @@
 # Tell Claude what is wrong with a fix (design, 2026-12-21)
 
-Status: approved on 2026-12-21 (Fable design). The per-PR worktree (section 8, answer 3) needs its own design first. The user reported: "after judging comments and implementing fixes there is no way to give the claude feedback, about something is not working". This plan extends docs/plans/judge-panel.md.
+Status: approved on 2026-12-21 (Fable design). FB-D, FB1, and FB2 are built. FB3 and FB4 are open. The per-PR worktree is docs/plans/pr-worktree.md. The user reported: "after judging comments and implementing fixes there is no way to give the claude feedback, about something is not working". This plan extends docs/plans/judge-panel.md.
 
 ## 1. Answer
 
@@ -66,15 +66,18 @@ All three places, with one component.
 |---|---|---|---|---|
 | Free proposal | PR head S | S | S | Not applicable |
 | Clone commit, not pushed, exact copy | Copy B in the cache | B | The clone commit hash | As today |
-| Clone commit, not pushed, no copy | Refused: "Push commit X or undo it first. A commit hook or a local commit changed files." | - | - | As today |
+| Clone commit, not pushed, no copy | Refused: "Push commit X or undo it first. The app has no exact copy of it." | - | - | As today |
 | App-branch commit, not pushed | That cache commit | Same | Same (`no_base` when the clone lacks it, src/server/review/clone.ts:92) | As today |
 | Pushed commit | New PR head | Same | Same | Refused, as today (:595) |
 
 - Apply in the clone adds one read: `rev-parse HEAD^{tree}`. When it equals the app tree, the app writes a copy commit to `fixRef` with the helpers of fix-routes.ts:508-509.
-- Rule for every fix run: the base is the newest committed fix commit that `pr_commit` does not list, when its ref exists and the PR head is its ancestor. Else the base is the PR head.
+- The copy stands on `before_head`: on the copy of the fix commit there, or on the same commit when the cache holds it. The app applies the same patch there with `git apply --cached` and compares the trees. So a second batch, and a second commit of one run, get a copy too. A local commit under the fix gives no copy, because the cache lacks it.
+- Rule for every fix run: the base is the newest committed fix commit that `pr_commit` does not list, when `before_head` leads from it to the PR head over fix commits with a copy. A commit without a copy on the same PR head is refused. When the PR moved to a commit outside that chain, the base is the PR head: the user can have rebased and pushed.
 - `prepareWorkspace` gets `head`. `syncCache` still pins S (workspace.ts:375). The uses of `pr.sourceHead` at :484-513 take `head`. Validation follows `ws.sourceHead` (src/server/review/judge.ts:2009).
 - fix-routes.ts splits `run.source`. `checkClone` (:464) takes the clone hash. `buildPatch`, `cacheCommit`, and `before` (:468, :502-508, :568) take the copy.
 - Undo of a clone commit deletes its copy ref (as :597). The commit route refuses edits whose base commit is undone.
+- `fix_commit` keeps the clone hash in `commit_hash` and the copy in `copy_hash`. `review_run.fix_base` names the fix commit that the run read. `source_head` stays the PR head.
+- Undo of a commit is refused while another fix commit stands on it. Undo of a commit that the user reset away only closes the row.
 - An app-branch commit on top of a copy is refused: its parent is not in the clone (`git merge --ff-only`, src/web/fix/model.ts:301).
 
 ### 4.4 What comes back
@@ -86,7 +89,7 @@ All three places, with one component.
 - Claude can push back on the user: kept with evidence. With `judge-proof`, `checkProofs` checks the quote (judge.ts:2076). "Change it anyway" sends the same text with `anyway`.
 - A no-fix note on a point with a commit is stored as kept. A follow-up never changes "Fixed in X" to another outcome.
 - `fixState` changes: a kept note or a running follow-up keeps the earlier card. The card lists the commits of earlier runs with Undo.
-- GET fixes keeps each run with a commit that is not undone, beside the newest 10 (src/server/review/run-rows.ts:201).
+- GET fixes keeps each run with a commit that is not undone, beside the newest 10. The follow-ups do not count toward the 10, so they never push out the fix that they are about.
 - "Apply K fixes…" still takes one run per commit (FixBar.tsx:604-606).
 
 ### 4.5 History per row
@@ -141,7 +144,7 @@ Run order: WP2, FB-D, FB1, WP3, FB2, FB3, WP5, then WP4 with FB4. FB1 and FB2 sh
 
 - FB-D, docs: this file, BRIEF.md:477 and :544, and the rows of 4.7 in judge-panel.md and judge-comments.md. Built on 2026-12-21.
 - FB1, follow-up run (implementer-xhigh), after WP2. A fix run takes the text and the output, gets fix-follow.md, and can keep its fix. Files: new src/server/storage/migrations/073_fix_input.sql, src/server/storage/db.ts, run-rows.ts, dto.ts, review.ts, jobs.ts (`startFix`, `launch`, `steps`), prompt.ts, catalog.ts, context-files.ts, judge.ts (`judgeFix`), src/server/review/routes.ts, history.ts, tests/support/fake-claude.ts. Failing first in tests/review/fix.test.ts: "a fix run with tell writes fix-follow.md with the earlier edits" and "a kept note writes no reply draft". Guards in tests/review/prompt.test.ts: the plain fix prompt, agent prompt, and schema are byte-equal. Risk: a kept note reaches fix-state.md or pr-context.md; `fixStateFile` must skip it. Built on 2026-12-21. Until FB2, a target with a live fix commit that `pr_commit` does not list gives 409 "Push commit X or undo it first." A staged fix gives "Undo the staged fix first." So ./repo holds each commit that the prompt names. `RunDto.tell` gives the text, the output size, and the targets. `ThreadHistoryDto.tells` lists the follow-up runs of a thread with their status; `fixes[].note` holds `kept` and `answer`. contextThreads (pr-context.ts) drops kept notes before `threadOutcome`. A follow-up also takes a finding that a fix commit closed. `fixThreads` still refuses a resolved thread.
-- FB2, base commit (implementer-xhigh), after FB1. Section 4.3: a plain fix run after an unpushed commit also reads the commit. Files: fix-routes.ts, clone.ts, workspace.ts, jobs.ts (`steps` picks the base), run-rows.ts (`fixes`). Failing first in tests/review/fix.test.ts: "a fix run after an unpushed fix commit reads the commit"; in tests/review/clone.test.ts: "Apply writes the copy only when the trees are equal"; and "the commit route refuses edits on an undone base". Risk: two base hashes in fix-routes.ts.
+- FB2, base commit (implementer-xhigh), after FB1. Section 4.3: a plain fix run after an unpushed commit also reads the commit. Files: fix-routes.ts, clone.ts, workspace.ts, jobs.ts (`steps` picks the base), run-rows.ts (`fixes`). Failing first in tests/review/fix.test.ts: "a fix run after an unpushed fix commit reads the commit"; in tests/review/clone.test.ts: "Apply writes the copy only when the trees are equal"; and "the commit route refuses edits on an undone base". Risk: two base hashes in fix-routes.ts. Built on 2026-12-21 with migration 074_fix_base.sql, which this plan did not name. `FixDto.base` is the ID of the fix commit that the run read. FB3 needs it for "The follow-up edits leave" after Undo of X. The judge step with fixes on gives the same refusal as the fix step. "Fixed in X and Y" names the earlier commits of the thread for a follow-up, and for a run on an unpushed commit. Like today, the new "Fixed in" draft does not keep the answer text above an earlier "Fixed in" line. Apply and Undo wait up to 3 s for the index.lock of another program, then give the git error. The app never deletes the lock file.
 - FB3, model and UI (implementer), after WP3 and FB1. Files: outcome.ts (`fixState`, `rowNext`, markers), src/web/fix/judge.ts (`rowOf`, `judgeBatch`, `flowOf`), model.ts, FixCard.tsx, Verdicts.tsx, FixBar.tsx, src/web/fix/data.ts, src/web/pr/history.ts. Failing first in tests/web/outcome.test.ts: "a kept follow-up keeps the card and the Undo of the earlier commit"; tests/shared/judge-tables.test.ts: "tell applies in exactly nine states"; tests/web/judge.test.tsx: "a fixed row with follow-up edits joins Apply". e2e in tests/e2e/judge.e2e.ts: a second commit after pasted output. Risk: `rowOf` puts fixed before edits (judge.ts:150-173).
 - FB4, docs and screenshots (implementer), with WP4: docs/guide/fix-and-consult.md, CHANGELOG.md, a new part in docs/smoke-r3.md, `bun run screenshots`.
 

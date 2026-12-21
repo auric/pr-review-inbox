@@ -18,12 +18,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
 import { createOutbox } from "../../src/server/publish/outbox";
-import { buildPatch } from "../../src/server/review/clone";
+import { buildPatch, commitIndex } from "../../src/server/review/clone";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs, revisedText } from "../../src/server/review/jobs";
 import { cachePath, gitSetup, syncCache } from "../../src/server/review/workspace";
@@ -665,6 +665,9 @@ describe("apply and commit", () => {
         expect(await cg(clone, ["rev-parse", `HEAD:${path}`])).toBe(
           (await git([`--git-dir=${s.cache}`, "rev-parse", `${patch.tree}:${path}`], { env: setupEnv })).trim(),
         );
+      // docs/plans/judge-feedback.md section 4.3: the line ending conversion of the clone does not stop the exact copy.
+      const { copy } = s.db.query("SELECT copy_hash AS copy FROM fix_commit WHERE id = $id").get({ id: r.body.id }) as { copy: string };
+      expect((await git([`--git-dir=${s.cache}`, "rev-parse", `${copy}^{tree}`], { env: setupEnv })).trim()).toBe(patch.tree);
       expect(await cg(clone, ["status", "--porcelain"])).toBe("");
     },
     SLOW,
@@ -1279,6 +1282,100 @@ describe("thread outcome", () => {
       for (const path of ["/api/fix-declines", "/api/fix-declines/undo"])
         expect((await s.call("POST", path, { run: s.run, thread: ROOT, reason: "x" }, headers)).status).toBe(403);
       expect(s.items()).toHaveLength(1);
+    },
+    SLOW,
+  );
+});
+
+describe("index.lock of another program", () => {
+  const lockOf = async (clone: string) => resolve(clone, await cg(clone, ["rev-parse", "--git-path", "index.lock"]));
+  // Another program holds the lock. HOLD_MS is below the 3 s wait of the app, and long enough for the app to meet the lock.
+  const HOLD_MS = 2_500;
+  const hold = async (clone: string) => {
+    const lock = await lockOf(clone);
+    writeFileSync(lock, "");
+    const t = setTimeout(() => rmSync(lock), HOLD_MS);
+    cleanup.push(() => clearTimeout(t));
+  };
+  const LOCKED = "index.lock': File exists.";
+  // The first git command of Apply and Undo that meets the lock. With -q it exits without a text.
+  const REFRESH = "git update-index failed (exit 128): ";
+
+  test(
+    "Apply and Undo in a linked worktree wait for a lock that goes away",
+    async () => {
+      console.log(`index.lock tests import ${Bun.resolveSync("../../src/server/review/clone", import.meta.dir)}`);
+      const s = await setup();
+      const clone = await makeClone({ branch: "other" });
+      const wt = join(root, "clones", "lock-wt");
+      await cg(clone, ["worktree", "add", "-q", wt, BRANCH]);
+      expect((await s.setClone(clone)).status).toBe(200);
+      await hold(wt);
+      const r = await s.apply(s.ids);
+      expect([r.status, r.body.error ?? ""]).toEqual([201, ""]);
+      expect(existsSync(await lockOf(wt))).toBe(false);
+      // The new time makes the index refresh write, so the refresh meets the lock too.
+      const old = new Date("2020-01-01T00:00:00Z");
+      utimesSync(join(wt, "src/flush.ts"), old, old);
+      await hold(wt);
+      const u = await s.undo(r.body.id);
+      expect([u.status, u.body.error ?? "", u.body.state]).toEqual([200, "", "undone"]);
+      expect(await snapshot(wt)).toEqual([heads.source, ""]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a lock that stays gives 409 with the same git error as before; the lock file, the clone, and the row stay",
+    async () => {
+      const s = await setup();
+      const clone = await makeClone();
+      expect((await s.setClone(clone)).status).toBe(200);
+      const lock = await lockOf(clone);
+      writeFileSync(lock, "");
+      const before = await snapshot(clone);
+      const started = Date.now();
+      const no = await s.apply(s.ids);
+      expect([no.status, no.body.problems]).toEqual([409, []]);
+      expect(no.body.error).toBe(REFRESH);
+      // The app waited for 3 s. The test timeout is the upper bound, because a git start is slow on a busy PC.
+      expect(Date.now() - started).toBeGreaterThanOrEqual(3_000);
+      expect(existsSync(lock)).toBe(true);
+      expect(await snapshot(clone)).toEqual(before);
+      expect(s.db.query("SELECT COUNT(*) AS n FROM fix_commit").get()).toEqual({ n: 0 });
+
+      rmSync(lock);
+      const r = await s.apply(s.ids);
+      expect(r.status).toBe(201);
+      writeFileSync(lock, "");
+      const u = await s.undo(r.body.id);
+      expect(u.status).toBe(409);
+      expect(u.body.error).toBe(REFRESH);
+      expect(existsSync(lock)).toBe(true);
+      expect(s.row(r.body.id).state).toBe("committed");
+      expect(await cg(clone, ["rev-parse", "HEAD"])).toBe(r.body.commit as string);
+    },
+    SLOW,
+  );
+
+  test(
+    "the commit waits for the lock and runs each hook once; a hook that fails with the lock text runs once",
+    async () => {
+      const clone = await makeClone();
+      const canary = join(root, "canary-lock.txt").replaceAll("\\", "/");
+      hook(clone, "pre-commit", `echo ran >> "${canary}"`);
+      writeFileSync(join(clone, "README.md"), "# New\n");
+      await cg(clone, ["add", "README.md"]);
+      await hold(clone);
+      expect((await commitIndex(clone, "New title")).commit).toBe(await cg(clone, ["rev-parse", "HEAD"]));
+      expect(await cg(clone, ["log", "-1", "--format=%s"])).toBe("New title");
+      expect(readFileSync(canary, "utf8")).toBe("ran\n");
+
+      hook(clone, "pre-commit", `echo ran >> "${canary}"\necho "fatal: Unable to create 'x/index.lock': File exists." >&2\nexit 1`);
+      writeFileSync(join(clone, "README.md"), "# Newer\n");
+      await cg(clone, ["add", "README.md"]);
+      await expect(commitIndex(clone, "Newer title")).rejects.toThrow(LOCKED);
+      expect(readFileSync(canary, "utf8")).toBe("ran\nran\n");
     },
     SLOW,
   );

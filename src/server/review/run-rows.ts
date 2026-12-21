@@ -86,11 +86,13 @@ export type RunRow = {
   judge_json: string | null;
   // A follow-up fix run only: FixInput. null: any other run, or a run from before migration 073.
   fix_input_json: string | null;
+  // A fix run only: the fix_commit row that it read (docs/plans/judge-feedback.md section 4.3). null: the PR head.
+  fix_base: number | null;
   findings: number;
 };
 
 // review_run.fix_input_json of a follow-up fix run (docs/plans/judge-feedback.md section 4.2). output: the pasted text, "" for none.
-// base: the head that the run reads.
+// base: the head that the run reads: the PR head, or the cache commit of FixBase.
 export type FixInput = { text: string; output: string; threads: number[]; findings: number[]; anyway: boolean; base: string };
 
 // docs/plans/session-consult.md part C. path: the transcript; it stays on the server and out of the database. prompt: the text of
@@ -188,7 +190,7 @@ export const SQL = {
   run: `SELECT r.id, r.pr, r.kind, r.profile, r.profile_name, r.explain, r.note, r.source_head, r.target_head, r.merge_base, r.fetch_via, r.status, r.error_kind, r.error_text,
       r.session_id, r.cli_version, r.model, r.effort, r.effort_default, r.usage_json, r.summary_json, r.raw_output IS NOT NULL AS has_raw, r.log_cleared_at, r.started_at, r.finished_at,
       p.source_head AS pr_source, p.target_head AS pr_target, r.since_head, r.range_base, r.question, r.answer, r.fix_json, r.tasks_json, r.instructions_json, r.skills_json,
-      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json,
+      r.consult_json, r.related_json, r.parent_run, r.judge_json, r.fix_input_json, r.fix_base,
       ${OPEN_FINDINGS} AS findings
     FROM review_run r JOIN pull_request p ON p.id = r.pr`,
   workspace: "UPDATE review_run SET merge_base = $base, range_base = $range, fetch_via = $via WHERE id = $id",
@@ -208,7 +210,13 @@ export const SQL = {
       (SELECT MAX(c.id) FROM review_item c WHERE c.kind = 'finding' AND json_extract(c.payload_json, '$.carried.from') = i.id) AS copy
     FROM review_item i JOIN review_run r ON r.id = i.run WHERE i.id = $id`,
   fixCommits: "SELECT c.*, p.pr_id FROM fix_commit c JOIN pull_request p ON p.id = c.pr WHERE c.run = $run ORDER BY c.id",
-  fixes: "WHERE r.pr = $pr AND r.kind = 'fix' ORDER BY r.id DESC LIMIT 10",
+  fixBase: "UPDATE review_run SET fix_base = $base WHERE id = $id",
+  // The follow-ups do not count, so they never push the fix that they are about out of view. A run with a live commit always stays: its
+  // fix card has the Undo.
+  fixes: `WHERE r.pr = $pr AND r.kind = 'fix' AND (
+      r.id >= COALESCE((SELECT n.id FROM review_run n WHERE n.pr = $pr AND n.kind = 'fix' AND n.fix_input_json IS NULL
+        ORDER BY n.id DESC LIMIT 1 OFFSET 9), 0)
+      OR EXISTS (SELECT 1 FROM fix_commit c WHERE c.run = r.id AND c.state <> 'undone')) ORDER BY r.id DESC`,
   // A run that was running at the last stop has no process now.
   recover: `UPDATE review_run SET status = 'failed', error_kind = 'restart', error_text = $text, raw_output = COALESCE(raw_output, $text),
       finished_at = $now WHERE status = 'running'`,

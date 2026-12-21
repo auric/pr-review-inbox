@@ -4,7 +4,7 @@
 // Plan r3 S-FIX: fix runs with the fake CLI and a temp git remote. No test starts the real CLI or reaches a forge.
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
@@ -609,41 +609,62 @@ describe("injection guard and runner flags", () => {
   );
 });
 
+// setup() with a real clone on the PR source branch, set as the clone of the repository, and the fake Bitbucket of the PR.
+// worktree: the clone is on another branch, and a linked worktree has the source branch. folder: where Apply commits.
+async function setupClone(o: { worktree?: boolean } = {}) {
+  const pr = ownPr() as ReturnType<typeof ownPr> & { fromRef: { id: string; displayId: string; latestCommit: string } };
+  const fake = startFakeBitbucket({
+    routes: { [key("GET", "/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/2")]: () => ({ status: 200, body: pr }) },
+  });
+  cleanup.push(() => fake.stop());
+  const h = await setup({ baseUrl: fake.url });
+  Object.assign(pr.fromRef, { id: "refs/heads/feature", displayId: "feature", latestCommit: h.remote.source });
+  // Git in the clone reads $HOME/.gitconfig. A temp HOME keeps the user config of this machine out.
+  const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+  process.env.HOME = join(h.root, "home");
+  process.env.XDG_CONFIG_HOME = join(h.root, "home", ".config");
+  mkdirSync(process.env.HOME);
+  cleanup.push(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  const clone = join(h.root, "clone");
+  // remote.env sets GIT_INDEX_FILE for the setup commits. The clone keeps its own index.
+  const { GIT_INDEX_FILE: _, ...env } = h.remote.env;
+  const gitIn = async (dir: string, ...args: string[]) => (await git(["-C", dir, ...args], { env })).trim();
+  await git(["-c", "core.autocrlf=false", "clone", "-q", "--branch", "feature", h.remote.remote, clone], { env });
+  for (const [k, v] of [
+    ["user.name", "Clone User"],
+    ["user.email", "clone@example.test"],
+    ["core.autocrlf", "false"],
+    ["commit.gpgsign", "false"],
+  ] as const)
+    await gitIn(clone, "config", k, v);
+  let folder = clone;
+  if (o.worktree) {
+    folder = join(h.root, "linked");
+    await gitIn(clone, "checkout", "-q", "-b", "other");
+    await gitIn(clone, "worktree", "add", "-q", folder, "feature");
+  }
+  const setClone = async () => {
+    const set = await h.json<CloneDto>(`/api/prs/${h.pr}/clone`, { method: "PUT", body: { path: clone } });
+    expect([set.status, set.body.problems]).toEqual([200, []]);
+    return set;
+  };
+  const cg = (...args: string[]) => gitIn(folder, ...args);
+  return { ...h, pull: pr, clone, folder, env, gitIn, cg, setClone };
+}
+
 describe("fix run to commit", () => {
   test(
     "a fix run edit commits in the clone, writes a Fixed in draft, shows in GET fixes, and tells open UIs",
     async () => {
       for (const m of ["jobs", "fix-routes", "clone"])
         console.log(`S-FIX integration imports ${Bun.resolveSync(`../../src/server/review/${m}`, import.meta.dir)}`);
-      const pr = ownPr() as ReturnType<typeof ownPr> & { fromRef: { id: string; displayId: string; latestCommit: string } };
-      const fake = startFakeBitbucket({
-        routes: { [key("GET", "/rest/api/1.0/projects/PROJ/repos/repo/pull-requests/2")]: () => ({ status: 200, body: pr }) },
-      });
-      cleanup.push(() => fake.stop());
-      const h = await setup({ baseUrl: fake.url });
-      Object.assign(pr.fromRef, { id: "refs/heads/feature", displayId: "feature", latestCommit: h.remote.source });
-      // Git in the clone reads $HOME/.gitconfig. A temp HOME keeps the user config of this machine out.
-      const saved = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
-      process.env.HOME = join(h.root, "home");
-      process.env.XDG_CONFIG_HOME = join(h.root, "home", ".config");
-      mkdirSync(process.env.HOME);
-      cleanup.push(() => {
-        for (const [k, v] of Object.entries(saved)) {
-          if (v === undefined) delete process.env[k];
-          else process.env[k] = v;
-        }
-      });
-      const clone = join(h.root, "clone");
-      // remote.env sets GIT_INDEX_FILE for the setup commits. The clone keeps its own index.
-      const { GIT_INDEX_FILE: _, ...env } = h.remote.env;
-      await git(["-c", "core.autocrlf=false", "clone", "-q", "--branch", "feature", h.remote.remote, clone], { env });
-      for (const [k, v] of [
-        ["user.name", "Clone User"],
-        ["user.email", "clone@example.test"],
-        ["core.autocrlf", "false"],
-        ["commit.gpgsign", "false"],
-      ] as const)
-        await git(["-C", clone, "config", k, v], { env });
+      const h = await setupClone();
+      const { clone, cg } = h;
 
       h.scenario({
         fix: {
@@ -659,9 +680,7 @@ describe("fix run to commit", () => {
       expect(f?.edits.map((e) => [e.thread, e.path, e.added, e.removed])).toEqual([[101, "src/app.ts", 1, 1]]);
       const editId = f?.edits[0]?.id as number;
 
-      const set = await h.json<CloneDto>(`/api/prs/${h.pr}/clone`, { method: "PUT", body: { path: clone } });
-      expect(set.status).toBe(200);
-      expect(set.body.problems).toEqual([]);
+      const set = await h.setClone();
       const sent: unknown[] = [];
       const broadcast = h.options.live.broadcast;
       h.options.live.broadcast = (event, data) => {
@@ -672,8 +691,8 @@ describe("fix run to commit", () => {
         body: { edits: [editId], message: "Fix review comment 101 on PR 2", mode: "clone", path: set.body.path },
       });
       expect(c.status).toBe(201);
-      const head = (await git(["-C", clone, "rev-parse", "HEAD"], { env })).trim();
-      expect((await git(["-C", clone, "rev-parse", "HEAD^"], { env })).trim()).toBe(h.remote.source);
+      const head = await cg("rev-parse", "HEAD");
+      expect(await cg("rev-parse", "HEAD^")).toBe(h.remote.source);
       expect(readFileSync(join(clone, "src/app.ts"), "utf8")).toStartWith("const a = 10;\n");
       expect(c.body).toMatchObject({ mode: "clone", state: "committed", branch: "feature", commit: head, edits: [editId], fetch: null });
       expect(sent).toEqual([["changed", { prs: [h.pr], runs: [d.run.id] }]]);
@@ -1578,7 +1597,7 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
         .run({ pr: h.pr, run: first.run.id, edits: JSON.stringify(ids), before: h.remote.source, hash });
       expect(await refused(h, { threads: [101], tell: { text: TELL } })).toEqual({
         status: 409,
-        error: "Push commit c0ffee0 or undo it first.",
+        error: "Push commit c0ffee0 or undo it first. The app has no exact copy of it.",
       });
 
       h.db
@@ -1727,4 +1746,392 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
     },
     SLOW,
   );
+});
+
+describe("fix commits that are not pushed (docs/plans/judge-feedback.md FB2)", () => {
+  type Rec = {
+    argv: string[];
+    stdin: string;
+    context: Record<string, string>;
+    agents: Record<string, { prompt: string }>;
+    files: Record<string, string>;
+  };
+  type H = Awaited<ReturnType<typeof setupClone>>;
+  type Start = RunDto & RunConflict & ApiError;
+  const TELL = { text: "The build fails now." };
+  const imports = () => {
+    for (const m of ["review/jobs", "review/fix-routes", "review/clone", "review/workspace"])
+      console.log(`FB2 tests import ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
+  };
+  const calls = (h: H) => readRecords<Rec>(join(h.root, "calls.jsonl")).filter((c) => c.argv?.includes("-p"));
+  const last = (h: H) => calls(h).at(-1) as Rec;
+  const app = (h: H) => Object.entries(last(h).files).find(([p]) => p.replaceAll("\\", "/") === "repo/src/app.ts")?.[1];
+  // The commit of ./repo of the newest fix run. The app keeps it at refs/rl/<PR ID>/fix/<run> (jobs.ts).
+  const headRead = async (h: H) => {
+    const { id } = h.db.query("SELECT MAX(id) AS id FROM review_run WHERE kind = 'fix'").get() as { id: number };
+    const cache = join(realpathSync.native(h.dir), "git", "PROJ", "repo.git");
+    return (await git([`--git-dir=${cache}`, "rev-parse", "--verify", `refs/rl/2/fix/${id}`], { env: h.env })).trim();
+  };
+  const start = (h: H, body: Record<string, unknown>) => h.json<Start>(`/api/prs/${h.pr}/fix-run`, { body });
+  // One fix run of a thread. Each edit is [from, to, path], in src/app.ts without a path. Returns the run and its edit IDs.
+  const fixRun = async (h: H, thread: number, edits: [string, string, string?][], body: Record<string, unknown> = {}) => {
+    h.scenario({
+      files: true,
+      fix: {
+        summary: "S.",
+        threads: [{ ...note(thread), ...(body.tell ? { kept: false, answer: "Done." } : {}) }],
+        edits: edits.map(([a, b, path]) => edit(thread, path ?? "src/app.ts", a, b)),
+        coverage: emptyCoverage,
+      },
+    });
+    const r = await start(h, { threads: [thread], ...body });
+    expect([r.status, r.body.error ?? ""]).toEqual([202, ""]);
+    const d = await h.finish(r.body.id);
+    expect([d.run.status, d.run.errorText]).toEqual(["completed", null]);
+    const ids = (h.db.query("SELECT id FROM fix_edit WHERE run = $run ORDER BY ord").all({ run: d.run.id }) as { id: number }[]).map(
+      (e) => e.id,
+    );
+    expect(ids).toHaveLength(edits.length);
+    return { run: d.run.id, ids };
+  };
+  type Commit = FixCommitDto & ApiError;
+  const apply = async (h: H, run: number, edits: number[], mode: "clone" | "cache" = "clone") => {
+    const { path } = (await h.json<CloneDto>(`/api/prs/${h.pr}/clone`)).body;
+    return h.json<Commit>(`/api/fix-runs/${run}/commit`, { body: { edits, message: "Fix it", mode, path } });
+  };
+  const undo = (h: H, id: number) => h.json<Commit>(`/api/fix-commits/${id}/undo`, { method: "POST" });
+  const row = (h: H, id: number) =>
+    h.db.query("SELECT * FROM fix_commit WHERE id = $id").get({ id }) as {
+      commit_hash: string;
+      copy_hash: string | null;
+      clone_path: string | null;
+      state: string;
+    };
+  const drafts = async (h: H) =>
+    (await h.json<ReviewItemDto[]>(`/api/prs/${h.pr}/reply-drafts`)).body.map((d) => [d.status, d.body, d.revised?.body ?? null]);
+  // The push of the clone branch and the sync after it.
+  const push = async (h: H, hash: string, listed: string[]) => {
+    await h.gitIn(h.folder, "push", "-q", h.remote.remote, `${hash}:refs/heads/feature`, `+${hash}:refs/pull-requests/2/from`);
+    h.pull.fromRef.latestCommit = hash;
+    h.db.query("UPDATE pull_request SET source_head = $hash WHERE id = $pr").run({ pr: h.pr, hash });
+    for (const [ord, x] of listed.entries())
+      h.db
+        .query("INSERT INTO pr_commit (pr, hash, ord, message, author_name, ts) VALUES ($pr, $x, $ord, 'm', 'Me', 1)")
+        .run({ pr: h.pr, x, ord });
+  };
+
+  test(
+    "a fix run after an unpushed fix commit reads the commit, and a second batch applies on top of the first; a run without one keeps every byte",
+    async () => {
+      imports();
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const plain = last(h);
+      expect(await headRead(h)).toBe(h.remote.source);
+      expect(app(h)).toBe(APP);
+      expect(plain.stdin).not.toContain("does not hold yet");
+      const x = await apply(h, one.run, one.ids);
+      expect(x.status).toBe(201);
+      const X = row(h, x.body.id);
+      expect(X.commit_hash).toBe(x.body.commit as string);
+
+      // The second run is a plain run of another thread. Its edit needs the text of X.
+      const two = await fixRun(h, 201, [["const a = 10;\nconst b = 2;", "const a = 10;\nconst b = 20;"]]);
+      expect(await headRead(h)).toBe(X.copy_hash as string);
+      expect(app(h)).toStartWith("const a = 10;\nconst b = 2;\n");
+      expect(last(h).stdin).toContain(
+        `\n./repo also holds fix commits of the user that the pull request does not hold yet: ${x.body.short}. Build on them.\n`,
+      );
+      expect((await h.fixes()).map((f) => [f.run.id, f.base])).toEqual([
+        [two.run, x.body.id],
+        [one.run, undefined],
+      ]);
+      // The run still names the PR head, so it is not out of date.
+      const dto = (await h.json<RunDetail>(`/api/runs/${two.run}`)).body.run;
+      expect([dto.sourceHead, dto.stale]).toEqual([h.remote.source, null]);
+
+      const y = await apply(h, two.run, two.ids);
+      expect([y.status, y.body.error ?? ""]).toEqual([201, ""]);
+      expect(await h.cg("rev-parse", "HEAD^")).toBe(X.commit_hash);
+      expect(await h.cg("rev-parse", "HEAD^^")).toBe(h.remote.source);
+      expect(readFileSync(join(h.folder, "src/app.ts"), "utf8")).toStartWith("const a = 10;\nconst b = 20;\n");
+      expect(await h.cg("status", "--porcelain")).toBe("");
+      // Another thread: its draft names only its own commit.
+      expect((await drafts(h)).map((d) => d[1])).toEqual([`Fixed in ${x.body.short}.`, `Fixed in ${y.body.short}.`]);
+      // The third run stands on both.
+      const three = await fixRun(h, 301, [["const c = 3;", "const c = 30;"]]);
+      expect(app(h)).toStartWith("const a = 10;\nconst b = 20;\nconst c = 3;\n");
+      expect(last(h).stdin).toContain(`does not hold yet: ${x.body.short}, ${y.body.short}. Build on them.`);
+
+      // After the undo of each commit, a run of the first thread gets the bytes of the first run.
+      expect((await undo(h, y.body.id)).status).toBe(200);
+      const gone = await apply(h, three.run, three.ids);
+      expect([gone.status, gone.body.error]).toEqual([
+        409,
+        `These edits stand on commit ${y.body.short}, which you undid. Run the fix again.`,
+      ]);
+      expect((await undo(h, x.body.id)).status).toBe(200);
+      await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const again = last(h);
+      expect(await headRead(h)).toBe(h.remote.source);
+      expect([again.stdin, again.agents]).toEqual([plain.stdin, plain.agents]);
+      expect(flag(again.argv, "--json-schema")).toBe(flag(plain.argv, "--json-schema"));
+      expect(Object.keys(again.context)).toEqual(Object.keys(plain.context));
+      const repo = (r: Rec) => Object.entries(r.files).filter(([p]) => p.startsWith("repo"));
+      expect(repo(again)).toEqual(repo(plain));
+    },
+    SLOW,
+  );
+
+  test(
+    "a follow-up makes commit Y on X in a linked worktree: Fixed in X and Y; Undo of Y restores X and its draft",
+    async () => {
+      imports();
+      const h = await setupClone({ worktree: true });
+      const set = await h.setClone();
+      const main = [await h.gitIn(h.clone, "rev-parse", "HEAD"), await h.gitIn(h.clone, "status", "--porcelain")];
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const x = await apply(h, one.run, one.ids);
+      expect([x.status, x.body.error ?? ""]).toEqual([201, ""]);
+      const X = row(h, x.body.id);
+      // The commit is in the linked worktree, not in the folder of the setting.
+      expect(X.clone_path).toBe(set.body.path);
+      expect(realpathSync.native(X.clone_path as string)).toBe(realpathSync.native(h.folder));
+      // The setting can change after the commit. The follow-up reads the commit from the app cache, and Undo uses the stored folder.
+      h.db.query("UPDATE repo_clone SET path = $p").run({ p: join(h.root, "moved") });
+      const two = await fixRun(h, 101, [["const a = 10;", "const a = 11;"]], { tell: TELL });
+      expect(await headRead(h)).toBe(X.copy_hash as string);
+      expect(last(h).stdin).toContain("For a point with a fix commit, ./repo holds the commit. Give only the edits on top.");
+      expect(last(h).stdin).not.toContain("For a point without a fix commit");
+      expect(last(h).context["fix-follow.md"]).toContain(`- Fix commit: ${x.body.short}, not on the pull request yet`);
+      h.db.query("UPDATE repo_clone SET path = $p").run({ p: set.body.clone });
+
+      const y = await apply(h, two.run, two.ids);
+      expect([y.status, y.body.error ?? ""]).toEqual([201, ""]);
+      expect(await h.cg("rev-parse", "HEAD^")).toBe(X.commit_hash);
+      expect(await drafts(h)).toEqual([["new", `Fixed in ${x.body.short} and ${y.body.short}.`, null]]);
+      const early = await undo(h, x.body.id);
+      expect([early.status, early.body.error]).toEqual([409, `Commit ${y.body.short} stands on this commit. Undo it first.`]);
+
+      h.db.query("UPDATE repo_clone SET path = $p").run({ p: join(h.root, "moved") });
+      const u = await undo(h, y.body.id);
+      expect([u.status, u.body.error ?? "", u.body.state]).toEqual([200, "", "undone"]);
+      expect([await h.cg("rev-parse", "HEAD"), await h.cg("status", "--porcelain")]).toEqual([X.commit_hash, ""]);
+      expect(readFileSync(join(h.folder, "src/app.ts"), "utf8")).toStartWith("const a = 10;\n");
+      expect(await drafts(h)).toEqual([["new", `Fixed in ${x.body.short}.`, null]]);
+      expect([await h.gitIn(h.clone, "rev-parse", "HEAD"), await h.gitIn(h.clone, "status", "--porcelain")]).toEqual(main);
+    },
+    SLOW,
+  );
+
+  test(
+    "a follow-up on a draft that the user accepted waits as its revision, and Undo of Y drops the revision",
+    async () => {
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const x = await apply(h, one.run, one.ids);
+      h.db.query("UPDATE review_item SET status = 'accepted' WHERE kind = 'reply' AND status = 'new'").run();
+      const two = await fixRun(h, 101, [["const a = 10;", "const a = 11;"]], { tell: TELL });
+      const y = await apply(h, two.run, two.ids);
+      const mine = `Fixed in ${x.body.short}.`;
+      expect(await drafts(h)).toEqual([["accepted", mine, `${mine}\n\nFixed in ${x.body.short} and ${y.body.short}.`]]);
+      expect((await undo(h, y.body.id)).status).toBe(200);
+      expect(await drafts(h)).toEqual([["accepted", mine, null]]);
+    },
+    SLOW,
+  );
+
+  test(
+    "after the push of X alone, a run still reads the unpushed Y; after the push of Y, a run reads the PR head",
+    async () => {
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const x = await apply(h, one.run, one.ids);
+      const two = await fixRun(h, 201, [["const b = 2;", "const b = 20;"]]);
+      const y = await apply(h, two.run, two.ids);
+      const [X, Y] = [row(h, x.body.id), row(h, y.body.id)];
+      await push(h, X.commit_hash, [X.commit_hash]);
+      await fixRun(h, 301, [["const c = 3;", "const c = 30;"]]);
+      expect(await headRead(h)).toBe(Y.copy_hash as string);
+      expect(last(h).stdin).toContain(`does not hold yet: ${y.body.short}. Build on them.`);
+
+      h.db.query("DELETE FROM pr_commit").run();
+      await push(h, Y.commit_hash, [Y.commit_hash, X.commit_hash]);
+      const four = await fixRun(h, 101, [["const a = 10;", "const a = 11;"]], { tell: TELL });
+      expect(await headRead(h)).toBe(Y.commit_hash);
+      expect(last(h).stdin).not.toContain("does not hold yet");
+      const z = await apply(h, four.run, four.ids);
+      expect([z.status, z.body.error ?? ""]).toEqual([201, ""]);
+      expect((await drafts(h)).find((d) => String(d[1]).includes(z.body.short as string))?.[1]).toBe(
+        `Fixed in ${x.body.short} and ${z.body.short}.`,
+      );
+    },
+    SLOW,
+  );
+
+  for (const [name, before] of [
+    [
+      "a commit hook changed a file",
+      async (h: H) => {
+        const hook = join(h.clone, ".git", "hooks", "pre-commit");
+        mkdirSync(join(h.clone, ".git", "hooks"), { recursive: true });
+        writeFileSync(hook, "#!/bin/sh\nprintf 'const z = 0;\\n' >> src/app.ts\ngit add src/app.ts\n");
+        chmodSync(hook, 0o755);
+      },
+    ],
+    [
+      "a local commit lies under the fix",
+      async (h: H) => {
+        writeFileSync(join(h.clone, "local.md"), "local\n");
+        await h.cg("add", "local.md");
+        await h.cg("commit", "-q", "-m", "Local");
+      },
+    ],
+  ] as const)
+    test(
+      `${name}: every fix run says push or undo first, and Undo opens it again`,
+      async () => {
+        const h = await setupClone();
+        await h.setClone();
+        const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+        await before(h);
+        const x = await apply(h, one.run, one.ids);
+        expect([x.status, x.body.error ?? ""]).toEqual([201, ""]);
+        const n = calls(h).length;
+        const TEXT = `Push commit ${x.body.short} or undo it first. The app has no exact copy of it.`;
+        for (const body of [{ threads: [201] }, { threads: [101], tell: TELL }]) {
+          const r = await start(h, body);
+          expect([r.status, r.body.error]).toEqual([409, TEXT]);
+        }
+        // The judge step refuses what its fix step would refuse.
+        const chain = await h.json<Start>(`/api/prs/${h.pr}/reply-run`, { body: { threads: [201], judge: { fix: true } } });
+        expect([chain.status, chain.body.error]).toEqual([409, TEXT]);
+        expect(row(h, x.body.id).copy_hash).toBeNull();
+        // The app fetched nothing from the clone.
+        const cache = join(realpathSync.native(h.dir), "git", "PROJ", "repo.git");
+        const has = await git([`--git-dir=${cache}`, "cat-file", "-e", x.body.commit as string], { env: h.env }).then(
+          () => true,
+          () => false,
+        );
+        expect(has).toBe(false);
+        expect(calls(h)).toHaveLength(n);
+        expect((await undo(h, x.body.id)).status).toBe(200);
+        await fixRun(h, 201, [["const b = 2;", "const b = 20;"]]);
+        expect(await headRead(h)).toBe(h.remote.source);
+      },
+      SLOW,
+    );
+
+  test(
+    "two commits of one run: the second copy stands on the first, and an edit of a run that did not read X applies on X",
+    async () => {
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [
+        ["const a = 1;", "const a = 10;"],
+        ["bom line", "BOM line", "src/bom.ts"],
+      ]);
+      const late = await fixRun(h, 201, [["# Sample", "# Example", "README.md"]]);
+      const [e1, e2] = one.ids as [number, number];
+      expect((await apply(h, one.run, [e1])).status).toBe(201);
+      expect((await apply(h, one.run, [e2])).status).toBe(201);
+      const y = await apply(h, late.run, late.ids);
+      expect([y.status, y.body.error ?? ""]).toEqual([201, ""]);
+      await fixRun(h, 301, [["dup();\ndup();\n", "dup();\n"]]);
+      expect(await headRead(h)).toBe(row(h, y.body.id).copy_hash as string);
+      expect(app(h)).toBe(APP.replace("a = 1;", "a = 10;"));
+      const file = (path: string) => Object.entries(last(h).files).find(([p]) => p.replaceAll("\\", "/") === `repo/${path}`)?.[1];
+      expect([file("src/bom.ts"), file("README.md")]).toEqual(["\uFEFFBOM line\nsecond\n", "# Example\n"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "app branch: a run reads the app-branch commit and its commit stands on it; an app-branch commit on a clone commit is refused",
+    async () => {
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const x = await apply(h, one.run, one.ids, "cache");
+      expect(x.status).toBe(201);
+      const two = await fixRun(h, 101, [["const a = 10;", "const a = 11;"]], { tell: TELL });
+      expect(await headRead(h)).toBe(x.body.commit as string);
+      const y = await apply(h, two.run, two.ids, "cache");
+      expect([y.status, y.body.before]).toEqual([201, x.body.commit as string]);
+      const early = await undo(h, x.body.id);
+      expect([early.status, early.body.error]).toEqual([409, `Commit ${y.body.short} stands on this commit. Undo it first.`]);
+      expect((await undo(h, y.body.id)).status).toBe(200);
+      expect((await undo(h, x.body.id)).status).toBe(200);
+
+      const three = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const c = await apply(h, three.run, three.ids);
+      expect(c.status).toBe(201);
+      const four = await fixRun(h, 201, [["const b = 2;", "const b = 20;"]]);
+      const r = await apply(h, four.run, four.ids, "cache");
+      expect([r.status, r.body.error]).toEqual([
+        409,
+        `These edits stand on commit ${c.body.short} of your clone. Commit them in your clone.`,
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Undo closes a commit that the user reset away; a rebased and pushed branch gives the PR head",
+    async () => {
+      const h = await setupClone();
+      await h.setClone();
+      const one = await fixRun(h, 101, [["const a = 1;", "const a = 10;"]]);
+      const x = await apply(h, one.run, one.ids);
+      await h.cg("reset", "-q", "--hard", "HEAD^");
+      const u = await undo(h, x.body.id);
+      expect([u.status, u.body.error ?? "", u.body.state]).toEqual([200, "", "undone"]);
+      expect(await h.cg("rev-parse", "HEAD")).toBe(h.remote.source);
+
+      const again = await apply(h, one.run, one.ids);
+      expect(again.status).toBe(201);
+      await h.cg("commit", "-q", "--amend", "-m", "Other text");
+      const amended = await h.cg("rev-parse", "HEAD");
+      await push(h, amended, [amended]);
+      await fixRun(h, 101, [["const a = 10;", "const a = 11;"]], { tell: TELL });
+      expect(await headRead(h)).toBe(amended);
+      expect(last(h).stdin).not.toContain("does not hold yet");
+    },
+    SLOW,
+  );
+
+  test("GET fixes keeps the fix that ten follow-ups are about, and an older run with a live commit", async () => {
+    const h = await setup();
+    const add = (n: number, tell: boolean) =>
+      (
+        h.db
+          .query(
+            `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, fix_json, fix_input_json)
+            VALUES ($pr, 'fix', 'general', '', $key, 's', 't', 'completed', $n, '[]', $input) RETURNING id`,
+          )
+          .get({
+            pr: h.pr,
+            key: `k${n}`,
+            n,
+            input: tell ? JSON.stringify({ text: "T", output: "", threads: [101], findings: [], anyway: false, base: "s" }) : null,
+          }) as { id: number }
+      ).id;
+    const committed = add(0, false);
+    h.db
+      .query(
+        `INSERT INTO fix_commit (pr, run, idem_key, edits_json, mode, before_head, commit_hash, short_hash, state, message, created_at, updated_at)
+        VALUES ($pr, $run, 'k', '[]', 'cache', 's', 'c', 'c', 'committed', 'm', 1, 1)`,
+      )
+      .run({ pr: h.pr, run: committed });
+    const old = add(1, false);
+    const first = add(2, false);
+    const tells = Array.from({ length: 12 }, (_, i) => add(10 + i, true));
+    const plain = Array.from({ length: 9 }, (_, i) => add(30 + i, false));
+    const shown = (await h.fixes()).map((f) => f.run.id);
+    expect(shown).toEqual([...plain.toReversed(), ...tells.toReversed(), first, committed]);
+    expect(shown).not.toContain(old);
+  });
 });

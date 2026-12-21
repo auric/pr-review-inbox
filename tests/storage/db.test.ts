@@ -16,7 +16,7 @@ process.env.REVIEW_LOOP_DATA_DIR = dir;
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // The user_version after the last migration of db.ts.
-const LATEST = 70;
+const LATEST = 71;
 
 // One transaction per setup: a commit per statement is slow on Windows CI disks.
 const migrate = (db: Database, files: string[]) =>
@@ -126,6 +126,7 @@ const V2_COLUMNS = {
   log_cleared_at: null,
   judge_json: null,
   fix_input_json: null,
+  fix_base: null,
 };
 const V2_NAMES = Object.keys(V2_COLUMNS);
 
@@ -459,7 +460,9 @@ test("migration from a version-22 database keeps every fix edit; an edit names e
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(columns(db, "fix_edit")).toEqual(["id", "run", "ord", "thread", "path", "old", "new", "start", "rows_json", "item"]);
     expect(db.query("SELECT * FROM fix_edit ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, item: null })));
-    expect(db.query("SELECT * FROM fix_commit").all()).toEqual(commits);
+    expect(db.query("SELECT * FROM fix_commit").all()).toEqual(
+      (commits as object[]).map((r) => ({ ...r, copy_hash: null, pr_head: null })),
+    );
     expect(db.query("SELECT name FROM sqlite_master WHERE tbl_name = 'fix_edit' AND type = 'index'").all()).toEqual([
       { name: "fix_edit_run" },
     ]);
@@ -839,6 +842,7 @@ const withParent = (d: object) =>
     log_cleared_at: null,
     judge_json: null,
     fix_input_json: null,
+    fix_base: null,
   }));
 
 const V30 = [
@@ -880,6 +884,7 @@ test("migration from a version-30 database keeps every row and adds pr_note with
     expect({ ...dump(db), fix: db.query("SELECT * FROM fix_edit, fix_commit").all() } as Record<string, unknown>).toEqual({
       ...before,
       review_run: withParent(before),
+      fix: before.fix.map((r) => ({ ...(r as object), copy_hash: null, pr_head: null })),
     });
     expect(db.query("SELECT name FROM sqlite_master WHERE tbl_name = 'pr_note' AND type = 'index'").all()).toEqual([
       { name: "pr_note_pr" },
@@ -963,7 +968,7 @@ test("migration from a version-31 database keeps every row and adds parent_run w
     expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
     const after = { ...dump(db), notes: db.query("SELECT * FROM pr_note").all(), fix: db.query("SELECT * FROM fix_edit").all() };
     expect(after as Record<string, unknown>).toEqual({ ...before, review_run: withParent(before) });
-    expect(columns(db, "review_run").slice(-7)).toEqual([
+    expect(columns(db, "review_run").slice(-8)).toEqual([
       "parent_run",
       "task",
       "related_json",
@@ -971,6 +976,7 @@ test("migration from a version-31 database keeps every row and adds parent_run w
       "log_cleared_at",
       "judge_json",
       "fix_input_json",
+      "fix_base",
     ]);
     expect(db.query("SELECT name FROM sqlite_master WHERE name = 'review_run_parent'").all()).toEqual([{ name: "review_run_parent" }]);
 
@@ -1043,9 +1049,11 @@ test("migration from a version-32 database keeps every row and child row; task r
       "log_cleared_at",
       "judge_json",
       "fix_input_json",
+      "fix_base",
     ]);
     expect({ ...dump(db), ...extra(db) } as Record<string, unknown>).toEqual({
       ...before,
+      fix: (before.fix as object[]).map((r) => ({ ...r, copy_hash: null, pr_head: null })),
       review_run: (before.review_run as Record<string, unknown>[]).map((r) => ({
         ...r,
         task: null,
@@ -1054,6 +1062,7 @@ test("migration from a version-32 database keeps every row and child row; task r
         log_cleared_at: null,
         judge_json: null,
         fix_input_json: null,
+        fix_base: null,
       })),
     });
     expect(
@@ -2058,7 +2067,15 @@ test("migration from a version-54 database keeps the run rows and adds related_j
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM review_run").all()).toEqual(
-      before.map((r) => ({ ...r, related_json: null, describe_json: null, log_cleared_at: null, judge_json: null, fix_input_json: null })),
+      before.map((r) => ({
+        ...r,
+        related_json: null,
+        describe_json: null,
+        log_cleared_at: null,
+        judge_json: null,
+        fix_input_json: null,
+        fix_base: null,
+      })),
     );
   } finally {
     db.close();
@@ -2087,11 +2104,11 @@ test("migration from a version-55 database keeps the run rows and child rows, ad
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
     expect(db.query("SELECT * FROM review_run").all()).toEqual(
-      before.map((r) => ({ ...r, describe_json: null, log_cleared_at: null, judge_json: null, fix_input_json: null })),
+      before.map((r) => ({ ...r, describe_json: null, log_cleared_at: null, judge_json: null, fix_input_json: null, fix_base: null })),
     );
     expect(db.query("SELECT * FROM run_event").all()).toEqual(events);
     // 060_run_log_cleared.sql runs after the rebuild, so the rebuild cannot drop log_cleared_at.
-    expect(columns(db, "review_run").slice(-4)).toEqual(["describe_json", "log_cleared_at", "judge_json", "fix_input_json"]);
+    expect(columns(db, "review_run").slice(-5)).toEqual(["describe_json", "log_cleared_at", "judge_json", "fix_input_json", "fix_base"]);
     db.exec(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
       VALUES (1, 'describe', 'general', '', 'd', 'h', 't', 'running', 2)`);
     expect(() =>
@@ -2292,7 +2309,9 @@ test("migration from a version-65 database keeps the run rows, takes kind advice
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(db.query("SELECT * FROM review_run").all()).toEqual(before.map((r) => ({ ...r, judge_json: null, fix_input_json: null })));
+    expect(db.query("SELECT * FROM review_run").all()).toEqual(
+      before.map((r) => ({ ...r, judge_json: null, fix_input_json: null, fix_base: null })),
+    );
     expect(db.query("SELECT * FROM run_event").all()).toEqual(events);
     expect(columns(db, "task_question").at(-1)).toBe("advice_json");
     db.exec(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
@@ -2351,8 +2370,10 @@ test("migration from a version-68 database keeps the run rows with judge_json NU
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(columns(db, "review_run")).toEqual([...columnsBefore, "judge_json", "fix_input_json"]);
-    expect(db.query("SELECT * FROM review_run").all()).toEqual(before.map((r) => ({ ...r, judge_json: null, fix_input_json: null })));
+    expect(columns(db, "review_run")).toEqual([...columnsBefore, "judge_json", "fix_input_json", "fix_base"]);
+    expect(db.query("SELECT * FROM review_run").all()).toEqual(
+      before.map((r) => ({ ...r, judge_json: null, fix_input_json: null, fix_base: null })),
+    );
   } finally {
     db.close();
   }
@@ -2376,8 +2397,35 @@ test("migration from a version-69 database keeps the run rows with fix_input_jso
   const db = openDb(path);
   try {
     expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
-    expect(columns(db, "review_run")).toEqual([...columnsBefore, "fix_input_json"]);
-    expect(db.query("SELECT * FROM review_run").all()).toEqual(before.map((r) => ({ ...r, fix_input_json: null })));
+    expect(columns(db, "review_run")).toEqual([...columnsBefore, "fix_input_json", "fix_base"]);
+    expect(db.query("SELECT * FROM review_run").all()).toEqual(before.map((r) => ({ ...r, fix_input_json: null, fix_base: null })));
+  } finally {
+    db.close();
+  }
+});
+
+// ---------- The fix commit that a fix run reads (074_fix_base.sql) ----------
+
+test("migration from a version-70 database keeps the run and fix commit rows with the new columns NULL", () => {
+  const path = join(dir, "v70.sqlite");
+  const old = new Database(path, { create: true, strict: true });
+  const files = readdirSync(join(import.meta.dir, "../../src/server/storage/migrations")).filter((f) => f >= "031" && f < "074");
+  migrate(old, [...V30, ...files.sort()]);
+  old.exec("PRAGMA user_version = 70");
+  old.exec(`INSERT INTO pull_request (id, project, repo, pr_id) VALUES (1, 'P', 'r', 2);
+    INSERT INTO review_run (id, pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+    VALUES (7, 1, 'fix', 'general', '', 'k', 'h', 't', 'completed', 1);
+    INSERT INTO fix_commit (id, pr, run, idem_key, edits_json, mode, clone_path, branch, before_head, commit_hash, short_hash, state, message,
+      created_at, updated_at) VALUES (3, 1, 7, 'k', '[]', 'clone', 'C:/clone', 'b', 'h', 'x', 'x', 'committed', 'm', 1, 1);`);
+  const runs = old.query("SELECT * FROM review_run").all() as object[];
+  const commits = old.query("SELECT * FROM fix_commit").all() as object[];
+  old.close();
+
+  const db = openDb(path);
+  try {
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST);
+    expect(db.query("SELECT * FROM review_run").all()).toEqual(runs.map((r) => ({ ...r, fix_base: null })));
+    expect(db.query("SELECT * FROM fix_commit").all()).toEqual(commits.map((r) => ({ ...r, copy_hash: null, pr_head: null })));
   } finally {
     db.close();
   }

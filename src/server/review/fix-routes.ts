@@ -46,6 +46,7 @@ import type { PullRequest } from "../../shared/types";
 import { ForgeError } from "../bitbucket/client";
 import { openFolder } from "../context/attachments";
 import type { Live } from "../live";
+import { log } from "../log";
 import type { Settings } from "../settings";
 import { liveTaskPart, taskPrText } from "../tasks/task-pr";
 import {
@@ -58,14 +59,18 @@ import {
   clonePath,
   cloneProblem,
   commitIndex,
+  copyCommit,
   type FixCommitRow,
   fixRef,
   hooksFolder,
+  IN_CACHE,
   identity,
   indexEntries,
+  indexLocked,
   type PatchEdit,
   prFolder,
   resetKeep,
+  stackIds,
   stagedPaths,
   toFixCommitDto,
   treeEntries,
@@ -99,11 +104,18 @@ type PrRow = {
   source_head: string | null;
   target_head: string | null;
 };
-// source: the source head S of the run. source_branch: the synced PR source branch.
+// source: the commit of the cache that the run read: S, or the fix commit base. in_clone: the same commit in the clone. The two hashes
+// differ for a clone commit (docs/plans/judge-feedback.md section 4.3). source_branch: the synced PR source branch.
 type RunRow = {
   run: number;
   kind: string;
   source: string;
+  in_clone: string;
+  base: number | null;
+  base_mode: string | null;
+  base_short: string | null;
+  base_state: string | null;
+  tell: number;
   pr: number;
   project: string;
   repo: string;
@@ -136,8 +148,10 @@ const SQL = {
   // PUT /prs/:id/clone writes a row only for a stored PR, and the app never deletes a PR row.
   clones: `SELECT c.project, c.repo, c.path, MAX(p.id) AS pr FROM repo_clone c
     JOIN pull_request p ON p.project = c.project AND p.repo = c.repo GROUP BY c.project, c.repo ORDER BY c.project, c.repo`,
-  run: `SELECT r.id AS run, r.kind, r.source_head AS source, p.id AS pr, p.project, p.repo, p.pr_id, p.source_branch
-    FROM review_run r JOIN pull_request p ON p.id = r.pr WHERE r.id = $id`,
+  run: `SELECT r.id AS run, r.kind, COALESCE(${IN_CACHE}, r.source_head) AS source, COALESCE(c.commit_hash, r.source_head) AS in_clone,
+      r.fix_base AS base, c.mode AS base_mode, c.short_hash AS base_short, c.state AS base_state, r.fix_input_json IS NOT NULL AS tell,
+      p.id AS pr, p.project, p.repo, p.pr_id, p.source_branch
+    FROM review_run r JOIN pull_request p ON p.id = r.pr LEFT JOIN fix_commit c ON c.id = r.fix_base WHERE r.id = $id`,
   edits: "SELECT id, thread, item, path, old, new FROM fix_edit WHERE run = $run ORDER BY ord",
   byKey: "SELECT id FROM fix_commit WHERE idem_key = $key AND state <> 'undone'",
   commit: "SELECT c.*, p.pr_id, p.project, p.repo FROM fix_commit c JOIN pull_request p ON p.id = c.pr WHERE c.id = $id",
@@ -146,6 +160,16 @@ const SQL = {
   committed: "UPDATE fix_commit SET state = 'committed', commit_hash = $hash, short_hash = $short, updated_at = $now WHERE id = $id",
   undone: "UPDATE fix_commit SET state = 'undone', updated_at = $now WHERE id = $id",
   remove: "DELETE FROM fix_commit WHERE id = $id",
+  prHead: "UPDATE fix_commit SET pr_head = $head WHERE id = $id",
+  copied: "UPDATE fix_commit SET copy_hash = $copy WHERE id = $id",
+  // The commit of the cache with the tree of a clone commit that the app made.
+  inCache: `SELECT ${IN_CACHE} AS hash FROM fix_commit c WHERE c.pr = $pr AND c.commit_hash = $hash AND c.state = 'committed'`,
+  // A fix commit that stands on a fix commit.
+  onTop: `SELECT short_hash AS short FROM fix_commit WHERE pr = $pr AND before_head = $hash AND state <> 'undone' ORDER BY id DESC LIMIT 1`,
+  // The earlier fix commits with an edit of the thread. pushed: the PR commits list it.
+  earlier: `SELECT c.id, c.short_hash AS short, EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
+    FROM fix_commit c WHERE c.pr = $pr AND c.state = 'committed' AND c.id < $id
+      AND EXISTS (SELECT 1 FROM fix_edit e JOIN json_each(c.edits_json) j ON j.value = e.id WHERE e.thread = $thread) ORDER BY c.id`,
   thread: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr AND root_id = $root`,
   item: `INSERT INTO review_item (run, kind, payload_json, body, status, thread, edited)
@@ -250,6 +274,7 @@ export function prFixes(db: Database, dataDir: string, pr: { id: number; project
     run: toRunDto(r, now),
     threads: parseFixNotes(r.fix_json),
     edits: (db.query(RUN_SQL.fixEdits).all({ run: r.id }) as FixEditRow[]).map(toFixEditDto),
+    ...(r.fix_base !== null && { base: r.fix_base }),
     commits: (db.query(RUN_SQL.fixCommits).all({ run: r.id }) as FixCommitRow[]).map((c) => toFixCommitDto(c, cache)),
   }));
 }
@@ -359,6 +384,7 @@ export function createFixRoutes(opts: {
   // A draft that the user edited or accepted stays too. Its "Fixed in" text waits as a revision of it (payload revises).
   // docs/plans/thread-outcome.md: the draft keeps an untouched answer and adds "Fixed in X: <what>", with what from
   // the note reply. A thread with edits outside the committed ones gets "Partly fixed in X" and no resolve proposal.
+  // docs/plans/judge-feedback.md section 4.4: a commit on an earlier fix of the thread says "Fixed in X and Y".
   function finish(db: Database, run: RunRow, id: number, edits: EditRow[], made: { commit: string; short: string }) {
     db.transaction(() => {
       db.query(SQL.committed).run({ id, hash: made.commit, short: made.short, now: Date.now() });
@@ -369,15 +395,21 @@ export function createFixRoutes(opts: {
       const notes = parseFixNotes((db.query(SQL.notes).get({ id: run.run }) as { fix_json: string | null }).fix_json);
       const all = db.query(SQL.edits).all({ run: run.run }) as EditRow[];
       const held = new Set((db.query(SQL.held).all({ run: run.run }) as { id: number }[]).map((r) => r.id));
+      const under = run.tell || run.base !== null ? new Set(stackIds(db, run.pr, id)) : null;
       for (const thread of new Set(edits.flatMap((e) => (e.thread === null ? [] : [e.thread])))) {
         const partly = all.some((e) => e.thread === thread && !held.has(e.id));
         const what = notes.find((n) => n.thread === thread)?.reply.trim() ?? "";
         const paths = [...new Set(edits.filter((e) => e.thread === thread).map((e) => e.path))];
+        type Earlier = { id: number; short: string; pushed: number };
+        const earlier = under
+          ? (db.query(SQL.earlier).all({ pr: run.pr, id, thread }) as Earlier[]).filter((c) => c.pushed || under.has(c.id))
+          : [];
+        const shorts = earlier.length ? `${earlier.map((c) => c.short).join(", ")} and ${made.short}` : made.short;
         writeThreadDraft(db, drafts, me, {
           pr: run.pr,
           run: run.run,
           thread,
-          line: `${partly ? "Partly fixed" : "Fixed"} in ${made.short}${what ? `: ${what}` : "."}`,
+          line: `${partly ? "Partly fixed" : "Fixed"} in ${shorts}${what ? `: ${what}` : "."}`,
           reason: partly ? "The app committed a part of the fix." : "The app committed the fix.",
           origin: "fix",
           fix: { id, commit: made.commit },
@@ -487,7 +519,7 @@ export function createFixRoutes(opts: {
     } catch {
       return { status: 502, body: { error: "Could not read the pull request on Bitbucket." } } satisfies Out;
     }
-    const state = await checkClone(clone, { branch: live.sourceBranch, base: run.source, live: live.sourceHead });
+    const state = await checkClone(clone, { branch: live.sourceBranch, base: run.in_clone, live: live.sourceHead });
     if (state.problems.length || !state.head) return conflict("The clone is not ready for the fix.", state.problems);
     const hooks = await hooksFolder(clone);
     const cache = cacheOf(run);
@@ -495,10 +527,12 @@ export function createFixRoutes(opts: {
     if ("error" in patch) return conflict(patch.error);
     if (!(await applyCheck(clone, patch.patch))) return conflict(CLONE_TEXT.patch, [cloneProblem("patch")]);
     const id = insert(db, run, key, ids, input, { clone, branch: state.branch, before: state.head });
+    db.query(SQL.prHead).run({ id, head: live.sourceHead });
     try {
       await applyIndex(clone, patch.patch);
-    } catch {
+    } catch (e) {
       db.query(SQL.remove).run({ id });
+      if (indexLocked(e)) throw e;
       return conflict(CLONE_TEXT.patch, [cloneProblem("patch")]);
     }
     let made: { commit: string; short: string };
@@ -511,7 +545,32 @@ export function createFixRoutes(opts: {
       );
     }
     finish(db, run, id, edits, made);
+    await copyToCache(db, run, id, { clone, commit: made.commit, before: state.head }, patch.patch, input.message);
     return { status: 201, dto: dtoOf(db, id) } satisfies Out;
+  }
+
+  // docs/plans/judge-feedback.md section 4.3: the next fix run reads a clone commit that is not pushed from its copy in the cache.
+  // Without an exact copy, the next fix run asks to push or undo the commit. The commit is made, so a failure here is only logged.
+  async function copyToCache(
+    db: Database,
+    run: RunRow,
+    id: number,
+    at: { clone: string; commit: string; before: string },
+    patch: string,
+    message: string,
+  ) {
+    const cache = cacheOf(run);
+    const parent = (db.query(SQL.inCache).get({ pr: run.pr, hash: at.before }) as { hash: string | null } | null)?.hash ?? at.before;
+    try {
+      await locked(cache, async () => {
+        const copy = await copyCommit(cache, env(), { clone: at.clone, commit: at.commit, parent }, patch, message);
+        if (copy === null) return log(`Fix commit ${id}: no exact copy in the cache.`);
+        await git([`--git-dir=${cache}`, "update-ref", fixRef(run.pr_id, id), copy, ""], { env: env() });
+        db.query(SQL.copied).run({ id, copy });
+      });
+    } catch (e) {
+      log(`Fix commit ${id}: no copy in the cache. ${(e as Error).message}`);
+    }
   }
 
   // Runs under the cache lock.
@@ -573,6 +632,13 @@ export function createFixRoutes(opts: {
       const held = new Set((db.query(SQL.held).all({ run: runId }) as { id: number }[]).map((r) => r.id));
       const taken = ids.filter((e) => held.has(e));
       if (taken.length) return conflict(`Another fix commit holds edit ${taken.join(", ")}. Undo that commit first.`);
+      // Read under the lock: an undo of the base can come before. The edits hold only the changes on top of it.
+      const now = db.query(SQL.run).get({ id: runId }) as RunRow;
+      if (now.base !== null && now.base_state !== "committed")
+        return conflict(`These edits stand on commit ${now.base_short ?? now.base}, which you undid. Run the fix again.`);
+      // The parent would be the copy, and the clone does not hold it, so `git merge --ff-only` would refuse the branch.
+      if (now.base_mode === "clone" && !folder)
+        return conflict(`These edits stand on commit ${now.base_short} of your clone. Commit them in your clone.`);
       return folder ? intoClone(db, run, folder.path, edits, key, ids, input) : intoCache(db, run, clone, edits, key, ids, input);
     });
   }
@@ -583,6 +649,8 @@ export function createFixRoutes(opts: {
     const state = await checkClone(path, { branch: r.branch ?? "" });
     const block = state.problems.find((p) => UNDO_BLOCKS.includes(p.kind));
     if (block) return block.text;
+    // The user reset the commit away. The app still reads the row as an unpushed commit, so Undo only closes it.
+    if (state.head === r.before_head) return null;
     if (state.head !== r.commit_hash) return "The clone HEAD moved since the fix commit. Undo it in your clone.";
     await resetKeep(path, r.before_head);
     return null;
@@ -624,11 +692,16 @@ export function createFixRoutes(opts: {
       if (r.state === "undone") return { status: 200, dto: toFixCommitDto(r, cache) };
       if (r.commit_hash && db.query(SQL.pushed).get({ pr: r.pr, hash: r.commit_hash }))
         return conflict("The commit is on the pull request already. Revert it in your clone.");
-      if (r.mode === "cache") await git([`--git-dir=${cache}`, "update-ref", "-d", fixRef(r.pr_id, r.id)], { env: env() }).catch(() => "");
-      else {
+      const top = r.commit_hash ? (db.query(SQL.onTop).get({ pr: r.pr, hash: r.commit_hash }) as { short: string | null } | null) : null;
+      if (top) return conflict(top.short ? `Commit ${top.short} stands on this commit. Undo it first.` : "Undo the staged fix first.");
+      if (r.mode === "clone") {
         const why = r.state === "committed" ? await undoCommitted(r) : await undoStaged(db, r);
         if (why) return conflict(why);
       }
+      // The ref of an app-branch commit, or of the copy of a clone commit.
+      const drop = () => git([`--git-dir=${cache}`, "update-ref", "-d", fixRef(r.pr_id, r.id)], { env: env() }).catch(() => "");
+      // In cache mode the caller holds the cache lock already.
+      await (r.mode === "cache" ? drop() : locked(cache, drop));
       db.transaction(() => {
         db.query(SQL.undone).run({ id, now: Date.now() });
         const drafts = db.query(SQL.fixDrafts).all({ id }) as { thread: number; payload_json: string }[];

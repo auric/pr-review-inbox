@@ -502,13 +502,14 @@ export function buildReplySalvagePrompt(i: PromptInput & { threads: ReplyThread[
 // docs/plans/fix-ux.md WP3: as the re-review prompt, the finding list holds IDs only. Their text stays in ./context/findings.md.
 // anyway: "Fix anyway" (docs/plans/thread-outcome.md) for every target of the run. One target keeps the words of one point.
 // tell: a follow-up fix run (docs/plans/judge-feedback.md section 4.2). text is the only content of Your instructions. commits: how many
-// targets have a fix commit that ./repo holds.
+// targets have a fix commit that ./repo holds. unpushed: the fix commits of ./repo that the pull request does not hold (section 4.3).
 export function buildFixPrompt(
   i: PromptInput & {
     threads: ReplyThread[];
     findings?: number[];
     anyway?: boolean;
     tell?: { text: string; commits: "none" | "some" | "all" };
+    unpushed?: string[];
   },
 ): string {
   const range = `${i.mergeBase}..${i.head}`;
@@ -553,6 +554,9 @@ export function buildFixPrompt(
           "Propose edits for each of them. This rule replaces the other fixed false rules for these points. Set fixed to false only when no edit can make the change. Say why in reason.",
           "",
         ]
+      : []),
+    ...(i.unpushed?.length
+      ? [`./repo also holds fix commits of the user that the pull request does not hold yet: ${i.unpushed.join(", ")}. Build on them.`, ""]
       : []),
     ...(i.tell
       ? [
