@@ -2,6 +2,8 @@
 
 Status: approved by the user on 2026-12-22. The build starts when the UX audit fixes (ux-audit-2026-12-22.md, findings 1 to 7, 9, 12, 13, 19) are on main, because both change the same files.
 
+The design with the state table, the texts, and the work packages is in ui-polish-design.md.
+
 Main problem: too many things have the same visual weight, so the important one does not stand out.
 
 Wave 1:
