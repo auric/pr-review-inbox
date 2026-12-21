@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D, BR1, and BR2 are built (section 8). Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR3 are built (section 8). Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -121,6 +121,7 @@ Built on 2026-12-21:
 - BR1: src/server/tasks/record.ts (`buildRecord`, `prRecord`), the verdict fields `why`, `cite`, and `citeFound` (null in old rows), the G3 fix in drafts.ts, the hidden variant `build-record`, and `RECORD_LINES` in implement.ts. Section 2 also lists the sort verdicts of each PR of the part (section 14 C), so BR2 needs no new query for them. The test "an old comment step without why" is in tests/tasks/comments.test.ts, because it needs a stored run output of a real comment run.
 - BR2: reply runs on each PR of a live part get answers.md and the plan. A submodule PR, or a main PR without a plan file at the head, takes the stored plan with its head line, else the card (`storedPlan` in task-pr.ts). answers.md stands before the plan files, and the task note goes to reply, Ask, and finding talk runs on the main PR. `partComments` gives the verdict word, the proof state with its place, and the basis. These changes are live. Behind the hidden variant `build-record`: the file, the lines `RECORD_REPLY_RULES`, and the `basis` field with its check against the task.md text that the app wrote.
 - BR2 gives the record to reply runs only, as section 14 A says. Review, Ask, and finding talk runs get no record, because section 5 has no lines for them.
+- BR3 (2026-12-22): CommentGroups.tsx shows the verdict word, the proof line, and the basis line. The first two are shared with the Verdicts screen (src/web/fix/Judged.tsx). A comment without a verdict keeps the judgement chip of the PR view. A group with one "Needs your decision" thread starts at Reply only, also when another thread of the group is valid (`groupChoice`). Section 7 left this mixed case open.
 
 BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR seed exists in tests/review/fix.test.ts:1171 and tests/tasks/task-pr.test.ts:117.
 

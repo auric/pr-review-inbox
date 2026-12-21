@@ -3933,7 +3933,7 @@ The design file holds the full transition tables, the build details, the evidenc
 
 ### 6.37 Build record: colleague comments on a task PR (docs/plans/review-v2/build-record.md, user answers of 2026-12-21)
 
-The design file holds the facts, the gaps G1 to G8, the options, and the work packages BR-D to BR5. This section holds the decisions and the acceptance criteria. The comment run of section 6.28 (PS6-C) is the session side of this design. BR-D, BR1, and BR2 are built. BR3 to BR5 add their criteria when they are built.
+The design file holds the facts, the gaps G1 to G8, the options, and the work packages BR-D to BR5. This section holds the decisions and the acceptance criteria. The comment run of section 6.28 (PS6-C) is the session side of this design. BR-D and BR1 to BR3 are built. BR4 and BR5 add their criteria when they are built.
 
 #### 6.37.1 Decisions
 
@@ -3970,6 +3970,7 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 13. AC-B511. A plan over PLAN_CONTEXT_BYTES keeps answers.md (tests/tasks/task-pr.test.ts).
 14. AC-B512. The task note is in the "# Project instructions" section of reply, Ask, and finding talk runs on the main PR of a live part. Review runs and submodule PRs do not get it.
 15. AC-B513. `TaskPartDto.comments` gives each sorted thread its verdict word, its proof state, the place of a found proof, and its basis (tests/tasks/comments.test.ts).
+16. AC-B514. The Task view shows the verdict word, the proof state with its place, and the basis with its quote for each sorted comment (tests/web/comment-groups.test.tsx). A group with a "decision" thread starts at Reply only, so "Send" takes it only after the user picks Fix (tests/web/tasks-model.test.ts).
 
 ## 7. UX rules check
 

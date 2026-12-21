@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // docs/plans/review-v2/ps6-ps7-plan.md section 4 (PS6-C, AC-B399): PR comments on a task PR in the browser. A small task opens its PR,
-// and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups. A first send stops,
+// and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups with verdict and proof. A first send stops,
 // and the Tell box stays empty. A second sort and send: Claude fixes one thread and pushes back on the other. The PR view shows the
 // "Fixed in" draft and the push-back draft. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
@@ -78,6 +78,7 @@ const REPLIES = {
       reason: "The comment asks for a change.",
       evidenceStatus: "code",
       judgement: "valid",
+      proof: { path: "README.md", line: 1, quote: "# Sample works" },
       group: 1,
     },
     {
@@ -91,6 +92,11 @@ const REPLIES = {
     },
   ],
   coverage: NO_COVERAGE,
+};
+// The first sort: the second thread needs the user's decision, so its group starts at Reply only.
+const DECISION = {
+  ...REPLIES,
+  replies: REPLIES.replies.map((r) => (r.thread === KEEP ? { ...r, judgement: "decision", body: "Keep the test, or drop it?" } : r)),
 };
 const POINTS = {
   summary: "Changed the title. Kept the test.",
@@ -176,7 +182,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   page,
 }) => {
   test.setTimeout(600_000);
-  await control("claude", CLAUDE);
+  await control("claude", { ...CLAUDE, replies: DECISION });
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
   await page.getByLabel("Access token").fill(E2E_TOKEN);
@@ -214,15 +220,20 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Sort the comments");
 
-  // 3. The sort lists one group per cause with the defaults: Fix for valid, Push back for invalid.
+  // 3. The sort lists one group per cause with the defaults: Fix for valid, Reply only for a comment that needs the user's
+  // decision. Each comment shows its verdict word and the state of its proof.
   await primary(page).click();
-  await expect(status(page)).toHaveText("1 group to fix, 1 to push back.", { timeout: 120_000 });
+  await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
   await expect(groups(page)).toHaveCount(2);
   await expect(groups(page).first()).toContainText("Agreed, I change the title.");
+  await expect(groups(page).first().locator("[data-verdict]")).toHaveText("Valid");
+  await expect(groups(page).first()).toContainText("Quote found at README.md:1");
+  await expect(groups(page).nth(1).locator("[data-verdict]")).toHaveText("Needs your decision");
+  await expect(groups(page).nth(1)).not.toContainText("Proof not found");
   await expect(groups(page).first().getByRole("button", { name: "Fix", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(groups(page).nth(1).getByRole("button", { name: "Push back" })).toHaveAttribute("aria-pressed", "true");
+  await expect(groups(page).nth(1).getByRole("button", { name: "Reply only" })).toHaveAttribute("aria-pressed", "true");
   await expect(primary(page)).toHaveText(/^Send 1 group to \S+$/);
-  // The user sends the push-back group to Claude too.
+  // The user decides to send the second group to Claude too.
   await groups(page).nth(1).getByRole("button", { name: "Fix", exact: true }).click();
   await expect(status(page)).toHaveText("2 groups to fix.");
   await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
@@ -242,6 +253,9 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   const pushed = (await taskRemote()).heads[branch];
   await primary(page).click();
   await expect(status(page)).toHaveText("1 group to fix, 1 to push back.", { timeout: 120_000 });
+  await expect(groups(page).nth(1).locator("[data-verdict]")).toHaveText("Not valid");
+  await expect(groups(page).nth(1)).toContainText("Proof not found");
+  await expect(groups(page).nth(1).getByRole("button", { name: "Push back" })).toHaveAttribute("aria-pressed", "true");
   await groups(page).nth(1).getByRole("button", { name: "Fix", exact: true }).click();
   await primary(page).click();
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });

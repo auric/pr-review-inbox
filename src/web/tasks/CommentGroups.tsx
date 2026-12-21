@@ -3,23 +3,32 @@
 
 // ps6-ps7-plan.md section 4, PS6-C, and part-session.md section 2.14 step 3: the groups of the sorted PR comments of a task part, each
 // with one choice. Fix groups go to the part session with "Send N groups". Push back and Reply only keep the draft of the sort, which
-// the user accepts and posts from the PR view.
+// the user accepts and posts from the PR view. Each comment shows its verdict word, proof state, and basis (build-record.md section 6).
+import { CircleAlert } from "lucide-react";
 import type { TaskPartDto } from "../../shared/dto";
+import type { Basis, BasisSource } from "../../shared/review";
 import { ChoiceToggle } from "../components/ChoiceToggle";
-import { Badge } from "../components/ui/badge";
+import { JudgedBadge, ProofLine } from "../fix/Judged";
+import { JudgementChip } from "../review/ReplyDraft";
 import { type CommentChoice, type CommentPicks, choiceOf } from "./model";
 
 type Sorted = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>;
 
-const JUDGEMENT: Record<string, string> = {
-  valid: "Valid",
-  partly: "Partly valid",
-  invalid: "Not valid",
-  question: "Question",
-  settled: "Settled",
-  unsettled: "Open",
-  followup: "Follow-up",
-};
+const BASIS: Record<BasisSource, string> = { plan: "the plan", answers: "your answers", task: "the task text" };
+
+function BasisLine({ b }: { b: Basis }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+      <span className="[overflow-wrap:anywhere]">{`Based on ${BASIS[b.source]}: “${b.quote}”`}</span>
+      {!b.found && (
+        <span className="inline-flex items-center gap-1 font-medium text-ink-2">
+          <CircleAlert aria-hidden className="size-[13px] shrink-0" />
+          Quote not found
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function CommentGroups(props: {
   sorted: Sorted;
@@ -55,8 +64,14 @@ export function CommentGroups(props: {
                       <span translate="no" className="min-w-0 truncate font-mono">
                         {x.place}
                       </span>
-                      {x.judgement && <Badge variant="soft">{JUDGEMENT[x.judgement] ?? x.judgement}</Badge>}
+                      {x.verdict ? <JudgedBadge v={x.verdict} /> : x.judgement && <JudgementChip j={x.judgement} />}
                     </span>
+                    {(x.proof || x.basis) && (
+                      <div className="grid gap-0.5 text-xs text-muted-foreground">
+                        <ProofLine r={x} />
+                        {x.basis && <BasisLine b={x.basis} />}
+                      </div>
+                    )}
                     {x.body && <p className="m-0 line-clamp-3 whitespace-pre-wrap text-ink-2">{x.body}</p>}
                   </li>
                 ))}

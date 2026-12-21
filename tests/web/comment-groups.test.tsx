@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// docs/plans/review-v2/build-record.md section 6 (BR3): the verdict word, the proof state, and the basis of each sorted comment on the
+// Task view. One element tree per case.
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { TaskPartDto } from "../../src/shared/dto";
+import { VERDICT, VERDICTS } from "../../src/shared/outcome";
+
+// src/web/api.ts reads the session token of the page at import.
+const g = globalThis as { document?: unknown };
+const stub = g.document === undefined;
+if (stub) g.document = { querySelector: () => null };
+const { CommentGroups } = await import("../../src/web/tasks/CommentGroups");
+if (stub) delete g.document;
+
+console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
+
+type Thread = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>["groups"][number]["threads"][number];
+const OLD: Thread = {
+  thread: 101,
+  place: "src/a.ts:3",
+  judgement: null,
+  verdict: null,
+  proof: null,
+  at: null,
+  basis: null,
+  body: "A reply.",
+  item: 1,
+};
+// The text of the row without its tags.
+const text = (o: Partial<Thread>) =>
+  renderToStaticMarkup(
+    <CommentGroups sorted={{ run: 9, groups: [{ n: 1, threads: [{ ...OLD, ...o }] }] }} picks={{}} onPick={() => {}} disabled={false} />,
+  )
+    .replace(/^.*<li data-thread="101"/s, "<li")
+    .replace(/<[^>]+>/g, "|")
+    .replace(/\|+/g, "|");
+
+describe("the sorted PR comments of a task part", () => {
+  test("a decision thread shows Needs your decision", () => {
+    expect(text({ verdict: "decision" })).toContain("|Needs your decision|");
+  });
+
+  test("each verdict shows the word of the PR view", () => {
+    // already and scope store the judgement invalid (review.ts judgementOf), so the word comes from the verdict.
+    for (const v of VERDICTS) expect(text({ verdict: v, judgement: "invalid" })).toContain(`|src/a.ts:3|${VERDICT[v]}|`);
+  });
+
+  test("a missing proof shows Proof not found, and a found proof shows its place", () => {
+    const missing = text({ verdict: "invalid", judgement: "invalid", proof: "missing" });
+    expect(missing).toContain("|Proof not found|");
+    expect(missing).not.toContain("Quote found");
+    const found = text({ verdict: "invalid", judgement: "invalid", proof: "found", at: "src/b.ts:12" });
+    expect(found).toContain("|Quote found at |src/b.ts:12|");
+    expect(found).not.toContain("Proof not found");
+  });
+
+  test("the basis line names the source and the quote, and says when the app did not find the quote", () => {
+    const quote = "Keep the name of the flag.";
+    const line = (source: "plan" | "answers" | "task", found: boolean) => text({ verdict: "invalid", basis: { source, quote, found } });
+    expect(line("plan", true)).toContain(`|Based on the plan: “${quote}”|`);
+    expect(line("answers", true)).toContain(`|Based on your answers: “${quote}”|`);
+    expect(line("task", true)).toContain(`|Based on the task text: “${quote}”|`);
+    expect(line("plan", true)).not.toContain("Quote not found");
+    expect(line("task", false)).toContain(`|Based on the task text: “${quote}”|Quote not found|`);
+  });
+
+  test("an old reply without the fields shows its place, its word, and its text only", () => {
+    expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|A reply.|");
+    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|A reply.|");
+    expect(text({})).toBe("|src/a.ts:3|A reply.|");
+  });
+});

@@ -1073,8 +1073,10 @@ export type CommentChoice = "fix" | "pushback" | "reply";
 export type CommentPicks = Readonly<Record<number, CommentChoice>>;
 type SortedGroup = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>["groups"][number];
 // part-session.md section 2.14 step 3: Fix for valid and partly, Push back for invalid, Reply only for a question. A group with mixed
-// judgements takes the first match in that order, so one thread that asks for a change makes the group Fix.
+// judgements takes the first match in that order, so one thread that asks for a change makes the group Fix. A thread that needs the
+// decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice.
 export function groupChoice(g: SortedGroup): CommentChoice {
+  if (g.threads.some((x) => x.verdict === "decision")) return "reply";
   const j = new Set(g.threads.map((x) => x.judgement));
   return j.has("valid") || j.has("partly") ? "fix" : j.has("invalid") ? "pushback" : "reply";
 }

@@ -3880,6 +3880,24 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect([none.status, none.primary?.kind]).toEqual(["1 group to push back, 2 to answer.", "go-pr"]);
   });
 
+  // build-record.md section 6: "Needs your decision" stores no judgement, so the valid thread beside it would make the group Fix.
+  test("a group with a comment that needs your decision goes to Claude only after the user picks Fix", () => {
+    const decision = {
+      ...checks,
+      thread: 104,
+      place: "src/a.ts:9",
+      judgement: null,
+      verdict: "decision" as const,
+      body: "A or B.",
+      item: 4,
+    };
+    const mixed = [{ n: 1, threads: [...(groups[0]?.threads ?? []), decision] }];
+    expect(mixed.map(groupChoice)).toEqual(["reply"]);
+    expect(fixThreads(mixed)).toEqual([]);
+    expect(view(withC({ turn: 2, sorted: { run: 9, groups: mixed } })).primary?.kind).toBe("go-pr");
+    expect(fixThreads(mixed, { 1: "fix" })).toEqual([101, 104]);
+  });
+
   test("Fixed, not pushed with replies: Push and post N replies", () => {
     const v = view(withC({ accepted: 2 }, { head: "d".repeat(40) }));
     expect(shape(v)).toEqual({

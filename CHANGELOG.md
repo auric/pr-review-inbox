@@ -4,6 +4,8 @@
 
 - Language checks now cover Rust. A review of .rs files gets a Rust checklist, such as unsafe code, C and C++ calls, panics, integer overflow, async tasks, and locks.
 - Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
+- Build a Jira task: each sorted PR comment in the Task view now shows Claude's verdict, such as "Already done" or "Needs your decision", and whether the app found the quote that proves it.
+- Build a Jira task: a group with a comment that needs your decision now starts at Reply only. Claude fixes it only after you pick Fix.
 - Build a Jira task: Draft replies on a submodule PR of a part now reads the approved plan and your answers, as on the main PR of the part.
 - Build a Jira task: Claude now always reads your answers in runs on a task PR. Before, a very long plan could push them out.
 - Build a Jira task: the "Note for Claude" of a task now also goes to Draft replies, Ask, and the talk about a finding on the main PR of a part.

@@ -3,12 +3,11 @@
 
 // The Verdicts screen of the Judge comments sheet (docs/plans/judge-comments.md section 3, screen 2): one row per reviewer comment with
 // its verdict, reason, and checked quote, a choice per row, and the batch buttons. Also the header button "Judge comments".
-import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Gavel, LoaderCircle, ScrollText } from "lucide-react";
+import { ChevronRight, CircleStop, Gavel, LoaderCircle, ScrollText } from "lucide-react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { type Choice, MARKER, plural, VERDICT } from "../../shared/outcome";
+import { type Choice, MARKER, plural } from "../../shared/outcome";
 import { ChoiceToggle } from "../components/ChoiceToggle";
 import { useCancelRun, useRun } from "../review/data";
 import { agentCount, toolCalls } from "../review/model";
@@ -16,6 +15,7 @@ import { Elapsed, Joined } from "../review/RunLine";
 import { failText } from "../shell/model";
 import { StepStrip } from "../tasks/StepStrip";
 import { DeclineField } from "./FixCard";
+import { JudgedBadge, ProofLine } from "./Judged";
 import { type Batch, choiceOf, type JudgeRow, needsReason, nowText } from "./judge";
 
 const icon = "size-[15px] shrink-0";
@@ -38,25 +38,6 @@ export function JudgeButton({ count, ...rest }: { count: number } & ComponentPro
         {count}
       </span>
     </Button>
-  );
-}
-
-// The checked quote proves that the text exists at the head, not the argument (section 11), so the line names only the place.
-function ProofLine({ r }: { r: JudgeRow }) {
-  if (r.proof === null) return null;
-  return r.proof === "found" ? (
-    <span className="inline-flex items-center gap-1">
-      <CircleCheck aria-hidden className="size-[13px] shrink-0" />
-      Quote found at{" "}
-      <code translate="no" className="font-mono [overflow-wrap:anywhere]">
-        {r.at}
-      </code>
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 font-medium text-ink-2">
-      <CircleAlert aria-hidden className="size-[13px] shrink-0" />
-      Proof not found
-    </span>
   );
 }
 
@@ -124,9 +105,7 @@ export function VerdictRow({
               Judging…
             </span>
           ) : r.verdict ? (
-            <Badge variant="outline" data-verdict={r.verdict}>
-              {VERDICT[r.verdict]}
-            </Badge>
+            <JudgedBadge v={r.verdict} />
           ) : null}
         </span>
       </div>
