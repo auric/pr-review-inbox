@@ -219,6 +219,7 @@ export type EvalCaseInfo = {
   group?: string;
   hasTask?: boolean;
   large?: boolean;
+  split?: "dev";
   task?: string;
   // applyScope: the head of the PR text when it is not head. Absent: no mark.
   prHead?: string;

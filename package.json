@@ -45,6 +45,7 @@
     "eval:measure": "bun scripts/eval/measure.ts",
     "eval:pr-text": "bun scripts/eval/pr-text.ts",
     "eval:triage": "bun scripts/eval/triage.ts",
+    "eval:mined": "bun scripts/eval/mined.ts",
     "gate:ci": "bun scripts/gate/ci.ts",
     "gate:jira": "bun scripts/gate/jira.ts",
     "screenshots": "bun run build && node scripts/screenshots.ts"

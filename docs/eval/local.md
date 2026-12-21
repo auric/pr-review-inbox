@@ -155,6 +155,50 @@ The estimates are unverified (docs/eval/grow-set.md sections 6.4 and 6.6).
 - Dev and holdout: each case of a PR group of the first frozen set is a dev case. Each later case of such a group is dev too. Each case of a new group is a holdout case (docs/eval/grow-set.md section 6.2). `group` in case.json names the PR group.
 - The first paid check needs 150 counted holdout must-finds in 45 or more PR groups (docs/eval/grow-set.md section 6.1).
 
+## Mined bugs (eval:mined)
+
+A mined bug is a real bug that one change introduced and a later change fixed (docs/plans/review-v2/bug-set.md). `bun run eval:mined` checks the mined lines and adds cases to a copy of a set. The mined bugs are holdout data. The commands print totals only: no bug text, path, title, key, commit, or repository name.
+
+1. Put `<repo>.jsonl` files with one JSON object per line into a private folder outside this repository.
+2. Write the clones map: `{"<repo>": "<clone folder>"}`. A relative folder starts at the map file. The tool only reads the clones.
+3. Run `bun run eval:mined check <folder> --clones <map.json>`. It writes the private list `problems.json` into the input folder, with the line number, the reason, and the detail.
+4. Run `bun run eval:mined build <folder> --clones <map.json> --base <eval set folder> --out <new folder>`.
+5. Run the eval commands with `REVIEW_LOOP_EVAL_LOCAL=<new folder>`.
+
+### Check
+
+| Reason | Rule |
+|---|---|
+| `json`, `missing-field`, `invalid-field` | The line fits the schema `minedLine` in scripts/eval/mined.ts. `prText`, `prTextRisk`, `alt`, and `validated` can be absent. `caughtBy`, `aiReviewed`, and `publicUpstream` can be absent or null, which means unknown. A line with `altFile` needs `alt`. |
+| `missing-commit` | The clone holds `introBase`, `introHead`, `introMergedAs`, and `fixCommit`. |
+| `base` | `introBase` is the parent of `introHead`, or its merge base with the target branch. The target is the first parent of `introMergedAs`. Without `introMergedAs`, it is `origin/HEAD` of the clone. |
+| `leak` | `introHead` does not reach the fix. |
+| `place`, `range`, `alt` | The file, the lines, and each `alt` place exist at `introHead`. The lines are at most 3 lines from a changed line, as the scorer widens a place. |
+| `duplicate` | Another line of the repository has the same `bugKey`. The first line that counts stays. |
+
+- Both commands print one progress line for each repository, with counts only. They run at most 4 git processes at once.
+- The totals give the unknown values of the must-finds and the share of the largest PR group. A large share means that a few PRs decide the result.
+
+### Build
+
+- The build copies the base set byte for byte, with its labels, as `--freeze` does. It refuses an `--out` that exists. MANIFEST.json `mined` holds the counts of the new cases, and `frozen` lists the copied cases. The other fields keep the values of the base set.
+- One `introHead` gives one case, with all its bugs. The base of the case is the merge base, or the parent when the line gives no merge base.
+- Each case has its own bundle with only the history of its head. A bundle of the whole repository also holds later heads, and with them the fix. So the bundles need much disk space.
+- A case has no PR threads and no task. The PR text is `prText`. The build uses the message of `introHead` when `prText` is absent, has `prTextRisk`, or names a fix commit.
+- A bug is a must-find when `confidence` is high or medium, `visibleIn` is `diff` or `repo`, and `severity` is not low. `validated` must be true when it is present. With `--need-validated`, it must be present. Severity `high` becomes `major`, and `medium` becomes `minor`.
+- Each other bug becomes an `extras` item for each of its places. A finding there is neither a hit nor noise. A case with no must-find is not built.
+- Each must-find has source `mined` and origin `fix`. No variant found it, so it counts for every arm (measurement.md B9).
+
+### Groups and split
+
+- Cases are one PR group when they have the same `introPr` in one repository, a common commit, or the same patch ID of the whole range.
+- Cases are also one PR group when their added lines agree: at least 40% of the added lines of the smaller diff, and at least 5 lines or all of them. This rule finds a squash or a rebase of a PR whose earlier head is in the base set. A line counts once for each file, without its indent. A line without a letter or a digit does not count.
+- Two mined cases of different repositories need a common commit or patch ID. The repository of a base case is not known. So only its commits, its patch ID, and its added lines link it to a mined case.
+- A case that is one group with a base case takes its `group`, so it takes its split too. A bug within 3 lines of a must-find of that group is the same bug and drops out. A case that fits two base groups stays out.
+- Known limit: the content rule does not see a renamed file, a diff that only deletes lines, or a head that keeps less than 40% of its lines.
+- A new PR group is holdout. It is dev when it has a must-find with `caughtBy` `app`, with `publicUpstream` true, or with `aiReviewed` true and an unknown `caughtBy`. Another unknown value keeps the bug in the holdout. Its cases then have `split: "dev"`, which `eval:triage -- status`, `eval:measure`, and the verdict read as a part of the design set.
+- Such a bug in a group of the base set becomes an `extras` item, unless the base case has `split: "dev"`. The build does not know the split of the other base groups.
+
 ## Probe set
 
 `fixtures/eval/probe/` holds 41 small synthetic cases in git. `bun run eval -- --set probe` runs them. Each case is a known trap for a reviewer:

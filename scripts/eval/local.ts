@@ -986,6 +986,17 @@ export async function caseThreads(
 
 // ---------- Build ----------
 
+// cases, bugs, neutral: the new cases, their must-finds, and their extras. holdout, dev, joined: the must-finds and PR groups by split.
+// joined: groups of the base set, which keep the split of the base set.
+export type MinedCounts = {
+  cases: number;
+  bugs: number;
+  neutral: number;
+  holdout: { bugs: number; groups: number };
+  dev: { bugs: number; groups: number };
+  joined: { bugs: number; groups: number };
+};
+
 export type Manifest = {
   format: 1;
   createdAt: string;
@@ -1017,6 +1028,9 @@ export type Manifest = {
   // decisions. ids: the IDs of the copied plain cases, sorted. eval:pr-text gives them no new mark, because a copy holds the PR text
   // of its own build. Absent: a build without --freeze.
   frozen?: { cases: number; rereview: number; bundles: number; newer: number; ids: string[] };
+  // eval:mined (docs/eval/local.md "Mined bugs"): the counts of its build. The other fields then describe the base set. Absent: no
+  // mined case came in with this build.
+  mined?: MinedCounts;
   // --freeze only (docs/eval/grow-set.md WP-GS3). comments: the orphaned line comments of other reviewers at a head with no review
   // run. heads: their (PR, head) pairs. cases, bugs: the cases in cases/ at a comment head of this build, the copies too, and their
   // must-finds. counts includes them. Comments left out: missingCommits: an anchor commit is not in --cache. noMergeBase: the anchor
@@ -1036,9 +1050,9 @@ export type Manifest = {
 // ---------- Freeze ----------
 
 // One case.json of the set. hash: the SHA-256 of its text, as cases.ts loadCase gives it.
-type Written = { id: string; hash: string; c: LocalCaseFile };
+export type Written = { id: string; hash: string; c: LocalCaseFile };
 // The old set of --freeze. fingerprint: the key of its label folder. runs, repositories: its MANIFEST counts.
-type Frozen = {
+export type Frozen = {
   dir: string;
   fingerprint: string;
   cases: Written[];
@@ -1050,7 +1064,7 @@ type Frozen = {
 
 // Throws when dir is no whole set of an earlier build. The case files must give the fingerprint of MANIFEST.json, because the label
 // folder of that key goes to the new set.
-function readFrozen(dir: string): Frozen {
+export function readFrozen(dir: string): Frozen {
   if (seededSet(dir)) throw new Error("The folder holds a seeded set.");
   const m = JSON.parse(readFileSync(join(dir, "MANIFEST.json"), "utf8")) as Manifest;
   const read = (name: string): Written[] => {
@@ -1071,6 +1085,42 @@ function readFrozen(dir: string): Frozen {
   const { runs, repositories } = m.counts;
   if (!Number.isSafeInteger(runs) || !Number.isSafeInteger(repositories)) throw new Error("Its MANIFEST.json has no counts.");
   return { dir, fingerprint: m.fingerprint, cases, rereview, bundles, runs, repositories };
+}
+
+// Each old case keeps its bytes, so the labels and the marks of the old set stay valid. Each label folder keeps its key, because a
+// result of old cases keeps its fingerprint. The folder of the old set also goes under the new fingerprint. A folder or file that
+// the new store already holds stays.
+export function copyLabels(old: Frozen, out: string, fingerprint: string): void {
+  const store = join(old.dir, "labels");
+  const folders = existsSync(store) ? readdirSync(store, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
+  const same = [...folders.map((d) => d.name), ...MARK_FILES].map((f) => [f, f]);
+  for (const [from, to] of [[old.fingerprint, fingerprint], ...same] as [string, string][]) {
+    const target = join(out, "labels", to);
+    if (!existsSync(join(store, from)) || existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    cpSync(join(store, from), target, { recursive: true });
+  }
+}
+
+// Copies the cases and the bundles of an old set into out, byte for byte.
+export function copyCases(old: Frozen, out: string): void {
+  for (const f of ["cases", "rereview", "bundles"])
+    if (existsSync(join(old.dir, f))) cpSync(join(old.dir, f), join(out, f), { recursive: true });
+}
+
+// Makes the bare repository dir, which borrows the objects of the given object folders. Their repositories get no write, and git reads
+// none of their config.
+export async function borrowRepo(dir: string, objects: string[], env: Record<string, string>): Promise<void> {
+  await git(["init", "-q", "--bare", "--template=", dir], { env });
+  mkdirSync(join(dir, "objects", "info"), { recursive: true });
+  writeFileSync(join(dir, "objects", "info", "alternates"), objects.map((o) => `${o.replaceAll("\\", "/")}\n`).join(""));
+}
+
+// Writes a bundle that holds the commits and what they reach, and nothing else. dir: a folder that does not exist yet.
+export async function writeBundle(dir: string, objects: string, commits: string[], file: string, env: Record<string, string>) {
+  await borrowRepo(dir, [objects], env);
+  await git(["--git-dir", dir, "update-ref", "--stdin"], { env, stdin: commits.map((c) => `create refs/eval/${c} ${c}\n`).join("") });
+  await git(["--git-dir", dir, "bundle", "create", "-q", file, "--all"], { env });
 }
 
 // The decisions at the head of a case, as the write path stores them. A carried item repeats a decision of an earlier head, so it stays
@@ -1169,9 +1219,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
     for (const f of OUT_NAMES) removePathSync(join(o.out, f));
     mkdirSync(join(o.out, "cases"), { recursive: true });
     mkdirSync(join(o.out, "bundles"), { recursive: true });
-    if (o.frozen)
-      for (const f of ["cases", "rereview", "bundles"])
-        if (existsSync(join(o.frozen.dir, f))) cpSync(join(o.frozen.dir, f), join(o.out, f), { recursive: true });
+    if (o.frozen) copyCases(o.frozen, o.out);
 
     // A re-review case needs something to find, to avoid, or to not raise again. An old re-review ID keeps its copy.
     const rrSkipped = sel.rereviewSkipped;
@@ -1319,15 +1367,9 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
       while (taken.has(name(salt))) salt++;
       const bundle = name(salt);
       taken.add(bundle);
-      const temp = join(tmp, `${bundle}.git`);
-      await git(["init", "-q", "--bare", "--template=", temp], { env });
-      mkdirSync(join(temp, "objects", "info"), { recursive: true });
-      // The temp repository borrows the objects of the cache, so the cache gets no write. Against the cache itself, the builder runs
-      // only cat-file, diff, log, and merge-base, which read.
-      writeFileSync(join(temp, "objects", "info", "alternates"), `${join(cache, "objects").replaceAll("\\", "/")}\n`);
+      // Against the cache itself, the builder runs only cat-file, diff, log, and merge-base, which read.
       const commits = [...new Set([...cases, ...rrOk].flatMap(need))];
-      await git(["--git-dir", temp, "update-ref", "--stdin"], { env, stdin: commits.map((c) => `create refs/eval/${c} ${c}\n`).join("") });
-      await git(["--git-dir", temp, "bundle", "create", "-q", join(o.out, "bundles", bundle), "--all"], { env });
+      await writeBundle(join(tmp, `${bundle}.git`), join(cache, "objects"), commits, join(o.out, "bundles", bundle), env);
       // The first bundle of a repository has the name without a salt. The MANIFEST of the old set counts a repository that has one there.
       if (!o.frozen?.bundles.includes(name(0))) repositories++;
       // New-side lines move to the reviewed head, old-side lines to the case merge base. A commit that is not in the cache makes the git
@@ -1483,20 +1525,7 @@ async function build(o: { db: string; cache: string; out: string; me: string; cl
         },
       }),
     };
-    // Each old case keeps its bytes, so the labels and the marks of the old set stay valid. Each label folder keeps its key, because a
-    // result of old cases keeps its fingerprint. The folder of the old set also goes under the new fingerprint. A folder or file that
-    // the new store already holds stays.
-    if (o.frozen) {
-      const store = join(o.frozen.dir, "labels");
-      const folders = existsSync(store) ? readdirSync(store, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
-      const same = [...folders.map((d) => d.name), ...MARK_FILES].map((f) => [f, f]);
-      for (const [from, to] of [[o.frozen.fingerprint, manifest.fingerprint], ...same] as [string, string][]) {
-        const target = join(o.out, "labels", to);
-        if (!existsSync(join(store, from)) || existsSync(target)) continue;
-        mkdirSync(dirname(target), { recursive: true });
-        cpSync(join(store, from), target, { recursive: true });
-      }
-    }
+    if (o.frozen) copyLabels(o.frozen, o.out, manifest.fingerprint);
     writeFileSync(join(o.out, "MANIFEST.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     return manifest;
   } finally {

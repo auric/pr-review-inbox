@@ -731,7 +731,7 @@ type Context = {
 
 // The case of a result file. The case fields serve the slices of review-quality-2026.md E5.
 export function caseInfo(c: EvalCase, base: string, head: string, earlier?: EarlierInfo[]): EvalCaseInfo {
-  const { clean, group, hasTask, large, task } = c;
+  const { clean, group, hasTask, large, split, task } = c;
   // An undefined field stays out of the JSON file.
   return {
     id: c.id,
@@ -749,6 +749,7 @@ export function caseInfo(c: EvalCase, base: string, head: string, earlier?: Earl
     group,
     hasTask,
     large,
+    split,
     task,
   };
 }

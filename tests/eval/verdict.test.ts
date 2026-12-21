@@ -22,8 +22,10 @@ import {
 import {
   type Arm,
   addOnDelta,
+  biased,
   cliVersions,
   costRatio,
+  designIds,
   type Estimates,
   estimate,
   judge,
@@ -38,6 +40,7 @@ import {
   verdictOf,
 } from "../../scripts/eval/verdict";
 import { profileRevision, SHIPPED_PROFILES } from "../../src/server/review/catalog";
+import { VARIANTS } from "../../src/shared/dto";
 
 console.log(`Code under test: ${Bun.resolveSync("../../scripts/eval/verdict.ts", import.meta.dir)}`);
 
@@ -782,6 +785,30 @@ describe("estimate and reportText", () => {
     const e = estimate(a, b, "arms");
     expect(e.d).toMatchObject({ mustFinds: 1, value: 1 });
     expect(e.scope).toContain("Truth origin: 0 must-finds come from review runs with twice-small");
+  });
+
+  test("a mined bug (origin fix) counts for every arm, and it is no must-find without an origin mark", () => {
+    const cs = [kase(ID(1), { group: "g1", bugs: [{ ...bug("B1"), source: "mined", origin: "fix" }] })];
+    const g = grounding({ b1: ["bug:B1"] });
+    const a: Arm = { r: result(cs, [run(ID(1), 1, [])]), g };
+    for (const v of VARIANTS) {
+      expect(biased(cs[0]?.bugs[0] as EvalBug, [v])).toBe(false);
+      const b: Arm = { r: result(cs, [run(ID(1), 1, [item("b1")])], { profile: { ...a.r.profile, variants: [v] } }), g };
+      const e = estimate(a, b, "arms");
+      expect(e.d).toMatchObject({ mustFinds: 1, value: 1 });
+      expect(e.scope).toContain(`Truth origin: 0 must-finds come from review runs with ${v}`);
+      expect(e.scope).toContain("0 counted must-finds have no origin mark");
+    }
+  });
+
+  test("a case of split dev makes its PR group a design group (mined.ts)", () => {
+    const cases = [
+      { id: "m1", group: "g1", split: "dev" as const },
+      { id: "m2", group: "g1" },
+      { id: "m3", group: "g2" },
+    ];
+    expect([...designIds([], cases)]).toEqual(["m1", "m2"]);
+    expect([...designIds([{ id: "x", group: "g2" }], cases)]).toEqual(["m1", "m2", "m3"]);
   });
 
   test("labels from two folders: each pooled file reads its own label for the same finding (A3)", () => {

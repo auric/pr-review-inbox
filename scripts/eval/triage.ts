@@ -57,7 +57,7 @@ const isComment = (b: EvalBug) => b.origin === "comment";
 
 function entryText(c: EvalCase, b: EvalBug, code: string[] | null): string {
   const [a, z] = b.lines;
-  const origin = b.origin === undefined ? "unknown" : b.origin === "comment" ? "comment" : b.origin.join(", ");
+  const origin = Array.isArray(b.origin) ? b.origin.join(", ") : (b.origin ?? "unknown");
   const out = [
     `## ${c.id} bug:${b.id}`,
     "",
@@ -233,8 +233,10 @@ function status(set: string, devSet: string): number {
   const held = cases.filter((c) => !dev.has(c.id)).flatMap((c) => open(c, scope));
   const variants = [...new Set(held.flatMap((b) => (Array.isArray(b.origin) ? b.origin : [])))].sort();
   const comment = held.filter(isComment).length;
+  const fix = held.filter((b) => b.origin === "fix").length;
   const unknown = held.filter((b) => b.origin === undefined).length;
-  lines.push(`Holdout by origin: comment ${comment}, variants ${held.length - comment - unknown}, unknown ${unknown}.`);
+  const mined = fix ? `fix ${fix}, ` : "";
+  lines.push(`Holdout by origin: comment ${comment}, ${mined}variants ${held.length - comment - fix - unknown}, unknown ${unknown}.`);
   const per = variants.map((v) => {
     const named = held.filter((b) => biased(b, [v])).length;
     return `${v} named ${named}, fair ${held.length - named}`;

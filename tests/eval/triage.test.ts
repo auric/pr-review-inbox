@@ -37,7 +37,7 @@ const bug = (id: string, over: Partial<EvalBug>): EvalBug => ({
   ...over,
 });
 
-function writeCase(set: string, id: string, group: string, bugs: EvalBug[], clean = false) {
+function writeCase(set: string, id: string, group: string, bugs: EvalBug[], over: { clean?: true; split?: "dev" } = {}) {
   const dir = join(set, "cases", id);
   mkdirSync(dir, { recursive: true });
   const c = {
@@ -56,7 +56,7 @@ function writeCase(set: string, id: string, group: string, bugs: EvalBug[], clea
     group,
     hasTask: false,
     large: false,
-    ...(clean && { clean: true }),
+    ...over,
   };
   writeFileSync(join(dir, "case.json"), JSON.stringify(c));
 }
@@ -75,7 +75,7 @@ function makeSet(): string {
     bug("M1", { origin: ["twice"] }),
   ]);
   writeCase(set, "pr3-h1", "pr3", [bug("Q1", { side: "old", lines: [2, 3], origin: ["stack"] })]);
-  writeCase(set, "pr4-h1", "pr4", [], true);
+  writeCase(set, "pr4-h1", "pr4", [], { clean: true });
   writeFileSync(join(set, "MANIFEST.json"), JSON.stringify({ format: 1, frozen: { cases: 1, ids: ["pr1-h1"] } }));
   mkdirSync(join(set, "labels"));
   writeFileSync(
@@ -277,6 +277,15 @@ describe("eval:triage", () => {
       expect(r.stdout).toContain("stack named 1, fair 2");
       expect(r.stdout).toContain("twice named 1, fair 2");
       expect(existsSync(sheetOf(set))).toBe(false);
+
+      // Mined bugs (mined.ts) are no variant finds. A case of split dev leaves the holdout, whatever the design set.
+      writeCase(set, "mined-1", "m1", [bug("F1", { source: "mined", origin: "fix" })]);
+      writeCase(set, "mined-2", "m2", [bug("F2", { source: "mined", origin: "fix" })], { split: "dev" });
+      const mined = await run(["status", "--set", set, "--dev", dev]);
+      expect(mined.stdout).toContain("Dev: 2 cases, 2 counted must-finds in 2 PR groups");
+      expect(mined.stdout).toContain("Holdout by origin: comment 1, fix 1, variants 2, unknown 0.");
+      expect((await run(["sheet", "--set", set])).code).toBe(0);
+      expect(readFileSync(sheetOf(set), "utf8")).toContain("- origin: fix");
     },
     SLOW,
   );

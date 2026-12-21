@@ -442,7 +442,7 @@ export function profileChanges(a: Record<string, unknown>, b: Record<string, unk
 const ORIGIN = "origin";
 // measurement.md B9 (user decision 2026-12-10): a must-find that a review run with a compared variant found gives that variant no fair
 // verdict. tested: the variants that only one arm runs. Such a must-find leaves d, and it stays gold. A must-find without origin (a
-// case built before the field) and a comment of a reviewer count.
+// case built before the field), a comment of a reviewer, and a mined bug count.
 export const biased = (b: ScoredBug, tested: readonly string[]) => Array.isArray(b.origin) && b.origin.some((v) => tested.includes(v));
 const fair = (x: Arm, tested: readonly string[]): Arm => ({
   ...x,
@@ -928,9 +928,12 @@ export async function storedVerdict(o: StoredOptions) {
 }
 
 // measurement.md B8: the IDs of the cases that share a PR group with a case of the design set. A design case without the group field
-// still names its own case by ID.
-export function designIds(design: readonly { id: string; group?: string }[], cases: readonly { id: string; group?: string }[]) {
-  const dev = new Set(design.flatMap((c) => [c.id, groupOf(c)]));
+// still names its own case by ID. A PR group with a case of split dev (mined.ts) counts as a group of the design set.
+export function designIds(
+  design: readonly { id: string; group?: string }[],
+  cases: readonly { id: string; group?: string; split?: "dev" }[],
+) {
+  const dev = new Set([...design, ...cases.filter((c) => c.split === "dev")].flatMap((c) => [c.id, groupOf(c)]));
   return new Set(cases.filter((c) => dev.has(c.id) || dev.has(groupOf(c))).map((c) => c.id));
 }
 

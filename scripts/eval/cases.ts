@@ -60,8 +60,8 @@ const commit = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
 const place = { id: z.string().min(1), ...spot, alt: z.array(z.object(spot)).min(1).optional(), carriedFrom: commit.optional() };
 // Who confirmed an item of the local set. posted: you posted the finding. fixed: a fix commit covered it. session: your session
 // accepted it. other: a line comment of another reviewer. own: your own discard, withdrawal, or comment. seeded: a planted defect of the
-// seeded set (docs/plans/review-v2/seeded-truth.md).
-export const ITEM_SOURCES = ["posted", "fixed", "session", "other", "own", "seeded"] as const;
+// seeded set (docs/plans/review-v2/seeded-truth.md). mined: a bug that a later change fixed (docs/plans/review-v2/bug-set.md).
+export const ITEM_SOURCES = ["posted", "fixed", "session", "other", "own", "seeded", "mined"] as const;
 // seeded-truth.md section 4.1, with the kind of architecture-bugs.md.
 export const SEED_KINDS = [
   "lifetime",
@@ -87,9 +87,9 @@ export const evalBug = z
     ...gold,
     seedKind: z.enum(SEED_KINDS).optional(),
     // Local set only (docs/eval/grow-set.md WP-GS3). The variants of the review run that found the finding, as review_run.prompt_version
-    // records them, or "comment" for a comment of a reviewer. A plain string: an old run can name a variant that no longer exists.
-    // Absent: unknown, as in each case built before this field.
-    origin: z.union([z.literal("comment"), z.array(z.string().min(1))]).optional(),
+    // records them, "comment" for a comment of a reviewer, or "fix" for a mined bug. A plain string in the list: an old run can name a
+    // variant that no longer exists. Absent: unknown, as in each case built before this field.
+    origin: z.union([z.literal("comment"), z.literal("fix"), z.array(z.string().min(1))]).optional(),
   })
   .refine((b) => b.seedKind === undefined || b.source === "seeded", {
     message: "seedKind needs source seeded.",
@@ -214,6 +214,9 @@ export const localCaseFile = caseFile.extend({
   group: z.string().min(1).optional(),
   hasTask: z.boolean().optional(),
   large: z.boolean().optional(),
+  // Mined cases only (mined.ts). dev: the PR group of the case is dev, whatever the design set. Absent: the design set decides
+  // (verdict.ts designIds).
+  split: z.literal("dev").optional(),
   // since: the head of the earlier run. sinceBase: its merge base. The bundle holds both.
   rereview: rereviewBlock.extend({ since: commit, sinceBase: commit }).optional(),
 });
@@ -249,6 +252,7 @@ export type EvalCase = Omit<CaseFile, "language"> & {
   group?: string;
   hasTask?: boolean;
   large?: boolean;
+  split?: "dev";
   local?: LocalRepo;
   // The text of NOTE_FILE of a local case. Absent: the case has no note.
   note?: string;
