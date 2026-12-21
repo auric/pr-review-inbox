@@ -10,19 +10,24 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { PROFILES_VERSION } from "../../src/server/config";
+import { profileRevision, promptVersion, verifierEffort } from "../../src/server/review/catalog";
 import { createClaudeRunner } from "../../src/server/review/claude";
+import { git, gitEnv } from "../../src/server/review/git";
+import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { EFFORTS, type Effort, modelName, VARIANTS } from "../../src/shared/dto";
-import { type EvalCase, loadCases, localDir, setDir } from "./cases";
+import { type EvalCase, loadCases, localDir, setDir, setFingerprint } from "./cases";
 import { onlyCases, readResult } from "./compare";
 import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles, scoped } from "./label";
 import { localRefusal, rescore, showUnsure } from "./rescore";
-import { checkoutState, dropRuns, parseOptions, main as runMain } from "./run";
-import { type EvalResult, endedOnLimit, keptRun, type Level, mustFind } from "./score";
+import { checkoutState, dropRuns, evalProfile, parseOptions, ranModels, resumeRefusal, main as runMain } from "./run";
+import { type EvalResult, endedOnLimit, keptRun, type Level, LOCAL_TOLERANCE, mustFind } from "./score";
 import {
   type Arm,
   type Verdict as ArmVerdict,
   type Class,
   classOf,
+  cliVersions,
   designIds,
   EPS,
   estimate,
@@ -30,7 +35,9 @@ import {
   type Goal,
   type JudgeOptions,
   judge,
+  pool,
   reportText,
+  runNoise,
   SLICES,
   type Slice,
   type State,
@@ -46,14 +53,19 @@ import {
 
 export { GOALS, type Goal, SWAP_FLAGS, type Swap } from "./verdict";
 
-export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
-       bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--goal <goal>] [--slice <slice>] [--final]
+export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--optional <n>]... [--control <c.json>[,<more.json>] [--control-range "<reason>"]] [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
+       bun run eval:measure -- --control <c.json>[,<more.json>] --extend --blocks N --results <folder> [--model <id>] [--effort <effort>] [--control-range "<reason>"] [--real]
+       bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--goal <goal>] [--slice <slice>] [--optional] [--final]
        bun run eval:measure -- record <wave folder> | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
 An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --goal: the goal of arm n (1 is the first arm): ${GOALS.join(", ")}. Default: gain. plan.json keeps it, and a later block refuses a change.
 --swap: a model or effort change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
 --slice: the case slice of arm n with goal target: ${SLICES.join(", ")} (C3). plan.json keeps it.
+--optional: arm n is an optional switch, so c has no limit, and the report gives c beside d. Without it, the arm is a change of the default, and the limit of c applies. plan.json keeps it.
+--control: finished control files of an earlier wave. The arms compare with their pooled runs, and no new control run starts. A replay or rescore arm uses the first file only. The set, prompt version, profile, model, effort, and CLI version must be the same, and so must the files that a review run executes.
+--control-range: the reason why the control still counts when those files differ. The output and plan.json keep it.
+--extend: no arms. Each block adds one control run on each case of --control with a counted must-find, in a new result file. Give the old and the new file with --control to the next arms.
 --v-from: a stored control result with 2 repeats or more. The A/A of its repeats 1 and 2 gives V. A gain arm of class arms does not start when 1.645 × SE_B is above 6 points (C5). Without it, the check is skipped.
 --effort: the effort of all runs. Default: medium. --design: the result file of the design set. A compared case in it refuses a pass.
 --no-design-waiver: the reason to run without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no arm passes.
@@ -71,7 +83,10 @@ export type Subset = { kind: "in" | "out"; file: string } | { kind: "large" } | 
 // path of its subset.
 export type ArmSpec = { part: string; dir: string; name: string; variants: string[]; subset: Subset; cls: Class };
 // slice: goal target only (C3).
-export type WaveArm = ArmSpec & { ids: string[]; goal: Goal; swaps: Swap[]; slice?: Slice };
+// optional: an optional switch, so c has no limit.
+export type WaveArm = ArmSpec & { ids: string[]; goal: Goal; swaps: Swap[]; slice?: Slice; optional?: true };
+// The files of --control. pooled: their runs as one result, with the must-find scope. hash: the SHA-256 of the files.
+type Stored = { files: string[]; results: EvalResult[]; pooled: EvalResult; hash: string };
 export type Wave = {
   results: string;
   blocks: number;
@@ -80,8 +95,14 @@ export type Wave = {
   real: boolean;
   runner: string[] | null;
   arms: WaveArm[];
-  // The union of the cases of the arms, in set order.
+  // The union of the cases of the arms, in set order. extend: the cases of the stored control with a counted must-find.
   control: string[];
+  // null: the control runs in the wave.
+  stored: Stored | null;
+  // --extend: a wave without arms. Its control runs add to the stored control.
+  extend: boolean;
+  // --control-range.
+  range: string | null;
   // The case IDs of the --design file, for plan.json.
   design: Set<string> | null;
   // The cases of the local set in a PR group of the design set (designIds), for the verdict.
@@ -186,6 +207,8 @@ export const stepText = (s: Step) =>
 //   labelled(b)   arm verdict otherwise, b < B                 next(b + 1)
 //   labelled(b)   control, an arm is next(b + 1)               next(b + 1)
 //   labelled(b)   control, no arm is next(b + 1)               final(done, b)
+// A wave of --extend has no arm: its control goes to next(b + 1) until b = B. A stored control (--control) takes the same steps: its run
+// step runs nothing, and its label step labels the stored files in block 1.
 // Each other pair throws, and so does a positive state (POSITIVE) or a futile verdict at b = B.
 export function advance(s: Step, e: Event): Step {
   const bad = () => new Error(`Invalid transition: ${stepText(s)} on ${e.kind}.`);
@@ -235,7 +258,11 @@ type PlanKey = {
     goal?: Goal;
     swaps?: Swap[];
     slice?: Slice;
+    optional?: true;
   }[];
+  // The hash of the --control files. Absent: the control runs in the wave.
+  stored?: string;
+  range?: string;
 };
 // plan.json: never a case ID, a path, or a token. cases: casesHash of the case IDs.
 export type Plan = PlanKey & {
@@ -266,7 +293,10 @@ const planKey = (w: Wave): PlanKey => ({
     goal: a.goal,
     swaps: a.swaps,
     ...(a.slice && { slice: a.slice }),
+    ...(a.optional && { optional: a.optional }),
   })),
+  ...(w.stored && { stored: w.stored.hash }),
+  ...(w.range && { range: w.range }),
 });
 
 // Why this command does not continue the wave of plan.json, or null. A dry run without --model skips the model.
@@ -276,9 +306,11 @@ export function planRefusal(p: PlanKey, now: PlanKey): string | null {
   if (now.model !== null && p.model !== now.model) return `${it} --model ${p.model}, but this command has --model ${now.model}.`;
   if (p.effort !== now.effort) return `${it} --effort ${p.effort}, but this command has --effort ${now.effort}.`;
   if (p.design !== now.design) return `${it} another --design set.`;
+  if (p.stored !== now.stored) return `${it} another stored control. Give the same --control files, without new runs in them.`;
   // A plan.json made before the goal field: its arms had goal gain and no swap.
   const full = (x: PlanKey["arms"]) => x.map((a) => ({ ...a, goal: a.goal ?? "gain", swaps: a.swaps ?? [] }));
-  const goal = (x: { goal: Goal; slice?: Slice }) => `${x.goal}${x.slice ? ` on slice ${x.slice}` : ""}`;
+  const goal = (x: { goal: Goal; slice?: Slice; optional?: true }) =>
+    `${x.goal}${x.slice ? ` on slice ${x.slice}` : ""}${x.optional ? " as an optional switch" : ""}`;
   const [arms, mine] = [full(p.arms), full(now.arms)];
   for (const [k, a] of arms.entries()) {
     const b = mine[k];
@@ -328,28 +360,110 @@ export function foreignRefusal(w: Wave, since: string | null): string | null {
     : null;
 }
 
+// bug-set.md WP-BS4: the control files of --control. Throws when a setting of a file differs from the control that this command would run.
+// run.ts resumeRefusal holds the rule, so a stored control fits exactly when run.ts could continue it. The model has its own check,
+// because resumeRefusal leaves it to the run. wave() checks the CLI version and the code.
+function storedControl(o: Options, all: EvalCase[]): Stored {
+  const p = parseOptions(["--set", "local", ...(o.model ? ["--model", o.model] : []), "--effort", o.effort]);
+  if ("error" in p) throw new Error(p.error);
+  const e = evalProfile(p);
+  if ("error" in e) throw new Error(e.error);
+  const { profile } = e;
+  const it = "Refused: the stored control";
+  const hashes = new Map(all.map((c) => [c.id, c.local?.hash]));
+  const results = o.control.map((file) => {
+    const r = readResult(file);
+    if (r.unsureShown || r.refutedFolded) throw new Error(`${it} is a rescored file. Give the file of the control runs.`);
+    const ran = [...ranModels(r)];
+    if (o.model !== null && r.requested?.model !== o.model && ran.join() !== o.model)
+      throw new Error(`${it} ran model ${ran.join(", ") || r.requested?.model}, but this command has --model ${o.model}.`);
+    if (r.requested?.effort !== o.effort)
+      throw new Error(`${it} ran --effort ${r.requested?.effort}, but this command has --effort ${o.effort}.`);
+    const now: EvalResult = {
+      ...r,
+      promptVersion: promptVersion(profile),
+      profileVersion: PROFILES_VERSION,
+      profile: { ...r.profile, revision: profileRevision({ ...profile, model: (r.profile.model as string | null) ?? null }) },
+      volume: profile.volume ?? null,
+      set: "local",
+      tolerance: LOCAL_TOLERANCE,
+      rereview: false,
+      fingerprint: setFingerprint(r.cases.map((c) => ({ id: c.id, hash: hashes.get(c.id) ?? "" }))),
+      // As run.ts main writes it.
+      requested: {
+        model: r.requested.model,
+        effort: o.effort,
+        verifier: profile.verifier.mode,
+        verifierEffort: verifierEffort(profile),
+        ...(profile.verifier.model && { verifierModel: profile.verifier.model }),
+        reviewerMode: profile.reviewer.mode,
+        recheck: RECHECK_POSTED,
+      },
+    };
+    const why = resumeRefusal(
+      r,
+      now,
+      r.cases.map((c) => c.id),
+    );
+    if (why) throw new Error(why.replace("Refused: --resume: the saved result", it));
+    const [kept, want] = [r.runs.filter(keptRun).length, r.cases.length * r.repeat];
+    if (kept !== want) throw new Error(`${it} is not finished: ${kept} of ${want} runs are done. Finish it with bun run eval -- --resume.`);
+    return r;
+  });
+  const hash = createHash("sha256");
+  for (const file of o.control) hash.update(readFileSync(file));
+  return { files: o.control, results, pooled: pool(results.map((r) => ({ r: scoped(r) }))).r, hash: hash.digest("hex") };
+}
+
+// Why arm n cannot use the stored control, or null. A replay or rescore arm reads the recording and the runs of one file.
+function storedArmRefusal(a: ArmSpec, ids: string[], cls: Class, goal: Goal, s: Stored, blocks: number, n: number): string | null {
+  const first = s.results[0] as EvalResult;
+  const one = cls === "replay" || cls === "rescore";
+  if (goal === "cheaper") return `Refused: arm ${n} ${a.name}: goal cheaper needs a control of the same wave (C1).`;
+  if (one && blocks > first.repeat)
+    return `Refused: arm ${n} ${a.name} replays the first stored control file, which has ${many(first.repeat, "repeat")}. Give --blocks ${first.repeat} or less.`;
+  const known = new Set((one ? first : s.pooled).cases.map((c) => c.id));
+  const missing = ids.filter((id) => !known.has(id)).length;
+  return missing ? `Refused: arm ${n} ${a.name} has ${many(missing, "case")} without a run in the stored control.` : null;
+}
+
+// The runs per case of a stored control for d: the harmonic mean over the counted must-finds of the cases, because the variance of a
+// mean falls with 1 / runs. undefined: no must-find.
+function controlRuns(r: EvalResult, ids: readonly string[]): number | undefined {
+  const per = r.cases
+    .filter((c) => ids.includes(c.id))
+    .flatMap((c) => mustFind(c, r.volume).map(() => 1 / r.runs.filter((x) => x.case === c.id).length));
+  return per.length ? per.length / per.reduce((sum, x) => sum + x, 0) : undefined;
+}
+
 // The local set and the cases of each arm. Throws the refusal text.
 export function resolveWave(o: Options): Wave {
   if (!existsSync(join(localDir(), "MANIFEST.json")))
     throw new Error("No local set. Build it with bun run eval:local, and point REVIEW_LOOP_EVAL_LOCAL at its folder (docs/eval/local.md).");
   const all = loadCases("all", setDir("local"));
+  const stored = o.control.length ? storedControl(o, all) : null;
   const arms = o.arms.map((spec, k): WaveArm => {
     const a = parseArm(spec, k + 1);
     const goal = o.goals[k] ?? "gain";
     const swaps = o.swaps[k] ?? [];
-    const why = armRefusal(a, goal, swaps);
+    const optional = o.optional[k] === true;
+    const why = armRefusal(a, goal, swaps, optional);
     if (why) throw new Error(`Refused: arm ${k + 1} ${a.name}: ${why}`);
     const ids = subsetIds(a.subset, all, k + 1);
     if (!ids.length) throw new Error(`Refused: arm ${k + 1} ${a.name} has no case.`);
     // C2: verifier swaps reach only the verify call (run.ts finderChange), so such a swap arm, and one with no swap, replays the control.
     const cls = a.variants.length || swaps.some((w) => swapPhase(w.flag) !== "verify") ? a.cls : "replay";
+    const unfit = stored && storedArmRefusal(a, ids, cls, goal, stored, o.blocks, k + 1);
+    if (unfit) throw new Error(unfit);
     const slice = o.slices[k];
-    return { ...a, cls, ids, goal, swaps, ...(slice && { slice }) };
+    return { ...a, cls, ids, goal, swaps, ...(slice && { slice }), ...(optional && { optional }) };
   });
   const limit = swapLimit(arms);
   if (limit) throw new Error(limit);
   const design = o.design === null ? null : readResult(o.design).cases;
-  const union = new Set(arms.flatMap((a) => a.ids));
+  const counted = o.extend ? (stored?.pooled.cases ?? []).filter((c) => mustFind(c, stored?.pooled.volume ?? null).length) : [];
+  if (o.extend && !counted.length) throw new Error("Refused: the stored control has no case with a counted must-find.");
+  const union = new Set(o.extend ? counted.map((c) => c.id) : arms.flatMap((a) => a.ids));
   return {
     results: o.results,
     blocks: o.blocks,
@@ -359,6 +473,9 @@ export function resolveWave(o: Options): Wave {
     runner: o.runner,
     arms,
     control: all.map((c) => c.id).filter((id) => union.has(id)),
+    stored,
+    extend: o.extend,
+    range: o.range,
     design: design && new Set(design.map((c) => c.id)),
     dev: design && designIds(design, all),
     waiver: o.waiver,
@@ -368,7 +485,8 @@ export function resolveWave(o: Options): Wave {
 
 // Why an arm cannot have its goal or swaps, or null. C1 and C2: a swap or the goal cheaper needs an arm without a variant. C3 and C4:
 // target and trade-off are rules for switches.
-export function armRefusal(a: Pick<ArmSpec, "variants">, goal: Goal, swaps: readonly Swap[]): string | null {
+export function armRefusal(a: Pick<ArmSpec, "variants">, goal: Goal, swaps: readonly Swap[], optional = false): string | null {
+  if (!a.variants.length && optional) return "only a variant can be an optional switch.";
   if (a.variants.length && swaps.length) return "a swap needs an arm without a variant (C2).";
   if (a.variants.length && goal === "cheaper") return "goal cheaper needs an arm without a variant (C1).";
   if (!a.variants.length && (goal === "target" || goal === "trade-off")) return `goal ${goal} needs a variant (C3, C4).`;
@@ -386,19 +504,26 @@ export function swapLimit(arms: readonly { swaps?: readonly Swap[] }[]): string 
   return null;
 }
 
-type PlanArm = { variants: string[]; goal?: Goal; swaps?: Swap[]; slice?: Slice };
+type PlanArm = { variants: string[]; goal?: Goal; swaps?: Swap[]; slice?: Slice; optional?: true };
 // The verdict options of arm k at block b of a wave: its goal, swaps, slice, interval level, and futility block. The wave and record.ts
-// both use it, so a recorded state reads the rules of the wave. The control is a run of the same wave (C1).
-export function armJudge(arms: readonly PlanArm[], k: number, b: number, blocks: number): JudgeOptions & { level: Level } {
+// both use it, so a recorded state reads the rules of the wave. control: the runs per case of a stored control (controlRuns).
+export function armJudge(
+  arms: readonly PlanArm[],
+  k: number,
+  b: number,
+  blocks: number,
+  control?: number,
+): JudgeOptions & { level: Level } {
   const a = arms[k] as PlanArm;
   return {
     final: b === blocks,
     level: levelOf(arms, k, b, blocks),
     goal: a.goal ?? "gain",
     ...(a.slice && { slice: a.slice }),
+    ...(a.optional && { optional: true }),
     // C2: an arm without a variant is a swap arm.
     ...(a.variants.length === 0 && { swaps: a.swaps ?? [] }),
-    block: { b, blocks, finalLevel: levelOf(arms, k, blocks, blocks) },
+    block: { b, blocks, finalLevel: levelOf(arms, k, blocks, blocks), ...(control !== undefined && { control }) },
   };
 }
 
@@ -410,8 +535,12 @@ export function levelOf(arms: readonly { swaps?: readonly Swap[] }[], k: number,
   return two ? 0.95 : 0.9;
 }
 
+// The control runs of an earlier wave stand in for the control step of this one.
+const fixedControl = (w: Wave) => w.stored !== null && !w.extend;
+// The recording that a replay or rescore arm reads.
+const controlFile = (w: Wave) => w.stored?.files[0] ?? fileOf(w, CONTROL);
 const runsOf = (w: Wave, part: string) => {
-  if (part === CONTROL) return w.control.length;
+  if (part === CONTROL) return fixedControl(w) ? 0 : w.control.length;
   const a = w.arms.find((x) => x.part === part) as WaveArm;
   return a.cls === "rescore" ? 0 : a.ids.length;
 };
@@ -430,17 +559,23 @@ export function planText(w: Wave): string {
   const files = [
     "plan.json",
     "state.json",
-    ...parts.map((p) => {
-      const a = w.arms.find((x) => x.part === p);
-      return a?.cls === "rescore" ? `${a.dir}/${RESCORE_FILE}` : `${dirOf(w, p)}/<time>-<commit>.json with its .calls folder`;
-    }),
+    ...parts
+      .filter((p) => p !== CONTROL || !fixedControl(w))
+      .map((p) => {
+        const a = w.arms.find((x) => x.part === p);
+        return a?.cls === "rescore" ? `${a.dir}/${RESCORE_FILE}` : `${dirOf(w, p)}/<time>-<commit>.json with its .calls folder`;
+      }),
   ];
   return [
     `eval:measure plan: ${many(w.blocks, "block")}, model ${w.model ?? "not given (--real needs it)"}, effort ${w.effort}.`,
-    `Control: the shipped profile without a variant, ${many(w.control.length, "case")}.`,
+    w.extend
+      ? `Control: ${w.blocks} more runs on ${many(w.control.length, "case")} with a counted must-find. The stored control has ${many(w.stored?.pooled.cases.length ?? 0, "case")}.`
+      : w.stored
+        ? `Control: stored, ${many(w.stored.files.length, "file")} with ${many(w.stored.pooled.runs.length, "run")} of ${many(w.stored.pooled.cases.length, "case")}. No new control run. The CLI must be ${cliVersions(w.stored.pooled).join(", ")}.`
+        : `Control: the shipped profile without a variant, ${many(w.control.length, "case")}.`,
     ...w.arms.map(
       (a) =>
-        `Arm ${a.part.slice(3)} ${a.name}: class ${a.cls}, goal ${a.goal}${a.slice ? ` on slice ${a.slice}` : ""}, ${many(a.ids.length, "case")}${a.cls === "rescore" ? ", no run (eval:rescore --show-unsure of the control)" : ""}${a.variants.length ? "" : `, swap arm ${a.swaps.length ? `with swaps ${swapText(a.swaps)}` : "without a swap"}${a.cls === "replay" ? ", replays the finder calls of the control" : ""}`}.`,
+        `Arm ${a.part.slice(3)} ${a.name}: class ${a.cls}, goal ${a.goal}${a.slice ? ` on slice ${a.slice}` : ""}${a.optional ? ", optional switch without a cost limit" : ""}, ${many(a.ids.length, "case")}${a.cls === "rescore" ? ", no run (eval:rescore --show-unsure of the control)" : ""}${a.variants.length ? "" : `, swap arm ${a.swaps.length ? `with swaps ${swapText(a.swaps)}` : "without a swap"}${a.cls === "replay" ? ", replays the finder calls of the control" : ""}`}.`,
     ),
     "Block order:",
     ...orders.map((x) => `  ${x}`),
@@ -490,16 +625,38 @@ export type Deps = {
   // The auth route check of the app (claude.ts): authMethod must be claude.ai. It starts no model call.
   check: (runner: string[] | null) => Promise<Check>;
   checkout: () => Promise<{ commit: string; dirty: boolean }>;
+  // The run files (runFiles) that differ between a commit and this checkout with its uncommitted changes. null: git has no such commit.
+  changed: (commit: string) => Promise<string[] | null>;
   verdict: (control: Arm, variant: Arm, cls: Class, o: JudgeOptions & { level: Level }) => Verdict;
 };
+const ROOT = resolve(import.meta.dir, "../..");
+// The files that a review run executes: the imports of run.ts, from the bundler, and the lock file. The tools that read only the results
+// are not in it, so a change of them keeps a stored control.
+export async function runFiles(): Promise<string[]> {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "run.ts")], target: "bun", packages: "external", metafile: true });
+  if (!built.metafile) throw new Error("The imports of run.ts do not resolve.");
+  return [...Object.keys(built.metafile.inputs).map((x) => relative(ROOT, resolve(x)).replaceAll(sep, "/")), "bun.lock"];
+}
+async function changedFiles(commit: string): Promise<string[] | null> {
+  if (!/^[0-9a-f]{7,64}$/.test(commit)) return null;
+  const env = gitEnv("/dev/null");
+  try {
+    await git(["-C", ROOT, "cat-file", "-e", `${commit}^{commit}`], { env });
+  } catch {
+    return null;
+  }
+  const out = await git(["--no-optional-locks", "-C", ROOT, "diff", "--name-only", commit, "--", ...(await runFiles())], { env });
+  return out.split("\n").filter(Boolean);
+}
 export const DEPS: Deps = {
   run: runMain,
   label: labelMain,
   check: (runner) => createClaudeRunner({ command: runner ?? undefined }).check(),
   checkout: checkoutState,
+  changed: changedFiles,
   verdict: (control, variant, cls, o) => {
     const { e, off, v } = judge(control, variant, cls, o);
-    return { ...v, text: reportText(e, v, o.goal, off) };
+    return { ...v, text: reportText(e, v, o.goal, off, o.optional) };
   },
 };
 
@@ -541,8 +698,13 @@ export type Options = {
   goals: Goal[];
   swaps: Swap[][];
   slices: (Slice | undefined)[];
+  optional: boolean[];
   // --v-from: the stored control for the C5 check. null: no check.
   vFrom: string | null;
+  // --control: the stored control files. Empty: the control runs in the wave.
+  control: string[];
+  extend: boolean;
+  range: string | null;
 };
 
 // --goal, --swap, and --slice: the goal, the swaps, and the slice of each arm, or the error. n: the arm count.
@@ -614,6 +776,10 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
     swap?: string[];
     slice?: string[];
     "v-from"?: string;
+    optional?: string[];
+    control?: string;
+    "control-range"?: string;
+    extend?: boolean;
   };
   try {
     v = parseArgs({
@@ -633,12 +799,17 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
         swap: { type: "string", multiple: true },
         slice: { type: "string", multiple: true },
         "v-from": { type: "string" },
+        optional: { type: "string", multiple: true },
+        control: { type: "string" },
+        "control-range": { type: "string" },
+        extend: { type: "boolean", default: false },
       },
     }).values;
   } catch (e) {
     return { error: (e as Error).message };
   }
-  if (!v.arms || !v.blocks || !v.results) return { error: "--arms, --blocks, and --results are required." };
+  if (v.extend && (!v.control || v.arms)) return { error: "--extend needs --control and takes no --arms." };
+  if ((!v.arms && !v.extend) || !v.blocks || !v.results) return { error: "--arms, --blocks, and --results are required." };
   if (v.real && runner) return { error: "Pass --real or --runner, not both." };
   const waived = waiverRefusal(v["no-design-waiver"], v.design);
   if (waived) return { error: waived };
@@ -651,12 +822,24 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
   if (!(EFFORTS as readonly string[]).includes(effort)) return { error: `--effort must be one of ${EFFORTS.join(", ")}.` };
   const real = v.real === true || runner !== null;
   if (real && !model) return { error: "--real needs --model, so each run pins the same model." };
-  const g = parseGoals(v.goal ?? [], v.swap ?? [], v.arms.split(",").length, v.slice ?? []);
+  const arms = v.arms?.split(",") ?? [];
+  const g = parseGoals(v.goal ?? [], v.swap ?? [], arms.length, v.slice ?? []);
   if ("error" in g) return g;
+  const named = (v.optional ?? []).map(Number);
+  const bad = named.findIndex((n) => !Number.isInteger(n) || n < 1 || n > arms.length);
+  if (bad >= 0) return { error: `--optional ${v.optional?.[bad]}: give the arm number 1 to ${arms.length}.` };
+  const control = v.control?.split(",").map((x) => resolve(x)) ?? [];
+  if (new Set(control).size < control.length) return { error: "--control names a file more than once." };
+  const range = v["control-range"]?.trim();
+  if (range === "" || (range && !control.length)) return { error: "--control-range needs a reason and --control." };
   return {
     ...g,
     vFrom: v["v-from"] === undefined ? null : resolve(v["v-from"]),
-    arms: v.arms.split(","),
+    arms,
+    optional: arms.map((_, k) => named.includes(k + 1)),
+    control,
+    extend: v.extend === true,
+    range: range ?? null,
     blocks: repeat.repeat,
     model: model?.data ?? null,
     effort: effort as Effort,
@@ -671,7 +854,7 @@ export function parseMeasure(argv: string[]): Options | { error: string } {
 // The run.ts arguments of the control or a finder or replay arm in block b. file: its result file after block 1.
 function runArgs(w: Wave, part: string, b: number, file: string | null): string[] {
   const a = w.arms.find((x) => x.part === part);
-  const control = fileOf(w, CONTROL);
+  const control = controlFile(w);
   // Without --replay-find, a replay arm would run its finder live.
   if (a?.cls === "replay" && !control) throw new Error("Refused: the replay arm needs the result file of the control.");
   // C2: a swap replaces the wave value of its flag.
@@ -699,7 +882,7 @@ function runArgs(w: Wave, part: string, b: number, file: string | null): string[
 // eval:rescore --show-unsure of the control file. rescore.ts main prints a summary with case IDs, so this calls its parts. A local
 // case has no fixture, so rescore() keeps the truth and only sets rescoredAt.
 function rescoreArm(w: Wave, dir: string) {
-  const control = fileOf(w, CONTROL);
+  const control = controlFile(w);
   if (!control) throw new Error("The control has no result file.");
   const before = readResult(control);
   const refused = localRefusal(before, setDir("local"));
@@ -726,6 +909,45 @@ function dropReplays(w: Wave, control: string, tag: string, stateOf: (part: stri
   }
 }
 
+// The two arms of the verdict of arm a at block b. A replay or rescore arm pairs repeat by repeat with its recording, so with a stored
+// control both arms keep the repeats 1 to b of it.
+function verdictArms(w: Wave, a: WaveArm, b: number): [Arm, Arm] {
+  const ids = new Set(a.ids);
+  const own = w.stored !== null && (a.cls === "replay" || a.cls === "rescore");
+  const load = (file: string): Arm => {
+    const r = readResult(file);
+    return { r: scoped(own ? { ...r, runs: r.runs.filter((x) => x.repeat <= b) } : r), g: loadGrounding(r) };
+  };
+  const cut = (x: Arm): Arm => ({ ...x, r: onlyCases(x.r, ids) });
+  const files = w.stored ? w.stored.files.slice(0, own ? 1 : undefined) : [fileOf(w, CONTROL) as string];
+  return [cut(pool(files.map(load))), cut(load(fileOf(w, a.dir) as string))];
+}
+
+// Why the stored control does not fit this CLI or this checkout, or null. With a --control-range reason, other code gives a note.
+async function controlRefusal(w: Wave, version: string, deps: Deps): Promise<string | null> {
+  for (const r of w.stored?.results ?? []) {
+    const cli = cliVersions(r).filter((x) => x !== version);
+    if (cli.length) return `Refused: the stored control ran CLI ${cli.join(", ")}, but this CLI is ${version}. Use the CLI of the control.`;
+    const at = new Map([r, ...(r.resumes ?? [])].map((x) => [`${x.commit} ${x.dirty}`, x]));
+    for (const { commit, dirty } of at.values()) {
+      const files = await deps.changed(commit);
+      const more = files && files.length > 5 ? `, and ${files.length - 5} more` : "";
+      const why = dirty
+        ? " with uncommitted changes."
+        : files === null
+          ? ", which this repository does not have."
+          : files.length
+            ? `, and ${many(files.length, "file")} that a review run executes ${files.length === 1 ? "differs" : "differ"} in this checkout: ${files.slice(0, 5).join(", ")}${more}.`
+            : null;
+      if (why === null) continue;
+      const text = `the stored control ran at commit ${commit}${why}`;
+      if (!w.range) return `Refused: ${text} Run where these files are the same, or give the reason to compare with --control-range.`;
+      console.log(`Note: ${text} Reason to compare: ${w.range}`);
+    }
+  }
+  return null;
+}
+
 async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps): Promise<number> {
   const planFile = join(w.results, "plan.json");
   const stateFile = join(w.results, "state.json");
@@ -747,13 +969,14 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
   }
   const check = async () => {
     const c = await deps.check(w.runner);
-    if (!c.ok) console.error(`The Claude CLI check failed: ${c.message}`);
-    return c;
+    const why = c.ok ? await controlRefusal(w, c.version, deps) : `The Claude CLI check failed: ${c.message}`;
+    if (why) console.error(why);
+    return c.ok && !why ? c : null;
   };
   let p = plan;
   if (!p) {
     const c = await check();
-    if (!c.ok) return 2;
+    if (!c) return 2;
     const at = await deps.checkout();
     p = {
       format: 1,
@@ -811,7 +1034,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
         return 2;
       }
       const v = await check();
-      if (!v.ok) return 2;
+      if (!v) return 2;
       if (v.version !== p.cliVersion) console.log(`Warning: the wave started with CLI ${p.cliVersion}. Block ${b} runs CLI ${v.version}.`);
     }
     fresh = false;
@@ -830,7 +1053,8 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
       const dir = dirOf(w, part);
       const arm = w.arms.find((a) => a.part === part);
       let note: string;
-      if (arm?.cls === "rescore") {
+      if (part === CONTROL && fixedControl(w)) note = `${many(w.stored?.pooled.runs.length ?? 0, "stored run")}, no new run`;
+      else if (arm?.cls === "rescore") {
         try {
           note = `${rescoreArm(w, dir)} unsure findings moved from fold to main`;
         } catch (e) {
@@ -862,6 +1086,12 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
           }
         }
         const ran = r as EvalResult;
+        const models = w.stored && !arm?.swaps.some((x) => x.flag === "model") ? ranModels(w.stored.pooled) : new Set<string>();
+        const other = [...ranModels(ran)].filter((m) => !models.has(m));
+        if (models.size && other.length) {
+          console.error(`Refused: ${nameOf(w, part)} ran model ${other.join(", ")}, but the stored control ran ${[...models].join(", ")}.`);
+          return 2;
+        }
         const failed = ran.runs.filter((x) => !keptRun(x)).length;
         const later = b === w.blocks ? "after one more try; the verdict leaves their cases out" : "a later block runs them again";
         note = `${many(ran.runs.length, "run")} in the file${failed ? `, ${failed} failed (${later})` : ""}`;
@@ -873,25 +1103,27 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
       const s = stateOf(part);
       if (s.at !== "ran") continue;
       console.log(`${tag} ${nameOf(w, part)}: label, ${stepText(s)}`);
-      const code = await guarded(w.all, () => deps.label([fileOf(w, dirOf(w, part)) as string, ...cli]));
-      if (code === 3) return limit(part, b, "label");
-      if (code !== 0) {
-        console.error(`${nameOf(w, part)}: eval:label ended with exit code ${code}. Run the same command again to continue.`);
-        return code === 2 ? 2 : 1;
+      // Block 1 labels all runs of a stored control.
+      const files = part === CONTROL && fixedControl(w) ? (b === 1 ? (w.stored?.files ?? []) : []) : [fileOf(w, dirOf(w, part)) as string];
+      for (const file of files) {
+        const code = await guarded(w.all, () => deps.label([file, ...cli]));
+        if (code === 3) return limit(part, b, "label");
+        if (code !== 0) {
+          console.error(`${nameOf(w, part)}: eval:label ended with exit code ${code}. Run the same command again to continue.`);
+          return code === 2 ? 2 : 1;
+        }
       }
       set(part, advance(s, { kind: "labelled" }));
       console.log(`${tag} ${nameOf(w, part)}: labelled, ${stepText(stateOf(part))}`);
     }
-    const control = readResult(fileOf(w, CONTROL) as string);
     for (const a of live) {
       const s = stateOf(a.part);
       if (s.at !== "labelled") continue;
-      const ids = new Set(a.ids);
-      const arm = (r: EvalResult): Arm => ({ r: onlyCases(scoped(r), ids), g: loadGrounding(r) });
+      const fixed = w.stored && a.cls !== "replay" && a.cls !== "rescore" ? controlRuns(w.stored.pooled, a.ids) : undefined;
       let v: Verdict;
       try {
-        v = deps.verdict(arm(control), arm(readResult(fileOf(w, a.dir) as string)), a.cls, {
-          ...armJudge(w.arms, w.arms.indexOf(a), b, w.blocks),
+        v = deps.verdict(...verdictArms(w, a, b), a.cls, {
+          ...armJudge(w.arms, w.arms.indexOf(a), b, w.blocks, fixed),
           ...(w.dev && { design: w.dev }),
           ...(w.waiver && { waiver: w.waiver }),
         });
@@ -903,7 +1135,7 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
       set(a.part, advance(s, { kind: "verdict", state: v.state, blocks: w.blocks, futile: v.futile !== undefined }));
       console.log(`${tag} ${nameOf(w, a.part)}: verdict ${v.state}, ${stepText(stateOf(a.part))}\n${v.text.replace(/^/gm, "  ")}`);
     }
-    const next = w.arms.some((a) => stateOf(a.part).at === "next");
+    const next = w.extend || w.arms.some((a) => stateOf(a.part).at === "next");
     set(CONTROL, advance(stateOf(CONTROL), { kind: "control", live: next, blocks: w.blocks }));
     console.log(`${tag} control: ${stepText(stateOf(CONTROL))}`);
   }
@@ -913,7 +1145,8 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
 
 // C5 (user decision 2026-12-18): a gain arm of class arms does not start when z × SE_B is above 6 points, with z of the level of its final
 // block. V comes from the A/A of repeats 1 and 2 of a stored control. docs/eval/grow-set.md 3.1: SE² = V / M, and the V of B against B
-// repeats is the V of 1 against 1 over B. The other classes have a smaller V, so the V of class arms does not apply to them.
+// repeats is the V of 1 against 1 over B (runNoise gives it for a stored control). The other classes have a smaller V, so the V of class
+// arms does not apply to them. The 6 points are a limit of their own, not the gain floor of B3.
 const MAX_HALF = 0.06;
 export function powerCheck(w: Wave, file: string | null): { refused: string | null; notes: string[] } {
   const gain = w.arms.filter((a) => a.goal === "gain");
@@ -940,8 +1173,9 @@ export function powerCheck(w: Wave, file: string | null): { refused: string | nu
     }
     const m = cases.reduce((s, c) => s + mustFind(c, stored.volume).length, 0);
     const z = Z[levelOf(w.arms, w.arms.indexOf(a), w.blocks, w.blocks)];
-    const half = z * Math.sqrt(v / (w.blocks * m));
-    const line = `C5 check, ${name}: V ${v.toFixed(3)} (1 against 1, from --v-from), M ${m}, ${many(w.blocks, "block")}: ${z} × SE_B = ${(half * 100).toFixed(1)} pts.`;
+    const control = w.stored ? controlRuns(w.stored.pooled, a.ids) : undefined;
+    const half = z * Math.sqrt((v * runNoise(w.blocks, control)) / (2 * m));
+    const line = `C5 check, ${name}: V ${v.toFixed(3)} (1 against 1, from --v-from), M ${m}, ${many(w.blocks, "block")}${control ? ` against ${control.toFixed(1)} control runs` : ""}: ${z} × SE_B = ${(half * 100).toFixed(1)} pts.`;
     if (half > MAX_HALF + EPS)
       return { refused: `Refused: ${line} It is above 6 pts, so the arm cannot show a gain. Give it more cases or blocks.`, notes };
     notes.push(line);

@@ -31,7 +31,7 @@ import {
   tallies,
 } from "./score";
 
-export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json> | --no-design-waiver "<reason>"] [--goal ${GOALS.filter((g) => g !== "cheaper").join("|")}] [--slice ${SLICES.join("|")}] [--final]
+export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2.json>] --variant <b.json>[,<b2.json>] [--class arms|addon|replay|rescore] [--cases-from <c.json>] [--design <subset.json> | --no-design-waiver "<reason>"] [--goal ${GOALS.filter((g) => g !== "cheaper").join("|")}] [--slice ${SLICES.join("|")}] [--optional] [--final]
 --control, --variant: the result files of each arm. The repeats of several files pool, paired by case ID. A file can end in #<repeat> to keep one repeat, for example r6.json#2.
 --class: the estimator. Default: the class of the variants that the variant profile has and the control profile lacks. arms is allowed on any variant. Another class must be the derived one. A variant that replayed the finder (--replay-find) stays replay under --class arms. A verify-only variant that ran its finder is arms.
 --cases-from: keep only the cases of this result file on both arms.
@@ -39,6 +39,7 @@ export const USAGE = `Usage: bun scripts/eval/verdict.ts --control <a.json>[,<a2
 --no-design-waiver: the reason to measure without a design set. The pass reason and the no-pass reason print it. Without --design or this flag, no pass.
 --goal: the decision rule (eval-suite-code-review-2026-12-18.md C1 to C4). Default: gain. Goal cheaper needs a control of the same wave, so stored files refuse it.
 --slice: the case slice of goal target (C3). Only goal target takes it.
+--optional: the variant is an optional switch, so c has no limit, and the report gives c beside d. Without it, the variant is a change of the default, and the limit of c applies.
 --final: this is the planned final block. Without it, no pass.`;
 
 export {
@@ -97,10 +98,12 @@ export function chosenClass(asked: Class | undefined, derived: Class): Class {
   throw new Error(`Refused: --class ${asked} does not fit the variant. Its class is ${derived}. Only arms can override it.`);
 }
 
-// measurement.md B3, decided by the user on 2026-12-01. gain: d in recall share (0.04 is 4 points). cost: c. judgeFp: j, the limits of
-// the noise rule.
+// measurement.md B3, decided by the user on 2026-12-01. d is a recall share: 0.03 is 3 points. gain: the floor of d (bug-set.md section 4,
+// user decision 2026-12-22). margin: the loss of d that goal cheaper and the cases off a slice allow. cost: c, for a change of the default
+// only. judgeFp: j, the limits of the noise rule.
 export const VERDICT_RULE = {
-  gain: 0.04,
+  gain: 0.03,
+  margin: 0.04,
   cost: 1.4,
   judgeFp: { replay: NOISE_RULE.replay.judgeFp, full: NOISE_RULE.full.judgeFp },
 } as const;
@@ -222,6 +225,8 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm, level: Level = 0.9)
   const sums = { credited: new Map<number, number>(), shownOnly: new Map<number, number>() };
   const add = (m: Map<number, number>, k: number, n: number) => m.set(k, (m.get(k) ?? 0) + n);
   let [shownV, pass1, lossV] = [0, 0, 0];
+  // The rows are sums over the cases of the mean over the runs of the case, because the cases can have unequal runs.
+  const share = (rs: typeof tv.runs, id: string) => 1 / rs.filter((x) => x.c.id === id).length;
   tv.runs.forEach((x, n) => {
     const shown = tv.hits(x).shown;
     const outside = t1.hits(t1.runs[n] as (typeof t1.runs)[number]);
@@ -231,15 +236,17 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm, level: Level = 0.9)
     for (const k of credited) mine.set(k, (mine.get(k) ?? 0) + 1);
     add(sums.credited, x.repeat, credited.length);
     add(sums.shownOnly, x.repeat, count(x.c.id, shown, outside.shown).length);
-    shownV += count(x.c.id, shown).length;
-    pass1 += count(x.c.id, outside.shown).length;
-    lossV += count(x.c.id, outside.raised, shown).length;
+    const w = share(tv.runs, x.c.id);
+    shownV += w * count(x.c.id, shown).length;
+    pass1 += w * count(x.c.id, outside.shown).length;
+    lossV += w * count(x.c.id, outside.raised, shown).length;
   });
   let [shownC, lossC] = [0, 0];
   for (const z of tc.runs) {
     const h = tc.hits(z);
-    shownC += count(z.c.id, h.shown).length;
-    lossC += count(z.c.id, h.raised, h.shown).length;
+    const w = share(tc.runs, z.c.id);
+    shownC += w * count(z.c.id, h.shown).length;
+    lossC += w * count(z.c.id, h.raised, h.shown).length;
   }
   const byGroup = new Map<string, number[]>();
   for (const c of variant.r.cases) {
@@ -250,8 +257,6 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm, level: Level = 0.9)
   const groups = [...byGroup.values()];
   const all = groups.flat();
   if (!all.length) return null;
-  const repeats = (rs: { repeat: number }[]) => new Set(rs.map((x) => x.repeat)).size;
-  const [rv, rc] = [repeats(tv.runs), repeats(tc.runs)];
   const order = [...sums.credited.keys()].sort((p, q) => p - q);
   return {
     value: mean(all),
@@ -261,9 +266,9 @@ export function addOnDelta(controlArm: Arm, variantArm: Arm, level: Level = 0.9)
     grounded,
     credited: order.map((k) => sums.credited.get(k) ?? 0),
     shownOnly: order.map((k) => sums.shownOnly.get(k) ?? 0),
-    shown: { variant: shownV / rv, control: shownC / rc },
-    pass1: pass1 / rv,
-    loss: { variant: lossV / rv, control: lossC / rc },
+    shown: { variant: shownV, control: shownC },
+    pass1,
+    loss: { variant: lossV, control: lossC },
     perRepeat: [...keys.values()].reduce((s, x) => s + x.size, 0),
     pass2: { runs: variant.r.runs.filter((x) => x.items.some((i) => i.pass === 2)).length, of: variant.r.runs.length },
   };
@@ -378,6 +383,12 @@ function judgeFp(control: Arm, variant: Arm, level: Level): JudgeFp | null {
   };
 }
 
+// bug-set.md section 4. d: d of the mined cases only. without: d of all cases without the mined cases of one repository, one value per
+// repository; null: no must-find is left. unknown: the mined cases whose ID names no repository.
+export type Mined = { d: number; mustFinds: number; without: (number | null)[]; unknown: number };
+// One arm after the pairing. perCase: the fewest and the most runs of a case. Absent: each case has the same count.
+export type Side = { repeats: number; runs: number; perCase?: [number, number] };
+
 // ids: the paired case IDs, for the design set only and never printed. arms: the repeats and runs of each arm after the pairing.
 // warnings: the arms differ in more than their variants. derived: the class of the variants, when --class arms overrides it.
 export type Estimates = {
@@ -385,7 +396,7 @@ export type Estimates = {
   derived?: Class;
   ids: string[];
   groups: number;
-  arms: { control: { repeats: number; runs: number }; variant: { repeats: number; runs: number } };
+  arms: { control: Side; variant: Side };
   d: Delta | null;
   addOn: AddOn | null;
   cost: Cost;
@@ -404,6 +415,10 @@ export type Estimates = {
   level?: 0.95;
   // A swap arm (C2): the declared swaps, which explain every profile difference. Absent: the arm is no swap arm.
   swaps?: Swap[];
+  // Absent: no paired case has a counted mined must-find.
+  mined?: Mined;
+  // Both arms ran one setup (A/A), so a gain is luck.
+  same?: true;
 };
 
 // The profile fields of two results that differ, as paths ("verifier.model"), without the revision and the variants. Names only: a
@@ -438,6 +453,30 @@ const fair = (x: Arm, tested: readonly string[]): Arm => ({
       bugs: c.bugs.map((b) => (biased(b, tested) && b.outOfScope === undefined ? { ...b, outOfScope: ORIGIN } : b)),
     })),
   },
+});
+
+// mined.ts: the ID of a mined case is mined-<8 hex of the repository>-<head>-<base>.
+const MINED_ID = /^mined-([0-9a-f]{8})-/;
+// bug-set.md section 4: the checks of the mined cases. dOf: the d of the class of the arm. The other cases name no repository in a result
+// file, so the check drops the repositories of the mined cases only.
+function minedCheck(cases: EvalResult["cases"], volume: EvalResult["volume"], dOf: (ids: ReadonlySet<string>) => Delta | null) {
+  // cases.ts ITEM_SOURCES gets "mined" with mined.ts.
+  const mined = cases.filter((c) => mustFind(c, volume).some((b) => (b.source as string | undefined) === "mined"));
+  const own = dOf(new Set(mined.map((c) => c.id)));
+  if (!own) return undefined;
+  const repo = (c: { id: string }) => MINED_ID.exec(c.id)?.[1];
+  const repos = new Set(mined.flatMap((c) => repo(c) ?? []));
+  const without = [...repos].map((x) => dOf(new Set(cases.filter((c) => repo(c) !== x).map((c) => c.id)))?.value ?? null);
+  return { d: own.value, mustFinds: own.mustFinds, without, unknown: mined.filter((c) => !repo(c)).length } satisfies Mined;
+}
+
+// The setup of a result that the profile does not hold. A replay and its recording have one setup.
+const setupOf = (r: EvalResult) => ({
+  recheck: false,
+  ...r.requested,
+  model: ranModel(r),
+  replayOf: undefined,
+  folded: r.refutedFolded === true,
 });
 
 // measurement.md B2: both arms keep only the cases that have runs on both, so every estimator and every row pairs the same cases.
@@ -475,7 +514,18 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   const addOn = cls === "addon" ? addOnDelta(fa, fb, level) : null;
   const pd = pairedDelta(fa.r, fb.r, fa.g, fb.g, level);
   const whole = pd && { value: pd.delta, low: pd.low, high: pd.high, mustFinds: pd.mustFinds, groups: pd.groups, grounded: pd.grounded };
-  const side = (r: EvalResult) => ({ repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length });
+  const side = (r: EvalResult): Side => {
+    const per = r.cases.map((c) => r.runs.filter((x) => x.case === c.id).length);
+    const [low, high] = [Math.min(...per), Math.max(...per)];
+    return { repeats: new Set(r.runs.map((x) => x.repeat)).size, runs: r.runs.length, ...(low < high && { perCase: [low, high] }) };
+  };
+  const mined = minedCheck(fa.r.cases, fa.r.volume, (keepIds) => {
+    const [x, y] = [fa, fb].map((z) => ({ ...z, r: onlyCases(z.r, keepIds) })) as [Arm, Arm];
+    if (cls === "addon") return addOnDelta(x, y, level);
+    const p = pairedDelta(x.r, y.r, x.g, y.g, level);
+    return p && { ...p, value: p.delta };
+  });
+  const same = !tested.length && !profileChanges(a.r.profile, b.r.profile).length && sameValue(setupOf(a.r), setupOf(b.r));
   const cost = costRatio(a.r, b.r, cls === "addon", level);
   const warnings: string[] = [];
   // A swap arm: the check above found only declared profile changes.
@@ -527,6 +577,8 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
     cli,
     ...(level === 0.95 && { level }),
     ...(swaps && { swaps: [...swaps] }),
+    ...(mined && { mined }),
+    ...(same && { same }),
   };
 }
 
@@ -543,21 +595,29 @@ export type VerdictOptions = {
   off?: Estimates;
   // C1: the control is a stored file, not a run of the same wave.
   stored?: boolean;
-  // C5: block b of a wave of `blocks` blocks, and the interval level of its final block. Absent: no futility rule.
-  block?: { b: number; blocks: number; finalLevel: Level };
+  // The arm is an optional switch, so c has no limit. Absent: a change of the default (bug-set.md section 4).
+  optional?: boolean;
+  // C5: block b of a wave of `blocks` blocks, and the interval level of its final block. Absent: no futility rule. control: the runs
+  // per case of a stored control. Absent: the control runs in the wave, one run per block.
+  block?: { b: number; blocks: number; finalLevel: Level; control?: number };
 };
 // futile: the block at which the futility rule stopped the arm (C5). The state is then inconclusive.
 export type Verdict = { state: State; why: string; futile?: number };
 
+// The run noise of d at n variant runs, in units of one run squared: 1/control runs + 1/variant runs (bug-set.md section 1).
+export const runNoise = (n: number, control = n) => 1 / control + 1 / n;
+
 // C5 (user decision 2026-12-18): the stop text when the final d cannot reach T, else null. The conditional SD of the final d at block b
-// is SE_b × sqrt(b × (B − b)) / B, and SE falls as 1 / sqrt(blocks) (docs/eval/grow-set.md 3.1). SE_b comes from the interval of d at
+// is SE_b × sqrt(b × (B − b)) / B, and SE falls as 1 / sqrt(blocks) (docs/eval/grow-set.md 3.1). A stored control gets no more runs, so
+// only the B − b runs of the arm stay open. SE_b comes from the interval of d at
 // its level. A zero-width range gives no SE, so it never stops (as the no-gain rule, user decision 2026-12-04).
 function futility(d: Interval, level: Level, goal: Goal, x: NonNullable<VerdictOptions["block"]>): string | null {
   if ((goal !== "gain" && goal !== "cheaper") || x.b >= x.blocks || d.high - d.low <= EPS) return null;
   const se = (d.high - d.low) / (2 * Z[level]);
-  const finalSe = se * Math.sqrt(x.b / x.blocks);
-  const t = goal === "gain" ? Math.max(VERDICT_RULE.gain, Z[x.finalLevel] * finalSe) : -VERDICT_RULE.gain + Z[x.finalLevel] * finalSe;
-  const bound = t - (FUTILITY_Z * se * Math.sqrt(x.b * (x.blocks - x.b))) / x.blocks;
+  const one = se / Math.sqrt(runNoise(x.b, x.control));
+  const finalSe = one * Math.sqrt(runNoise(x.blocks, x.control));
+  const t = goal === "gain" ? Math.max(VERDICT_RULE.gain, Z[x.finalLevel] * finalSe) : -VERDICT_RULE.margin + Z[x.finalLevel] * finalSe;
+  const bound = t - (FUTILITY_Z * one * Math.sqrt((x.control === undefined ? 2 : 1) * (x.blocks - x.b))) / x.blocks;
   return d.value < bound - EPS
     ? `Stopped for futility at block ${x.b}: d ${pts(d.value)} pts is below ${pts(bound)} pts, so the final d is not likely to reach ${pts(t)} pts (C5).`
     : null;
@@ -575,6 +635,8 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
     throw new Error("Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).");
   if (goal === "cheaper" && !e.swaps)
     throw new Error("Refused: goal cheaper needs a swap arm: no variant, and only declared model or effort changes (C1).");
+  if (o.optional && (goal === "cheaper" || e.swaps))
+    throw new Error("Refused: only a variant can be an optional switch. A swap changes the default, so the limit of c applies.");
   const off = goal === "target" ? o.off : undefined;
   if (goal === "target" && !off) throw new Error("Refused: goal target needs the estimates off its slice (C3).");
   const jLimit = e.cls === "replay" ? R.judgeFp.replay : R.judgeFp.full;
@@ -595,7 +657,7 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
     open.length ? { state: "inconclusive" as const, why: `${why} No decisive state: ${open.join("; ")}.` } : { state, why };
   // C1: an arm with goal cheaper must cost less, so c above 1.00 stops it.
   const [cost, costText] = goal === "cheaper" ? [1, "1.00"] : [R.cost, `${R.cost}`];
-  if (c && c.low > cost + EPS) return decide("fail-cost", `The lower bound of c is above ${costText}.`);
+  if (!o.optional && c && c.low > cost + EPS) return decide("fail-cost", `The lower bound of c is above ${costText}.`);
   if (!d) return { state: "not-measured", why: "No counted must-find has runs on both arms." };
   // Without a pass-2 item, the add-on estimator counts 0 for each must-find, which would read as no-gain.
   if (e.addOn?.pass2.runs === 0)
@@ -620,18 +682,22 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
   const waiver = o.design || e.swaps ? undefined : o.waiver?.trim() || undefined;
   const warned = new Set([...e.warnings, ...(off?.warnings ?? [])]).size;
   const computable = (x: Interval | null): x is Interval => x !== null && Number.isFinite(x.value);
+  const { mined } = e;
   const gain = [
     ...(flat && d.high < R.gain - EPS ? ["the range of d has no spread, so it cannot show no-gain"] : []),
     ...(d.value < R.gain - EPS ? [`d is below +${R.gain * 100} points`] : []),
     ...(d.low <= EPS ? ["the lower bound of d is not above 0"] : []),
+    ...(mined && mined.d < -EPS ? ["d of the mined bugs is below 0"] : []),
+    ...(mined?.without.some((x) => x === null || x <= EPS) ? ["one repository carries the gain"] : []),
+    ...(mined?.unknown ? [`${many(mined.unknown, "mined case")} without a repository in the ID`] : []),
   ];
-  const costAtMost = !computable(c) ? ["c is not computable"] : c.value > R.cost + EPS ? [`c is above ${R.cost}`] : [];
+  const costAtMost = !computable(c) ? ["c is not computable"] : !o.optional && c.value > R.cost + EPS ? [`c is above ${R.cost}`] : [];
   const fpAtMost = j.value > jLimit + EPS ? [`j is above +${jLimit}`] : [];
   const rest = {
     gain: [...gain, ...costAtMost, ...fpAtMost],
     // C1.
     cheaper: [
-      ...(d.low <= -R.gain + EPS ? [`the lower bound of d is not above -${R.gain * 100} points`] : []),
+      ...(d.low <= -R.margin + EPS ? [`the lower bound of d is not above -${R.margin * 100} points`] : []),
       ...(!computable(c) ? ["c is not computable"] : c.high >= 1 - EPS ? ["the upper bound of c is not below 1.00"] : []),
       ...fpAtMost,
       ...(j.low > EPS ? ["the lower bound of j is above 0"] : []),
@@ -642,8 +708,8 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
       ...gain.map((x) => `on the slice, ${x}`),
       ...(!off?.d
         ? ["off the slice, d is not computable"]
-        : off.d.low <= -R.gain + EPS
-          ? [`off the slice, the lower bound of d is not above -${R.gain * 100} points`]
+        : off.d.low <= -R.margin + EPS
+          ? [`off the slice, the lower bound of d is not above -${R.margin * 100} points`]
           : []),
       ...costAtMost.map((x) => `off the slice, ${x}`),
       ...fpAtMost.map((x) => `off the slice, ${x}`),
@@ -654,6 +720,7 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
   const no = [
     ...open,
     ...rest,
+    ...(e.same ? ["both arms ran the same setup (A/A)"] : []),
     ...(warned ? [`the report has ${many(warned, "warning")}`] : []),
     ...(e.swaps ? [] : inDesign ? [`${inDesign} compared case${inDesign === 1 ? " is" : "s are"} in the design set`] : []),
     ...(e.swaps || o.design || waiver ? [] : ["no design set (--design) and no waiver (--no-design-waiver)"]),
@@ -673,21 +740,31 @@ const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
 const pct = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%`;
 const num = (x: number, n = 2) => x.toFixed(n);
 const signed = (x: number, n = 3) => `${x >= 0 ? "+" : ""}${x.toFixed(n)}`;
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const boot = (groups: number) => `bootstrap over ${many(groups, "PR group")}, seed ${BOOTSTRAP.seed}`;
 // The z value of a two-sided normal interval at each level (docs/eval/grow-set.md 3.1: SE = half-width / z).
 export const Z = { 0.9: 1.645, 0.95: 1.96 } as const;
 
+// The z sum of a one-sided 5% test at 80% power, as bug-set.md section 1 counts it.
+const POWER_Z = 2.49;
+
 // The verdict text. Aggregates only: no case ID, no path, and no finding text. goal: the limits line. off: the cases off the slice of
-// goal target.
-export function reportText(e: Estimates, v: { state: State; why: string }, goal: Goal = "gain", off?: Estimates): string {
+// goal target. optional: VerdictOptions.
+export function reportText(e: Estimates, v: { state: State; why: string }, goal: Goal = "gain", off?: Estimates, optional = false): string {
   const R = VERDICT_RULE;
   const { d, addOn, cost, j } = e;
-  const arm = (x: { repeats: number; runs: number }) => `${many(x.repeats, "repeat")}, ${many(x.runs, "run")}`;
+  const arm = (x: Side) =>
+    `${many(x.repeats, "repeat")}, ${many(x.runs, "run")}${x.perCase ? ` (${x.perCase[0]} to ${x.perCase[1]} per case)` : ""}`;
   const level = e.level ?? 0.9;
   const lv = `${level * 100}% interval`;
+  const factor = (off ?? e).cost.ratio;
   const out = [
     `Verdict: ${v.state}. ${v.why}`,
+    ...(optional
+      ? [
+          `Optional switch, no cost limit: d ${d ? `${pts(d.value)} pts` : "not computable"} at ${factor ? `${num(factor.value)} times the control cost` : "a cost that is not computable"}.`,
+        ]
+      : []),
     `Class ${e.cls}${e.derived && e.derived !== e.cls ? ` (it overrides the derived class ${e.derived})` : ""}. Control: ${arm(e.arms.control)}. Variant: ${arm(e.arms.variant)}. Paired: ${many(e.ids.length, "case")} in ${many(e.groups, "PR group")}.`,
     ...(e.dropped
       ? [`Left out: ${many(e.dropped, "paired case")} with a failed or usage-limit run on an arm. No estimate reads them.`]
@@ -706,6 +783,14 @@ export function reportText(e: Estimates, v: { state: State; why: string }, goal:
     const se = (d.high - d.low) / 2 / Z[level];
     out.push(
       `Information: V = M × SE² = ${num(d.mustFinds * se * se, 3)} (M ${d.mustFinds}, SE ${num(se * 100)} pts from the ${lv}; docs/eval/grow-set.md 3.1).`,
+      ...(se > EPS ? [`Provable gain at 80% power: ${POWER_Z} × SE = ${num(POWER_Z * se * 100, 1)} pts.`] : []),
+    );
+  }
+  if (e.mined) {
+    const { without, unknown } = e.mined;
+    const left = without.map((x) => (x === null ? "no must-find" : `${pts(x)} pts`));
+    out.push(
+      `Mined bugs: d ${pts(e.mined.d)} pts (${many(e.mined.mustFinds, "counted must-find")}). d without each one of ${many(without.length, "mined repository", "mined repositories")}: ${left.join(", ") || "none"}.${unknown ? ` ${many(unknown, "mined case")} without a repository in the ID.` : ""}`,
     );
   }
   const ci = (x: Interval) => `${num(x.value)}, ${lv} ${num(x.low)} to ${num(x.high)}`;
@@ -750,12 +835,13 @@ export function reportText(e: Estimates, v: { state: State; why: string }, goal:
     );
   }
   const g = `+${R.gain * 100} pts`;
+  const cl = optional ? "no limit on c (optional switch)" : `c at most ${R.cost}`;
   out.push(
     {
-      gain: `Limits (measurement.md B3): d at least ${g} with a lower bound above 0, c at most ${R.cost}, j at most +${jLimit}.`,
-      cheaper: `Limits (goal cheaper, C1): the lower bound of d above -${R.gain * 100} pts, the upper bound of c below 1.00, j at most +${jLimit} with a lower bound at most 0.`,
-      target: `Limits (goal target, C3): on the slice, d at least ${g} with a lower bound above 0; off the slice, the lower bound of d above -${R.gain * 100} pts, c at most ${R.cost}, j at most +${jLimit}.`,
-      "trade-off": `Limits (goal trade-off, C4): d at least ${g} with a lower bound above 0, c at most ${R.cost}, j above +${jLimit}.`,
+      gain: `Limits (measurement.md B3): d at least ${g} with a lower bound above 0, ${cl}, j at most +${jLimit}.`,
+      cheaper: `Limits (goal cheaper, C1): the lower bound of d above -${R.margin * 100} pts, the upper bound of c below 1.00, j at most +${jLimit} with a lower bound at most 0.`,
+      target: `Limits (goal target, C3): on the slice, d at least ${g} with a lower bound above 0; off the slice, the lower bound of d above -${R.margin * 100} pts, ${cl}, j at most +${jLimit}.`,
+      "trade-off": `Limits (goal trade-off, C4): d at least ${g} with a lower bound above 0, ${cl}, j above +${jLimit}.`,
     }[goal],
   );
   return out.join("\n");
@@ -805,6 +891,7 @@ export type StoredOptions = {
   final: boolean;
   goal?: Goal;
   slice?: Slice;
+  optional?: boolean;
 };
 // The estimates and the verdict of stored result files: each file is cut to the --cases-from cases before the repeats pool. A file
 // "path#k" keeps repeat k (union.ts armOf). variants: the variants that the variant profile has and the control profile lacks. design:
@@ -834,6 +921,7 @@ export async function storedVerdict(o: StoredOptions) {
     waiver: o.waiver,
     goal: o.goal,
     slice: o.slice,
+    optional: o.optional,
     stored: true,
   });
   return { e: { ...j.e, derived } as Estimates, off: j.off, v: j.v, design, variants };
@@ -865,6 +953,7 @@ export async function main(argv: string[]): Promise<number> {
         "no-design-waiver": { type: "string" },
         goal: { type: "string" },
         slice: { type: "string" },
+        optional: { type: "boolean", default: false },
         final: { type: "boolean" },
       },
     });
@@ -892,8 +981,9 @@ export async function main(argv: string[]): Promise<number> {
       final: values.final === true,
       goal,
       slice,
+      optional: values.optional,
     });
-    console.log(reportText(e, v, goal, off));
+    console.log(reportText(e, v, goal, off, values.optional));
     return 0;
   } catch (e) {
     console.error((e as Error).message);

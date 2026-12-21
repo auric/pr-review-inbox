@@ -26,6 +26,7 @@ import {
   parseGoals,
   parseMeasure,
   planRefusal,
+  runFiles,
   type Saved,
   type Step,
   type Swap,
@@ -33,20 +34,23 @@ import {
   subsetIds,
   swapLimit,
 } from "../../scripts/eval/measure";
-import { callsDir, evalProfile, parseOptions, replayRefusal } from "../../scripts/eval/run";
-import { type CaseRun, type EvalCaseInfo, type EvalResult, groupBootstrap, keptRun } from "../../scripts/eval/score";
+import { callsDir, evalProfile, parseOptions, replayRefusal, main as runMain } from "../../scripts/eval/run";
+import { type CaseRun, type EvalCaseInfo, type EvalResult, groupBootstrap, keptRun, LOCAL_TOLERANCE } from "../../scripts/eval/score";
 import {
   chosenClass,
   classOf,
   type Estimates,
   estimate,
   MIN_GROUPS,
+  pool,
   profileChanges,
   reportText,
   storedClass,
   verdictOf,
 } from "../../scripts/eval/verdict";
+import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, promptVersion, verifierEffort } from "../../src/server/review/catalog";
+import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { readRecords } from "../support/fake-claude";
 import { claudeStream } from "../support/review-fixture";
 import { makeNaturalSet, type NaturalSet } from "../support/seed-fixture";
@@ -222,6 +226,10 @@ type Script = {
   verdict?: Deps["verdict"];
   // Each step prints a case ID, as a leak would.
   leak?: boolean;
+  // The run files that differ from the commit of the stored control. Default: none.
+  changed?: string[] | null;
+  // A new result takes its header and its cases from this one.
+  like?: EvalResult;
 };
 // Stand-ins of run.ts main and label.ts main. The run stand-in parses the arguments with run.ts parseOptions, writes a synthetic
 // result, and keeps the kept runs on --resume, as run.ts does.
@@ -257,6 +265,8 @@ function standIns(s: Script = {}) {
         mkdirSync(callsDir(join(p.out, "x.json")), { recursive: true });
         file = join(p.out, "2026-12-02T00-00-00-000Z-abc123.json");
         r = synth(list, variants, p.repeat);
+        if (s.like)
+          r = { ...s.like, createdAt: r.createdAt, repeat: p.repeat, cases: s.like.cases.filter((c) => list.includes(c.id)), runs: [] };
         // As run.ts evalProfile and its requested field: the model and verifier flags reach the profile, and a replay names its recording.
         const verifier = { ...(p.verifierModel && { model: p.verifierModel }), ...(p.verifierEffort && { effort: p.verifierEffort }) };
         r.profile = { ...r.profile, ...(p.model && { model: p.model }), ...(Object.keys(verifier).length && { verifier }) };
@@ -286,10 +296,12 @@ function standIns(s: Script = {}) {
     },
     check: async () => ({ ok: true, version: s.version?.() ?? "2.1.300" }),
     checkout: async () => s.checkout?.() ?? { commit: "abc123", dirty: false },
+    changed: async () => (s.changed === undefined ? [] : s.changed),
     verdict: s.verdict ?? DEPS.verdict,
   };
   return { deps, calls };
 }
+const argvAfter = (a: string[], flag: string) => a[a.indexOf(flag) + 1] as string;
 const runs = (calls: Call[]) => calls.filter((c) => c.kind === "run");
 const argv = (results: string, arms: string, more: string[] = []) => [
   "--arms",
@@ -671,7 +683,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
     const fail = async () => {
       throw new Error("The dry run started a step.");
     };
-    const deps: Deps = { run: fail, label: fail, check: fail, checkout: fail, verdict: DEPS.verdict };
+    const deps: Deps = { run: fail, label: fail, check: fail, checkout: fail, changed: fail, verdict: DEPS.verdict };
     const host = caseFile("dry-host", [nat.host]);
     const { code, text } = await capture(() =>
       main(["--arms", `what-else@out:${host},obligations@all,show-unsure@in:${host}`, "--blocks", "2", "--results", results], deps),
@@ -761,7 +773,7 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
         ["what-else@in", "addon", 1],
       ]);
       expect(plan.arms[3]?.cases).toBe(casesHash([nat.host]));
-      expect(plan.rule).toEqual({ gain: 0.04, cost: 1.4, judgeFp: { replay: 0.05, full: 0.07 } });
+      expect(plan.rule).toEqual({ gain: 0.03, margin: 0.04, cost: 1.4, judgeFp: { replay: 0.05, full: 0.07 } });
       for (const f of ["plan.json", "state.json"]) {
         const t = readFileSync(join(results, f), "utf8");
         noCaseId(t);
@@ -1365,6 +1377,355 @@ describe("the wave with stand-ins of run.ts and eval:label", () => {
   );
 });
 
+// The arguments of a wave with a stored control.
+const cmd = (results: string, blocks: number, more: string[]) => [
+  ...["--blocks", String(blocks), "--model", "opus", "--results", results],
+  ...more,
+  ...runner,
+];
+
+// docs/plans/review-v2/bug-set.md WP-BS4.
+describe("a stored control (--control and --extend)", () => {
+  const BUG = {
+    id: "B1",
+    path: "zebra/g.ts",
+    side: "new" as const,
+    lines: [10, 10] as [number, number],
+    severityMin: "major" as const,
+    module: "core" as const,
+    note: "n",
+  };
+  // A finished control of the natural set, with the header that run.ts writes. The first case holds the only counted must-find.
+  function stored(repeat = 2, list = ids, o: Partial<EvalResult> = {}): EvalResult {
+    const p = parseOptions(["--set", "local", "--model", "opus", "--effort", "medium"]);
+    if ("error" in p) throw new Error(p.error);
+    const e = evalProfile(p);
+    if ("error" in e) throw new Error(e.error);
+    const { profile } = e;
+    return {
+      ...synth(list, [], repeat),
+      promptVersion: promptVersion(profile),
+      profileVersion: PROFILES_VERSION,
+      profile: { ...profile, revision: profileRevision(profile) } as unknown as EvalResult["profile"],
+      volume: profile.volume ?? null,
+      tolerance: LOCAL_TOLERANCE,
+      requested: {
+        model: "opus",
+        effort: "medium",
+        verifier: profile.verifier.mode,
+        verifierEffort: verifierEffort(profile),
+        ...(profile.verifier.model && { verifierModel: profile.verifier.model }),
+        reviewerMode: profile.reviewer.mode,
+        recheck: RECHECK_POSTED,
+      },
+      cases: list.map((id) => ({ ...info(id), bugs: id === ids[0] ? [BUG] : [] })),
+      runs: Array.from({ length: repeat }, (_, k) => list.map((id) => caseRun(id, k + 1, 1, false))).flat(),
+      ...o,
+    };
+  }
+  const save = (name: string, r: EvalResult) => {
+    const f = join(folder(name), "x.json");
+    mkdirSync(dirname(f));
+    writeFileSync(f, JSON.stringify(r));
+    return f;
+  };
+  test(
+    "--extend adds runs on the cases with a counted must-find only; a usage limit resumes; no old run runs again",
+    async () => {
+      const control = save("control", stored());
+      const bytes = readFileSync(control, "utf8");
+      const results = folder("extend");
+      const args = cmd(results, 4, ["--control", control, "--extend"]);
+      const s1 = standIns({ like: stored(), limit: (c) => c.repeat === 3 });
+      const first = await capture(() => main(args, s1.deps));
+      expect(first.code).toBe(3);
+      expect(first.text).toContain("The usage limit is reached: control, block 3, step run. The state is saved.");
+      expect(steps(results)).toEqual({ control: "running(3)" });
+      const s2 = standIns();
+      const second = await capture(() => main(args, s2.deps));
+      expect(second.code).toBe(0);
+      expect(steps(results)).toEqual({ control: "final(done, block 4)" });
+      const calls = [...runs(s1.calls), ...runs(s2.calls)];
+      expect(calls.map((c) => [c.part, c.repeat, c.cases])).toEqual([1, 2, 3, 3, 4].map((k) => ["control", k, 1]));
+      expect(calls.every((c) => c.variants?.length === 0 && c.replay === null)).toBe(true);
+      const more = read(fileIn(join(results, "control")));
+      expect(more.runs.map((x) => [x.case, x.repeat, x.status])).toEqual([1, 2, 3, 4].map((k) => [ids[0] as string, k, "completed"]));
+      // The kept runs of blocks 1 and 2 come from the first command.
+      expect(more.runs.map((x) => x.startedAt)).toEqual([1, 2, 1, 2]);
+      expect(readFileSync(control, "utf8")).toBe(bytes);
+      noCaseId(first.text + second.text + readFileSync(join(results, "plan.json"), "utf8"));
+      // The control has 6 runs of the counted case and 2 of the other.
+      const all = pool([{ r: read(control) }, { r: more }]).r;
+      expect(ids.map((id) => all.runs.filter((x) => x.case === id).length)).toEqual([6, 2]);
+      const dry = await capture(() =>
+        main(["--blocks", "4", "--results", folder("extend-dry"), "--control", control, "--extend"], s2.deps),
+      );
+      expect(dry.text).toContain("Control: 4 more runs on 1 case with a counted must-find. The stored control has 2 cases.");
+      expect(dry.text).toContain("Runs per block: 1 (control 1). Total runs: 4 at most.");
+      noCaseId(dry.text);
+    },
+    SLOW,
+  );
+
+  test(
+    "an optional arm runs 4 blocks against the pooled stored control: no control run, unequal runs per case, and no cost stop",
+    async () => {
+      const files = [save("control", stored()), save("more", stored(4, [ids[0] as string]))];
+      const results = folder("arm");
+      const args = (more: string[], control = files.join(",")) =>
+        cmd(results, 4, ["--arms", "architecture@all", "--control", control, ...more]);
+      const seen: unknown[] = [];
+      const s = standIns({
+        like: stored(),
+        limit: (c) => c.repeat === 3,
+        verdict: (c, v, cls, o) => {
+          const per = (r: EvalResult) => ids.map((id) => r.runs.filter((x) => x.case === id).length);
+          seen.push([per(c.r), per(v.r), cls, o.optional, o.block]);
+          return DEPS.verdict(c, v, cls, o);
+        },
+      });
+      expect((await capture(() => main(args(["--optional", "1"]), s.deps))).code).toBe(3);
+      expect(s.calls.map((c) => `${c.kind} ${c.part}#${c.repeat ?? ""}`)).toEqual([
+        "run arm1-architecture#1",
+        // Block 1 labels each file of the control.
+        `label ${basename(dirname(files[0] as string))}#`,
+        `label ${basename(dirname(files[1] as string))}#`,
+        "label arm1-architecture#",
+        "run arm1-architecture#2",
+        "label arm1-architecture#",
+        "run arm1-architecture#3",
+      ]);
+      const block = (b: number) => ({ b, blocks: 4, finalLevel: 0.9, control: 6 });
+      expect(seen).toEqual([1, 2].map((b) => [[6, 2], [b, b], "arms", true, block(b)]));
+      const plan = read<Plan>(join(results, "plan.json"));
+      expect(plan.arms[0]?.optional).toBe(true);
+      expect(plan.stored).toMatch(/^[0-9a-f]{64}$/);
+      // The statement and the control are fixed before block 1.
+      const change = async (a: string[]) => (await capture(() => main(a, standIns().deps))).text;
+      expect(await change(args([]))).toContain(
+        "ran arm 1 with goal gain as an optional switch and swaps none, but this command has goal gain and",
+      );
+      expect(await change(args(["--optional", "1"], files[0]))).toContain("Refused: the wave in this folder ran another stored control.");
+      expect(existsSync(join(results, "control"))).toBe(false);
+      const s2 = standIns({ like: stored() });
+      const end = await capture(() => main(args(["--optional", "1"]), s2.deps));
+      expect(end.code).toBe(0);
+      expect(steps(results)).toEqual({ control: "final(done, block 4)", arm1: "final(not-measured, block 4)" });
+      expect(end.text).toContain("Control: 6 repeats, 8 runs (2 to 6 per case). Variant: 4 repeats, 8 runs.");
+      expect(end.text).toContain("Optional switch, no cost limit:");
+      noCaseId(end.text);
+    },
+    SLOW,
+  );
+
+  test("the refusals: each setting of the stored control that differs, before any run and with a clear text", async () => {
+    const base = ["--arms", "architecture@all"];
+    const refused = async (r: EvalResult, want: string, o: { more?: string[]; script?: Script; blocks?: number } = {}) => {
+      const results = folder("refused");
+      const s = standIns({ like: stored(), ...o.script });
+      const { code, text } = await capture(() =>
+        main(cmd(results, o.blocks ?? 2, [...(o.more ?? base), "--control", save("control", r)]), s.deps),
+      );
+      expect(text).toContain(want);
+      expect(code).toBe(2);
+      expect(s.calls).toEqual([]);
+      expect(existsSync(results)).toBe(false);
+      noCaseId(text);
+    };
+    const version = stored().promptVersion;
+    await refused(
+      stored(2, ids, { promptVersion: "2.1" }),
+      `Refused: the stored control ran prompt version 2.1, but this run has ${version}.`,
+    );
+    await refused(
+      stored(2, ids, { profile: { ...stored().profile, revision: "0123456789abcdef" } }),
+      "Refused: the stored control ran profile revision 0123456789ab, but this run has",
+    );
+    await refused(stored(), "Refused: the stored control ran --effort medium, but this command has --effort high.", {
+      more: [...base, "--effort", "high"],
+    });
+    await refused(
+      stored(2, ids, {
+        requested: { ...stored().requested, model: "claude-old", effort: "medium" },
+        runs: stored().runs.map((x) => ({ ...x, model: "claude-old" })),
+      }),
+      "Refused: the stored control ran model claude-old, but this command has --model opus.",
+    );
+    await refused(
+      stored(2, ids, { fingerprint: "f".repeat(64) }),
+      "Refused: the stored control ran set fingerprint ffffffffffff, but this run has",
+    );
+    await refused(
+      stored(2, ids, { requested: { ...(stored().requested as object), notes: true } as EvalResult["requested"] }),
+      "ran requested notes true",
+    );
+    await refused(stored(2, ids, { unsureShown: true }), "Refused: the stored control is a rescored file.");
+    await refused({ ...stored(), runs: stored().runs.slice(1) }, "Refused: the stored control is not finished: 3 of 4 runs are done.");
+    // The CLI version and the code, which the dry run does not check.
+    await refused(stored(), "Refused: the stored control ran CLI 2.1.300, but this CLI is 2.1.301.", {
+      script: { version: () => "2.1.301" },
+    });
+    await refused(
+      stored(),
+      "Refused: the stored control ran at commit abc123, and 2 files that a review run executes differ in this checkout: src/a.ts, src/b.ts.",
+      { script: { changed: ["src/a.ts", "src/b.ts"] } },
+    );
+    await refused(stored(), "Refused: the stored control ran at commit abc123, which this repository does not have.", {
+      script: { changed: null },
+    });
+    await refused(stored(2, ids, { dirty: true }), "Refused: the stored control ran at commit abc123 with uncommitted changes.");
+    // The arms.
+    await refused(stored(2, ids.slice(0, 1)), "Refused: arm 1 architecture@all has 1 case without a run in the stored control.");
+    await refused(stored(), "goal cheaper needs a control of the same wave (C1).", { more: ["--arms", "@all", "--goal", "1=cheaper"] });
+    await refused(stored(), "only a variant can be an optional switch.", { more: ["--arms", "@all", "--optional", "1"] });
+    await refused(
+      stored(),
+      "Refused: arm 1 obligations@all replays the first stored control file, which has 2 repeats. Give --blocks 2 or less.",
+      {
+        more: ["--arms", "obligations@all"],
+        blocks: 3,
+      },
+    );
+    await refused(stored(2, ids, { cases: ids.map(info) }), "Refused: the stored control has no case with a counted must-find.", {
+      more: ["--extend"],
+    });
+  });
+
+  test(
+    "--control-range: a written reason lets an arm run when the code differs, and plan.json and the output keep it",
+    async () => {
+      const results = folder("range");
+      const args = cmd(results, 1, [
+        ...["--arms", "architecture@all", "--control", save("control", stored())],
+        ...["--control-range", "Only a new variant."],
+      ]);
+      const { code, text } = await capture(() => main(args, standIns({ like: stored(), changed: ["src/a.ts"] }).deps));
+      expect(code).toBe(0);
+      expect(text).toContain(
+        "Note: the stored control ran at commit abc123, and 1 file that a review run executes differs in this checkout: src/a.ts. Reason to compare: Only a new variant.",
+      );
+      expect(read<Plan>(join(results, "plan.json")).range).toBe("Only a new variant.");
+    },
+    SLOW,
+  );
+
+  test(
+    "an arm that ran another model than the stored control stops after its first run step",
+    async () => {
+      const like = stored();
+      const s = standIns({ like });
+      const run = s.deps.run;
+      s.deps.run = async (a) => {
+        const code = await run(a);
+        const f = fileIn(argvAfter(a, "--out"));
+        writeFileSync(f, JSON.stringify({ ...read(f), runs: read(f).runs.map((x) => ({ ...x, model: "claude-next" })) }));
+        return code;
+      };
+      const { code, text } = await capture(() =>
+        main(cmd(folder("model"), 2, ["--arms", "architecture@all", "--control", save("control", like)]), s.deps),
+      );
+      expect(code).toBe(2);
+      expect(text).toContain("Refused: arm 1 architecture@all ran model claude-next, but the stored control ran opus.");
+      expect(runs(s.calls)).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "a replay arm and a rescore arm read the first stored file, repeat by repeat",
+    async () => {
+      const first = save("control", stored());
+      const files = [first, save("more", stored(4, [ids[0] as string]))].join(",");
+      const seen: unknown[] = [];
+      const s = standIns({
+        like: stored(),
+        verdict: (c, v, cls, o) => {
+          seen.push([cls, c.r.runs.length, v.r.runs.length, o.block?.control]);
+          return DEPS.verdict(c, v, cls, o);
+        },
+      });
+      const results = folder("replay-stored");
+      const { code } = await capture(() =>
+        main(cmd(results, 2, ["--arms", "obligations@all,show-unsure@all", "--control", files]), s.deps),
+      );
+      expect(code).toBe(0);
+      expect(runs(s.calls).map((c) => [c.part, c.repeat, c.replay])).toEqual([
+        ["arm1-obligations", 1, first],
+        ["arm1-obligations", 2, first],
+      ]);
+      expect(read(join(results, "arm2-show-unsure", "rescore.json")).runs).toHaveLength(4);
+      expect(seen).toEqual([
+        ["replay", 2, 2, undefined],
+        ["rescore", 2, 2, undefined],
+        ["replay", 4, 4, undefined],
+        ["rescore", 4, 4, undefined],
+      ]);
+    },
+    SLOW,
+  );
+
+  test("C5 with a stored control: SE_B reads the runs per must-find of the control", async () => {
+    const hit = { group: "main", verdict: "confirmed", severity: "major", path: BUG.path, side: "new", line: 10, lineEnd: 10 };
+    const items = [hit] as unknown as CaseRun["items"];
+    const r = stored(2, ids, { cases: ids.map((id) => ({ ...info(id), bugs: [BUG, { ...BUG, id: "B2", lines: [90, 90] }] })) });
+    r.runs = r.runs.map((x) => ((x.case === ids[0]) === (x.repeat === 1) ? { ...x, items } : x));
+    const control = save("control", r);
+    const more = save("more", { ...stored(4, [ids[0] as string]), cases: r.cases.slice(0, 1) });
+    const cut = (k: number) => ({ r: { ...r, runs: r.runs.filter((x) => x.repeat === k) } });
+    const d = estimate(cut(1), cut(2), "arms").d;
+    if (!d) throw new Error("no d");
+    const v = d.mustFinds * ((d.high - d.low) / 3.29) ** 2;
+    // Two must-finds have 6 control runs, and two have 2: the mean of 1/6 and 1/2 is 1/3, so 3 runs.
+    const half = 1.645 * Math.sqrt((v * (1 / 3 + 1 / 4)) / (2 * 4));
+    const { text } = await capture(() =>
+      main(
+        [
+          "--arms",
+          "architecture@all",
+          "--blocks",
+          "4",
+          "--results",
+          folder("power"),
+          "--control",
+          `${control},${more}`,
+          "--v-from",
+          control,
+        ],
+        standIns().deps,
+      ),
+    );
+    expect(text).toContain(`M 4, 4 blocks against 3.0 control runs: 1.645 × SE_B = ${(half * 100).toFixed(1)} pts.`);
+  });
+
+  test("the options of a stored control, and the files that a review run executes", async () => {
+    const error = (...a: string[]) => {
+      const o = parseMeasure(["--blocks", "2", "--results", "r", ...a]);
+      return "error" in o ? o.error : null;
+    };
+    expect(error("--extend")).toBe("--extend needs --control and takes no --arms.");
+    expect(error("--extend", "--control", "a.json", "--arms", "architecture@all")).toBe("--extend needs --control and takes no --arms.");
+    expect(error("--control", "a.json")).toBe("--arms, --blocks, and --results are required.");
+    expect(error("--arms", "architecture@all", "--control", "a.json,a.json")).toBe("--control names a file more than once.");
+    expect(error("--arms", "architecture@all", "--control-range", "x")).toBe("--control-range needs a reason and --control.");
+    expect(error("--arms", "architecture@all", "--control", "a.json", "--control-range", " ")).toBe(
+      "--control-range needs a reason and --control.",
+    );
+    expect(error("--arms", "architecture@all", "--optional", "2")).toBe("--optional 2: give the arm number 1 to 1.");
+    expect(parseMeasure(["--blocks", "2", "--results", "r", "--arms", "architecture@all,handoff@all", "--optional", "2"])).toMatchObject({
+      optional: [false, true],
+      control: [],
+      extend: false,
+    });
+    const files = await runFiles();
+    for (const f of ["scripts/eval/run.ts", "src/server/review/catalog.ts", "src/server/review/jobs.ts", "bun.lock"])
+      expect(files).toContain(f);
+    // The tools that only read the results: a change of them keeps a stored control.
+    for (const f of ["scripts/eval/measure.ts", "scripts/eval/verdict.ts", "scripts/eval/label.ts"]) expect(files).not.toContain(f);
+    expect(await DEPS.changed("0000000000000000")).toBeNull();
+    expect(await DEPS.changed("unknown")).toBeNull();
+  });
+});
+
 // Every file under dir with its size and time, by path.
 function snapshot(dir: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -1446,6 +1807,52 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
       expect(readRecords(join(TMP, "calls.jsonl")).length).toBeGreaterThan(0);
       noCaseId(text);
       for (const f of ["plan.json", "state.json"]) noCaseId(readFileSync(join(results, f), "utf8"));
+    },
+    SLOW,
+  );
+});
+
+// The last test of the file: the wave above counts the calls of the fake CLI.
+describe("a stored control of a real run", () => {
+  test(
+    "the real run.ts and the fake CLI: its control result passes the check, --extend adds a file, and an arm runs against both",
+    async () => {
+      const control = folder("real-control");
+      const base = ["--set", "local", "--cases", ids.join(","), "--repeat", "1", "--model", "opus", "--effort", "medium", "--out", control];
+      expect((await capture(() => runMain([...base, "--ordinals", ...runner]))).code).toBe(0);
+      // run.ts sets these for its own process.
+      for (const [k, v] of savedEnv) if (k !== "REVIEW_LOOP_EVAL_LOCAL" && v === undefined) delete process.env[k];
+      const deps: Deps = {
+        ...DEPS,
+        label: async () => 0,
+        checkout: async () => ({ commit: "abc123", dirty: false }),
+        changed: async () => [],
+      };
+      // This checkout can have uncommitted changes, and the check refuses a control with them.
+      const clean = (file: string) => {
+        const r = read(file);
+        writeFileSync(
+          file,
+          JSON.stringify({ ...r, commit: "abc123", dirty: false, resumes: r.resumes?.map((x) => ({ ...x, dirty: false })) }),
+        );
+        return file;
+      };
+      const f = clean(fileIn(control));
+      const counted = read(f).cases.filter((c) => c.bugs.length).length;
+      expect(counted).toBeGreaterThan(0);
+      const extra = folder("real-extend");
+      const ext = await capture(() => main(cmd(extra, 2, ["--control", f, "--extend"]), deps));
+      expect(ext.text).not.toContain("Refused");
+      expect(ext.code).toBe(0);
+      const more = clean(fileIn(join(extra, "control")));
+      expect(read(more).runs.map((x) => `#${x.repeat} ${x.status}`)).toHaveLength(2 * counted);
+      const results = folder("real-arm");
+      const arm = await capture(() => main(cmd(results, 1, ["--arms", "spec-focus@all", "--control", `${f},${more}`]), deps));
+      expect(arm.text).not.toContain("Refused");
+      expect(arm.code).toBe(0);
+      expect(arm.text).toContain(`Control: 3 repeats, ${ids.length + 2 * counted} runs`);
+      expect(steps(results)).toEqual({ control: "final(done, block 1)", arm1: "final(not-measured, block 1)" });
+      noCaseId(ext.text + arm.text);
     },
     SLOW,
   );

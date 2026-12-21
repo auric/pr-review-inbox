@@ -45,7 +45,15 @@ The class comes from code, not from a per-variant choice.
 - The environment is `REVIEW_LOOP_EVAL_LOCAL=<frozen set folder>` and `CLAUDE_CONFIG_DIR=<run account folder>`. The result records only authMethod and the CLI version.
 - Case subsets come from a stored result file: `in:<result.json>`, `out:<result.json>` (holdout), `large` (case field), or `all`. No case ID goes into the repo.
 - The estimators pair by case ID in memory, so labels keep working and no fingerprint cut is needed.
-- The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with stored runs.
+- The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with other files in the results folder.
+- `--control <c.json>[,<more.json>]` compares the arms with stored control runs, and no new control run starts (bug-set.md WP-BS4). plan.json keeps the hash of the files.
+- A stored control must have the same set, prompt version, profile, model, effort, and CLI version. The command names the first one that differs and stops before any run.
+- The files that a review run executes must also be the same: the imports of run.ts and `bun.lock`. A change of a tool that only reads results does not count.
+- `--control-range "<reason>"` lets a control count when those files differ. Give the reason why the control prompt and the control path did not change. The output and plan.json keep it.
+- A stored control must be finished, and it covers all cases of each arm. A replay or rescore arm uses the first file only. Goal cheaper refuses a stored control (C1).
+- `--control <c.json> --extend` runs no arm. Each block adds one control run on each case with a counted must-find, in a new result file. The old file does not change.
+- Control and arm can have unequal runs, also per case, for example 6 and 2. d uses the hit rate of each must-find, and c and j use the mean of each case. So a case with more runs has no more weight.
+- `--optional <n>` says that arm n is an optional switch (B3). plan.json keeps it, and a later block refuses a change of it.
 - `plan.json` keeps the goal of each arm: gain (default), cheaper, target, or trade-off (`--goal <n>=<goal>`, C0.1). A later block refuses a change of it. A plan.json without the field reads as gain.
 - A swap arm is `@<subset>`: the shipped profile without a variant. Its model or effort swaps use run.ts flags (`--swap <n>=<flag>:<value>`, goal gain or cheaper). plan.json keeps them, and its runs apply them (C2).
 - A swap arm with only verifier swaps, or with no swap, replays the finder calls of the control. run.ts `finderChange` shows that the verifier model and effort reach only the verify call.
@@ -62,18 +70,30 @@ d is the recall delta, c the cost ratio, j the judge fp delta, each with a 90% i
 
 | State | Condition |
 |---|---|
-| fail-cost | lower bound of c above 1.4 |
+| fail-cost | lower bound of c above 1.4; never for an optional switch |
 | fail-fp | lower bound of j above 0.07 (replay: 0.05) |
 | harm | upper bound of d below 0 |
-| no-gain | upper bound of d below +4 |
-| pass | at the planned final block, on cases outside the 10-case subset: d at least +4, lower bound above 0, c at most 1.4, j within its limit |
+| no-gain | upper bound of d below +3 |
+| pass | at the planned final block, on cases outside the 10-case subset: d at least +3, lower bound above 0, c at most 1.4 (no limit for an optional switch), j within its limit, and the mined rule |
 | equal-cheaper | goal cheaper, at the final block: lower bound of d above −4, upper bound of c below 1.00, j at most L, lower bound of j at most 0 (C1) |
-| target | goal target, at the final block: on the slice, d at least +4 with a lower bound above 0; off the slice, lower bound of d above −4, c at most 1.4, j at most L (C3) |
-| trade-off | goal trade-off, at the final block: d at least +4, lower bound above 0, c at most 1.4, j above L; the text gives ρ (C4) |
+| target | goal target, at the final block: on the slice, d at least +3 with a lower bound above 0; off the slice, lower bound of d above −4, c at most 1.4, j at most L (C3) |
+| trade-off | goal trade-off, at the final block: d at least +3, lower bound above 0, c at most 1.4, j above L; the text gives ρ (C4) |
 | inconclusive | all other results; the text gives d, its interval, and c |
 | not-measured | with a reason |
 
 Stops after a block apply only to the four fail states and to the futility rule. A pass, equal-cheaper, target, or trade-off is never declared early, and block counts are fixed.
+
+Pass rule (user decision 2026-12-22, bug-set.md section 4, WP-BS3):
+
+- The gain floor is +3 points, before +4. It applies to pass, target, trade-off, no-gain, and the futility T of gain.
+- The −4 margins of equal-cheaper, target off the slice, and the futility T of cheaper are loss limits. They do not follow the floor, and they stay.
+- The 6 points of `--v-from` (C5) and the ±4 points of the A/A check (B8) stay too. Each is a limit of its own.
+- An optional switch has no cost limit. Its report gives c beside d. The caller states it with `--optional`. Without the statement, the arm is a change of the default, and the limit of 1.4 applies.
+- Mined rule: it applies when the compared cases include counted must-finds of the source "mined". Then d of the mined bugs must be at least 0, and d must stay above 0 without each one mined repository.
+- The repository comes from the case ID of a mined case. A mined case without it blocks a pass.
+- Two arms with the same setup (A/A) never give a pass or a trade-off.
+- The report gives the provable gain: 2.49 × SE, the gain that a wave of this size shows with 80% power.
+- A state in `src/shared/verdicts.json` does not change until `record` writes it again.
 
 Goals (user decision 2026-12-18, research/eval-suite-code-review-2026-12-18.md C1 to C5, WP-M5). L is the j limit: 0.05 for a replay, else 0.07.
 
@@ -87,7 +107,8 @@ Goals (user decision 2026-12-18, research/eval-suite-code-review-2026-12-18.md C
 - Target and trade-off need a variant. They keep the design rule of a pass.
 - Futility (C5): before the final block, goals gain and cheaper stop as inconclusive with the mark "stopped for futility at block b".
 - The stop holds when d < T − 1.2816 × SE_b × sqrt(b × (B − b)) / B. SE_b is the width of d over 2z at its level.
-- SE_B = SE_b × sqrt(b / B). T is max(+4, z × SE_B) for gain and −4 + z × SE_B for cheaper, with z of the final level.
+- SE_B = SE_b × sqrt(b / B). T is max(+3, z × SE_B) for gain and −4 + z × SE_B for cheaper, with z of the final level.
+- With a stored control of n runs per must-find (harmonic mean), only the arm gets new runs. SE_b then falls with sqrt(1/n + 1/b), and only the arm part of the spread is open.
 - A zero-width range of d never stops for futility, as for no-gain. An open C0 count never stops it either.
 - record stores the goal, the slice, the futility block, and the level of a stop before the final block. It does not record a swap arm.
 
@@ -110,6 +131,8 @@ Preconditions (user decision 2026-12-18, research/eval-suite-code-review-2026-12
 ### B4. Repo items
 
 - `bun run eval:measure -- --arms what-else@out:<p10.json>,handoff@large --blocks 2 --model <id> --results <folder> --real` runs the wave. Without `--real` it prints the plan and the open label work.
+- `eval:measure -- --control <c.json> --extend --blocks 4 --results <folder> --real` adds 4 control runs on the cases with a counted must-find.
+- `eval:measure -- --control <c.json>,<more.json> --arms <variant>@all --optional 1 --blocks 4 --results <folder> --real` runs an optional arm against the stored control.
 - `eval:measure -- verdict <control.json> <variant.json>...` gives an offline verdict from stored files, with pooled repeats.
 - `eval:measure -- record <results folder>` runs offline. It updates `src/shared/verdicts.json`, appends an aggregate section to `docs/eval/results.md`, and rewrites a generated block in `review-ledger.md`.
 - A paid run writes only to its results folder.
@@ -157,6 +180,7 @@ Preconditions (user decision 2026-12-18, research/eval-suite-code-review-2026-12
 - Without `--design`, a pass needs a written `--no-design-waiver` reason (B3).
 - Stored control: reuse it across arms only with the same model, effort, profile revision, and prompt version. `pool` refuses a mismatch. The truth of the common cases must be the same.
 - The CLI version must be the same too. The verdict report prints the CLI versions of each arm and warns when the compared runs ran more than one version.
+- `eval:measure -- --control` checks these conditions before a wave (B2).
 - Rolling control (grow-set.md 6.1 and stage 4): with each arm, run 1 fresh control repeat and 2 arm repeats. Pool the fresh repeat with the stored control repeats.
 - A/A check before each pool: `bun run eval:measure -- verdict <stored> <fresh> --class arms`. If the 90% interval of d leaves 0, or d is beyond ±4 points, drop the stored repeats.
 - First paid check (grow-set.md 6.1, Q4 A): at least 150 counted holdout must-finds in at least 45 PR groups. After it, use a stored control of 3 to 4 repeats.
@@ -222,7 +246,7 @@ bun run eval:compare -- <probe-base result.json> <probe-obligations result.json>
 
 Risks:
 - The 10-case subset is the design set of what-else, verify-scope, and spec-focus. A pass there is biased, so step 5 uses the holdout.
-- Finder-changing arms cannot show +4 points at any payable size. The 41-case half-width is 7.2 points at 2 against 2 repeats.
+- Finder-changing arms cannot show +4 points (the floor before 2026-12-22) at any payable size on the 41 cases. The 41-case half-width is 7.2 points at 2 against 2 repeats.
 - A wave takes days, so a CLI update between blocks is possible. The block order limits its effect.
 
 Questions for the user:

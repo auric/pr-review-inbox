@@ -432,7 +432,12 @@ const FINAL = { final: true, design: new Set<string>() };
 
 describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
   test("the limits come from one constant, and the judge fp limits are those of the noise rule", () => {
-    expect(VERDICT_RULE).toEqual({ gain: 0.04, cost: 1.4, judgeFp: { replay: NOISE_RULE.replay.judgeFp, full: NOISE_RULE.full.judgeFp } });
+    expect(VERDICT_RULE).toEqual({
+      gain: 0.03,
+      margin: 0.04,
+      cost: 1.4,
+      judgeFp: { replay: NOISE_RULE.replay.judgeFp, full: NOISE_RULE.full.judgeFp },
+    });
   });
 
   test("pass: at the final block, outside the design set, with every condition", () => {
@@ -458,9 +463,10 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
     expect(verdictOf(est({ d }), FINAL).state).toBe("harm");
   });
 
-  test("no-gain: the upper bound of d is below +4 points", () => {
-    const d = { value: 0.01, low: -0.02, high: 0.03, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
+  test("no-gain: the upper bound of d is below the gain floor of +3 points", () => {
+    const d = { value: 0.01, low: -0.02, high: 0.0299, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     expect(verdictOf(est({ d }), FINAL).state).toBe("no-gain");
+    expect(verdictOf(est({ d: { ...d, high: 0.03 } }), FINAL).state).toBe("inconclusive");
   });
 
   test("a zero-width range of d never gives no-gain (user decision 2026-12-04)", () => {
@@ -472,10 +478,10 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
   });
 
   test("inconclusive: the interval of d spans the rule, and the text names each open condition", () => {
-    const d = { value: 0.03, low: -0.02, high: 0.08, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
+    const d = { value: 0.0299, low: -0.02, high: 0.08, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
     expect(verdictOf(est({ d }), FINAL)).toEqual({
       state: "inconclusive",
-      why: "No pass: d is below +4 points; the lower bound of d is not above 0.",
+      why: "No pass: d is below +3 points; the lower bound of d is not above 0.",
     });
     const noCost = verdictOf(est({ cost: { ratio: null, cases: 0, skipped: 2 } }), FINAL);
     expect(noCost).toEqual({ state: "inconclusive", why: "No pass: c is not computable." });
@@ -517,8 +523,8 @@ describe("verdictOf (measurement.md B3, user decision 2026-12-01)", () => {
       [{ d: d(0.06, 0.01, 0.1) }, "No pass: the bootstrap has 16 PR groups, fewer than 17."],
       [{ d: d(-0.05, -0.09, -0.01) }, "The upper bound of d is below 0. No decisive state: the bootstrap has 16 PR groups, fewer than 17."],
       [
-        { d: d(0.01, -0.02, 0.03) },
-        "The upper bound of d is below +4 points. No decisive state: the bootstrap has 16 PR groups, fewer than 17.",
+        { d: d(0.01, -0.02, 0.029) },
+        "The upper bound of d is below +3 points. No decisive state: the bootstrap has 16 PR groups, fewer than 17.",
       ],
       [
         { d: d(0.06, 0.01, 0.1), j },
@@ -1051,8 +1057,8 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
       why: "All target conditions hold at the planned final block. The design rule is waived: a test.",
     });
     const table: [Partial<Estimates>, Partial<Estimates>, State][] = [
-      [{ d: dv(0.04, 0.01, 0.1) }, {}, "target"],
-      [{ d: dv(0.0399, 0.01, 0.1) }, {}, "inconclusive"],
+      [{ d: dv(0.03, 0.01, 0.1) }, {}, "target"],
+      [{ d: dv(0.0299, 0.01, 0.1) }, {}, "inconclusive"],
       [{ d: dv(0.06, 0.0001, 0.1) }, {}, "target"],
       [{ d: dv(0.06, 0, 0.1) }, {}, "inconclusive"],
       [{}, { d: dv(0, -0.0399, 0.03, 5) }, "target"],
@@ -1066,12 +1072,12 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
       [{}, { d: dv(-0.05, -0.09, -0.001, 5) }, "harm"],
       // C0 counts read the slice: its bootstrap needs MIN_GROUPS PR groups.
       [{ d: dv(0.06, 0.01, 0.1, MIN_GROUPS - 1) }, {}, "inconclusive"],
-      [{ d: dv(0.01, -0.01, 0.03) }, {}, "no-gain"],
+      [{ d: dv(0.01, -0.01, 0.029) }, {}, "no-gain"],
     ];
     for (const [a, b, want] of table) expect(target(on(a), off(b)).state, JSON.stringify([a, b])).toBe(want);
     expect(target(on(), off(), false).why).toBe("No target: this is not the planned final block. The design rule is waived: a test.");
-    expect(target(on({ d: dv(0.0399, 0.01, 0.1) }), off({ cost: cost(1.4001, 1.3, 1.5) })).why).toBe(
-      "No target: on the slice, d is below +4 points; off the slice, c is above 1.4. The design rule is waived: a test.",
+    expect(target(on({ d: dv(0.0299, 0.01, 0.1) }), off({ cost: cost(1.4001, 1.3, 1.5) })).why).toBe(
+      "No target: on the slice, d is below +3 points; off the slice, c is above 1.4. The design rule is waived: a test.",
     );
     expect(() => verdictOf(on(), { final: true, goal: "target" })).toThrow("Refused: goal target needs the estimates off its slice (C3).");
   });
@@ -1086,24 +1092,24 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
     const table: [Partial<Estimates>, State][] = [
       [{ j: jv(0.0701, 0, 0.16) }, "trade-off"],
       [{ j: jv(0.07, 0, 0.16) }, "inconclusive"],
-      [{ d: dv(0.04, 0.01, 0.1) }, "trade-off"],
-      [{ d: dv(0.0399, 0.01, 0.1) }, "inconclusive"],
+      [{ d: dv(0.03, 0.01, 0.1) }, "trade-off"],
+      [{ d: dv(0.0299, 0.01, 0.1) }, "inconclusive"],
       [{ d: dv(0.06, 0, 0.1) }, "inconclusive"],
       [{ cost: cost(1.4, 1.3, 1.5) }, "trade-off"],
       [{ cost: cost(1.4001, 1.3, 1.5) }, "inconclusive"],
       // The four stops still apply.
       [{ j: jv(0.1, 0.0701, 0.16) }, "fail-fp"],
-      [{ d: dv(0.01, -0.01, 0.03) }, "no-gain"],
+      [{ d: dv(0.01, -0.01, 0.029) }, "no-gain"],
     ];
     for (const [o, want] of table) expect(state(t(o), TRADE), JSON.stringify(o)).toBe(want);
     expect(verdictOf(t({ j: jv(0.07, 0, 0.16) }), TRADE).why).toContain("j is not above +0.07, so the gain goal fits");
   });
 
-  test("C5 futility: B = 2 stops at block 1 below T - 0.64 x SE_1, with T = max(4, 1.645 x SE_B) for gain", () => {
+  test("C5 futility: B = 2 stops at block 1 below T - 0.64 x SE_1, with T = max(3, 1.645 x SE_B) for gain", () => {
     // The 95% interval of block 1: SE_1 = width / 3.92 = 0.1.
     const half = 0.196;
     const se = 0.1;
-    const t = Math.max(0.04, 1.645 * se * Math.sqrt(1 / 2));
+    const t = Math.max(0.03, 1.645 * se * Math.sqrt(1 / 2));
     const bound = t - 0.6408 * se;
     const at = (value: number, goal: "gain" | "cheaper" = "gain", o: Partial<Estimates> = {}) =>
       verdictOf((goal === "cheaper" ? swap : est)({ level: 0.95, d: dv(value, value - half, value + half), ...o }), {
@@ -1128,7 +1134,7 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
         final: false,
         block: { b: 1, blocks: 3, finalLevel: 0.95 },
       }).futile;
-    const bound3 = Math.max(0.04, 1.96 * se * Math.sqrt(1 / 3)) - (1.2816 * se * Math.sqrt(2)) / 3;
+    const bound3 = Math.max(0.03, 1.96 * se * Math.sqrt(1 / 3)) - (1.2816 * se * Math.sqrt(2)) / 3;
     expect(three(bound3 - 0.0005)).toBe(1);
     expect(three(bound3 + 0.0005)).toBeUndefined();
     // No stop: a zero-width range, the final block, an open C0 count, and the goals target and trade-off.
@@ -1162,11 +1168,242 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
 
   test("the limits line names the rule of each goal", () => {
     const v = { state: "inconclusive" as const, why: "Open." };
-    expect(reportText(est(), v)).toContain("\nLimits (measurement.md B3): d at least +4 pts");
+    expect(reportText(est(), v)).toContain("\nLimits (measurement.md B3): d at least +3 pts with a lower bound above 0, c at most 1.4,");
     expect(reportText(est(), v, "cheaper")).toContain(
       "\nLimits (goal cheaper, C1): the lower bound of d above -4 pts, the upper bound of c below 1.00, j at most +0.07 with a lower bound at most 0.",
     );
     expect(reportText(est(), v, "trade-off")).toContain("j above +0.07.");
     expect(reportText(est(), v, "target")).toContain("off the slice, the lower bound of d above -4 pts");
+  });
+});
+
+// docs/plans/review-v2/bug-set.md section 4 (user decision 2026-12-22) and WP-BS4.
+describe("the pass rule of 2026-12-22 and unequal runs (bug-set.md)", () => {
+  const cost = (value: number, low: number, high: number) => ({ ratio: { value, low, high }, cases: 2, skipped: 0 });
+
+  test("the gain floor is +3 points: a d of +3 passes, and a d just below it does not", () => {
+    const d = (value: number) => ({ value, low: 0.001, high: 0.1, mustFinds: 10, groups: MIN_GROUPS, grounded: true });
+    expect(verdictOf(est({ d: d(0.03) }), FINAL).state).toBe("pass");
+    expect(verdictOf(est({ d: d(0.0299) }), FINAL).why).toBe("No pass: d is below +3 points.");
+    expect(verdictOf(est({ d: { ...d(0.03), low: 0 } }), FINAL).why).toBe("No pass: the lower bound of d is not above 0.");
+  });
+
+  test("cost: an optional switch has no limit and no cost stop, and the report gives c beside d; without the statement 1.4 applies", () => {
+    const e = est({ cost: cost(2, 1.8, 2.2) });
+    expect(verdictOf(e, FINAL).state).toBe("fail-cost");
+    expect(verdictOf(e, { ...FINAL, optional: false }).state).toBe("fail-cost");
+    const v = verdictOf(e, { ...FINAL, optional: true });
+    expect(v.state).toBe("pass");
+    // Before the final block, neither the cost stop nor the futility stop ends the arm.
+    const block = { b: 1, blocks: 4, finalLevel: 0.9 as const };
+    const open = verdictOf(est({ level: 0.95, cost: cost(3, 2.5, 3.5) }), { ...FINAL, final: false, optional: true, block });
+    expect(open).toEqual({ state: "inconclusive", why: "No pass: this is not the planned final block." });
+    const text = reportText(e, v, "gain", undefined, true);
+    expect(text).toContain("\nOptional switch, no cost limit: d +6.0 pts at 2.00 times the control cost.\n");
+    expect(text).toContain("with a lower bound above 0, no limit on c (optional switch), j at most +0.07.");
+    expect(reportText(e, v)).not.toContain("Optional switch");
+    // The other stops stay, and a pass still needs a computable c, because the report must show it.
+    const harm = { value: -0.05, low: -0.09, high: -0.01, mustFinds: 10, groups: MIN_GROUPS, grounded: true };
+    expect(verdictOf(est({ d: harm }), { ...FINAL, optional: true }).state).toBe("harm");
+    expect(verdictOf(est({ cost: { ratio: null, cases: 0, skipped: 2 } }), { ...FINAL, optional: true }).why).toBe(
+      "No pass: c is not computable.",
+    );
+    expect(() => verdictOf(est({ swaps: [] }), { ...FINAL, optional: true })).toThrow("Refused: only a variant can be an optional switch.");
+  });
+
+  test("the report gives the provable gain, 2.49 x SE", () => {
+    // A half-width of 5.55 points at 90% gives SE 3.374 points: 2.49 x 3.374 = 8.4.
+    const d = { value: 0.06, low: 0.06 - 0.0555, high: 0.06 + 0.0555, mustFinds: 60, groups: 18, grounded: true };
+    expect(reportText(est({ d }), { state: "inconclusive", why: "x" })).toContain("\nProvable gain at 80% power: 2.49 × SE = 8.4 pts.\n");
+    expect(reportText(est({ d: { ...d, low: 0.06, high: 0.06 } }), { state: "inconclusive", why: "x" })).not.toContain("Provable gain");
+  });
+
+  // 17 natural cases and mined cases, each with one must-find in its own PR group. won: the cases where only the variant shows it. lost:
+  // the cases where only the control shows it.
+  const REPO = { a: "aaaaaaaa", b: "bbbbbbbb", c: "cccccccc" };
+  const mined = (repo: string, n: number) => `mined-${repo}-${String(n).padStart(12, "0")}-00000000`;
+  const arms = (natural: number, minedIds: string[], won: string[], lost: string[] = []) => {
+    const source = "mined" as NonNullable<EvalBug["source"]>;
+    const cases = [
+      ...Array.from({ length: natural }, (_, n) => kase(ID(n + 1))),
+      ...minedIds.map((id) => kase(id, { bugs: [{ ...bug("B1"), source }] })),
+    ];
+    const arm = (hit: string[], variants: string[]): Arm => ({
+      r: result(
+        cases,
+        cases.map((c) => run(c.id, 1, hit.includes(c.id) ? [item("hit")] : [])),
+        { profile: { id: "general", name: "General", revision: "0123456789", variants } },
+      ),
+      g: G,
+    });
+    return estimate(arm(lost, []), arm(won, ["blind-spots"]), "arms");
+  };
+
+  test("mined bugs: a pass needs a mined d that is not negative and a gain that no single repository carries", () => {
+    const ids = [mined(REPO.a, 1), mined(REPO.a, 2), mined(REPO.b, 1), mined(REPO.c, 1)];
+    const natural = Array.from({ length: 6 }, (_, n) => ID(n + 1));
+    // Mined: +1 in a, -1 in b, 0 else, so the mined d is 0. All: (6 + 1 - 1) / 21.
+    const ok = arms(17, ids, [...natural, ids[0] as string], [ids[2] as string]);
+    expect(ok.mined).toEqual({ d: 0, mustFinds: 4, without: [5 / 19, 7 / 20, 6 / 20], unknown: 0 });
+    expect(ok.d?.value).toBeCloseTo(6 / 21, 12);
+    const text = reportText(ok, verdictOf(ok, FINAL));
+    expect(text).toContain(
+      "Mined bugs: d +0.0 pts (4 counted must-finds). d without each one of 3 mined repositories: +26.3 pts, +35.0 pts, +30.0 pts.",
+    );
+    for (const x of [...Object.values(REPO), "quokka", "mined-"]) expect(text).not.toContain(x);
+    expect(verdictOf(ok, FINAL).state).toBe("pass");
+    const loss = arms(17, ids, natural, [ids[2] as string]);
+    expect(loss.mined?.d).toBe(-1 / 4);
+    expect(verdictOf(loss, FINAL).why).toBe("No pass: d of the mined bugs is below 0.");
+    // All hits come from repository a.
+    const many = Array.from({ length: 6 }, (_, n) => mined(REPO.a, n + 1));
+    const one = arms(17, [...many, ids[2] as string], many);
+    expect(one.mined?.without).toEqual([0, 6 / 23]);
+    expect(verdictOf(one, FINAL).why).toBe("No pass: one repository carries the gain.");
+    // Dropping the only repository leaves no must-find.
+    const only = Array.from({ length: 17 }, (_, n) => mined(REPO.a, n + 1));
+    expect(arms(0, only, only).mined?.without).toEqual([null]);
+    expect(verdictOf(arms(0, only, only), FINAL).why).toBe("No pass: one repository carries the gain.");
+    // An ID without a repository cannot pass the repository check.
+    expect(verdictOf(arms(17, ["mined-x"], natural), FINAL).why).toBe("No pass: 1 mined case without a repository in the ID.");
+  });
+
+  test("without a mined case, or without a counted mined must-find, nothing changes", () => {
+    const natural = Array.from({ length: 6 }, (_, n) => ID(n + 1));
+    const e = arms(17, [], natural);
+    expect(e.mined).toBeUndefined();
+    expect(verdictOf(e, FINAL).state).toBe("pass");
+    expect(reportText(e, verdictOf(e, FINAL))).not.toContain("Mined");
+  });
+
+  test("unequal runs per case: d weighs each must-find once, c and j weigh each case once (hand-computed)", () => {
+    // Case 1: 2 must-finds, control 6 runs, variant 4 runs. Case 2: 1 must-find, control 2 runs, variant 4. Case 3: none, 2 against 4.
+    const cs = [kase(ID(1), { bugs: [bug("B1"), bug("B2", 40)] }), kase(ID(2), { bugs: [bug("B3", 70)] }), kase(ID(3), { bugs: [] })];
+    const g = grounding({ b1: ["bug:B1"], b2: ["bug:B2"], b3: ["bug:B3"], noise: [] }, ["noise"]);
+    const runs = (id: string, items: string[][], costs: number[], from = 1) =>
+      items.map((x, n) =>
+        run(
+          id,
+          n + from,
+          x.map((t) => item(t)),
+          { usage: usage(costs[n] as number) },
+        ),
+      );
+    // The control: 2 runs of each case in one file, and 4 more runs of case 1 in another file.
+    const base = result(cs, [
+      ...runs(ID(1), [["b1", "noise"], []], [1, 1]),
+      ...runs(ID(2), [["b3"], []], [2, 4]),
+      ...runs(ID(3), [["noise"], []], [1, 1]),
+    ]);
+    const more = result(cs.slice(0, 1), runs(ID(1), [["b1"], ["b1", "b2"], [], []], [1, 1, 1, 7]), { fingerprint: "fp-counted" });
+    const control = pool([
+      { r: base, g },
+      { r: more, g },
+    ]);
+    const variant: Arm = {
+      r: result(cs, [
+        ...runs(ID(1), [["b1", "noise"], ["b1", "noise"], ["b1", "b2"], ["b1"]], [2, 2, 2, 2]),
+        ...runs(ID(2), [["b3"], [], [], []], [6, 6, 6, 6]),
+        ...runs(ID(3), [["noise"], [], [], []], [1, 1, 1, 1]),
+      ]),
+      g,
+    };
+    const e = estimate(control, variant, "arms");
+    // B1: 4/4 - 3/6. B2: 1/4 - 1/6. B3: 1/4 - 1/2.
+    expect(e.d?.value).toBeCloseTo((1 / 2 + 1 / 12 - 1 / 4) / 3, 12);
+    expect(e.d?.mustFinds).toBe(3);
+    // Case 1: 2/4 - 1/6. Case 2: 0. Case 3: 1/4 - 1/2.
+    expect(e.j?.value).toBeCloseTo((1 / 3 + 0 - 1 / 4) / 3, 12);
+    // Case 1: 2 / (12 / 6). Case 2: 6 / 3. Case 3: 1.
+    expect(e.cost.ratio?.value).toBeCloseTo(Math.cbrt(1 * 2 * 1), 12);
+    expect(e.arms).toEqual({ control: { repeats: 6, runs: 10, perCase: [2, 6] }, variant: { repeats: 4, runs: 12 } });
+    expect(e.dropped).toBe(0);
+    expect(reportText(e, verdictOf(e, FINAL))).toContain(
+      "Control: 6 repeats, 10 runs (2 to 6 per case). Variant: 4 repeats, 12 runs. Paired",
+    );
+  });
+
+  test("unequal runs per case: the add-on information rows are means over the runs of each case", () => {
+    const two = ADD_CASES.slice(0, 2);
+    const hits = (id: string, n: number) => Array.from({ length: n }, (_, k) => run(id, k + 1, [item("hit")]));
+    const x = addOnDelta(
+      { r: result(two, [...hits(ID(1), 6), ...hits(ID(2), 2)]), g: G },
+      { r: result(two, [run(ID(1), 1, [item("p2", { pass: 2 })]), run(ID(2), 1, [item("p1", { pass: 1 })])]), g: G },
+    );
+    expect(x?.shown.control).toBeCloseTo(2, 12);
+    expect(x?.shown.variant).toBe(2);
+    expect(x?.value).toBe(0.5);
+  });
+
+  test("A/A: two repeats of one control never pass, also with a gain by luck in every PR group; a real change of the setup can", () => {
+    const cases = Array.from({ length: MIN_GROUPS }, (_, n) => kase(ID(n + 1)));
+    const luck = result(
+      cases,
+      cases.flatMap((c) => [run(c.id, 1, []), run(c.id, 2, [item("hit")])]),
+    );
+    const repeat = (k: number, o: Partial<EvalResult> = {}): Arm => ({
+      r: { ...luck, ...o, runs: luck.runs.filter((x) => x.repeat === k) },
+      g: G,
+    });
+    const aa = estimate(repeat(1), repeat(2), "arms");
+    expect(aa.d?.value).toBe(1);
+    expect(verdictOf(aa, FINAL)).toEqual({ state: "inconclusive", why: "No pass: both arms ran the same setup (A/A)." });
+    // Two stored files, one asked with an alias: the model that ran is the same.
+    const asked = repeat(2, { requested: { model: "claude-test", effort: "medium" }, commit: "def" });
+    expect(verdictOf(estimate(repeat(1), asked, "arms"), FINAL).state).toBe("inconclusive");
+    // The A/A arm of a wave, a swap arm without a swap.
+    expect(verdictOf(estimate(repeat(1), repeat(2), "arms", 0.9, []), FINAL).state).toBe("inconclusive");
+    const profile = { ...luck.profile, variants: ["blind-spots"] };
+    expect(verdictOf(estimate(repeat(1), repeat(2, { profile }), "arms"), FINAL).state).toBe("pass");
+    const notes = { model: "default", effort: "medium", notes: true as const };
+    expect(verdictOf(estimate(repeat(1), repeat(2, { requested: notes }), "arms"), FINAL).state).toBe("pass");
+  });
+
+  test("futility with a stored control: only the open runs of the arm can still change d", () => {
+    // Block 1 of 4 against 6 control runs, SE_1 = 0.1: one run gives 0.1 / sqrt(1/6 + 1).
+    const one = 0.1 / Math.sqrt(1 / 6 + 1);
+    const t = Math.max(0.03, 1.645 * one * Math.sqrt(1 / 6 + 1 / 4));
+    const bound = t - (1.2816 * one * Math.sqrt(3)) / 4;
+    const at = (value: number) =>
+      verdictOf(
+        est({ level: 0.95, d: { value, low: value - 0.196, high: value + 0.196, mustFinds: 10, groups: MIN_GROUPS, grounded: true } }),
+        {
+          final: false,
+          block: { b: 1, blocks: 4, finalLevel: 0.9, control: 6 },
+        },
+      ).futile;
+    expect(at(bound - 0.0005)).toBe(1);
+    expect(at(bound + 0.0005)).toBeUndefined();
+  });
+
+  test("the CLI: --optional lifts the limit of c on stored files, and the files with unequal runs pool", () => {
+    const dir = join(TMP, "bs");
+    mkdirSync(dir, { recursive: true });
+    const write = (name: string, r: EvalResult) => {
+      writeFileSync(join(dir, name), JSON.stringify(r));
+      return join(dir, name);
+    };
+    const cases = Array.from({ length: MIN_GROUPS }, (_, n) => kase(ID(n + 1)));
+    const all = (cost: number, list = cases, repeats = 1) =>
+      result(
+        list,
+        list.flatMap((c) => Array.from({ length: repeats }, (_, k) => run(c.id, k + 1, [], { usage: usage(cost) }))),
+      );
+    const a = write("a.json", all(1, cases, 2));
+    const b = write("b.json", { ...all(1, cases.slice(0, 5), 4), fingerprint: "fp-counted" });
+    const v = write("v.json", {
+      ...all(3, cases, 4),
+      profile: { id: "general", name: "General", revision: "x", variants: ["blind-spots"] },
+    });
+    const cli = (...more: string[]) =>
+      Bun.spawnSync([process.execPath, join(ROOT, "scripts/eval/verdict.ts"), "--control", `${a},${b}`, "--variant", v, ...more], {
+        cwd: ROOT,
+        env: { ...process.env, REVIEW_LOOP_EVAL_LOCAL: join(TMP, "no-local") },
+      }).stdout.toString();
+    const [limit, optional] = [cli(), cli("--optional")];
+    expect(limit).toContain("Verdict: fail-cost.");
+    expect(limit).toContain("Control: 6 repeats, 54 runs (2 to 6 per case). Variant: 4 repeats, 68 runs.");
+    expect(optional).toContain("Verdict: not-measured.");
+    expect(optional).toContain("Optional switch, no cost limit: d +0.0 pts at 3.00 times the control cost.");
   });
 });
