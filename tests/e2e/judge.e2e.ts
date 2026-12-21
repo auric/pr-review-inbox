@@ -8,7 +8,7 @@
 // raises N (criterion 10). The hidden switch judge-proof is on through the settings API, as G-CE-P has not passed.
 // Runs against serve.ts only: the fake Bitbucket with the author PR 1004, a temp git remote with temp clones, and the fake CLI.
 import { execFileSync } from "node:child_process";
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import { APP_PORT, COMMIT_MS, cloneState, control, E2E_TOKEN, FAKE_URL, makeClone, openApp, posts, runStdin, writes } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -89,6 +89,11 @@ const pick = (page: Page, list: string) => sheet(page).getByRole("list", { name:
 const pressed = (page: Page, id: number) => row(page, id).locator("[aria-pressed='true']");
 const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
 const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ comments?$/ });
+const scrollBox = (page: Page) => page.locator("section[aria-label='Details'] [data-scroll]").first();
+const edge = (l: Locator, side: "left" | "right") => l.evaluate((e, s) => e.getBoundingClientRect()[s], side);
+const width = (l: Locator) => l.evaluate((e) => e.getBoundingClientRect().width);
+// The sheets slide in, so a box test waits for the end of the slide.
+const settle = (l: Locator) => l.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => undefined));
 const git = (path: string, args: string[]) => execFileSync("git", ["-C", path, ...args], { encoding: "utf8" }).trim();
 
 // Saves the token, turns on the hidden switch judge-proof of the Review profile through the settings API, and opens PR 1004.
@@ -287,28 +292,34 @@ test("the panel leaves the page live: a shell key works in the page while the ju
   await expect(box).toBeVisible();
   await expect(page.locator("[data-slot='dialog-overlay']")).toHaveCount(0);
 
-  // A click in the page leaves the panel open. With the focus in the page, the shell key 3 opens the run log.
-  // The panel covers the right 520 px of the pane, so the click goes to the left end of the thread head. At 1180 px the panel covers
-  // the center of the head on every runner.
-  await page.setViewportSize({ width: 1180, height: 800 });
-  await page.locator(`#th-${LOOP}`).click({ position: { x: 16, y: 16 } });
+  // A click in the page leaves the panel open. The page gets narrower beside the panel, so the panel covers no part of the thread head.
+  // With the focus in the page, the shell key 3 opens the run log.
+  await page.locator(`#th-${LOOP}`).click();
   await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
-  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(box).toBeVisible();
   await page.keyboard.press("3");
   const log = page.locator("#run-log");
   await expect(log).toBeVisible();
   await expect(box).toBeVisible();
-  // The log opens over the panel when the pane cannot hold two 520 px sheets, and beside it when it can.
+  // T3: the log opens over the panel when the pane cannot hold the page and two 520 px sheets, and beside the panel when it can.
+  // The page always ends where the sheets start.
   const pane = () => page.locator(".rl-detail").evaluate((e) => e.clientWidth);
   const right = () => log.evaluate((e) => getComputedStyle(e).right);
-  expect(await pane()).toBeLessThan(1040);
+  await settle(log);
+  expect(await pane()).toBeLessThan(1360);
   expect(await right()).toBe("0px");
+  expect(await width(scrollBox(page))).toBe(380);
+  expect(await edge(scrollBox(page), "right")).toBeLessThanOrEqual(await edge(box, "left"));
   await page.setViewportSize({ width: 2600, height: 800 });
-  await expect.poll(pane).toBeGreaterThanOrEqual(1040);
+  await expect.poll(pane).toBeGreaterThanOrEqual(1360);
   await expect.poll(right).toBe("520px");
+  await expect.poll(() => width(scrollBox(page))).toBe(964);
+  await settle(log);
+  expect(await edge(scrollBox(page), "right")).toBeLessThanOrEqual(await edge(box, "left"));
+  expect(await edge(log, "right")).toBeLessThanOrEqual(await edge(box, "left"));
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect.poll(right).toBe("0px");
+  await expect.poll(() => width(scrollBox(page))).toBe(380);
 
   // Esc closes the log first, then the panel. The focus stays in the page, and the run goes on.
   await page.keyboard.press("Escape");
@@ -341,14 +352,95 @@ test("the panel leaves the page live: a shell key works in the page while the ju
   await expect(box).toBeHidden();
   await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
 
-  // The narrow layout: Esc closes the panel before Back, so the PR stays.
+  // T4, the narrow layout: below an 840 px pane the panel takes the whole pane and the page hides. Esc closes the panel before Back,
+  // so the PR stays, and the focus goes back to the opener.
   await page.setViewportSize({ width: 400, height: 860 });
   await page.locator(`#th-${LOOP}`).focus();
   await page.keyboard.press("Shift+F");
   await expect(box).toBeVisible();
+  await settle(box);
+  expect(await width(box)).toBe(await pane());
+  await expect(page.locator("section[aria-label='Details'] h1")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(box).toBeHidden();
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
+  // The run log takes the whole pane too, and Esc gives the focus back to its opener.
+  await page.keyboard.press("3");
+  await expect(log).toBeVisible();
+  await settle(log);
+  expect(await width(log)).toBe(await pane());
+  await expect(page.locator("section[aria-label='Details'] h1")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(log).toBeHidden();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+  await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
   await expect(page.locator(".rl-list")).toBeHidden();
+  expect(await writes()).toEqual([]);
+});
+
+// docs/plans/judge-panel.md section 10 (WP-R1): the page gets narrower beside the panel, so the panel hides no part of it.
+test("the page gets narrower beside the panel: the pane width rules follow, the scroll position stays, and the action bar fits", async ({
+  page,
+}) => {
+  // A low window, so the page scrolls far enough to put the thread head at the top of the scroll box.
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await connect(page);
+  const box = sheet(page);
+  const head = page.locator(`#th-${LOOP}`);
+  const excerpt = head.locator(".rl-wide-pane");
+  // T1 and T2 without the panel: the scroll box takes the whole pane, and a closed thread head shows its excerpt.
+  expect(await width(scrollBox(page))).toBe(900);
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  await head.click();
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(excerpt).toBeVisible();
+
+  // T5: CSS scroll anchoring keeps the top element of the scroll box at its place in the window when the page gets narrower.
+  const top = () =>
+    scrollBox(page).evaluate(
+      (s, id) => (document.getElementById(id)?.getBoundingClientRect().top ?? 0) - s.getBoundingClientRect().top,
+      `th-${LOOP}`,
+    );
+  await head.focus();
+  await scrollBox(page).evaluate((s, id) => {
+    s.scrollTop += (document.getElementById(id)?.getBoundingClientRect().top ?? 0) - s.getBoundingClientRect().top;
+  }, `th-${LOOP}`);
+  expect(await scrollBox(page).evaluate((s) => s.scrollTop)).toBeGreaterThan(0);
+  const before = await top();
+  expect(Math.abs(before)).toBeLessThanOrEqual(2);
+  await page.keyboard.press("Shift+F");
+  await expect(box).toBeVisible();
+  await settle(box);
+
+  // T1: the scroll box ends where the panel starts.
+  expect(await width(scrollBox(page))).toBe(380);
+  expect(await edge(scrollBox(page), "right")).toBeLessThanOrEqual(await edge(box, "left"));
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2);
+  // T2: the narrow page hides the excerpt.
+  await expect(excerpt).toBeHidden();
+  // T6: each visible button of the action bar ends inside the scroll box.
+  const past = await scrollBox(page).evaluate((s) => {
+    const end = s.getBoundingClientRect().right;
+    return [...s.querySelectorAll<HTMLElement>("[data-actionbar] button")]
+      .filter((b) => b.checkVisibility({ visibilityProperty: true }) && b.getBoundingClientRect().right > end + 0.5)
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+  });
+  expect(past).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect.poll(() => width(scrollBox(page))).toBe(900);
+  await expect(excerpt).toBeVisible();
+
+  // T1 in full width: the page beside the panel is 760 px wide.
+  await page.locator("#fix-btn").focus();
+  await page.keyboard.press("z");
+  await expect.poll(() => width(scrollBox(page))).toBe(1280);
+  await page.keyboard.press("Shift+F");
+  await expect(box).toBeVisible();
+  await settle(box);
+  expect(await width(scrollBox(page))).toBe(760);
+  expect(await edge(scrollBox(page), "right")).toBeLessThanOrEqual(await edge(box, "left"));
   expect(await writes()).toEqual([]);
 });

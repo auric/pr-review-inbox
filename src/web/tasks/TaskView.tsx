@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { useFocusBack } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 import type { MetaDto, TaskDto, TaskPartDto } from "../../shared/dto";
 import { taskUrl } from "../../shared/links";
@@ -249,6 +250,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const [limit, setLimit] = useState("");
   const [runLog, setRunLog] = useState<{ run: number; raw: boolean; n: number } | null>(null);
   const log = useTaskRun(t.id, runLog?.run ?? null);
+  const logBack = useFocusBack(runLog !== null);
+  const openLog = (r: number) => {
+    const at = document.activeElement;
+    if (at instanceof HTMLElement && !at.closest("#run-log")) logBack.current = at;
+    setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 });
+  };
   const root = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   // The primary action that is a link ("Go to the build").
@@ -955,7 +962,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         tracker={trackerName}
         onMove={setMoving}
         onHold={setHold}
-        onRunLog={(r) => setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 })}
+        onRunLog={openLog}
       />
 
       <Assumptions t={t} runner={runner} />
@@ -1010,7 +1017,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
             <LogTab
               t={t}
               runner={runner}
-              onRunLog={(r) => setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 })}
+              onRunLog={openLog}
               onDiff={
                 tabs.includes("diff")
                   ? () => {
@@ -1070,7 +1077,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           // The run log is a sheet beside the task. The modal dialog closes first.
           onRunLog={(r) => {
             setTimeOpen(null);
-            setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 });
+            openLog(r);
           }}
           onClose={() => setTimeOpen(null)}
         />

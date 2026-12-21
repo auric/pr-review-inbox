@@ -132,3 +132,34 @@ The flow machine is a pure view, `flowOf(chain, rows, batch)`. `chainStep` (src/
 3. Build per-item verdicts now? Recommended: no. Ship WP1 to WP4, measure real chain times, then decide between options A and B. User answer (2026-12-20): not now, measure first.
 
 Unverified: real chain durations (only the limits are known); how an e2e test holds a run open; the `event` table constraint for a chain-end event; Base UI `modal={false}` (the plan uses the run log pattern instead). The session path keeps its modal dialog; it already runs on after Close, and it is out of scope. Skipped: pending fix cards for a chain fix step, a "Show in the thread" that keeps the panel open, and Ask beside a running chain (user decision of 2026-12-10).
+
+## 10. The page gets narrower beside a sheet (WP-R1, design 2026-12-21)
+
+User decision (2026-12-21): while a sheet is open (the Judge panel or the run log), the page gets narrower beside it, so nothing is hidden. User answers (2026-12-21): minimum page width 320 px; below an 840 px pane the sheet takes the whole pane.
+
+- One wrapper and about 15 lines of CSS. `section.rl-detail` (src/web/App.tsx:869-875) becomes the container `pane`. A new `<div class="rl-page">` inside it becomes the container `detail`. While a sheet is open, `.rl-page` gets `padding-right: 520px`. Size container queries read the content box, so every `@container detail` rule and `/detail` class reads the visible page width with no change.
+- The fixed sheets stay at `right: 0`; with layout containment their containing block is the padding box of `.rl-page` (src/web/index.css:742).
+- Minimum page width P = 320 px (WCAG 2.1 SC 1.4.10). A sheet docks when the pane is 840 px or wider. Two sheets sit side by side when the pane is 1360 px or wider; between 840 and 1359 px the log covers the panel. Below 840 px the sheet takes the whole pane and the page gets `visibility: hidden` (the full-width pattern, index.css:297-300).
+- CSS (replaces index.css:389-391 and :743-757):
+```css
+.rl-detail { container: pane / inline-size; }
+.rl-page { container: detail / inline-size; display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+.rl-sheet { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: 100%; visibility: visible; box-shadow: -12px 0 32px var(--shade); }
+.rl-page:has(.rl-sheet) { visibility: hidden; }
+@container pane (min-width: 840px) { .rl-sheet { width: 520px; } .rl-page:has(.rl-sheet) { visibility: visible; padding-right: 520px; } }
+@container pane (min-width: 1360px) { .rl-page:has(#judge-panel):has(#run-log) { padding-right: 1040px; } #judge-panel ~ #run-log { right: 520px; } }
+```
+
+| Window | Pane | Page beside one sheet |
+|---|---|---|
+| 1180 | 800 | page hidden |
+| 1280 (e2e default) | 900 | 380 |
+| 1366 | 986 | 466 |
+| 1440 (screenshots; the list pane is wider here) | 844 | 324 |
+| 1920 | 1324 | 804 (a second sheet covers the panel) |
+| 2600 | 2004 | 964 with both sheets beside |
+
+- Scroll position: CSS scroll anchoring keeps the top element in place (the padding changes on an ancestor of the scroller). Test T5 proves it; if it fails, the implementer stops and reports.
+- Focus, Esc, ids, and roles do not change. The width does not animate (a transition would flip container queries mid-way). The Explain page and the Task view follow the same rules; Settings has no sheet.
+- Risks: a narrow page shows compact text (`.rl-wide-pane` hides the thread excerpt, "Draft replies" reads "Replies", the stuck header hides the title); window-width rules (`useNarrow`, lib/media.ts:10) stay; saved scroll offsets can shift a little after a reload with a sheet open.
+- WP-R1 (implementer): App.tsx (wrapper), index.css, tests/e2e/judge.e2e.ts:275-354, tests/e2e/task-shell.e2e.ts, CHANGELOG.md. Failing first: T1 (at 1280 with the panel open, the scroll box ends at or left of the panel and is 380 px wide; 760 px in full width), T2 (the excerpt hides, and shows after Esc), T3 (two sheets at 1280 and 2600), T4 (at 400 px the panel fills the pane and the PR title hides; Esc restores it and the focus), T7 (the task run log). Guards: T5 (scroll anchor moves 2 px or less), T6 (no action-bar button past the scroll box edge). Rerun the e2e suites that open the panel or the run log, then `bun run check` and `bun run test:e2e`. `bun run screenshots` renews run-log.webp, judge-comments.webp, and judge-verdicts.webp.

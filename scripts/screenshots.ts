@@ -20,6 +20,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const START_MS = 300_000;
 const RUN_MS = 300_000;
 const WIDE = { width: 1440, height: 900 };
+// The shots of a sheet: the page beside the 520 px sheet keeps more than 560 px, so it shows the wide-pane layout.
+const SHEET = { width: 1680, height: 900 };
 const NARROW = { width: 400, height: 860 };
 // The browser takes the locale and the time zone of this computer by default. The shots use English text and one zone.
 const LOCALE = { locale: "en-US", timezoneId: "UTC" } as const;
@@ -202,12 +204,14 @@ async function shots(browser: Browser) {
   await page.waitForTimeout(400);
   await toTop(page.locator("#s-drafts"), 64);
   await save(page, "drafts");
+  await page.setViewportSize(SHEET);
   await page.keyboard.press("3");
   await page.getByRole("dialog", { name: "Review run log" }).waitFor();
   // The log opens at its end. Its start shows the first agent and its calls.
   await page.locator("ol[aria-label='Tool calls']").evaluate((e) => e.scrollTo({ top: 0 }));
   await save(page, "run-log");
   await page.keyboard.press("Escape");
+  await page.setViewportSize(WIDE);
   // The hero: the inbox and the pull request with its review. The compact title row hides when the pane is back at the top.
   await page.keyboard.press("1");
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -248,7 +252,10 @@ async function shots(browser: Browser) {
   await openPr(page, "Release the write lock after each entry");
   await review(page);
   await judgeProof(page, true);
+  await page.setViewportSize(SHEET);
+  // The focus scrolls the page to the button, then moves to the pane, so the tooltip of the button does not cover the page.
   await page.locator("#fix-btn").focus();
+  await page.locator("section[aria-label='Details']").evaluate((e) => e.focus({ preventScroll: true }));
   await page.keyboard.press("Shift+F");
   const sheet = page.getByRole("dialog", { name: "Judge comments", exact: true });
   await sheet.getByRole("button", { name: "Judge 3 comments" }).waitFor();
@@ -263,6 +270,7 @@ async function shots(browser: Browser) {
   await sheet.locator("[data-judge-row='2020'] [data-nav='head']").focus();
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
+  await page.setViewportSize(WIDE);
   await judgeProof(page, false);
   // The first thread shows its outcome line, its reply draft, and its fix card.
   const head = page.locator("#th-2000");

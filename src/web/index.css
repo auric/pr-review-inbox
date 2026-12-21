@@ -385,9 +385,16 @@ details[open] > summary .rl-chev {
   }
 }
 
-/* Detail pane (prototype/v3:162-435). The narrow rules follow the pane width, not the window. */
+/* Detail pane (prototype/v3:162-435). The narrow rules follow the page width, not the window. The page gets narrower beside an open sheet (docs/plans/judge-panel.md section 10). */
 .rl-detail {
+  container: pane / inline-size;
+}
+.rl-page {
   container: detail / inline-size;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
 }
 /* Summary line: parts joined by a dot that screen readers skip. */
 .rl-sum > * + *::before {
@@ -739,18 +746,34 @@ details[open] > summary .rl-chev {
     grid-template-columns: minmax(0, 1fr) minmax(200px, 250px);
   }
 }
-/* Run log sheet (prototype/v3:460-500). The detail pane is the containing block of a fixed box, because its container query applies layout containment. */
+/* Run log sheet (prototype/v3:460-500). The page is the containing block of a fixed box, because its container query applies layout containment. A sheet docks only if the page keeps 320 px (WCAG 2.1 SC 1.4.10); else it takes the whole pane. Do not animate the padding: the container queries read it. */
 .rl-sheet {
   position: fixed;
   top: 0;
   right: 0;
   bottom: 0;
   z-index: 20;
-  width: min(520px, 100%);
+  width: 100%;
+  visibility: visible;
   box-shadow: -12px 0 32px var(--shade);
 }
+.rl-page:has(.rl-sheet) {
+  visibility: hidden;
+}
+@container pane (min-width: 840px) {
+  .rl-sheet {
+    width: 520px;
+  }
+  .rl-page:has(.rl-sheet) {
+    visibility: visible;
+    padding-right: 520px;
+  }
+}
 /* The run log opens beside the Judge comments panel when the pane holds both sheets, else over it (docs/plans/judge-panel.md WP1). */
-@container detail (min-width: 1040px) {
+@container pane (min-width: 1360px) {
+  .rl-page:has(#judge-panel):has(#run-log) {
+    padding-right: 1040px;
+  }
   #judge-panel ~ #run-log {
     right: 520px;
   }

@@ -298,6 +298,15 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(built.locator("pre")).toHaveText("[100%] Built target flush");
   // The run log shows each command as code and its output folded.
   await ran.getByRole("button", { name: "Run log" }).click();
+  // The task page gets narrower beside the run log, so the log covers none of it (docs/plans/judge-panel.md section 10, T7).
+  const runLog = page.locator("#run-log");
+  await runLog.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  const edge = async (selector: string, side: "left" | "right") =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((e, s) => e.getBoundingClientRect()[s], side);
+  expect(await edge("section[aria-label='Details'] [data-scroll]", "right")).toBeLessThanOrEqual(await edge("#run-log", "left"));
   const bash = page.locator("[data-bash]");
   await expect(bash.locator("code")).toHaveText(["cmake --build repo/build", "ctest --test-dir repo/build"]);
   const output = bash.first().getByText("Output", { exact: true });

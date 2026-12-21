@@ -873,153 +873,156 @@ function Shell({ stale }: { stale: boolean }) {
           className={cn("rl-pane rl-detail flex flex-col bg-pane outline-none", ks.focus === "detail" && "pane-edge")}
           onFocus={() => ks.focus !== "detail" && setKs((k) => ({ ...k, focus: "detail" }))}
         >
-          {showSettings && s ? (
-            <Suspense fallback={<DetailSkeleton />}>
-              <Settings
-                settings={s}
-                required={locked}
-                prs={all}
-                selected={selected}
-                at={settingsAt}
-                onSection={(section) => setSettingsRoute({ section, profile: null })}
-                // Wide: Close replaces the entry, so it adds no Back step. Narrow: the buttons go back like the browser.
-                onBack={() => (narrow ? goBack() : go({ settings: false, mobile: "list", focus: "list" }, "focus-list"))}
-                onSaved={() => go({ settings: false, mobile: "list" })}
-              />
-            </Suspense>
-          ) : tasksView ? (
-            <>
-              <BackBar onBack={goBack} />
-              {shownTask !== null ? (
-                <div key={`task-${shownTask}`} data-scroll className="relative flex-1 overflow-auto overscroll-contain">
-                  <Suspense fallback={<DetailSkeleton />}>
-                    <TaskView
-                      ref={taskApi}
-                      id={shownTask}
-                      meta={meta.data}
-                      onPr={openPr}
-                      onSection={(section, profile, repo) => openSettings(section, profile, undefined, repo)}
-                    />
-                  </Suspense>
-                </div>
-              ) : (
-                <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
-                  <p className="m-0">
-                    {meta.data.runner.short} can build a task from your issue tracker: it asks a few questions, writes a short plan, and
-                    builds the code in its own copy of the repository. Nothing goes to {forge} before you click.
-                  </p>
-                  <p className="m-0">Start with “Build a {trackerOf(meta.data)?.name ?? "issue"} task” in the list.</p>
-                </div>
-              )}
-            </>
-          ) : prs.isPending || settings.isPending || (archiveView && archive.isPending) || pinWait ? (
-            <DetailSkeleton />
-          ) : current ? (
-            <>
-              {/* The Explain page has its own Back to the PR. */}
-              {!explainOn && <BackBar onBack={goBack} />}
-              {/* The sticky post bar covers the bottom of the pane, so focus and scroll targets stop above it. The top bar of the
+          {/* The page gets narrower beside an open sheet (docs/plans/judge-panel.md section 10). */}
+          <div className="rl-page">
+            {showSettings && s ? (
+              <Suspense fallback={<DetailSkeleton />}>
+                <Settings
+                  settings={s}
+                  required={locked}
+                  prs={all}
+                  selected={selected}
+                  at={settingsAt}
+                  onSection={(section) => setSettingsRoute({ section, profile: null })}
+                  // Wide: Close replaces the entry, so it adds no Back step. Narrow: the buttons go back like the browser.
+                  onBack={() => (narrow ? goBack() : go({ settings: false, mobile: "list", focus: "list" }, "focus-list"))}
+                  onSaved={() => go({ settings: false, mobile: "list" })}
+                />
+              </Suspense>
+            ) : tasksView ? (
+              <>
+                <BackBar onBack={goBack} />
+                {shownTask !== null ? (
+                  <div key={`task-${shownTask}`} data-scroll className="relative flex-1 overflow-auto overscroll-contain">
+                    <Suspense fallback={<DetailSkeleton />}>
+                      <TaskView
+                        ref={taskApi}
+                        id={shownTask}
+                        meta={meta.data}
+                        onPr={openPr}
+                        onSection={(section, profile, repo) => openSettings(section, profile, undefined, repo)}
+                      />
+                    </Suspense>
+                  </div>
+                ) : (
+                  <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
+                    <p className="m-0">
+                      {meta.data.runner.short} can build a task from your issue tracker: it asks a few questions, writes a short plan, and
+                      builds the code in its own copy of the repository. Nothing goes to {forge} before you click.
+                    </p>
+                    <p className="m-0">Start with “Build a {trackerOf(meta.data)?.name ?? "issue"} task” in the list.</p>
+                  </div>
+                )}
+              </>
+            ) : prs.isPending || settings.isPending || (archiveView && archive.isPending) || pinWait ? (
+              <DetailSkeleton />
+            ) : current ? (
+              <>
+                {/* The Explain page has its own Back to the PR. */}
+                {!explainOn && <BackBar onBack={goBack} />}
+                {/* The sticky post bar covers the bottom of the pane, so focus and scroll targets stop above it. The top bar of the
                   Explain page covers its top. It wins over the inline padding of the hidden action bar.
                   The key gives each PR a new scroll box, so the next PR starts at the top. */}
-              <div
-                key={current.id}
-                data-scroll
-                className="relative flex-1 overflow-auto overscroll-contain has-[[data-postbar]]:scroll-pb-16 has-[[data-explain]]:scroll-pt-12!"
-                onScroll={(e) => noteScroll(e.currentTarget.scrollTop)}
-              >
-                <PrDetail
-                  ref={detailApi}
-                  pr={current}
-                  me={s?.user ?? null}
-                  at={at?.key === shownKey ? at : null}
-                  file={own ? (detail.file?.path ?? null) : null}
-                  full={fullOn}
-                  explain={explainOn}
-                  onFull={() => setFull(!fullOn)}
-                  onRoute={(patch) => shownKey && onDetailRoute(shownKey, patch)}
-                  onExplain={explainTo}
-                  onDiff={explainDiff}
-                  onSettings={() => openSettings(null, null, "tracker-url")}
-                  onTaskIds={() => openSettings("task-ids")}
-                  onProfile={(id) => openSettings("profiles", id)}
-                  onSection={(section, profile) => openSettings(section, profile)}
-                  onLeave={() => {
-                    const i = ids.indexOf(current.id);
-                    setKs((k) => ({ ...k, selected: ids[i + 1] ?? ids[i - 1] ?? null }));
-                  }}
-                  onRestore={onRestore}
-                  onTask={openTask}
-                />
-              </div>
-            </>
-          ) : pinMissing && pin ? (
-            <>
-              <BackBar onBack={goBack} />
-              <Calm title="Cannot find this pull request">
-                <p className="m-0">
-                  PR Review Inbox has no data for{" "}
-                  <span translate="no" className="font-mono">
-                    {pin.project}/{pin.repo} #{pin.id}
-                  </span>
-                  . The link can be old, or the pull request is not in your lists. Select another pull request.
-                </p>
-              </Calm>
-            </>
-          ) : (
-            <>
-              <BackBar onBack={goBack} />
-              {aiView && view === "post" && !rows.length && !query.trim() ? (
-                <Empty className="my-10 flex-none">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Send aria-hidden />
-                    </EmptyMedia>
-                    <EmptyTitle>Nothing is ready to post</EmptyTitle>
-                    <EmptyDescription>
-                      Accept drafts from {meta.data.runner.short} on a pull request. Accepted drafts wait here until you post them to{" "}
-                      {forge}.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setView("runs");
-                        go({ mobile: "list", focus: "list" }, "focus-list");
-                      }}
-                    >
-                      <Terminal aria-hidden data-icon="inline-start" />
-                      Go to Review runs
-                    </Button>
-                  </EmptyContent>
-                </Empty>
-              ) : archiveView && !rows.length && !query.trim() ? (
-                <Empty className="my-10 flex-none">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Archive aria-hidden />
-                    </EmptyMedia>
-                    <EmptyTitle>Nothing is archived</EmptyTitle>
-                    <EmptyDescription>
-                      A pull request that you archive shows here. So does one that you stop following after it leaves your dashboard.
-                      Restore it to follow it again.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : !all.length || rows.length || !query.trim() ? (
-                <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
-                  <p className="m-0">
-                    {!all.length
-                      ? "Pull requests appear here after the first check."
-                      : rows.length
-                        ? "Select a pull request in the list."
-                        : "This list has no pull requests."}
-                  </p>
+                <div
+                  key={current.id}
+                  data-scroll
+                  className="relative flex-1 overflow-auto overscroll-contain has-[[data-postbar]]:scroll-pb-16 has-[[data-explain]]:scroll-pt-12!"
+                  onScroll={(e) => noteScroll(e.currentTarget.scrollTop)}
+                >
+                  <PrDetail
+                    ref={detailApi}
+                    pr={current}
+                    me={s?.user ?? null}
+                    at={at?.key === shownKey ? at : null}
+                    file={own ? (detail.file?.path ?? null) : null}
+                    full={fullOn}
+                    explain={explainOn}
+                    onFull={() => setFull(!fullOn)}
+                    onRoute={(patch) => shownKey && onDetailRoute(shownKey, patch)}
+                    onExplain={explainTo}
+                    onDiff={explainDiff}
+                    onSettings={() => openSettings(null, null, "tracker-url")}
+                    onTaskIds={() => openSettings("task-ids")}
+                    onProfile={(id) => openSettings("profiles", id)}
+                    onSection={(section, profile) => openSettings(section, profile)}
+                    onLeave={() => {
+                      const i = ids.indexOf(current.id);
+                      setKs((k) => ({ ...k, selected: ids[i + 1] ?? ids[i - 1] ?? null }));
+                    }}
+                    onRestore={onRestore}
+                    onTask={openTask}
+                  />
                 </div>
-              ) : null}
-            </>
-          )}
+              </>
+            ) : pinMissing && pin ? (
+              <>
+                <BackBar onBack={goBack} />
+                <Calm title="Cannot find this pull request">
+                  <p className="m-0">
+                    PR Review Inbox has no data for{" "}
+                    <span translate="no" className="font-mono">
+                      {pin.project}/{pin.repo} #{pin.id}
+                    </span>
+                    . The link can be old, or the pull request is not in your lists. Select another pull request.
+                  </p>
+                </Calm>
+              </>
+            ) : (
+              <>
+                <BackBar onBack={goBack} />
+                {aiView && view === "post" && !rows.length && !query.trim() ? (
+                  <Empty className="my-10 flex-none">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <Send aria-hidden />
+                      </EmptyMedia>
+                      <EmptyTitle>Nothing is ready to post</EmptyTitle>
+                      <EmptyDescription>
+                        Accept drafts from {meta.data.runner.short} on a pull request. Accepted drafts wait here until you post them to{" "}
+                        {forge}.
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setView("runs");
+                          go({ mobile: "list", focus: "list" }, "focus-list");
+                        }}
+                      >
+                        <Terminal aria-hidden data-icon="inline-start" />
+                        Go to Review runs
+                      </Button>
+                    </EmptyContent>
+                  </Empty>
+                ) : archiveView && !rows.length && !query.trim() ? (
+                  <Empty className="my-10 flex-none">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <Archive aria-hidden />
+                      </EmptyMedia>
+                      <EmptyTitle>Nothing is archived</EmptyTitle>
+                      <EmptyDescription>
+                        A pull request that you archive shows here. So does one that you stop following after it leaves your dashboard.
+                        Restore it to follow it again.
+                      </EmptyDescription>
+                    </EmptyHeader>
+                  </Empty>
+                ) : !all.length || rows.length || !query.trim() ? (
+                  <div className="mx-auto my-10 grid max-w-[52ch] gap-3 px-6 text-ink-2">
+                    <p className="m-0">
+                      {!all.length
+                        ? "Pull requests appear here after the first check."
+                        : rows.length
+                          ? "Select a pull request in the list."
+                          : "This list has no pull requests."}
+                    </p>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </section>
       </main>
       <Suspense fallback={null}>

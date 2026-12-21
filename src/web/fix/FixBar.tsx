@@ -11,6 +11,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
+import { useFocusBack } from "@/lib/focus";
 import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
 import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict } from "../../shared/dto";
 import type { Choice } from "../../shared/outcome";
@@ -202,6 +203,7 @@ export function useFix(
   const [sheet, setSheet] = useState<{ view: "pick" | "verdicts"; ticks: ReadonlySet<string>; n: number } | null>(null);
   // The element that had the focus before the sheet opened.
   const opener = useRef<HTMLElement | null>(null);
+  const focusBack = useFocusBack(sheet !== null);
   const [keyed, setKeyed] = useState(false);
   const [withKind, setWith] = useState<JudgeWith["kind"]>("app");
   const [fixAfter, setFixAfter] = useState(true);
@@ -279,8 +281,7 @@ export function useFix(
   const closeSheet = () => {
     const at = document.activeElement;
     if (!at || at === document.body || at.closest("#judge-panel")) {
-      const back = opener.current?.isConnected ? opener.current : document.getElementById("fix-btn");
-      back?.focus({ preventScroll: true });
+      focusBack.current = opener.current?.isConnected ? opener.current : document.getElementById("fix-btn");
     }
     setSheet(null);
   };
