@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -158,3 +158,42 @@ BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR s
 - Unverified: how often a real part exceeds the 100,000 token cap.
 
 Skipped: check results in the record, a second look of the session for Push back groups, and the record for message and CI runs.
+
+## 14. Every PR of a task, and tasks built before (2026-12-21)
+
+The user asked that the record also serves tasks that are built already, and both PRs of a task with a submodule PR. A code trace (no run, no database) found:
+
+- A part has one main PR (`task_part.pr`) and can have more PRs as `task_pr` rows, for example a submodule PR. The main PR moves the submodule pin; the submodule PR usually holds the code.
+- Only the main PR gets the plan and answers.md (`taskPlan`, src/server/review/jobs.ts:1268-1288, the `main` check at :1270), the Task view comments (`partComments`, src/server/tasks/task-pr.ts:121), and the send routes (src/server/tasks/loop.ts:5369, :5412). ps6-ps7-plan.md:33 made this choice.
+- The judge chain and Fix refuse every live task PR, main or not (jobs.ts:3477, :3520). So a colleague comment on the submodule PR has no Fix path in either view, and its reply drafts get no plan and no answers. Only the Jira text can reach it, through `taskContext` (src/server/context/task-file.ts:339), when its branch or text names the key.
+- Stored data for older tasks:
+
+| Record section | Stored where | Since | Old tasks |
+|---|---|---|---|
+| Decisions that Claude took alone | `task_question` with state `assumed`; `why` holds the reason, `options_json[0].detail` the other way (src/shared/task.ts:1524-1525). `part` is NULL for interview rows. | Migration 065, 2026-12-13 (TB-5a) | Empty before that date. Skip and Start again delete them (`dropAsks`, loop.ts:1017). |
+| Earlier comment-run verdicts | `task_step.detail_json.instruct.comments.verdicts` with thread, verdict, and reason only (task.ts:888-895). `why` and `cite` stay only in `review_run.raw_output` (2 MB cap). | 2026-11-17 (PS6-B) | Reason only; why and cite from the raw output |
+| Sort verdicts (new source) | `review_item.payload_json` of each reply run: judgement; verdict and checked proof since 2026-12-20 | Release 3; 2026-12-20 | Present on every PR that had a reply run |
+| Run notes | `task_step.detail_json`: summary, notes, specChange (paths) | 2026-10-23 and 2026-10-26 | Complete |
+
+Nothing deletes `task_step` rows, and task runs keep their `raw_output` (`clearRunLogs` joins `pull_request`, run-rows.ts:288-295, and task runs have `pr` NULL).
+
+User answers (2026-12-21):
+
+1. Comments on every PR of a part go through the Task view. "Sort the comments" and "Send K groups" cover the main PR and each `task_pr` row of the part, so the part session that built the code fixes them, and the task stays the only writer of its branches (AC-B396). This reverses the main-PR-only rule of ps6-ps7-plan.md:33.
+2. Section 1 lists the decisions of the whole task, each with its part, or "task" for interview rows. Sections 2 and 3 stay per part.
+3. Old data is recovered and labelled. Section 2 reads `why` and `cite` from the stored raw output when the step verdict lacks them, marked "cite not checked". An empty section says "Not recorded: the app stores these since <date>.", so it never reads as "Claude decided nothing".
+
+Design changes:
+
+- A. Every live PR of a part gets the database-only context in its reply runs: answers.md, the approved plan from `task.docs_json` with the head line "as approved; the branch of PR #N may hold a newer copy", the card if there is one, and the record. A plan file in the main repository cannot load from the cache of a submodule PR, so the stored plan is the source there. The basis check still reads only the task.md that the app wrote. This goes into BR2.
+- B. The Task view lists, sorts, and sends the comments of each PR of the part, grouped by PR. `partComments` (task-pr.ts:117-151) and the send routes (loop.ts:5368-5412) take every PR of the part. comments.md of a comment run names the PR of each thread. The refusals at jobs.ts:3477 and :3520 stay. This is a new package BR5 (implementer-xhigh) after BR3. It touches loop.ts, which PS7a, PS7b, and PS9 also change, so it never runs beside them.
+- C. `buildRecord(db, part)` serves the main PR and each `task_pr` row of the part with the same record. Section 2 also lists the sort verdicts of each PR of the part, with the verdict word and the proof state. BR1 changes its test "the record leaves out another part" to "the record lists a decision of another part with its part".
+- D. Section 2 recovery from `raw_output` (BR1). A closed task (state done or failed) gets no record; its PRs are merged or declined.
+
+New failing-first tests:
+
+- BR1, tests/tasks/record.test.ts: "a submodule PR of the part gets the same record"; "an empty section says not recorded since its date"; "the record lists a decision of another part with its part"; "an old comment step without why reads why and cite from the run output, marked cite not checked".
+- BR2, tests/review/: "a reply run on a submodule PR of a live part writes answers.md, the stored plan, and build-record.md"; "an untracked PR keeps a byte-equal prompt". Control mutation: restore the `main` check. The task PR seed (tests/tasks/task-pr.test.ts:117) gets a `task_pr` row.
+- BR5, tests/tasks/: "the Task view lists the comments of the submodule PR under its own heading"; "Send K groups gives the comment run the threads of both PRs, each with its PR"; e2e in tests/e2e/task-comments.e2e.ts with a submodule PR.
+
+Unverified: whether the branch of a submodule PR names the Jira key; whether adopted parts run build steps; how many old runs keep their raw output in a real database.
