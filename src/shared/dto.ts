@@ -1500,6 +1500,8 @@ export const fixCommitInput = z.object({
   edits: z.array(positiveInt).min(1).max(MAX_FIX_EDITS),
   message: z.string().min(1).max(5000),
   mode: z.enum(fixModes),
+  // The folder that the Apply dialog showed (CloneDto.path). Clone mode refuses an absent or another folder.
+  path: z.string().max(4096).optional(),
 });
 export type FixCommitInput = z.infer<typeof fixCommitInput>;
 
@@ -1526,6 +1528,7 @@ export const cloneProblems = [
   "not_repo",
   "detached",
   "branch",
+  "several",
   "no_base",
   "behind",
   "diverged",
@@ -1536,9 +1539,11 @@ export const cloneProblems = [
 ] as const;
 export type CloneProblem = (typeof cloneProblems)[number];
 
-// GET, PUT /api/prs/:id/clone. text: a fixed text per kind.
+// GET, PUT /api/prs/:id/clone. text: a fixed text per kind. clone: the configured folder.
+// path: the worktree of the clone that has the PR source branch checked out, else the clone (docs/plans/pr-worktree.md).
 export type CloneDto = {
   path: string | null;
+  clone: string | null;
   problems: { kind: CloneProblem; text: string }[];
   branch: string | null;
   head: string | null;
@@ -1550,6 +1555,8 @@ export type CloneRowDto = { project: string; repo: string; path: string; pr: num
 export type FixConflict = ApiError & { problems: CloneDto["problems"] };
 export const cloneInput = z.object({ path: z.string().trim().min(1).max(4096) });
 export type CloneInput = z.infer<typeof cloneInput>;
+// POST /api/prs/:id/clone/open-folder. worktree: open the folder of the PR (CloneDto.path), not the configured clone.
+export const cloneOpenQuery = z.object({ worktree: z.literal("1").optional() });
 
 // Project instructions per repository. The app reads these clone files only at the clone root.
 // code.claude.com/docs/en/memory, "When Claude Code reads AGENTS.md" (CLI 2.1.277): the target branch root files that load only when

@@ -17,16 +17,29 @@ import { failText } from "../shell/model";
 import { cloneKey, clonesChanged, dropClone, openCloneFolder, putClone } from "./data";
 
 // Open folder and Copy path for the clone of the repository of PR pr. The server opens only the stored path, never this one.
+// worktree: the server opens the folder of the PR (CloneDto.path), which can be a worktree of the clone.
 // icons: icon buttons with the path in the tooltip, for the fix bar. of: the repository, for unique button names in a list.
 // The status sits inside the component, so a screen reader reads it also inside a modal dialog.
-export function CloneFolder({ pr, path, icons, of }: { pr: number; path: string; icons?: boolean; of?: string }) {
+export function CloneFolder({
+  pr,
+  path,
+  worktree,
+  icons,
+  of,
+}: {
+  pr: number;
+  path: string;
+  worktree?: boolean;
+  icons?: boolean;
+  of?: string;
+}) {
   const [copied, markCopied] = useCopied();
   const [said, setSaid] = useState({ text: "", n: 0 });
   const copyRef = useRef<HTMLButtonElement>(null);
   const say = (text: string) => setSaid((s) => ({ text, n: s.n + 1 }));
   const open = async () => {
     try {
-      const r = await openCloneFolder(pr);
+      const r = await openCloneFolder(pr, worktree);
       if (!r) return say("Opened the clone folder.");
       toast.add({ title: r.error });
       say(r.error);
@@ -165,7 +178,9 @@ function CloneForm(props: { pr: number; repo: string; path: string | null; onClo
               aria-invalid={!!error || undefined}
               required
             />
-            <FieldDescription>One folder per repository. It must be on the source branch of the pull request to apply.</FieldDescription>
+            <FieldDescription>
+              One folder per repository. Apply uses the worktree of this clone that has the source branch checked out.
+            </FieldDescription>
             {error && <FieldError>{error}</FieldError>}
           </Field>
         </FieldGroup>

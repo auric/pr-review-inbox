@@ -351,6 +351,13 @@ export async function makeClone(pr: number, memories?: Record<string, string>): 
   return ((await res.json()) as { path: string }).path;
 }
 
+// A clone on the branch e2e-main, and a linked worktree of it on the source branch of the PR at the PR source head.
+export async function makeWorktree(pr: number): Promise<{ path: string; worktree: string }> {
+  const res = await fetch(`${FAKE_URL}/__control/clone`, { method: "POST", headers: auth, body: JSON.stringify({ pr, worktree: true }) });
+  if (!res.ok) throw new Error(`control clone: ${res.status}`);
+  return (await res.json()) as { path: string; worktree: string };
+}
+
 export async function cloneState(path: string): Promise<CloneState> {
   const res = await fetch(`${FAKE_URL}/__control/clone?path=${encodeURIComponent(path)}`, { headers: auth });
   if (!res.ok) throw new Error(`control clone state: ${res.status}`);

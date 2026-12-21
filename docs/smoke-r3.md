@@ -156,8 +156,9 @@ Fix for threads and for review findings ships with docs/plans/fix-ux.md WP2 to W
 8. Ask the second user for a test pull request where you are a reviewer. Open it. Do not post on it. If none exists, record this step as not run. Expect no Fix button in the action bar. Focus a thread and press f. Expect the toast "Fix works only on your own pull requests."
 9. Delete T8 and T9 in Bitbucket by hand.
 10. Run a review on the test pull request. Accept one finding that names a real change. Do not post it. Click Fix in the draft row of the finding. Expect the Judge comments sheet with only that finding ticked, in the group "Findings". Click "Propose fixes for 1". Expect a fix card under the finding.
-11. Apply the edit and commit in your clone. Expect the finding to show "Fixed in <short>" and to leave Ready to post. Expect p to post nothing for it.
-12. Click Restore on the finding. Expect "Accepted", the note "Fixed in <short>. You restored it.", and the finding back in Ready to post. Press F. Expect the finding ticked in the Judge comments sheet. Close the sheet. Click Undo on the fix card. Expect "Accepted" and no "Fixed in". Discard the finding.
+11. In your clone, run `git switch -c smoke-main`, then `git worktree add ../smoke-wt <source branch>`. Open the Apply dialog of the fix card. Expect the `smoke-wt` folder under "Your clone" and the line "A worktree of <your clone>." Click Open folder. Expect the file manager to open `smoke-wt`.
+12. Apply the edit and commit. Expect the commit in `smoke-wt` and no change in your clone. Expect the finding to show "Fixed in <short>" and to leave Ready to post. Expect p to post nothing for it.
+13. Click Restore on the finding. Expect "Accepted", the note "Fixed in <short>. You restored it.", and the finding back in Ready to post. Press F. Expect the finding ticked in the Judge comments sheet. Close the sheet. Click Undo on the fix card. Expect "Accepted" and no "Fixed in". Discard the finding. In your clone, run `git worktree remove ../smoke-wt`, then `git switch <source branch>`.
 
 ## K. Consult the session that wrote the code
 

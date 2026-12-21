@@ -688,3 +688,20 @@ Run U-RK1: `bun scripts/gate/claude-checks.ts --only U-RK1`. Dry run: `bun scrip
 |---|---|---|
 | U-RK1. The real CLI accepts `recheckJsonSchema()` (the verdict enum open, fixed, invalid, and outdated, with a reply string) with `--json-schema`, `structured_output` parses with zod, and the entry with verdict invalid has a reply | PASS (2.1.341, haiku, 2026-12-11) | 1 haiku call, reported cost 0.0011 USD, exit 0, permissionMode default. `structured_output` parses with `recheckResult` and has 2 entries. Entry 1 has verdict invalid and a reply of 117 characters. Entry 2 has verdict open and an empty reply. On a rejection, the re-check phase fails with kind schema and adds one coverage line. The review continues (recheck-findings.md section 6.8). |
 | G-RK3. A run with the phase makes no false close on an unanswered posted finding, the answered closes do not fall, and the phase cost is reported | PASS (2.1.339, claude-opus-5-5, medium, 2026-12-11) | Set r6, 2 repeats per arm. Rule 1 as written failed (10 of 10 closes), because r6 read "open" from the thread-resolved flag. Later commits fixed all 5 findings, so the rescore by the later code gives 10 of 10 correct and 0 false closes. Synthetic posted set: 16 of 16 verdicts as expected, $1.60. Answered closes 83.3% to 85.0%. Re-check cost $0.143 per case run with the phase (recheck-findings.md section 11.2). |
+
+## PR worktrees (git worktree list, run 2026-12-21)
+
+Status: CONFIRMED on Windows git 2.56.1.windows.1 on 2026-12-21, in temp repositories with no network. Linux git is not run. Design: docs/plans/pr-worktree.md.
+
+| Fact | Result | Evidence |
+|---|---|---|
+| `git worktree list --porcelain -z` ends each field with NUL. An empty field ends each record, so `\0\0` separates the records. | CONFIRMED | Output: `worktree <path>\0HEAD <sha>\0branch refs/heads/main\0\0worktree <path>\0...`. The git-worktree docs, section "Porcelain Format", give the same layout. |
+| The first field of each record is `worktree <path>`. With `-z`, git does not quote the path. On Windows the path has a drive letter and forward slashes (`C:/...`). | CONFIRMED | A path with spaces printed raw. The docs: without `-z`, git quotes unusual characters as `core.quotePath` says. |
+| A worktree on a branch has `HEAD <sha>` and `branch refs/heads/<name>`. A detached worktree has `detached` and no `branch` field. | CONFIRMED | A `worktree add --detach` record printed `HEAD <sha>\0detached`. |
+| The record of a bare main repository has only `bare`, with no `HEAD` and no `branch` field. | CONFIRMED | The list from a worktree of a bare clone printed `worktree <bare path>\0bare\0\0`. |
+| A worktree whose folder is gone has `prunable <reason>` and keeps its `branch` field. | CONFIRMED | Printed `prunable gitdir file points to non-existent location`. |
+| A locked worktree has `locked` or `locked <reason>` and keeps its `branch` field. The app does not skip a locked worktree. | CONFIRMED | Printed `locked` and `locked on usb`. |
+| `worktree add -f` checks out a branch that another worktree has. Both records then have the same `branch` field. | CONFIRMED | Two records printed `branch refs/heads/feat`. |
+| In a linked worktree, `.git` is a file, and `rev-parse --git-path MERGE_HEAD` gives `<clone>/.git/worktrees/<name>/MERGE_HEAD`. Hooks come from `<clone>/.git/hooks`. | CONFIRMED | The `.git` file holds `gitdir: <clone>/.git/worktrees/<name>`. |
+| Minimum git: `-z` needs git 2.36. `locked` and `prunable` in the porcelain output need git 2.31. | CONFIRMED (docs) | RelNotes 2.36.0: "introducing NUL terminated output format with -z". RelNotes 2.31.0: "shows locked and prunable attributes in --porcelain mode". An older git fails the list, and the app then uses the configured clone. That failure is not run; it comes from the docs. |
+| The same output from the Linux git of CI | UNVERIFIED | tests/review/clone.test.ts runs real `git worktree add` in CI. |

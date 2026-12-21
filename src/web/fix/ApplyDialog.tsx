@@ -104,7 +104,8 @@ function ApplyBody(props: Parameters<typeof ApplyDialog>[0] & { target: ApplyTar
     setPending(mode);
     setFailure(null);
     try {
-      const r = await commitFix(target.run, { edits: target.edits, message, mode });
+      // The server refuses Apply when the folder that it finds is not the folder that the dialog showed.
+      const r = await commitFix(target.run, { edits: target.edits, message, mode, ...(c?.path ? { path: c.path } : {}) });
       if ("ok" in r) {
         if (mode === "cache") setMade(r.ok);
         props.onCommitted(r.ok, target);
@@ -157,6 +158,15 @@ function ApplyBody(props: Parameters<typeof ApplyDialog>[0] & { target: ApplyTar
             </span>
           )}
         </div>
+        {c?.clone && c.path !== c.clone && (
+          <p className="m-0 pl-[23px] text-xs text-muted-foreground">
+            A worktree of{" "}
+            <code translate="no" className="font-mono [overflow-wrap:anywhere]">
+              {c.clone}
+            </code>
+            .
+          </p>
+        )}
         {c?.branch && (
           <p className="m-0 pl-[23px] text-xs text-muted-foreground">
             On{" "}
@@ -179,7 +189,7 @@ function ApplyBody(props: Parameters<typeof ApplyDialog>[0] & { target: ApplyTar
           <Button size="sm" variant="outline" onClick={() => setCloneOpen(true)}>
             {c?.path ? "Change" : "Set the folder"}
           </Button>
-          {c?.path && <CloneFolder pr={props.pr} path={c.path} />}
+          {c?.path && <CloneFolder pr={props.pr} path={c.path} worktree />}
         </div>
         {clone.error && (
           <p className="m-0 flex items-start gap-1.5 pl-[23px] text-sm text-destructive">
@@ -314,7 +324,7 @@ function ApplyBody(props: Parameters<typeof ApplyDialog>[0] & { target: ApplyTar
       <CloneDialog
         pr={props.pr}
         repo={props.repo}
-        path={c?.path ?? null}
+        path={c?.clone ?? null}
         open={cloneOpen}
         onClose={() => setCloneOpen(false)}
         onSaved={() => {

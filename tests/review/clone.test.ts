@@ -252,9 +252,24 @@ async function setup() {
     } catch {}
     return { status: res.status, body: json as T };
   };
-  const setClone = (path: string) => call<CloneDto & { error?: string }>("PUT", `/api/prs/${id}/clone`, { path });
-  const apply = (edits: number[], mode: "clone" | "cache" = "clone", message = "Fix review comment 1000003 on PR 2") =>
-    call<FixCommitDto & FixConflict>("POST", `/api/fix-runs/${run}/commit`, { edits, message, mode });
+  // echo: the folder of the newest PUT or GET of the clone. Apply sends it back, as the Apply dialog does.
+  let echo: string | undefined;
+  const setClone = async (path: string) => {
+    const r = await call<CloneDto & { error?: string }>("PUT", `/api/prs/${id}/clone`, { path });
+    if (r.status === 200) echo = r.body.path ?? undefined;
+    return r;
+  };
+  const getClone = async () => {
+    const r = await call<CloneDto>("GET", `/api/prs/${id}/clone`);
+    echo = r.body.path ?? undefined;
+    return r;
+  };
+  const apply = (
+    edits: number[],
+    mode: "clone" | "cache" = "clone",
+    message = "Fix review comment 1000003 on PR 2",
+    o: { path?: string } = { path: echo },
+  ) => call<FixCommitDto & FixConflict>("POST", `/api/fix-runs/${run}/commit`, { edits, message, mode, ...o });
   const undo = (fix: number) => call<FixCommitDto & FixConflict>("POST", `/api/fix-commits/${fix}/undo`);
   const row = (fix: number) =>
     db.query("SELECT * FROM fix_commit WHERE id = $id").get({ id: fix }) as { state: string; commit_hash: string | null };
@@ -274,7 +289,7 @@ async function setup() {
         )
         .get({ pr: id, root: ROOT }) as { comment_id: number }
     ).comment_id;
-  return { pr, fake, db, id, run, ids, edit, draft, dir, cache, call, setClone, apply, undo, row, items, newest, folders, live };
+  return { pr, fake, db, id, run, ids, edit, draft, dir, cache, call, setClone, getClone, apply, undo, row, items, newest, folders, live };
 }
 
 // HEAD and the status, to prove that a refused apply changed nothing.
@@ -301,7 +316,7 @@ describe("clone path", () => {
       }
       const r = await s.setClone(clone);
       expect(r.status).toBe(200);
-      expect(r.body).toEqual({ path: clone, problems: [], branch: BRANCH, head: heads.source });
+      expect(r.body).toEqual({ path: clone, clone, problems: [], branch: BRANCH, head: heads.source });
       expect((await s.call<CloneDto>("GET", `/api/prs/${s.id}/clone`)).body.path).toBe(clone);
       expect((await s.call("DELETE", `/api/prs/${s.id}/clone`)).status).toBe(204);
       const gone = await s.call<CloneDto>("GET", `/api/prs/${s.id}/clone`);
@@ -341,6 +356,13 @@ describe("clone path", () => {
       rmSync(clone, { recursive: true, force: true, maxRetries: 3 });
       expect(await open(s.id)).toEqual({ status: 409, body: { error: "The clone folder does not exist." } });
       expect(s.folders.paths).toEqual([clone, clone]);
+      // The worktree list fails in a missing folder. The PR folder is then the clone.
+      expect((await s.call<{ error?: string }>("POST", `/api/prs/${s.id}/clone/open-folder?worktree=1`)).status).toBe(409);
+      expect(s.folders.paths).toEqual([clone, clone]);
+      const gone = await s.getClone();
+      expect([gone.body.path, gone.body.clone, gone.body.problems.map((p) => p.kind)]).toEqual([clone, clone, ["missing"]]);
+      const apply = await s.apply([s.ids[0] as number]);
+      expect([apply.status, apply.body.problems?.map((p) => p.kind)]).toEqual([409, ["missing"]]);
       expect((await s.call<{ missing: boolean }[]>("GET", "/api/clones")).body.map((c) => c.missing)).toEqual([true]);
       expect((await s.call("DELETE", `/api/prs/${s.id}/clone`)).status).toBe(204);
       expect((await s.call("GET", "/api/clones")).body).toEqual([]);
@@ -426,6 +448,124 @@ describe("clone checks", () => {
       expect(r.body.before).toBe(ahead);
       expect(await cg(clone, ["rev-parse", "HEAD^"])).toBe(ahead);
       expect(await cg(clone, ["status", "--porcelain"])).toBe("?? notes.txt");
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/pr-worktree.md: Apply uses the worktree of the clone that has the source branch checked out.
+// In a linked worktree .git is a file, so these tests write no hook and no state file there.
+describe("worktrees", () => {
+  let trees = 0;
+  const addWorktree = async (clone: string, opts: string[], ref: string, dir = join(root, "clones", `w${trees++}`)) => {
+    await cg(clone, ["worktree", "add", "-q", ...opts, dir, ref]);
+    return realpathSync.native(dir);
+  };
+  const rows = (s: Awaited<ReturnType<typeof setup>>) => s.db.query("SELECT clone_path FROM fix_commit").all();
+  const CHANGED = "The folder of this pull request changed. Check the clone again.";
+
+  test(
+    "a worktree with the source branch: GET names it, Apply commits there, the clone stays unchanged, and Undo works",
+    async () => {
+      const s = await setup();
+      const clone = await makeClone({ branch: "other" });
+      const wt = await addWorktree(clone, [], BRANCH);
+      const set = await s.setClone(clone);
+      expect(set.body).toEqual({ path: wt, clone, problems: [], branch: BRANCH, head: heads.source });
+      expect((await s.getClone()).body).toEqual(set.body);
+      const before = await snapshot(clone);
+      const r = await s.apply([s.ids[0] as number]);
+      expect(r.status).toBe(201);
+      expect(r.body).toMatchObject({ mode: "clone", state: "committed", branch: BRANCH, before: heads.source });
+      expect(rows(s)).toEqual([{ clone_path: wt }]);
+      expect(await cg(wt, ["rev-parse", "HEAD^"])).toBe(heads.source);
+      expect(readFileSync(join(wt, "src/flush.ts"), "utf8")).toContain("} finally {");
+      expect(await snapshot(clone)).toEqual(before);
+
+      expect((await s.undo(r.body.id)).status).toBe(200);
+      expect(await snapshot(wt)).toEqual([heads.source, ""]);
+      expect(await snapshot(clone)).toEqual(before);
+    },
+    SLOW,
+  );
+
+  test(
+    "two worktrees with the source branch give several; Apply gives 409 several and changes nothing",
+    async () => {
+      const s = await setup();
+      const clone = await makeClone({ branch: "other" });
+      const a = await addWorktree(clone, [], BRANCH);
+      const b = await addWorktree(clone, ["-f"], BRANCH);
+      const set = await s.setClone(clone);
+      expect([set.body.path, set.body.clone, set.body.problems.map((p) => p.kind)]).toEqual([clone, clone, ["several", "branch"]]);
+      expect(set.body.problems[0]?.text).toBe(
+        "Two or more worktrees of the clone have the source branch checked out. Keep it in one worktree.",
+      );
+      const before = [await snapshot(clone), await snapshot(a), await snapshot(b)];
+      const r = await s.apply([s.ids[0] as number]);
+      expect([r.status, r.body.problems?.map((p) => p.kind)]).toEqual([409, ["several"]]);
+      expect([await snapshot(clone), await snapshot(a), await snapshot(b)]).toEqual(before);
+      expect(rows(s)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  const ignored: [string, (clone: string, s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>][] = [
+    ["a detached worktree", (c) => addWorktree(c, ["--detach"], BRANCH)],
+    ["a worktree in the data folder", (c, s) => addWorktree(c, [], BRANCH, join(s.dir, "wt"))],
+    [
+      "a prunable worktree",
+      async (c) => {
+        rmSync(await addWorktree(c, [], BRANCH), { recursive: true, force: true, maxRetries: 3 });
+        expect(await cg(c, ["worktree", "list", "--porcelain"])).toContain("\nprunable ");
+      },
+    ],
+  ];
+  for (const [name, add] of ignored)
+    test(
+      `${name} does not count: GET gives the clone and the problem branch`,
+      async () => {
+        const s = await setup();
+        const clone = await makeClone({ branch: "other" });
+        await add(clone, s);
+        const r = await s.setClone(clone);
+        expect([r.status, r.body.path, r.body.clone, r.body.problems.map((p) => p.kind)]).toEqual([200, clone, clone, ["branch"]]);
+      },
+      SLOW,
+    );
+
+  test(
+    "Apply refuses an absent or another echoed folder with 409 and changes nothing",
+    async () => {
+      const s = await setup();
+      const clone = await makeClone();
+      const other = await makeClone();
+      expect((await s.setClone(clone)).body.path).toBe(clone);
+      const before = await snapshot(clone);
+      for (const o of [{}, { path: other }]) {
+        const r = await s.apply([s.ids[0] as number], "clone", undefined, o);
+        expect(r).toEqual({ status: 409, body: { error: CHANGED, problems: [] } as never });
+      }
+      expect(await snapshot(clone)).toEqual(before);
+      expect(rows(s)).toEqual([]);
+      expect((await s.apply([s.ids[0] as number])).status).toBe(201);
+    },
+    SLOW,
+  );
+
+  test(
+    "open-folder?worktree=1 opens the worktree with the source branch; without the flag it opens the clone",
+    async () => {
+      const s = await setup();
+      const clone = await makeClone({ branch: "other" });
+      const wt = await addWorktree(clone, [], BRANCH);
+      expect((await s.setClone(clone)).status).toBe(200);
+      const open = (q: string) => s.call("POST", `/api/prs/${s.id}/clone/open-folder${q}`);
+      expect((await open("?worktree=1")).status).toBe(204);
+      expect((await open("")).status).toBe(204);
+      expect(s.folders.paths).toEqual([wt, clone]);
+      expect((await open("?worktree=2")).status).toBe(400);
+      expect(s.folders.paths).toHaveLength(2);
     },
     SLOW,
   );

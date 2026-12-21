@@ -655,7 +655,7 @@ describe("fix run to commit", () => {
         broadcast(event, data);
       };
       const c = await h.json<FixCommitDto>(`/api/fix-runs/${d.run.id}/commit`, {
-        body: { edits: [editId], message: "Fix review comment 101 on PR 2", mode: "clone" },
+        body: { edits: [editId], message: "Fix review comment 101 on PR 2", mode: "clone", path: set.body.path },
       });
       expect(c.status).toBe(201);
       const head = (await git(["-C", clone, "rev-parse", "HEAD"], { env })).trim();

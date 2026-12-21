@@ -27,6 +27,7 @@ export const CLONE_TEXT: Record<CloneProblem, string> = {
   not_repo: "The folder is not the top folder of a git clone.",
   detached: "HEAD is detached. Check out the source branch of the pull request.",
   branch: "The clone is on another branch. Check out the source branch of the pull request.",
+  several: "Two or more worktrees of the clone have the source branch checked out. Keep it in one worktree.",
   no_base: "The clone branch does not contain the commit that the fix run read. Pull, or run the fix again.",
   behind: "The clone does not have the newest commit of the pull request. Pull first.",
   diverged: "The clone branch and the pull request branch diverged. Merge or rebase in your clone first.",
@@ -68,12 +69,27 @@ export async function clonePath(raw: string, dataDir: string): Promise<{ path: s
   return { path };
 }
 
+// docs/plans/pr-worktree.md S1: the worktree of the clone that has `branch` checked out, else the clone. Nothing is stored.
+// git-worktree(1) "Porcelain Format": with -z each field ends with NUL, and an empty field ends a record (integration-check.md).
+// A bare or detached record has no branch field. A failed list (git older than 2.36) gives the clone.
+export async function prFolder(clone: string, branch: string, dataDir: string): Promise<{ path: string; several: boolean }> {
+  const list = await inClone(clone, ["worktree", "list", "--porcelain", "-z"]).catch(() => "");
+  const found: string[] = [];
+  for (const [first = "", ...fields] of list.split("\0\0").map((r) => r.split("\0"))) {
+    if (!first.startsWith("worktree ") || !fields.includes(`branch refs/heads/${branch}`)) continue;
+    if (fields.some((f) => /^(?:bare|detached|prunable)(?: |$)/.test(f))) continue;
+    const r = await clonePath(first.slice("worktree ".length), dataDir);
+    if ("path" in r) found.push(r.path);
+  }
+  return found.length === 1 ? { path: found[0] as string, several: false } : { path: clone, several: found.length > 1 };
+}
+
 // branch: the PR source branch. base: the source head S of the fix run. live: the PR source head L.
 export type CloneWant = { branch: string; base?: string; live?: string };
 
 // The plan r3 checks before Apply. Each problem has a fixed text.
-export async function checkClone(path: string | null, want: CloneWant): Promise<CloneDto> {
-  const out: CloneDto = { path, problems: [], branch: null, head: null };
+export async function checkClone(path: string | null, want: CloneWant): Promise<Omit<CloneDto, "clone">> {
+  const out: Omit<CloneDto, "clone"> = { path, problems: [], branch: null, head: null };
   const add = (kind: CloneProblem) => out.problems.push(cloneProblem(kind));
   if (path === null) add("not_set");
   else if (!existsSync(path)) add("missing");

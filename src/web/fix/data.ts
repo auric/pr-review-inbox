@@ -56,8 +56,9 @@ export const clonesChanged = (qc: QueryClient, except?: number) => {
 };
 
 // null: the folder opened. path: no file manager opened it (501), so the user copies the path.
-export async function openCloneFolder(pr: number): Promise<{ error: string; path: string } | null> {
-  const res = await api.api.prs[":id"].clone["open-folder"].$post(param(pr));
+// worktree: open the folder of this PR (CloneDto.path), not the configured clone.
+export async function openCloneFolder(pr: number, worktree?: boolean): Promise<{ error: string; path: string } | null> {
+  const res = await api.api.prs[":id"].clone["open-folder"].$post({ ...param(pr), query: worktree ? { worktree: "1" } : {} });
   if (res.status === 501) return (await res.json()) as { error: string; path: string };
   if (!res.ok) await read(res);
   return null;

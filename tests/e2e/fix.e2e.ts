@@ -19,6 +19,7 @@ import {
   E2E_TOKEN,
   FAKE_URL,
   makeClone,
+  makeWorktree,
   motion,
   openApp,
   openFolder,
@@ -568,6 +569,59 @@ test("Open folder and Copy path of the clone work in the Apply dialog, the fix b
   await expect(bar.getByRole("button")).toHaveText(["Review edits", "Apply 1 edit from 1 comment"]);
   await bar.getByRole("button", { name: "Apply 1 edit from 1 comment" }).click();
   await expect(box.getByRole("button", { name: "Set the folder" })).toBeVisible();
+  expect(await writes()).toEqual([]);
+});
+
+test("a PR branch in a worktree: the Apply dialog names the worktree, Apply commits there, the main clone stays, and Open folder opens the worktree", async ({
+  page,
+}) => {
+  await connect(page);
+  await draftReplies(page);
+  await control("claude", { stream: "tree", fix: FIX });
+  await fixOne(page, LOCK);
+  await expect(fixCard(page, LOCK)).toContainText("Proposed fix, 1 edit", { timeout: RUN_MS });
+
+  const { path, worktree } = await makeWorktree(1004);
+  const main = await cloneState(path);
+  const before = (await cloneState(worktree)).head;
+  const bar = page.locator("[data-fixbar]");
+  await bar.getByRole("button", { name: "Apply 1 edit from 1 comment" }).click();
+  const box = applyDialog(page);
+  await box.getByRole("button", { name: "Set the folder" }).click();
+  const form = page.getByRole("dialog", { name: "Your clone of PROJ1/sample-repo-4" });
+  await form.getByLabel("Clone folder").fill(path);
+  await form.getByRole("button", { name: "Save folder" }).click();
+  await expect(form).toBeHidden({ timeout: COMMIT_MS });
+
+  // The dialog names the worktree with the source branch, and the configured clone under it.
+  await expect(box.getByText(worktree, { exact: true })).toBeVisible();
+  await expect(box).toContainText(`A worktree of ${path}.`);
+  await expect(box).toContainText("On fix/flush-lock at");
+  await expect(box.getByRole("list", { name: "Clone problems" })).toHaveCount(0);
+  await openFolder({ opens: true });
+  await box.getByRole("button", { name: "Open folder" }).click();
+  await expect.poll(openFolder).toEqual([worktree]);
+  // Change edits the configured clone, not the worktree.
+  await box.getByRole("button", { name: "Change" }).click();
+  await expect(form.getByLabel("Clone folder")).toHaveValue(path);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toBeHidden();
+  // The fix bar icons open the worktree too.
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await bar.getByRole("button", { name: "Open the clone folder" }).click();
+  await expect.poll(openFolder).toEqual([worktree, worktree]);
+
+  await bar.getByRole("button", { name: "Apply 1 edit from 1 comment" }).click();
+  await box.getByRole("button", { name: "Apply and commit" }).click();
+  await expect(box).toBeHidden({ timeout: COMMIT_MS });
+  const short = git(worktree, ["rev-parse", "--short", "HEAD"]);
+  await expect(draft(page, LOCK)).toContainText(`Fixed in ${short}.`);
+  const after = await cloneState(worktree);
+  expect(after.head).not.toBe(before);
+  expect(after.branch).toBe("fix/flush-lock");
+  expect(git(worktree, ["status", "--porcelain"])).toBe("");
+  expect(await cloneState(path)).toEqual(main);
   expect(await writes()).toEqual([]);
 });
 

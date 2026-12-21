@@ -29,19 +29,7 @@ import { Hint, type Hints } from "../shell/Hint";
 import { failText, prKey, repoOf } from "../shell/model";
 import { ApplyDialog, type ApplyTarget } from "./ApplyDialog";
 import { CloneFolder } from "./CloneDialog";
-import {
-  cloneKey,
-  declineFix,
-  fixesKey,
-  getClone,
-  undeclineFix,
-  undoFix,
-  useClone,
-  useClones,
-  useFixes,
-  useStartFix,
-  useStartJudge,
-} from "./data";
+import { cloneKey, declineFix, fixesKey, getClone, undeclineFix, undoFix, useClone, useFixes, useStartFix, useStartJudge } from "./data";
 import { FixCard, type FixCtx } from "./FixCard";
 import { JudgeSheet, PickBody, PickFooter } from "./FixPicker";
 import { handoffText } from "./handoff";
@@ -548,8 +536,9 @@ export function useFix(
     const s = selection(f, i === 0, ticks);
     return s.edits.length ? [{ f, s }] : [];
   });
-  const clones = useClones(author && free.length > 0).data;
-  const folder = clones?.find((c) => c.project === pr.project && c.repo === pr.repo && !c.missing)?.path;
+  // The folder of this PR: the worktree of the clone with the source branch, else the clone.
+  const prClone = useClone(pr.id, author && free.length > 0).data;
+  const folder = prClone?.problems.some((p) => p.kind === "missing") ? undefined : prClone?.path;
   // The run that this page started shows before GET /fixes lists it.
   const runningRun =
     list?.find((f) => f.run.status === "running")?.run.id ?? (asked && !list?.some((f) => f.run.id === asked.run) ? asked.run : null);
@@ -584,7 +573,7 @@ export function useFix(
               Review edits
             </Button>
           )}
-          {i === 0 && folder && <CloneFolder pr={pr.id} path={folder} icons />}
+          {i === 0 && folder && <CloneFolder pr={pr.id} path={folder} worktree icons />}
           <Button
             id={`fix-apply-${f.run.id}`}
             size="sm"

@@ -61,6 +61,12 @@ Apply and the reply drafts:
 - A reply that you edited or accepted stays as it is. The "Fixed in" text waits under it as a revision.
 - A commit with only a part of the edits of a thread says "Partly fixed in X" and proposes no resolve.
 
+The clone folder:
+
+- Set one folder per repository: the top folder of your clone. Settings, Clone folders and sessions lists them.
+- When a git worktree of that clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows its folder and "A worktree of <clone>." Open folder opens it.
+- Two worktrees with the source branch block Apply. Keep the branch in one worktree.
+
 On the pull request of a Jira task, Judge comments opens the Task view, because the task owns the branch. On a pull request of another author, the sheet does not open.
 
 ### When the run gives no fix

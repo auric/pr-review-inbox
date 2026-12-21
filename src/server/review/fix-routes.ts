@@ -16,6 +16,7 @@ import {
   type CloneProblem,
   type CloneRowDto,
   cloneInput,
+  cloneOpenQuery,
   type FixCommitDto,
   type FixCommitInput,
   type FixConflict,
@@ -63,6 +64,7 @@ import {
   identity,
   indexEntries,
   type PatchEdit,
+  prFolder,
   resetKeep,
   stagedPaths,
   toFixCommitDto,
@@ -97,8 +99,17 @@ type PrRow = {
   source_head: string | null;
   target_head: string | null;
 };
-// source: the source head S of the run.
-type RunRow = { run: number; kind: string; source: string; pr: number; project: string; repo: string; pr_id: number };
+// source: the source head S of the run. source_branch: the synced PR source branch.
+type RunRow = {
+  run: number;
+  kind: string;
+  source: string;
+  pr: number;
+  project: string;
+  repo: string;
+  pr_id: number;
+  source_branch: string | null;
+};
 // Exactly one of thread and item is set. item: the review_item ID of a finding.
 type EditRow = PatchEdit & { thread: number | null; item: number | null };
 type CommitRow = FixCommitRow & { project: string; repo: string };
@@ -125,7 +136,7 @@ const SQL = {
   // PUT /prs/:id/clone writes a row only for a stored PR, and the app never deletes a PR row.
   clones: `SELECT c.project, c.repo, c.path, MAX(p.id) AS pr FROM repo_clone c
     JOIN pull_request p ON p.project = c.project AND p.repo = c.repo GROUP BY c.project, c.repo ORDER BY c.project, c.repo`,
-  run: `SELECT r.id AS run, r.kind, r.source_head AS source, p.id AS pr, p.project, p.repo, p.pr_id
+  run: `SELECT r.id AS run, r.kind, r.source_head AS source, p.id AS pr, p.project, p.repo, p.pr_id, p.source_branch
     FROM review_run r JOIN pull_request p ON p.id = r.pr WHERE r.id = $id`,
   edits: "SELECT id, thread, item, path, old, new FROM fix_edit WHERE run = $run ORDER BY ord",
   byKey: "SELECT id FROM fix_commit WHERE idem_key = $key AND state <> 'undone'",
@@ -193,6 +204,10 @@ const repoParam = validator("param", (v: Record<string, string>, c) =>
     ? { project: v.project as string, repo: v.repo as string }
     : c.json<ApiError>({ error: "Invalid repository." }, 400),
 );
+const openQuery = validator("query", (v, c) => {
+  const r = cloneOpenQuery.safeParse(v);
+  return r.success ? r.data : c.json<ApiError>({ error: "Invalid query." }, 400);
+});
 const instructionsBody = validator("json", (v, c) => {
   const r = instructionsInput.safeParse(v);
   return r.success ? r.data : c.json<ApiError>({ error: "Invalid project instructions." }, 400);
@@ -266,9 +281,20 @@ export function createFixRoutes(opts: {
     const found = db.query(SQL.findingRuns).all({ edits: JSON.stringify(dto.edits) }) as { run: number }[];
     live.broadcast("changed", { prs: [(commitRow(db, dto.id) as CommitRow).pr], runs: [dto.run, ...found.map((r) => r.run)] });
   };
+  // The folder for a PR (docs/plans/pr-worktree.md). null: no clone is set.
+  const folderOf = async (db: Database, pr: { project: string; repo: string; source_branch: string | null }) => {
+    const clone = cloneOf(db, pr);
+    return clone === null ? null : { clone, ...(await prFolder(clone, pr.source_branch ?? "", review.dataDir)) };
+  };
   // GET and PUT: no network. The synced source head stands for the live head.
-  const cloneState = (db: Database, pr: PrRow): Promise<CloneDto> =>
-    checkClone(cloneOf(db, pr), { branch: pr.source_branch ?? "", ...(pr.source_head ? { live: pr.source_head } : {}) });
+  const cloneState = async (db: Database, pr: PrRow): Promise<CloneDto> => {
+    const f = await folderOf(db, pr);
+    const state = await checkClone(f?.path ?? null, {
+      branch: pr.source_branch ?? "",
+      ...(pr.source_head ? { live: pr.source_head } : {}),
+    });
+    return { ...state, clone: f?.clone ?? null, problems: [...(f?.several ? [cloneProblem("several")] : []), ...state.problems] };
+  };
   const globalDto = (): GlobalInstructionsDto => ({
     on: settings.globalInstructions(),
     path: join(review.configDir(), GLOBAL_FILE),
@@ -533,17 +559,21 @@ export function createFixRoutes(opts: {
       );
     const key = `${runId}:${input.mode}:${ids.join(",")}`;
     const clone = cloneOf(db, run);
-    if (input.mode === "clone" && clone === null) return conflict(CLONE_TEXT.not_set, [cloneProblem("not_set")]);
-    // Plan r3: apply, commit, and undo run under a per-clone lock, not in the run slot.
-    return locked(input.mode === "clone" ? `clone:${clone}` : cacheOf(run), async (): Promise<Out> => {
+    // The server never writes to a path from the client. The echo must equal the folder that the server finds.
+    const folder = input.mode === "clone" ? await folderOf(db, run) : null;
+    if (input.mode === "clone") {
+      if (folder === null) return conflict(CLONE_TEXT.not_set, [cloneProblem("not_set")]);
+      if (folder.several) return conflict(CLONE_TEXT.several, [cloneProblem("several")]);
+      if (input.path !== folder.path) return conflict("The folder of this pull request changed. Check the clone again.");
+    }
+    // Plan r3: apply, commit, and undo run under a per-folder lock, not in the run slot. Undo locks on the stored clone_path.
+    return locked(folder ? `clone:${folder.path}` : cacheOf(run), async (): Promise<Out> => {
       const done = db.query(SQL.byKey).get({ key }) as { id: number } | null;
       if (done) return { status: 200, dto: dtoOf(db, done.id) };
       const held = new Set((db.query(SQL.held).all({ run: runId }) as { id: number }[]).map((r) => r.id));
       const taken = ids.filter((e) => held.has(e));
       if (taken.length) return conflict(`Another fix commit holds edit ${taken.join(", ")}. Undo that commit first.`);
-      return clone !== null && input.mode === "clone"
-        ? intoClone(db, run, clone, edits, key, ids, input)
-        : intoCache(db, run, clone, edits, key, ids, input);
+      return folder ? intoClone(db, run, folder.path, edits, key, ids, input) : intoCache(db, run, clone, edits, key, ids, input);
     });
   }
 
@@ -694,14 +724,16 @@ export function createFixRoutes(opts: {
       db.query(SQL.dropClone).run({ project: pr.project, repo: pr.repo });
       return c.body(null, 204);
     })
-    .post("/prs/:id/clone/open-folder", prParam, async (c) => {
-      // The path comes from the stored clone row only. 501: no file manager. The client then offers Copy.
+    .post("/prs/:id/clone/open-folder", prParam, openQuery, async (c) => {
+      // The path comes from the stored clone row, or with worktree=1 from the worktree list of that clone. Never from the request.
+      // 501: no file manager. The client then offers Copy.
       const db = review.open();
       if (!db) return c.json(unconfigured, 409);
       const pr = prRow(db, c.req.valid("param").id);
       if (!pr) return c.json(notFound("Pull request"), 404);
-      const path = cloneOf(db, pr);
-      if (path === null) return c.json<ApiError>({ error: CLONE_TEXT.not_set }, 404);
+      const clone = cloneOf(db, pr);
+      if (clone === null) return c.json<ApiError>({ error: CLONE_TEXT.not_set }, 404);
+      const path = c.req.valid("query").worktree ? (await prFolder(clone, pr.source_branch ?? "", review.dataDir)).path : clone;
       if (!existsSync(path)) return c.json<ApiError>({ error: CLONE_TEXT.missing }, 409);
       if (!(await opener(path))) return c.json({ error: "No file manager opened the folder. Copy the path.", path }, 501);
       return c.body(null, 204);

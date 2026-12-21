@@ -698,8 +698,10 @@ for (const [id, p] of Object.entries(PRS)) {
 
 // Makes a clone of the fake remote on the PR source branch at the PR source head. Answers { path }.
 // memories: files for the memory folder that the CLI keeps for the clone in the fixture config folder.
+// worktree: the clone moves to the branch e2e-main at the same commit, and a linked worktree gets the source branch.
+// Then the answer is { path, worktree }.
 r[key("POST", "/__control/clone")] = async (req) => {
-  const { pr, memories } = (await req.json()) as { pr: number; memories?: Record<string, string> };
+  const { pr, memories, worktree } = (await req.json()) as { pr: number; memories?: Record<string, string>; worktree?: boolean };
   const p = PRS[pr];
   if (!p) return NOT_FOUND;
   mkdirSync(clonesDir, { recursive: true });
@@ -713,7 +715,11 @@ r[key("POST", "/__control/clone")] = async (req) => {
     mkdirSync(memory, { recursive: true });
     writeFileSync(join(memory, name), text);
   }
-  return ok({ path });
+  if (!worktree) return ok({ path });
+  const wt = realpathSync.native(mkdtempSync(join(clonesDir, `pr${pr}-wt-`)));
+  await inClone(path, ["checkout", "-q", "-b", "e2e-main"]);
+  await inClone(path, ["worktree", "add", "-q", wt, p.pr.fromRef.displayId]);
+  return ok({ path, worktree: wt });
 };
 // The clone state: HEAD, the branch (null when detached), the subject of HEAD, and `git status --porcelain`.
 r[key("GET", "/__control/clone")] = async (req) => {

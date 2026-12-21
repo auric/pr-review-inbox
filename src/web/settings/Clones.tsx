@@ -80,8 +80,9 @@ export function Clones({ settings }: { settings: SettingsDto }) {
         Clone folders and sessions
       </h2>
       <p className="m-0 text-sm text-ink-2">
-        Your local clone of each repository, for Fix it and for local instruction files. Fix it commits in these folders only when you click
-        Apply. Set a folder in the Apply dialog of your own pull request.
+        Your local clone of each repository, for Fix it and for local instruction files. One folder per repository. Apply uses the worktree
+        of this clone that has the source branch checked out. Fix it commits only when you click Apply. Set a folder in the Apply dialog of
+        your own pull request.
       </p>
       {q.isPending ? (
         <Skeleton className="h-16 w-full" />
