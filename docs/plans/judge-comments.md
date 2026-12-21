@@ -113,6 +113,18 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 | Any judged state | Head moved and the anchor is orphaned | Same, marker Code changed |
 | Any state | Another person resolves the thread | Resolved. The draft gets "Resolved since the draft". |
 | Out of date, Code changed, Not judged | Judge again | Judging |
+| Fix proposed, Fixed in X, Not valid, Already done, Out of scope, Needs your decision, unclear, risk, dropped | Tell Claude | Same, marker Reworking |
+| Not judged, Judging, Valid, Partly valid, Question, Won't fix, Ready to post, Waiting on them, Resolved; or marker Out of date or Reworking | Tell Claude | Does not apply. No button |
+| Any, Reworking | Kept, cut, failure, cancel | Same, marker removed |
+| Fix proposed or a no-fix state, Reworking | New edits | Fix proposed. The new edits replace the old |
+| Fix proposed or a no-fix state, Reworking | No-fix note | The state of that note |
+| Fixed in X, Reworking | New edits | Fixed in X, marker Follow-up proposed |
+| Fixed in X, Reworking | No-fix note | Fixed in X (stored as kept) |
+| Fixed in X, Follow-up proposed | Apply | Fixed in X and Y, marker Waiting for push |
+| Fixed in X and Y | Undo of Y | Fixed in X, marker Follow-up proposed |
+| Fixed in X, Follow-up proposed | Undo of X | Fix proposed |
+
+The Tell Claude rows come from docs/plans/judge-feedback.md section 4.7: `rowNext` gets the events tell and kept, and the markers Reworking and Follow-up proposed. A fix card of a Ready, Waiting, or Resolved thread still takes the text.
 
 ## 6. Security rules
 

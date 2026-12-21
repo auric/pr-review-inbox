@@ -1251,8 +1251,19 @@ export const FIX_CONFIRM_RULES = [
   "When the user or the author already decided against the change in the thread, set fixed to false.",
 ];
 
+// docs/plans/judge-feedback.md section 4.2: the rules of a follow-up fix run ("Tell Claude"). The user's text is the instruction.
+export const FIX_TELL_RULES = [
+  "The user wrote about the earlier fixes of these points. ./context/fix-follow.md holds the earlier results.",
+  "Check each claim of the user against the code and the pasted output.",
+  "Change the fix only when they support the claim.",
+  "Else set kept to true and give the evidence in answer.",
+  "For kept true, set fixed to false and give no edits for that point.",
+  "In answer, tell the user what the new edits change, or why the earlier fix stays.",
+];
+
 // Plan r3 S-FIX: a fix run gets no subagents and no write tool. The app checks and applies the edits. No profile prompt.
-export function fixAgent(p: Profile, c: RunFiles = {}): AgentSpec {
+// tell: a follow-up fix run.
+export function fixAgent(p: Profile, c: RunFiles = {}, tell = false): AgentSpec {
   return {
     description: "Read-only code edits that fix review comments on one pull request.",
     prompt: [
@@ -1261,6 +1272,7 @@ export function fixAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       "Give one entry in threads for each thread that the Fix threads line names. Set fixed to false when you give no fix.",
       "Read the whole thread. Set fixed to false, with the reason, when the code is already right or the thread asks for no change.",
       ...FIX_CONFIRM_RULES,
+      ...(tell ? FIX_TELL_RULES : []),
       ...FIX_WHY_RULES,
       ...(judgeProof(p) ? JUDGE_PROOF_FIX_RULES : []),
       ...FIX_REPLY_RULES,

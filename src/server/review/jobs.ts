@@ -24,6 +24,7 @@ import {
   type DiscussTurnDto,
   type ExplainDto,
   type FixDto,
+  type FixTellInput,
   type InstructionFileDto,
   type JudgeChainDto,
   type JudgeStep,
@@ -184,10 +185,13 @@ import {
   descriptionAskFile,
   discussionFile,
   earlierItem,
+  type FixPoint,
   findingFile,
   findingsFile,
+  fixFollowFile,
   fixStateFile,
   historyFile,
+  liveFixCommit,
   notesFile,
   PEER_READ_MS,
   planSection,
@@ -195,6 +199,7 @@ import {
   prContextFile,
   questionFile,
   questionsFile,
+  reworkable,
   type Stack,
   salvageNotesFile,
 } from "./context-files";
@@ -291,6 +296,7 @@ import {
   effortsNow,
   type FindingRow,
   type FixEditRow,
+  type FixInput,
   type Heads,
   type ItemRow,
   type NewItem,
@@ -497,6 +503,8 @@ type Job = {
   findings: number[];
   // A fix run for one target that the user wants fixed despite a decision or risk note ("Fix anyway").
   anyway?: boolean;
+  // A follow-up fix run ("Tell Claude", docs/plans/judge-feedback.md section 4.2). question stays null.
+  tell?: FixInput;
   carry: Carry | null;
   // A review or re-review run only (docs/plans/review-v2/recheck-findings.md section 6.1): the user's posted findings whose thread has
   // no answer, newest first, at most MAX_EARLIER. postedLeft: the older ones over that cap. recheck: the result of the re-check phase,
@@ -689,6 +697,19 @@ export type StartResult =
   | { status: 400 | 404 | 409; error: string; moved?: MovedConflict["moved"]; item?: ReviewItemDto };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// docs/plans/judge-feedback.md section 4.4: the points of a fix run with a live fix commit, as "thread N" or "finding N". pushed: only
+// the commits that the pull request holds.
+function committed(db: Database, pr: number, points: FixPoint[], pushed = false): Set<string> {
+  return new Set(
+    points.flatMap((t) => {
+      const c = liveFixCommit(db, pr, t);
+      return c && (!pushed || c.pushed) ? [t.thread !== undefined ? `thread ${t.thread}` : `finding ${t.finding}`] : [];
+    }),
+  );
+}
+const commitShare = (keys: Set<string>, points: FixPoint[]): "none" | "some" | "all" =>
+  keys.size === 0 ? "none" : keys.size === points.length ? "all" : "some";
 
 const toCheckDto = (c: RunnerCheck): RunnerCheckDto => (c.ok ? { ok: true, version: c.version } : c);
 
@@ -1454,6 +1475,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     j.asked = questions?.threads ?? [];
     // The findings of a fix run as they are now. A user edit or move after the start counts.
     const fixRows = j.findings.flatMap((id) => (j.db.query(SQL.fixFinding).get({ id }) as FindingRow | null) ?? []);
+    const points: FixPoint[] = [...(j.threads ?? []).map((t) => ({ thread: t.thread })), ...j.findings.map((finding) => ({ finding }))];
+    const follow = j.kind === "fix" && j.tell ? fixFollowFile(j.db, j.pr, j.id, points, j.tell.output) : null;
     // The context of a discuss turn, built again each turn from the stored item and the earlier turns. No session resumes.
     const d = j.discuss;
     const talked = d ? (j.db.query(SQL.fixFinding).get({ id: d.item }) as FindingRow | null) : null;
@@ -1477,6 +1500,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         : []),
       ...(history ? [history] : []),
       ...(fixState ? [fixState] : []),
+      ...(follow ? [follow] : []),
       ...(questions?.file ? [questions.file] : []),
       ...(j.kind === "describe" && pr.description_ask ? [descriptionAskFile(pr.description_ask)] : []),
       ...(d && talked
@@ -1617,9 +1641,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(true), main: replyAgent(profile, context) }
       : fix
         ? {
-            prompt: buildFixPrompt({ ...input, threads: fix, findings: j.findings, anyway: j.anyway }),
-            schema: fixJsonSchema(proof),
-            main: fixAgent(profile, context),
+            prompt: buildFixPrompt({
+              ...input,
+              threads: fix,
+              findings: j.findings,
+              anyway: j.anyway,
+              ...(j.tell && { tell: { text: j.tell.text, commits: commitShare(committed(j.db, j.pr, points, true), points) } }),
+            }),
+            schema: fixJsonSchema(proof, !!j.tell),
+            main: fixAgent(profile, context, !!j.tell),
           }
         : question !== null
           ? {
@@ -1907,7 +1937,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if ("status" in s) return noted(s);
       return noted(salvagedReply(await judgeReplies(s.o, reply, servers, gaps, live, ws), o, s.o, line));
     }
-    if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps, proof));
+    if (fix)
+      return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps, proof, j.tell && { committed: committed(j.db, j.pr, points) }));
     if (question !== null) return noted(await judgeAsk(o, servers, gaps, ws));
     if (explain) return noted(await judgeExplain(o, ws, servers, gaps));
     if (describe) return noted(judgeDescribe(o, servers, gaps));
@@ -3270,6 +3301,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       picked?: boolean;
       findings?: number[];
       anyway?: boolean;
+      tell?: FixInput;
       carry?: Carry;
       // The start of a review or re-review run passes unanswered(). Each other run kind checks no posted finding.
       posted?: ReturnType<typeof unanswered>;
@@ -3313,6 +3345,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const chain = o.judge && chainOf(runId, pr.id, profile, threads ?? [], o.judge);
     if (chain?.step === "judge") storeChain(db, chain.c);
     else if (chain) db.query(JUDGE_ROW).run({ id: runId, json: JSON.stringify({ root: chain.c.root, step: chain.step }) });
+    if (o.tell) db.query(SQL.fixInput).run({ id: runId, json: JSON.stringify(o.tell) });
     return begin(
       {
         id: runId,
@@ -3325,6 +3358,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         picked,
         findings,
         anyway,
+        ...(o.tell && { tell: o.tell }),
         carry,
         posted,
         postedLeft,
@@ -3444,7 +3478,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // The findings of a fix run (docs/plans/fix-ux.md WP3): open findings of this PR that are not posted and have a place in the code.
-  function fixFindings(db: Database, pr: PrRow, list: number[]): number[] | { status: 400; error: string } {
+  // tell: a follow-up also takes a finding that a fix commit closed (docs/plans/judge-feedback.md section 4.7, Fixed in X).
+  function fixFindings(db: Database, pr: PrRow, list: number[], tell = false): number[] | { status: 400; error: string } {
     const ids = [...new Set(list)].sort((a, b) => a - b);
     for (const id of ids) {
       const r = db.query(SQL.fixFinding).get({ id }) as FindingRow | null;
@@ -3453,10 +3488,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (r.status === "posted") return refuse("is posted. Fix its thread instead.");
       if (r.status === "discarded") {
         const p = JSON.parse(r.payload_json) as { carried?: Carried; fixed?: FixedMark };
-        if (p.fixed) return refuse(`is closed: it is fixed in ${p.fixed.short}.`);
+        if (p.fixed && !tell) return refuse(`is closed: it is fixed in ${p.fixed.short}.`);
         if (p.carried && p.carried.verdict !== "open") return refuse(`is closed: a re-review found it ${p.carried.verdict}.`);
         if (r.copy !== null) return refuse(`is closed: a re-review carried it over as finding ${r.copy}.`);
-        return refuse("is discarded. Fix works only on open findings.");
+        if (!p.fixed) return refuse("is discarded. Fix works only on open findings.");
       }
       if (r.path === null || r.side === null || r.line === null) return refuse("has no place in the code.");
     }
@@ -3507,7 +3542,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   function startFix(
     db: Database,
     id: number,
-    pick: { threads?: number[]; findings?: number[]; anyway?: boolean },
+    pick: { threads?: number[]; findings?: number[]; anyway?: boolean; tell?: FixTellInput },
     profileId?: string,
     chain?: { c: Chain; step: "fix" },
   ): StartResult {
@@ -3524,10 +3559,28 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (profile.explain) return { status: 409, error: "The Explain profile proposes no fixes. Pick a review profile first." };
     const threads = pick.threads || !pick.findings ? fixThreads(db, pr, pick.threads) : [];
     if (!Array.isArray(threads)) return threads;
-    const findings = pick.findings ? fixFindings(db, pr, pick.findings) : [];
+    const findings = pick.findings ? fixFindings(db, pr, pick.findings, !!pick.tell) : [];
     if (!Array.isArray(findings)) return findings;
     const at = [...threads.map((t) => `${t.thread}@${t.replyTo}`), ...findings.map((f) => `finding${f}`)];
     const anyway = pick.anyway === true;
+    const tell = pick.tell && { text: pick.tell.text, output: pick.tell.output ?? "" };
+    if (tell) {
+      const points: FixPoint[] = [...threads.map((t) => ({ thread: t.thread })), ...findings.map((finding) => ({ finding }))];
+      for (const t of points) {
+        if (!reworkable(db, id, t))
+          return {
+            status: 400,
+            error:
+              t.thread !== undefined
+                ? `Thread ${t.thread} has no fix result or verdict to rework.`
+                : `Finding ${t.finding} has no fix result to rework.`,
+          };
+        // docs/plans/judge-feedback.md section 4.3: the snapshot holds a fix commit only when the pull request holds it.
+        const c = liveFixCommit(db, id, t);
+        if (c && !c.pushed)
+          return { status: 409, error: c.short ? `Push commit ${c.short} or undo it first.` : "Undo the staged fix first." };
+      }
+    }
     const key = [
       id,
       "fix",
@@ -3537,12 +3590,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       profileRevision(profile),
       ...at,
       ...(anyway ? ["anyway"] : []),
+      ...(tell ? ["tell", sha256(JSON.stringify([tell.text, tell.output]))] : []),
       ...(chain ? ["judge", chain.c.root] : []),
     ].join(":");
     return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "fix", {
       threads,
       findings,
       anyway,
+      ...(tell && { tell: { ...tell, threads: threads.map((t) => t.thread), findings, anyway, base: source_head } }),
       ...(chain && { judge: chain }),
     });
   }
@@ -3987,11 +4042,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // Plan r3 S-FIX: proposes edits for the review points on the user's own PR. It shares the run slot.
     // pick: the threads and the review findings to fix. Absent both: the threads with a valid or partly valid reply draft.
     // fixRunInput caps the threads and the findings together. profile: a profile for this run only. Absent: the brief profile.
-    // anyway: "Fix anyway" for every target of pick.
+    // anyway: "Fix anyway" for every target of pick. tell: "Tell Claude", a follow-up on the earlier results of the targets of pick.
     fix(
       db: Database,
       id: number,
-      pick: { threads?: number[]; findings?: number[]; anyway?: boolean } = {},
+      pick: { threads?: number[]; findings?: number[]; anyway?: boolean; tell?: FixTellInput } = {},
       profileId?: string,
     ): StartResult {
       return startFix(db, id, pick, profileId);

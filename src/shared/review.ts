@@ -704,17 +704,33 @@ export const fixResult = z.object({
 });
 
 // docs/plans/judge-comments.md, the hidden variant "judge-proof": a proof for each note without a fix.
+const proofFixThread = fixThread.extend({
+  proof: proofField.describe(
+    "For fixed false with why already, invalid, or scope: the code at the head commit that shows the reason. The app checks the quote. Else null.",
+  ),
+});
 export const proofFixResult = fixResult.extend({
-  threads: z
-    .array(
-      fixThread.extend({
-        proof: proofField.describe(
-          "For fixed false with why already, invalid, or scope: the code at the head commit that shows the reason. The app checks the quote. Else null.",
-        ),
-      }),
-    )
-    .max(MAX_FIX_ITEMS)
-    .describe("One entry per thread and per finding."),
+  threads: z.array(proofFixThread).max(MAX_FIX_ITEMS).describe("One entry per thread and per finding."),
+});
+
+// docs/plans/judge-feedback.md section 4.4: a follow-up fix run ("Tell Claude") can keep the earlier fix of a point.
+const tellNote = {
+  kept: z
+    .boolean()
+    .default(false)
+    .describe(
+      "true: the earlier fix of this point stays, because the code and the pasted output do not support the user's claim. Then fixed is false and the point has no edits.",
+    ),
+  answer: z
+    .string()
+    .default("")
+    .describe("Short Markdown to the user: what the new edits change, or the evidence why the earlier fix stays."),
+};
+export const tellFixResult = fixResult.extend({
+  threads: z.array(fixThread.extend(tellNote)).max(MAX_FIX_ITEMS).describe("One entry per thread and per finding."),
+});
+export const tellProofFixResult = fixResult.extend({
+  threads: z.array(proofFixThread.extend(tellNote)).max(MAX_FIX_ITEMS).describe("One entry per thread and per finding."),
 });
 
 export type FixEdit = z.infer<typeof fixEdit>;
@@ -724,7 +740,8 @@ export type FixThread = z.infer<typeof fixThread>;
 // that it discarded. Undo of the decline brings the newest back.
 // replyTo: a thread note only, set by the app: the newest live message of the thread at the run start. A newer message makes the note
 // out of date (docs/plans/judge-comments.md section 4). Absent in notes stored before 2026-12-19.
-// proof: as ReplyPayload proof, for a run with the variant "judge-proof" only.
+// proof: as ReplyPayload proof, for a run with the variant "judge-proof" only. kept, answer: a note of a follow-up fix run only
+// (docs/plans/judge-feedback.md section 4.4). A kept note has fixed false, why null, and no edits.
 export type FixDecline = { reason: string; draft?: number; replaced?: number[] };
 export type FixNote = Omit<FixThread, "why"> & {
   why: FixWhy | null;
@@ -732,11 +749,14 @@ export type FixNote = Omit<FixThread, "why"> & {
   declined?: FixDecline;
   replyTo?: number;
   proof?: Proof | null;
+  kept?: boolean;
+  answer?: string;
 };
 export type FixResult = z.infer<typeof fixResult>;
 
-// proof: the variant "judge-proof" is on.
-export const fixJsonSchema = (proof = false): Record<string, unknown> => aiJsonSchema(proof ? proofFixResult : fixResult);
+// proof: the variant "judge-proof" is on. tell: a follow-up fix run.
+export const fixJsonSchema = (proof = false, tell = false): Record<string, unknown> =>
+  aiJsonSchema(tell ? (proof ? tellProofFixResult : tellFixResult) : proof ? proofFixResult : fixResult);
 
 const fixNotes = z.array(
   fixThread.extend({
@@ -750,6 +770,8 @@ const fixNotes = z.array(
       .optional(),
     replyTo: z.number().int().optional(),
     proof: z.object({ path: z.string(), line: z.number().int(), quote: z.string(), found: z.boolean() }).nullable().optional(),
+    kept: z.boolean().optional(),
+    answer: z.string().optional(),
   }),
 );
 // review_run.fix_json. Notes stored before why and reply existed get the defaults.

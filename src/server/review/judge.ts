@@ -10,7 +10,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { ZodType } from "zod";
 import { cutToCaps, parseCut } from "../../shared/caps";
-import { acceptedTargets, consultCaps, consultOutput } from "../../shared/consult";
+import { acceptedTargets, consultCaps, consultOutput, oneLine } from "../../shared/consult";
 import {
   type ChainState,
   type FinderQuestions,
@@ -48,6 +48,7 @@ import {
   type Finding,
   type FindingPayload,
   type FixNote,
+  type FixThread,
   type FixWhy,
   fixResult,
   JUDGE_WORDS,
@@ -72,6 +73,8 @@ import {
   type Severity,
   type StoredFinding,
   severities,
+  tellFixResult,
+  tellProofFixResult,
   type VerifyMark,
   type VerifyVerdict,
   type VerifyVerdictName,
@@ -1997,6 +2000,8 @@ function nofixItem(n: FixNote, t: ReplyThread, body: string): NewItem {
 }
 
 // Plan r3 S-FIX: the notes of a fix run go to fix_json and its edits to fix_edit. Its only items are the nofix reply drafts.
+// tell: a follow-up fix run (docs/plans/judge-feedback.md section 4.4). committed: the points with a fix commit, as "thread N" or
+// "finding N". A kept note, and a note without a fix on such a point, keep the earlier result: fixed false, why null, no edit, no draft.
 export async function judgeFix(
   o: RunOutcome,
   ws: Workspace,
@@ -2005,16 +2010,35 @@ export async function judgeFix(
   servers: string[],
   gaps: string[],
   proof = false,
+  tell?: { committed: ReadonlySet<string> },
 ): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
-  const parsed = proof ? parseCut(proofFixResult, o.result?.structured_output) : parseCut(fixResult, o.result?.structured_output);
+  const out = o.result?.structured_output;
+  const parsed = tell
+    ? parseCut(proof ? tellProofFixResult : tellFixResult, out)
+    : proof
+      ? parseCut(proofFixResult, out)
+      : parseCut(fixResult, out);
   if (!parsed.success) return schemaFailure(parsed.error.issues, "fix", raw, o);
+  const pointOf = (x: { thread?: number; finding?: number }) => (x.thread !== undefined ? `thread ${x.thread}` : `finding ${x.finding}`);
+  const notes: (FixThread & { kept?: boolean })[] = parsed.data.threads;
+  const keeps = new Set(tell ? notes.filter((n) => n.kept || (!n.fixed && tell.committed.has(pointOf(n)))).map(pointOf) : []);
+  const keptEdits = parsed.data.edits.flatMap((e, i) =>
+    keeps.has(pointOf(e)) ? [`Edit ${i + 1} (${pointOf(e)}, ${oneLine(e.path)}) dropped: the note keeps the earlier fix.`] : [],
+  );
+  const result = keeps.size
+    ? {
+        ...parsed.data,
+        threads: notes.map((n) => (keeps.has(pointOf(n)) ? { ...n, fixed: false, why: null, kept: true } : n)),
+        edits: parsed.data.edits.filter((e) => !keeps.has(pointOf(e))),
+      }
+    : parsed.data;
   const files = await readFixFiles(
     ws,
-    parsed.data.edits.map((e) => e.path),
+    result.edits.map((e) => e.path),
   );
-  const v = validateFix(parsed.data, { threads: threads.map((t) => t.thread), findings }, files);
+  const v = validateFix(result, { threads: threads.map((t) => t.thread), findings }, files);
   // docs/plans/judge-comments.md section 4: the app sets the newest message of each thread at the run start.
   const at = new Map(threads.map((t) => [t.thread, t.replyTo]));
   const checked = proof
@@ -2027,12 +2051,12 @@ export async function judgeFix(
     const replyTo = n.thread === undefined ? undefined : at.get(n.thread);
     return { ...n, ...(replyTo !== undefined && { replyTo }), ...(proof && { proof: checked[i] ?? null }) };
   });
-  const skipped = [...parsed.cuts, ...v.coverage.skipped];
-  const added = [...parsed.cuts, ...v.added];
+  const skipped = [...parsed.cuts, ...keptEdits, ...v.coverage.skipped];
+  const added = [...parsed.cuts, ...keptEdits, ...v.added];
   const items = v.threads.flatMap((n): NewItem[] => {
     const t = threads.find((x) => x.thread === n.thread);
     const body = n.reply.trim();
-    if (!t || n.fixed || !NOFIX_DRAFT.has(n.why) || !body) return [];
+    if (!t || n.fixed || n.kept || !NOFIX_DRAFT.has(n.why) || !body) return [];
     if (body.length <= MAX_NOTE) return [nofixItem(n, t, body)];
     const line = `Reply for thread ${t.thread} dropped: the body is longer than ${MAX_NOTE} characters.`;
     skipped.push(line);

@@ -128,7 +128,8 @@ export function contextThreads(
   const revs = revisions(db, pr.id);
   const drafts = new Map<number, ReviewItemDto>();
   for (const [thread, r] of currentDrafts(db, pr.id)) if (r.status !== "posted") drafts.set(thread, withRevision(r, revs));
-  const fixes = prFixes(db, dataDir, pr);
+  // docs/plans/judge-feedback.md section 4.4: a kept note keeps the earlier result of its point.
+  const fixes = prFixes(db, dataDir, pr).map((f) => ({ ...f, threads: f.threads.filter((n) => !n.kept) }));
   const commits = db.query(SQL.commits).all({ pr: pr.id }) as CommitDto[];
   const rows = (db.query(SQL.comments).all({ pr: pr.id }) as CommentRow[]).map((r) => ({
     ...r,

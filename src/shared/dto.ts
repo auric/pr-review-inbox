@@ -56,6 +56,7 @@ import {
   type ExternalKind,
   type ExternalOwner,
   type ExternalState,
+  FAILURE_TAIL,
   FOUND_COMMANDS_MAX,
   type FoundItem,
   INTERVIEW_QUESTIONS,
@@ -100,6 +101,7 @@ import {
   TEST_GLOBS_MAX,
   taskCommand,
   taskNoteOver,
+  textBytes,
 } from "./task";
 import type { ExcerptLine, IncompleteReason, Reviewer, Role, User } from "./types";
 
@@ -859,6 +861,8 @@ export type RunDto = {
   // A step of a Judge comments chain, running or ended (docs/plans/judge-panel.md WP2). chain: on the judge run only, from its launch.
   // A run from before migration 072 gives summary.judge here.
   judge?: NonNullable<RunSummary["judge"]>;
+  // A follow-up fix run only ("Tell Claude", docs/plans/judge-feedback.md section 4.2).
+  tell?: FixTellDto;
   // A session run only: the transcript that it forked and the text that it got, with no transcript text. tokens: sessionTokens(bytes).
   // mode: consult.ts sessionModes, absent for runs made before part D. run: on a fix run that an import made from the proposal of a
   // session run (session-consult.md part D), that session run.
@@ -1412,15 +1416,33 @@ export type DiffFetchNeeded = ApiError & { fetch: true };
 // docs/plans/fix-ux.md WP3: one run takes at most MAX_FIX_ITEMS threads and findings together. The route shows the refine message.
 // anyway: "Fix anyway" (docs/plans/thread-outcome.md). The user wants edits despite a decision or risk note. It names its targets:
 // one run takes every refused row (docs/plans/judge-comments.md section 3).
+// tell: "Tell Claude" (docs/plans/judge-feedback.md section 4.2), a follow-up on the earlier results of the named targets. text: the
+// user's message. output: pasted build or test output, at most FAILURE_TAIL UTF-8 bytes.
 const fixTargets = z.array(positiveInt).min(1).max(MAX_FIX_ITEMS).optional();
+export const fixTellInput = z.object({
+  text: z.string().trim().min(1).max(MAX_QUESTION),
+  output: z
+    .string()
+    .refine((s) => textBytes(s) <= FAILURE_TAIL, {
+      message: `The pasted output is longer than ${FAILURE_TAIL / 1024} KB. Paste its last part.`,
+    })
+    .optional(),
+});
 export const fixRunInput = z
-  .object({ threads: fixTargets, findings: fixTargets, profile: runProfile, anyway: z.boolean().optional() })
+  .object({ threads: fixTargets, findings: fixTargets, profile: runProfile, anyway: z.boolean().optional(), tell: fixTellInput.optional() })
   .refine((v) => (v.threads?.length ?? 0) + (v.findings?.length ?? 0) <= MAX_FIX_ITEMS, {
     message: `Pick at most ${MAX_FIX_ITEMS} threads and findings for one run.`,
   })
   .refine((v) => !v.anyway || (v.threads?.length ?? 0) + (v.findings?.length ?? 0) > 0, {
     message: "Fix anyway takes the threads or findings to fix.",
+  })
+  .refine((v) => !v.tell || (v.threads?.length ?? 0) + (v.findings?.length ?? 0) > 0, {
+    message: "Tell Claude takes the threads or findings to rework.",
   });
+export type FixTellInput = z.infer<typeof fixTellInput>;
+// RunDto.tell of a follow-up fix run, from review_run.fix_input_json. output: the UTF-8 bytes of the pasted output, 0 for none. The
+// output text stays on the server.
+export type FixTellDto = { text: string; output: number; threads: number[]; findings: number[]; anyway: boolean };
 
 // One stored edit. Exactly one of thread and finding is set. added, removed: the line counts of rows.
 export type FixEditDto = {
@@ -1470,6 +1492,9 @@ export type ThreadHistoryDto = {
   thread: number;
   drafts: { at: number; exact: boolean; item: ReviewItemDto; replacedBy: number | null }[];
   fixes: { at: number; run: number; note: FixNote }[];
+  // docs/plans/judge-feedback.md section 4.5: the follow-up fix runs that name the thread, oldest first. Absent when there is none. at:
+  // the run start. output: the bytes of the pasted output. fixes holds the note of a run that answered. error: the run error text.
+  tells?: { at: number; run: number; text: string; output: number; status: RunStatus; error: string | null }[];
   commits: {
     at: number;
     id: number;

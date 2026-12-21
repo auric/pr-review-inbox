@@ -71,6 +71,7 @@ import m069_pushback_advice from "./migrations/069_pushback_advice.sql" with { t
 import m070_task_commands from "./migrations/070_task_commands.sql" with { type: "text" };
 import m071_attachment_excluded from "./migrations/071_attachment_excluded.sql" with { type: "text" };
 import m072_run_judge from "./migrations/072_run_judge.sql" with { type: "text" };
+import m073_fix_input from "./migrations/073_fix_input.sql" with { type: "text" };
 
 // Index i holds the SQL that raises user_version from i to i + 1. The list order, not the file number, sets the version.
 const MIGRATIONS = [
@@ -146,6 +147,7 @@ const MIGRATIONS = [
   m070_task_commands,
   m071_attachment_excluded,
   m072_run_judge,
+  m073_fix_input,
 ];
 
 const tables = (db: Database) =>

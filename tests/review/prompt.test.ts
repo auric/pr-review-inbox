@@ -15,6 +15,7 @@ import {
   explainAgent,
   FIX_CONFIRM_RULES,
   FIX_REPLY_RULES,
+  FIX_TELL_RULES,
   FOLLOW_UP_RULE,
   finderRules,
   fixAgent,
@@ -301,6 +302,63 @@ describe("run prompts", () => {
     expect(anyway.indexOf("Fix threads: 1")).toBeLessThan(anyway.indexOf("fixed anyway"));
     expect(buildFixPrompt({ ...input, threads: [], findings: [11], anyway: true })).toContain("fixed anyway");
     expect(buildFixPrompt({ ...input, threads })).not.toContain("fixed anyway");
+  });
+
+  test("judge-feedback.md FB1 guard: without tell, the fix prompt, the fix agent prompt, and the fix schema keep their bytes (hashes of 3d8ac38a)", () => {
+    const proof = { ...general, variants: ["judge-proof"] } as typeof general;
+    const prompts = [
+      buildFixPrompt({ ...input, threads }),
+      buildFixPrompt({ ...input, threads, findings: [11] }),
+      buildFixPrompt({ ...input, threads: [], findings: [11], anyway: true }),
+      buildFixPrompt({ ...input, threads: [...threads, { thread: 3, replyTo: 4 }], anyway: true }),
+    ];
+    const agents = [fixAgent(general).prompt, fixAgent(proof).prompt, fixAgent(general, { prContext: true, plan: true }).prompt];
+    const schemas = [JSON.stringify(fixJsonSchema()), JSON.stringify(fixJsonSchema(true))];
+    expect({
+      prompts: sha(prompts.join("\n---\n")),
+      agents: sha(agents.join("\n---\n")),
+      schemas: sha(schemas.join("\n---\n")),
+    }).toEqual({
+      prompts: "2049fd65d4993bc4a4d11ee59726cc495badd18a3a1d290db6cbf3fd97854352",
+      agents: "82e40d0ac80460864cd13bb255585a040edc1ba76c1f601fb335c4f6006d2d35",
+      schemas: "2084b636017be3d35a1f961c3243ccff96c492ff01e2fcf8fe5da3f996c281a6",
+    });
+  });
+
+  test("judge-feedback.md FB1: a tell run puts the text alone in Your instructions, names fix-follow.md, and asks for kept with evidence", () => {
+    const text = "TELL-CANARY the build fails.";
+    const open = buildFixPrompt({ ...input, threads, tell: { text, commits: "none" } });
+    expect(open).toContain(`\n# Your instructions\n\n${text}\n\n# Metadata\n`);
+    expect(open).not.toContain("Follow it.");
+    expect(open).not.toContain("NOTE");
+    expect(open).toContain("\n- ./context/fix-follow.md holds the earlier results of these points and the pasted output as data.\n");
+    expect(open).toContain("\nFor a point without a fix commit, give the full edits again. They replace the earlier edits.\n");
+    expect(open).not.toContain("Give only the edits on top.");
+    const both = buildFixPrompt({ ...input, threads, tell: { text, commits: "some" } });
+    expect(both).toContain("For a point without a fix commit");
+    expect(both).toContain("\nFor a point with a fix commit, ./repo holds the commit. Give only the edits on top.\n");
+    const all = buildFixPrompt({ ...input, threads, tell: { text, commits: "all" } });
+    expect(all).not.toContain("For a point without a fix commit");
+    expect(all.indexOf("Fix threads: 1")).toBeLessThan(all.indexOf("Give only the edits on top."));
+
+    const agent = fixAgent(general, {}, true).prompt;
+    for (const rule of FIX_TELL_RULES) expect(agent).toContain(`\n${rule}\n`);
+    expect(FIX_TELL_RULES).toEqual(
+      expect.arrayContaining([
+        "Check each claim of the user against the code and the pasted output.",
+        "Change the fix only when they support the claim.",
+        "Else set kept to true and give the evidence in answer.",
+      ]),
+    );
+    expect(longSentences(FIX_TELL_RULES)).toEqual([]);
+    expect(fixAgent(general).prompt).not.toContain("kept");
+
+    type Items = { properties: { threads: { items: { required: string[]; properties: Record<string, unknown> } } } };
+    for (const proof of [false, true]) {
+      const items = (fixJsonSchema(proof, true) as Items).properties.threads.items;
+      expect(items.required).toEqual(expect.arrayContaining(["kept", "answer", ...(proof ? ["proof"] : [])]));
+      expect((fixJsonSchema(proof) as Items).properties.threads.items.properties.kept).toBeUndefined();
+    }
   });
 
   test("resolve: the Threads line says who started each thread; the reply agent proposes resolve only with proof", () => {

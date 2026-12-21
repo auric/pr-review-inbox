@@ -27,6 +27,7 @@ import {
   reviewStatsInput,
   riskDraftInput,
 } from "../../shared/dto";
+import { MAX_QUESTION } from "../../shared/review";
 import type { Live } from "../live";
 import { keepDescription } from "./description-head";
 import { riskDraft } from "./explain-draft";
@@ -60,6 +61,7 @@ const UNKNOWN_PROFILE = "Unknown review profile.";
 // A bad profile ID gets its own message. Any other bad field gets `what`.
 const invalid = (e: z.ZodError, what: string) => (e.issues.some((i) => i.path[0] === "profile") ? UNKNOWN_PROFILE : what);
 const notFound = (what: string) => ({ error: `${what} not found.` }) satisfies ApiError;
+const TELL_TEXT = `Write 1 to ${MAX_QUESTION.toLocaleString("en-US")} characters for Claude.`;
 
 export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
   const { review, live } = opts;
@@ -307,16 +309,17 @@ export function createReviewRoutes(opts: { review: ReviewJobs; live: Live }) {
       prParam,
       validator("json", (v, c) => {
         const r = fixRunInput.safeParse(v);
-        // The custom issue is the cap on threads and findings together.
+        // The custom issues are the cap on threads and findings together, the targets of anyway and tell, and the output cap.
         const cap = r.error?.issues.find((i) => i.code === "custom")?.message;
-        return r.success ? r.data : c.json<ApiError>({ error: invalid(r.error, cap ?? "Invalid thread or finding list.") }, 400);
+        const tell = r.error?.issues.some((i) => i.path[0] === "tell") ? TELL_TEXT : undefined;
+        return r.success ? r.data : c.json<ApiError>({ error: invalid(r.error, cap ?? tell ?? "Invalid thread or finding list.") }, 400);
       }),
       (c) => {
         const db = review.open();
         if (!db) return c.json(unconfigured, 409);
-        const { threads, findings, profile, anyway } = c.req.valid("json");
+        const { threads, findings, profile, anyway, tell } = c.req.valid("json");
         if (profile && !review.hasProfile(profile)) return c.json<ApiError>({ error: UNKNOWN_PROFILE }, 400);
-        const r = review.fix(db, c.req.valid("param").id, { threads, findings, anyway }, profile);
+        const r = review.fix(db, c.req.valid("param").id, { threads, findings, anyway, tell }, profile);
         if ("run" in r) return r.status === 202 ? c.json(r.run, 202) : c.json(r.run, 200);
         if ("conflict" in r) return c.json(r.conflict, 409);
         if (r.status === 400) return c.json({ error: r.error }, 400);

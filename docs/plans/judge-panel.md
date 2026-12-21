@@ -86,6 +86,17 @@ The flow machine is a pure view, `flowOf(chain, rows, batch)`. `chainStep` (src/
 | Any state with verdicts | New message in a thread | Same, marker Out of date | The row leaves the batch. N grows |
 | Any state | New commits | Same, marker Code changed or run stale | A running chain ends on its snapshot |
 | Any state | Close panel, switch PR, reload | Same | Derived again from runs, run detail, drafts, and fixes |
+| Ready, Done | Tell Claude taken (row, card, box) | Fixing | A fix run with the text, no chain. Target rows read "Reworking…". Focus goes to the state line |
+| Ready, Done | Tell Claude refused | Same | The 400 or 409 text under the field. The field keeps the text |
+| Fixing (follow-up) | result | Ready | Per row: new proposal, "Follow-up proposed", kept with the answer, or a no-fix note |
+| Fixing (follow-up) | cut, failure, cancel, restart | The state before | Proposals and commits stay. The turn reads "No answer: reason". "Send again" keeps the text |
+| Ready | Apply with follow-up edits | Applying | The commit goes on top of the fix commit |
+| Applying | Commit made on top | Ready or Done | "Fixed in X and Y". The "Fixed in" draft is renewed |
+| Ready, Done | Undo of Y | Ready | "Fixed in X", marker Follow-up proposed |
+| Ready | Undo of X under a free follow-up | Ready | The follow-up edits leave. "Fix proposed" with the edits of X |
+| Ready, Done | Change it anyway | Fixing | The same text with `anyway` |
+
+The Tell Claude rows come from docs/plans/judge-feedback.md section 4.7.
 
 ## 5. Live progress view
 

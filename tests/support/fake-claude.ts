@@ -258,11 +258,12 @@ export function echoReplies(stdin: string, extra: { notes?: unknown; cites?: unk
 
 // A fix result with one note per thread of the stdin "Fix threads:" line and per ID of the "Fix findings:" line, no fix, and no edit.
 // why null and an empty reply: the app makes no nofix draft (docs/plans/thread-outcome.md). A scenario fix result can set both.
-export function echoFix(stdin: string) {
+// tell: the schema of a follow-up fix run (docs/plans/judge-feedback.md section 4.4). Each note then keeps the earlier fix.
+export function echoFix(stdin: string, tell = false) {
   const line = /^Fix threads: (.*)$/m.exec(stdin)?.[1] ?? "";
   const threads = [...line.matchAll(/(\d+)(?: \([^)]*\))?/g)].map((m) => Number(m[1]));
   const findings = [...(/^Fix findings: (.*)$/m.exec(stdin)?.[1] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0]));
-  const none = { fixed: false, reason: "Echo", why: null, reply: "" };
+  const none = { fixed: false, reason: "Echo", why: null, reply: "", ...(tell && { kept: true, answer: "Echo: the earlier fix stays." }) };
   return {
     summary: findings.length ? `Checked ${threads.length} threads and ${findings.length} findings.` : `Checked ${threads.length} threads.`,
     threads: [...threads.map((thread) => ({ thread, ...none })), ...findings.map((finding) => ({ finding, ...none }))],
@@ -884,7 +885,7 @@ async function main() {
       return s.taskDescribe !== undefined && stdin.includes("- Pull request: none yet.")
         ? s.taskDescribe
         : (s.describe ?? echoDescribe(stdin));
-    if (props.edits !== undefined) return s.fix ?? echoFix(stdin);
+    if (props.edits !== undefined) return s.fix ?? echoFix(stdin, props.threads?.items?.properties?.kept !== undefined);
     if (props.reasons !== undefined) return s.improve ?? echoImprove(stdin);
     if (props.answers !== undefined) return s.consult ?? echoConsult(stdin, props.fix !== undefined);
     return undefined;

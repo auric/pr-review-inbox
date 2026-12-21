@@ -6,14 +6,17 @@
 import type { Database } from "bun:sqlite";
 import type { FixCommitState, PostDestination, PostState, ThreadHistoryDto } from "../../shared/dto";
 import { parseFixNotes, type ReplyPayload, type SessionMark } from "../../shared/review";
-import { type ItemRow, RUN_COLS, toItemDto } from "./run-rows";
+import type { RunStatus } from "../../shared/run-log";
+import { textBytes } from "../../shared/task";
+import { type FixInput, type ItemRow, RUN_COLS, toItemDto } from "./run-rows";
 
 const SQL = {
   // A deleted root keeps its row (tombstoned_at), so its thread still has history.
   thread: "SELECT 1 FROM comment WHERE pr = $pr AND root_id = $thread LIMIT 1",
   items: `SELECT i.*, ${RUN_COLS} FROM review_item i JOIN review_run r ON r.id = i.run
     WHERE r.pr = $pr AND i.kind = 'reply' AND i.thread = $thread ORDER BY i.id`,
-  fixRuns: "SELECT id, started_at, finished_at, fix_json FROM review_run WHERE pr = $pr AND kind = 'fix' ORDER BY id",
+  fixRuns: `SELECT id, started_at, finished_at, fix_json, fix_input_json, status, error_text FROM review_run WHERE pr = $pr AND kind = 'fix'
+    ORDER BY id`,
   edits: "SELECT f.id, f.run FROM fix_edit f JOIN review_run r ON r.id = f.run WHERE r.pr = $pr AND f.thread = $thread",
   commits: `SELECT c.id, c.run, c.edits_json, c.short_hash, c.state, c.created_at, c.updated_at,
       EXISTS (SELECT 1 FROM pr_commit k WHERE k.pr = c.pr AND k.hash = c.commit_hash) AS pushed
@@ -27,7 +30,15 @@ const SQL = {
 export type HistoryRows = {
   // The reply items of the thread with RUN_COLS, oldest first.
   items: ItemRow[];
-  fixRuns: { id: number; started_at: number; finished_at: number | null; fix_json: string | null }[];
+  fixRuns: {
+    id: number;
+    started_at: number;
+    finished_at: number | null;
+    fix_json: string | null;
+    fix_input_json: string | null;
+    status: RunStatus;
+    error_text: string | null;
+  }[];
   // The fix edits of the thread.
   edits: { id: number; run: number }[];
   // Every fix commit of the PR. pushed: pr_commit lists the commit.
@@ -126,7 +137,12 @@ export function buildHistory(thread: number, rows: HistoryRows): ThreadHistoryDt
     resolve:
       p.resolve_root !== null && p.resolve_state !== null ? { root: p.resolve_root, state: p.resolve_state, error: p.resolve_error } : null,
   }));
-  return { thread, drafts, fixes: notes, commits, posts };
+  const tells = rows.fixRuns.flatMap((r) => {
+    const t = r.fix_input_json ? (JSON.parse(r.fix_input_json) as FixInput) : null;
+    if (!t?.threads.includes(thread)) return [];
+    return [{ at: r.started_at, run: r.id, text: t.text, output: textBytes(t.output), status: r.status, error: r.error_text }];
+  });
+  return { thread, drafts, fixes: notes, ...(tells.length && { tells }), commits, posts };
 }
 
 // null: the PR has no comment row in the thread.
