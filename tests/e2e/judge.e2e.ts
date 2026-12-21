@@ -445,3 +445,122 @@ test("the page gets narrower beside the panel: the pane width rules follow, the 
   expect(await edge(scrollBox(page), "right")).toBeLessThanOrEqual(await edge(box, "left"));
   expect(await writes()).toEqual([]);
 });
+
+// docs/plans/judge-panel.md WP3: the progress strip and the restore from the server state.
+const bar = (page: Page) => page.locator("[data-judgebar]");
+const steps = (l: Locator) => l.getByRole("list", { name: "Steps" });
+
+test("the strip shows the judge step; a reload and a PR switch bring it back; Log opens the run log; Cancel stops the chain", async ({
+  page,
+}) => {
+  await connect(page);
+  await control("claude", { stream: "tree", hang: true });
+  await page.locator("#fix-btn").focus();
+  await page.keyboard.press("Shift+F");
+  const box = sheet(page);
+  await box.getByRole("button", { name: "Judge 2 comments" }).click();
+  const state = box.locator("#judge-state");
+  await expect(state).toHaveText("Judging 2 comments…");
+  await expect(steps(box).locator("[aria-current='step']")).toHaveText("Judge");
+  await expect(steps(box)).toContainText("Propose fixes");
+  // The hanging run streamed its calls. The counters stay outside the live region.
+  await expect(box.locator("[data-progress]")).toContainText(/[1-9]\d* tool calls?/, { timeout: RUN_MS });
+  await expect(box.locator("[data-progress]")).toContainText(/\d+s$/m);
+  await expect(runRow(page, "reply")).toContainText("Judging comments…");
+  await expect(bar(page)).toHaveCount(0);
+
+  // The closed panel moves the strip to the bottom bar.
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(bar(page)).toContainText("Judging 2 comments…");
+  await expect(page.locator("[data-fixbar]")).toHaveCount(0);
+
+  // A reload: the strip and the rows come from the server state.
+  await page.reload();
+  await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(TITLE);
+  await expect(bar(page)).toContainText("Judging 2 comments…");
+  await expect(bar(page).locator("[data-progress]")).toContainText(/[1-9]\d* tool calls?/);
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 0 comments without a current verdict");
+  // A PR switch and back.
+  await page.locator("[data-row]").filter({ hasNotText: TITLE }).first().click();
+  await expect(page.locator("section[aria-label='Details'] h1")).not.toHaveText(TITLE);
+  await expect(bar(page)).toHaveCount(0);
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  await expect(bar(page)).toContainText("Judging 2 comments…");
+  await page.locator("#fix-btn").focus();
+  await page.keyboard.press("Shift+F");
+  await expect(state).toHaveText("Judging 2 comments…");
+  await expect(row(page, LOCK)).toContainText("Judging…");
+  await expect(row(page, LOOP)).toContainText("Judging…");
+  await expect(bar(page)).toHaveCount(0);
+
+  // Log opens the log of the step. Esc closes it and gives the focus back.
+  const logButton = box.getByRole("button", { name: "Log" });
+  await logButton.click();
+  await expect(page.locator("#run-log")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#run-log")).toBeHidden();
+  await expect(logButton).toBeFocused();
+
+  await box.getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+  await expect(state).toHaveText("Stopped. The judge step was cancelled.");
+  await expect(state).toBeFocused();
+  await expect(row(page, LOCK)).toContainText("Not judged: the first run was cancelled.");
+
+  // The reason also comes back after a reload. Judge again ticks the comments of the chain.
+  await page.reload();
+  await page.locator("#fix-btn").click();
+  await box.getByRole("button", { name: "Verdicts (2)" }).click();
+  await expect(state).toHaveText("Stopped. The judge step was cancelled.");
+  await box.getByRole("button", { name: "Judge again" }).click();
+  await expect(box.getByRole("button", { name: "Judge 2 comments" })).toBeFocused();
+  expect(await writes()).toEqual([]);
+});
+
+test("the fix step of the chain has one bar part with Cancel, and the verdicts show while it runs", async ({ page }) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS, seq: { fix: [{ hang: true }] } });
+  await page.locator("#fix-btn").click();
+  const box = sheet(page);
+  await box.getByRole("button", { name: "Judge 2 comments" }).click();
+  await expect(box.locator("#judge-state")).toHaveText("Proposing fixes for the valid comments…", { timeout: RUN_MS });
+  await expect(steps(box).locator("[aria-current='step']")).toHaveText("Propose fixes");
+  await expect(row(page, LOCK)).toContainText("Valid");
+  await expect(row(page, LOOP)).toContainText("Not valid");
+  await box.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(bar(page)).toContainText("Proposing fixes for the valid comments…");
+  await expect(page.locator("[data-fixbar]")).toHaveCount(0);
+  await bar(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
+  await expect(bar(page)).toHaveCount(0);
+  await page.locator("#fix-btn").click();
+  await expect(box.locator("#judge-state")).toHaveText("Stopped. The fix step was cancelled.");
+  await expect(box.getByRole("button", { name: "Propose fixes for 1" })).toBeVisible();
+  expect(await writes()).toEqual([]);
+});
+
+test("Esc in Why not fix it leaves the field and keeps its text; the next Esc closes the panel; the bar opens the verdicts", async ({
+  page,
+}) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX });
+  await judge(page, true);
+  const box = sheet(page);
+  await row(page, LOCK).getByRole("button", { name: "Push back" }).click();
+  const why = row(page, LOCK).getByLabel("Why not fix it?");
+  await why.fill("The caller releases the lock.");
+  await why.press("Escape");
+  await expect(why).toHaveValue("The caller releases the lock.");
+  await expect(why).not.toBeFocused();
+  await expect(row(page, LOCK).getByRole("button", { name: /^Details/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+
+  // The verdicts wait: the bar names the open actions, and its button opens the panel. The text of the field is still there.
+  await expect(bar(page)).toContainText("Verdicts: 1 reply to accept");
+  await bar(page).getByRole("button", { name: "Show verdicts" }).click();
+  await expect(why).toHaveValue("The caller releases the lock.");
+  await expect(bar(page)).toHaveCount(0);
+  expect(await writes()).toEqual([]);
+});

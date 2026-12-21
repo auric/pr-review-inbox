@@ -6,14 +6,14 @@
 // the bottom bar with the apply dialog.
 // The fix part shows while a fix run runs, and while an edit is ticked, as the post part shows while an item is accepted.
 import { useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, Wrench } from "lucide-react";
+import { Gavel, LoaderCircle, Wrench } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { copyText } from "@/lib/clipboard";
 import { useFocusBack } from "@/lib/focus";
 import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
-import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict } from "../../shared/dto";
+import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
 import type { Choice } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { savePicked, useSessions, useStartSession } from "../consult/data";
@@ -33,7 +33,20 @@ import { cloneKey, declineFix, fixesKey, getClone, undeclineFix, undoFix, useClo
 import { FixCard, type FixCtx } from "./FixCard";
 import { JudgeSheet, PickBody, PickFooter } from "./FixPicker";
 import { handoffText } from "./handoff";
-import { chainText, chainView, type JudgeWith, judgeBatch, judgeEntry, judgeReason, judgeRows, judgeWith, sessionGroups } from "./judge";
+import {
+  chainSteps,
+  chainText,
+  chainView,
+  flowOf,
+  type JudgeWith,
+  judgeBatch,
+  judgeEntry,
+  judgeReason,
+  judgeRows,
+  judgeWith,
+  sessionGroups,
+  verdictsText,
+} from "./judge";
 import {
   type Asked,
   applyText,
@@ -49,7 +62,7 @@ import {
   selection,
   threadFixWhy,
 } from "./model";
-import { JudgeButton, VerdictsBody, VerdictsFooter } from "./Verdicts";
+import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
 const icon = "size-[15px] shrink-0";
 
@@ -175,8 +188,8 @@ export function useFix(
   const targets = useMemo(() => fixTargets(o.threads, o.replies, list, o.findings), [o.threads, o.replies, list, o.findings]);
   const runs = usePrRuns(pr.id).data;
   const prHead = usePr(pr.id).data?.sourceHead ?? null;
-  // The judge run that this page started, with its ticked threads. It shows before GET runs lists it.
-  const [started, setStarted] = useState<{ run: number; threads: number[] } | null>(null);
+  // The judge run that this page started. It shows before GET runs lists it.
+  const [started, setStarted] = useState<RunDto | null>(null);
   const chain = useMemo(() => (author ? chainView(runs, started) : null), [author, runs, started]);
   const judged = useMemo(
     () => judgeRows({ threads: o.threads, replies: o.replies, fixes: list, chain, prHead }),
@@ -199,6 +212,8 @@ export function useFix(
   const [picks, setPicks] = useState<ReadonlyMap<number, Choice | null>>(new Map());
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
   const [accepting, setAccepting] = useState(false);
+  // The typed "Why not fix it?" text per thread.
+  const reasons = useRef(new Map<number, string>());
   const sessionsOn = useSettings().data?.sessions === true;
   // Criterion 11: the app reads the transcript list only with the opt-in on, while screen 1 shows.
   const sessionList = useSessions(pr.id, author && sessionsOn && sheet?.view === "pick").data;
@@ -276,6 +291,8 @@ export function useFix(
   const open = (thread?: number | null, key = false) => {
     if (!enter()) return;
     if (thread === undefined) {
+      // The comments of a running chain are taken, so the panel opens on their rows and the strip.
+      if (chain?.running) return showSheet([], key, "verdicts");
       // Your own threads and findings keep the default ticks of the Fix list.
       const rest = [
         ...targets.rows.flatMap((r) => (r.badge && r.tick ? [tick("thread", r.thread)] : [])),
@@ -331,7 +348,7 @@ export function useFix(
       {
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
-          setStarted({ run: r.run.id, threads });
+          setStarted(r.run);
           // The new verdicts bring their own default choices.
           setPicks((m) => new Map([...m].filter(([t]) => !threads.includes(t))));
           setSheet((s) => s && { ...s, view: "verdicts" });
@@ -539,18 +556,56 @@ export function useFix(
   // The folder of this PR: the worktree of the clone with the source branch, else the clone.
   const prClone = useClone(pr.id, author && free.length > 0).data;
   const folder = prClone?.problems.some((p) => p.kind === "missing") ? undefined : prClone?.path;
-  // The run that this page started shows before GET /fixes lists it.
-  const runningRun =
-    list?.find((f) => f.run.status === "running")?.run.id ?? (asked && !list?.some((f) => f.run.id === asked.run) ? asked.run : null);
+  // A fix run outside the chain. The strip shows the fix step of the chain. The run that this page started shows before GET /fixes lists it.
+  const fixing = list?.find((f) => f.run.status === "running")?.run;
+  const runningRun = fixing ? (fixing.judge ? null : fixing.id) : asked && !list?.some((f) => f.run.id === asked.run) ? asked.run : null;
   const points = asked && asked.run === runningRun ? asked.threads.length + asked.findings.length : 0;
   // Review edits: the card of the first ticked edit.
   const reviewEdits = (s: Pick<ApplyTarget, "threads" | "findings" | "first">) => {
     const key = reveal(s);
     if (key) focusAfter({ id: `fx-${key}`, block: "start", flash: true });
   };
+  // ---------- Screen 2: the batch actions and the flow ----------
+  const batch = judgeBatch(judged.rows, picks);
+  // One commit holds the edits of one fix run, so Apply takes the newest run of the Fix rows.
+  const applyRun = list?.find((f) => batch.apply.some((t) => verdicts.get(t)?.fix === f.run.id)) ?? null;
+  const applyThreads = applyRun ? batch.apply.filter((t) => verdicts.get(t)?.fix === applyRun.run.id) : [];
+  const shown = { ...batch, apply: applyThreads };
+  const flow = flowOf(chain, judged.rows, shown, picks, {
+    starting: startJudge.isPending,
+    fixing: runningRun !== null,
+    applying: target !== null,
+  });
+  const toPick = (ids: number[]) => setSheet((p) => p && { ...p, view: "pick", ticks: new Set(ids.map((t) => tick("thread", t))) });
+  const ended = flow === "stopped" || flow === "failed";
+  const rejudge = ended && chain ? chain.chain.threads.filter((t) => judgeAgain.has(t)) : [];
+  const progress: Progress = {
+    steps: chainSteps(chain, flow),
+    text: flow === "fixing" && !chain?.running ? "Proposing fixes…" : ended || chain?.running ? chainText(chain) : null,
+    run: chain?.running || ended ? (chain?.run ?? null) : flow === "fixing" ? runningRun : null,
+    tools: o.meta.tools,
+    onLog: o.onLog,
+    onAgain: rejudge.length ? () => toPick(rejudge) : null,
+  };
   const part = "inline-flex flex-wrap items-center gap-x-3 gap-y-2";
-  const bar = author && (runningRun !== null || free.length > 0) && (
+  // The Verdicts screen has its own strip, so the bar part shows only without that screen.
+  const judgeBar =
+    sheet?.view === "verdicts" ? null : chain?.running ? (
+      <ChainProgress p={progress} bar />
+    ) : flow === "ready" ? (
+      <span data-judgebar className={part}>
+        <span className="inline-flex items-center gap-1.5 text-ink-2">
+          <Gavel aria-hidden className={icon} />
+          {verdictsText(shown, judged.rows, picks)}
+        </span>
+        <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => showSheet([], false, "verdicts")}>
+          Show verdicts
+        </Button>
+      </span>
+    ) : null;
+  const bar = author && (judgeBar !== null || runningRun !== null || free.length > 0) && (
     <>
+      {judgeBar}
       {runningRun !== null && (
         <span data-fixbar className={part}>
           <span className="inline-flex items-center gap-1.5 text-ink-2">
@@ -589,12 +644,6 @@ export function useFix(
     </>
   );
 
-  // ---------- Screen 2: the batch actions ----------
-  const batch = judgeBatch(judged.rows, picks);
-  // One commit holds the edits of one fix run, so Apply takes the newest run of the Fix rows.
-  const applyRun = list?.find((f) => batch.apply.some((t) => verdicts.get(t)?.fix === f.run.id)) ?? null;
-  const applyThreads = applyRun ? batch.apply.filter((t) => verdicts.get(t)?.fix === applyRun.run.id) : [];
-  const shown = { ...batch, apply: applyThreads };
   const proposeChosen = () => {
     if (start.isPending || o.busy || !batch.propose.length) return;
     runFor(batch.propose, [], null, batch.anyway);
@@ -644,8 +693,11 @@ export function useFix(
   const rowActs = {
     onDecline: (r: { thread: number }, run: number, reason: string) =>
       void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
-        if (ok) setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
+        if (!ok) return;
+        reasons.current.delete(r.thread);
+        setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
       }),
+    reasons: reasons.current,
     onShow: (r: { thread: number }) => {
       closeSheet();
       o.show([r.thread]);
@@ -718,7 +770,7 @@ export function useFix(
               rows={judged.rows}
               picks={picks}
               open={opened}
-              state={chainText(chain)}
+              progress={progress}
               onChoice={(t, c) => setPicks((m) => new Map(m).set(t, c))}
               onOpen={(t) =>
                 setOpened((s) => {
@@ -767,16 +819,7 @@ export function useFix(
                     variant="ghost"
                     size="sm"
                     className="text-ink-2"
-                    onClick={() =>
-                      setSheet(
-                        (p) =>
-                          p && {
-                            ...p,
-                            view: "pick",
-                            ticks: new Set(judged.need.slice(0, MAX_REPLY_THREADS).map((t) => tick("thread", t))),
-                          },
-                      )
-                    }
+                    onClick={() => toPick(judged.need.slice(0, MAX_REPLY_THREADS))}
                   >
                     Judge more comments
                   </Button>

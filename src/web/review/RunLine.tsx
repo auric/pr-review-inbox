@@ -53,14 +53,14 @@ import { sizeText } from "./tasks";
 
 const icon = "size-[15px] shrink-0";
 
-function Elapsed({ from }: { from: number }) {
+export function Elapsed({ from }: { from: number }) {
   const now = useNow(true);
   return <span>{clockDur(Math.max(0, now - from) / 1000)}</span>;
 }
 
 // Parts of one line, joined by a dot that screen readers skip. The no-break space keeps each dot at the end of a line.
 // The parts must stay inline boxes: an inline-flex part lets the line break before its dot.
-function Joined({ parts }: { parts: ReactNode[] }) {
+export function Joined({ parts }: { parts: ReactNode[] }) {
   return parts.filter(Boolean).map((p, i) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: the parts keep their order.
     <Fragment key={i}>

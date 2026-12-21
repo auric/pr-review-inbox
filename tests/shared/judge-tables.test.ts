@@ -4,7 +4,7 @@
 // docs/plans/judge-comments.md section 8: the table tests of the run chain, the item table, the verdict mapping, and the default choice.
 import { describe, expect, test } from "bun:test";
 import { type ChainEvent, chainEvents, chainStates, chainStep } from "../../src/server/review/judge";
-import type { ChainState } from "../../src/shared/dto";
+import type { ChainState, JudgeChainDto, RunDto } from "../../src/shared/dto";
 import {
   defaultChoice,
   noteVerdict,
@@ -20,6 +20,8 @@ import {
   VERDICTS,
 } from "../../src/shared/outcome";
 import { fixWhys } from "../../src/shared/review";
+import type { RunStatus } from "../../src/shared/run-log";
+import { type Batch, chainView, FLOW_STATES, type FlowState, flowOf, type JudgeRow } from "../../src/web/fix/judge";
 
 console.log(`judge-tables.test.ts imported from ${Bun.resolveSync("../../src/server/review/judge", import.meta.dir)}`);
 
@@ -109,6 +111,116 @@ describe("the run chain (section 5)", () => {
             expect(m ? `${m.state}/${m.effect}` : "-").toBe(cell);
           }
       });
+});
+
+// docs/plans/judge-panel.md section 4: the flow of the Judge comments panel, derived from the stored chain after each event. One cell: the
+// state for the chain that chainStep gives, or "-" for no move. END: Ready with an open action, Done with settled rows only. NEXT: Fixing
+// with the fix option on and a valid row, else END. The effect of a result, a partial, or a refusal is the next run of the chain.
+const FLOW: Record<"judging" | "salvage" | "second" | "fixing", Partial<Record<ChainEvent, FlowState | "NEXT" | "END">>> = {
+  judging: { result: "NEXT", partial: "second", cut: "judging", failure: "failed", cancel: "stopped", restart: "stopped" },
+  salvage: { result: "NEXT", partial: "second", cut: "failed", failure: "failed", cancel: "stopped", restart: "stopped" },
+  second: { refused: "stopped", result: "NEXT", partial: "NEXT", cut: "NEXT", failure: "NEXT", cancel: "stopped", restart: "stopped" },
+  fixing: { refused: "stopped", result: "END", cut: "END", failure: "END", cancel: "stopped", restart: "stopped" },
+};
+const NO_BATCH: Batch = { propose: [], anyway: false, apply: [], accept: [] };
+const row = (state: RowState, choice: JudgeRow["choice"] = "reply") =>
+  ({ thread: 1, judging: false, choice, item: { state, draft: false, markers: [] } }) as unknown as JudgeRow;
+const PICKS = new Map<number, null>();
+const chainOf = (o: Partial<JudgeChainDto> = {}): JudgeChainDto => ({
+  threads: [1],
+  fix: true,
+  state: "done",
+  runs: { second: null, fix: null },
+  notJudged: [],
+  stopped: null,
+  ...o,
+});
+const stepRun = (id: number, step: "judge" | "second" | "fix", status: RunStatus, chain?: JudgeChainDto) =>
+  ({ id, kind: step === "fix" ? "fix" : "reply", status, errorText: null, judge: { root: 60, step, ...(chain && { chain }) } }) as RunDto;
+// The rows of GET runs after an event at the end of the step of state, as advance() in src/server/review/jobs.ts stores them.
+function after(state: keyof typeof FLOW, event: ChainEvent, ctx: { fix: boolean; valid: boolean }) {
+  const move = chainStep(state, event, ctx);
+  if (!move) return null;
+  const step = state === "second" ? "second" : state === "fixing" ? "fix" : "judge";
+  // A refused step has no run.
+  const ran = event !== "refused";
+  const ended: RunStatus =
+    move.state === "salvage"
+      ? "running"
+      : event === "cancel"
+        ? "cancelled"
+        : event === "result"
+          ? "completed"
+          : event === "partial"
+            ? "incomplete"
+            : "failed";
+  const chain = chainOf({
+    fix: ctx.fix,
+    state: move.state,
+    runs: {
+      second: (step === "second" && ran) || move.state === "second" ? 61 : null,
+      fix: (step === "fix" && ran) || move.state === "fixing" ? 62 : null,
+    },
+    stopped: event === "restart" ? "The app stopped during the run." : event === "refused" ? "Another run is working." : null,
+  });
+  const runs = [stepRun(60, "judge", step === "judge" ? ended : "completed", chain)];
+  for (const [id, name] of [
+    [chain.runs.second, "second"],
+    [chain.runs.fix, "fix"],
+  ] as const)
+    if (id) runs.unshift(stepRun(id, name, name === step ? ended : "running"));
+  return chainView(runs, null);
+}
+
+describe("the flow of the panel (judge-panel.md section 4)", () => {
+  for (const s of Object.keys(FLOW) as (keyof typeof FLOW)[])
+    for (const e of chainEvents)
+      test(`flow ${s} + ${e}`, () => {
+        for (const fix of [true, false])
+          for (const valid of [true, false]) {
+            const want = FLOW[s][e] ?? "-";
+            const next = want === "NEXT" ? (fix && valid ? "fixing" : "END") : want;
+            const v = after(s, e, { fix, valid });
+            // A second step that was refused, with a valid row and the fix option on, goes on to the fix step.
+            const to = s === "second" && e === "refused" && fix && valid ? "fixing" : next;
+            const open = v ? flowOf(v, [row("valid")], { ...NO_BATCH, propose: [1] }, PICKS) : "-";
+            const settled = v ? flowOf(v, [row("ready")], NO_BATCH, PICKS) : "-";
+            expect([open, settled]).toEqual(to === "END" ? ["ready", "done"] : [to, to]);
+          }
+      });
+
+  test("the flow table names every state and every event", () => {
+    const done = chainView([stepRun(60, "judge", "completed", chainOf())], null);
+    const judging = chainView([stepRun(60, "judge", "running", chainOf({ state: "judging" }))], null);
+    const at: Record<FlowState, FlowState> = {
+      // No chain: verdicts of a "Draft replies" run give no bar part.
+      idle: flowOf(null, [row("valid")], { ...NO_BATCH, propose: [1] }, PICKS),
+      starting: flowOf(done, [], NO_BATCH, PICKS, { starting: true }),
+      judging: flowOf(judging, [], NO_BATCH, PICKS),
+      second: flowOf(after("judging", "partial", { fix: true, valid: true }), [], NO_BATCH, PICKS),
+      // A plain fix run, with no chain.
+      fixing: flowOf(null, [], NO_BATCH, PICKS, { fixing: true }),
+      // A row without a choice needs the user, with no batch action too.
+      ready: flowOf(done, [row("invalid", null), row("ready")], NO_BATCH, PICKS),
+      applying: flowOf(done, [], NO_BATCH, PICKS, { applying: true }),
+      done: flowOf(
+        done,
+        (["fixed", "wont", "ready", "waiting", "resolved"] as const).map((x) => row(x, null)),
+        NO_BATCH,
+        PICKS,
+      ),
+      failed: flowOf(after("judging", "failure", { fix: true, valid: true }), [], NO_BATCH, PICKS),
+      stopped: flowOf(after("fixing", "cancel", { fix: true, valid: true }), [], NO_BATCH, PICKS),
+    };
+    expect(Object.keys(at).sort()).toEqual([...FLOW_STATES].sort());
+    for (const s of FLOW_STATES) expect(`${s}: ${at[s]}`).toBe(`${s}: ${s}`);
+    // Every event of the chain has a cell in at least one state. start and again give Judging.
+    const cells = new Set(Object.values(FLOW).flatMap((c) => Object.keys(c)));
+    expect([...cells, "start", "again"].sort()).toEqual([...chainEvents].sort());
+    // An out-of-date row is no batch action and not settled, so the chain has nothing open and gives Idle. No row gives Idle too.
+    expect(flowOf(done, [row("valid")], NO_BATCH, PICKS)).toBe("idle");
+    expect(flowOf(done, [], NO_BATCH, PICKS)).toBe("idle");
+  });
 });
 
 // The rows of the item table. draft: the state has a reply draft.

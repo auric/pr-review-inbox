@@ -12,6 +12,8 @@
 - Pull request runs now read up to 10 task keys (before 3).
 - Your pull requests: "Judge comments" replaces the Fix button. One click judges the reviewer comments, then proposes fixes for the valid ones. The Verdicts screen shows each verdict with its reason and checked quote, and you pick Fix, Push back, or Reply only per comment. Nothing posts before your confirm.
 - The run log and the Judge comments panel no longer cover the page. The page gets narrower beside them.
+- Judge comments shows its progress: the step, the tool calls, the time, the call that runs now, Log, and Cancel. The strip shows in the panel, and in the bottom bar while the panel is closed. It comes back after a reload or a switch to another pull request. When verdicts wait for you, the bottom bar shows them.
+- Judge comments: Esc in "Why not fix it?" leaves the field and keeps its text. The next Esc closes the panel.
 - Ask your session: a session run and the fix run of its Apply now name their profile in the run line and the run log.
 - Review profiles: the switch Git history is removed. Line history and the default git tools still let Claude read the history of any line.
 - Build a Jira task: the open-PR dialogs and "Let Claude fix the build" now have one scroll region. The title and the main button stay in view, and each text box grows with its text.

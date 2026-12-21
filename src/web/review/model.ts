@@ -962,9 +962,13 @@ export function riskEntries(s: RunSummary | null | undefined, items: readonly Re
   });
 }
 
-// spec.md section 1.1: the state of a running run. A review names its phase.
+// docs/plans/judge-panel.md section 5: the names of the chain steps in the run record.
+const STEP_TEXT = { judge: "Judging comments…", second: "Second pass…", fix: "Proposing fixes…" } as const;
+
+// spec.md section 1.1: the state of a running run. A review names its phase, and a step of a Judge comments chain names the step.
 export function runningText(r: RunDto): string {
   if (r.phase === "indexing") return "Indexing for codegraph…";
+  if (r.judge) return STEP_TEXT[r.judge.step];
   if (r.kind !== "review" || r.explain) return RUN_TEXT[r.kind].running;
   if (r.phase === "rechecking") return "Re-checking posted findings…";
   // review-questions.md and risk-check.md section 4.2: a check with no candidate names its questions and risks.

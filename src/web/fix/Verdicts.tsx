@@ -3,14 +3,20 @@
 
 // The Verdicts screen of the Judge comments sheet (docs/plans/judge-comments.md section 3, screen 2): one row per reviewer comment with
 // its verdict, reason, and checked quote, a choice per row, and the batch buttons. Also the header button "Judge comments".
-import { ChevronRight, CircleAlert, CircleCheck, Gavel, LoaderCircle } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CircleStop, Gavel, LoaderCircle, ScrollText } from "lucide-react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { type Choice, MARKER, plural, VERDICT } from "../../shared/outcome";
 import { ChoiceToggle } from "../components/ChoiceToggle";
+import { useCancelRun, useRun } from "../review/data";
+import { agentCount, toolCalls } from "../review/model";
+import { Elapsed, Joined } from "../review/RunLine";
+import { failText } from "../shell/model";
+import { StepStrip } from "../tasks/StepStrip";
 import { DeclineField } from "./FixCard";
-import { type Batch, choiceOf, type JudgeRow, needsReason } from "./judge";
+import { type Batch, choiceOf, type JudgeRow, needsReason, nowText } from "./judge";
 
 const icon = "size-[15px] shrink-0";
 
@@ -65,6 +71,8 @@ export type RowActs = {
   onDecline?: (r: JudgeRow, run: number, reason: string) => void;
   onShow?: (r: JudgeRow) => void;
   declining?: boolean;
+  // The typed text of each "Why not fix it?" field, by thread. It outlives the closed panel.
+  reasons?: Map<number, string>;
 };
 
 // open: the details show (Enter on Details). choice: the choice of the row now.
@@ -86,7 +94,7 @@ export function VerdictRow({
   const id = `jr-${r.thread}`;
   const state = stateText(r);
   const reason = needsReason(r, choice);
-  const choosable = !!r.verdict || r.declined;
+  const choosable = !r.judging && (!!r.verdict || r.declined);
   return (
     <li data-judge-row={r.thread} data-stale={r.stale || undefined} className="grid gap-1 border-b px-1 py-2">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
@@ -150,7 +158,15 @@ export function VerdictRow({
               id={`${id}-reason`}
               finding={false}
               busy={!!acts.declining}
-              onCancel={() => onChoice(r.choice)}
+              onCancel={() => {
+                acts.reasons?.delete(r.thread);
+                onChoice(r.choice);
+              }}
+              keep={{
+                text: acts.reasons?.get(r.thread) ?? "",
+                onText: (text) => acts.reasons?.set(r.thread, text),
+                onLeave: () => document.getElementById(`${id}-head`)?.focus({ preventScroll: true }),
+              }}
               onSubmit={(text) => acts.onDecline?.(r, r.fix as number, text)}
             />
           </div>
@@ -200,13 +216,103 @@ function moveRows(e: KeyboardEvent<HTMLUListElement>) {
   to.focus();
 }
 
-// The body of screen 2. state: the chain line (judge.ts chainText). busy: why no run can start now, or null. need: the comments that
-// screen 1 ticks.
+// docs/plans/judge-panel.md section 5. steps: the step strip of a running flow, or null. text: the state line. run: the run of the step,
+// or null for no run to show. tools: the display names of the tools. onAgain: "Judge again" after a stop or a failure.
+export type Progress = {
+  steps: ComponentProps<typeof StepStrip>["steps"] | null;
+  text: string | null;
+  run: number | null;
+  tools: Readonly<Record<string, string>>;
+  onLog: (run: number) => void;
+  onAgain: (() => void) | null;
+};
+
+function Counters({ run, tools, bar }: { run: number; tools: Progress["tools"]; bar: boolean }) {
+  const d = useRun(run).data;
+  if (!d) return null;
+  const agents = agentCount(d.events);
+  const now = nowText(d.events, tools);
+  return (
+    <div data-progress className={`text-xs text-muted-foreground ${bar ? "flex min-w-0 flex-wrap gap-x-3" : "grid gap-0.5"}`}>
+      <span className="tabular-nums">
+        <Joined
+          parts={[
+            plural(toolCalls(d.events), "tool call"),
+            agents > 0 && plural(agents, "agent"),
+            <Elapsed key="t" from={d.run.startedAt} />,
+          ]}
+        />
+      </span>
+      {/* The line keeps its height between two calls, so the rows below do not move. */}
+      {(now || !bar) && <span className="block min-h-[1lh] max-w-[60ch] truncate">{now && `Now: ${now}`}</span>}
+    </div>
+  );
+}
+
+// The progress strip of the run chain: on top of the Verdicts screen, or in the bottom bar (bar) while that screen does not show. The
+// counters stay outside the live region, so a screen reader reads one line per step.
+export function ChainProgress({ p, bar = false }: { p: Progress; bar?: boolean }) {
+  const cancel = useCancelRun();
+  const { run } = p;
+  const running = p.steps !== null;
+  return (
+    <div
+      data-judgebar={bar || undefined}
+      className={
+        bar
+          ? "flex flex-wrap items-center gap-x-3 gap-y-1"
+          : "sticky -top-1 z-[1] grid gap-1.5 bg-pane pb-1 has-[>p:only-child:empty]:hidden"
+      }
+    >
+      {p.steps && <StepStrip steps={p.steps} />}
+      <p id={bar ? undefined : "judge-state"} role="status" tabIndex={-1} className="m-0 text-sm font-medium text-ink-2 empty:hidden">
+        {p.text}
+      </p>
+      {running && run !== null && <Counters run={run} tools={p.tools} bar={bar} />}
+      {(run !== null || p.onAgain) && (
+        <div className="flex flex-wrap items-center gap-x-1.5">
+          {run !== null && (
+            <Button variant="ghost" size="sm" className="text-ink-2" onClick={() => p.onLog(run)}>
+              <ScrollText aria-hidden data-icon="inline-start" />
+              Log
+            </Button>
+          )}
+          {running && run !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-ink-2"
+              disabled={cancel.isPending}
+              onClick={() =>
+                cancel.mutate(run, {
+                  // The button leaves with the run, so the focus goes to the state line, or to the opener of the panel.
+                  onSuccess: () => document.getElementById(bar ? "fix-btn" : "judge-state")?.focus({ preventScroll: true }),
+                  onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }),
+                })
+              }
+            >
+              <CircleStop aria-hidden data-icon="inline-start" />
+              {cancel.isPending ? "Cancelling…" : "Cancel"}
+            </Button>
+          )}
+          {p.onAgain && (
+            <Button variant="outline" size="sm" onClick={p.onAgain}>
+              <Gavel aria-hidden data-icon="inline-start" />
+              Judge again
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The body of screen 2.
 export function VerdictsBody(props: {
   rows: JudgeRow[];
   picks: ReadonlyMap<number, Choice | null>;
   open: ReadonlySet<number>;
-  state: string | null;
+  progress: Progress;
   onChoice: (thread: number, c: Choice | null) => void;
   onOpen: (thread: number) => void;
   acts: RowActs;
@@ -214,9 +320,7 @@ export function VerdictsBody(props: {
 }) {
   return (
     <>
-      <p id="judge-state" role="status" tabIndex={-1} className="m-0 text-sm font-medium text-ink-2 empty:hidden">
-        {props.state}
-      </p>
+      <ChainProgress p={props.progress} />
       {props.rows.length ? (
         <ul aria-label="Verdicts" className="m-0 list-none border-t p-0" onKeyDown={moveRows}>
           {props.rows.map((r) => (

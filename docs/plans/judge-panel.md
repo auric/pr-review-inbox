@@ -1,6 +1,6 @@
 # Judge panel: the Judge comments sheet without a modal dialog (design, 2026-12-20)
 
-Status: approved on 2026-12-20 (Fable design). Build order: WP1, WP2, WP3, WP5, WP4. WP6 waits for measured chain times. The user reported: the "fix all" dialog blocks the whole interface while the bugs are checked, it has no log, and the fix proposal step shows nothing while it works.
+Status: approved on 2026-12-20 (Fable design). Build order: WP1, WP2, WP3, WP5, WP4. WP1 to WP3 are built. WP6 waits for measured chain times. The user reported: the "fix all" dialog blocks the whole interface while the bugs are checked, it has no log, and the fix proposal step shows nothing while it works.
 
 ## 1. Answer
 
@@ -73,9 +73,10 @@ The flow machine is a pure view, `flowOf(chain, rows, batch)`. `chainStep` (src/
 | Judging | partial | Second pass | The stored verdicts show |
 | Judging | cut | Judging | The state line names the salvage |
 | Judging | failure | Failed | No draft |
-| Second pass | result, partial, cut, failure, refused | Fixing, Ready, or Done | Open rows read "Not judged: reason" |
+| Second pass | result, partial, cut, failure | Fixing, Ready, or Done | Open rows read "Not judged: reason" |
 | Fixing | result | Ready or Done | Edits and no-fix notes show |
-| Fixing | cut, failure, refused | Ready | Valid rows offer "Propose fixes" |
+| Fixing | cut, failure | Ready | Valid rows offer "Propose fixes" |
+| Second pass, Fixing | refused (the step did not start) | Stopped | The server stores the reason in `chain.stopped`. Stored verdicts stay |
 | Judging, Second pass, Fixing | cancel, restart | Stopped | Stored steps stay. No next step |
 | Ready | Choice, Accept K replies, Don't fix | Ready or Done | Item actions. No run |
 | Ready | Propose fixes for K taken | Fixing | A plain fix run, no chain |

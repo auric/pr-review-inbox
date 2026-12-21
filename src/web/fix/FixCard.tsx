@@ -187,6 +187,9 @@ export function DeclineField(props: {
   busy: boolean;
   onCancel: () => void;
   onSubmit: (reason: string) => void;
+  // The Judge comments panel: Esc leaves the field and keeps its text, so the next Esc can close the panel. text: the typed text, which
+  // outlives the field. Absent: Esc cancels.
+  keep?: { text: string; onText: (text: string) => void; onLeave: () => void };
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [empty, setEmpty] = useState(false);
@@ -207,8 +210,12 @@ export function DeclineField(props: {
         ref={ref}
         id={props.id}
         rows={2}
+        defaultValue={props.keep?.text}
         aria-invalid={empty || undefined}
-        onChange={() => empty && setEmpty(false)}
+        onChange={(e) => {
+          if (empty) setEmpty(false);
+          props.keep?.onText(e.target.value);
+        }}
         maxLength={MAX_NOTE - WONT_FIX.length}
         spellCheck
         className="field-sizing-fixed min-h-[4.5em] resize-y bg-pane leading-normal"
@@ -216,7 +223,7 @@ export function DeclineField(props: {
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            props.onCancel();
+            (props.keep?.onLeave ?? props.onCancel)();
           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
             submit();
@@ -238,10 +245,12 @@ export function DeclineField(props: {
           )}
           Don't fix
         </Button>
-        <Button size="sm" variant="outline" title="Key: Esc" onClick={props.onCancel}>
+        <Button size="sm" variant="outline" title={props.keep ? undefined : "Key: Esc"} onClick={props.onCancel}>
           Cancel
         </Button>
-        <span className="ml-1 text-xs text-muted-foreground">Ctrl+Enter declines. Esc cancels.</span>
+        <span className="ml-1 text-xs text-muted-foreground">
+          Ctrl+Enter declines. {props.keep ? "Esc leaves the field." : "Esc cancels."}
+        </span>
       </div>
     </Field>
   );

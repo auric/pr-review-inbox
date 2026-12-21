@@ -9,20 +9,26 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CommentDto, FixDto, FixEditDto, JudgeChainDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
 import type { FixNote, ReplyPayload } from "../../src/shared/review";
+import type { RunEvent } from "../../src/shared/run-log";
 import {
+  chainSteps,
   chainText,
   chainView,
+  type FlowState,
   judgeBatch,
   judgeEntry,
   judgeReason,
   judgeRows,
   judgeWith,
   needsReason,
+  nowText,
   OVER_LIMIT,
   overLimit,
   sessionGroups,
+  verdictsText,
 } from "../../src/web/fix/judge";
 import { buildThreads } from "../../src/web/pr/threads";
+import { runningText } from "../../src/web/review/model";
 
 // src/web/api.ts reads the session token from the page when it loads. The components import it, so they load under this stub.
 const g = globalThis as { document?: unknown };
@@ -298,43 +304,162 @@ describe("the chain", () => {
   });
 
   test("the started judge run shows as judging before GET runs lists it; its rows wait", () => {
-    const v = chainView([], { run: 60, threads: [10, 16] });
-    expect(v).toMatchObject({ root: 60, threads: [10, 16], running: "judge", failed: null });
+    const v = chainView([], judgeRun(chain({ state: "judging", runs: { second: null, fix: null }, notJudged: [] }), RUNNING));
+    expect(v).toMatchObject({ root: 60, run: 60, running: "judge", failed: null, stopped: null });
     expect(chainText(v)).toBe("Judging 2 comments…");
     const rows = rowsOf({ chain: v }).rows;
     expect(rows.find((r) => r.thread === 16)).toMatchObject({ judging: true, choice: null, notJudged: null });
   });
 
+  // docs/plans/judge-panel.md WP3: a reload has no started run, so the running judge step comes from the run row alone.
+  test("chainView(runs, null) gives the threads of a running judge step", () => {
+    const v = chainView([judgeRun(chain({ state: "judging", threads: [10, 15, 16], notJudged: [] }), RUNNING)], null);
+    expect(v?.chain?.threads).toEqual([10, 15, 16]);
+    expect(v?.running).toBe("judge");
+    // Judge again on an out-of-date comment hides its old verdict while the step runs, and N does not count it.
+    const { rows, need } = rowsOf({ chain: v });
+    expect(rows.filter((r) => r.judging).map((r) => r.thread)).toEqual(expect.arrayContaining([10, 15, 16]));
+    expect(rows.find((r) => r.thread === 15)).toMatchObject({ verdict: null, reason: null, stale: false });
+    expect(need).toEqual([]);
+  });
+
+  test("the state line names the salvage of a judge step that was cut", () => {
+    const v = chainView([judgeRun(chain({ state: "salvage", notJudged: [] }), RUNNING)], null);
+    expect(v?.running).toBe("judge");
+    expect(chainText(v)).toBe("The judge step reached its limit. Collecting its verdicts from the run notes…");
+  });
+
+  test("second pass: only the comments without a verdict wait; the verdicts of step 1 show", () => {
+    const v = chainView(
+      [
+        run(61, { status: "running", finishedAt: null, judge: { root: 60, step: "second" } }),
+        judgeRun(chain({ state: "second", notJudged: [{ thread: 16, reason: "the first run gave no verdict." }] })),
+      ],
+      null,
+    );
+    expect(v).toMatchObject({ running: "second", run: 61 });
+    expect(chainText(v)).toBe("Second pass for 1 comment without a verdict…");
+    const { rows } = rowsOf({ chain: v });
+    expect(rows.find((r) => r.thread === 16)).toMatchObject({ judging: true, notJudged: null });
+    expect(rows.find((r) => r.thread === 10)).toMatchObject({ judging: false, verdict: "valid" });
+  });
+
   test("criterion 5 in the UI: a thread without a verdict after the second pass reads Not judged with the reason", () => {
-    const runs = [
-      run(61, { summary: { summary: "", coverage: NO_COVERAGE, risks: [], dropped: [], judge: { root: 60, step: "second" } } }),
-      judgeRun(chain()),
-    ];
-    const v = chainView(runs, null);
-    expect(v).toMatchObject({ root: 60, running: null, threads: [10, 16] });
+    const v = chainView([run(61, { judge: { root: 60, step: "second" } }), judgeRun(chain())], null);
+    expect(v).toMatchObject({ root: 60, running: null });
     expect(chainText(v)).toBeNull();
     const { rows, need } = rowsOf({ chain: v });
     expect(rows.find((r) => r.thread === 16)).toMatchObject({ judging: false, notJudged: "the second run gave no verdict." });
     expect(need).toContain(16);
   });
 
-  test("a running fix step and a stopped chain give their lines", () => {
+  test("a running fix step and a stopped chain give their lines; a row without a verdict does not wait for the fix step", () => {
     const fixing = [
       run(62, { kind: "fix", status: "running", finishedAt: null, judge: { root: 60, step: "fix" } }),
-      judgeRun(chain({ state: "fixing" })),
+      judgeRun(chain({ state: "fixing", runs: { second: 61, fix: 62 } })),
     ];
-    expect(chainText(chainView(fixing, null))).toBe("Proposing fixes for the valid comments…");
+    const v = chainView(fixing, null);
+    expect(v?.run).toBe(62);
+    expect(chainText(v)).toBe("Proposing fixes for the valid comments…");
+    expect(rowsOf({ chain: v }).rows.find((r) => r.thread === 16)).toMatchObject({
+      judging: false,
+      notJudged: "the second run gave no verdict.",
+    });
     const stopped = [judgeRun(chain({ stopped: "The app stopped during the run." }))];
-    expect(chainText(chainView(stopped, null))).toBe("The app stopped during the run.");
+    expect(chainText(chainView(stopped, null))).toBe("Stopped. The app stopped during the run.");
   });
 
-  test("a judge run that failed has no chain record: its rows read Not judged and the line names the error", () => {
-    const v = chainView([run(60, { status: "failed", summary: null, errorText: "The CLI exited with code 1." })], {
-      run: 60,
-      threads: [16],
-    });
-    expect(chainText(v)).toBe("The judge run did not finish: The CLI exited with code 1.");
+  test("a judge step that an app restart ended is failed and stopped: it reads Stopped, and its rows read Not judged", () => {
+    const v = chainView(
+      [
+        judgeRun(chain({ runs: { second: null, fix: null }, notJudged: [], stopped: "The app stopped during the run." }), {
+          status: "failed",
+          errorKind: "restart",
+          errorText: "The app stopped during the run.",
+        }),
+      ],
+      null,
+    );
+    expect(v).toMatchObject({ failed: null, stopped: "The app stopped during the run." });
+    expect(chainText(v)).toBe("Stopped. The app stopped during the run.");
     expect(rowsOf({ chain: v }).rows.find((r) => r.thread === 16)).toMatchObject({ notJudged: "the run did not finish." });
+  });
+
+  test("a cancelled step stops the chain and names the step", () => {
+    const none = { second: null, fix: null };
+    const judge = judgeRun(chain({ runs: none }), { status: "cancelled" });
+    expect(chainText(chainView([judge], null))).toBe("Stopped. The judge step was cancelled.");
+    const second = [run(61, { status: "cancelled", judge: { root: 60, step: "second" } }), judgeRun(chain())];
+    expect(chainText(chainView(second, null))).toBe("Stopped. The second pass was cancelled.");
+    const fix = [
+      run(62, { kind: "fix", status: "cancelled", judge: { root: 60, step: "fix" } }),
+      judgeRun(chain({ runs: { second: null, fix: 62 } })),
+    ];
+    expect(chainText(chainView(fix, null))).toBe("Stopped. The fix step was cancelled.");
+  });
+
+  test("a judge run that failed names the error; its rows read Not judged until you answer the thread", () => {
+    const failed = judgeRun(
+      chain({ runs: { second: null, fix: null }, notJudged: [{ thread: 16, reason: "the first run failed (process)." }] }),
+      {
+        status: "failed",
+        errorText: "The CLI exited with code 1.",
+      },
+    );
+    const v = chainView([failed], null);
+    expect(v).toMatchObject({ stopped: null, failed: "The CLI exited with code 1." });
+    expect(chainText(v)).toBe("The judge run did not finish: The CLI exited with code 1.");
+    expect(rowsOf({ chain: v }).rows.find((r) => r.thread === 16)).toMatchObject({ notJudged: "the first run failed (process)." });
+    const answered = build([
+      comment(16),
+      comment(17, { parentId: 16, rootId: 16, authorSlug: ME, authorName: "Jordan Doe", authorLogin: ME }),
+    ]);
+    expect(judgeRows({ threads: answered, replies: [], fixes: undefined, chain: v }).rows).toEqual([]);
+  });
+
+  test("a chain step reads Judging comments, Second pass, and Proposing fixes in the run record", () => {
+    const text = (step: "judge" | "second" | "fix") =>
+      runningText(run(60, { kind: step === "fix" ? "fix" : "reply", judge: { root: 60, step } }));
+    expect(text("judge")).toBe("Judging comments…");
+    expect(text("second")).toBe("Second pass…");
+    expect(text("fix")).toBe("Proposing fixes…");
+    expect(runningText(run(1))).toBe("Drafting replies…");
+  });
+
+  test("the steps of the strip: Second pass shows only when it runs or ran, Propose fixes only with the option", () => {
+    const names = (v: ReturnType<typeof chainView>, flow: FlowState) =>
+      chainSteps(v, flow)?.map((s) => `${s.label}${s.current ? "*" : ""}${s.done ? "+" : ""}`) ?? null;
+    const at = (o: Partial<JudgeChainDto>) =>
+      chainView([judgeRun(chain({ runs: { second: null, fix: null }, notJudged: [], ...o }))], null);
+    expect(names(at({ state: "judging" }), "judging")).toEqual(["Judge*", "Propose fixes"]);
+    expect(names(at({ state: "judging", fix: false }), "judging")).toEqual(["Judge*"]);
+    expect(names(at({ state: "second", runs: { second: 61, fix: null } }), "second")).toEqual(["Judge+", "Second pass*", "Propose fixes"]);
+    expect(names(at({ state: "fixing", runs: { second: 61, fix: 62 } }), "fixing")).toEqual(["Judge+", "Second pass+", "Propose fixes*"]);
+    expect(names(at({ state: "fixing", runs: { second: null, fix: 62 } }), "fixing")).toEqual(["Judge+", "Propose fixes*"]);
+    // A plain fix run after a chain without the fix option.
+    expect(names(at({ fix: false }), "fixing")).toEqual(["Judge+", "Propose fixes*"]);
+    expect(names(at({}), "ready")).toBeNull();
+  });
+
+  test("Now names the newest call that still runs, with the display name of its tool", () => {
+    const call = (seq: number, tool: string, target: string, status: RunEvent["status"]) => ({ seq, tool, target, status }) as RunEvent;
+    const tools = { Read: "Read file" };
+    expect(
+      nowText(
+        [call(1, "Agent", "Check the lock", "running"), call(2, "Read", "src/a.ts", "running"), call(3, "Grep", "lock", "ok")],
+        tools,
+      ),
+    ).toBe("Read file src/a.ts");
+    expect(nowText([call(1, "Grep", "lock", "running")], tools)).toBe("Grep lock");
+    expect(nowText([call(1, "Grep", "lock", "ok")], tools)).toBeNull();
+  });
+
+  test("the words of the bar part count each open batch action and each row without a choice", () => {
+    const { rows } = rowsOf();
+    // 10 is valid, 11 is refused with a found quote, 12 and 13 have no default choice, 14 is a question, 15 is out of date.
+    expect(verdictsText(judgeBatch(rows, NONE), rows, NONE)).toBe(
+      "Verdicts: 1 fix to propose, 2 replies to accept, 2 comments without a choice",
+    );
   });
 });
 
@@ -415,7 +540,8 @@ describe("the entry and screen 1", () => {
   });
 });
 
-const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
-function judgeRun(c: JudgeChainDto): RunDto {
-  return run(60, { summary: { summary: "", coverage: NO_COVERAGE, risks: [], dropped: [], judge: { root: 60, step: "judge", chain: c } } });
+const RUNNING: Partial<RunDto> = { status: "running", finishedAt: null };
+const NONE: ReadonlyMap<number, null> = new Map();
+function judgeRun(c: JudgeChainDto, o: Partial<RunDto> = {}): RunDto {
+  return run(60, { judge: { root: 60, step: "judge", chain: c }, ...o });
 }
