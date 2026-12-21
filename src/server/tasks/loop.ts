@@ -138,6 +138,7 @@ import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
 import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, STALE_PROPOSAL, staleProposal } from "./proposals";
+import { buildRecord } from "./record";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
 import { groupsOf, liveTaskPart, NO_TASK_PR, sortedRun } from "./task-pr";
@@ -1653,7 +1654,14 @@ export function createLoop(opts: LoopOptions) {
         item,
         attempt,
         profile: c.profile,
-        untrusted: [...task.files, ...(failure ? [failure] : []), ...(cont?.files ?? []), ...(joined ? [baselineFile(c)] : [])],
+        untrusted: [
+          ...task.files,
+          ...(failure ? [failure] : []),
+          ...(cont?.files ?? []),
+          ...(joined ? [baselineFile(c)] : []),
+          // build-record.md section 4: the hidden variant build-record. implement.ts adds RECORD_LINES when the file is there.
+          ...(o.purpose === "comments" && c.profile.variants.includes("build-record") ? [buildRecord(c.db, c.part.id)] : []),
+        ],
         attachments: task.attachments,
         own: [
           ...(answers ? [answers] : []),
@@ -2238,6 +2246,7 @@ export function createLoop(opts: LoopOptions) {
   }
 
   // AC-B390 and AC-B391: one verdict per sent thread, kept in the run row. A push-back writes Claude's reason as the draft at once.
+  // build-record.md section 5: the verdict keeps why and cite with the path check, and the draft reason names the cite.
   function judgeComments(c: Ctx, r: { step: number; result: ImplementResult }, k: InstructComments) {
     const sent = new Set(k.threads.map((t) => t.thread));
     const verdicts: NonNullable<InstructComments["verdicts"]> = [];
@@ -2245,7 +2254,15 @@ export function createLoop(opts: LoopOptions) {
     for (const p of r.result.points)
       if (!sent.has(p.id)) notes.push(`Claude gave a verdict for thread ${p.id}, which the run did not send. The app dropped it.`);
       else if (verdicts.some((v) => v.thread === p.id)) notes.push(`Claude gave thread ${p.id} a second verdict. The app kept the first.`);
-      else verdicts.push({ thread: p.id, verdict: p.verdict, reason: p.reason.trim() });
+      else
+        verdicts.push({
+          thread: p.id,
+          verdict: p.verdict,
+          reason: p.reason.trim(),
+          why: p.why,
+          cite: p.cite.trim(),
+          citeFound: citeFound(c, p.cite),
+        });
     for (const t of k.threads) if (!verdicts.some((v) => v.thread === t.thread)) notes.push(`No verdict for thread ${t.thread}.`);
     const me = settings.config()?.userSlug ?? null;
     c.db.transaction(() => {
@@ -2262,7 +2279,13 @@ export function createLoop(opts: LoopOptions) {
             run: k.run,
             thread: v.thread,
             line: v.reason,
-            reason: "Claude pushed back on the comment.",
+            reason: `Claude pushed back on the comment. ${
+              !v.cite
+                ? "Claude gave no cite."
+                : v.citeFound
+                  ? `Cite: ${oneLine(v.cite)}.`
+                  : `The app did not find the cite ${oneLine(v.cite)}.`
+            }`,
             origin: "nofix",
             resolveEvidence: null,
           });

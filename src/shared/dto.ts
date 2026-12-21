@@ -238,6 +238,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
 // section 8. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
+// "build-record": docs/plans/review-v2/build-record.md, hidden until probe G-BR-P passes. It changes only the comment runs of a task part.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55", "recheck", "recheck-plain") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
@@ -245,6 +246,7 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 export const VARIANTS = [
   "architecture",
   "blind-spots",
+  "build-record",
   "handoff",
   "judge-proof",
   "line-history",

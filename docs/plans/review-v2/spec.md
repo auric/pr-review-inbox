@@ -3931,6 +3931,35 @@ The design file holds the full transition tables, the build details, the evidenc
 14. AC-SP14. After "Start without approval" and a decline, Drop of the spec part moves a ready code part 1 with no PR to the target, and its PR targets the target. Resume after a merge syncs docs_json from the target head when the parts stay, and sets the reason of SP-6 when they changed.
 15. AC-SP15. With an open code PR on the spec branch, Drop of the declined spec part needs move true. It sends one GET and one PUT with the read version and the target, and then moves code part 1 to the target in its state. A 409 of the PUT gives one more GET, a 409, and no second PUT. The text names a changed PR only when its version rose. A failed move changes nothing in the app. The confirm names the PR, the spec branch, and the target. A merged spec part with changed parts waits with a text that offers Stop only, and Continue answers the same way.
 
+### 6.37 Build record: colleague comments on a task PR (docs/plans/review-v2/build-record.md, user answers of 2026-12-21)
+
+The design file holds the facts, the gaps G1 to G8, the options, and the work packages BR-D to BR5. This section holds the decisions and the acceptance criteria. The comment run of section 6.28 (PS6-C) is the session side of this design. BR-D and BR1 are built. BR2 to BR5 add their criteria when they are built.
+
+#### 6.37.1 Decisions
+
+- The app builds `context/build-record.md` for one task part from stored rows at run start. It needs no new model output and no migration. The file is untrusted data with the UNTRUSTED banner, cut at `RECORD_BYTES` = 24 KB with the banner.
+- Section 1, "Decisions that Claude took alone": each `task_question` row in state `assumed` of the whole task, with its part ("Part N", or "Task" for an interview row), its reason, and the other way. A non-blocking ask also names the option that Claude took. The head line says that the user did not confirm them and that they prove nothing.
+- Section 2, "Earlier verdicts on PR comments": the verdicts of each comment run of the part (thread, verdict, why, cite state, reason), and the newest sort verdict per thread of each PR of the part (verdict word and proof state). A step row from before 2026-12-21 reads why and cite from the stored run output of its run, marked "cite not checked".
+- Section 3, "Run notes": the summary and notes of each ended Claude step of the part, and each plan change with its files and reason, newest first. The cut drops the oldest notes first.
+- An empty section says "Not recorded: the app stores these since <date>.": decisions since 2026-12-13, comment verdicts since 2026-11-17, run notes since 2026-10-23.
+- The main PR (`task_part.pr`) and each `task_pr` PR of a live part get the same record. A part of a closed task gets none.
+- The plan, the answers of the user, and the Jira text can back a push-back. The record cannot.
+- The comment run keeps `why`, `cite`, and `citeFound` in each verdict. `citeFound` checks the path, as for the own review points.
+- A push-back of the part session replaces the untouched sort answer of its thread. Its draft reason names the cite, or says that the app did not find it. This fix is not behind the switch.
+- The hidden variant `build-record` gives the record and two prompt lines to the comment run, resumed or fresh. It stays hidden until probe G-BR-P passes. Without it, the comment run keeps its prompt and its context byte for byte.
+
+#### 6.37.2 Acceptance criteria
+
+1. AC-B499. `buildRecord` gives `build-record.md` with the three sections in order. With the UNTRUSTED banner, the file is at most 24 KB. Above the cap, the oldest run notes leave first, and a line counts them (tests/tasks/record.test.ts).
+2. AC-B500. Section 1 lists each assumed row of the task with its part, its reason, and the other way. An ask row also names the option that Claude took. An answered row stays out.
+3. AC-B501. Section 2 lists the comment-run verdicts of the part and the sort verdict of each thread of each PR of the part, with the verdict word and the proof state. A push-back draft without a verdict does not hide the sort verdict.
+4. AC-B502. A comment step without why and cite reads both from the raw output of its run and marks the cite "cite not checked". Without the raw output, the cite is "not recorded" (tests/tasks/comments.test.ts).
+5. AC-B503. An empty section says "Not recorded: the app stores these since <date>." with its own date.
+6. AC-B504. A submodule PR of the part gets the same record as the main PR. A done or failed task gets none.
+7. AC-B505. A comment run stores why, cite, and citeFound for each verdict. A cite of a missing path gives citeFound false. An old row parses with why null, cite "", and citeFound null.
+8. AC-B506. A push-back on a thread that the sort judged valid replaces the sort answer. The draft reason is "Claude pushed back on the comment." with "Cite: <cite>.", "The app did not find the cite <cite>.", or "Claude gave no cite.".
+9. AC-B507. With the variant `build-record`, the comment run gets `build-record.md` with one banner and the two record lines, resumed and fresh. Without it, its stdin equals the stdin with the variant minus the two lines, and it gets no record file.
+
 ## 7. UX rules check
 
 ### 7.1 Acceptance criteria per rule

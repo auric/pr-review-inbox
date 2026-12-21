@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 are built (section 8). Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -115,6 +115,10 @@ Run in order, one implementer at a time.
 | BR2 Review side | implementer-xhigh | src/shared/review.ts, src/shared/dto.ts, src/server/review/jobs.ts, catalog.ts, prompt.ts, context-files.ts, judge.ts, src/server/tasks/task-pr.ts, tests/review/*, tests/tasks/task-pr.test.ts, tests/support/fake-claude.ts | "a reply run on a live task PR writes build-record.md and the record lines"; "another PR gets a byte-equal prompt and schema"; "a plan over the cap keeps answers.md"; "a basis quote of task.md is found"; "a quote that only build-record.md holds is not found"; "partComments gives the verdict word and the proof state" | Drop the live check; check the basis against every context file | The same files as FB1 of judge-feedback.md |
 | BR3 Web and docs | implementer | src/web/tasks/CommentGroups.tsx, src/web/tasks/model.ts, tests/web, tests/e2e/task-comments.e2e.ts, docs/guide/tasks.md, CHANGELOG.md, screenshots | "a decision thread shows Needs your decision"; "a missing proof shows Proof not found" | Map each verdict word to Not valid | Check each screenshot for real names |
 | BR4 Eval | implementer | scripts/eval/replies.ts, scripts/eval/score.ts, new fixtures/eval/replies/task-*, fixtures/eval/README.md | "a reply case with a task block seeds a live task part, and task.md holds the plan" | Seed an adopted part | The case schema cannot expect "no judgement" today (scripts/eval/replies.ts:63) |
+
+Built on 2026-12-21:
+- BR-D: BRIEF.md part 6, spec.md section 6.37 (6.28 holds Part sessions already), AC-B499 to AC-B507, and the CLAUDE.md status.
+- BR1: src/server/tasks/record.ts (`buildRecord`, `prRecord`), the verdict fields `why`, `cite`, and `citeFound` (null in old rows), the G3 fix in drafts.ts, the hidden variant `build-record`, and `RECORD_LINES` in implement.ts. Section 2 also lists the sort verdicts of each PR of the part (section 14 C), so BR2 needs no new query for them. The test "an old comment step without why" is in tests/tasks/comments.test.ts, because it needs a stored run output of a real comment run.
 
 BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR seed exists in tests/review/fix.test.ts:1171 and tests/tasks/task-pr.test.ts:117.
 

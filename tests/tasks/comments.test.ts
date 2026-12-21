@@ -7,17 +7,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createApp } from "../../src/server/app";
+import { SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { currentDrafts } from "../../src/server/review/drafts";
 import { UNTRUSTED } from "../../src/server/review/workspace";
-import { DESCRIPTION_ASK_LINE } from "../../src/server/tasks/implement";
+import { DESCRIPTION_ASK_LINE, RECORD_LINES } from "../../src/server/tasks/implement";
 import { createPrOpener } from "../../src/server/tasks/pr";
+import { buildRecord, RECORD_FILE } from "../../src/server/tasks/record";
 import { groupsOf, NO_TASK_PR, partComments } from "../../src/server/tasks/task-pr";
 import { HELD_TELL, taskDto } from "../../src/server/tasks/tasks";
 import { commitStep } from "../../src/server/tasks/worktree";
-import { type TaskDto, taskCommentsInput } from "../../src/shared/dto";
+import { type ProfileInput, type TaskDto, taskCommentsInput } from "../../src/shared/dto";
 import { shortHash } from "../../src/shared/outcome";
 import type { ReplyPayload } from "../../src/shared/review";
-import { stepDetail } from "../../src/shared/task";
+import { instructComments, stepDetail } from "../../src/shared/task";
 import { readRecords } from "../support/fake-claude";
 import {
   type Call,
@@ -36,7 +38,7 @@ import {
 } from "./loop-fixture";
 import { builtTask, cleanup as cleanupBuilt, WHO, write } from "./update-fixture";
 
-for (const m of ["tasks/loop", "tasks/task-pr", "tasks/implement", "tasks/pr", "review/pr-context"])
+for (const m of ["tasks/loop", "tasks/task-pr", "tasks/implement", "tasks/pr", "tasks/record", "review/drafts", "review/pr-context"])
   console.log(`comments.test.ts imported from ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
 
 process.env.REVIEW_LOOP_SECRETS = "memory";
@@ -47,7 +49,8 @@ const SESSION = "s".repeat(64);
 const ORIGIN = "http://127.0.0.1:7317";
 const HEADERS = { host: "127.0.0.1:7317", origin: ORIGIN, "x-rl-session": SESSION, "content-type": "application/json" };
 const MORE = { path: "repo/src/feature.ts", text: "export const feature = 'works';\nexport const renamed = true;\n" };
-const result = (points: { id: number; verdict: "fixed" | "pushback"; reason: string }[]) => ({
+type Point = { id: number; verdict: "fixed" | "pushback"; reason: string; why?: "already" | "invalid" | "plan" | "scope"; cite?: string };
+const result = (points: Point[]) => ({
   summary: "Done.",
   done: true,
   tests: [],
@@ -178,7 +181,8 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       // AC-B391: the push-back is a nofix draft of the reply run. 101 got no verdict, so its sort draft stays.
       expect(h.draft(102)?.payload).toMatchObject({ origin: "nofix", judgement: null });
       expect(h.draft(102)?.payload.fix).toBeUndefined();
-      expect(h.draft(102)?.body).toBe("The name is fine.\n\nThe name follows the plan.");
+      // build-record.md section 5 (G3): the push-back replaces the untouched answer of the sort.
+      expect(h.draft(102)?.body).toBe("The name follows the plan.");
       expect(h.draft(101)?.payload.origin).toBe("reply");
       // AC-B387: the run is sent, so no sorted run waits.
       expect(h.dto()).toMatchObject({ sorted: null });
@@ -353,6 +357,156 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       expect(h.s.db.query("SELECT ask FROM pr_description WHERE pr = $id").get({ id: h.pr })).toBeNull();
     },
     SLOW,
+  );
+});
+
+describe("the build record of a comment run (build-record.md BR1)", () => {
+  test(
+    "a push-back keeps why, cite, and citeFound",
+    async () => {
+      const h = await prTask({
+        seq: {
+          "implement:comments": [
+            {
+              implement: result([
+                { id: 101, verdict: "pushback", reason: "The plan keeps the name.", why: "plan", cite: "repo/src/feature.ts:1" },
+                { id: 102, verdict: "pushback", reason: "The name is used elsewhere.", why: "invalid", cite: "src/gone.ts:9" },
+              ]),
+            },
+          ],
+        },
+      });
+      expect(h.send([101, 102]).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      expect(comments(h.s)[0]?.verdicts).toEqual([
+        {
+          thread: 101,
+          verdict: "pushback",
+          reason: "The plan keeps the name.",
+          why: "plan",
+          cite: "repo/src/feature.ts:1",
+          citeFound: true,
+        },
+        {
+          thread: 102,
+          verdict: "pushback",
+          reason: "The name is used elsewhere.",
+          why: "invalid",
+          cite: "src/gone.ts:9",
+          citeFound: false,
+        },
+      ]);
+      // build-record.md section 5: the draft reason names the cite, or says that the app did not find it.
+      expect(h.draft(101)?.payload.reason).toBe("Claude pushed back on the comment. Cite: repo/src/feature.ts:1.");
+      expect(h.draft(102)?.payload.reason).toBe("Claude pushed back on the comment. The app did not find the cite src/gone.ts:9.");
+      // A row of a run before 2026-12-21 parses with no why, no cite, and an unchecked cite.
+      const old = instructComments.parse({ pr: 1, run: 2, threads: [], verdicts: [{ thread: 5, verdict: "pushback", reason: "r" }] });
+      expect(old.verdicts).toEqual([{ thread: 5, verdict: "pushback", reason: "r", why: null, cite: "", citeFound: null }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a push-back on a thread sorted valid replaces the sort answer",
+    async () => {
+      const h = await prTask({
+        seq: { "implement:comments": [{ implement: result([{ id: 101, verdict: "pushback", reason: "The plan keeps the name." }]) }] },
+      });
+      expect(h.draft(101)?.body).toBe("Agreed, I will rename it.");
+      expect(h.send([101]).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      expect(h.draft(101)?.body).toBe("The plan keeps the name.");
+      expect(h.draft(101)?.payload).toMatchObject({ origin: "nofix", judgement: null, body: "The plan keeps the name." });
+      expect(h.draft(101)?.payload.reason).toBe("Claude pushed back on the comment. Claude gave no cite.");
+    },
+    SLOW,
+  );
+
+  test(
+    "an old comment step without why reads why and cite from the run output, marked cite not checked",
+    async () => {
+      const h = await prTask({
+        seq: {
+          "implement:comments": [
+            {
+              implement: result([
+                { id: 102, verdict: "pushback", reason: "The name follows the plan.", why: "plan", cite: "answers.md#1.2" },
+              ]),
+            },
+          ],
+        },
+      });
+      const { s } = h;
+      expect(h.send([102]).status).toBe(202);
+      await s.loop.idle(s.task);
+      const row = instructRows(s)[0] as NonNullable<ReturnType<typeof instructRows>[number]>;
+      const block = (r: string) =>
+        r.slice(r.indexOf(`### Comment run of step ${row.id}`), r.indexOf("- Reason:", r.indexOf(`step ${row.id}`)));
+      expect(block(buildRecord(s.db, h.part).text)).toBe(
+        `### Comment run of step ${row.id}, PR #7, thread 102\n\n- Verdict: pushed back\n- Why: plan\n- Cite: answers.md#1.2 (the app found the path)\n`,
+      );
+      // The step row as a run before 2026-12-21 stored it: thread, verdict, and reason only. The run row keeps the raw output.
+      const d = JSON.parse(row.detail_json);
+      d.instruct.comments.verdicts = [{ thread: 102, verdict: "pushback", reason: "The name follows the plan." }];
+      s.db.query("UPDATE task_step SET detail_json = $d WHERE id = $id").run({ d: JSON.stringify(d), id: row.id });
+      expect(row.run).not.toBeNull();
+      expect(
+        (s.db.query("SELECT raw_output FROM review_run WHERE id = $id").get({ id: row.run }) as { raw_output: string }).raw_output,
+      ).toContain("# structured_output");
+      expect(block(buildRecord(s.db, h.part).text)).toBe(
+        `### Comment run of step ${row.id}, PR #7, thread 102\n\n- Verdict: pushed back\n- Why: plan\n- Cite: answers.md#1.2 (cite not checked)\n`,
+      );
+      // A run row without its raw output gives the reason only.
+      s.db.query("UPDATE review_run SET raw_output = NULL WHERE id = $id").run({ id: row.run });
+      const r = buildRecord(s.db, h.part).text;
+      expect(block(r)).toBe(`### Comment run of step ${row.id}, PR #7, thread 102\n\n- Verdict: pushed back\n- Cite: not recorded\n`);
+      expect(r).toContain("- Reason:\n\n    The name follows the plan.\n");
+    },
+    SLOW,
+  );
+
+  test(
+    "a comment run without the variant has a byte-equal stdin",
+    async () => {
+      const general = SHIPPED_PROFILES.find((p) => p.id === "general") as ProfileInput;
+      const arm = async (resume: boolean, on: boolean) => {
+        const profiles = SHIPPED_PROFILES.map((p) =>
+          p.id === "general" ? { ...general, variants: on ? ["build-record" as const] : [] } : p,
+        );
+        const h = await prTask({
+          profiles,
+          sessionGates: { resume, live: true, resolve: false },
+          seq: { "implement:comments": [{ implement: result([{ id: 101, verdict: "pushback", reason: "Fine as it is." }]) }] },
+        });
+        // A decision of the build, so the record has content.
+        h.s.db
+          .query(
+            `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, part, asked_at, state, blocking)
+            VALUES ($task, 'loop', 9, 1, 'The flag stays on.', 'The task keeps the old behavior.', 'choice', $o, NULL, $part, 1, 'assumed', 0)`,
+          )
+          .run({ task: h.s.task, part: h.part, o: JSON.stringify([{ label: "Instead", detail: "Turn it off." }]) });
+        expect(h.send([101]).status).toBe(202);
+        await h.s.loop.idle(h.s.task);
+        const call = h.s.runCalls().find((c) => h.s.modeOf(c) === "comments") as Call;
+        expect(call.argv.includes("--resume")).toBe(resume);
+        const out = { stdin: call.stdin.replaceAll(h.s.root, "<root>"), record: call.context[RECORD_FILE] as string | undefined };
+        await cleanupAll();
+        return out;
+      };
+      for (const resume of [false, true]) {
+        const on = await arm(resume, true);
+        const off = await arm(resume, false);
+        // The variant adds the file, with one banner, and the two lines. Nothing else of the stdin changes.
+        expect(on.record?.startsWith(UNTRUSTED)).toBe(true);
+        expect(on.record?.split(UNTRUSTED)).toHaveLength(2);
+        expect(on.record).toContain("- Part 1: The flag stays on.");
+        expect(on.stdin).toContain(`\n${RECORD_LINES.join("\n")}\n`);
+        expect(off.record).toBeUndefined();
+        for (const l of RECORD_LINES) expect(off.stdin).not.toContain(l);
+        expect(off.stdin).toBe(on.stdin.replace(`${RECORD_LINES.join("\n")}\n`, ""));
+      }
+    },
+    SLOW * 4,
   );
 });
 

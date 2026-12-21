@@ -40,6 +40,20 @@
     "reason": null,
     "probe": "On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed."
   },
+  "build-record": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-21",
+    "source": null,
+    "reason": "Built hidden; probe G-BR-P has not run yet."
+  },
   "handoff": {
     "state": "not-measured",
     "class": null,

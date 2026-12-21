@@ -398,7 +398,7 @@ describe("eval harness without --real (AC-M2)", () => {
       [
         "--variants",
         "rules2",
-        "--variants must be a comma list of architecture, blind-spots, handoff, judge-proof, line-history, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
+        "--variants must be a comma list of architecture, blind-spots, build-record, handoff, judge-proof, line-history, obligations, show-unsure, spec-focus, stack, submodules, twice, twice-small, verify-first, what-else.",
       ],
       ["--modules", "failure", "--modules must be a comma list of security, concurrency,"],
     ] as const) {

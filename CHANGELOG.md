@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a Jira task: when Claude pushes back on a PR comment in the part session, its reply replaces the earlier draft of "Sort the comments", so the reply no longer agrees and refuses at once. The draft reason names Claude's cite, or says that the app did not find it.
 - Reply drafts: Claude now judges each comment by the code. It pushes back only with proof: a quote of the code at the head commit, which the app checks. In Judge comments, the judge step can also give "Already done", "Out of scope", or "Needs your decision".
 - Fix it: when a git worktree of your clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows the folder and "A worktree of <clone>.", and Open folder opens it. Two worktrees on the same branch block Apply.
 - Review profiles: the new switch "Wait for the Jira task". With it on, a pull request run waits up to 100 s for each task text. It tries again after errors, and a stored copy counts. Off by default.

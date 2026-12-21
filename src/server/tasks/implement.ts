@@ -74,6 +74,7 @@ import {
 import { leadLines, pinOf, runAgents } from "./agents";
 import { type Capabilities, capabilityLines, manifest } from "./capabilities";
 import { checkGit, diskDiff, diskSnap, diskSnapOf, type GitSnap, hooksNote, movedText, restoreHooks, snapGit, stopGit } from "./gitstate";
+import { RECORD_FILE } from "./record";
 import { fullPath, reposFile, taskRepos } from "./repos";
 import type { StepShell } from "./shell";
 import { dropSessions, holdBlocked, type SessionHeads, saveSession, stopForRun, taskRow } from "./tasks";
@@ -795,7 +796,8 @@ export async function writeContext(
 
 // part-session.md section 2.3: a run of a part session. ord: the part number. tasksFile: the plan file that Claude ticks, from the part
 // folder. resume: the number of the run in a resumed session, so the stdin holds the rules digest; null for a fresh session.
-export type SessionPrompt = { ord: number; tasksFile: string; resume: number | null; purpose: SessionPurpose };
+// record: the run gets context/build-record.md (build-record.md section 5).
+export type SessionPrompt = { ord: number; tasksFile: string; resume: number | null; purpose: SessionPurpose; record?: true };
 
 const PURPOSE_TITLE: Record<SessionPurpose, string> = {
   build: "Build the open tasks",
@@ -854,6 +856,13 @@ const CARD_COMMENT_PLAN =
 // "Description may be out of date": the app shows the request beside the PR description. The user starts Write description.
 export const DESCRIPTION_ASK_LINE =
   "When a comment asks for a change to the PR title or description, sum up the request in descriptionAsk in one sentence. Leave it empty otherwise. You cannot change the PR text.";
+
+// docs/plans/review-v2/build-record.md section 5: the lines of a comment run that gets context/build-record.md (the hidden variant
+// build-record). They stand before COMMENT_PLAN.
+export const RECORD_LINES = [
+  "./context/build-record.md holds what the build decided and why. You wrote it in earlier runs.",
+  "The plan, the answers of the user, and the task text can back a push-back. A decision that you took alone cannot.",
+];
 
 // part-session.md section 2.3, purpose comments (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B): the PR comments of the part.
 const COMMENT_LINES = [
@@ -945,7 +954,11 @@ export function implementPrompt(
     ],
     // spec.md section 6.18.2, prompt lines of mode instruct.
     instruct: comments
-      ? COMMENT_LINES.flatMap((l) => (l !== COMMENT_PLAN ? [l] : only !== undefined ? [] : [card ? CARD_COMMENT_PLAN : l]))
+      ? COMMENT_LINES.flatMap((l) =>
+          l !== COMMENT_PLAN
+            ? [l]
+            : [...(session?.record ? RECORD_LINES : []), ...(only !== undefined ? [] : [card ? CARD_COMMENT_PLAN : l])],
+        )
       : ci
         ? CI_LINES
         : [
@@ -1939,7 +1952,13 @@ export async function startStep(i: StepInput): Promise<StepStart> {
         lines,
         i.caps ?? (i.shell ? manifest(i.shell, { repo: `${row?.project}/${row?.repo}`, mode: i.shell.mode, origins: [] }) : null),
         session
-          ? { ord: i.part.ord, tasksFile: session.tasksFile, resume: session.resume ? session.run : null, purpose: session.purpose }
+          ? {
+              ord: i.part.ord,
+              tasksFile: session.tasksFile,
+              resume: session.resume ? session.run : null,
+              purpose: session.purpose,
+              ...(i.untrusted.some((f) => f.name === RECORD_FILE) && { record: true as const }),
+            }
           : null,
         i.points === true,
         i.repair === true,

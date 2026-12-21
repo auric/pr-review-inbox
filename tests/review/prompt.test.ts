@@ -1032,6 +1032,7 @@ describe("review v3 prompt switches", () => {
     expect(VARIANTS).toEqual([
       "architecture",
       "blind-spots",
+      "build-record",
       "handoff",
       "judge-proof",
       "line-history",

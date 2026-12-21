@@ -885,14 +885,27 @@ export const instructCi = z.object({
     .default(null),
 });
 export type InstructCi = z.infer<typeof instructCi>;
+// pushback.md section 6.23.2: why Claude pushes back on a review point.
+export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 // The comments of a comment run. run: the reply run that sorted them; it owns the drafts. group: the group of the sort, null for none.
 // verdicts: Claude's verdict per thread, null before the run ended. drafted: the run wrote its "Fixed in" drafts, or never will.
+// why, cite: as in implementResult.points. citeFound: the path check of loop.ts citeFound; null in a row from before 2026-12-21, which
+// kept no why and no cite (docs/plans/review-v2/build-record.md section 14).
 export const instructComments = z.object({
   pr: z.number().int(),
   run: z.number().int(),
   threads: z.array(z.object({ thread: z.number().int(), replyTo: z.number().int(), group: z.number().int().nullable() })),
   verdicts: z
-    .array(z.object({ thread: z.number().int(), verdict: z.enum(["fixed", "pushback"]), reason: z.string() }))
+    .array(
+      z.object({
+        thread: z.number().int(),
+        verdict: z.enum(["fixed", "pushback"]),
+        reason: z.string(),
+        why: z.enum(PUSHBACK_WHYS).nullable().default(null),
+        cite: z.string().default(""),
+        citeFound: z.boolean().nullable().default(null),
+      }),
+    )
     .nullable()
     .default(null),
   drafted: z.boolean().default(false),
@@ -1395,9 +1408,6 @@ export type PlanCheck = {
   repairs: SpecResult["repairs"];
   text: string;
 };
-
-// pushback.md section 6.23.2: why Claude pushes back on a review point.
-export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 
 // fix-setup-checks.md section 8: one command change of a repair run. find-commands.md section 2.3 extends it.
 const commandChangeItem = z.object({
