@@ -7,7 +7,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from "../../shared/dto";
-import { useAskDrafts } from "../ask/data";
+import { useAskDrafts, useAsks } from "../ask/data";
 import { type ConsultUi, useConsult } from "../consult/Consult";
 import type { Card } from "../diff/model";
 import { type FixUi, useFix } from "../fix/FixBar";
@@ -78,6 +78,8 @@ export type ReviewUi = {
   // The open drafts and questions of the newest review run, for the status strip.
   draftCount: number;
   drafts: ReactNode;
+  // The first finding or question that is not discarded, in screen order. null: none. undefined: the newest review still loads.
+  firstDraft: number | null | undefined;
   // The reply draft card of each thread, keyed by thread ID.
   cards: ReadonlyMap<number, ReactNode>;
   // The threads of posted findings: the More item that opens the talk, and the open talk.
@@ -136,6 +138,8 @@ export function useReview(
     showInDiff: (card: Card) => void;
     // Opens the Explain page: "Open the walkthrough" on the Explain row of the run record.
     openExplain: () => void;
+    // Opens the Ask panel at one answer: "Show the answer" on the Ask row of the run record.
+    openAsk: (run: number) => void;
     // Opens a changed file in the Files diff: the unread files of Details.
     openFile: (path: string) => void;
     // AC-B397: opens the Task view of the live task part of the PR. null: the PR has none.
@@ -165,6 +169,7 @@ export function useReview(
   const reviewItems = detail?.items ?? NO_ITEMS;
   const explainItems = explained.data?.run.id === explainRun?.id ? explained.data?.items : undefined;
   const askItems = useAskDrafts(pr.id).data;
+  const asks = useAsks(pr.id).data;
   const items = useMemo(() => withQuestions(reviewItems, explainItems, askItems), [reviewItems, explainItems, askItems]);
   const replyItems = replies.data ?? NO_ITEMS;
   const summary = detail?.run.summary;
@@ -191,12 +196,14 @@ export function useReview(
   // useConsult comes after useFix, so the Judge comments sheet reads it through these refs.
   const onConsult = useRef(() => {});
   const onSession = useRef((_: number) => {});
+  // Screen order (AC-R25), so the finding rows of the panel follow the Drafts list.
+  const inOrder = useMemo(() => [...groups.main, ...groups.fold, ...groups.preexisting, ...groups.hidden], [groups]);
   const fix = useFix(pr, {
     meta,
     hints: o.hints,
     threads: o.threads,
     replies: replies.data,
-    findings: ds,
+    findings: inOrder,
     profile: {
       id: st.state.profile,
       name: st.state.name,
@@ -473,6 +480,10 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
+  const loaded =
+    runsSettled && (!latest || run.isError || (run.data?.run.id === latest.id && (run.isFetchedAfterMount || !run.isFetching)));
+  const firstDraft = loaded ? ([...list, ...groups.fold].find((i) => i.status !== "discarded")?.id ?? null) : undefined;
+  const answered = useMemo(() => new Set(asks?.flatMap((a) => (a.answer === null ? [] : [a.run.id]))), [asks]);
   const turns = o.threads.map((t) => t.turn);
   return {
     replies: turns.length ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
@@ -533,6 +544,8 @@ export function useReview(
         onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
         onAnswer={(id) => consult.session("session-answer-btn", id)}
         onExplain={o.openExplain}
+        answered={answered}
+        onAsk={o.openAsk}
         onFile={o.openFile}
         onSettings={o.onSection}
       />
@@ -555,6 +568,7 @@ export function useReview(
         ctx={draftCtx}
       />
     ),
+    firstDraft,
     cards,
     talks,
     drafted,

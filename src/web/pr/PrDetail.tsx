@@ -61,6 +61,8 @@ const ExplainPage = lazy(() => import("../explain/ExplainPage").then((m) => ({ d
 export type DetailApi = {
   // Opens the thread that put the PR in the inbox and focuses its message. Waits for the data when it is not loaded yet.
   cause(): void;
+  // Opens the first finding or question of the newest review, after the drafts load. Without one it does what cause does.
+  findings(): void;
   step(d: 1 | -1): void;
   toggle(): void;
   nextNew(d: 1 | -1): void;
@@ -358,6 +360,7 @@ export function PrDetail({
     onSection,
     showInDiff: (card) => showDiff.current(card),
     openExplain: () => onExplain(true),
+    openAsk: (run) => openAsk(run),
     openFile: (path) => onDiff({ path, line: null, side: "new" }),
     onTask: data?.task ? () => onTask((data.task as NonNullable<typeof data.task>).id) : null,
   });
@@ -508,6 +511,14 @@ export function PrDetail({
     const c = data.pr.cause;
     if (c) jump(c.thread, c.msg);
   });
+  const wantFindings = useRef(false);
+  useLayoutEffect(() => {
+    if (!wantFindings.current || explain || !data || review.firstDraft === undefined) return;
+    wantFindings.current = false;
+    if (review.firstDraft !== null) return review.api.openDraft(review.firstDraft);
+    wantCause.current = true;
+    rerender();
+  });
 
   // n and N wrap around. They start after the focused message.
   const nextNew = (d: 1 | -1) => {
@@ -521,8 +532,9 @@ export function PrDetail({
     const hit = list[i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length];
     if (hit) jump(hit[0], hit[1]);
   };
-  // The q key, the Ask button, and "Answering…" in the strip. The focus that closeBrief sets gives way to the box.
-  const openAsk = () => {
+  // The q key, the Ask button, "Answering…" in the strip, and "Show the answer". The focus that closeBrief sets gives way to the box.
+  // run: the answer to scroll to. The box keeps the focus.
+  const openAsk = (run?: number) => {
     if (!data) {
       toast.add({ title: "The pull request is still loading." });
       return;
@@ -530,6 +542,7 @@ export function PrDetail({
     if (briefOpen) review.api.close("brief");
     setAskOpen(true);
     focusAfter({ id: "ask-q", block: "nearest", flash: false });
+    if (run !== undefined) requestAnimationFrame(() => document.getElementById(`ask-${run}`)?.scrollIntoView({ block: "start" }));
   };
   const closeAsk = () => {
     setAskOpen(false);
@@ -563,6 +576,12 @@ export function PrDetail({
   useImperativeHandle(ref, () => ({
     cause() {
       wantCause.current = true;
+      wantFindings.current = false;
+      rerender();
+    },
+    findings() {
+      wantFindings.current = true;
+      wantCause.current = false;
       rerender();
     },
     // Plan pr-view-v4 section 6: j and k move over the Drafts rows, the threads, and the rows of an open Files section.
@@ -626,7 +645,7 @@ export function PrDetail({
       else if (t) diff.show({ kind: "thread", id: Number(t) });
       else toast.add({ title: "Move to an inline thread or a draft first. Then g d shows its line in the diff." });
     },
-    ask: openAsk,
+    ask: () => openAsk(),
     ...review.api,
     fix(list) {
       if (list) return review.api.fix(undefined, true);
@@ -717,7 +736,7 @@ export function PrDetail({
                 onThreads={goThreads}
                 onDrafts={review.api.drafts}
                 onFiles={diff.firstRow}
-                onAnswering={openAsk}
+                onAnswering={() => openAsk()}
               />
             ) : null
           }

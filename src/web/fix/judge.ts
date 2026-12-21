@@ -185,8 +185,11 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
   const edits = done && !note?.declined ? done.edits.filter((e) => !held.has(e.id)).length : 0;
   const declined = !!note?.declined || !!p?.declined;
   const fixed = outcome.kind === "fixed" || outcome.kind === "partly";
-  // The user asked for these edits, so they win over the choice of the verdict.
-  const told = edits > 0 && !!done?.fix.run.tell && !judging;
+  // The user asked for these edits, so they win over the choice of the verdict: a follow-up, or a fix run that the user started after the
+  // verdict. The fix step of a chain and a session run make edits without that request.
+  const fixRun = done?.fix.run;
+  const asked = !!fixRun && !fixRun.judge && !fixRun.consult && fixRun.id > (draft?.run ?? 0);
+  const told = edits > 0 && !judging && (!!fixRun?.tell || asked);
   const chosen: Choice | null = declined ? "pushback" : fixed || told ? "fix" : defaultChoice(verdict, proof);
   const head = t.root.deleted ? (t.last ?? t.root) : t.root;
   const notJudged = verdict !== null || judging || answered ? null : (nj ?? (inChain && c?.lost ? "the run did not finish." : null));
@@ -269,6 +272,11 @@ export function judgeRows(i: Input): { rows: JudgeRow[]; need: number[]; again: 
 export const choiceOf = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>) =>
   r.judging ? null : picks.has(r.thread) ? (picks.get(r.thread) ?? null) : r.choice;
 
+// The bottom bar and the Apply button of the panel take the free edits of a row only while its choice is Fix. A row without a choice
+// counts as "without a choice", and an out-of-date row waits for Judge again, so their edits wait too.
+export const takesEdits = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>) =>
+  choiceOf(r, picks) === "fix" && !r.item.markers.includes("stale");
+
 // Push back on a valid comment is "Don't fix" with a reason: it needs a fix run with a note for the thread (fix-routes.ts decline).
 // Push back on Valid, Partly valid, or Fix proposed is the "Don't fix…" decline with a reason (section 5).
 export const needsReason = (r: Pick<JudgeRow, "item">, c: Choice | null) =>
@@ -278,9 +286,9 @@ export const needsReason = (r: Pick<JudgeRow, "item">, c: Choice | null) =>
 export const tellAll = (rows: JudgeRow[]) =>
   rows.filter((r) => (r.item.state === "proposed" || r.item.state === "fixed") && rowNext(r.item, { kind: "tell" })).map((r) => r.thread);
 
-// The batch buttons of the Verdicts screen. A row that is out of date, judging, reworking, or done joins none.
+// The batch buttons of the Verdicts screen. A row that is out of date, judging, or reworking joins none.
 // propose: Fix rows without a proposal. anyway: one of them refuses a fix, so the run is "Fix anyway" for all of them.
-// apply: Fix rows with free edits. accept: the open drafts of Push back and Reply only rows. A push-back on a valid comment joins
+// apply: Fix rows with free edits, also when the reply is accepted already or a commit holds a part of the fix. accept: the open drafts of Push back and Reply only rows. A push-back on a valid comment joins
 // only after "Don't fix" made its "Won't fix" draft.
 export type Batch = { propose: number[]; anyway: boolean; apply: number[]; accept: ReviewItemDto[] };
 export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice | null>): Batch {
@@ -291,7 +299,7 @@ export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice |
     // Section 5: an out-of-date row leaves the batch buttons.
     if (!c || at.markers.includes("stale") || at.markers.includes("reworking") || at.state === "judging") continue;
     if (c === "fix") {
-      if (rowNext(at, { kind: "apply" })) out.apply.push(r.thread);
+      if (r.edits) out.apply.push(r.thread);
       else if (rowNext(at, { kind: "edits" })) out.propose.push(r.thread);
       else if (rowNext(at, { kind: "fix" })) {
         // Fix on a refused verdict is "Fix anyway" for all such rows in one run (section 3, Overrides).

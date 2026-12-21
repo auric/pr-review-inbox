@@ -256,24 +256,33 @@ export function freeEdits(f: FixDto): FixEditDto[] {
   return f.edits.filter((e) => !used.has(e.id) && !f.threads.some((n) => n.declined && names(n, targetOf(e))));
 }
 
+const NONE: ReadonlySet<number> = new Set();
 // The edits that Apply takes. ticks: the choice of the user per edit ID. Without a choice, the edits of the newest run are ticked and older
 // ones are not. An edit that a follow-up replaced, and an edit whose base is undone, never joins. rework: the follow-up that runs now. Its
-// points wait for the new result.
+// points wait for the new result. out: the threads whose choice in Judge comments is not Fix (judge.ts takesEdits).
 export const chosenEdits = (
   list: FixDto[],
   f: FixDto,
   ticks: ReadonlyMap<number, boolean>,
   rework: RunDto["tell"] | null = null,
+  out: ReadonlySet<number> = NONE,
 ): FixEditDto[] =>
   freeEdits(f).filter((e) => {
+    if (e.thread !== undefined && out.has(e.thread)) return false;
     const t = targetOf(e);
     const s = tells(rework, t) ? null : standing(list, f, t);
     return !!s && (ticks.get(e.id) ?? s.newest);
   });
 
 // first: the target of the first ticked edit. Review edits and the focus after a commit go to its card.
-export function selection(list: FixDto[], f: FixDto, ticks: ReadonlyMap<number, boolean>, rework: RunDto["tell"] | null = null) {
-  const edits = chosenEdits(list, f, ticks, rework);
+export function selection(
+  list: FixDto[],
+  f: FixDto,
+  ticks: ReadonlyMap<number, boolean>,
+  rework: RunDto["tell"] | null = null,
+  out: ReadonlySet<number> = NONE,
+) {
+  const edits = chosenEdits(list, f, ticks, rework, out);
   const ids = (k: "thread" | "finding") => [...new Set(edits.flatMap((e) => (e[k] === undefined ? [] : [e[k]])))];
   const first = edits[0];
   return { edits: edits.map((e) => e.id), threads: ids("thread"), findings: ids("finding"), first: first ? targetOf(first) : null };

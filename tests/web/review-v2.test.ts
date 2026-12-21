@@ -191,7 +191,7 @@ describe("display groups per volume (spec.md section 1.4)", () => {
     expect(displayGroup({ severity: "nit" }, "balanced")).toBe("fold");
   });
 
-  test("AC-R25: bug classes come first in class order; each class keeps the run order; no finding drops", () => {
+  test("AC-R25: bug classes come first in class order; a class sorts by severity, then keeps the run order; no finding drops", () => {
     const list = [
       finding(1, { category: "delete" }),
       finding(2, { category: "Behavior", severity: "nit" }),
@@ -204,12 +204,25 @@ describe("display groups per volume (spec.md section 1.4)", () => {
     ];
     const g = draftGroups(list, summary());
     // security, concurrency, resource, behavior (category behavior or module api), then the rest. A demoted finding stays last.
-    expect(ids(g.main)).toEqual([4, 5, 8, 2, 3, 1, 7, 6]);
+    expect(ids(g.main)).toEqual([4, 5, 8, 3, 2, 1, 7, 6]);
     const balanced = draftGroups(list, summary({ volume: "balanced", verify: VERIFY }));
     expect([ids(balanced.main), ids(balanced.fold)]).toEqual([
       [4, 5, 8, 3, 1, 7],
       [2, 6],
     ]);
+  });
+
+  test("AC-R25: inside a class the blockers come first; equal severities keep the run order; a demoted blocker stays last", () => {
+    const list = [
+      finding(1, { category: "Security", severity: "nit" }),
+      finding(2, { category: "Security", severity: "blocker", verify: mark("refuted"), demoted: true }),
+      finding(3, { category: "naming", severity: "blocker" }),
+      finding(4, { category: "Security", severity: "minor" }),
+      finding(5, { category: "Security", severity: "major" }),
+      finding(6, { category: "Security", severity: "minor" }),
+      finding(7, { category: "Security", severity: "blocker" }),
+    ];
+    expect(ids(draftGroups(list, summary()).main)).toEqual([7, 5, 4, 6, 1, 3, 2]);
   });
 });
 

@@ -49,7 +49,7 @@ import { type DetailApi, type DetailAt, type DetailPatch, PrDetail } from "./pr/
 import { useReadyToPost } from "./publish/data";
 import { readyLine } from "./publish/model";
 import { useRuns } from "./review/data";
-import { latestByPr, runRows } from "./review/model";
+import { latestByPr, opensFindings, runRows } from "./review/model";
 import { trackerOf } from "./review/tasks";
 import type { SettingsAt } from "./settings/Settings";
 import {
@@ -472,7 +472,7 @@ function Shell({ stale }: { stale: boolean }) {
   };
 
   // A notification click opens its PR in a view that holds it, or its task. A digest opens Needs you.
-  useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, (id, taskId) => {
+  useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, (id, taskId, review) => {
     if (taskId !== undefined) return openTask(taskId);
     const pr = id === null ? undefined : all.find((p) => p.id === id);
     const v = pr ? ((Object.keys(VIEWS) as View[]).find((x) => VIEWS[x](pr)) ?? "following") : "needs";
@@ -480,7 +480,7 @@ function Shell({ stale }: { stale: boolean }) {
     setRepo(null);
     setQuery("");
     opened.current = !!pr;
-    if (pr) go({ selected: pr.id, settings: locked, focus: "detail", mobile: "detail" }, "open-cause");
+    if (pr) go({ selected: pr.id, settings: locked, focus: "detail", mobile: "detail" }, review ? "open-findings" : "open-cause");
     else go({ settings: locked, focus: "list", mobile: "list" }, "focus-list");
   });
 
@@ -559,10 +559,11 @@ function Shell({ stale }: { stale: boolean }) {
       if (!detailRef.current?.contains(document.activeElement)) detailRef.current?.focus({ preventScroll: true });
       const api = detailApi.current;
       if (effect === "overview") detailRef.current?.querySelector("[data-scroll]")?.scrollTo({ top: 0 });
-      else if (effect === "open-cause") {
+      else if (effect === "open-cause" || effect === "open-findings") {
         // A row open shows the PR itself, also when its Explain page shows.
         if (explainOn) setDetail((d) => ({ ...d, explain: false }));
-        api?.cause();
+        if (effect === "open-findings") api?.findings();
+        else api?.cause();
       } else if (effect === "explain") explainTo(true);
       else if (effect === "explain-back") explainTo(false);
       else if (effect === "thread-next" || effect === "thread-prev") api?.step(effect === "thread-next" ? 1 : -1);
@@ -635,7 +636,7 @@ function Shell({ stale }: { stale: boolean }) {
     if (r.effect === "back") return goBack();
     if (r.effect === "full-on" || r.effect === "full-off") setFull(r.effect === "full-on");
     if (r.effect === "open-cause") opened.current = true;
-    pending.current = r.effect;
+    pending.current = r.effect === "open-cause" && r.state.selected !== null ? openEffect(r.state.selected) : r.effect;
     if (tasksView) {
       setTask(r.state.selected);
       setKs({ ...r.state, selected: ks.selected });
@@ -652,11 +653,16 @@ function Shell({ stale }: { stale: boolean }) {
     setKs((k) => ({ ...k, ...patch }));
   };
 
+  // A finished review in Review runs opens at its findings.
+  const openEffect = (id: number): Effect => (aiView && view === "runs" && opensFindings(latest.get(id)) ? "open-findings" : "open-cause");
+  const openEffectRef = useRef(openEffect);
+  openEffectRef.current = openEffect;
+
   // Stable, so the memo rows render again only when their own data changes.
-  // prototype/v3: a click and Enter open the PR at the thread that put it in the inbox.
+  // prototype/v3: a click and Enter open the PR at the thread that put it in the inbox, or at the findings (openEffect).
   const onOpen = useCallback(
     (id: number) => {
-      pending.current = "open-cause";
+      pending.current = openEffectRef.current(id);
       opened.current = true;
       setKs((k) => ({ ...k, selected: id, settings: locked, focus: "detail", mobile: "detail" }));
     },

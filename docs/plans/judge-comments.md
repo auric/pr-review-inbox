@@ -53,6 +53,8 @@ B wins on one fact: a result exists only as the structured output at the run end
 - Row choice: Fix, Push back, or Reply only. It reuses the toggle of CommentGroups.tsx.
 - Row expand: the comment, the editable reply draft, and the edits of its fix card.
 - Default choice: Fix for Valid and Partly valid. Push back for Not valid, Already done, and Out of scope with found proof. Reply only for Question. No choice for "Needs your decision" or for a missing proof.
+- The bottom bar takes the edits of a row only while its choice is Fix, as "Apply K fixes…" does. A row without a choice gives no edit to either. A finding, or a comment without a row, follows its edit ticks only. A row with an accepted reply or a partly applied fix keeps its free edits in both.
+- A fix run that you start, "Keep the fix", or a tick on an edit sets the choice to Fix. The choices stay per pull request in sessionStorage. A newer message of another person drops the choice of its thread.
 - Batch buttons: "Propose fixes for K", "Apply K fixes…" (the existing Apply dialog, one commit), and "Accept K replies". Accepted replies go to Ready to post. The existing confirm posts them.
 - Overrides: Fix on a refused row runs "Fix anyway" for all such rows in one run. Push back on a valid row is the existing "Don't fix…" with a reason.
 - Keys: F opens the sheet. f opens it with one row. Arrow keys move rows and choices. Space ticks. Enter expands. Ctrl+Enter runs the primary button. No new global key.
@@ -109,7 +111,7 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 | Fixed in X | Undo | Fix proposed |
 | Any state with a reply draft | Accept, or edit and Accept | Ready to post |
 | Ready to post | Post confirm | Waiting on them, or Resolved with the resolve tick |
-| Any judged state, not posted | New message in the thread | Same, marker Out of date. The row leaves the batch buttons and counts in N. |
+| Any judged state, not posted | New message in the thread | Same, marker Out of date. The row leaves the batch buttons and the bottom bar, and counts in N. |
 | Any judged state | Head moved and the anchor is orphaned | Same, marker Code changed |
 | Any state | Another person resolves the thread | Resolved. The draft gets "Resolved since the draft". |
 | Out of date, Code changed, Not judged | Judge again | Judging |

@@ -49,6 +49,7 @@ export type Effect =
   | "focus-filter"
   | "focus-list"
   | "open-cause"
+  | "open-findings"
   | "thread-next"
   | "thread-prev"
   | "thread-toggle"

@@ -25,10 +25,12 @@ import {
   OVER_LIMIT,
   overLimit,
   sessionGroups,
+  takesEdits,
   tellAll,
   verdictsText,
 } from "../../src/web/fix/judge";
-import { conversation, fixState } from "../../src/web/fix/model";
+import { conversation, fixState, selection } from "../../src/web/fix/model";
+import { livePicks, loadPicks, type Pick, savePicks } from "../../src/web/fix/picks";
 import { buildThreads } from "../../src/web/pr/threads";
 import { runningText } from "../../src/web/review/model";
 
@@ -292,6 +294,98 @@ describe("the batch buttons", () => {
     const accepted = reply(14, { judgement: "question" }, { status: "accepted" });
     const rows = judgeRows({ threads, replies: [...replies.filter((r) => r.id !== 1014), accepted], fixes: undefined, chain: null }).rows;
     expect(judgeBatch(rows, new Map()).accept.map((d) => d.id)).toEqual([1011]);
+  });
+});
+
+// docs/plans/ux-audit-2026-12-22.md finding 1.
+describe("the bottom bar takes the same edits as the panel", () => {
+  const chain = { judge: { root: 1, step: "fix" as const } };
+  const fix = fixRun(50, {
+    run: run(50, { kind: "fix", ...chain }),
+    threads: [note(10), note(12), note(20)],
+    edits: [edit(1, 10), edit(2, 12), edit(3, 20)],
+  });
+  const at = (picks: ReadonlyMap<number, "fix" | "pushback" | "reply" | null>, fixes = [fix], drafts = replies) => {
+    const { rows } = judgeRows({ threads, replies: drafts, fixes, chain: null });
+    const out = new Set(rows.filter((r) => !takesEdits(r, picks)).map((r) => r.thread));
+    return { bar: selection(fixes, fixes[0] as FixDto, new Map(), null, out).threads, panel: judgeBatch(rows, picks).apply.sort(), rows };
+  };
+
+  test("Push back, Reply only, and no choice leave the edits out; a comment without a row stays in", () => {
+    // 12 has no default choice, because its proof is not found. 20 is my own thread, so it has no row.
+    expect(at(new Map())).toMatchObject({ bar: [10, 20], panel: [10] });
+    expect(verdictsText(judgeBatch(at(new Map()).rows, new Map()), at(new Map()).rows, new Map())).toContain("1 fix to apply");
+    for (const c of ["pushback", "reply"] as const) expect(at(new Map([[10, c]]))).toMatchObject({ bar: [20], panel: [] });
+    expect(at(new Map([[12, "fix"]]))).toMatchObject({ bar: [10, 12, 20], panel: [10, 12] });
+  });
+
+  test("an accepted reply and a partly applied fix stay in both; an out-of-date row is in neither", () => {
+    const accepted = replies.map((r) => (r.id === 1010 ? { ...r, status: "accepted" as const } : r));
+    expect(at(new Map(), [fix], accepted)).toMatchObject({ bar: [10, 20], panel: [10] });
+    const stale = fixRun(51, { run: run(51, { kind: "fix", ...chain }), threads: [note(15)], edits: [edit(4, 15)] });
+    expect(at(new Map([[15, "fix"]]), [stale])).toMatchObject({ bar: [], panel: [] });
+  });
+
+  test("a fix run that you started after the verdict starts its row on Fix; a later verdict wins again", () => {
+    const own = fixRun(50, { threads: [note(14)], edits: [edit(1, 14)] });
+    expect(at(new Map(), [own])).toMatchObject({ bar: [14], panel: [14] });
+    const later = replies.map((r) => (r.id === 1014 ? { ...r, run: 60 } : r));
+    expect(at(new Map(), [own], later)).toMatchObject({ bar: [], panel: [] });
+  });
+});
+
+describe("the stored choices", () => {
+  const store = () => {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+    };
+  };
+  const g = globalThis as { sessionStorage?: unknown };
+
+  test("they come back per pull request; broken text and wrong shapes are ignored", () => {
+    const was = g.sessionStorage;
+    const s = store();
+    Object.defineProperty(g, "sessionStorage", { value: s, configurable: true });
+    try {
+      const picks = new Map<number, Pick>([
+        [10, { choice: "pushback", at: 10 }],
+        [11, { choice: null, at: 11 }],
+      ]);
+      savePicks(7, picks);
+      expect(loadPicks(7)).toEqual(picks);
+      expect(loadPicks(8).size).toBe(0);
+      s.setItem(
+        "rl:judge-picks:7",
+        '[[10,{"choice":"drop","at":1}],[11,{"choice":"fix"}],["x",{"choice":"fix","at":1}],[12,{"choice":"fix","at":12}],3]',
+      );
+      expect([...loadPicks(7).keys()]).toEqual([12]);
+      for (const bad of ["{", "null", '{"a":1}']) {
+        s.setItem("rl:judge-picks:7", bad);
+        expect(loadPicks(7).size).toBe(0);
+      }
+      savePicks(7, new Map());
+      expect(s.getItem("rl:judge-picks:7")).toBeNull();
+    } finally {
+      Object.defineProperty(g, "sessionStorage", { value: was, configurable: true });
+    }
+  });
+
+  test("an unknown thread and a thread with a newer message of another person lose the choice; my own reply keeps it", () => {
+    const now = build([
+      comment(10),
+      comment(100, { parentId: 10, rootId: 10, authorSlug: ME, authorName: "Jordan Doe", authorLogin: ME }),
+      comment(11),
+      comment(101, { parentId: 11, rootId: 11 }),
+    ]);
+    const picks = new Map<number, Pick>([
+      [10, { choice: "reply", at: 10 }],
+      [11, { choice: "pushback", at: 11 }],
+      [99, { choice: "fix", at: 99 }],
+    ]);
+    expect([...livePicks(picks, now)]).toEqual([[10, "reply"]]);
   });
 });
 

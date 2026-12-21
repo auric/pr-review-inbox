@@ -87,6 +87,25 @@ describe("planNotes", () => {
     expect(planNotes([failed], false)[0]?.body).toBe("PROJ1/repo-2 #20: review failed (The usage limit is reached.)");
   });
 
+  test("only a note of finished reviews opens the findings", () => {
+    const run = (o: Partial<ClaimedRun>): ClaimedRun => ({
+      kind: "review",
+      rereview: false,
+      status: "completed",
+      findings: 1,
+      error: null,
+      ...o,
+    });
+    const done = ev(1, { kind: "run_finished", run: run({}) });
+    const review = (...e: ClaimedEvent[]) => planNotes(e, false)[0]?.review;
+    expect(review(done)).toBe(true);
+    expect(review(done, ev(1))).toBeUndefined();
+    expect(review(ev(1))).toBeUndefined();
+    expect(review(ev(1, { kind: "run_finished", run: run({ kind: "explain" }) }))).toBeUndefined();
+    expect(review(ev(1, { kind: "run_failed", run: run({ status: "failed" }) }))).toBeUndefined();
+    expect(review(ev(1, { kind: "run_finished", run: null }))).toBeUndefined();
+  });
+
   test("runText gives each run kind and status in plain words", () => {
     const text = (kind: ClaimedEvent["kind"], o: Partial<ClaimedRun> | null) =>
       runText(ev(1, { kind, run: o && { kind: "review", rereview: false, status: "completed", findings: 0, error: null, ...o } }));

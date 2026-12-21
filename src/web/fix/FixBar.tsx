@@ -45,6 +45,7 @@ import {
   judgeRows,
   judgeWith,
   sessionGroups,
+  takesEdits,
   verdictsText,
 } from "./judge";
 import {
@@ -64,6 +65,7 @@ import {
   selection,
   threadFixWhy,
 } from "./model";
+import { livePicks, loadPicks, newestOf, type Pick as StoredPick, savePicks } from "./picks";
 import type { TellActs } from "./Tell";
 import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
@@ -100,6 +102,8 @@ export type FixUi = {
   ticks: ReadonlyMap<number, boolean>;
   // Ticks or unticks these edits: "Keep the reply" of a conflict note (docs/plans/thread-outcome.md).
   tick: (edits: number[], on: boolean) => void;
+  // Sets the choice of the comment in Judge comments to Fix: "Keep the fix" of a conflict note.
+  chooseFix: (thread: number) => void;
   // A new fix run for one target, with the checks of Fix again. anyway: "Fix anyway".
   again: (t: FixTarget, anyway?: boolean) => void;
 };
@@ -238,7 +242,14 @@ export function useFix(
   const [withKind, setWith] = useState<JudgeWith["kind"]>("app");
   const [fixAfter, setFixAfter] = useState(true);
   // Screen 2: the choice of the user per thread, and the rows with their details open.
-  const [picks, setPicks] = useState<ReadonlyMap<number, Choice | null>>(new Map());
+  const [stored, setStored] = useState(() => loadPicks(pr.id));
+  useEffect(() => savePicks(pr.id, stored), [pr.id, stored]);
+  const picks = useMemo(() => livePicks(stored, o.threads), [stored, o.threads]);
+  const pick = (ids: number[], choice: Choice | null) => {
+    const at = threads.current.flatMap((t): [number, StoredPick][] => (ids.includes(t.id) ? [[t.id, { choice, at: newestOf(t) }]] : []));
+    if (at.length) setStored((m) => new Map([...m, ...at]));
+  };
+  const unpick = (ids: number[]) => setStored((m) => new Map([...m].filter(([t]) => !ids.includes(t))));
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
   const [accepting, setAccepting] = useState(false);
   // The typed "Why not fix it?" text per thread.
@@ -381,7 +392,7 @@ export function useFix(
           if ("conflict" in r) return o.slotTaken(r.conflict);
           setStarted(r.run);
           // The new verdicts bring their own default choices.
-          setPicks((m) => new Map([...m].filter(([t]) => !threads.includes(t))));
+          unpick(threads);
           setSheet((s) => s && { ...s, view: "verdicts" });
           announce(`Judging ${plural(threads.length, "comment")}.`);
           focusAfter({ id: "judge-state", block: "nearest", flash: false });
@@ -401,6 +412,8 @@ export function useFix(
         onSuccess: (r) => {
           if ("conflict" in r) return o.slotTaken(r.conflict);
           setAsked({ run: r.run.id, threads: ts, findings: fs });
+          // The user asked for these edits, so an earlier Push back or Reply only does not hold them back.
+          pick(ts, "fix");
           closeSheet();
           o.show(ts);
           o.showFindings(fs);
@@ -446,7 +459,7 @@ export function useFix(
       if (output) told.current.sent.set(r.run.id, output);
       setAsked({ run: r.run.id, threads, findings, tell: true });
       // The new edits bring their own default choices.
-      setPicks((m) => new Map([...m].filter(([t]) => !threads.includes(t))));
+      unpick(threads);
       void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
       announce(`Reworking ${plural(at.length, "fix", "fixes")}.`);
       focusAfter({ id: focus, block: "nearest", flash: false });
@@ -577,18 +590,16 @@ export function useFix(
     const next = `Open a terminal in ${path ?? `your clone of ${repoOf(pr)}`}, run ${command}, and paste.`;
     return copied ? { next } : { next, text };
   };
-  const setMany = useCallback(
-    (ids: number[], on: boolean) =>
-      setTicks((m) => {
-        const out = new Map(m);
-        for (const id of ids) out.set(id, on);
-        return out;
-      }),
-    [],
-  );
+  // A tick asks for the edit, so its comment goes to Fix. Without that, the bar would leave out a ticked edit.
+  const tickEdits = (ids: number[], on: boolean) => {
+    setTicks((m) => new Map([...m, ...ids.map((id) => [id, on] as const)]));
+    if (on)
+      pick([...new Set((list ?? []).flatMap((f) => f.edits.flatMap((e) => (e.thread && ids.includes(e.id) ? [e.thread] : []))))], "fix");
+  };
+  const setMany = useCallback((ids: number[], on: boolean) => acts.current.tickEdits(ids, on), []);
   // The newest actions. The stable ctx calls them, so a card never runs a stale one.
-  const acts = useRef({ undo, decline, again, copyPrompt, tellRun, resend });
-  acts.current = { undo, decline, again, copyPrompt, tellRun, resend };
+  const acts = useRef({ undo, decline, again, copyPrompt, tellRun, resend, tickEdits });
+  acts.current = { undo, decline, again, copyPrompt, tellRun, resend, tickEdits };
   // focus: the element that takes the focus after the start, because the button leaves its place.
   const tellActs = useCallback(
     (focus: (t: FixTarget | undefined) => string): TellActs => ({
@@ -606,7 +617,7 @@ export function useFix(
       hints,
       announce,
       onLog: (r) => onLogRef.current(r),
-      onTick: (id, on) => setTicks((m) => new Map(m).set(id, on)),
+      onTick: (id, on) => acts.current.tickEdits([id], on),
       onUndo: (c, target) => void acts.current.undo(c, target),
       onDecline: (t, run, reason) => acts.current.decline(t, run, reason),
       onUndecline: (t, run) => void acts.current.decline(t, run, null),
@@ -640,9 +651,11 @@ export function useFix(
     [o.findings],
   );
 
+  // The bar and the panel take the same comments (judge.ts takesEdits). A finding, or a comment without a row, has no choice to follow.
+  const out = new Set(judged.rows.flatMap((r) => (takesEdits(r, picks) ? [] : [r.thread])));
   const free = (list ?? []).flatMap((f) => {
     if (f.run.status === "running") return [];
-    const s = selection(list ?? [], f, ticks, rework);
+    const s = selection(list ?? [], f, ticks, rework, out);
     return s.edits.length ? [{ f, s }] : [];
   });
   // The folder of this PR: the worktree of the clone with the source branch, else the clone.
@@ -659,9 +672,15 @@ export function useFix(
   };
   // ---------- Screen 2: the batch actions and the flow ----------
   const batch = judgeBatch(judged.rows, picks);
-  // One commit holds the edits of one fix run, so Apply takes the newest run of the Fix rows.
-  const applyRun = list?.find((f) => batch.apply.some((t) => verdicts.get(t)?.fix === f.run.id)) ?? null;
-  const applyThreads = applyRun ? batch.apply.filter((t) => verdicts.get(t)?.fix === applyRun.run.id) : [];
+  // One commit holds the edits of one fix run, so Apply takes the newest run of the Fix rows, with the comments that the bar names.
+  // When every edit is unticked, the button stays and says why it does nothing.
+  const inBar = free.find(({ s }) => s.threads.some((t) => batch.apply.includes(t)));
+  const applyRun = inBar?.f ?? list?.find((f) => batch.apply.some((t) => verdicts.get(t)?.fix === f.run.id)) ?? null;
+  const applyThreads = inBar
+    ? inBar.s.threads.filter((t) => batch.apply.includes(t))
+    : applyRun
+      ? batch.apply.filter((t) => verdicts.get(t)?.fix === applyRun.run.id)
+      : [];
   const shown = { ...batch, apply: applyThreads };
   const flow = flowOf(chain, judged.rows, shown, picks, {
     starting: startJudge.isPending,
@@ -786,7 +805,7 @@ export function useFix(
       void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
         if (!ok) return;
         reasons.current.delete(r.thread);
-        setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
+        unpick([r.thread]);
       }),
     reasons: reasons.current,
     tell: panelTell,
@@ -863,7 +882,7 @@ export function useFix(
               picks={picks}
               open={opened}
               progress={progress}
-              onChoice={(t, c) => setPicks((m) => new Map(m).set(t, c))}
+              onChoice={(t, c) => pick([t], c)}
               onOpen={(t) =>
                 setOpened((s) => {
                   const out = new Set(s);
@@ -965,6 +984,7 @@ export function useFix(
     copyPrompt,
     ticks,
     tick: setMany,
+    chooseFix: (thread) => pick([thread], "fix"),
     again: (t, anyway) => acts.current.again(t, anyway),
   };
 }

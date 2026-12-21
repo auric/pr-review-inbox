@@ -46,7 +46,7 @@ Each draft shows:
 - The case that triggers it ("When:").
 - The reason of the check and its evidence.
 
-The Drafts list shows bugs first: security, concurrency, resource handling, and behavior changes, in that order. The other findings follow in the order of the run. The order never hides a finding.
+The Drafts list shows bugs first: security, concurrency, resource handling, and behavior changes, in that order. The other findings follow. Inside each of these groups, the blockers come first, then major, minor, and nit. The order never hides a finding.
 
 The Drafts header and the review record count the open drafts with the card words, for example "1 blocker · 2 minors · 4 more". The volume of the run decides what waits in the fold "More". A run keeps its view after a volume change.
 

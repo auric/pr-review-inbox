@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// A message counts as read when 50% of it is visible in the detail pane and the tab is visible (plan section 2).
+// A message counts as read when 50% of it is visible in the detail pane and the tab is visible (plan section 2), and it stays so until
+// the send. A flush on page hide or unmount takes the messages that are on screen at that moment.
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { CommentDto } from "../../shared/dto";
 import { acksHeld, isStale, sendRead } from "../shell/data";
 import { createAck, isSeen } from "./ack";
@@ -18,6 +19,8 @@ function reobserve(observer: IntersectionObserver, nodes: Set<Element>) {
     observer.observe(n);
   }
 }
+
+const idOf = (el: Element) => Number((el as HTMLElement).dataset.id);
 
 // Returns a ref callback for each unread message element. The element needs data-id.
 export function useAck(pr: number, comments: CommentDto[]) {
@@ -36,8 +39,10 @@ export function useAck(pr: number, comments: CommentDto[]) {
     ack.current = a;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (document.visibilityState !== "visible" || acksHeld.has(pr)) return;
-        for (const e of entries) if (isSeen(e)) a.seen(Number((e.target as HTMLElement).dataset.id));
+        const live = document.visibilityState === "visible" && !acksHeld.has(pr);
+        for (const e of entries)
+          if (!isSeen(e)) a.gone(idOf(e.target));
+          else if (live) a.seen(idOf(e.target));
       },
       // The detail pane scrolls inside [data-scroll]. Its box is the viewport for the 50% rule.
       { root: document.querySelector("[data-scroll]"), threshold: THRESHOLDS },
@@ -54,12 +59,14 @@ export function useAck(pr: number, comments: CommentDto[]) {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", a.flush);
       observer.disconnect();
-      a.flush();
       io.current = null;
       ack.current = null;
     };
     // PrDetail remounts per PR, so one tracker per mount is one per PR.
   }, [pr]);
+
+  // A layout cleanup runs in the commit that removes the pane, so the messages on screen go out before their nodes report gone.
+  useLayoutEffect(() => () => ack.current?.flush(), []);
 
   // After each commit, the rendered versions are the versions on screen.
   useEffect(() => {
@@ -75,6 +82,9 @@ export function useAck(pr: number, comments: CommentDto[]) {
     return () => {
       nodes.current.delete(el);
       io.current?.unobserve(el);
+      // An unobserved node gives no last report. The microtask runs after the flush of an unmount.
+      const id = idOf(el);
+      queueMicrotask(() => ack.current?.gone(id));
     };
   }, []);
 }

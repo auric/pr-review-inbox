@@ -6,10 +6,12 @@ import { useEffect, useRef } from "react";
 import type { Claimed, ClaimedEvent, ClaimedTaskEvent } from "../shared/dto";
 import { plural } from "../shared/outcome";
 import { liveEvents } from "./live";
+import { opensFindings } from "./review/model";
 import { prKey } from "./shell/model";
 
 // pr null: a digest, or a task note with task set. A digest click opens Needs you, a task note click opens its task.
-export type Note = { title: string; body: string; tag: string; pr: number | null; task?: number };
+// review: each event of the note is a finished review, so a click opens the findings.
+export type Note = { title: string; body: string; tag: string; pr: number | null; task?: number; review?: true };
 
 type CountKind = Exclude<ClaimedEvent["kind"], RunKind>;
 type RunKind = "run_finished" | "run_failed";
@@ -75,7 +77,8 @@ export function planNotes(claimed: Claimed[], first: boolean): Note[] {
       if (isRun(e.kind)) runs.push(runText(e));
       else counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
     const body = [...runs, ...[...counts].map(([kind, n]) => KIND_TEXT[kind](n))].join(", ");
-    return { title: head.title ?? prKey(head), body: `${prKey(head)}: ${body}`, tag: prKey(head), pr };
+    const review = list.every((e) => opensFindings(e.run)) && { review: true as const };
+    return { title: head.title ?? prKey(head), body: `${prKey(head)}: ${body}`, tag: prKey(head), pr, ...review };
   });
   return [...prNotes, ...tasks.map(taskNote)];
 }
@@ -89,7 +92,7 @@ export function useClaims(
   claim: () => Promise<Claimed[]>,
   ready: boolean,
   enabled: boolean,
-  onOpen: (pr: number | null, task?: number) => void,
+  onOpen: (pr: number | null, task?: number, review?: boolean) => void,
 ) {
   const latest = useRef({ claim, enabled, onOpen });
   latest.current = { claim, enabled, onOpen };
@@ -110,7 +113,7 @@ export function useClaims(
         const n = new Notification(note.title, { body: note.body, tag: note.tag });
         n.onclick = () => {
           window.focus();
-          latest.current.onOpen(note.pr, note.task);
+          latest.current.onOpen(note.pr, note.task, note.review);
           n.close();
         };
       }

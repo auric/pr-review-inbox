@@ -85,7 +85,10 @@ export function useThreadCards(
   };
   const resolveConflict = (c: Conflict, thread: number, keep: boolean) => {
     if (c.kind === "no") {
-      if (!keep) return void send(c.reply, { action: "discard", revision: c.reply.revision });
+      if (!keep) {
+        fix.chooseFix(thread);
+        return void send(c.reply, { action: "discard", revision: c.reply.revision });
+      }
       untick(c.edits, `fx-${thread}`);
       return;
     }

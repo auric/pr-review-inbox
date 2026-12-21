@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Judge comments: the bottom bar now applies only the edits of comments whose choice is Fix, as the panel does. Before, it also took the edits of comments on Push back or Reply only.
+- Judge comments: your choices (Fix, Push back, Reply only) now stay after a switch to another pull request and after a reload.
+- Unread marks: a message that shows only for a moment, for example while the page loads, now stays unread.
+- Review runs: a click on a finished review now goes to its findings. A click on the notification of a finished review does the same.
+- Ask: the "Ask done" row of a pull request now has "Show the answer", which opens Ask at that answer.
+- Drafts: inside each class of bugs, the findings now sort by severity, blockers first.
 - Language checks now cover Rust. A review of .rs files gets a Rust checklist, such as unsafe code, C and C++ calls, panics, integer overflow, async tasks, and locks.
 - Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
 - Build a Jira task: each sorted PR comment in the Task view now shows Claude's verdict, such as "Already done" or "Needs your decision", and whether the app found the quote that proves it.

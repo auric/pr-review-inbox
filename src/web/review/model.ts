@@ -39,6 +39,7 @@ import {
   MAX_REPLY_THREADS,
   type ReplyPayload,
   type Side,
+  severities,
   type Verdict,
 } from "../../shared/review";
 import { eventPhase, type RunEvent } from "../../shared/run-log";
@@ -760,8 +761,12 @@ export function draftGroups(ds: ReviewItemDto[], summary: RunSummary | null | un
     checked: !!summary?.verify,
     why: uncheckedWhy(summary),
   };
-  // spec.md AC-R25: the bug classes first, in class order. The sort is stable, so each class keeps the run order.
-  const byClass = [...ds].sort((a, b) => bugClass(a.payload as FindingPayload) - bugClass(b.payload as FindingPayload));
+  // spec.md AC-R25: the bug classes first, in class order, and blockers first in a class. The sort is stable, so equals keep the run order.
+  const rank = (it: ReviewItemDto) => {
+    const p = it.payload as FindingPayload;
+    return bugClass(p) * severities.length + severities.indexOf(p.severity);
+  };
+  const byClass = [...ds].sort((a, b) => rank(a) - rank(b));
   for (const d of byClass) g[displayGroup(d.payload as FindingPayload, volume)].push(d);
   // spec.md section 1.8: a demoted finding goes last in its group.
   g.main = [...g.main.filter((d) => !isDemoted(d)), ...g.main.filter(isDemoted)];
@@ -1231,6 +1236,10 @@ export function latestByPr(runs: RunDto[]): Map<number, RunDto> {
   for (const r of runs) if (!out.has(r.pr)) out.set(r.pr, r);
   return out;
 }
+
+// A finished review opens at its findings. Each other run opens the thread that needs you.
+export const opensFindings = (r: Pick<RunDto, "kind" | "status"> | null | undefined) =>
+  r?.kind === "review" && (r.status === "completed" || r.status === "incomplete");
 
 // prototype/v3 grouped() for the runs view: one flat list, the running review first, then the newest run.
 export function runRows(prs: PrRow[], latest: ReadonlyMap<number, RunDto>, q: string): PrRow[] {

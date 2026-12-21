@@ -44,6 +44,8 @@ The batch buttons:
 
 - "Propose fixes for K" starts one fix run for the Fix rows without edits.
 - "Apply K fixes…" opens the Apply dialog. It commits the edits of the Fix rows into your clone in one commit.
+- The bottom bar follows the same choices: "Apply N edits" leaves out the edits of a comment on Push back, on Reply only, without a choice, or out of date.
+- Your choices stay when you switch to another pull request or reload the page. A new message from another person in a thread clears the choice of that thread.
 - "Accept K replies" accepts the reply drafts of the Push back and Reply only rows. They go to Ready to post.
 
 Nothing posts from the sheet. A reply posts only when you confirm the post, as every draft.
@@ -82,7 +84,7 @@ The card says why: Already done, Not valid, Out of scope, Unclear, or Needs your
 
 ## Ask
 
-Press `q` to ask a question about the pull request. The answer stays in the app. Nothing posts from Ask itself.
+Press `q` to ask a question about the pull request. The answer stays in the app. Nothing posts from Ask itself. "Show the answer" on the "Ask done" row opens Ask at the newest answer.
 
 Conversations:
 

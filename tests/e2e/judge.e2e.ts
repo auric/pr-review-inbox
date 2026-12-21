@@ -680,3 +680,30 @@ test("Tell Claude: a kept fix shows its evidence; a pasted output gives a second
   await expect(row(page, LOCK)).toContainText("Follow-up proposed");
   expect(await writes()).toEqual([]);
 });
+
+// docs/plans/ux-audit-2026-12-22.md finding 1.
+test("the bottom bar takes only the edits of Fix rows; the choice stays after a PR switch and a reload", async ({ page }) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX });
+  await judge(page, true);
+  const apply = page.locator("[data-fixbar]").getByRole("button", { name: "Apply 1 edit from 1 comment" });
+  await expect(apply).toBeVisible();
+  await row(page, LOCK).getByRole("button", { name: "Reply only" }).click();
+  await expect(apply).toHaveCount(0);
+  await expect(sheet(page).getByRole("button", { name: /^Apply \d/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.locator("[data-row]").filter({ hasNotText: TITLE }).first().click();
+  await expect(page.locator("section[aria-label='Details'] h1")).not.toHaveText(TITLE);
+  await page.locator("[data-row]", { hasText: TITLE }).first().click();
+  await expect(page.locator(`#t-${LOCK}`)).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  await page.reload();
+  await page.locator("#fix-btn").click();
+  await expect(pressed(page, LOCK)).toHaveText("Reply only");
+  await expect(apply).toHaveCount(0);
+
+  await row(page, LOCK).getByRole("button", { name: "Fix", exact: true }).click();
+  await expect(apply).toBeVisible();
+  expect(await writes()).toEqual([]);
+});

@@ -28,6 +28,8 @@ export function createAck(
   let rendered = new Map<number, number>();
   const pending = new Map<number, number>();
   const sent = new Map<number, number>();
+  // The messages of a failed send. They were on screen for the full window, so they stay in the queue off screen too.
+  const kept = new Set<number>();
   let timer: unknown = null;
   let failures = 0;
   let stopped = false;
@@ -37,30 +39,36 @@ export function createAck(
     timer = timers.set(flush, ms);
   };
 
+  const cancel = () => {
+    if (timer !== null) timers.clear(timer);
+    timer = null;
+  };
+
   function failed(items: AckItem[], e: unknown) {
     if (fatal(e)) {
       stopped = true;
       pending.clear();
-      if (timer !== null) timers.clear(timer);
-      timer = null;
+      cancel();
       return;
     }
     for (const it of items) {
       // A newer version went out after this one. It covers this one.
       if ((sent.get(it.id) ?? -1) > it.version) continue;
       sent.delete(it.id);
-      if ((pending.get(it.id) ?? -1) < it.version) pending.set(it.id, it.version);
+      if ((pending.get(it.id) ?? -1) >= it.version) continue;
+      pending.set(it.id, it.version);
+      kept.add(it.id);
     }
     failures++;
     schedule(Math.min(windowMs * 2 ** failures, maxDelayMs));
   }
 
   function flush() {
-    if (timer !== null) timers.clear(timer);
-    timer = null;
+    cancel();
     if (stopped || !pending.size) return;
     const items = [...pending].map(([id, version]) => ({ id, version }));
     pending.clear();
+    kept.clear();
     for (const it of items) sent.set(it.id, it.version);
     send(items).then(
       () => {
@@ -79,7 +87,14 @@ export function createAck(
       const version = rendered.get(id);
       if (stopped || version === undefined || (sent.get(id) ?? -1) >= version || (pending.get(id) ?? -1) >= version) return;
       pending.set(id, version);
+      kept.delete(id);
       if (timer === null) schedule(windowMs);
+    },
+    // The message left the screen before its send, so it does not count as read (BRIEF US2).
+    gone(id: number) {
+      if (kept.has(id) || !pending.delete(id)) return;
+      // The next message gets a full window.
+      if (!pending.size) cancel();
     },
     flush,
   };

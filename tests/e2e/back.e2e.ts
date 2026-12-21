@@ -340,4 +340,14 @@ test("the next PR opens at the top: a key press after a scroll keeps no old scro
   await page.waitForTimeout(2500);
   const after = await unread();
   for (const m of below) expect(after).toContain(m);
+
+  // docs/plans/ux-audit-2026-12-22.md finding 5: a message that leaves the screen before the ack batch stays unread.
+  await page.locator(`#c-${below[0]}`).evaluate(async (el) => {
+    const box = el.closest("[data-scroll]");
+    el.scrollIntoView({ block: "center" });
+    await new Promise((r) => setTimeout(r, 100));
+    box?.scrollTo({ top: 0 });
+  });
+  await page.waitForTimeout(2500);
+  expect(await unread()).toContain(below[0]);
 });

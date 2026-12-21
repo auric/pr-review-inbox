@@ -85,6 +85,40 @@ describe("createAck", () => {
     expect(sends.at(-1)).toEqual([{ id: 1, version: 1 }]);
   });
 
+  test("a message that leaves the screen before the send is not marked as read; the one that stays is", async () => {
+    const { ack, sends, tick, pending, delays } = setup();
+    ack.setRendered([
+      { id: 1, version: 0 },
+      { id: 2, version: 0 },
+    ]);
+    ack.seen(1);
+    ack.gone(1);
+    // The queue is empty, so the next message gets a full window.
+    expect(pending.size).toBe(0);
+    ack.seen(2);
+    expect(delays).toEqual([1000, 1000]);
+    await tick();
+    expect(sends).toEqual([[{ id: 2, version: 0 }]]);
+    // It counts when it comes back and stays, and a flush on leave takes only what is on screen.
+    ack.seen(1);
+    ack.gone(1);
+    ack.flush();
+    expect(sends.length).toBe(1);
+    ack.seen(1);
+    ack.flush();
+    expect(sends.at(-1)).toEqual([{ id: 1, version: 0 }]);
+  });
+
+  test("a message that was on screen for the full window stays in the queue after a failed send", async () => {
+    const { ack, sends, tick } = setup([new Error("offline")]);
+    ack.setRendered([{ id: 1, version: 0 }]);
+    ack.seen(1);
+    await tick();
+    ack.gone(1);
+    await tick();
+    expect(sends).toEqual([[{ id: 1, version: 0 }], [{ id: 1, version: 0 }]]);
+  });
+
   test("a message that is not rendered is never sent", () => {
     const { ack, sends } = setup();
     ack.seen(9);

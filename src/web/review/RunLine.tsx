@@ -216,6 +216,9 @@ type RowProps = {
   onCancel: (run: number) => void;
   // A session run (docs/plans/session-consult.md part C): opens its answer in the preview.
   onAnswer: (run: number) => void;
+  // An ask run: opens the Ask panel at its answer. answered: the ask runs with a stored answer.
+  onAsk: (run: number) => void;
+  answered: ReadonlySet<number>;
   // An explain run (docs/plans/review-v2/spec.md section 3.1): opens the Explain page.
   onExplain: () => void;
   // Opens a changed file in the Files diff.
@@ -323,6 +326,8 @@ function RunRow({
   onLog,
   onCancel,
   onAnswer,
+  onAsk,
+  answered: answers,
   onExplain,
   onFile,
   onSettings,
@@ -399,6 +404,15 @@ function RunRow({
           <button id="session-answer-btn" type="button" className={linkish} onClick={() => onAnswer(run.id)}>
             Show the answer
           </button>
+        ) : run.kind === "ask" ? (
+          <>
+            {answers.has(run.id) && (
+              <button type="button" className={linkish} onClick={() => onAsk(run.id)}>
+                Show the answer
+              </button>
+            )}
+            {ncButton}
+          </>
         ) : run.kind === "explain" ? (
           <>
             <button type="button" className={linkish} aria-keyshortcuts="w" onClick={onExplain}>

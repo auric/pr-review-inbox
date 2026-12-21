@@ -106,6 +106,7 @@ Changes save by themselves. The connection forms have a Save button, because Sav
 
 - The inbox shows every open pull request that needs you, with unread marks and a reason per row.
 - The app tracks each discussion per message: new comments, edits, replies, and deletions. Read state survives restarts.
+- A message counts as read when at least half of it stays on screen for about 1 second, or when you leave the pull request while it is on screen. A message that you only scroll past stays unread.
 - To mark a pull request unread, press `u` or use "Mark unread" in its More actions menu. Its newest message shows as new again. A pull request that is open when you mark it stays unread until you open it again.
 - My PRs lists the pull requests that you wrote.
 
@@ -114,7 +115,7 @@ Changes save by themselves. The connection forms have a Save button, because Sav
 The app notifies you once in these cases:
 
 - Someone replies to you or pushes new commits.
-- A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A run that you cancel gives no notification.
+- A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A run that you cancel gives no notification. A click on the notification of a finished review opens its findings.
 - The build of your own pull request fails or passes.
 - A Jira task needs you, for example for a question or red tests.
 - A task part is ready for its pull request.
