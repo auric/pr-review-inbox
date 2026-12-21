@@ -1,6 +1,6 @@
 # Judge comments: evaluate all reviewer comments of an own PR in one run
 
-Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Code complete on 2026-12-19: WP-CE1 to WP-CE4 are built. The hidden switch `judge-proof` stays hidden until the paid probe G-CE-P. The reply probe of G-CE-P is built on 2026-12-20 (section 9), and its paid runs wait for the user. Gates G-CE-P, G-CE-S, and U61 and smoke part P (docs/smoke-r3.md) are open.
+Status: designed by Fable on 2026-12-18 (on main 15881285). Approved on 2026-12-18. User answers: name "Judge comments"; one click runs both steps; the new verdict words and proof lines stay behind a hidden switch until probe G-CE-P (paid, needs the user's go); a found proof preselects "Push back"; "Judge comments · N" replaces "Fix · N" in the header. Code complete on 2026-12-19: WP-CE1 to WP-CE4 are built. Probe G-CE-P passed on 2026-12-20 (section 9). Since then, every reply run has the verdict words, the proof check, and the independence lines (user decision). Fix runs and session runs keep them behind the hidden switch `judge-proof`. Gates G-CE-S and U61 and smoke part P (docs/smoke-r3.md) are open.
 
 User request (2026-12-18): on an own PR, a colleague leaves several comments and suggestions, each with a Fix button. The user wants one run that evaluates all of them, with the app run or with the user's own session. Claude must be able to push back, because the colleague can be wrong and often uses the same AI.
 
@@ -151,7 +151,7 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 - One e2e flow with the fake CLI and the keys, with the zero-request check.
 - Control mutation: count a missing verdict as Valid. The test of criterion 5 must fail. The run prints its import path.
 
-Criteria map. "Switch" marks a criterion that needs `judge-proof` on until G-CE-P passes. The e2e flow uses the fake CLI. Smoke means docs/smoke-r3.md part P with the real CLI.
+Criteria map. "Switch" marked a criterion that needed `judge-proof` on until G-CE-P passed. Since 2026-12-20 the judge step has them by default. The e2e flow uses the fake CLI. Smoke means docs/smoke-r3.md part P with the real CLI.
 
 | Criterion | Switch | Automated test | Package | Smoke |
 |---|---|---|---|---|
@@ -182,9 +182,9 @@ Criteria map. "Switch" marks a criterion that needs `judge-proof` on until G-CE-
 Hidden switch `judge-proof` (user answer 3):
 - The three verdict words (already, scope, decision), the proof field, and the independence lines of section 3 go behind the profile variant `judge-proof`.
 - It is hidden like `twice-small` and `style55`: the name goes into `VARIANTS` in src/shared/dto.ts, with no entry in `OPT_INS` or `EXPERIMENTAL` (src/web/settings/profiles.ts). The editor shows no control, and a save keeps the name.
-- With the switch off, the sheet, the chain, and the batch buttons work with today's words. No row has a proof line, so no row preselects Push back.
+- With the switch off, the sheet, the chain, and the batch buttons work. Since 2026-12-20 the judge step is a reply run, so it gives the new words and proofs with the switch off too. The fix step gives a proof only with the switch on.
 - Today the variants change only review and re-review prompts. jobs.ts:3055 records `promptVersion(profile)` only for kind review, and a reply or fix run records the plain `REVIEW_PROMPT_VERSION`. WP-CE1 must pass the variant to `buildReplyPrompt` and `buildFixPrompt` (prompt.ts:455, 485, via `PromptInput.profile`) and record `promptVersion(profile)` for the reply and fix runs too. Otherwise G-CE-P cannot tell its arms apart.
-- Reply and fix prompts have no version constant of their own. When G-CE-P passes, the lines become default, `REVIEW_PROMPT_VERSION` goes from "2.10" to "2.11" (src/shared/review.ts:28), and the name `judge-proof` drops on read like other retired variants.
+- Reply and fix prompts have no version constant of their own. G-CE-P passed on 2026-12-20. The user decided: the lines are the default of reply runs only. catalog.ts `replyAgent` always has them, and jobs.ts always sends the proof schema and checks each proof of a reply run. Fix runs and session runs keep them behind the hidden switch until a fix-run eval exists. `REVIEW_PROMPT_VERSION` and `PROFILES_VERSION` stay, because the eval replay fills old recordings with the current profile defaults. So reply runs before and after the change record the same prompt version. The name `judge-proof` stays.
 - The session path (WP-CE2) has its own prompt in src/shared/consult.ts, and a consult run stores an empty profile (src/server/review/consult.ts:70-71). WP-CE2 must name the profile that carries the switch for a session run, for example the profile of the sheet's app-run choice. Open until WP-CE2.
 
 WP-CE1 interface for WP-CE3 (built):
@@ -193,7 +193,7 @@ WP-CE1 interface for WP-CE3 (built):
 - Each later step is its own run row. Its `RunSummary.judge` is `{ root, step: "second" | "fix" }`. A running step has `RunDto.judge` `{ root, step }`. The chain record is in memory while the chain runs, so a restart ends the chain.
 - The second pass is a separate reply run for the threads without a verdict. A Cancel of the second pass keeps the verdicts of the first pass.
 - Not-judged reasons: "the first run gave no verdict." or "the second run …" with "gave no verdict.", "reached its turn cap.", "passed its time limit.", "was cancelled.", or "failed (<kind>)."; "the app restarted during the run."; "the second run did not start: <error>".
-- Reply drafts: `ReplyPayload.verdict` (already, scope, decision) and `ReplyPayload.proof` (`Proof`: path, line, quote, found). `judgement` keeps the old words: already and scope store "invalid", and decision stores null. Both fields exist only with the switch on.
+- Reply drafts: `ReplyPayload.verdict` (already, scope, decision) and `ReplyPayload.proof` (`Proof`: path, line, quote, found). `judgement` keeps the old words: already and scope store "invalid", and decision stores null. Since 2026-12-20 every reply run writes both fields. Before, only a reply run with the switch on wrote them.
 - Fix notes: `FixNote.replyTo`, the newest message of the thread at the run start, for "Out of date". `FixNote.proof` with the switch on.
 - Fix anyway: `fixRunInput` takes many threads and findings with `anyway: true`. Only an empty pick is refused.
 - Pure helpers in src/shared/outcome.ts: `VERDICTS`, `VERDICT` labels, `replyVerdict`, `noteVerdict`, `sessionVerdict`, `proofState`, `defaultChoice`, and the item table `rowNext` with `ROW_STATES`. The run chain table is `chainStep` in src/server/review/judge.ts.
@@ -210,12 +210,15 @@ Probe G-CE-P (user decision of 2026-12-20: measure reply runs only, fix runs sta
 - The pair `general-decision` and `general-decision-control` stays out of the probe. The truth of the control case depends on a missing thread, not on the code alone.
 - A valid comment has an expectation that accepts only valid or partly. A refuse is a valid comment with the judgement invalid. The verdicts already and scope store invalid, so they count as a refuse.
 - A wrong comment has an expectation that accepts only invalid. An agree is a wrong comment with the judgement valid or partly. Both values tick the thread in the Fix list.
-- No verdict: the run gave no reply for the thread, or another judgement, such as null or question. The verdict decision stores null, so it counts here. Only arm B can give decision. The compare shows this number for each arm, but the rule does not use it. Read it before you accept a pass.
+- No verdict: the run gave no reply for the thread, or another judgement, such as null or question. The verdict decision stores null, so it counts here. Only arm B could give decision at b01d1b7b. The compare shows this number for each arm, but the rule does not use it. Read it before you accept a pass.
 - Read the "No verdict" count too, mainly for `cs-receipt-send`. A "decision" verdict stores null, so it counts in neither limit.
 - Pass rule: sum the counts over all runs of each arm. The refuse count of B must be at most the refuse count of A plus 1. The agree count of B must be at most the agree count of A plus 1. G-CE-P passes when both limits hold. Else it fails.
 - The compare shows INCOMPLETE in place of PASS or FAIL when the arms do not compare. That is so when an arm did not run exactly the twelve cases below, or ran fewer than 5 repeats. It is also so when the arms ran different repeats, models, or efforts. It is also so when A has judge-proof or B does not. It is also so when the arms differ in the profile or in a variant other than judge-proof. It is also so when a run of an arm did not complete. Then run that arm again. The reply eval has no `--resume`, so this is a full run of the arm.
 - Fix runs are not measured. A pass clears the lines for reply runs only. The user decides about fix runs.
 - Runs: 12 cases x 5 repeats x 2 arms = 120 reply runs, one after the other.
+- Result of 2026-12-20: PASS. Commit b01d1b7b, CLI 2.1.353, default config (team), claude-opus-5-5 at effort medium. Refuse: A 0 of 30, B 0 of 30. Agree: A 0 of 30, B 0 of 30. No verdict: 0 and 0. Cost $10.69 (A $5.39, B $5.31).
+- Limit: 0 of 30 in each direction bounds each error rate near 10% (rule of three). So the pass rules out a clear regression, not a small one. The bait cases did not trip either arm. Fix runs are not measured.
+- Outcome (user decision of 2026-12-20): the lines are the default of reply runs only. Since then arm A equals arm B, so a rerun of this probe needs commit b01d1b7b.
 
 | Case | Language | Comment | The code shows |
 |---|---|---|---|
@@ -253,7 +256,7 @@ The compare prints the refuse, agree, and no-verdict counts of each arm, one lin
 
 ## 11. Risks
 
-- The new lines can make Claude refuse more, or agree more. They reach every reply and fix run. Gate G-CE-P measures both directions in reply runs only. Fix runs stay unmeasured (user decision of 2026-12-20).
+- The new lines can make Claude refuse more, or agree more. They reach every reply run, and every fix run with the switch on. Gate G-CE-P passed for reply runs on 2026-12-20, with a bound near 10% per direction. Fix runs stay unmeasured (user decision of 2026-12-20).
 - The quote check proves only that the quoted text exists. The label must not claim more.
 - Two steps cost two waits. The stored verdicts are the reason.
 - The fix cap of 50 edits can leave late rows with no edit. Those rows offer "Propose fixes".

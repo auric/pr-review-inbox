@@ -89,7 +89,7 @@ import {
   buildVerifyPrompt,
   type PromptInput,
 } from "../../src/server/review/prompt";
-import { SESSION_FIX_RULES } from "../../src/shared/consult";
+import { SESSION_FIX_RULES, sessionPrompt } from "../../src/shared/consult";
 import { MODULE_IDS, type ModuleId, type ProfileInput, profileInput, VARIANTS, VOLUMES } from "../../src/shared/dto";
 import {
   FIX_WHY_RULES,
@@ -599,7 +599,7 @@ describe("review v2 finder prompt", () => {
     expect(p.startsWith("You are a read-only code reviewer. You cannot change files, and you post nothing.\n")).toBe(true);
   });
 
-  test("S2: no review agent tells the finder to report less; the ask agent text is of spec.md section 2.21 and the reply agent text of 67b3b84; the fix agent text is of prompt version 2.5", () => {
+  test("S2: no review agent tells the finder to report less; the ask agent text is of spec.md section 2.21 and the reply agent text has the judge-proof lines (G-CE-P); the fix agent text is of prompt version 2.5", () => {
     const gone = [
       "Give no finding to fill the list",
       "An empty findings list is a valid result.",
@@ -612,7 +612,7 @@ describe("review v2 finder prompt", () => {
           for (const a of [mainAgent(p, c), reviewerAgent(p, c)]) for (const g of gone) expect(a.prompt).not.toContain(g);
         }
     expect(sha(askAgent(general).prompt)).toBe("bd0fb21bb58b59ad434c7d5ff90d711468e1e3aed0bbd2f2f2db206a11bff42c");
-    expect(sha(replyAgent(general).prompt)).toBe("3b35024920c4b0a414cf8fd7d08240aeacaac9d7404a9bd66572caddb8e3b08f");
+    expect(sha(replyAgent(general).prompt)).toBe("cd278c752081baa1e95c9f3ce6f2de61f72c6174a25a74c1f52fed128c965ecf");
     expect(sha(fixAgent(general).prompt)).toBe("c1960a70d998f535bcda1f2742d0f9bde6ce0b5febded7d2fe79b84268999b02");
     // WP-X1: an Explain profile gets the agent of its own run kind (tests/review/explain.test.ts).
     expect(mainAgent(explain, FULL)).toEqual(explainAgent(explain));
@@ -866,7 +866,7 @@ describe("review v3 prompt switches", () => {
       recheck: "0153801c3f200d82e657db32af42c0c6736b62ef65dab34fe3e112f5d8de8162",
       explain: "6d99202f076575ac91b833a8993e43d5834fdd7046dd93af10179dbe0432a73a",
       ask: "5d14197990009f94e82f7a579557accb9c48c82c5a402e3692b97b6380679860",
-      reply: "cd085ab743e2fe4908fcf1207db6cf3d061fdd5152161fc51ae9a9dfdea08de5",
+      reply: "5ec9fc6a7c1fd813c0dd774389bd9ac79f4b0159d8efedc46cbed8ff4fb2a61a",
       fix: "e3431b38c46d6e2c1d231c7604adca4463033a570580485c47f2d0f94ab4a799",
       discuss: "1f8484da378fa9c68d8c1738e16e719ca970d43657734853de5f879824c8422d",
       improve: "8b235d9ae1e8d6f7e461aa547a1b43ab65dc53df8082668593bbe71a1e2c0a4b",
@@ -945,14 +945,16 @@ describe("review v3 prompt switches", () => {
     expect(longSentences([...INDEPENDENCE_LINES, ...JUDGE_PROOF_REPLY_RULES, ...JUDGE_PROOF_FIX_RULES])).toEqual([]);
   });
 
-  test("judge-proof (docs/plans/judge-comments.md): only the reply and fix agents change, and only with the switch", () => {
+  test("judge-proof (docs/plans/judge-comments.md): the reply agent has the lines by default; the fix agent and the session prompt change only with the switch", () => {
     const proof = withVariants("judge-proof");
     expect(promptVersion(proof)).toBe(`${REVIEW_PROMPT_VERSION}+judge-proof`);
-    for (const rule of [...INDEPENDENCE_LINES, "already", "scope", "decision"]) {
-      expect(replyAgent(proof).prompt).toContain(rule);
-      expect(replyAgent(general).prompt).not.toContain(rule);
-    }
-    for (const rule of JUDGE_PROOF_REPLY_RULES) expect(replyAgent(proof).prompt).toContain(`\n${rule}\n`);
+    // G-CE-P passed on 2026-12-20: the lines are the default of reply runs only.
+    for (const rule of JUDGE_PROOF_REPLY_RULES) expect(replyAgent(general).prompt).toContain(`\n${rule}\n`);
+    expect(replyAgent(proof).prompt).toBe(replyAgent(general).prompt);
+    // The session prompt of the switch off keeps its bytes of b01d1b7b.
+    expect(sha(sessionPrompt("TEXT", "judge"))).toBe("5079277269180973f09ed110751262958fbeb0cf1973e38c66bfdbe59b6ab652");
+    expect(sha(sessionPrompt("TEXT", "fix"))).toBe("2d5a1e1ec3023a32c3b9127d568c4ffcb12303da639f41e13cd9f22acb9893fe");
+    for (const rule of INDEPENDENCE_LINES) expect(fixAgent(general).prompt).not.toContain(rule);
     for (const rule of JUDGE_PROOF_FIX_RULES) {
       expect(fixAgent(proof).prompt).toContain(`\n${rule}\n`);
       expect(fixAgent(general).prompt).not.toContain(rule);

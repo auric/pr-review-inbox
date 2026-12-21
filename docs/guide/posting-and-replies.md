@@ -79,6 +79,8 @@ Limits:
 
 Draft replies judges each thread where it is your turn: valid, partly valid, not valid, or a question. It drafts a reply for each one, and the draft says where it came from. You edit the reply and post it.
 
+Claude judges each comment by the code, not by who wrote it. It pushes back only with proof: a quote of the code at the head commit. The app checks that the quote is in the file. A comment that the code already handles, or that belongs outside the pull request, gets a "not valid" draft.
+
 - The button counts the threads that still need a reply. The run drafts only these threads.
 - One run takes at most 25 threads.
 - A new run never replaces a draft that you edited, accepted, or discarded.

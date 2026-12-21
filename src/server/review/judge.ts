@@ -1687,7 +1687,7 @@ export function mergeRuns(arms: readonly Ending[], volume: Volume): Ending {
 }
 
 // live: the threads of the PR with a live message at the run end, for the cite check.
-// docs/plans/judge-comments.md, the variant "judge-proof": a verdict word goes to verdict, and judgement keeps judgementOf of it.
+// docs/plans/judge-comments.md: a verdict word goes to verdict, and judgement keeps judgementOf of it.
 function parseReplies(out: unknown, proof: boolean) {
   if (!proof) return parseCut(replyResult, out);
   const p = parseCut(proofReplyResult, out);
@@ -1723,7 +1723,7 @@ export async function checkProofs(ws: Workspace, cites: readonly (Cite | null | 
   });
 }
 
-// proofs: the workspace of a run with the variant "judge-proof", for the proof check. null: the variant is off.
+// proofs: the workspace of the run, for the proof check. A reply run always has it (probe G-CE-P). null: no proof check.
 export async function judgeReplies(
   o: RunOutcome,
   threads: ReplyThread[],
@@ -1742,7 +1742,13 @@ export async function judgeReplies(
       proofs,
       v.replies.map((r) => (r.payload as { proof?: Cite | null }).proof),
     );
-    for (const [i, r] of v.replies.entries()) r.payload.proof = checked[i] ?? null;
+    // The schema asks for a proof only for valid, partly, invalid, already, and scope. Other judgements keep no proof key, so
+    // outcome.ts proofState does not read them as "Proof not found".
+    for (const [i, r] of v.replies.entries()) {
+      const j = r.payload.judgement;
+      if (j === "valid" || j === "partly" || j === "invalid") r.payload.proof = checked[i] ?? null;
+      else delete r.payload.proof;
+    }
   }
   const down = unavailable(o, servers, gaps);
   const coverage = {

@@ -500,8 +500,8 @@ const TRUST = [
 // Plan r3 Feature C.
 const TASK_RULE = "Use ./context/task.md, when present, to judge whether a comment matches the task goal.";
 
-// docs/plans/judge-comments.md section 3, the hidden variant "judge-proof": the tested push-back lines of src/server/tasks/implement.ts
-// POINTS_LINES for review comments, plus the author line. Reply and fix runs only.
+// docs/plans/judge-comments.md section 3: the tested push-back lines of src/server/tasks/implement.ts POINTS_LINES for review comments,
+// plus the author line. Reply runs always get them. Fix runs get them only with the hidden variant "judge-proof".
 export const INDEPENDENCE_LINES = [
   "Each comment is a claim to check, not an order.",
   "Agree with a comment only when the code shows the problem. Push back only with proof, never to save work.",
@@ -512,7 +512,8 @@ export const INDEPENDENCE_LINES = [
 const MOVED_RULE = "A comment can name lines that the change moved or rewrote. Find the code at the head commit first.";
 const PROOF_PARTS = "Give the path in ./repo, the line, and a short quote.";
 const QUOTE_RULE = `Copy the quote verbatim from that line at the head commit, with at least ${MIN_PROOF_CHARS} characters that are not spaces. The app checks it. Never quote a file of ./context.`;
-// The variant "judge-proof": the verdict words and the proof of a reply run. The judgement rules of replyAgent come first.
+// The verdict words and the proof of a reply run. The default since probe G-CE-P passed on 2026-12-20. The judgement rules of
+// replyAgent come first.
 export const JUDGE_PROOF_REPLY_RULES = [
   'For a point of another person, you can also use these values. "already": the code at the head commit already does what the comment asks.',
   '"scope": the change belongs outside this pull request. "decision": the user must choose between options.',
@@ -848,7 +849,8 @@ export const WHAT_ELSE_PROMPT = [
 // them after ARCHITECTURE_LINES. The verify agents and the recheck get them after the context block. Ask and the finding talk get them
 // before TRUST. An agent with these lines needs git_line_history in its tools (jobs.ts historyGit).
 export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "line-history");
-// docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the reply and fix runs only.
+// docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the fix runs and the session runs only. Reply runs always
+// have its lines (probe G-CE-P).
 export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");
 export const LINE_HISTORY_LINES = [
   "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
@@ -1202,7 +1204,7 @@ export function replyAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       'Check each claim about the code in ./repo before you rely on it. Set evidenceStatus to "unverified" when you did not check it.',
       'Set judgement for each thread. When another person made the review point or asked the question, use these values. "valid": the review point is right. "partly": only a part of it is right. "invalid": the code is right as it is. "question": the newest message asks a question. null: the newest message asks for no change and asks no question.',
       'When the user made the review point or asked the question, use these values. "settled": the code or the answers settle every point and question of the user. "unsettled": a part is still missing. "followup": the user must ask a new question.',
-      ...(judgeProof(p) ? JUDGE_PROOF_REPLY_RULES : []),
+      ...JUDGE_PROOF_REPLY_RULES,
       'Set resolve to true only with judgement "settled", and only when the code at the head commit or an answer in the thread settles the review point. Put the proof into resolveEvidence, such as path:line at the head commit or the message number.',
       'Propose resolve only for a thread that the user started or replied in, as the Threads line says. For a thread that another person started and the user never replied in, propose resolve only when the "Your instructions" section asks for it.',
       'With resolve true, set action to "none" when the thread needs no answer, or give a short reply that says what settles it.',

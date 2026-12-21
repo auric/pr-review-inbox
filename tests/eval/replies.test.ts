@@ -271,7 +271,7 @@ describe("reply eval", () => {
   }
 
   test(
-    "one case end to end with the fake CLI: a reply run on thread 101 with the PR context, the score, and no judge-proof lines",
+    "one case end to end with the fake CLI: a reply run on thread 101 with the PR context, the score, and the judge-proof lines by default",
     async () => {
       const { r, saved, call, prompt, schema } = await e2e([]);
       expect(r.stderr).toBe("");
@@ -287,15 +287,16 @@ describe("reply eval", () => {
       expect(call?.stdin).toContain("./context/pr-context.md");
       expect(call?.stdin).not.toContain("No retry in the client.");
       expect(prompt).toContain("You draft replies for the user");
-      for (const line of INDEPENDENCE_LINES) expect(prompt).not.toContain(line);
-      expect(schema).not.toContain('"proof"');
+      // G-CE-P passed on 2026-12-20: every reply run has the lines and the proof schema.
+      for (const line of INDEPENDENCE_LINES) expect(prompt).toContain(line);
+      expect(schema).toContain('"proof"');
       expect(saved.profile.variants ?? []).toEqual([]);
     },
     SLOW,
   );
 
   test(
-    "G-CE-P: --variants judge-proof reaches the reply run: the prompt holds the independence lines, and the schema asks for a proof",
+    "G-CE-P: --variants judge-proof is recorded, and the reply run gets the same prompt and schema as arm A",
     async () => {
       // judgementOf stores the verdict already as invalid, so replyCounts sees it as a push-back.
       const proof = { path: "src/caller.ts", line: 6, quote: "for (let attempt = 1; attempt <= 3; attempt++) {" };
@@ -304,8 +305,9 @@ describe("reply eval", () => {
       expect(r.code).toBe(0);
       expect(r.stdout).toContain("Reply eval: 1 case x 1, profile general with variants judge-proof, CLI");
       expect(r.stdout).toContain("general-decision #1: completed, pass.");
-      for (const line of INDEPENDENCE_LINES) expect(prompt).toContain(line);
-      expect(schema).toContain('"proof"');
+      const a = await e2e([], { judgement: "already", proof });
+      expect(prompt).toBe(a.prompt);
+      expect(schema).toBe(a.schema);
       expect(saved.profile.variants).toEqual(["judge-proof"]);
       expect(saved.runs[0]?.replies).toEqual([{ thread: 101, judgement: "invalid", action: "reply", cites: [230] }]);
       expect(saved.counts).toEqual(expect.objectContaining({ wrong: 1, agree: 0, none: 0 }));

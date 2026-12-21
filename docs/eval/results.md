@@ -787,3 +787,11 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-19: probe result of line-history (eval:measure record)
 
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs.
+
+### 2026-12-20: probe result of judge-proof (eval:measure record)
+
+- judge-proof: not-measured (2026-12-20). Reply runs have its lines by default, and fix runs stay unmeasured. Probe: Probe G-CE-P 2026-12-20: refuse and agree 0 of 30 in each arm.
+
+### 2026-12-20: probe result of verify-first (eval:measure record)
+
+- verify-first: not-measured (2026-12-20). A harm replay without a live control did not rule out harm. Probe: Harm replay 2026-12-20: d -2.1 points, 90% interval -8.2 to +3.9, no live control.

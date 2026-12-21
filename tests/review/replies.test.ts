@@ -385,7 +385,7 @@ describe("R11 injection guard", () => {
       expect(flag(argv, "--tools")).toBe("Read,Grep,Glob");
       expect(flag(argv, "--allowedTools")).toBe("Read,Grep,Glob,mcp__rl-git,mcp__learn,mcp__deepwiki");
       expect(argv.some((x) => x.includes("Agent"))).toBe(false);
-      expect(flag(argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema()));
+      expect(flag(argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
       const agents = JSON.parse(readFileSync(flag(argv, "--agents") as string, "utf8")) as Record<
         string,
         { tools: string[]; prompt: string }

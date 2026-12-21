@@ -379,7 +379,7 @@ describe("the hidden switch judge-proof", () => {
   );
 
   test(
-    "on: an empty quote or a quote of spaces is never found; decision stores no judgement; no proof stays null",
+    "on: an empty quote or a quote of spaces is never found; decision stores no judgement and no proof key",
     async () => {
       const h = await setup();
       expect((await h.profile(["judge-proof"])).status).toBe(200);
@@ -401,7 +401,9 @@ describe("the hidden switch judge-proof", () => {
       const byThread = new Map((await h.drafts()).map((d) => [(d.payload as ReplyPayload).thread, d.payload as ReplyPayload]));
       expect(byThread.get(101)?.proof).toEqual({ path: "src/judge.ts", line: 1, quote: "", found: false });
       expect(byThread.get(201)?.proof?.found).toBe(false);
-      expect(byThread.get(301)).toMatchObject({ verdict: "decision", judgement: null, proof: null });
+      expect(byThread.get(301)).toMatchObject({ verdict: "decision", judgement: null });
+      // decision needs no proof, so the draft keeps no proof key and shows no "Proof not found".
+      expect("proof" in (byThread.get(301) as ReplyPayload)).toBe(false);
     },
     SLOW,
   );
@@ -439,18 +441,60 @@ describe("the hidden switch judge-proof", () => {
   );
 
   test(
-    "off: the default schemas and agent prompts, no proof or verdict key, and the plain prompt version",
+    "on: the switch still reaches the fix step: the proof fix schema, the independence lines, and the variant in the prompt version",
+    async () => {
+      const h = await setup();
+      expect((await h.profile(["judge-proof"])).status).toBe(200);
+      h.scenario({ seq: { reply: [{ replies: replies([reply(101, { judgement: "valid" })]) }] } });
+      await h.judge([101]);
+      await h.review.wait();
+      const [, fixCall] = h.runCalls() as [Call, Call];
+      expect(flag(fixCall.argv, "--json-schema")).toBe(JSON.stringify(fixJsonSchema(true)));
+      for (const line of INDEPENDENCE_LINES) expect(agentsOf(fixCall)).toContain(line);
+      const rows = h.db.query("SELECT kind, prompt_version FROM review_run ORDER BY id").all();
+      expect(rows).toEqual([
+        { kind: "reply", prompt_version: `${REVIEW_PROMPT_VERSION}+judge-proof` },
+        { kind: "fix", prompt_version: `${REVIEW_PROMPT_VERSION}+judge-proof` },
+      ]);
+    },
+    SLOW,
+  );
+
+  test(
+    "off: a question keeps no proof key, so its row preselects Reply only; a valid verdict without a proof stores proof null",
+    async () => {
+      const h = await setup();
+      h.scenario({
+        seq: { reply: [{ replies: replies([reply(101, { judgement: "question", proof: null }), reply(201, { judgement: "valid" })]) }] },
+      });
+      await h.judge([101, 201], false);
+      await h.review.wait();
+      const byThread = new Map((await h.drafts()).map((d) => [(d.payload as ReplyPayload).thread, d.payload as ReplyPayload]));
+      const q = byThread.get(101) as ReplyPayload;
+      expect("proof" in q).toBe(false);
+      expect(defaultChoice(replyVerdict(q), proofState(q))).toBe("reply");
+      expect(byThread.get(201)?.proof).toBeNull();
+    },
+    SLOW,
+  );
+
+  test(
+    "off: the judge step has the proof schema and lines by default (G-CE-P); the fix step keeps the default schema and prompt; the plain prompt version",
     async () => {
       const h = await setup();
       h.scenario({ seq: { reply: [{ replies: replies([reply(101, { judgement: "valid" })]) }] } });
       const r = await h.judge([101]);
       await h.review.wait();
       const [judgeCall, fixCall] = h.runCalls() as [Call, Call];
-      expect(flag(judgeCall.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema()));
+      expect(flag(judgeCall.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
       expect(flag(fixCall.argv, "--json-schema")).toBe(JSON.stringify(fixJsonSchema()));
-      for (const c of [judgeCall, fixCall]) for (const line of INDEPENDENCE_LINES) expect(agentsOf(c)).not.toContain(line);
+      for (const line of INDEPENDENCE_LINES) {
+        expect(agentsOf(judgeCall)).toContain(line);
+        expect(agentsOf(fixCall)).not.toContain(line);
+      }
       const p = (await h.drafts())[0]?.payload as ReplyPayload;
-      expect("proof" in p || "verdict" in p).toBe(false);
+      expect(p.proof).toBeNull();
+      expect("verdict" in p).toBe(false);
       const rows = h.db.query("SELECT kind, prompt_version FROM review_run ORDER BY id").all();
       expect(rows).toEqual([
         { kind: "reply", prompt_version: REVIEW_PROMPT_VERSION },

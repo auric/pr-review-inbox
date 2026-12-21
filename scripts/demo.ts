@@ -67,8 +67,9 @@ const FIX = {
   coverage: { read: ["src/cache/flush.ts", "README.md"], skipped: [], unavailable: [], notChecked: [] },
 };
 
-// Judge comments (docs/plans/judge-comments.md) on PR 1004: 2000 is valid, 2010 is partly valid, and 2020 is not valid. The proofs show
-// only with the hidden switch judge-proof, which scripts/screenshots.ts turns on for its judge shots. Then 2000 and 2020 have a found
+// Judge comments (docs/plans/judge-comments.md) on PR 1004: 2000 is valid, 2010 is partly valid, and 2020 is not valid. Every reply
+// run checks the proofs. The fix run checks proofs only with the hidden switch judge-proof, which scripts/screenshots.ts turns on for
+// its judge shots. 2000 and 2020 have a found
 // quote, a line of src/cache/flush.ts at the source head (tests/support/review-fixture.ts FLUSH_HEAD), and README.md does not hold the
 // quote of 2010. Every reply run gets this result, so a reply run on another PR drops each reply as unrequested.
 const judged = (thread: number, o: Record<string, unknown>) => ({

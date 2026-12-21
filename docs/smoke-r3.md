@@ -291,7 +291,7 @@ Part O checks docs/plans/review-v2/parallel-runs.md, Gate G-PAR. It needs four p
 
 ## P. Judge comments
 
-Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part J and K pass. "(real CLI)" marks a step that runs `claude`. Steps 1 to 11 and 13 use the default profile, with the hidden switch `judge-proof` off. Step 12 needs the switch.
+Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part J and K pass. "(real CLI)" marks a step that runs `claude`. Steps 1 to 13 use the default profile, with the hidden switch `judge-proof` off. Since 2026-12-20 the judge step has the proof lines by default.
 
 1. Open Settings, Clones. Turn the session switch off. Open the test pull request and press F. Expect the sheet "Judge comments" with no "Your session" option under "Judge with". Close the sheet. [ ] pass [ ] fail
 2. Ask the second user to write five comments. T10 claims a bug that the code does not have. T11 and T14 each ask for one small, correct change. T12 asks for a change that the code already has. T13 asks a question. Click "Check now". [ ] pass [ ] fail
@@ -304,7 +304,7 @@ Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part 
 9. Zero-post check. Click "Accept K replies". Expect the replies in Ready to post. Open the test pull request in Bitbucket and reload. Expect no new reply, comment, task, or resolve from you since step 2. Discard the accepted replies, or post them with the confirm only if the approval covers it. [ ] pass [ ] fail
 10. Turn the session switch on. Press F. Pick "Your session · <title>" and the session of part K step 5. Click "Judge K comments". Expect the same verdict words and row layout as in step 4. Expect only the ticked items in the session request. Expect nothing new in Bitbucket. (real CLI) [ ] pass [ ] fail
 11. Ask the second user to reply on T13. Click "Check now". Expect the T13 row "Out of date", T13 out of the batch buttons, and N one higher. [ ] pass [ ] fail
-12. Only with `judge-proof` set on the profile by hand (until G-CE-P), or after the lines become default. Judge again. Expect T10 "Not valid" with "Quote found at path:line", Push back preselected, an unaccepted push-back draft, and no edit. Expect each row without a found quote to show "Proof not found" and no choice. Open the cited file at the head and check each quote by eye. (real CLI) [ ] pass [ ] fail
+12. Judge again. Expect T10 "Not valid" with "Quote found at path:line", Push back preselected, an unaccepted push-back draft, and no edit. Expect each row without a found quote to show "Proof not found" and no choice. Open the cited file at the head and check each quote by eye. (real CLI) [ ] pass [ ] fail
 13. Open a pull request where you are a reviewer. Expect no "Judge comments" button. If a live task pull request exists, open it and expect its Task view with "Sort the comments". [ ] pass [ ] fail
 14. Delete T10 to T14 in Bitbucket by hand. Discard the remaining drafts. [ ] pass [ ] fail
 

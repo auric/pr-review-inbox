@@ -64,9 +64,10 @@
     "cases": null,
     "repeats": null,
     "design": false,
-    "recorded": "2026-12-19",
+    "recorded": "2026-12-20",
     "source": null,
-    "reason": "Built hidden; probe G-CE-P has not run yet."
+    "reason": "Reply runs have its lines by default, and fix runs stay unmeasured.",
+    "probe": "Probe G-CE-P 2026-12-20: refuse and agree 0 of 30 in each arm."
   },
   "line-history": {
     "state": "not-measured",
@@ -278,9 +279,10 @@
     "cases": null,
     "repeats": null,
     "design": false,
-    "recorded": "2026-12-18",
+    "recorded": "2026-12-20",
     "source": null,
-    "reason": "Built hidden; its verify replay has not run yet."
+    "reason": "A harm replay without a live control did not rule out harm.",
+    "probe": "Harm replay 2026-12-20: d -2.1 points, 90% interval -8.2 to +3.9, no live control."
   },
   "what-else": {
     "state": "inconclusive",

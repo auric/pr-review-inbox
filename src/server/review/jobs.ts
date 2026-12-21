@@ -1603,10 +1603,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const describe = j.kind === "describe";
     // docs/plans/review-v2/spec.md section 2.16: a follow-up gets the earlier turns of its conversation in stdin.
     const conversation = question !== null ? askConversation(j.db, j.id, pr.source_head, history?.asks ?? new Set()) : null;
-    // docs/plans/judge-comments.md: the hidden variant "judge-proof" sends the proof schemas and checks each proof.
+    // docs/plans/judge-comments.md: a reply run always sends the proof schema and checks each proof (probe G-CE-P). A fix run does so
+    // only with the hidden variant "judge-proof".
     const proof = judgeProof(profile);
     const spec = reply
-      ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(proof), main: replyAgent(profile, context) }
+      ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(true), main: replyAgent(profile, context) }
       : fix
         ? {
             prompt: buildFixPrompt({ ...input, threads: fix, findings: j.findings, anyway: j.anyway }),
@@ -1880,7 +1881,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const live = new Set(liveThreads(j.db, j.pr, null).keys());
       // docs/plans/judge-comments.md section 4: only the judge step of a chain gets the salvage run of reviews.
       const cut = j.chain?.step === "judge" ? salvageCut(o) : null;
-      if (!cut || !j.chain) return noted(await judgeReplies(o, reply, servers, gaps, live, proof ? ws : null));
+      if (!cut || !j.chain) return noted(await judgeReplies(o, reply, servers, gaps, live, ws));
       j.chain.c.state = chainStep(j.chain.c.state, "cut", { fix: j.chain.c.fix, valid: false })?.state ?? j.chain.c.state;
       const line = replySalvageLine(cut, Math.max(profile.maxTurns, MIN_EDIT_TURNS));
       const s = await salvagePhase(j, ws, o, {
@@ -1895,7 +1896,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         reply: { threads: reply, context },
       });
       if ("status" in s) return noted(s);
-      return noted(salvagedReply(await judgeReplies(s.o, reply, servers, gaps, live, proof ? ws : null), o, s.o, line));
+      return noted(salvagedReply(await judgeReplies(s.o, reply, servers, gaps, live, ws), o, s.o, line));
     }
     if (fix) return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps, proof));
     if (question !== null) return noted(await judgeAsk(o, servers, gaps, ws));

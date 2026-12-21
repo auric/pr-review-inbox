@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reply drafts: Claude now judges each comment by the code. It pushes back only with proof: a quote of the code at the head commit, which the app checks. In Judge comments, the judge step can also give "Already done", "Out of scope", or "Needs your decision".
 - Review profiles: the new switch "Wait for the Jira task". With it on, a pull request run waits up to 100 s for each task text. It tries again after errors, and a stored copy counts. Off by default.
 - Pull request runs: with "Wait for the Jira task" on, a run without the task text stops before Claude starts. The run line shows, for example, "Failed. This profile needs the Jira task text. The run has none. Task ABC-12: Jira has no such issue, or the token may not see it. Start the run again, or click Fetch on the task chip. If the key is no task, skip it."
 - Settings, Jira: the new switch "Include Jira attachments in pull request runs". With it on, each review gives the task images, PDFs, and text files to Claude. Off by default. It needs the company AI policy answer. A warning says: turn it on only when your team alone creates the issues. In the review brief, turn off the switch of a file to keep it out of runs.

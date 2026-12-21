@@ -140,7 +140,7 @@ async function runDone(page: Page, kind: string, path: string, start: () => Prom
 }
 
 // Turns the hidden switch judge-proof of the Review profile on or off through the settings API. It has no control in the editor
-// until probe G-CE-P passes (docs/plans/judge-comments.md).
+// (docs/plans/judge-comments.md). Reply runs have its lines by default; it still changes the fix runs.
 async function judgeProof(page: Page, on: boolean) {
   const status = await page.evaluate(async (on) => {
     const headers = {
@@ -248,7 +248,8 @@ async function shots(browser: Browser) {
   await save(page, "discard-reason");
 
   // Judge comments on my own PR: a review, then F opens the sheet with the three reviewer comments ticked. The hidden switch
-  // judge-proof is on for the judge and fix runs only, so the review runs and Settings keep the shipped prompt version.
+  // judge-proof is on for the judge chain only, so the fix run gives proofs, and the review runs and Settings keep the shipped prompt
+  // version.
   await openPr(page, "Release the write lock after each entry");
   await review(page);
   await judgeProof(page, true);

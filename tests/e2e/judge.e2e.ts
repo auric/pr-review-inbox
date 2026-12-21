@@ -5,7 +5,8 @@
 // judges them and proposes fixes for the valid ones (criterion 1). A wrong comment gets "Not valid", a push-back draft with a found
 // quote, and no edit (criterion 3). "Apply 1 fix…" makes one commit, and Undo restores the clone (criterion 8). The fake Bitbucket gets
 // no write before the post confirm (criterion 9). A new message marks its row "Out of date", takes it out of the batch buttons, and
-// raises N (criterion 10). The hidden switch judge-proof is on through the settings API, as G-CE-P has not passed.
+// raises N (criterion 10). The reply run gives proofs by default. The hidden switch judge-proof is on through the settings API, so the fix
+// run gives proofs too.
 // Runs against serve.ts only: the fake Bitbucket with the author PR 1004, a temp git remote with temp clones, and the fake CLI.
 import { execFileSync } from "node:child_process";
 import { test as base, expect, type Locator, type Page } from "@playwright/test";

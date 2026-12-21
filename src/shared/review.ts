@@ -566,8 +566,8 @@ export const replyResult = z.object({
   notes,
 });
 
-// docs/plans/judge-comments.md, the hidden variant "judge-proof": three more verdict words and a proof per verdict. Only the variant
-// sends these schemas, so the default schema bytes stay the same. The app keeps judgement within judgements (judgementOf) and the word
+// docs/plans/judge-comments.md: three more verdict words and a proof per verdict. Every reply run sends proofReplyResult (probe
+// G-CE-P). A fix run sends proofFixResult only with the hidden variant "judge-proof". The app keeps judgement within judgements (judgementOf) and the word
 // in ReplyPayload.verdict, so every reader of Judgement stays valid.
 export const JUDGE_WORDS = ["already", "scope", "decision"] as const;
 export type JudgeWord = (typeof JUDGE_WORDS)[number];
@@ -630,10 +630,10 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // quote: origin review only, the check of the quote in reason (review/quote.ts). Absent: the app did not check it.
 // recheck: the verdict of the re-check phase that wrote the proposal (docs/plans/review-v2/recheck-findings.md). Absent: another writer.
 // head: the PR head that the phase checked. Absent in proposals stored before 2026-12-16.
-// verdict: the verdict word of a reply run with the variant "judge-proof" that judgements has no word for. judgement then holds
-// judgementOf(verdict). Absent: another word, or the variant was off.
-// proof: a reply run with the variant "judge-proof" only, the proof of the verdict with the app check. null: the run gave no proof.
-// Absent: the variant was off, or another writer.
+// verdict: the verdict word of a reply run that judgements has no word for. judgement then holds judgementOf(verdict). Absent: another
+// word, or a reply run before 2026-12-20 without the variant "judge-proof".
+// proof: the proof of the verdict of a reply run, with the app check. null: the run gave no proof. Absent: another writer, or a reply
+// run before 2026-12-20 without the variant "judge-proof".
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
@@ -663,7 +663,7 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
 export const codeGone = (p: ReplyPayload, edited: boolean) =>
   p.origin === "resolve" && p.recheck?.verdict === "outdated" && !edited && !p.resolveTick;
 
-// proof: the variant "judge-proof" is on.
+// proof: a reply run of the app always sends true (probe G-CE-P).
 export const replyJsonSchema = (proof = false): Record<string, unknown> => aiJsonSchema(proof ? proofReplyResult : replyResult);
 
 // ---------- Fix runs (plan r3) ----------

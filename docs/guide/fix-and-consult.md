@@ -28,7 +28,7 @@ The thread button "Fix" (key `f`) opens the same sheet with only that thread tic
 
 Each row shows the author, the place, the comment, the verdict, and the reason. The arrow before the author opens the full comment, the reply draft, and the count of proposed edits.
 
-- Verdicts: Valid, Partly valid, Not valid, and Question. A fix run can also give Already done, Out of scope, or Needs your decision.
+- Verdicts: Valid, Partly valid, Not valid, Already done, Out of scope, Needs your decision, and Question.
 - When the verdict cites the code, the app looks for the quote in the file at the head commit. The row shows "Quote found at path:line" or "Proof not found". A found quote proves only that the text exists, not that the argument is right.
 - Default choice: Fix for Valid and Partly valid, and Reply only for Question. Push back is the default only for a verdict that refuses a fix and has a found quote. A row with "Proof not found" or "Needs your decision" has no default.
 
