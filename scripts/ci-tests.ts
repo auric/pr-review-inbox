@@ -55,7 +55,9 @@ if (picked.length === 0) {
   process.exit(0);
 }
 // A "./" prefix makes bun test read each entry as a path, not as a name filter.
-const args = ["test", "--timeout", "30000", `--timings=${TIMINGS}`, ...flags.filter((f) => !parseShard(f))];
+// A Windows runner of GitHub can stall for 30 to 45 s in the middle of a test that takes 0.4 s.
+const TIMEOUT = process.platform === "win32" ? "120000" : "30000";
+const args = ["test", "--timeout", TIMEOUT, `--timings=${TIMINGS}`, ...flags.filter((f) => !parseShard(f))];
 const proc = Bun.spawn([process.execPath, ...args, ...picked.map((p) => `./${p}`)], {
   cwd: ROOT,
   stdio: ["inherit", "inherit", "inherit"],

@@ -30,7 +30,7 @@ test("the dry run passes against its own loopback fake and prints no comment tex
   expect(r.out).toContain("dry run: PASS");
   expect(r.out).not.toContain("Synthetic");
   expect(r.code).toBe(0);
-}, 30_000);
+}, 120_000);
 
 // The fake follows the Data Center 9.x gate (integration-check.md U62 to U67): the version stays, so the "stale" PUT reopens.
 test("the live path resolves, records the stale PUT, reopens, and writes only sanitized values", async () => {
@@ -77,4 +77,4 @@ test("the live path resolves, records the stale PUT, reopens, and writes only sa
   expect(other.code).toBe(2);
   expect(other.out).toContain("Nothing was sent.");
   expect(fake.requests.length).toBe(before);
-}, 30_000);
+}, 120_000);

@@ -75,7 +75,7 @@ test("sanitizer maps anchor path and srcPath strings that no diff names", async 
   expect(a.path).toBe("dir1/sample2.ts");
   expect(a.srcPath).toBe("dir3/sample4.ts");
   expect(a.orphaned).toBe(true);
-}, 30_000);
+}, 120_000);
 
 test("sanitizer replaces and scans the hunk context of a diff", async () => {
   tmp = mkdtempSync(join(tmpdir(), "rl-san-test-"));
@@ -98,7 +98,7 @@ test("sanitizer replaces and scans the hunk context of a diff", async () => {
   const leak = await run([join(SCRIPTS, "sanitize-fixtures.ts"), "--raw", raw, "--out", out, "--prefix", "real-"]);
   expect(leak.out).not.toContain("hits=0");
   expect(leak.code).toBe(1);
-}, 30_000);
+}, 120_000);
 
 test("capture sends only GET requests, writes sanitized fixtures, and prints no values", async () => {
   tmp = mkdtempSync(join(tmpdir(), "rl-capture-test-"));
@@ -207,4 +207,4 @@ test("dry run sanitizes and summarizes the existing fixtures", async () => {
   expect(r.code).toBe(0);
   expect(r.out).toContain("structure diffs=0");
   expect(r.out).toContain("comments with an anchor:");
-}, 30_000);
+}, 120_000);

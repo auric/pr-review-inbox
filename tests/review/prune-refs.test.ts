@@ -75,7 +75,7 @@ test("a closed PR without an open fix commit loses refs/rl/<PR ID>/; an open fix
     db.close();
   }
   // Each test spawns git about 20 times. A loaded Windows host takes about 200 ms per spawn.
-}, 30_000);
+}, 120_000);
 
 test("many closed PRs give one for-each-ref and one update-ref per repository; refs/rl/task/ and refs/rl/sub/ stay", async () => {
   const dir = longPath(mkdtempSync(join(tmpdir(), "rl-prune-count-")));
@@ -129,4 +129,4 @@ test("many closed PRs give one for-each-ref and one update-ref per repository; r
     db.close();
   }
   // Each test spawns git about 20 times. A loaded Windows host takes about 200 ms per spawn.
-}, 30_000);
+}, 120_000);
