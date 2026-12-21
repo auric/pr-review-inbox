@@ -564,3 +564,119 @@ test("Esc in Why not fix it leaves the field and keeps its text; the next Esc cl
   await expect(bar(page)).toHaveCount(0);
   expect(await writes()).toEqual([]);
 });
+
+// docs/plans/judge-feedback.md FB3. The first follow-up keeps the fix with evidence. The second one gets a pasted output and edits the
+// first commit, so Apply makes a second commit on top.
+const TOLD = "The build fails after the fix.";
+const LOG = "src/cache/flush.ts:7 error LOG-CANARY: the lock is not held";
+const KEPT = {
+  summary: "Kept.",
+  threads: [
+    {
+      thread: LOCK,
+      fixed: false,
+      reason: "The release is right.",
+      proof: null,
+      kept: true,
+      answer: "The finally block runs also after a throw.",
+    },
+  ],
+  edits: [],
+  coverage: NO_COVERAGE,
+};
+const ON_TOP = {
+  summary: "One more edit.",
+  threads: [
+    {
+      thread: LOCK,
+      fixed: true,
+      reason: "Release only a held lock.",
+      proof: null,
+      kept: false,
+      answer: "The release now checks the lock.",
+    },
+  ],
+  edits: [{ thread: LOCK, path: "src/cache/flush.ts", old: "      lock.release();\n", new: "      if (lock.held) lock.release();\n" }],
+  coverage: NO_COVERAGE,
+};
+
+test("Tell Claude: a kept fix shows its evidence; a pasted output gives a second commit on top; Undo brings the follow-up back", async ({
+  page,
+}) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX, seq: { fix: [{ fix: FIX }, { fix: KEPT }, { fix: ON_TOP }] } });
+  await judge(page, true);
+  const path = await makeClone(1004);
+  await sheet(page).getByRole("button", { name: "Apply 1 fix…" }).click();
+  const box = applyDialog(page);
+  await box.getByRole("button", { name: "Set the folder" }).click();
+  const form = page.getByRole("dialog", { name: "Your clone of PROJ1/sample-repo-4" });
+  await form.getByLabel("Clone folder").fill(path);
+  await form.getByRole("button", { name: "Save folder" }).click();
+  await expect(form).toBeHidden({ timeout: COMMIT_MS });
+  await box.getByRole("button", { name: "Apply and commit" }).click();
+  await expect(box).toBeHidden({ timeout: COMMIT_MS });
+  const first = (await cloneState(path)).head;
+
+  // The fix card. Esc closes the field and keeps the text.
+  const card = page.locator(`#t-${LOCK} [data-fix]`);
+  await card.getByRole("button", { name: "Tell Claude…" }).click();
+  const text = card.getByLabel("What does not work?");
+  await expect(text).toBeFocused();
+  await text.fill(TOLD);
+  await text.press("Escape");
+  await expect(text).toBeHidden();
+  await card.getByRole("button", { name: "Tell Claude…" }).click();
+  await expect(text).toHaveValue(TOLD);
+  await text.press("Control+Enter");
+  await expect(card).toContainText("Claude kept its fix: The finally block runs also after a throw.", { timeout: RUN_MS });
+  await expect(card.getByRole("button", { name: "Change it anyway" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect((await cloneState(path)).head).toBe(first);
+
+  // The panel: the first Esc leaves the field, the next Esc closes the panel, and both texts are still there after a new open.
+  await page.locator("#fix-btn").click();
+  await expect(row(page, LOCK)).toContainText("Fixed in");
+  await expect(row(page, LOCK)).toContainText("Claude kept its fix:");
+  const some = sheet(page).getByRole("button", { name: "Something does not work…" });
+  const all = sheet(page).locator("#judge-tell");
+  await some.click();
+  await all.getByLabel("What does not work?").fill("Look at this output.");
+  await all.getByText("Paste output").click();
+  await all.getByLabel("Build or test output").fill(LOG);
+  await page.keyboard.press("Escape");
+  await expect(all).toBeHidden();
+  await expect(some).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  await page.locator("#fix-btn").click();
+  await some.click();
+  await expect(all.getByLabel("What does not work?")).toHaveValue("Look at this output.");
+  await expect(all.getByLabel("Build or test output")).toHaveValue(LOG);
+  await all.getByRole("button", { name: "Tell Claude about 1 fix" }).click();
+  await expect(row(page, LOCK)).toContainText("Follow-up proposed", { timeout: RUN_MS });
+  await expect(row(page, LOCK)).toContainText("Claude: 1 new edit. The release now checks the lock.");
+  await expect(row(page, LOCK)).toContainText("pasted output 1 KB");
+  expect(await runStdin()).toContain("\n# Your instructions\n\nLook at this output.\n");
+
+  // Apply makes the second commit on top of the first.
+  await sheet(page).getByRole("button", { name: "Apply 1 fix…" }).click();
+  await box.getByRole("button", { name: "Apply and commit" }).click();
+  await expect(box).toBeHidden({ timeout: COMMIT_MS });
+  expect(git(path, ["rev-parse", "HEAD^"])).toBe(first);
+  const [x, y] = [git(path, ["rev-parse", "HEAD^"]).slice(0, 7), git(path, ["rev-parse", "HEAD"]).slice(0, 7)];
+  await expect(card).toContainText(`Committed ${x}`);
+  await expect(card).toContainText(`Committed ${y}`);
+  await page.locator("#fix-btn").click();
+  await expect(row(page, LOCK)).toContainText(`Fixed in ${x} and ${y}`);
+  await page.keyboard.press("Escape");
+
+  // Undo takes the newest commit only. The follow-up waits again, also after a reload.
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await cloneState(path)).head, { timeout: COMMIT_MS }).toBe(first);
+  await expect(card).toContainText("Follow-up proposed, 1 edit");
+  await page.reload();
+  await page.locator("#fix-btn").click();
+  await expect(row(page, LOCK)).toContainText("Follow-up proposed");
+  expect(await writes()).toEqual([]);
+});

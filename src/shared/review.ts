@@ -778,9 +778,35 @@ export type FixNote = Omit<FixThread, "why"> & {
 };
 export type FixResult = z.infer<typeof fixResult>;
 
-// proof: the variant "judge-proof" is on. tell: a follow-up fix run.
-export const fixJsonSchema = (proof = false, tell = false): Record<string, unknown> =>
-  aiJsonSchema(tell ? (proof ? tellProofFixResult : tellFixResult) : proof ? proofFixResult : fixResult);
+// "Change it anyway": the run keeps the earlier fix only when no edit can make the change.
+const anywayNote = {
+  ...tellNote,
+  kept: z
+    .boolean()
+    .default(false)
+    .describe(
+      "true: the earlier fix of this point stays, because no edit can make the change. Then fixed is false and the point has no edits.",
+    ),
+};
+
+// proof: the variant "judge-proof" is on. tell: a follow-up fix run. anyway: "Change it anyway", only with tell. It changes no field.
+export const fixJsonSchema = (proof = false, tell = false, anyway = false): Record<string, unknown> =>
+  aiJsonSchema(
+    tell && anyway
+      ? fixResult.extend({
+          threads: z
+            .array((proof ? proofFixThread : fixThread).extend(anywayNote))
+            .max(MAX_FIX_ITEMS)
+            .describe("One entry per thread and per finding."),
+        })
+      : tell
+        ? proof
+          ? tellProofFixResult
+          : tellFixResult
+        : proof
+          ? proofFixResult
+          : fixResult,
+  );
 
 const fixNotes = z.array(
   fixThread.extend({

@@ -95,6 +95,32 @@ const line = (ls: HistoryLine[], key: string) => {
   return l;
 };
 
+describe("Tell Claude (docs/plans/judge-feedback.md section 4.5)", () => {
+  test("your message with its output size, the kept answer, and the reason of a lost turn", () => {
+    const kept = { thread: ROOT, fixed: false, reason: "R.", why: null, reply: "", kept: true, answer: "a.ts:1 declares it." };
+    const tell = { output: 0, status: "completed" as const, error: null };
+    const ls = historyLines(
+      dto({
+        tells: [
+          { ...tell, at: 40, run: 8, text: "The build fails.", output: 12_288 },
+          { ...tell, at: 60, run: 9, text: "Again.", status: "failed", error: "It took too long." },
+          { ...tell, at: 70, run: 10, text: "Once more.", status: "cancelled" },
+        ],
+        fixes: [{ at: 50, run: 8, note: kept }],
+      }),
+      threadOf([c(1)]),
+      NAMES,
+    );
+    expect(ls.map((l) => [l.actor, l.text, l.detail, l.tags])).toEqual([
+      ["You", "started the thread", "Message 1", []],
+      ["You", "told Claude what is wrong with the fix", "The build fails.", ["Pasted output 12 KB"]],
+      ["Claude", "kept its fix", "a.ts:1 declares it.", []],
+      ["You", "told Claude what is wrong with the fix", "Again.", ["No answer: It took too long."]],
+      ["You", "told Claude what is wrong with the fix", "Once more.", ["No answer: you cancelled it."]],
+    ]);
+  });
+});
+
 describe("historyLines", () => {
   test("messages, a draft that you edited and accepted, a fix, and a commit in time order", () => {
     const t = threadOf([c(1), c(2, { updatedAt: 45 }), c(3, { authorSlug: "me", authorName: "Jordan Doe", createdAt: 90, updatedAt: 90 })]);

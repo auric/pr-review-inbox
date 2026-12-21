@@ -969,6 +969,7 @@ const STEP_TEXT = { judge: "Judging comments…", second: "Second pass…", fix:
 export function runningText(r: RunDto): string {
   if (r.phase === "indexing") return "Indexing for codegraph…";
   if (r.judge) return STEP_TEXT[r.judge.step];
+  if (r.tell) return "Reworking fixes…";
   if (r.kind !== "review" || r.explain) return RUN_TEXT[r.kind].running;
   if (r.phase === "rechecking") return "Re-checking posted findings…";
   // review-questions.md and risk-check.md section 4.2: a check with no candidate names its questions and risks.

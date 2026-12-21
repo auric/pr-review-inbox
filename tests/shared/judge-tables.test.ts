@@ -21,7 +21,7 @@ import {
 } from "../../src/shared/outcome";
 import { fixWhys } from "../../src/shared/review";
 import type { RunStatus } from "../../src/shared/run-log";
-import { type Batch, chainView, FLOW_STATES, type FlowState, flowOf, type JudgeRow } from "../../src/web/fix/judge";
+import { type Batch, chainSteps, chainView, FLOW_STATES, type FlowState, flowOf, type JudgeRow } from "../../src/web/fix/judge";
 
 console.log(`judge-tables.test.ts imported from ${Bun.resolveSync("../../src/server/review/judge", import.meta.dir)}`);
 
@@ -223,6 +223,25 @@ describe("the flow of the panel (judge-panel.md section 4)", () => {
   });
 });
 
+// docs/plans/judge-feedback.md section 4.7: the Tell Claude rows of the flow table. A follow-up is a fix run without a chain.
+describe("the flow of a follow-up", () => {
+  const done = chainView([stepRun(60, "judge", "completed", chainOf())], null);
+  const APPLY = { ...NO_BATCH, apply: [1] };
+  test("Ready and Done go to Fixing with one step, Rework; the end gives Ready or the state before", () => {
+    for (const rows of [[row("proposed", "fix")], [row("fixed", "fix")]]) {
+      expect(flowOf(done, rows, NO_BATCH, PICKS, { fixing: true })).toBe("fixing");
+      expect(chainSteps(done, "fixing", true)).toEqual([{ label: "Rework", current: true, done: false }]);
+    }
+    // Result with new edits, or a cut of a proposal: Ready. Kept or a cut on a committed fix: Done, as before.
+    expect(flowOf(done, [row("proposed", "fix")], APPLY, PICKS)).toBe("ready");
+    expect(flowOf(done, [row("fixed", "fix")], APPLY, PICKS)).toBe("ready");
+    expect(flowOf(done, [row("fixed", "fix")], NO_BATCH, PICKS)).toBe("done");
+    expect(flowOf(done, [row("fixed", "fix")], APPLY, PICKS, { applying: true })).toBe("applying");
+    // No chain: the state before is Idle.
+    expect(flowOf(null, [row("fixed", "fix")], NO_BATCH, PICKS)).toBe("idle");
+  });
+});
+
 // The rows of the item table. draft: the state has a reply draft.
 const DRAFT: Record<RowState, boolean> = {
   "not-judged": false,
@@ -261,25 +280,28 @@ const EVENTS: Record<string, RowEvent> = {
   orphaned: { kind: "orphaned" },
   resolved: { kind: "resolved" },
   again: { kind: "again" },
+  tell: { kind: "tell" },
+  kept: { kind: "kept" },
 };
 // One cell: the next state with its markers after "+", or "-" for no move. same: the state stays.
 const judged = { message: "same+stale", orphaned: "same+code" };
+const tell = { tell: "same+reworking" };
 const ROWS: Record<RowState, Partial<Record<keyof typeof EVENTS, string>>> = {
   "not-judged": { take: "judging", resolved: "resolved", again: "judging" },
   judging: { verdict: "scope", unjudged: "not-judged", edits: "proposed", note: "risk", resolved: "resolved" },
   valid: { ...judged, edits: "proposed", note: "risk", pushback: "wont", accept: "ready", resolved: "resolved+resolved-since" },
   partly: { ...judged, edits: "proposed", note: "risk", pushback: "wont", accept: "ready", resolved: "resolved+resolved-since" },
-  invalid: { ...judged, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
-  already: { ...judged, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
-  scope: { ...judged, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
+  invalid: { ...judged, ...tell, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
+  already: { ...judged, ...tell, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
+  scope: { ...judged, ...tell, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
   question: { ...judged, accept: "ready", resolved: "resolved+resolved-since" },
-  decision: { ...judged, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
-  unclear: { ...judged, accept: "ready", resolved: "resolved+resolved-since" },
-  risk: { ...judged, accept: "ready", resolved: "resolved+resolved-since" },
-  dropped: { ...judged, accept: "ready", resolved: "resolved+resolved-since" },
-  proposed: { ...judged, pushback: "wont", apply: "fixed+push", accept: "ready", resolved: "resolved+resolved-since" },
+  decision: { ...judged, ...tell, fix: "judging", accept: "ready", resolved: "resolved+resolved-since" },
+  unclear: { ...judged, ...tell, accept: "ready", resolved: "resolved+resolved-since" },
+  risk: { ...judged, ...tell, accept: "ready", resolved: "resolved+resolved-since" },
+  dropped: { ...judged, ...tell, accept: "ready", resolved: "resolved+resolved-since" },
+  proposed: { ...judged, ...tell, pushback: "wont", apply: "fixed+push", accept: "ready", resolved: "resolved+resolved-since" },
   wont: { ...judged, accept: "ready", resolved: "resolved+resolved-since" },
-  fixed: { ...judged, undo: "proposed", accept: "ready", resolved: "resolved+resolved-since" },
+  fixed: { ...judged, ...tell, undo: "proposed", accept: "ready", resolved: "resolved+resolved-since" },
   ready: { ...judged, post: "waiting", "post resolve": "resolved", resolved: "resolved+resolved-since" },
   waiting: { orphaned: "same+code", resolved: "resolved" },
   resolved: {},
@@ -308,6 +330,40 @@ describe("the item table (section 5)", () => {
     expect(rowNext({ state: "proposed", draft: true, markers: ["code", "push"] }, { kind: "again" })?.markers).toEqual(["push"]);
     expect(rowNext({ state: "fixed", draft: true, markers: ["push"] }, { kind: "undo" })?.markers).toEqual([]);
     expect(rowNext({ state: "valid", draft: true, markers: ["stale"] }, { kind: "message" })?.markers).toEqual(["stale"]);
+  });
+  // docs/plans/judge-feedback.md section 4.7.
+  const TELLS = ["invalid", "already", "scope", "decision", "unclear", "risk", "dropped", "proposed", "fixed"] as const;
+  const at = (state: RowState, ...markers: Row["markers"]): Row => ({ state, draft: true, markers });
+  test("tell applies in exactly nine states", () => {
+    expect(ROW_STATES.filter((s) => rowNext(at(s), { kind: "tell" })).sort()).toEqual([...TELLS].sort());
+    for (const s of ROW_STATES) for (const m of ["stale", "reworking"] as const) expect(rowNext(at(s, m), { kind: "tell" })).toBeNull();
+    // Code changed and Follow-up proposed do not stop it.
+    expect(rowNext(at("fixed", "followup"), { kind: "tell" })?.markers).toEqual(["followup", "reworking"]);
+    expect(rowNext(at("invalid", "code"), { kind: "tell" })?.markers).toEqual(["code", "reworking"]);
+  });
+  test("the end of a follow-up: kept keeps the state, new edits replace a free result, and Fixed in X stays", () => {
+    for (const s of ROW_STATES) {
+      expect(rowNext(at(s, "reworking"), { kind: "kept" })).toEqual(at(s));
+      expect(rowNext(at(s), { kind: "kept" })).toBeNull();
+    }
+    for (const s of TELLS) {
+      const edits = rowNext(at(s, "code", "reworking"), { kind: "edits" });
+      const none = rowNext(at(s, "code", "reworking"), { kind: "note", why: "scope" });
+      expect(edits).toEqual(s === "fixed" ? at("fixed", "code", "followup") : at("proposed", "code"));
+      expect(none).toEqual(s === "fixed" ? at("fixed", "code") : at("scope", "code"));
+    }
+    // A second follow-up on a free one keeps the marker one time.
+    expect(rowNext(at("fixed", "followup", "reworking"), { kind: "edits" })).toEqual(at("fixed", "followup"));
+  });
+  test("Apply on top and the two Undo rows: Fixed in X and Y, then Fixed in X with the follow-up, then Fix proposed", () => {
+    const x = at("fixed", "followup");
+    const y = rowNext(x, { kind: "apply" });
+    expect(y).toEqual({ ...at("fixed", "push"), commits: 2 });
+    expect(rowNext(y as Row, { kind: "apply" })).toBeNull();
+    const back = rowNext(y as Row, { kind: "undo" });
+    expect(back).toEqual({ ...x, commits: 1 });
+    expect(rowNext(back as Row, { kind: "undo" })).toMatchObject({ state: "proposed", markers: [] });
+    for (const s of ["proposed", "fixed"] as const) expect(rowNext(at(s, "followup", "reworking"), { kind: "apply" })).toBeNull();
   });
   test("each verdict and each note why gives its own state", () => {
     for (const v of VERDICTS)

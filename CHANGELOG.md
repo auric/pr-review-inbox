@@ -24,6 +24,9 @@
 - Your pull requests: "Judge comments" replaces the Fix button. One click judges the reviewer comments, then proposes fixes for the valid ones. The Verdicts screen shows each verdict with its reason and checked quote, and you pick Fix, Push back, or Reply only per comment. Nothing posts before your confirm.
 - The run log and the Judge comments panel no longer cover the page. The page gets narrower beside them.
 - Judge comments shows its progress: the step, the tool calls, the time, the call that runs now, Log, and Cancel. The strip shows in the panel, and in the bottom bar while the panel is closed. It comes back after a reload or a switch to another pull request. When verdicts wait for you, the bottom bar shows them.
+- "Tell Claude…" on a proposed fix, a fix commit, or a comment without a fix: say what does not work, and paste build or test output if you have it. Claude checks your message against the code. It proposes new edits, or keeps its fix and shows the evidence. "Change it anyway" asks for the change despite that evidence. The button is on the fix card and on each row of the Judge comments panel. "Something does not work…" in the panel sends one message about all fixes.
+- New edits for a fix that you committed go into a second commit on top. The thread then reads "Fixed in X and Y". Undo removes the newest commit only.
+- The fix card, the panel row, and the thread history show your messages about a fix and each answer. A failed run keeps the earlier fix, and "Send again" repeats your message.
 - Judge comments: Esc in "Why not fix it?" leaves the field and keeps its text. The next Esc closes the panel.
 - Ask your session: a session run and the fix run of its Apply now name their profile in the run line and the run log.
 - Review profiles: the switch Git history is removed. Line history and the default git tools still let Claude read the history of any line.

@@ -16,6 +16,7 @@ import {
   cardHead,
   cardKey,
   commitText,
+  conversation,
   defaultMessage,
   fetchCommands,
   findingFixWhy,
@@ -30,6 +31,7 @@ import {
   leftOutText,
   noteDraft,
   outcomeText,
+  outputTail,
   selection,
   threadFixWhy,
   WHY,
@@ -381,29 +383,51 @@ describe("Fix list", () => {
 
 describe("selection per run", () => {
   const f = fix(1, { edits: [edit(1, 100), edit(2, 100), edit(3, 200)] });
+  const later = fix(2, { edits: [edit(9, 900)] });
 
   test("the newest run starts ticked, an older run starts unticked", () => {
-    expect(selection(f, true, new Map())).toEqual({ edits: [1, 2, 3], threads: [100, 200], findings: [], first: thread(100) });
-    expect(selection(f, false, new Map())).toEqual({ edits: [], threads: [], findings: [], first: null });
+    expect(selection([f], f, new Map())).toEqual({ edits: [1, 2, 3], threads: [100, 200], findings: [], first: thread(100) });
+    expect(selection([later, f], f, new Map())).toEqual({ edits: [], threads: [], findings: [], first: null });
   });
 
   test("an untick removes the edit; the comment count follows the ticked edits", () => {
-    expect(selection(f, true, new Map([[3, false]]))).toEqual({ edits: [1, 2], threads: [100], findings: [], first: thread(100) });
-    expect(selection(f, false, new Map([[3, true]]))).toEqual({ edits: [3], threads: [200], findings: [], first: thread(200) });
+    expect(selection([f], f, new Map([[3, false]]))).toEqual({ edits: [1, 2], threads: [100], findings: [], first: thread(100) });
+    expect(selection([later, f], f, new Map([[3, true]]))).toEqual({ edits: [3], threads: [200], findings: [], first: thread(200) });
   });
 
   test("threads and findings in one run: each kind counts apart, and first is the target of the first ticked edit", () => {
     const mixed = fix(1, { edits: [findingEdit(1, 12), edit(2, 100), findingEdit(3, 12), findingEdit(4, 13)] });
-    expect(selection(mixed, true, new Map())).toEqual({ edits: [1, 2, 3, 4], threads: [100], findings: [12, 13], first: found(12) });
-    expect(selection(mixed, true, new Map([[1, false]])).first).toEqual(thread(100));
+    expect(selection([mixed], mixed, new Map())).toEqual({ edits: [1, 2, 3, 4], threads: [100], findings: [12, 13], first: found(12) });
+    expect(selection([mixed], mixed, new Map([[1, false]])).first).toEqual(thread(100));
   });
 
   test("a committed or staged edit leaves the selection; an undone commit frees it", () => {
     const held = { ...f, commits: [commit(1, [1]), commit(2, [3], { state: "staged" })] };
     expect(freeEdits(held).map((e) => e.id)).toEqual([2]);
-    expect(selection(held, true, new Map())).toEqual({ edits: [2], threads: [100], findings: [], first: thread(100) });
+    expect(selection([held], held, new Map())).toEqual({ edits: [2], threads: [100], findings: [], first: thread(100) });
     const undone = { ...f, commits: [commit(1, [1, 2, 3], { state: "undone" })] };
-    expect(selection(undone, true, new Map()).edits).toEqual([1, 2, 3]);
+    expect(selection([undone], undone, new Map()).edits).toEqual([1, 2, 3]);
+  });
+
+  // docs/plans/judge-feedback.md section 4.7.
+  const tell = { text: "It fails.", output: 0, threads: [100], findings: [], anyway: false };
+  test("a follow-up replaces the edits of the points that it answers; the other proposals stay ticked", () => {
+    const more = fix(2, { run: run(2, { tell }), edits: [edit(9, 100)] });
+    expect(selection([more, f], f, new Map([[1, true]])).edits).toEqual([3]);
+    expect(selection([more, f], more, new Map()).edits).toEqual([9]);
+    const kept = fix(2, {
+      run: run(2, { tell }),
+      threads: [{ thread: 100, fixed: false, reason: "R", why: null, reply: "", kept: true, answer: "A" }],
+    });
+    expect(selection([kept, f], f, new Map()).edits).toEqual([1, 2, 3]);
+  });
+  test("Apply leaves out the points that a run reworks, and the follow-up edits on an undone commit", () => {
+    expect(selection([f], f, new Map(), tell).edits).toEqual([3]);
+    const more = fix(2, { run: run(2, { tell }), base: 1, edits: [edit(9, 100)] });
+    const at = (state: FixCommitDto["state"]) => ({ ...f, commits: [commit(1, [1, 2], { state })] });
+    expect(selection([more, at("committed")], more, new Map()).edits).toEqual([9]);
+    expect(selection([more, at("undone")], more, new Map([[9, true]])).edits).toEqual([]);
+    expect(selection([more, at("undone")], at("undone"), new Map()).edits).toEqual([1, 2, 3]);
   });
 
   test("the bar text", () => {
@@ -484,6 +508,38 @@ describe("commit state", () => {
     );
     expect(commitText(commit(1, [1], { state: "staged", commit: null, short: null }))).toContain("Fix the problem, then commit");
     expect(commitText(commit(1, [1], { state: "undone" }))).toBe("You undid the fix commit eeeeeee.");
+  });
+});
+
+describe("the conversation of Tell Claude", () => {
+  const tell = (text: string, o = {}) => ({ text, output: 0, threads: [100], findings: [12], anyway: false, ...o });
+  test("one turn per follow-up, oldest first, for a thread and for a finding: edits, kept, no fix, no answer, running", () => {
+    const n = { fixed: false, reason: "R", why: null, reply: "" };
+    const list = [
+      fix(7, { run: run(7, { status: "running", tell: tell("G") }) }),
+      fix(6, { run: run(6, { status: "failed", errorText: "The run took too long.", tell: tell("F") }) }),
+      fix(5, { run: run(5, { tell: tell("E", { threads: [200] }) }) }),
+      fix(4, { run: run(4, { tell: tell("D", { anyway: true }) }), threads: [{ ...n, thread: 100, why: "scope" }] }),
+      fix(3, { run: run(3, { tell: tell("C", { output: 5 }) }), threads: [{ ...n, thread: 100, kept: true, answer: "A" }] }),
+      fix(2, { run: run(2, { tell: tell("B") }), threads: [{ ...n, thread: 100, fixed: true, answer: "Moved." }], edits: [edit(1, 100)] }),
+      fix(1, { edits: [edit(2, 100)] }),
+    ];
+    expect(conversation(list, thread(100)).map((t) => [t.text, t.kind, t.said])).toEqual([
+      ["B", "edits", "1 new edit"],
+      ["C", "kept", "kept its fix"],
+      ["D", "note", "Out of scope"],
+      ["F", "lost", "No answer: The run took too long."],
+      ["G", "running", "Reworking…"],
+    ]);
+    expect(conversation(list, thread(100))[1]).toMatchObject({ run: 3, output: 5, answer: "A", anyway: false });
+    expect(conversation(list, found(12)).map((t) => t.kind)).toEqual(["lost", "lost", "lost", "lost", "lost", "running"]);
+    expect(conversation(undefined, thread(100))).toEqual([]);
+  });
+  test("the pasted output keeps its last 32 KB and never splits a character", () => {
+    expect(outputTail("short")).toBe("short");
+    const cut = outputTail(`HEAD${"é".repeat(16_384)}x`);
+    expect(new TextEncoder().encode(cut).length).toBe(32 * 1024 - 1);
+    expect(cut).toBe(`${"é".repeat(16_383)}x`);
   });
 });
 
@@ -671,7 +727,7 @@ describe("fix outcome", () => {
       edits: [edit(1, 100), edit(2, 200), findingEdit(3, 12)],
     });
     expect(freeEdits(f).map((e) => e.id)).toEqual([2, 3]);
-    expect(selection(f, true, new Map([[1, true]]))).toEqual({ edits: [2, 3], threads: [200], findings: [12], first: thread(200) });
+    expect(selection([f], f, new Map([[1, true]]))).toEqual({ edits: [2, 3], threads: [200], findings: [12], first: thread(200) });
     const declinedFinding = { ...f, threads: [note({ finding: 12, fixed: true, declined: { reason: "No." } })] };
     expect(freeEdits(declinedFinding).map((e) => e.id)).toEqual([1, 2]);
   });

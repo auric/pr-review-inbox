@@ -28,9 +28,10 @@ import { type FixCommitDto, type FixEditDto, MAX_NOTE, type MetaDto, type Review
 import { Rows } from "../diff/FileDiff";
 import { type PromptCopy, PromptNote, Text } from "../pr/Thread";
 import { AiAvatar, Inline } from "../review/Drafts";
-import { RUN_TEXT } from "../review/model";
+import { plural, RUN_TEXT } from "../review/model";
 import { type Hints, HintTrigger } from "../shell/Hint";
-import { cardHead, cardKey, commitText, type FixState, type FixTarget, fetchCommands } from "./model";
+import { cardHead, cardKey, commitText, type FixState, type FixTarget, fetchCommands, type TellTurn } from "./model";
+import { Conversation, Tell, type TellActs } from "./Tell";
 
 export type FixCtx = {
   meta: MetaDto;
@@ -49,6 +50,7 @@ export type FixCtx = {
   onPrompt: (thread: number) => Promise<PromptCopy | null>;
   // Moves the focus to the reply draft card of this review item.
   onDraft: (item: number) => void;
+  tell: TellActs;
 };
 
 const icon = "size-[15px] shrink-0";
@@ -149,11 +151,12 @@ function Edit({ e, ticked, free, ctx }: { e: FixEditDto; ticked: boolean; free: 
   );
 }
 
-function Commit({ c, target, busy, ctx }: { c: FixCommitDto; target: FixTarget; busy: boolean; ctx: FixCtx }) {
+// top: no commit of this card is on top of it. The server refuses the undo of a commit below another one.
+function Commit({ c, target, busy, top, ctx }: { c: FixCommitDto; target: FixTarget; busy: boolean; top: boolean; ctx: FixCtx }) {
   const staged = c.state === "staged";
   const text = commitText(c);
   return (
-    <div id={`fxc-${cardKey(target)}`} tabIndex={-1} className="rl-indent mt-2.5 grid scroll-mt-3 gap-1.5 rounded">
+    <div id={top ? `fxc-${cardKey(target)}` : undefined} tabIndex={-1} className="rl-indent mt-2.5 grid scroll-mt-3 gap-1.5 rounded">
       <p key={`${c.id}:${c.state}`} className="rl-fade m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm">
         {staged ? (
           <Err>{text}</Err>
@@ -163,14 +166,16 @@ function Commit({ c, target, busy, ctx }: { c: FixCommitDto; target: FixTarget; 
             <span>{text}</span>
           </span>
         )}
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => ctx.onUndo(c, target)}>
-          {busy ? (
-            <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin" />
-          ) : (
-            <Undo2 aria-hidden data-icon="inline-start" />
-          )}
-          Undo
-        </Button>
+        {top && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => ctx.onUndo(c, target)}>
+            {busy ? (
+              <LoaderCircle aria-hidden data-icon="inline-start" className="animate-spin" />
+            ) : (
+              <Undo2 aria-hidden data-icon="inline-start" />
+            )}
+            Undo
+          </Button>
+        )}
       </p>
       {c.fetch && <FetchCommands fetch={c.fetch} ctx={ctx} />}
     </div>
@@ -258,6 +263,7 @@ export function DeclineField(props: {
 
 // target: the thread or the finding of the card. ticks: the checkbox state of each free edit. busy: an undo of the commit of this card,
 // or a decline or its undo, is out. draft: the reply draft that the note made (noteDraft). undecline: Undo of the decline can run.
+// turns: the conversation about the fix. reworking: a follow-up runs for the target now. tellable: the server takes a follow-up for it.
 export const FixCard = memo(function FixCard(props: {
   state: FixState;
   target: FixTarget;
@@ -265,6 +271,9 @@ export const FixCard = memo(function FixCard(props: {
   busy: boolean;
   draft: ReviewItemDto | null;
   undecline: boolean;
+  turns: TellTurn[];
+  reworking: boolean;
+  tellable: boolean;
   ctx: FixCtx;
 }) {
   const { state: s, target, ctx } = props;
@@ -310,15 +319,19 @@ export const FixCard = memo(function FixCard(props: {
       </p>
     );
   }
-  const { fix, note, edits, commit, newest } = s;
+  const { fix, note, edits, commit, newest, earlier } = s;
   const held = new Set(fix.commits.filter((c) => c.state !== "undone").flatMap((c) => c.edits));
   const declined = note?.declined;
   const why = declined ? null : (note?.why ?? null);
-  const head = cardHead(edits.length, note);
+  // Free edits on top of a commit (docs/plans/judge-feedback.md section 4.7).
+  const followup = edits.length > 0 && !commit && !declined && !why && earlier.length > 0;
+  const head = followup ? `Follow-up proposed, ${plural(edits.length, "edit")}` : cardHead(edits.length, note);
   // decision and risk: the user chooses. The note reply names the options or the risk, and no reply draft holds it.
   const choose = why === "decision" || why === "risk";
   // Plan: the decline route refuses a fix that a commit holds.
-  const proposal = edits.length > 0 && !commit && !declined;
+  const proposal = edits.length > 0 && !commit && !declined && !earlier.length;
+  const can = props.tellable && !props.reworking && !declined && !!note;
+  const commits = commit ? [...earlier, commit] : earlier;
   const draft = props.draft && (props.draft.status === "new" || props.draft.status === "accepted") ? props.draft : null;
   const drops = why === "dropped" ? (note?.drops ?? []) : [];
   // session-consult.md part D: the fix run of a session import. Its log is the log of the session run.
@@ -351,13 +364,13 @@ export const FixCard = memo(function FixCard(props: {
         Undo
       </Button>
     ),
-    choose && (
+    choose && !props.reworking && (
       <Button key="anyway" size="sm" variant="outline" onClick={() => ctx.onAgain(target, true)}>
         <Wrench aria-hidden data-icon="inline-start" />
         Fix anyway
       </Button>
     ),
-    why === "dropped" && (
+    why === "dropped" && !props.reworking && (
       <Button key="again" size="sm" variant="outline" onClick={() => ctx.onAgain(target)}>
         <Wrench aria-hidden data-icon="inline-start" />
         Fix again
@@ -369,7 +382,7 @@ export const FixCard = memo(function FixCard(props: {
         Copy prompt
       </Button>
     ),
-    (choose || proposal) && (
+    (choose || proposal) && !props.reworking && (
       <Button
         key="dont"
         ref={opener}
@@ -382,6 +395,9 @@ export const FixCard = memo(function FixCard(props: {
         <Ban aria-hidden data-icon="inline-start" />
         Don't fix…
       </Button>
+    ),
+    can && (
+      <Tell key="tell" id={`fxt-${key}`} k={key} targets={[target]} label={`Tell ${short}…`} button={`Tell ${short}`} acts={ctx.tell} />
     ),
   ].filter(Boolean);
   return (
@@ -430,10 +446,25 @@ export const FixCard = memo(function FixCard(props: {
         </ul>
       )}
       {!declined && edits.map((e) => <Edit key={e.id} e={e} free={!held.has(e.id)} ticked={props.ticks.get(e.id) ?? newest} ctx={ctx} />)}
-      {commit && <Commit c={commit} target={target} busy={props.busy} ctx={ctx} />}
+      {commits.map((c, i) => (
+        <Commit key={c.id} c={c} target={target} busy={props.busy} top={i === commits.length - 1} ctx={ctx} />
+      ))}
+      {props.reworking && (
+        <p className="rl-indent m-0 mt-2.5 flex items-center gap-2 text-sm text-ink-2">
+          <LoaderCircle aria-hidden className={cn(icon, "animate-spin motion-reduce:animate-none")} />
+          Reworking…
+        </p>
+      )}
+      <Conversation
+        turns={props.turns.filter((t) => t.kind !== "running")}
+        target={target}
+        can={can}
+        acts={ctx.tell}
+        className="rl-indent mt-2.5"
+      />
       {actions.length > 0 && <div className="rl-indent mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">{actions}</div>}
       {next && <PromptNote id={`fxp-${key}`} r={next} className="rl-indent" />}
-      {asking && (choose || proposal) && (
+      {asking && (choose || proposal) && !props.reworking && (
         <div id={`fxd-${key}`}>
           <DeclineField
             id={`fxd-${key}-reason`}

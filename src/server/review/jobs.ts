@@ -1677,8 +1677,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
               }),
               ...(j.base && { unpushed: j.base.commits.map((c) => c.short) }),
             }),
-            schema: fixJsonSchema(proof, !!j.tell),
-            main: fixAgent(profile, context, !!j.tell),
+            schema: fixJsonSchema(proof, !!j.tell, j.anyway),
+            main: fixAgent(profile, context, !!j.tell, j.anyway),
           }
         : question !== null
           ? {

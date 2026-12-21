@@ -208,6 +208,7 @@ export function useReview(
     focusAfter,
     onLog: (id) => openLog(null, false, id),
     slotTaken: st.slotTaken,
+    refused: st.refused,
     show: o.show,
     showFindings: tr.showFindings,
     onConsult: () => onConsult.current(),

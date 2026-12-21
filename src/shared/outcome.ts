@@ -101,35 +101,76 @@ export const names = (x: { thread?: number; finding?: number }, t: FixTarget) =>
 
 export type FixNote = FixDto["threads"][number];
 
-// The fix run that this page started, with its threads and findings.
-export type Asked = { run: number; threads: number[]; findings: number[] };
+// The fix run that this page started, with its threads and findings. tell: a follow-up ("Tell Claude"). The earlier result stays on the
+// card while it runs and after a failure (docs/plans/judge-feedback.md section 4.7).
+export type Asked = { run: number; threads: number[]; findings: number[]; tell?: true };
 
 // running: a fix run that this page started for the target runs now. failed: that run failed or was cancelled.
 // none: that run ended without a note or an edit for the target. done: the newest run with a note or an edit for the target.
-// commit: the newest commit of that run that holds an edit of the target and is not undone.
+// commit: the newest commit of that run that holds an edit of the target and is not undone. earlier: the live commits of older runs that
+// the result builds on, oldest first. newest: no newer run replaces the proposals of this one.
 export type FixState =
   | { kind: "running" }
   | { kind: "failed"; run: RunDto }
   | { kind: "none"; run: RunDto }
-  | { kind: "done"; fix: FixDto; newest: boolean; note: FixNote | null; edits: FixEditDto[]; commit: FixCommitDto | null };
+  | {
+      kind: "done";
+      fix: FixDto;
+      newest: boolean;
+      note: FixNote | null;
+      edits: FixEditDto[];
+      commit: FixCommitDto | null;
+      earlier: FixCommitDto[];
+    };
+
+// The edits of a run that read an unpushed fix commit fit only on top of that commit. After its Undo, the result of the run leaves.
+const hasBase = (list: FixDto[], f: FixDto) =>
+  f.base === undefined || list.some((x) => x.commits.some((c) => c.id === f.base && c.state !== "undone"));
+// A run gives a result for a point with an edit, or with a note that is not kept. A kept note leaves the earlier result in place.
+const touches = (f: FixDto, t: FixTarget) => f.threads.some((n) => !n.kept && names(n, t)) || f.edits.some((e) => names(e, t));
+
+// The targets of a follow-up run.
+export const tells = (tell: RunDto["tell"] | null | undefined, t: FixTarget) =>
+  !!tell && (t.kind === "thread" ? tell.threads : tell.findings).includes(t.id);
+
+// null: the edits of the run for the target are gone, because a follow-up replaced them or their base is undone. newest: a plain newer run
+// makes older proposals wait for a tick. A follow-up does so only for its own points.
+export function standing(list: FixDto[], f: FixDto, target: FixTarget): { newest: boolean } | null {
+  if (!hasBase(list, f)) return null;
+  const i = list.indexOf(f);
+  const newer = (i < 0 ? [] : list.slice(0, i)).filter((x) => hasBase(list, x));
+  if (newer.some((x) => x.run.tell && touches(x, target))) return null;
+  return { newest: newer.every((x) => x.run.tell) };
+}
 
 // fixes: GET /api/prs/:id/fixes, newest first.
 export function fixState(fixes: FixDto[] | undefined, target: FixTarget, asked: Asked | null): FixState | null {
   const list = fixes ?? [];
-  const touches = (f: FixDto) => f.threads.some((n) => names(n, target)) || f.edits.some((e) => names(e, target));
-  if (asked && (target.kind === "thread" ? asked.threads : asked.findings).includes(target.id)) {
+  if (asked && !asked.tell && (target.kind === "thread" ? asked.threads : asked.findings).includes(target.id)) {
     const own = list.find((f) => f.run.id === asked.run);
     if (!own || own.run.status === "running") return { kind: "running" };
     if (own.run.status === "failed" || own.run.status === "cancelled") return { kind: "failed", run: own.run };
-    if (!touches(own)) return { kind: "none", run: own.run };
+    if (!touches(own, target)) return { kind: "none", run: own.run };
   }
-  const i = list.findIndex(touches);
-  const fix = list[i];
+  const fix = list.find((f) => hasBase(list, f) && touches(f, target));
   if (!fix) return null;
   const edits = fix.edits.filter((e) => names(e, target));
-  const ids = new Set(edits.map((e) => e.id));
-  const commit = fix.commits.find((c) => c.state !== "undone" && c.edits.some((id) => ids.has(id))) ?? null;
-  return { kind: "done", fix, newest: i === 0, note: fix.threads.find((n) => names(n, target)) ?? null, edits, commit };
+  const liveCommits = (f: FixDto) => {
+    const ids = new Set(f.edits.filter((e) => names(e, target)).map((e) => e.id));
+    return f.commits.filter((c) => c.state !== "undone" && c.edits.some((id) => ids.has(id)));
+  };
+  // A plain run that read the head of the pull request starts a new result.
+  const onTop = !!fix.run.tell || fix.base !== undefined;
+  const older = onTop ? list.slice(list.indexOf(fix) + 1) : [];
+  return {
+    kind: "done",
+    fix,
+    newest: standing(list, fix, target)?.newest ?? false,
+    note: fix.threads.find((n) => names(n, target)) ?? null,
+    edits,
+    commit: liveCommits(fix)[0] ?? null,
+    earlier: older.flatMap(liveCommits).sort((a, b) => a.id - b.id),
+  };
 }
 
 // docs/plans/thread-outcome.md: the label of a fix card for each why of a note without a fix.
@@ -170,8 +211,9 @@ export type OutcomeKind =
   | "resolved";
 
 // stale, resolved-since, code: the out-of-date, resolved-since, and code-changed rules of shared/stale.ts. push: the "Fixed in" commit
-// is not on the PR yet. revision: a revision of your draft waits for Use revision or Keep mine.
-export type Marker = "stale" | "resolved-since" | "code" | "push" | "revision";
+// is not on the PR yet. revision: a revision of your draft waits for Use revision or Keep mine. followup: a fix commit exists, and free
+// edits on top of it wait for Apply. reworking: a follow-up run has the row now; only the rows of Judge comments get it.
+export type Marker = "stale" | "resolved-since" | "code" | "push" | "revision" | "followup" | "reworking";
 
 export const MARKER: Record<Marker, string> = {
   stale: "Out of date",
@@ -179,6 +221,8 @@ export const MARKER: Record<Marker, string> = {
   code: "Code changed",
   push: "Waiting for push",
   revision: "Revision waiting",
+  followup: "Follow-up proposed",
+  reworking: "Reworking…",
 };
 
 // label: the outcome in words. commit: the short hash after the label, or null. detail: the text after "label: ", or null.
@@ -268,6 +312,19 @@ function freeOf(done: Done | null, ticks: ReadonlyMap<number, boolean>): { free:
   return { free, ticked: free.filter((e) => ticks.get(e.id) ?? done.newest) };
 }
 
+// The live commits that hold the fix of the target, as in the draft of fix-routes.ts: "X", or "X and Y" with a commit on top. free: how many
+// edits of the result no commit holds. all: the commits hold the whole fix. A commit of an earlier run holds it already, so free edits on
+// top are followup. A plain run that read the commit and gives no fix has its own say. A follow-up without edits never changes "Fixed in".
+export function fixedIn(done: Done, free: number): { commit: string; all: boolean; followup: boolean } | null {
+  const own = done.commit?.state === "committed" ? done.commit : null;
+  const earlier = done.earlier.filter((c) => c.state === "committed");
+  const onTop = earlier.length > 0 && (!!own || free > 0 || !!done.fix.run.tell);
+  if (!own && !onTop) return null;
+  const hash = (c: FixCommitDto) => c.short ?? shortHash(c.commit ?? "");
+  const commit = [...(onTop ? [earlier.map(hash).join(", ")] : []), ...(own ? [hash(own)] : [])].join(" and ");
+  return { commit, all: onTop || free === 0, followup: onTop && free > 0 };
+}
+
 const doneOf = (fixes: FixDto[] | undefined, target: FixTarget) => {
   const s = fixState(fixes, target, null);
   return s?.kind === "done" ? s : null;
@@ -286,7 +343,7 @@ export function threadOutcome(i: OutcomeInput): { outcome: Outcome; conflict: Co
   const done = doneOf(i.fixes, { kind: "thread", id: t.id });
   const note = done?.note ?? null;
   const { free, ticked } = freeOf(done, i.ticks);
-  const committed = done?.commit?.state === "committed" ? done.commit : null;
+  const committed = done && fixedIn(done, free.length);
   const reasons =
     cur && p
       ? staleReasons(
@@ -303,15 +360,13 @@ export function threadOutcome(i: OutcomeInput): { outcome: Outcome; conflict: Co
     if (t.turn === "resolved" && !live) return { kind: "resolved", label: "Resolved" };
     if (note?.declined) return { kind: "wont", label: "Won't fix", detail: snippet(note.declined.reason, 120) || null };
     if (live && p?.declined) return { kind: "wont", label: "Won't fix", detail: wontReason(snippet(live.body, 120)) };
-    if (done && committed) {
-      // BRIEF "Fixed in" text: the commits of the run that are not undone hold every edit of the thread, or only a part.
-      const all = free.length === 0;
+    // BRIEF "Fixed in" text: the commits of the run that are not undone hold every edit of the thread, or only a part.
+    if (committed)
       return {
-        kind: all ? "fixed" : "partly",
-        label: all ? "Fixed in" : "Partly fixed in",
-        commit: committed.short ?? shortHash(committed.commit ?? ""),
+        kind: committed.all ? "fixed" : "partly",
+        label: committed.all ? "Fixed in" : "Partly fixed in",
+        commit: committed.commit,
       };
-    }
     if (live && p?.fix) return { kind: "fixed", label: "Fixed in", commit: shortHash(p.fix.commit) };
     if (live && (live.status === "accepted" || live.edited || p?.origin === "user")) return fromDraft(live, nofix, i.author);
     if (done) {
@@ -332,6 +387,7 @@ export function threadOutcome(i: OutcomeInput): { outcome: Outcome; conflict: Co
   if (shown && reasons.includes("code-changed")) markers.push("code");
   if (live && p?.fix && fixWaiting(p, i.commits, i.fixes)) markers.push("push");
   if (live?.revised) markers.push("revision");
+  if (committed?.followup && base.commit === committed.commit) markers.push("followup");
 
   // drafts.ts writer priority: Draft replies replaces only an open, untouched draft of a reply, review, session, or resolve writer, and
   // a draft that a reply run discarded as "No reply needed" or that you kept open. It revises an open draft that you edited or accepted, unless a waiting
@@ -478,10 +534,13 @@ export const ROW_STATES = [
   "resolved",
 ] as const;
 export type RowState = (typeof ROW_STATES)[number];
-// draft: the row has a reply draft. markers: stale (Out of date), code (Code changed), resolved-since, push (Waiting for push).
-export type Row = { state: RowState; draft: boolean; markers: Marker[] };
+// draft: the row has a reply draft. markers: stale (Out of date), code (Code changed), resolved-since, push (Waiting for push),
+// followup (Follow-up proposed), reworking (Reworking…). commits: the live fix commits of a fixed row; absent means one.
+export type Row = { state: RowState; draft: boolean; markers: Marker[]; commits?: number };
 // take: a run takes the row. verdict: the judge step gives a verdict. unjudged: no verdict after the second pass, a cut, or Cancel.
 // edits: the fix step gives edits. note: the fix step gives a no-fix note. post: the post confirm, with the resolve tick or not.
+// tell: a follow-up run takes the row (docs/plans/judge-feedback.md section 4.7). It ends with edits, note, or kept. kept: the earlier fix
+// stays, or the run gave no answer (cut, failure, Cancel, restart).
 // orphaned: the head moved and the anchor is orphaned. resolved: another person resolves the thread.
 export type RowEvent =
   | { kind: "take" }
@@ -498,17 +557,23 @@ export type RowEvent =
   | { kind: "message" }
   | { kind: "orphaned" }
   | { kind: "resolved" }
-  | { kind: "again" };
+  | { kind: "again" }
+  | { kind: "tell" }
+  | { kind: "kept" };
 
 // JUDGED: the judged states before the post. A posted reply (waiting) still gets Code changed, as the table names no post there.
 const JUDGED: readonly RowState[] = [...VERDICTS, "unclear", "risk", "dropped", "proposed", "wont", "fixed", "ready"];
 const ANCHORED: readonly RowState[] = [...JUDGED, "waiting"];
+const TELLABLE: readonly RowState[] = ["proposed", "fixed", "invalid", "already", "scope", "decision", "unclear", "risk", "dropped"];
 const mark = (r: Row, m: Marker): Row => (r.markers.includes(m) ? r : { ...r, markers: [...r.markers, m] });
 
 // The next row, or null when the event does not apply in that state.
 export function rowNext(r: Row, e: RowEvent): Row | null {
   const to = (state: RowState, patch: Partial<Row> = {}): Row => ({ ...r, state, ...patch });
   const s = r.state;
+  const without = (...ms: Marker[]) => r.markers.filter((m) => !ms.includes(m));
+  const reworking = r.markers.includes("reworking");
+  const followup = r.markers.includes("followup");
   switch (e.kind) {
     case "take":
       return s === "not-judged" ? to("judging") : null;
@@ -517,17 +582,26 @@ export function rowNext(r: Row, e: RowEvent): Row | null {
     case "unjudged":
       return s === "judging" ? to("not-judged") : null;
     case "edits":
+      if (reworking)
+        return s === "fixed"
+          ? mark({ ...r, markers: without("reworking") }, "followup")
+          : to("proposed", { markers: without("reworking") });
       return s === "valid" || s === "partly" || s === "judging" ? to("proposed") : null;
     case "note":
+      if (reworking)
+        return s === "fixed" ? { ...r, markers: without("reworking") } : to(e.why, { draft: true, markers: without("reworking") });
       return s === "valid" || s === "partly" || s === "judging" ? to(e.why, { draft: true }) : null;
     case "pushback":
       return s === "valid" || s === "partly" || s === "proposed" ? to("wont", { draft: true }) : null;
     case "fix":
       return s === "invalid" || s === "already" || s === "scope" || s === "decision" ? to("judging") : null;
     case "apply":
-      return s === "proposed" ? to("fixed", { markers: [...r.markers.filter((m) => m !== "push"), "push"] }) : null;
+      if (reworking || (s !== "proposed" && !(s === "fixed" && followup))) return null;
+      return to("fixed", { markers: [...without("push", "followup"), "push"], ...(s === "fixed" && { commits: (r.commits ?? 1) + 1 }) });
     case "undo":
-      return s === "fixed" ? to("proposed", { markers: r.markers.filter((m) => m !== "push") }) : null;
+      if (s !== "fixed") return null;
+      if ((r.commits ?? 1) > 1) return mark({ ...r, commits: (r.commits ?? 1) - 1, markers: without("push", "followup") }, "followup");
+      return to("proposed", { commits: undefined, markers: without("push", "followup") });
     case "accept":
       return r.draft && s !== "ready" ? to("ready") : null;
     case "post":
@@ -540,7 +614,11 @@ export function rowNext(r: Row, e: RowEvent): Row | null {
       return s === "resolved" ? null : r.draft ? mark(to("resolved"), "resolved-since") : to("resolved");
     case "again":
       return s === "not-judged" || r.markers.includes("stale") || r.markers.includes("code")
-        ? to("judging", { markers: r.markers.filter((m) => m !== "stale" && m !== "code") })
+        ? to("judging", { markers: without("stale", "code") })
         : null;
+    case "tell":
+      return TELLABLE.includes(s) && !reworking && !r.markers.includes("stale") ? mark(r, "reworking") : null;
+    case "kept":
+      return reworking ? { ...r, markers: without("reworking") } : null;
   }
 }

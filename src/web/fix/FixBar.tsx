@@ -14,7 +14,7 @@ import { copyText } from "@/lib/clipboard";
 import { useFocusBack } from "@/lib/focus";
 import { MAX_CONSULT_ENTRIES } from "../../shared/consult";
 import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict, RunDto } from "../../shared/dto";
-import type { Choice } from "../../shared/outcome";
+import { type Choice, tells } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { savePicked, useSessions, useStartSession } from "../consult/data";
 import type { PromptCopy } from "../pr/Thread";
@@ -51,17 +51,20 @@ import {
   type Asked,
   applyText,
   cardKey,
+  chosenEdits,
+  conversation,
   type FixTarget,
   findingFixWhy,
+  fixable,
   fixReason,
   fixState,
   fixTargets,
-  freeEdits,
   noteDraft,
   OWN_ONLY,
   selection,
   threadFixWhy,
 } from "./model";
+import type { TellActs } from "./Tell";
 import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter } from "./Verdicts";
 
 const icon = "size-[15px] shrink-0";
@@ -106,29 +109,46 @@ const NO_TICKS: ReadonlySet<string> = new Set();
 
 // The fix card of each thread or finding with fix state, keyed by thread or review item ID. of: the threads, or the finding drafts
 // with their status. replies: the current reply draft of each thread. declining: the cardKey of each card with a decline request out.
+// tellable: the server takes a follow-up for the point. rework: the follow-up run that runs now.
 function fixCards(
   kind: FixTarget["kind"],
-  of: { id: number; status?: ReviewItemDto["status"] }[],
+  of: { id: number; tellable: boolean; status?: ReviewItemDto["status"] }[],
   list: FixDto[] | undefined,
   asked: Asked | null,
   ticks: ReadonlyMap<number, boolean>,
   undoing: ReadonlySet<number>,
   replies: ReviewItemDto[] | undefined,
   declining: ReadonlySet<string>,
+  rework: RunDto["tell"] | null,
   ctx: FixCtx,
 ) {
   const out = new Map<number, ReactNode>();
-  for (const { id, status } of of) {
+  for (const { id, status, tellable } of of) {
     const target = { kind, id };
     const s = fixState(list, target, asked);
     if (!s) continue;
     const done = s.kind === "done" ? s : null;
-    const busy = (!!done?.commit && undoing.has(done.commit.id)) || declining.has(cardKey(target));
+    const undone = done && [...done.earlier, ...(done.commit ? [done.commit] : [])].some((c) => undoing.has(c.id));
+    const busy = !!undone || declining.has(cardKey(target));
     const draft = done ? noteDraft(done.fix, done.note, target, replies) : null;
     // The server refuses the undo once the "Won't fix" reply or the finding is posted. replies holds only the current, unposted draft
     // of each thread.
     const undecline = !!done?.note?.declined && (kind === "thread" ? draft !== null : status !== "posted");
-    out.set(id, <FixCard state={s} target={target} ticks={ticks} busy={busy} draft={draft} undecline={undecline} ctx={ctx} />);
+    out.set(
+      id,
+      <FixCard
+        state={s}
+        target={target}
+        ticks={ticks}
+        busy={busy}
+        draft={draft}
+        undecline={undecline}
+        turns={conversation(list, target)}
+        reworking={tells(rework, target)}
+        tellable={tellable}
+        ctx={ctx}
+      />,
+    );
   }
   return out;
 }
@@ -152,6 +172,8 @@ export function useFix(
     focusAfter: (f: Focus) => void;
     onLog: (run: number) => void;
     slotTaken: (c: RunConflict) => void;
+    // The words of slotTaken. "Tell …" shows them under its field.
+    refused: (c: RunConflict) => string;
     // Opens these threads, so their fix cards mount.
     show: (threads: number[]) => void;
     // Opens these finding drafts, so their fix cards mount.
@@ -191,9 +213,16 @@ export function useFix(
   // The judge run that this page started. It shows before GET runs lists it.
   const [started, setStarted] = useState<RunDto | null>(null);
   const chain = useMemo(() => (author ? chainView(runs, started) : null), [author, runs, started]);
+  // The follow-up run that runs now. The run that this page started shows before GET /fixes lists it.
+  const rework = useMemo<RunDto["tell"] | null>(() => {
+    const run = list?.find((f) => f.run.status === "running" && f.run.tell)?.run;
+    if (run?.tell) return run.tell;
+    if (!asked?.tell || list?.some((f) => f.run.id === asked.run)) return null;
+    return { text: "", output: 0, threads: asked.threads, findings: asked.findings, anyway: false };
+  }, [list, asked]);
   const judged = useMemo(
-    () => judgeRows({ threads: o.threads, replies: o.replies, fixes: list, chain, prHead }),
-    [o.threads, o.replies, list, chain, prHead],
+    () => judgeRows({ threads: o.threads, replies: o.replies, fixes: list, chain, prHead, rework }),
+    [o.threads, o.replies, list, chain, prHead, rework],
   );
   const need = useMemo(() => new Set(judged.need), [judged.need]);
   const judgeAgain = useMemo(() => new Set(judged.again), [judged.again]);
@@ -214,6 +243,8 @@ export function useFix(
   const [accepting, setAccepting] = useState(false);
   // The typed "Why not fix it?" text per thread.
   const reasons = useRef(new Map<number, string>());
+  // The typed text and pasted output of each "Tell …" field, and the output that each follow-up of this page took.
+  const told = useRef({ drafts: new Map<string, string>(), outputs: new Map<string, string>(), sent: new Map<number, string>() });
   const sessionsOn = useSettings().data?.sessions === true;
   // Criterion 11: the app reads the transcript list only with the opt-in on, while screen 1 shows.
   const sessionList = useSessions(pr.id, author && sessionsOn && sheet?.view === "pick").data;
@@ -395,6 +426,48 @@ export function useFix(
     runFor(t.kind === "thread" ? [t.id] : [], t.kind === "finding" ? [t.id] : [], `fx-${cardKey(t)}`, anyway);
   };
 
+  // "Tell …": a follow-up on the earlier results of these targets. The panel stays open, and the cards keep the earlier result. Resolves
+  // to null when the run started, else to the reason, which shows under the field.
+  const tellRun = async (at: FixTarget[], text: string, output: string, anyway: boolean, focus: string): Promise<string | null> => {
+    if (start.isPending) return "Another fix run starts now. Try again.";
+    const why = fixReason({ rows: at.length, ticked: at.length, synced: o.synced, profile: o.profile, busy: o.busy });
+    if (why.kind !== "ok") return why.text;
+    const ids = (kind: FixTarget["kind"]) => at.flatMap((t) => (t.kind === kind ? [t.id] : []));
+    const threads = ids("thread");
+    const findings = ids("finding");
+    try {
+      const r = await start.mutateAsync({
+        threads: threads.length ? threads : undefined,
+        findings: findings.length ? findings : undefined,
+        anyway,
+        tell: { text, ...(output && { output }) },
+      });
+      if ("conflict" in r) return o.refused(r.conflict);
+      if (output) told.current.sent.set(r.run.id, output);
+      setAsked({ run: r.run.id, threads, findings, tell: true });
+      // The new edits bring their own default choices.
+      setPicks((m) => new Map([...m].filter(([t]) => !threads.includes(t))));
+      void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
+      announce(`Reworking ${plural(at.length, "fix", "fixes")}.`);
+      focusAfter({ id: focus, block: "nearest", flash: false });
+      return null;
+    } catch (e) {
+      return failText(e);
+    }
+  };
+  // "Send again" repeats a failed run for all its targets. "Change it anyway" names one point.
+  const resend = async (t: FixTarget, run: number, anyway: boolean, focus: string) => {
+    const old = list?.find((f) => f.run.id === run)?.run;
+    if (!old?.tell) return;
+    const all = [
+      ...old.tell.threads.map((id): FixTarget => ({ kind: "thread", id })),
+      ...old.tell.findings.map((id): FixTarget => ({ kind: "finding", id })),
+    ];
+    const at = old.status === "failed" || old.status === "cancelled" ? all : [t];
+    const why = await tellRun(at, old.tell.text, told.current.sent.get(run) ?? "", anyway, focus);
+    if (why !== null) toast.add({ title: "The follow-up did not start", description: why });
+  };
+
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: fixesKey(pr.id) });
     void qc.invalidateQueries({ queryKey: replyKey(pr.id) });
@@ -514,8 +587,18 @@ export function useFix(
     [],
   );
   // The newest actions. The stable ctx calls them, so a card never runs a stale one.
-  const acts = useRef({ undo, decline, again, copyPrompt });
-  acts.current = { undo, decline, again, copyPrompt };
+  const acts = useRef({ undo, decline, again, copyPrompt, tellRun, resend });
+  acts.current = { undo, decline, again, copyPrompt, tellRun, resend };
+  // focus: the element that takes the focus after the start, because the button leaves its place.
+  const tellActs = useCallback(
+    (focus: (t: FixTarget | undefined) => string): TellActs => ({
+      short: meta.runner.short,
+      ...told.current,
+      send: (at, text, output) => acts.current.tellRun(at, text, output, false, focus(at[0])),
+      resend: (t, turn, anyway) => void acts.current.resend(t, turn.run, anyway, focus(t)),
+    }),
+    [meta],
+  );
   // Stable, so the memo cards render again only when their own data changes.
   const ctx = useMemo<FixCtx>(
     () => ({
@@ -530,27 +613,36 @@ export function useFix(
       onAgain: (t, anyway) => acts.current.again(t, anyway),
       onPrompt: (thread) => acts.current.copyPrompt(thread),
       onDraft: (item) => focusAfter({ id: `rd-${item}`, block: "nearest", flash: true }),
+      tell: tellActs((t) => (t ? `fx-${cardKey(t)}` : "")),
     }),
-    [meta, hints, announce, focusAfter],
+    [meta, hints, announce, focusAfter, tellActs],
   );
 
   const { replies } = o;
-  const cards = useMemo(
-    () => (author ? fixCards("thread", o.threads, list, asked, ticks, undoing, replies, declining, ctx) : NO_CARDS),
-    [author, o.threads, list, asked, ticks, undoing, replies, declining, ctx],
-  );
-  const findingCards = useMemo(
-    () => (author ? fixCards("finding", o.findings, list, asked, ticks, undoing, replies, declining, ctx) : NO_CARDS),
-    [author, o.findings, list, asked, ticks, undoing, replies, declining, ctx],
-  );
+  const cards = useMemo(() => {
+    if (!author) return NO_CARDS;
+    // jobs.ts fixThreads refuses a resolved thread and one without a live message.
+    const of = o.threads.map((t) => ({ id: t.id, tellable: t.turn !== "resolved" && !!t.last }));
+    return fixCards("thread", of, list, asked, ticks, undoing, replies, declining, rework, ctx);
+  }, [author, o.threads, list, asked, ticks, undoing, replies, declining, rework, ctx]);
+  const findingCards = useMemo(() => {
+    if (!author) return NO_CARDS;
+    // jobs.ts fixFindings: a follow-up also takes a finding that a fix commit closed.
+    const of = o.findings.map((f) => ({
+      id: f.id,
+      status: f.status,
+      tellable: fixable(f) || (f.status === "discarded" && !!f.payload.fixed && f.anchor !== null),
+    }));
+    return fixCards("finding", of, list, asked, ticks, undoing, replies, declining, rework, ctx);
+  }, [author, o.findings, list, asked, ticks, undoing, replies, declining, rework, ctx]);
   const places = useMemo(
     () => new Map(o.findings.flatMap((f) => (f.anchor ? [[f.id, `${f.anchor.path}:${lineText(f.anchor)}`] as const] : []))),
     [o.findings],
   );
 
-  const free = (list ?? []).flatMap((f, i) => {
+  const free = (list ?? []).flatMap((f) => {
     if (f.run.status === "running") return [];
-    const s = selection(f, i === 0, ticks);
+    const s = selection(list ?? [], f, ticks, rework);
     return s.edits.length ? [{ f, s }] : [];
   });
   // The folder of this PR: the worktree of the clone with the source branch, else the clone.
@@ -579,9 +671,10 @@ export function useFix(
   const toPick = (ids: number[]) => setSheet((p) => p && { ...p, view: "pick", ticks: new Set(ids.map((t) => tick("thread", t))) });
   const ended = flow === "stopped" || flow === "failed";
   const rejudge = ended && chain ? chain.chain.threads.filter((t) => judgeAgain.has(t)) : [];
+  const reworks = rework && `Reworking ${plural(rework.threads.length + rework.findings.length, "fix", "fixes")}…`;
   const progress: Progress = {
-    steps: chainSteps(chain, flow),
-    text: flow === "fixing" && !chain?.running ? "Proposing fixes…" : ended || chain?.running ? chainText(chain) : null,
+    steps: chainSteps(chain, flow, rework !== null),
+    text: flow === "fixing" && !chain?.running ? (reworks ?? "Proposing fixes…") : ended || chain?.running ? chainText(chain) : null,
     run: chain?.running || ended ? (chain?.run ?? null) : flow === "fixing" ? runningRun : null,
     tools: o.meta.tools,
     onLog: o.onLog,
@@ -610,7 +703,7 @@ export function useFix(
         <span data-fixbar className={part}>
           <span className="inline-flex items-center gap-1.5 text-ink-2">
             <LoaderCircle aria-hidden className={`${icon} animate-spin`} />
-            Fix: checking {points ? plural(points, "point") : "the points"} and proposing edits
+            {reworks ?? `Fix: checking ${points ? plural(points, "point") : "the points"} and proposing edits`}
           </span>
           <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => o.onLog(runningRun)}>
             Log
@@ -651,10 +744,7 @@ export function useFix(
   const applyChosen = () => {
     if (!applyRun) return;
     // The edit ticks of the cards count, as in the bar: an unticked edit stays out. An untouched edit of an older run is unticked.
-    const newest = applyRun === list?.[0];
-    const edits = freeEdits(applyRun).filter(
-      (e) => e.thread !== undefined && applyThreads.includes(e.thread) && (ticks.get(e.id) ?? newest),
-    );
+    const edits = chosenEdits(list ?? [], applyRun, ticks, rework).filter((e) => e.thread !== undefined && applyThreads.includes(e.thread));
     if (!edits.length) return void toast.add({ title: "Each edit of these comments is unticked. Tick an edit under its thread first." });
     const first = edits[0]?.thread;
     closeSheet();
@@ -690,6 +780,7 @@ export function useFix(
         : `Accepted ${plural(done, "reply", "replies")}. They post only after your confirm.`,
     );
   };
+  const panelTell = useMemo(() => tellActs(() => "judge-state"), [tellActs]);
   const rowActs = {
     onDecline: (r: { thread: number }, run: number, reason: string) =>
       void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
@@ -698,6 +789,7 @@ export function useFix(
         setPicks((m) => new Map([...m].filter(([t]) => t !== r.thread)));
       }),
     reasons: reasons.current,
+    tell: panelTell,
     onShow: (r: { thread: number }) => {
       closeSheet();
       o.show([r.thread]);

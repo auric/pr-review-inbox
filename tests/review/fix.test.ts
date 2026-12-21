@@ -1794,6 +1794,48 @@ describe("Tell Claude (docs/plans/judge-feedback.md FB1)", () => {
   );
 
   test(
+    "Change it anyway: the same text with anyway starts its own run, and the prompts ask for the change, not for evidence (FB3)",
+    async () => {
+      imports();
+      const h = await setup();
+      h.scenario({ fix: { ...firstFix, coverage: emptyCoverage } });
+      await h.finish((await h.startFix({ threads: [101] })).body.id);
+      const tell = { text: TELL };
+      const kept = { ...note(101, "R."), fixed: false, kept: true, answer: "src/app.ts:1 declares a." };
+      h.scenario({ fix: { summary: "Kept.", threads: [kept], edits: [], coverage: emptyCoverage } });
+      const a = await h.finish((await tellRun(h, { threads: [101], tell })).body.id);
+
+      const changed = { ...note(101, "Uses 11."), kept: false, answer: "Changed." };
+      h.scenario({
+        fix: {
+          summary: "New.",
+          threads: [changed],
+          edits: [edit(101, "src/app.ts", "const a = 1;", "const a = 11;")],
+          coverage: emptyCoverage,
+        },
+      });
+      const r = await tellRun(h, { threads: [101], tell, anyway: true });
+      expect(r.status).toBe(202);
+      expect(r.body.id).not.toBe(a.run.id);
+      expect(r.body.tell).toEqual({ text: TELL, output: 0, threads: [101], findings: [], anyway: true });
+      const d = await h.finish(r.body.id);
+      expect(d.run.status).toBe("completed");
+      expect(h.editRows(d.run.id)).toHaveLength(1);
+
+      const [, plain, any] = calls(h) as [Rec, Rec, Rec];
+      expect(any.stdin).toContain("chose the change anyway.");
+      expect(any.stdin).toContain(`\n# Your instructions\n\n${TELL}\n`);
+      expect(any.stdin).not.toContain("An earlier fix run gave no fix");
+      expect(any.context["fix-follow.md"]).toContain("- Note: kept the earlier fix");
+      const CLAIM = "Change the fix only when they support the claim.";
+      expect(plain.agents["rl-main"]?.prompt).toContain(CLAIM);
+      expect(any.agents["rl-main"]?.prompt).not.toContain(CLAIM);
+      expect(any.agents["rl-main"]?.prompt).toContain("Set kept to true only when no edit can make the change.");
+    },
+    SLOW,
+  );
+
+  test(
     "a fix commit not on the PR refuses tell; on the PR, a no-fix note is stored as kept",
     async () => {
       imports();

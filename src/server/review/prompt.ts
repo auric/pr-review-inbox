@@ -502,7 +502,7 @@ export function buildReplySalvagePrompt(i: PromptInput & { threads: ReplyThread[
 // docs/plans/fix-ux.md WP3: as the re-review prompt, the finding list holds IDs only. Their text stays in ./context/findings.md.
 // anyway: "Fix anyway" (docs/plans/thread-outcome.md) for every target of the run. One target keeps the words of one point.
 // tell: a follow-up fix run (docs/plans/judge-feedback.md section 4.2). text is the only content of Your instructions. commits: how many
-// targets have a fix commit that ./repo holds. unpushed: the fix commits of ./repo that the pull request does not hold (section 4.3).
+// targets have a fix commit that ./repo holds. tell with anyway ("Change it anyway"): the user read the kept answer. unpushed: the fix commits of ./repo that the pull request does not hold (section 4.3).
 export function buildFixPrompt(
   i: PromptInput & {
     threads: ReplyThread[];
@@ -541,14 +541,21 @@ export function buildFixPrompt(
           "",
         ]
       : []),
-    ...(i.anyway && one
+    ...(i.anyway && i.tell
+      ? [
+          `The user read your earlier results for ${one ? "this point" : "these points"} and chose the change anyway.`,
+          `Propose edits for ${one ? "it" : "each of them"}. This rule replaces the other fixed false and kept rules for ${one ? "this point" : "these points"}. Set kept to true, with fixed false, only when no edit can make the change. Say why in answer.`,
+          "",
+        ]
+      : []),
+    ...(i.anyway && !i.tell && one
       ? [
           "The user wants this point fixed anyway. An earlier fix run gave no fix for it, such as a decision or a risk note, and the user chose the fix.",
           "Propose edits for it. This rule replaces the other fixed false rules for this point. Set fixed to false only when no edit can make the change. Say why in reason.",
           "",
         ]
       : []),
-    ...(i.anyway && !one
+    ...(i.anyway && !i.tell && !one
       ? [
           "The user wants these points fixed anyway. An earlier run gave no fix for them, such as a push-back or a decision. The user chose the fix.",
           "Propose edits for each of them. This rule replaces the other fixed false rules for these points. Set fixed to false only when no edit can make the change. Say why in reason.",

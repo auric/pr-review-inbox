@@ -20,6 +20,7 @@ import {
   type RowState,
   replyVerdict,
   rowNext,
+  tells,
   threadOutcome,
   type Verdict,
 } from "../../shared/outcome";
@@ -27,7 +28,7 @@ import { MAX_REPLY_THREADS, type Proof, type ReplyPayload } from "../../shared/r
 import type { RunEvent } from "../../shared/run-log";
 import { ordered, type ThreadModel } from "../pr/threads";
 import { lineText } from "../review/model";
-import type { FixReason, FixRow } from "./model";
+import { conversation, type FixReason, type FixRow, type TellTurn } from "./model";
 
 // The newest chain of the PR, from GET runs and the run that this page started. root: the judge run. running: the step that runs now.
 // run: the run of the newest step, for Log and Cancel. stopped: why the chain ended before its last step. failed: the error of a judge run
@@ -118,6 +119,8 @@ export type JudgeRow = {
   declined: boolean;
   notJudged: string | null;
   judging: boolean;
+  // The messages of the user about the fix, oldest first (docs/plans/judge-feedback.md section 4.5).
+  turns: TellTurn[];
   // The item state of section 5. rowNext gives each batch action from it.
   item: Row;
 };
@@ -137,6 +140,8 @@ type Input = {
   fixes: FixDto[] | undefined;
   chain: ChainView | null;
   prHead?: string | null;
+  // The follow-up run that runs now. Its rows show Reworking….
+  rework?: RunDto["tell"] | null;
 };
 
 const byThread = (replies: ReviewItemDto[] | undefined) =>
@@ -152,7 +157,8 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
     author: true,
     prHead: i.prHead ?? null,
   });
-  const s = fixState(i.fixes, { kind: "thread", id: t.id }, null);
+  const target = { kind: "thread" as const, id: t.id };
+  const s = fixState(i.fixes, target, null);
   const done = s?.kind === "done" ? s : null;
   const note = done?.note ?? null;
   const p = draft ? (draft.payload as ReplyPayload) : null;
@@ -179,7 +185,9 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
   const edits = done && !note?.declined ? done.edits.filter((e) => !held.has(e.id)).length : 0;
   const declined = !!note?.declined || !!p?.declined;
   const fixed = outcome.kind === "fixed" || outcome.kind === "partly";
-  const chosen: Choice | null = declined ? "pushback" : fixed ? "fix" : defaultChoice(verdict, proof);
+  // The user asked for these edits, so they win over the choice of the verdict.
+  const told = edits > 0 && !!done?.fix.run.tell && !judging;
+  const chosen: Choice | null = declined ? "pushback" : fixed || told ? "fix" : defaultChoice(verdict, proof);
   const head = t.root.deleted ? (t.last ?? t.root) : t.root;
   const notJudged = verdict !== null || judging || answered ? null : (nj ?? (inChain && c?.lost ? "the run did not finish." : null));
   const label = outcome.kind === "open" ? null : outcome.label;
@@ -199,7 +207,8 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
             : draft?.status === "posted" || outcome.kind === "waiting"
               ? "waiting"
               : (noteState ?? verdict ?? (label === null ? "not-judged" : "waiting"));
-  const markers = judging ? [] : outcome.markers.filter((m): m is Marker => m === "stale" || m === "code");
+  const markers: Marker[] = judging ? [] : outcome.markers.filter((m) => m === "stale" || m === "code" || m === "followup");
+  if (!judging && tells(i.rework, target)) markers.push("reworking");
   const live = !!draft && (draft.status === "new" || draft.status === "accepted") && !!draft.body.trim();
   return {
     thread: t.id,
@@ -211,7 +220,7 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
     reason: judging ? null : (fromNote ? note?.reason : p?.reason) || null,
     proof,
     at,
-    choice: verdict === null && !declined ? null : chosen,
+    choice: verdict === null && !declined && !told ? null : chosen,
     stale: markers.includes("stale"),
     code: markers.includes("code"),
     draft: draft ?? null,
@@ -222,6 +231,7 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
     declined,
     notJudged,
     judging,
+    turns: conversation(i.fixes, target),
     item: { state, draft: live, markers },
   };
 }
@@ -248,7 +258,9 @@ export function judgeRows(i: Input): { rows: JudgeRow[]; need: number[]; again: 
     if (needsVerdict(r)) need.push(t.id);
     if (judgeable(r)) again.push(t.id);
     // The decline draft replaces the draft with the verdict, so a declined row stays by its Push back choice.
-    if (r.verdict !== null || r.declined || r.judging || r.notJudged !== null || OWN_STATES.includes(r.item.state)) rows.push(r);
+    // A row with a conversation stays too: the new edits can replace a note without a verdict word.
+    if (r.verdict !== null || r.declined || r.judging || r.notJudged !== null || r.turns.length || OWN_STATES.includes(r.item.state))
+      rows.push(r);
   }
   return { rows, need, again };
 }
@@ -262,7 +274,11 @@ export const choiceOf = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>)
 export const needsReason = (r: Pick<JudgeRow, "item">, c: Choice | null) =>
   c === "pushback" && rowNext(r.item, { kind: "pushback" }) !== null;
 
-// The batch buttons of the Verdicts screen. A row that is out of date, judging, or done joins none.
+// The rows that "Something does not work…" names: Fix proposed and Fixed in X, without a run on them.
+export const tellAll = (rows: JudgeRow[]) =>
+  rows.filter((r) => (r.item.state === "proposed" || r.item.state === "fixed") && rowNext(r.item, { kind: "tell" })).map((r) => r.thread);
+
+// The batch buttons of the Verdicts screen. A row that is out of date, judging, reworking, or done joins none.
 // propose: Fix rows without a proposal. anyway: one of them refuses a fix, so the run is "Fix anyway" for all of them.
 // apply: Fix rows with free edits. accept: the open drafts of Push back and Reply only rows. A push-back on a valid comment joins
 // only after "Don't fix" made its "Won't fix" draft.
@@ -273,7 +289,7 @@ export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice |
     const c = choiceOf(r, picks);
     const at = r.item;
     // Section 5: an out-of-date row leaves the batch buttons.
-    if (!c || at.markers.includes("stale") || at.state === "judging") continue;
+    if (!c || at.markers.includes("stale") || at.markers.includes("reworking") || at.state === "judging") continue;
     if (c === "fix") {
       if (rowNext(at, { kind: "apply" })) out.apply.push(r.thread);
       else if (rowNext(at, { kind: "edits" })) out.propose.push(r.thread);
@@ -316,9 +332,15 @@ export function flowOf(
   return rows.length && rows.every((r) => SETTLED.includes(r.item.state)) ? "done" : "idle";
 }
 
-// The step strip of a running flow. null: nothing runs. A fix run outside the chain is the step after the verdicts.
-export function chainSteps(v: ChainView | null, flow: FlowState): { label: string; current: boolean; done: boolean }[] | null {
+// The step strip of a running flow. null: nothing runs. A fix run outside the chain is the step after the verdicts. rework: that run is a
+// follow-up, which has one step only.
+export function chainSteps(
+  v: ChainView | null,
+  flow: FlowState,
+  rework = false,
+): { label: string; current: boolean; done: boolean }[] | null {
   if (flow !== "judging" && flow !== "second" && flow !== "fixing") return null;
+  if (rework && flow === "fixing" && !v?.running) return [{ label: "Rework", current: true, done: false }];
   const chain = v?.running ? v.chain : null;
   const steps = [
     { label: "Judge", at: "judging" },

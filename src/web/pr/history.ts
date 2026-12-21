@@ -5,7 +5,7 @@
 // thread messages as one time-ordered list. No DOM access, so bun test runs it directly.
 import type { ReviewItemDto, RunKind, ThreadHistoryDto } from "../../shared/dto";
 import { codeGone, type ReplyOrigin, type ReplyPayload } from "../../shared/review";
-import { WHY } from "../fix/model";
+import { kb, noAnswer, WHY } from "../fix/model";
 import { plural, shortHash } from "../review/model";
 import { mdSnippet, type Person, snippet, type ThreadModel } from "./threads";
 
@@ -133,8 +133,29 @@ export function historyLines(dto: ThreadHistoryDto, t: HistoryThread, names: His
       add({ key: `e${m.id}`, at: m.updatedAt, exact: true, actor: who(m.who), text: "edited the message" });
   }
 
+  // docs/plans/judge-feedback.md section 4.5: your message, then the answer, as in the conversation on the fix card.
+  for (const t of dto.tells ?? [])
+    add({
+      key: `t${t.run}`,
+      at: t.at,
+      exact: true,
+      actor: "You",
+      text: `told ${names.ai} what is wrong with the fix`,
+      tags: [
+        ...(t.output > 0 ? [`Pasted output ${kb(t.output)}`] : []),
+        ...(t.status === "failed" || t.status === "cancelled" ? [noAnswer(t.status, t.error)] : []),
+      ],
+      detail: snippet(t.text, SNIP),
+      run: t.run,
+    });
+
   for (const f of dto.fixes) {
     const n = f.note;
+    if (n.kept) {
+      const detail = mdSnippet(n.answer ?? "", SNIP) || undefined;
+      add({ key: `f${f.run}`, at: f.at, exact: true, actor: names.ai, text: "kept its fix", detail, run: f.run });
+      continue;
+    }
     add({
       key: `f${f.run}`,
       at: f.at,

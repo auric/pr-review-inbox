@@ -2,9 +2,22 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Pure Fix it rules (plan r3 UI-FIX, docs/plans/fix-ux.md). No DOM access, so bun test runs them directly.
-import type { FixCommitDto, FixDto, FixEditDto, ReviewItemDto } from "../../shared/dto";
-import { type FixNote, type FixTarget, fixState, mdSnippet, names, plural, shortHash, WHY } from "../../shared/outcome";
+import type { FixCommitDto, FixDto, FixEditDto, ReviewItemDto, RunDto } from "../../shared/dto";
+import {
+  type FixNote,
+  type FixTarget,
+  fixedIn,
+  fixState,
+  mdSnippet,
+  names,
+  plural,
+  shortHash,
+  standing,
+  tells,
+  WHY,
+} from "../../shared/outcome";
 import { type AnchoredFinding, type FixWhy, type Judgement, MAX_FIX_ITEMS, type ReplyPayload } from "../../shared/review";
+import { FAILURE_TAIL } from "../../shared/task";
 import { ordered, type ThreadModel } from "../pr/threads";
 import { lineText } from "../review/model";
 
@@ -243,10 +256,24 @@ export function freeEdits(f: FixDto): FixEditDto[] {
   return f.edits.filter((e) => !used.has(e.id) && !f.threads.some((n) => n.declined && names(n, targetOf(e))));
 }
 
-// ticks: the choice of the user per edit ID. Without a choice, the edits of the newest run are ticked and older ones are not.
+// The edits that Apply takes. ticks: the choice of the user per edit ID. Without a choice, the edits of the newest run are ticked and older
+// ones are not. An edit that a follow-up replaced, and an edit whose base is undone, never joins. rework: the follow-up that runs now. Its
+// points wait for the new result.
+export const chosenEdits = (
+  list: FixDto[],
+  f: FixDto,
+  ticks: ReadonlyMap<number, boolean>,
+  rework: RunDto["tell"] | null = null,
+): FixEditDto[] =>
+  freeEdits(f).filter((e) => {
+    const t = targetOf(e);
+    const s = tells(rework, t) ? null : standing(list, f, t);
+    return !!s && (ticks.get(e.id) ?? s.newest);
+  });
+
 // first: the target of the first ticked edit. Review edits and the focus after a commit go to its card.
-export function selection(f: FixDto, newest: boolean, ticks: ReadonlyMap<number, boolean>) {
-  const edits = freeEdits(f).filter((e) => ticks.get(e.id) ?? newest);
+export function selection(list: FixDto[], f: FixDto, ticks: ReadonlyMap<number, boolean>, rework: RunDto["tell"] | null = null) {
+  const edits = chosenEdits(list, f, ticks, rework);
   const ids = (k: "thread" | "finding") => [...new Set(edits.flatMap((e) => (e[k] === undefined ? [] : [e[k]])))];
   const first = edits[0];
   return { edits: edits.map((e) => e.id), threads: ids("thread"), findings: ids("finding"), first: first ? targetOf(first) : null };
@@ -339,17 +366,60 @@ export type FixOutcome = { label: string; short: string | null; noFix: boolean }
 export function fixOutcome(fixes: FixDto[] | undefined, target: FixTarget): FixOutcome | null {
   const s = fixState(fixes, target, null);
   if (s?.kind !== "done") return null;
-  const { fix, note, edits, commit } = s;
-  if (commit?.state === "committed") {
-    // BRIEF "Fixed in" text: the commits of the run that are not undone hold every edit of the target, or only a part.
-    const held = new Set(fix.commits.filter((c) => c.state !== "undone").flatMap((c) => c.edits));
-    const label = edits.every((e) => held.has(e.id)) ? "Fixed in" : "Partly fixed in";
-    return { label, short: commit.short ?? shortHash(commit.commit ?? ""), noFix: false };
-  }
+  const { fix, note, edits } = s;
+  const held = new Set(fix.commits.filter((c) => c.state !== "undone").flatMap((c) => c.edits));
+  const by = fixedIn(s, edits.filter((e) => !held.has(e.id)).length);
+  if (by) return { label: by.all ? "Fixed in" : "Partly fixed in", short: by.commit, noFix: false };
   if (note?.declined) return { label: "Declined", short: null, noFix: true };
   if (note && (note.why || !note.fixed)) return { label: note.why ? OUTCOME[note.why] : "No fix proposed", short: null, noFix: true };
   return edits.length ? { label: "Fix proposed", short: null, noFix: false } : null;
 }
+
+// ---------- The conversation about a fix (docs/plans/judge-feedback.md section 4.5) ----------
+
+// One message of the user about a fix, and what came back. output: the bytes of the pasted output. said: the words of the result.
+// answer: the evidence of a kept fix, or what the new edits change. note: a no-fix result. lost: the run gave no result for the point.
+export type TellTurn = {
+  run: number;
+  text: string;
+  output: number;
+  anyway: boolean;
+  kind: "running" | "edits" | "kept" | "note" | "lost";
+  said: string;
+  answer: string;
+};
+
+// The turns of one target, oldest first. fixes: GET /api/prs/:id/fixes, newest first.
+export function conversation(fixes: FixDto[] | undefined, target: FixTarget): TellTurn[] {
+  const turns = (fixes ?? []).flatMap((f): TellTurn[] => {
+    const { run } = f;
+    if (!run.tell || !tells(run.tell, target)) return [];
+    const { text, output, anyway } = run.tell;
+    const turn = (kind: TellTurn["kind"], said: string, answer = "") => [{ run: run.id, text, output, anyway, kind, said, answer }];
+    if (run.status === "running") return turn("running", "Reworking…");
+    const note = f.threads.find((n) => names(n, target));
+    const edits = f.edits.filter((e) => names(e, target)).length;
+    if (note?.kept) return turn("kept", "kept its fix", note.answer);
+    if (edits) return turn("edits", plural(edits, "new edit"), note?.answer);
+    if (note) return turn("note", note.why ? WHY[note.why] : "No fix proposed", note.answer || note.reason);
+    return turn("lost", noAnswer(run.status, run.errorText));
+  });
+  return turns.reverse();
+}
+
+export const noAnswer = (status: RunDto["status"], error: string | null) =>
+  `No answer: ${status === "cancelled" ? "you cancelled it." : (error ?? "the run gave no result for this point.")}`;
+
+// The end of the text holds the failures. fixRunInput takes at most FAILURE_TAIL bytes, and the cut never splits a character.
+export function outputTail(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= FAILURE_TAIL) return text;
+  let at = bytes.length - FAILURE_TAIL;
+  while (((bytes[at] ?? 0) & 0xc0) === 0x80) at++;
+  return new TextDecoder().decode(bytes.subarray(at));
+}
+
+export const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 export const outcomeText = (o: FixOutcome) => (o.short ? `${o.label} ${o.short}` : o.label);
 

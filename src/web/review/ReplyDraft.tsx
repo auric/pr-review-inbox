@@ -265,7 +265,7 @@ export const OutcomeLine = memo(function OutcomeLine({ o }: { o: Outcome }) {
       {o.markers.map((m) => (
         <Fragment key={m}>
           {" "}
-          <Badge data-marker={m} variant={m === "push" || m === "revision" ? "quiet" : "warn"}>
+          <Badge data-marker={m} variant={m === "push" || m === "revision" || m === "followup" ? "quiet" : "warn"}>
             {MARKER[m]}
           </Badge>
         </Fragment>

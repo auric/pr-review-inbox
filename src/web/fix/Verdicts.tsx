@@ -7,7 +7,7 @@ import { ChevronRight, CircleStop, Gavel, LoaderCircle, ScrollText } from "lucid
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { type Choice, MARKER, plural } from "../../shared/outcome";
+import { type Choice, MARKER, plural, rowNext } from "../../shared/outcome";
 import { ChoiceToggle } from "../components/ChoiceToggle";
 import { useCancelRun, useRun } from "../review/data";
 import { agentCount, toolCalls } from "../review/model";
@@ -16,7 +16,8 @@ import { failText } from "../shell/model";
 import { StepStrip } from "../tasks/StepStrip";
 import { DeclineField } from "./FixCard";
 import { JudgedBadge, ProofLine } from "./Judged";
-import { type Batch, choiceOf, type JudgeRow, needsReason, nowText } from "./judge";
+import { type Batch, choiceOf, type JudgeRow, needsReason, nowText, tellAll } from "./judge";
+import { Conversation, Tell, type TellActs } from "./Tell";
 
 const icon = "size-[15px] shrink-0";
 
@@ -42,10 +43,7 @@ export function JudgeButton({ count, ...rest }: { count: number } & ComponentPro
 }
 
 // The state of a row after its verdict: the fix outcome and the markers.
-function stateText(r: JudgeRow): string {
-  const marks = [r.stale && MARKER.stale, r.code && MARKER.code].filter(Boolean);
-  return [r.outcome, ...marks].filter(Boolean).join(". ");
-}
+const stateText = (r: JudgeRow) => [r.outcome, ...r.item.markers.map((m) => MARKER[m])].filter(Boolean).join(". ");
 
 // The row actions that the sheet carries out. decline: "Don't fix" with a reason, as on the fix card. show: the thread in the PR view.
 export type RowActs = {
@@ -54,6 +52,7 @@ export type RowActs = {
   declining?: boolean;
   // The typed text of each "Why not fix it?" field, by thread. It outlives the closed panel.
   reasons?: Map<number, string>;
+  tell?: TellActs;
 };
 
 // open: the details show (Enter on Details). choice: the choice of the row now.
@@ -75,7 +74,10 @@ export function VerdictRow({
   const id = `jr-${r.thread}`;
   const state = stateText(r);
   const reason = needsReason(r, choice);
-  const choosable = !r.judging && (!!r.verdict || r.declined);
+  const choosable = !r.judging && (!!r.verdict || r.choice !== null);
+  const target = { kind: "thread" as const, id: r.thread };
+  const reworking = r.item.markers.includes("reworking");
+  const can = rowNext(r.item, { kind: "tell" }) !== null;
   return (
     <li data-judge-row={r.thread} data-stale={r.stale || undefined} className="grid gap-1 border-b px-1 py-2">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
@@ -124,13 +126,37 @@ export function VerdictRow({
               <span id={`${id}-choice`} className="sr-only">
                 What to do with the comment of {r.who}
               </span>
-              <ChoiceToggle value={choice} onChange={onChoice} labelledBy={`${id}-choice`} disabled={r.stale || r.done} clear />
+              <ChoiceToggle
+                value={choice}
+                onChange={onChoice}
+                labelledBy={`${id}-choice`}
+                disabled={r.stale || r.done || reworking}
+                clear
+              />
             </>
           )}
           {state && <span className="text-xs font-medium text-ink-2">{state}</span>}
         </div>
       )}
+      {acts.tell && (
+        <>
+          <Conversation turns={open ? r.turns : r.turns.slice(-1)} target={target} can={can} acts={acts.tell} className="pl-8" />
+          {can && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-8">
+              <Tell
+                id={`${id}-tell`}
+                k={String(r.thread)}
+                targets={[target]}
+                label={`Tell ${acts.tell.short}…`}
+                button={`Tell ${acts.tell.short}`}
+                acts={acts.tell}
+              />
+            </div>
+          )}
+        </>
+      )}
       {reason &&
+        !reworking &&
         (r.fix !== null && acts.onDecline ? (
           <div className="pl-6">
             <DeclineField
@@ -297,9 +323,23 @@ export function VerdictsBody(props: {
   acts: RowActs;
   declining: ReadonlySet<number>;
 }) {
+  const { tell } = props.acts;
+  const all = tellAll(props.rows);
   return (
     <>
       <ChainProgress p={props.progress} />
+      {tell && all.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tell
+            id="judge-tell"
+            k="all"
+            targets={all.map((id) => ({ kind: "thread", id }))}
+            label="Something does not work…"
+            button={`Tell ${tell.short} about ${plural(all.length, "fix", "fixes")}`}
+            acts={tell}
+          />
+        </div>
+      )}
       {props.rows.length ? (
         <ul aria-label="Verdicts" className="m-0 list-none border-t p-0" onKeyDown={moveRows}>
           {props.rows.map((r) => (

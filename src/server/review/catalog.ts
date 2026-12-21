@@ -1274,10 +1274,18 @@ export const FIX_TELL_RULES = [
   "For kept true, set fixed to false and give no edits for that point.",
   "In answer, tell the user what the new edits change, or why the earlier fix stays.",
 ];
+// "Change it anyway": the user read the kept answer and chose the change, so missing evidence is no reason to keep the earlier fix.
+export const FIX_TELL_ANYWAY_RULES = [
+  "The user wrote about the earlier fixes of these points. ./context/fix-follow.md holds the earlier results.",
+  "The user read them and chose the change. Make the change that the user asks for.",
+  "Set kept to true only when no edit can make the change. Say why in answer.",
+  "For kept true, set fixed to false and give no edits for that point.",
+  "In answer, tell the user what the new edits change, or why no edit can make the change.",
+];
 
 // Plan r3 S-FIX: a fix run gets no subagents and no write tool. The app checks and applies the edits. No profile prompt.
-// tell: a follow-up fix run.
-export function fixAgent(p: Profile, c: RunFiles = {}, tell = false): AgentSpec {
+// tell: a follow-up fix run. anyway counts only with tell.
+export function fixAgent(p: Profile, c: RunFiles = {}, tell = false, anyway = false): AgentSpec {
   return {
     description: "Read-only code edits that fix review comments on one pull request.",
     prompt: [
@@ -1286,7 +1294,7 @@ export function fixAgent(p: Profile, c: RunFiles = {}, tell = false): AgentSpec 
       "Give one entry in threads for each thread that the Fix threads line names. Set fixed to false when you give no fix.",
       "Read the whole thread. Set fixed to false, with the reason, when the code is already right or the thread asks for no change.",
       ...FIX_CONFIRM_RULES,
-      ...(tell ? FIX_TELL_RULES : []),
+      ...(tell ? (anyway ? FIX_TELL_ANYWAY_RULES : FIX_TELL_RULES) : []),
       ...FIX_WHY_RULES,
       ...(judgeProof(p) ? JUDGE_PROOF_FIX_RULES : []),
       ...FIX_REPLY_RULES,

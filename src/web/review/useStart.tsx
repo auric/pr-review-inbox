@@ -139,6 +139,7 @@ export function useStart(
     state,
     busy,
     slotTaken,
+    refused,
     starting: start.isPending || startRereview.isPending,
     rereviewPending: startRereview.isPending,
     startNow: () => (mode.kind === "rereview" ? rereviewNow() : runNow()),

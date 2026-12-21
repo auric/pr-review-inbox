@@ -15,6 +15,7 @@ import {
   explainAgent,
   FIX_CONFIRM_RULES,
   FIX_REPLY_RULES,
+  FIX_TELL_ANYWAY_RULES,
   FIX_TELL_RULES,
   FOLLOW_UP_RULE,
   finderRules,
@@ -368,6 +369,34 @@ describe("run prompts", () => {
       expect(items.required).toEqual(expect.arrayContaining(["kept", "answer", ...(proof ? ["proof"] : [])]));
       expect((fixJsonSchema(proof) as Items).properties.threads.items.properties.kept).toBeUndefined();
     }
+  });
+
+  test("judge-feedback.md FB3: Change it anyway sends tell with anyway; the prompt says that the user chose the change and never offers to keep the fix for lack of evidence", () => {
+    const text = "TELL-CANARY use a map.";
+    const tell = { text, commits: "some" as const };
+    const one = buildFixPrompt({ ...input, threads, anyway: true, tell });
+    expect(one).toContain(
+      "\nThe user read your earlier results for this point and chose the change anyway.\nPropose edits for it. This rule replaces the other fixed false and kept rules for this point. Set kept to true, with fixed false, only when no edit can make the change. Say why in answer.\n",
+    );
+    expect(one).toContain(`\n# Your instructions\n\n${text}\n\n# Metadata\n`);
+    const many = buildFixPrompt({ ...input, threads, findings: [11], anyway: true, tell });
+    expect(many).toContain("Propose edits for each of them. This rule replaces the other fixed false and kept rules for these points.");
+    for (const p of [one, many]) for (const no of ["gave no fix for", "Say why in reason"]) expect(p).not.toContain(no);
+
+    const agent = fixAgent(general, {}, true, true).prompt;
+    expect(agent).toContain("\nSet kept to true only when no edit can make the change. Say why in answer.\n");
+    for (const no of ["Change the fix only when they support the claim.", "Else set kept to true", "why the earlier fix stays"])
+      expect(agent).not.toContain(no);
+    expect(longSentences(FIX_TELL_ANYWAY_RULES)).toEqual([]);
+    const kept = (anyway: boolean) => JSON.stringify(fixJsonSchema(false, true, anyway));
+    expect(kept(true)).toContain("because no edit can make the change");
+    expect(kept(true)).not.toContain("do not support the user's claim");
+    expect(kept(false)).toBe(JSON.stringify(fixJsonSchema(false, true)));
+    expect(kept(false)).toContain("do not support the user's claim");
+    // Without tell, anyway changes no agent prompt. Tell without anyway keeps the bytes of FB2.
+    expect(fixAgent(general, {}, false, true).prompt).toBe(fixAgent(general).prompt);
+    expect(sha(buildFixPrompt({ ...input, threads, tell }))).toBe("7d82f2a024ae256f3a7081ade8e50bfc426caa99b17425b3efe5c85cea763ba3");
+    expect(sha(fixAgent(general, {}, true).prompt)).toBe("a2151ca5144266fefeacbeea1ddcf29b53c2fa8d9eb907fea44047b4438af705");
   });
 
   test("resolve: the Threads line says who started each thread; the reply agent proposes resolve only with proof", () => {

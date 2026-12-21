@@ -5,6 +5,7 @@
 // replies, and the conflict note when the reply draft and the fix result disagree.
 import { describe, expect, test } from "bun:test";
 import type { CommitDto, FixCommitDto, FixDto, FixEditDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
+import { fixState } from "../../src/shared/outcome";
 import type { FixNote, ReplyPayload, SessionMark } from "../../src/shared/review";
 import type { Turn } from "../../src/shared/turn";
 import {
@@ -16,11 +17,13 @@ import {
   threadOutcome,
 } from "../../src/web/review/outcome";
 
+console.log(`outcome.test.ts imported from ${Bun.resolveSync("../../src/shared/outcome", import.meta.dir)}`);
+
 const T = 100;
 const NEWEST = 109;
 const HASH = "e".repeat(40);
 
-const run = (id: number): RunDto => ({
+const run = (id: number, o: Partial<RunDto> = {}): RunDto => ({
   id,
   pr: 7,
   kind: "fix",
@@ -50,6 +53,7 @@ const run = (id: number): RunDto => ({
   since: null,
   question: null,
   findings: 0,
+  ...o,
 });
 const edit = (id: number, thread = T): FixEditDto => ({ id, thread, path: `src/${id}.ts`, added: 1, removed: 1, rows: [] });
 const commit = (edits: number[], o: Partial<FixCommitDto> = {}): FixCommitDto => ({
@@ -285,6 +289,59 @@ describe("outcome", () => {
     expect(of({ draft: reply(), newest: null, turn: "other" })).toMatchObject({ kind: "answered", markers: ["stale"], needsReply: false });
     expect(of({ draft: reply({}, { status: "accepted" }), newest: null, turn: "other" }).markers).toEqual(["stale"]);
     expect(of({ newest: null, turn: "other" }).markers).toEqual([]);
+  });
+});
+
+// docs/plans/judge-feedback.md sections 4.4 and 4.7.
+describe("Tell Claude: a follow-up on an earlier fix", () => {
+  const thread = { kind: "thread" as const, id: T };
+  const told = (id: number, o: Partial<RunDto> = {}) =>
+    run(id, { tell: { text: "The build fails.", output: 0, threads: [T], findings: [], anyway: false }, ...o });
+  const first = fix({ threads: [note({ fixed: true })], edits: [edit(1)], commits: [commit([1])] });
+  const kept = fix({ run: told(51), base: 9, threads: [note({ kept: true, answer: "The build passes." })] });
+  const more = fix({ run: told(51), base: 9, threads: [note({ fixed: true })], edits: [edit(2)] });
+  const second = commit([2], { id: 10, run: 51, short: "fffffff", commit: "f".repeat(40) });
+
+  test("a kept follow-up keeps the card and the Undo of the earlier commit", () => {
+    for (const newer of [kept, fix({ run: told(51, { status: "running" }) }), fix({ run: told(51, { status: "failed" }) })]) {
+      expect(fixState([newer, first], thread, null)).toMatchObject({ kind: "done", newest: true, commit: { id: 9 }, earlier: [] });
+      expect(line({ fixes: [newer, first] })).toBe("Fixed in eeeeeee");
+      expect(of({ fixes: [newer, first] }).markers).toEqual([]);
+    }
+    // The first proposal stays the ticked one, too.
+    const open = { ...first, commits: [] };
+    expect(fixState([kept, open], thread, null)).toMatchObject({ newest: true, edits: [{ id: 1 }] });
+    expect(fixState([{ ...kept, base: undefined }], thread, null)).toBeNull();
+  });
+
+  test("follow-up edits on a commit: Fixed in X with Follow-up proposed, and the card lists the commit of the earlier run", () => {
+    expect(fixState([more, first], thread, null)).toMatchObject({ fix: { run: { id: 51 } }, commit: null, earlier: [{ id: 9 }] });
+    const o = of({ fixes: [more, first] });
+    expect([o.kind, outcomeText(o), o.markers]).toEqual(["fixed", "Fixed in eeeeeee", ["followup"]]);
+    // A plain run that read the commit gives the same line.
+    expect(of({ fixes: [{ ...more, run: run(51) }, first] }).markers).toEqual(["followup"]);
+    // A plain run that read the PR head is a new proposal, as before.
+    expect(line({ fixes: [{ ...more, run: run(51), base: undefined }, first] })).toBe("Fix proposed");
+  });
+
+  test("a commit on top reads Fixed in X and Y; its Undo gives the follow-up back", () => {
+    const o = of({ fixes: [{ ...more, commits: [second] }, first] });
+    expect([outcomeText(o), o.markers]).toEqual(["Fixed in eeeeeee and fffffff", []]);
+    const undone = of({ fixes: [{ ...more, commits: [{ ...second, state: "undone" }] }, first] });
+    expect([outcomeText(undone), undone.markers]).toEqual(["Fixed in eeeeeee", ["followup"]]);
+  });
+
+  test("Undo of X under a free follow-up: the follow-up edits leave, and the edits of X are proposed and ticked again", () => {
+    const back = { ...first, commits: [commit([1], { state: "undone" as const })] };
+    expect(fixState([more, back], thread, null)).toMatchObject({ fix: { run: { id: 50 } }, newest: true, edits: [{ id: 1 }], earlier: [] });
+    expect(line({ fixes: [more, back] })).toBe("Fix proposed");
+  });
+
+  test("a follow-up whose edits could not be applied never changes Fixed in X", () => {
+    const dropped = { ...more, threads: [note({ why: "dropped" })], edits: [] };
+    const o = of({ fixes: [dropped, first] });
+    expect([outcomeText(o), o.markers]).toEqual(["Fixed in eeeeeee", []]);
+    expect(fixState([dropped, first], thread, null)).toMatchObject({ note: { why: "dropped" }, earlier: [{ id: 9 }] });
   });
 });
 

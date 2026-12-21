@@ -25,8 +25,10 @@ import {
   OVER_LIMIT,
   overLimit,
   sessionGroups,
+  tellAll,
   verdictsText,
 } from "../../src/web/fix/judge";
+import { conversation, fixState } from "../../src/web/fix/model";
 import { buildThreads } from "../../src/web/pr/threads";
 import { runningText } from "../../src/web/review/model";
 
@@ -35,6 +37,7 @@ const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { JudgeSheet, JudgeWithField } = await import("../../src/web/fix/FixPicker");
+const { FixCard } = await import("../../src/web/fix/FixCard");
 const { JudgeButton, VerdictRow } = await import("../../src/web/fix/Verdicts");
 if (stub) delete g.document;
 
@@ -289,6 +292,151 @@ describe("the batch buttons", () => {
     const accepted = reply(14, { judgement: "question" }, { status: "accepted" });
     const rows = judgeRows({ threads, replies: [...replies.filter((r) => r.id !== 1014), accepted], fixes: undefined, chain: null }).rows;
     expect(judgeBatch(rows, new Map()).accept.map((d) => d.id)).toEqual([1011]);
+  });
+});
+
+// docs/plans/judge-feedback.md FB3.
+describe("Tell Claude", () => {
+  const COMMIT = {
+    id: 9,
+    run: 50,
+    mode: "clone" as const,
+    edits: [1],
+    branch: "b",
+    before: "d".repeat(40),
+    commit: "e".repeat(40),
+    short: "eeeeeee",
+    state: "committed" as const,
+    fetch: null,
+    createdAt: 1,
+  };
+  const TELL = { text: "The build fails now.", output: 12_288, threads: [10], findings: [], anyway: false };
+  const told = (id: number, o: Partial<RunDto> = {}) => run(id, { kind: "fix", tell: TELL, ...o });
+  const first = fixRun(50, { threads: [note(10)], edits: [edit(1, 10)], commits: [COMMIT] });
+  const at = (fixes: FixDto[], rework: RunDto["tell"] | null = null) =>
+    judgeRows({ threads, replies, fixes, chain: null, rework }).rows.find((r) => r.thread === 10);
+  const html = (r: unknown, open = false) =>
+    renderToStaticMarkup(
+      <ul>
+        <VerdictRow r={r as never} choice="fix" open={open} onChoice={() => {}} onOpen={() => {}} acts={{ tell: ACTS }} />
+      </ul>,
+    );
+  const ACTS = {
+    short: "Claude",
+    drafts: new Map(),
+    outputs: new Map(),
+    sent: new Map(),
+    send: async () => null,
+    resend: () => {},
+  };
+
+  test("a fixed row with follow-up edits joins Apply", () => {
+    const more = fixRun(51, { run: told(51), base: 9, threads: [note(10)], edits: [edit(2, 10)] });
+    const r = at([more, first]);
+    expect(r).toMatchObject({
+      outcome: "Fixed in eeeeeee",
+      done: true,
+      edits: 1,
+      fix: 51,
+      item: { state: "fixed", markers: ["followup"] },
+    });
+    expect(judgeBatch([r as never], NONE)).toMatchObject({ apply: [10], propose: [], accept: [] });
+    expect(judgeBatch([at([first]) as never], NONE).apply).toEqual([]);
+    expect(html(r)).toContain("Fixed in eeeeeee. Follow-up proposed");
+  });
+
+  test("a running follow-up marks its rows Reworking, also after a reload: no button, no batch, and the same outcome", () => {
+    const open = { ...first, commits: [] };
+    const r = at([fixRun(51, { run: told(51, RUNNING) }), open], TELL);
+    expect(r).toMatchObject({ outcome: "Fix proposed", item: { state: "proposed", markers: ["reworking"] } });
+    expect(judgeBatch([r as never], NONE)).toMatchObject({ apply: [], propose: [], accept: [] });
+    expect(html(r)).toContain("Fix proposed. Reworking…");
+    expect(html(r)).not.toContain("Tell Claude…");
+    expect(html(at([open]))).toContain("Tell Claude…");
+  });
+
+  test("new edits for a refused row start on Fix and join Apply; a row without a verdict word stays on the screen", () => {
+    const tell = { ...TELL, threads: [11, 16] };
+    const fixes = [
+      fixRun(52, { run: told(52, { tell }), threads: [note(11), note(16)], edits: [edit(3, 11), edit(4, 16)] }),
+      fixRun(51, { threads: [note(16, { fixed: false, why: "dropped" })] }),
+    ];
+    const { rows } = judgeRows({ threads, replies, fixes, chain: null });
+    for (const t of [11, 16]) expect(rows.find((r) => r.thread === t)).toMatchObject({ choice: "fix", item: { state: "proposed" } });
+    expect(judgeBatch(rows, NONE).apply.sort()).toEqual([11, 16]);
+  });
+
+  test("the box takes every row in Fix proposed or Fixed in X that no run reworks", () => {
+    const two = fixRun(50, { threads: [note(10), note(14)], edits: [edit(1, 10), edit(2, 14)], commits: [COMMIT] });
+    const rows = (rework: RunDto["tell"] | null) => judgeRows({ threads, replies, fixes: [two], chain: null, rework }).rows;
+    expect(tellAll(rows(null)).sort()).toEqual([10, 14]);
+    expect(tellAll(rows(TELL))).toEqual([14]);
+  });
+
+  test("the row shows the last turn, and all turns with the details open; a kept answer offers Change it anyway, a lost one Send again", () => {
+    const kept = fixRun(51, {
+      run: told(51),
+      base: 9,
+      threads: [note(10, { fixed: false, kept: true, answer: "src/a.ts:3 declares it." })],
+    });
+    const lost = fixRun(52, { run: told(52, { status: "cancelled", tell: { ...TELL, text: "Look again.", output: 0 } }) });
+    const one = html(at([kept, first]));
+    expect(one).toContain("The build fails now.");
+    expect(one).toContain("pasted output 12 KB");
+    expect(one).toContain("Claude kept its fix:");
+    expect(one).toContain("src/a.ts:3 declares it.");
+    expect(one).toContain("Change it anyway");
+    const last = html(at([lost, kept, first]));
+    expect(last).toContain("No answer: you cancelled it.");
+    expect(last).toContain("Send again");
+    expect(last).not.toContain("Change it anyway");
+    expect(last).not.toContain("The build fails now.");
+    expect(html(at([lost, kept, first]), true)).toContain("The build fails now.");
+  });
+
+  test("the fix card: both commits with one Undo, the kept answer, and no action while a run reworks it", () => {
+    const more = fixRun(51, {
+      run: told(51),
+      base: 9,
+      threads: [note(10, { answer: "Uses a map." })],
+      edits: [edit(2, 10)],
+      commits: [{ ...COMMIT, id: 10, run: 51, edits: [2], short: "fffffff", commit: "f".repeat(40) }],
+    });
+    const card = (fixes: FixDto[], reworking = false) => {
+      const target = { kind: "thread" as const, id: 10 };
+      return renderToStaticMarkup(
+        <FixCard
+          state={fixState(fixes, target, null) as never}
+          target={target}
+          ticks={new Map()}
+          busy={false}
+          draft={null}
+          undecline={false}
+          turns={conversation(fixes, target)}
+          reworking={reworking}
+          tellable
+          ctx={{ meta: { runner: { short: "Claude" } }, tell: ACTS } as never}
+        />,
+      );
+    };
+    const both = card([more, first]);
+    expect(both).toContain("Committed eeeeeee");
+    expect(both).toContain("Committed fffffff");
+    expect(both.split("Undo</button>")).toHaveLength(2);
+    expect(both).toContain("Claude: 1 new edit. ");
+    const free = card([{ ...more, commits: [] }, first]);
+    expect(free).toContain("Follow-up proposed, 1 edit");
+    expect(free).toContain("Tell Claude…");
+    expect(free).not.toContain("Don&#x27;t fix…");
+    const kept = fixRun(52, { run: told(52), base: 9, threads: [note(10, { fixed: false, kept: true, answer: "It builds." })] });
+    expect(card([kept, first])).toContain("Change it anyway");
+    const busy = card([{ ...first, commits: [] }], true);
+    expect(busy).toContain("Reworking…");
+    for (const no of ["Tell Claude…", "Don&#x27;t fix…"]) expect(busy).not.toContain(no);
+  });
+
+  test("the run record names a follow-up", () => {
+    expect(runningText(told(51, RUNNING))).toBe("Reworking fixes…");
   });
 });
 

@@ -124,7 +124,7 @@ Item. The state is the derived thread outcome. Nothing new is stored.
 | Fixed in X and Y | Undo of Y | Fixed in X, marker Follow-up proposed |
 | Fixed in X, Follow-up proposed | Undo of X | Fix proposed |
 
-The Tell Claude rows come from docs/plans/judge-feedback.md section 4.7: `rowNext` gets the events tell and kept, and the markers Reworking and Follow-up proposed. A fix card of a Ready, Waiting, or Resolved thread still takes the text.
+The Tell Claude rows come from docs/plans/judge-feedback.md section 4.7: `rowNext` gets the events tell and kept, and the markers Reworking and Follow-up proposed. A fix card of a Ready or Waiting thread still takes the text. A Resolved thread does not, because a fix run refuses it.
 
 ## 6. Security rules
 

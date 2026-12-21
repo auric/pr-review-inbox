@@ -12,6 +12,7 @@ import type {
   FixConflict,
   FixDeclineInput,
   FixDto,
+  FixTellInput,
   FixUndeclineInput,
 } from "../../shared/dto";
 import { api } from "../api";
@@ -66,12 +67,13 @@ export async function openCloneFolder(pr: number, worktree?: boolean): Promise<{
 
 // POST /api/prs/:id/fix-run. findings: review item IDs. fixRunInput refuses an empty list, so pass undefined instead.
 // Absent threads and findings: each thread with a valid or partly valid reply draft. anyway: "Fix anyway" for one target.
+// tell: a follow-up on the earlier results of the named targets (docs/plans/judge-feedback.md).
 export const useStartFix = (pr: number) =>
-  useStart(pr, async ({ findings, anyway, ...o }: RunStart & { findings?: number[]; anyway?: boolean }) =>
+  useStart(pr, async ({ findings, anyway, tell, ...o }: RunStart & { findings?: number[]; anyway?: boolean; tell?: FixTellInput }) =>
     started(
       await api.api.prs[":id"]["fix-run"].$post({
         ...param(pr),
-        json: { ...runBody(o), ...(findings && { findings }), ...(anyway && { anyway }) },
+        json: { ...runBody(o), ...(findings && { findings }), ...(anyway && { anyway }), ...(tell && { tell }) },
       }),
     ),
   );
