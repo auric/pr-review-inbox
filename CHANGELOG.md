@@ -4,6 +4,9 @@
 
 - Language checks now cover Rust. A review of .rs files gets a Rust checklist, such as unsafe code, C and C++ calls, panics, integer overflow, async tasks, and locks.
 - Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
+- Build a Jira task: Draft replies on a submodule PR of a part now reads the approved plan and your answers, as on the main PR of the part.
+- Build a Jira task: Claude now always reads your answers in runs on a task PR. Before, a very long plan could push them out.
+- Build a Jira task: the "Note for Claude" of a task now also goes to Draft replies, Ask, and the talk about a finding on the main PR of a part.
 - Build a Jira task: when Claude pushes back on a PR comment in the part session, its reply replaces the earlier draft of "Sort the comments", so the reply no longer agrees and refuses at once. The draft reason names Claude's cite, or says that the app did not find it.
 - Runs and profiles on Opus 5.6, Sonnet 5.6, and Fable 5.2 now show their default effort.
 - Fix it: each fix run now reads the fix commits that you did not push yet, so a second batch of fixes builds on the first. When the app has no exact copy of such a commit, it asks you to push the commit or undo it first.

@@ -35,6 +35,7 @@ About "Lead and agents":
 About the note:
 
 - Claude reads the note in every step of the task, after the project instructions.
+- Draft replies, Ask, and the talk about a finding also read it on the main PR of a part.
 - The note never lifts the limits of a step.
 - The Task view header shows the note with "Edit the note". An edit applies from the next step that starts.
 

@@ -4,11 +4,13 @@
 // The task part of a PR (docs/plans/review-v2/ps6-ps7-plan.md section 1 item 11).
 import type { Database } from "bun:sqlite";
 import type { TaskPartDto } from "../../shared/dto";
+import { proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
 import { type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
 import { byThread, type TurnMsg, threadTurn } from "../../shared/turn";
 import { threadPlace } from "../review/context-files";
 import { currentDrafts } from "../review/drafts";
+import type { ContextFile } from "../review/workspace";
 import { docsLevel, levelDocs, sizeLevel } from "./plan";
 import { committedPlan, partDocsOf, sliced, taskRow } from "./tasks";
 
@@ -59,16 +61,37 @@ export function liveTaskPart(db: Database, pr: number): LiveTaskPart | null {
 
 // AC-B386: the stored card of a live part, the text that the task view shows. A PR run reads it, because no branch holds the card
 // (part-session.md section 2.19). null: the part has no card.
-export function liveCard(db: Database, live: LiveTaskPart): string | null {
+export const liveCard = (db: Database, live: LiveTaskPart): string | null => liveDocs(db, live)?.docs.card || null;
+
+function liveDocs(db: Database, live: LiveTaskPart) {
   const t = taskRow(db, live.task);
-  const part = db.query("SELECT id, ord, kind, keys_json, title FROM task_part WHERE id = $id").get({ id: live.part }) as {
+  const part = db
+    .query(
+      `SELECT p.id, p.ord, p.kind, p.keys_json, p.title, r.pr_id AS main FROM task_part p LEFT JOIN pull_request r ON r.id = p.pr
+        WHERE p.id = $id`,
+    )
+    .get({ id: live.part }) as {
     id: number;
     ord: number;
     kind: PartKind;
     keys_json: string | null;
     title: string;
+    main: number | null;
   } | null;
-  return (t && part && partDocsOf(db, t, part)?.card) || null;
+  const docs = t && part && partDocsOf(db, t, part);
+  return docs ? { docs, main: part.main } : null;
+}
+
+// build-record.md section 14 A: the approved plan of a live part from task.docs_json, else its card. The cache of a submodule PR has no
+// plan file. No branch holds the card, so it gets no head line.
+export function storedPlan(db: Database, live: LiveTaskPart): ContextFile[] {
+  const d = liveDocs(db, live);
+  if (!d) return [];
+  const head = `(As approved${d.main === null ? "" : `; the branch of PR #${d.main} may hold a newer copy`}.)\n\n`;
+  return levelDocs(docsLevel(d.docs)).flatMap((n) => {
+    const text = d.docs[n];
+    return text ? [{ name: `${n}.md`, text: n === "card" ? text : head + text }] : [];
+  });
 }
 
 // AC-B396: the refusal of Fix and of the Apply of a fix run on a live task PR.
@@ -142,6 +165,10 @@ export function partComments(db: Database, part: { id: number; pr: number | null
           thread: t.thread,
           place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
           judgement: t.payload.judgement ?? null,
+          verdict: replyVerdict(t.payload),
+          proof: proofState(t.payload),
+          at: t.payload.proof?.found ? `${t.payload.proof.path}:${t.payload.proof.line}` : null,
+          basis: t.payload.basis ?? null,
           body: t.body,
           item: t.item,
         };

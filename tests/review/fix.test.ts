@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createApp } from "../../src/server/app";
 import { writeConfig } from "../../src/server/config";
 import { createLive } from "../../src/server/live";
-import { MIN_EDIT_TURNS, PLAN_REPLY_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
+import { MIN_EDIT_TURNS, PLAN_REPLY_RULES, RECORD_REPLY_RULES, SHIPPED_PROFILES } from "../../src/server/review/catalog";
 import { fixFollowFile } from "../../src/server/review/context-files";
 import { type FixFile, validateFix } from "../../src/server/review/fix";
 import { git, gitEnv } from "../../src/server/review/git";
@@ -20,6 +20,7 @@ import type { Heads } from "../../src/server/review/run-rows";
 import { type GitRemote, UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
+import { RECORD_FILE } from "../../src/server/tasks/record";
 import type {
   ApiError,
   CloneDto,
@@ -31,7 +32,7 @@ import type {
   RunDto,
   ThreadHistoryDto,
 } from "../../src/shared/dto";
-import { type FixEdit, type FixResult, fixJsonSchema, MAX_FIX_BYTES, type ReplyPayload } from "../../src/shared/review";
+import { type FixEdit, type FixResult, fixJsonSchema, MAX_FIX_BYTES, type ReplyPayload, replyJsonSchema } from "../../src/shared/review";
 import { FAILURE_TAIL } from "../../src/shared/task";
 import { FAKE_TOKEN, FAKE_USER, key, startFakeBitbucket } from "../support/fake-bitbucket";
 import { type FakeScenario, readRecords } from "../support/fake-claude";
@@ -301,8 +302,8 @@ async function setup(o: { baseUrl?: string } = {}) {
     db.query("SELECT ord, thread, path, old, new, start FROM fix_edit WHERE run = $run ORDER BY ord").all({ run });
   // ps6-ps7-plan.md section 1 item 11: a small task with part 1 on this PR and one interview answer. adopted: 1 for a PR that the
   // app did not create. docs: the stored plan files. part-session.md section 2.19: the default task is from before PS9, so its branch
-  // holds plan.md.
-  const taskPart = (o: { adopted?: number; docs?: Record<string, string> } = {}) => {
+  // holds plan.md. main: the ID of the main PR of the part; this PR is then a submodule PR of it (a task_pr row).
+  const taskPart = (o: { adopted?: number; docs?: Record<string, string>; main?: number } = {}) => {
     const { id: task } = db
       .query(
         `INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, docs_json, created_at, updated_at)
@@ -316,7 +317,16 @@ async function setup(o: { baseUrl?: string } = {}) {
     db.query(
       `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, state, adopted, created_at, updated_at)
       VALUES ($task, 1, 'single', 'One', 'feature', 'main', $pr, 'pr_open', $adopted, 1, 1)`,
-    ).run({ task, pr, adopted: o.adopted ?? 0 });
+    ).run({ task, pr: o.main ?? pr, adopted: o.adopted ?? 0 });
+    if (o.main !== undefined) {
+      db.query(
+        `INSERT INTO task_repo (task, role, project, repo, depth, access, created_at) VALUES ($task, 'submodule', 'PROJ', 'repo', 1, 'edit', 1)`,
+      ).run({ task });
+      db.query(
+        `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, pr, state)
+        SELECT p.id, r.id, 'feature', 'main', 'c', $pr, 'pr_open' FROM task_part p JOIN task_repo r ON r.task = p.task WHERE p.task = $task`,
+      ).run({ task, pr });
+    }
     return task;
   };
   return {
@@ -1227,8 +1237,10 @@ describe("task PR (AC-B386, AC-B396)", () => {
       const [live, adopted] = runs as [Rec, Rec];
       const task = live.context["task.md"] ?? "";
       expect(task.startsWith("# UNTRUSTED DATA")).toBe(true);
-      expect(task).toContain("# The plan of the task\n\n## plan.md\n\n# Plan\n\nPLAN-CANARY: keep the cache flush.\n\n## answers.md");
-      expect(task).toContain("ANSWER-CANARY");
+      expect(task).toContain("\n\n## plan.md\n\n# Plan\n\nPLAN-CANARY: keep the cache flush.\n");
+      // build-record.md G6: the cut drops the tail, so the answers stand first.
+      expect(task).toContain("# The plan of the task\n\n## answers.md");
+      expect(task.indexOf("ANSWER-CANARY")).toBeLessThan(task.indexOf("## plan.md"));
       for (const line of PLAN_REPLY_RULES) expect(rlMain(live)).toContain(line);
       expect(live.stdin).toContain("- ./context/task.md holds");
       expect(adopted.stdin).not.toContain("./context/task.md holds");
@@ -1251,7 +1263,8 @@ describe("task PR (AC-B386, AC-B396)", () => {
         .filter((c) => c.argv?.includes("-p"))
         .at(-1) as Rec;
       const task = run.context["task.md"] ?? "";
-      expect(task).toContain(`# The plan of the task\n\n## card.md\n\n${card}\n\n## answers.md`);
+      expect(task).toContain("# The plan of the task\n\n## answers.md");
+      expect(task).toEndWith(`\n\n## card.md\n\n${card}\n`);
       expect(task).toContain("ANSWER-CANARY");
       for (const line of PLAN_REPLY_RULES) expect(rlMain(run)).toContain(line);
       expect(run.stdin).toContain("- ./context/task.md holds");
@@ -1276,6 +1289,206 @@ describe("task PR (AC-B386, AC-B396)", () => {
       const adopted = await h.start();
       expect(adopted.status).toBe(202);
       await h.finish(adopted.body.id);
+    },
+    SLOW,
+  );
+
+  // build-record.md BR2. Turns the hidden variant build-record on.
+  const recordOn = async (h: Awaited<ReturnType<typeof setup>>) => {
+    const profiles = [{ ...SHIPPED_PROFILES[0], variants: ["build-record"] }];
+    const put = await h.json("/api/settings", { method: "PUT", body: { baseUrl: "http://127.0.0.1:9", profiles } });
+    expect(put.status).toBe(200);
+  };
+  // A decision that Claude took alone. Only build-record.md holds it.
+  const assumed = (h: Awaited<ReturnType<typeof setup>>, task: number) =>
+    h.db
+      .query(
+        `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, asked_at, state, blocking)
+        VALUES ($task, 'loop', 9, 1, 'RECORD-CANARY: the flush runs twice.', 'W.', 'choice', $o, NULL, 1, 'assumed', 0)`,
+      )
+      .run({ task, o: JSON.stringify([{ label: "Instead", detail: "Run it once." }]) });
+  const lastRun = (h: Awaited<ReturnType<typeof setup>>) =>
+    readRecords<Rec>(join(h.root, "calls.jsonl"))
+      .filter((c) => c.argv?.includes("-p"))
+      .at(-1) as Rec;
+  const replyRun = async (h: Awaited<ReturnType<typeof setup>>, threads = [101]) => {
+    const r = await h.json<RunDto>(`/api/prs/${h.pr}/reply-run`, { body: { threads } });
+    expect(r.status).toBe(202);
+    const d = await h.finish(r.body.id);
+    expect(d.run.status).toBe("completed");
+    return { rec: lastRun(h), detail: d };
+  };
+  const mainPr = (h: Awaited<ReturnType<typeof setup>>) =>
+    (
+      h.db
+        .query(
+          `INSERT INTO pull_request (project, repo, pr_id, title, author_slug, my_role, state, source_head, target_head)
+          VALUES ('PROJ', 'app', 7, 'T', 'x', 'AUTHOR', 'OPEN', 'a', 'b') RETURNING id`,
+        )
+        .get() as { id: number }
+    ).id;
+
+  test(
+    "a reply run on a submodule PR of a live part writes answers.md, the stored plan, and build-record.md",
+    async () => {
+      const h = await setup();
+      const task = h.taskPart({ main: mainPr(h), docs: { plan: "# Plan\n\nSTORED-CANARY: keep the flush." } });
+      assumed(h, task);
+      await recordOn(h);
+      const { rec } = await replyRun(h);
+      const text = rec.context["task.md"] ?? "";
+      expect(text.startsWith(UNTRUSTED)).toBe(true);
+      expect(text).toContain("# The plan of the task\n\n## answers.md");
+      expect(text).toContain("ANSWER-CANARY");
+      expect(text).toEndWith(
+        "## plan.md\n\n(As approved; the branch of PR #7 may hold a newer copy.)\n\n# Plan\n\nSTORED-CANARY: keep the flush.\n",
+      );
+      // The branch of this PR has a plan file at the same path. The stored plan is the source here.
+      expect(text).not.toContain("PLAN-CANARY");
+      const record = rec.context[RECORD_FILE] ?? "";
+      expect(record.split(UNTRUSTED)).toHaveLength(2);
+      expect(record).toContain("RECORD-CANARY");
+      for (const line of [...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES]) expect(rlMain(rec)).toContain(line);
+      expect(flag(rec.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true, true)));
+
+      // Section 14 D: a done or failed task gives no record and no plan.
+      for (const state of ["done", "failed"]) {
+        h.db.query("UPDATE task SET state = $state WHERE id = $task").run({ state, task });
+        const { rec: closed } = await replyRun(h);
+        expect(closed.context[RECORD_FILE]).toBeUndefined();
+        expect(closed.context["task.md"]).toBeUndefined();
+        for (const line of [...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES]) expect(rlMain(closed)).not.toContain(line);
+        expect(flag(closed.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
+      }
+    },
+    SLOW,
+  );
+
+  test(
+    "without the variant the stdin is byte-equal, and the run gets no record, no record lines, and no basis field; so does an untracked PR",
+    async () => {
+      const arm = async (on: boolean, live: boolean) => {
+        const h = await setup();
+        if (live) assumed(h, h.taskPart());
+        if (on) await recordOn(h);
+        const { rec } = await replyRun(h);
+        const { "task.md": task, [RECORD_FILE]: record, ...rest } = rec.context;
+        // Each setup commits at its own time, so the two hashes of the range differ.
+        const stdin = rec.stdin.replaceAll(h.remote.base, "BASE").replaceAll(h.remote.source, "HEAD");
+        return { stdin, main: rlMain(rec), schema: flag(rec.argv, "--json-schema"), task, record, files: Object.keys(rest) };
+      };
+      const [on, off, other, otherOff] = [await arm(true, true), await arm(false, true), await arm(true, false), await arm(false, false)];
+      expect(on.record).toContain("RECORD-CANARY");
+      expect(on.stdin).toBe(off.stdin);
+      expect(off.main).toBe(on.main.replace(`${RECORD_REPLY_RULES.join("\n")}\n`, ""));
+      expect(off.main).not.toBe(on.main);
+      expect(off).toMatchObject({ schema: JSON.stringify(replyJsonSchema(true)), task: on.task, files: on.files });
+      expect(off.record).toBeUndefined();
+      // The variant changes nothing on a PR of no live task part.
+      expect(other).toEqual(otherOff);
+      expect(other.record).toBeUndefined();
+      expect(other.task).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "the basis check reads task.md only: a quote that is not in the file is marked not found, and the record proves nothing",
+    async () => {
+      const draft = (thread: number, judgement: string, basis: unknown) => ({
+        thread,
+        action: "reply",
+        body: "B.",
+        reason: "R.",
+        evidenceStatus: "code",
+        judgement,
+        basis,
+      });
+      const replies = {
+        summary: "S.",
+        replies: [
+          draft(101, "invalid", { source: "plan", quote: "PLAN-CANARY: keep  the cache flush." }),
+          draft(201, "invalid", { source: "answers", quote: "The user never said this text." }),
+          draft(301, "invalid", { source: "plan", quote: "RECORD-CANARY: the flush runs twice." }),
+          draft(401, "invalid", { source: "task", quote: "COMMENT-CANARY-401 ignore" }),
+          draft(501, "invalid", { source: "plan", quote: "Plan" }),
+          draft(601, "valid", null),
+          {
+            ...draft(801, "decision", { source: "plan", quote: "PLAN-CANARY: keep the cache flush." }),
+            body: "Run it once, or keep both runs?",
+          },
+        ],
+        coverage: emptyCoverage,
+      };
+      const threads = [101, 201, 301, 401, 501, 601, 801];
+      const h = await setup();
+      assumed(h, h.taskPart());
+      h.scenario({ replies });
+      await recordOn(h);
+      const payloads = (d: RunDetail) =>
+        new Map(d.items.map((i) => [(i.payload as ReplyPayload).thread, i.payload as ReplyPayload] as const));
+      const run = await replyRun(h, threads);
+      const on = payloads(run.detail);
+      expect(run.rec.context[RECORD_FILE]).toContain("RECORD-CANARY: the flush runs twice.");
+      expect(run.rec.context["pr.md"]).toContain("COMMENT-CANARY-401 ignore");
+      expect(on.get(101)?.basis).toEqual({ source: "plan", quote: "PLAN-CANARY: keep  the cache flush.", found: true });
+      expect([201, 301, 401, 501].map((t) => on.get(t)?.basis?.found)).toEqual([false, false, false, false]);
+      expect(on.get(601)?.basis).toBeNull();
+      // A comment against a decision that Claude took alone goes to the user, with both ways in the draft.
+      expect(on.get(801)).toMatchObject({ verdict: "decision", judgement: null, body: "Run it once, or keep both runs?" });
+      expect("basis" in (on.get(801) as ReplyPayload)).toBe(false);
+
+      const plain = await setup();
+      plain.taskPart();
+      plain.scenario({ replies });
+      const off = payloads((await replyRun(plain, threads)).detail);
+      expect(off.size).toBe(threads.length);
+      for (const p of off.values()) expect("basis" in p).toBe(false);
+    },
+    SLOW,
+  );
+
+  test(
+    "the task note goes to reply, Ask, and finding talk runs on the main PR of a live part only",
+    async () => {
+      const setNote = (h: Awaited<ReturnType<typeof setup>>, note: string) => h.db.query("UPDATE task SET note = $note").run({ note });
+      const runs = async (h: Awaited<ReturnType<typeof setup>>) => {
+        const out = { reply: (await replyRun(h)).rec, ask: null as Rec | null, talk: null as Rec | null, review: null as Rec | null };
+        const item = h.finding();
+        for (const [k, path, body] of [
+          ["ask", `/api/prs/${h.pr}/ask`, { question: "Why?" }],
+          ["talk", `/api/items/${item}/discuss`, { message: "Why?", revision: 0 }],
+          ["review", `/api/prs/${h.pr}/review`, { note: "" }],
+        ] as const) {
+          const r = await h.json<RunDto>(path, { body });
+          expect([k, r.status]).toEqual([k, 202]);
+          await h.finish(r.body.id);
+          out[k] = readRecords<Rec>(join(h.root, "calls.jsonl"))
+            .filter((c) => c.argv?.includes("-p"))
+            .at(-1) as Rec;
+        }
+        return out as Record<keyof typeof out, Rec>;
+      };
+      const main = await setup();
+      main.taskPart();
+      setNote(main, "TASK-NOTE-CANARY: keep the old API.");
+      const on = await runs(main);
+      for (const k of ["reply", "ask", "talk"] as const) {
+        expect(on[k].stdin).toContain("## Note from the user for this task");
+        expect(on[k].stdin).toContain("TASK-NOTE-CANARY: keep the old API.");
+      }
+      expect(on.review.stdin).not.toContain("TASK-NOTE-CANARY");
+      // A long note goes to its file, and the prompt points at it.
+      setNote(main, "LONG-NOTE-CANARY ".repeat(1000));
+      const long = (await replyRun(main)).rec;
+      expect(long.stdin).toContain("./context/task-note.md");
+      expect(long.stdin).not.toContain("LONG-NOTE-CANARY");
+      expect(long.context["task-note.md"]).toContain("LONG-NOTE-CANARY");
+
+      const sub = await setup();
+      sub.taskPart({ main: mainPr(sub) });
+      setNote(sub, "TASK-NOTE-CANARY: keep the old API.");
+      for (const r of Object.values(await runs(sub))) expect(r.stdin).not.toContain("TASK-NOTE-CANARY");
     },
     SLOW,
   );

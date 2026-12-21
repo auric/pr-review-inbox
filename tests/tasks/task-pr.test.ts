@@ -17,7 +17,7 @@ import { toItemDto } from "../../src/server/review/run-rows";
 import { reviewStats } from "../../src/server/review/stats";
 import { UNTRUSTED } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
-import { type LiveTaskPart, liveCard, liveTaskPart } from "../../src/server/tasks/task-pr";
+import { type LiveTaskPart, liveCard, liveTaskPart, storedPlan } from "../../src/server/tasks/task-pr";
 import { threadOutcome } from "../../src/shared/outcome";
 import { type ReplyPayload, replyDraft, replyResult } from "../../src/shared/review";
 
@@ -251,14 +251,44 @@ describe("task PR context files", () => {
     expect(Buffer.byteLength(UNTRUSTED + big.text)).toBeLessThanOrEqual(COMMENTS_BYTES);
   });
 
-  test("planSection gives the plan files then answers.md, cut at PLAN_CONTEXT_BYTES", () => {
-    expect(planSection([])).toBeNull();
+  test("planSection gives answers.md then the plan files, cut at PLAN_CONTEXT_BYTES", () => {
+    expect(planSection([], null)).toBeNull();
     const plan = { name: "plan.md", text: "# Plan\n\nP.\n" };
     const answers = { name: "answers.md", text: "# Answers\n" };
-    expect(planSection([plan, answers])).toBe("# The plan of the task\n\n## plan.md\n\n# Plan\n\nP.\n\n## answers.md\n\n# Answers\n");
-    const cut = planSection([{ name: "plan.md", text: "é".repeat(PLAN_CONTEXT_BYTES) }]) as string;
+    expect(planSection([plan], answers)).toBe("# The plan of the task\n\n## answers.md\n\n# Answers\n\n## plan.md\n\n# Plan\n\nP.\n");
+    expect(planSection([], answers)).toBe("# The plan of the task\n\n## answers.md\n\n# Answers\n");
+    const cut = planSection([{ name: "plan.md", text: "é".repeat(PLAN_CONTEXT_BYTES) }], null) as string;
     expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(PLAN_CONTEXT_BYTES);
     expect(cut).toEndWith("The app cut the plan at 60 KB.\n");
     expect(cut).not.toContain("�");
+  });
+
+  test("a plan over the cap keeps answers.md (build-record.md G6)", () => {
+    const answers = { name: "answers.md", text: "ANSWER-CANARY" };
+    const cut = planSection([{ name: "plan.md", text: "x".repeat(PLAN_CONTEXT_BYTES) }], answers) as string;
+    expect(cut).toContain("## answers.md\n\nANSWER-CANARY\n\n## plan.md");
+    expect(cut).toEndWith("The app cut the plan at 60 KB.\n");
+  });
+
+  test("storedPlan gives the plan files of the stored level with the head line of the main PR; a card has no head line", () => {
+    const h = setup();
+    const [main, sub] = [h.prRow(7), h.prRow(8)];
+    const t = h.task();
+    const p = h.part(t.id, main);
+    h.subPr(t.id, p, sub);
+    const stored = (docs: Record<string, string> | null) => {
+      h.db.query("UPDATE task SET docs_json = $d WHERE id = $id").run({ id: t.id, d: docs && JSON.stringify(docs) });
+      return storedPlan(h.db, liveTaskPart(h.db, sub) as LiveTaskPart);
+    };
+    expect(stored(null)).toEqual([]);
+    expect(stored({ card: "# Card" })).toEqual([{ name: "card.md", text: "# Card" }]);
+    const head = "(As approved; the branch of PR #7 may hold a newer copy.)\n\n";
+    expect(stored({ design: "D", spec: "S", tasks: "" })).toEqual([
+      { name: "design.md", text: `${head}D` },
+      { name: "spec.md", text: `${head}S` },
+    ]);
+    // The submodule PR can open before the main PR.
+    h.db.query("UPDATE task_part SET pr = NULL").run();
+    expect(stored({ plan: "P" })).toEqual([{ name: "plan.md", text: "(As approved.)\n\nP" }]);
   });
 });

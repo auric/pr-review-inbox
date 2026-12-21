@@ -4,10 +4,12 @@
 // API request and response shapes shared by server and UI.
 import { z } from "zod";
 import type { BuildCounts, BuildState, BuildStatus } from "./build";
+import type { ProofState, Verdict } from "./outcome";
 import { TITLE_FORMAT_MAX, titleFormatError } from "./pr-title";
 import {
   type Anchor,
   type AnchoredFinding,
+  type Basis,
   type Carried,
   type DescribeResult,
   type DiffKind,
@@ -238,7 +240,8 @@ export type ModuleId = (typeof MODULE_IDS)[number];
 // variants". "what-else": docs/plans/review-v2/what-else.md. "blind-spots": docs/plans/review-v2/research/blind-spots-2026-12-08.md
 // section 8. "verify-first": docs/plans/review-v2/research/eval-method-review-2026-12-18.md section 4b, a verify-only variant.
 // "judge-proof": docs/plans/judge-comments.md, hidden. It changes only the fix and session runs. Reply runs always have its lines.
-// "build-record": docs/plans/review-v2/build-record.md, hidden until probe G-BR-P passes. It changes only the comment runs of a task part.
+// "build-record": docs/plans/review-v2/build-record.md, hidden until probe G-BR-P passes. It changes only the comment runs of a task
+// part and the reply runs on a PR of a live task part.
 // A retired name ("signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check", "broad", "verify2", "security2",
 // "security2-verify", "refute-issue", "runs3", "callers", "classes", "parts", "minor-fold", "codegraph", "second-look", "lenses3",
 // "verify-scope", "git-history", "style55", "recheck", "recheck-plain") drops on read. The retired trial module "failures" drops on read too. Prompt 2.9 ships "preexisting" and
@@ -2252,12 +2255,26 @@ export type TaskPartDto = {
   instructRun: "live" | "queued" | null;
   // ps6-ps7-plan.md section 4, PS6-B: the PR comments of the main PR of a live task part, null otherwise. turn: the threads that wait
   // for your reply. sorted: the newest reply run that no comment run sent yet, by group (tasks/task-pr.ts groupsOf); item: the reply
-  // draft. accepted: the accepted reply drafts that wait to post. The routes set it.
+  // draft. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
+  // without one. accepted: the accepted reply drafts that wait to post. The routes set it.
   comments: {
     turn: number;
     sorted: {
       run: number;
-      groups: { n: number; threads: { thread: number; place: string; judgement: Judgement | null; body: string; item: number }[] }[];
+      groups: {
+        n: number;
+        threads: {
+          thread: number;
+          place: string;
+          judgement: Judgement | null;
+          verdict: Verdict | null;
+          proof: ProofState;
+          at: string | null;
+          basis: Basis | null;
+          body: string;
+          item: number;
+        }[];
+      }[];
     } | null;
     accepted: number;
   } | null;

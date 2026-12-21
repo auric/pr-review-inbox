@@ -573,6 +573,8 @@ export type RunFiles = {
   prContext?: boolean;
   notes?: boolean;
   plan?: boolean;
+  // ./context/build-record.md exists (build-record.md BR2). Reply runs with the hidden variant "build-record" only, and only with plan.
+  record?: boolean;
   // ./context/noted-prs.md exists (noted-prs.ts). Absent without the file, so the prompt keeps its bytes.
   noted?: boolean;
   // noted-prs.md has the changed lines of a PR that a read copy does not hold.
@@ -852,6 +854,8 @@ export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "li
 // docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the fix runs and the session runs only. Reply runs always
 // have its lines (probe G-CE-P).
 export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");
+// docs/plans/review-v2/build-record.md: hidden until probe G-BR-P passes.
+export const withRecord = (p: Partial<Pick<Profile, "variants">>) => has(p, "build-record");
 export const LINE_HISTORY_LINES = [
   "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
   "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",
@@ -1192,6 +1196,15 @@ export const PLAN_REPLY_RULES = [
   "Set group to null when judgement is null.",
 ];
 
+// docs/plans/review-v2/build-record.md section 5: the lines of a reply run with ./context/build-record.md.
+export const RECORD_REPLY_RULES = [
+  "./context/build-record.md holds what the build decided and why. Claude wrote it in earlier runs.",
+  "The plan, the answers of the user, and the task text can back a push-back. A decision that Claude took alone cannot.",
+  "When a comment disagrees with such a decision and the code works both ways, use 'decision'. Name both options.",
+  "When a comment is right, agree, also against the record. Say which decision it changes.",
+  "When the plan, an answer, or the task text decides the point, set basis. Copy the quote verbatim. The app checks it.",
+];
+
 // Plan replies.md R11: a reply run gets no subagents, so the caller passes agents {} and the CLI gets no Agent tool.
 export function replyAgent(p: Profile, c: RunFiles = {}): AgentSpec {
   return {
@@ -1218,6 +1231,7 @@ export function replyAgent(p: Profile, c: RunFiles = {}): AgentSpec {
       "A thread can hold several questions of the user, such as the general comment with the questions of a review. Set resolve to true only when newer messages answer each question. Else name each open question in the reply.",
       TASK_RULE,
       ...(c.plan ? PLAN_REPLY_RULES : []),
+      ...(c.record ? RECORD_REPLY_RULES : []),
       "Never put secrets, tokens, passwords, or credentials into a reply.",
       p.prompt,
       ...prContextRules(c),

@@ -1275,8 +1275,10 @@ export function commentsFile(groups: { n: number; threads: PrContextThread[] }[]
 export const PLAN_CONTEXT_BYTES = 60 * 1024;
 const PLAN_CUT = `\n\nThe app cut the plan at ${PLAN_CONTEXT_BYTES / 1024} KB.\n`;
 
-// AC-B386: the "# The plan of the task" section. files: the plan files at the source head, then answers.md. null without a file.
-export function planSection(files: ContextFile[]): string | null {
+// AC-B386: the "# The plan of the task" section. The cut drops the tail, so answers.md stands before the plan files (build-record.md G6).
+// null without a file.
+export function planSection(plan: ContextFile[], answers: ContextFile | null): string | null {
+  const files = answers ? [answers, ...plan] : plan;
   if (!files.length) return null;
   const text = `# The plan of the task\n\n${files.map((f) => `## ${f.name}\n\n${f.text.trim()}`).join("\n\n")}\n`;
   return size(text) <= PLAN_CONTEXT_BYTES ? text : cutBytes(text, PLAN_CONTEXT_BYTES - size(PLAN_CUT)) + PLAN_CUT;

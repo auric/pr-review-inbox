@@ -3815,10 +3815,17 @@ describe("the files from the runner in the Log", () => {
 // in the order of section 2.1.
 describe("AC-B398: the PR comment rows of a task PR", () => {
   const rows = tellRows();
+  const checks = { verdict: null, proof: null, at: null, basis: null };
   const groups = [
-    { n: 1, threads: [{ thread: 101, place: "src/a.ts:3", judgement: "valid" as const, body: "Agreed.", item: 1 }] },
-    { n: 2, threads: [{ thread: 102, place: "General comment", judgement: "invalid" as const, body: "The name is fine.", item: 2 }] },
-    { n: 3, threads: [{ thread: 103, place: "General comment", judgement: "question" as const, body: "It runs once.", item: 3 }] },
+    { n: 1, threads: [{ ...checks, thread: 101, place: "src/a.ts:3", judgement: "valid" as const, body: "Agreed.", item: 1 }] },
+    {
+      n: 2,
+      threads: [{ ...checks, thread: 102, place: "General comment", judgement: "invalid" as const, body: "The name is fine.", item: 2 }],
+    },
+    {
+      n: 3,
+      threads: [{ ...checks, thread: 103, place: "General comment", judgement: "question" as const, body: "It runs once.", item: 3 }],
+    },
   ];
   const withC = (c: Partial<NonNullable<TaskPartDto["comments"]>>, o: Partial<TaskPartDto> = {}) => ({
     ...rows.open,

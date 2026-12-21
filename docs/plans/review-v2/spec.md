@@ -3933,7 +3933,7 @@ The design file holds the full transition tables, the build details, the evidenc
 
 ### 6.37 Build record: colleague comments on a task PR (docs/plans/review-v2/build-record.md, user answers of 2026-12-21)
 
-The design file holds the facts, the gaps G1 to G8, the options, and the work packages BR-D to BR5. This section holds the decisions and the acceptance criteria. The comment run of section 6.28 (PS6-C) is the session side of this design. BR-D and BR1 are built. BR2 to BR5 add their criteria when they are built.
+The design file holds the facts, the gaps G1 to G8, the options, and the work packages BR-D to BR5. This section holds the decisions and the acceptance criteria. The comment run of section 6.28 (PS6-C) is the session side of this design. BR-D, BR1, and BR2 are built. BR3 to BR5 add their criteria when they are built.
 
 #### 6.37.1 Decisions
 
@@ -3947,6 +3947,11 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 - The comment run keeps `why`, `cite`, and `citeFound` in each verdict. `citeFound` checks the path, as for the own review points.
 - A push-back of the part session replaces the untouched sort answer of its thread. Its draft reason names the cite, or says that the app did not find it. This fix is not behind the switch.
 - The hidden variant `build-record` gives the record and two prompt lines to the comment run, resumed or fresh. It stays hidden until probe G-BR-P passes. Without it, the comment run keeps its prompt and its context byte for byte.
+- A reply run on each PR of a live part gets the answers and the plan in context/task.md. A submodule PR, or a main PR without a plan file at the head, takes the stored plan (or the card). This is not behind the switch.
+- answers.md stands before the plan files in task.md of each PR run, so the cut at PLAN_CONTEXT_BYTES drops the end of the plan first. This is not behind the switch.
+- The task note goes to reply, Ask, and finding talk runs on the main PR of a live part. This is not behind the switch.
+- With the variant `build-record`, a reply run with a plan also gets the record, the lines `RECORD_REPLY_RULES`, and the field `basis`: source plan, answers, or task, and a quote. The app sets `found` only when the task.md text that it wrote holds the quote, with at least MIN_PROOF_CHARS characters.
+- A comment against a decision that Claude took alone, where both ways work, gets the verdict "decision" with both options in the draft.
 
 #### 6.37.2 Acceptance criteria
 
@@ -3959,6 +3964,12 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 7. AC-B505. A comment run stores why, cite, and citeFound for each verdict. A cite of a missing path gives citeFound false. An old row parses with why null, cite "", and citeFound null.
 8. AC-B506. A push-back on a thread that the sort judged valid replaces the sort answer. The draft reason is "Claude pushed back on the comment." with "Cite: <cite>.", "The app did not find the cite <cite>.", or "Claude gave no cite.".
 9. AC-B507. With the variant `build-record`, the comment run gets `build-record.md` with one banner and the two record lines, resumed and fresh. Without it, its stdin equals the stdin with the variant minus the two lines, and it gets no record file.
+10. AC-B508. A reply run on a submodule PR of a live part writes answers.md and the stored plan to task.md, with the head line "(As approved; the branch of PR #N may hold a newer copy.)" for each plan file. The card has no head line. A PR of a done or failed task gets no plan and no record (tests/review/fix.test.ts).
+11. AC-B509. With the variant `build-record`, a reply run on a PR of a live part gets `build-record.md` with one banner, the record lines, and the basis schema. Without it, the stdin is byte-equal, and the run gets no file, no lines, and no basis field. On a PR of no live part, the variant changes nothing.
+12. AC-B510. A basis quote in task.md is found. A quote that only build-record.md or pr.md holds, a quote in no file, and a quote under MIN_PROOF_CHARS characters are not found. Only valid, partly, and invalid keep the basis key.
+13. AC-B511. A plan over PLAN_CONTEXT_BYTES keeps answers.md (tests/tasks/task-pr.test.ts).
+14. AC-B512. The task note is in the "# Project instructions" section of reply, Ask, and finding talk runs on the main PR of a live part. Review runs and submodule PRs do not get it.
+15. AC-B513. `TaskPartDto.comments` gives each sorted thread its verdict word, its proof state, the place of a found proof, and its basis (tests/tasks/comments.test.ts).
 
 ## 7. UX rules check
 

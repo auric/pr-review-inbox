@@ -99,10 +99,11 @@ import type { Settings } from "../settings";
 import { OUTPUT_MS } from "../tasks/checks";
 import { noteTaskWaits } from "../tasks/notify";
 import { keepTaskLines } from "../tasks/pr";
+import { prRecord } from "../tasks/record";
 import { taskRepos } from "../tasks/repos";
 import { ruleProjects } from "../tasks/rules";
 import { originsOf, type StepShell } from "../tasks/shell";
-import { liveCard, liveTaskPart, taskPrText } from "../tasks/task-pr";
+import { liveCard, liveTaskPart, storedPlan, taskPrText } from "../tasks/task-pr";
 import { recoverTasks, stepAnswers, taskRow } from "../tasks/tasks";
 import { CARD, inside, tasksRoot } from "../tasks/worktree";
 import {
@@ -162,6 +163,7 @@ import {
   withExplorer,
   withInstructions,
   withMcp,
+  withRecord,
   withSkills,
   withVerifyDelegation,
 } from "./catalog";
@@ -1293,13 +1295,15 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // AC-B386: the plan section of a PR run on the main PR of a live task part. The blobs come from the cache at the source head, so a
   // link in the branch never loads. Without a plan file at the head, the section holds the stored card. null: no plan file and no card.
-  async function taskPlan(db: Database, pr: number, ws: Workspace): Promise<string | null> {
+  // build-record.md section 14 A: a reply run gets the section on each PR of the part. Without a plan file at the head, such as on a
+  // submodule PR, it holds the stored plan or card.
+  async function taskPlan(db: Database, pr: number, reply: boolean, ws: Workspace): Promise<string | null> {
     const live = liveTaskPart(db, pr);
-    if (!live?.main) return null;
+    if (!live || !(live.main || reply)) return null;
     const read = treeReader(ws.cache, gitEnv("/dev/null"), ws.sourceHead);
     const files: ContextFile[] = [];
     let loaded = 0;
-    for (const path of live.plan) {
+    for (const path of live.main ? live.plan : []) {
       const r = await read.load(null, path);
       const name = path.slice(path.lastIndexOf("/") + 1);
       if ("bytes" in r) {
@@ -1307,13 +1311,13 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         loaded++;
       } else if (!r.missing) files.push({ name, text: `(The app did not load this file: ${r.error}.)` });
     }
-    if (!loaded) {
+    if (!loaded && reply) files.push(...storedPlan(db, live));
+    else if (!loaded) {
       const card = liveCard(db, live);
       if (card === null) return null;
       files.push({ name: CARD, text: card });
     }
-    const answers = stepAnswers(db, live.task);
-    return planSection(answers ? [...files, answers] : files);
+    return planSection(files, stepAnswers(db, live.task));
   }
 
   // docs/plans/review-v2/jira-context.md section 4.1 steps 1 to 4: the automatic task reads of a PR run. got: the result of each read
@@ -1557,12 +1561,17 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelled();
     // spec.md section 2.8: the user wrote or kept each note, so notes.md has no UNTRUSTED banner.
     if (ctx?.notes) writeFileSync(join(ws.context, ctx.notes.name), ctx.notes.text);
-    const plan = await taskPlan(j.db, j.pr, ws);
+    const plan = await taskPlan(j.db, j.pr, j.kind === "reply", ws);
     if (j.cancelled) return cancelled();
+    let taskText = "";
     if (plan) {
       const task = join(ws.context, TASK_FILE);
-      writeFileSync(task, existsSync(task) ? `${readFileSync(task, "utf8").trimEnd()}\n\n${plan}` : UNTRUSTED + plan);
+      taskText = existsSync(task) ? `${readFileSync(task, "utf8").trimEnd()}\n\n${plan}` : UNTRUSTED + plan;
+      writeFileSync(task, taskText);
     }
+    // build-record.md section 5: the hidden variant build-record. The record goes with the plan, because its lines name both.
+    const record = j.kind === "reply" && plan && withRecord(j.profile) ? prRecord(j.db, j.pr) : null;
+    if (record) writeFileSync(join(ws.context, record.name), UNTRUSTED + record.text);
     const taskFile = files.length > 0 || plan !== null;
     const subs = await submodules(j, ws, pr, ctx?.related ?? []);
     if (subs === "cancelled") return cancelled();
@@ -1578,6 +1587,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       changed.flatMap((f) => [f.path, f.oldPath].filter((p): p is string => p !== null)),
     );
     if (j.cancelled) return cancelled();
+    // build-record.md section 12 answer 1: the task note goes to the PR-view runs on the main PR of a live part.
+    const notePart = j.kind === "reply" || j.kind === "ask" || j.kind === "discuss" ? liveTaskPart(j.db, j.pr) : null;
+    const taskNote = notePart?.main ? taskRow(j.db, notePart.task)?.note : null;
+    writeTaskNote(ws.context, taskNote);
 
     const profile = j.profile;
     const tools = await profileServers(j, profile, ws.repo, pr);
@@ -1608,6 +1621,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(notedBg && { noted: true }),
       ...(notedBg?.lacks && { notedLacks: true }),
       plan: plan !== null,
+      ...(record && { record: true }),
       // stacked-prs.md K3 and K18: no key without a stack.
       ...(ctx?.stack && {
         stack: { parent: ctx.stack.parents.length > 0, parentBase: ws.parentBase !== null, children: ctx.stack.children.length > 0 },
@@ -1630,7 +1644,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       history: history !== null,
       fixState: fixState !== null,
       questions: j.asked.length > 0,
-      instructions: instructions.text,
+      instructions: withTaskNote(instructions.text, taskNote),
       prContext: context.prContext,
       notes: context.notes,
       ...(copies && { repos: copies }),
@@ -1646,7 +1660,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // only with the hidden variant "judge-proof".
     const proof = judgeProof(profile);
     const spec = reply
-      ? { prompt: buildReplyPrompt({ ...input, threads: reply }), schema: replyJsonSchema(true), main: replyAgent(profile, context) }
+      ? {
+          prompt: buildReplyPrompt({ ...input, threads: reply }),
+          schema: replyJsonSchema(true, !!record),
+          main: replyAgent(profile, context),
+        }
       : fix
         ? {
             prompt: buildFixPrompt({
@@ -1927,9 +1945,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
     if (reply) {
       const live = new Set(liveThreads(j.db, j.pr, null).keys());
+      const judged = (r: RunOutcome) => judgeReplies(r, reply, servers, gaps, live, ws, record && taskText);
       // docs/plans/judge-comments.md section 4: only the judge step of a chain gets the salvage run of reviews.
       const cut = j.chain?.step === "judge" ? salvageCut(o) : null;
-      if (!cut || !j.chain) return noted(await judgeReplies(o, reply, servers, gaps, live, ws));
+      if (!cut || !j.chain) return noted(await judged(o));
       j.chain.c.state = chainStep(j.chain.c.state, "cut", { fix: j.chain.c.fix, valid: false })?.state ?? j.chain.c.state;
       storeChain(j.db, j.chain.c);
       notify(j.id, j.pr);
@@ -1946,7 +1965,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         reply: { threads: reply, context },
       });
       if ("status" in s) return noted(s);
-      return noted(salvagedReply(await judgeReplies(s.o, reply, servers, gaps, live, ws), o, s.o, line));
+      return noted(salvagedReply(await judged(s.o), o, s.o, line));
     }
     if (fix)
       return noted(await judgeFix(o, ws, fix, j.findings, servers, gaps, proof, j.tell && { committed: committed(j.db, j.pr, points) }));

@@ -526,7 +526,19 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
           run: h.run,
           groups: SORT.map((t) => ({
             n: t.group,
-            threads: [{ thread: t.thread, place: "general comment", judgement: t.judgement, body: t.body, item: expect.any(Number) }],
+            threads: [
+              {
+                thread: t.thread,
+                place: "general comment",
+                judgement: t.judgement,
+                verdict: t.judgement,
+                proof: null,
+                at: null,
+                basis: null,
+                body: t.body,
+                item: expect.any(Number),
+              },
+            ],
           })),
         },
       });
@@ -581,6 +593,33 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         .run({ pr: h.pr, s: S });
       expect(h.dto()?.sorted).toEqual({ run: expect.any(Number), groups: [] });
       expect(conflict(h.send([101]))).toEqual([400, "Thread 101 is not in the newest sorted run."]);
+    },
+    SLOW,
+  );
+
+  test(
+    "partComments gives the verdict word and the proof state",
+    async () => {
+      const h = await prTask();
+      const patch = (thread: number, p: Partial<ReplyPayload>) =>
+        h.s.db.query("UPDATE review_item SET payload_json = json_patch(payload_json, $p) WHERE run = $run AND thread = $thread").run({
+          run: h.run,
+          thread,
+          p: JSON.stringify(p),
+        });
+      const proof = { path: "src/a.ts", line: 3, quote: "export const a = 1;" };
+      const basis = { source: "plan" as const, quote: "Keep the name of the flag.", found: true };
+      patch(101, { verdict: "scope", judgement: "invalid", proof: { ...proof, found: true }, basis });
+      patch(102, { verdict: "already", proof: { ...proof, found: false }, basis: { ...basis, found: false } });
+      patch(103, { verdict: "decision", judgement: null });
+      const seen = h
+        .dto()
+        ?.sorted?.groups.flatMap((g) => g.threads.map((t) => [t.thread, t.judgement, t.verdict, t.proof, t.at, t.basis?.found ?? null]));
+      expect(seen).toEqual([
+        [101, "invalid", "scope", "found", "src/a.ts:3", true],
+        [102, "invalid", "already", "missing", null, false],
+        [103, null, "decision", null, null, null],
+      ]);
     },
     SLOW,
   );

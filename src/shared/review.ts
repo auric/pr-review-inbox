@@ -577,6 +577,25 @@ const proofReplyDraft = replyDraft.extend({
 });
 export const proofReplyResult = replyResult.extend({ replies: z.array(proofReplyDraft).max(MAX_REPLY_THREADS) });
 export type ProofReplyDraft = z.infer<typeof proofReplyDraft>;
+// docs/plans/review-v2/build-record.md section 5: what a verdict rests on. Only a reply run with context/build-record.md sends the field
+// (the hidden variant "build-record").
+export const BASIS_SOURCES = ["plan", "answers", "task"] as const;
+export type BasisSource = (typeof BASIS_SOURCES)[number];
+const basisReplyDraft = proofReplyDraft.extend({
+  basis: z
+    .object({
+      source: z
+        .enum(BASIS_SOURCES)
+        .describe("plan: the plan of the task. answers: the answers of the user. task: the task text from the issue tracker."),
+      quote: z.string().max(MAX_PROOF_QUOTE).describe("A short quote copied verbatim from ./context/task.md."),
+    })
+    .nullable()
+    .default(null)
+    .describe("Set it only when the plan, an answer of the user, or the task text decides the point. The app checks the quote. Else null."),
+});
+export const basisReplyResult = replyResult.extend({ replies: z.array(basisReplyDraft).max(MAX_REPLY_THREADS) });
+// found: context/task.md, as the app wrote it, holds the quote (judge.ts judgeReplies).
+export type Basis = { source: BasisSource; quote: string; found: boolean };
 // The stored judgement of a verdict word: already and scope push back as invalid does, and decision asks for no action.
 export const judgementOf = (j: ProofReplyDraft["judgement"]): Judgement | null =>
   j === "already" || j === "scope" ? "invalid" : j === "decision" ? null : j;
@@ -616,6 +635,7 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // word, or a reply run before 2026-12-20 without the variant "judge-proof".
 // proof: the proof of the verdict of a reply run, with the app check. null: the run gave no proof. Absent: another writer, or a reply
 // run before 2026-12-20 without the variant "judge-proof".
+// basis: the plan, answer, or task text of the verdict, with the app check. null: the run gave none. Absent: a run without the build record.
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
@@ -638,6 +658,7 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   recheck?: { verdict: RecheckVerdict; head?: string };
   verdict?: JudgeWord;
   proof?: Proof | null;
+  basis?: Basis | null;
 };
 
 // recheck-findings.md section 7: the re-check did not find the code, and you gave the proposal no text and no tick. Its card has only
@@ -645,8 +666,9 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
 export const codeGone = (p: ReplyPayload, edited: boolean) =>
   p.origin === "resolve" && p.recheck?.verdict === "outdated" && !edited && !p.resolveTick;
 
-// proof: a reply run of the app always sends true (probe G-CE-P).
-export const replyJsonSchema = (proof = false): Record<string, unknown> => aiJsonSchema(proof ? proofReplyResult : replyResult);
+// proof: a reply run of the app always sends true (probe G-CE-P). basis: the run has context/build-record.md.
+export const replyJsonSchema = (proof = false, basis = false): Record<string, unknown> =>
+  aiJsonSchema(basis ? basisReplyResult : proof ? proofReplyResult : replyResult);
 
 // ---------- Fix runs (plan r3) ----------
 
