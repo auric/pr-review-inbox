@@ -246,6 +246,9 @@ export function echoReplies(stdin: string, extra: { notes?: unknown; cites?: unk
             evidenceStatus: "code",
           }),
       judgement: JUDGEMENTS[i % JUDGEMENTS.length],
+      // Every reply run checks the proofs (docs/plans/judge-comments.md). valid and partly quote a line of src/cache/flush.ts at the
+      // source head (review-fixture.ts FLUSH_HEAD), so they keep the default choice Fix. invalid gives no proof.
+      ...(i % JUDGEMENTS.length < 2 && { proof: { path: "src/cache/flush.ts", line: 5, quote: "lock.release();" } }),
       // Per round of JUDGEMENTS: valid and partly share one group, invalid and question get one each, null gets none.
       group: i % 5 === 4 ? null : 3 * Math.floor(i / 5) + ([1, 1, 2, 3][i % 5] as number),
     })),
