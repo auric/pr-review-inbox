@@ -1042,7 +1042,7 @@ describe("brief and meta", () => {
       login: "claude auth login --claudeai",
       models: ["opus", "sonnet", "haiku"],
       advisors: ["fable", "opus"],
-      modelExample: "claude-opus-5-5",
+      modelExample: "claude-opus-5-6",
       connectors: { name: "claude.ai", prefix: CONNECTOR_PREFIX, login: "claude mcp login" },
       check: null,
       // The run env decides the values. The defaults test pins them.

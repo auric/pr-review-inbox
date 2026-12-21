@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 import { describe, expect, test } from "bun:test";
-import { runEffort, runnerDefaults } from "../../src/server/review/defaults";
+import { canonical, runEffort, runnerDefaults } from "../../src/server/review/defaults";
 
 // integration-check.md B39: every app run sends --restricted, which ignores the user settings file. The resolver reads only the env.
 describe("runner defaults", () => {
@@ -25,6 +25,17 @@ describe("runner defaults", () => {
     expect(runEffort("claude-opus-4-6", {})).toBe("high");
     expect(runEffort("opus[1m]", {})).toBe("medium");
     expect(runEffort("claude-sonnet-5-20260101", {})).toBe("high");
+  });
+
+  test("each alias is the current model of Claude Code 2.1.354 or later, with its default effort", () => {
+    const current = {
+      opus: "claude-opus-5-6",
+      sonnet: "claude-sonnet-5-6",
+      haiku: "claude-haiku-5-5",
+      fable: "claude-fable-5-2",
+    };
+    for (const [alias, id] of Object.entries(current))
+      expect([alias, canonical(alias, {}), runEffort(alias, {}), runEffort(id, {})]).toEqual([alias, id, "medium", "medium"]);
   });
 
   test("an unknown model or a special alias has no default effort", () => {

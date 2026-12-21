@@ -10,13 +10,16 @@ import { RUNNER } from "./catalog";
 
 // model-config "Model aliases", Anthropic API column. The app runs only with claude.ai auth. "best" depends on the account, so it has no entry.
 const ALIASES: Record<string, string> = {
-  opus: "claude-opus-5-5",
-  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
-  fable: "claude-fable-5-1",
+  fable: "claude-fable-5-2",
 };
 // model-config "Adjust effort level", item 3: the default effort of each model that supports effort.
 const MODEL_EFFORT: Record<string, Effort> = {
+  "claude-opus-5-6": "medium",
+  "claude-sonnet-5-6": "medium",
+  "claude-fable-5-2": "medium",
   "claude-opus-5-5": "medium",
   "claude-sonnet-5-5": "medium",
   "claude-haiku-5-5": "medium",
@@ -39,7 +42,7 @@ function envGet(env: Env, name: string) {
 }
 
 // The model ID of a model text. null: an unknown alias.
-function canonical(model: string, env: Env): string | null {
+export function canonical(model: string, env: Env): string | null {
   const base = model
     .trim()
     .toLowerCase()
