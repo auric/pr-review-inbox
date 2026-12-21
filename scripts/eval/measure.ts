@@ -56,8 +56,8 @@ export { GOALS, type Goal, SWAP_FLAGS, type Swap } from "./verdict";
 export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --blocks N --results <folder> [--model <id>] [--effort ${EFFORTS.join("|")}] [--goal <n>=<goal>]... [--swap <n>=<flag>:<value>]... [--slice <n>=<slice>]... [--optional <n>]... [--control <c.json>[,<more.json>] [--control-range "<reason>"]] [--v-from <control.json>] [--design <result.json> | --no-design-waiver "<reason>"] [--real] [--runner <command> <args...>]
        bun run eval:measure -- --control <c.json>[,<more.json>] --extend --blocks N --results <folder> [--model <id>] [--effort <effort>] [--control-range "<reason>"] [--real]
        bun run eval:measure -- verdict <control.json>[#k][,<more.json>] <variant.json>[#k][,<more.json>] [--class arms] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--goal <goal>] [--slice <slice>] [--optional] [--final]
-       bun run eval:measure -- record <wave folder> | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
-An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set), large (the cases with the large field), or all.
+       bun run eval:measure -- record <wave folder> [--control <c.json>[,<more.json>]] | <variant> <control.json> <variant.json> [verdict options] | <variant> --not-measured "<reason>"
+An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set, without each dev case and each PR group of that file), large (the cases with the large field), or all. With --design, a dev case in a subset blocks a pass: use out:<the --design file>.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --goal: the goal of arm n (1 is the first arm): ${GOALS.join(", ")}. Default: gain. plan.json keeps it, and a later block refuses a change.
 --swap: a model or effort change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
@@ -118,6 +118,13 @@ export const casesHash = (ids: Iterable<string>) =>
     .update([...ids].sort().join("\n"))
     .digest("hex");
 
+// The hash of the --control files, in the order of the command.
+export function filesHash(files: readonly string[]): string {
+  const hash = createHash("sha256");
+  for (const file of files) hash.update(readFileSync(file));
+  return hash.digest("hex");
+}
+
 // An arm without a variant (@<subset>) is a swap arm (C2). Its name and folder say "base".
 export function parseArm(spec: string, n: number): ArmSpec {
   const at = spec.indexOf("@");
@@ -139,22 +146,25 @@ export function parseArm(spec: string, n: number): ArmSpec {
   return { part: `arm${n}`, dir: `arm${n}-${v}`, name: `${v}@${kind}`, variants, subset, cls: classOf(variants) };
 }
 
-// The case IDs of a subset in set order. Refusals give counts only.
-export function subsetIds(s: Subset, all: Pick<EvalCase, "id" | "large">[], n: number): string[] {
+// The case IDs of a subset in set order. Refusals give counts only. out: leaves out what the verdict reads as the design set when the file
+// is the --design file (designIds), because no such case can support a pass (measurement.md B8).
+export function subsetIds(s: Subset, all: Pick<EvalCase, "id" | "large" | "group" | "split">[], n: number): string[] {
   if (s.kind === "all") return all.map((c) => c.id);
   if (s.kind === "large") {
     if (all.every((c) => c.large === undefined))
       throw new Error("Refused: the local set has no large field (local rules 5). Build it again with bun run eval:local.");
     return all.filter((c) => c.large).map((c) => c.id);
   }
-  const listed = new Set(readResult(s.file).cases.map((c) => c.id));
+  const { cases } = readResult(s.file);
+  const listed = new Set(cases.map((c) => c.id));
   const known = new Set(all.map((c) => c.id));
   const unknown = [...listed].filter((id) => !known.has(id)).length;
   if (unknown)
     throw new Error(
       `Refused: ${unknown} of ${many(listed.size, "case")} in the ${s.kind}: file of arm ${n} are not in the local set. Use a result of this set build.`,
     );
-  return all.map((c) => c.id).filter((id) => listed.has(id) === (s.kind === "in"));
+  const dev = designIds(cases, all);
+  return all.map((c) => c.id).filter((id) => (s.kind === "in" ? listed.has(id) : !dev.has(id)));
 }
 
 // measurement.md B2: block b runs the control, then the finder arms in the given order; an even block runs the finder arms in
@@ -273,7 +283,8 @@ export type Plan = PlanKey & {
   model: string;
   cliVersion: string;
   authMethod: "claude.ai";
-  rule: typeof VERDICT_RULE;
+  // The limits of the wave. record.ts reads the gain floor from it.
+  rule?: Omit<typeof VERDICT_RULE, "gain" | "margin"> & { gain?: number; margin?: number };
 };
 export type Saved = { format: 1; parts: Record<string, Step>; verdicts: { part: string; b: number; state: State; why: string }[] };
 
@@ -410,15 +421,13 @@ function storedControl(o: Options, all: EvalCase[]): Stored {
     if (kept !== want) throw new Error(`${it} is not finished: ${kept} of ${want} runs are done. Finish it with bun run eval -- --resume.`);
     return r;
   });
-  const hash = createHash("sha256");
-  for (const file of o.control) hash.update(readFileSync(file));
-  return { files: o.control, results, pooled: pool(results.map((r) => ({ r: scoped(r) }))).r, hash: hash.digest("hex") };
+  return { files: o.control, results, pooled: pool(results.map((r) => ({ r: scoped(r) }))).r, hash: filesHash(o.control) };
 }
 
 // Why arm n cannot use the stored control, or null. A replay or rescore arm reads the recording and the runs of one file.
 function storedArmRefusal(a: ArmSpec, ids: string[], cls: Class, goal: Goal, s: Stored, blocks: number, n: number): string | null {
   const first = s.results[0] as EvalResult;
-  const one = cls === "replay" || cls === "rescore";
+  const one = pairsRecording(cls);
   if (goal === "cheaper") return `Refused: arm ${n} ${a.name}: goal cheaper needs a control of the same wave (C1).`;
   if (one && blocks > first.repeat)
     return `Refused: arm ${n} ${a.name} replays the first stored control file, which has ${many(first.repeat, "repeat")}. Give --blocks ${first.repeat} or less.`;
@@ -429,7 +438,7 @@ function storedArmRefusal(a: ArmSpec, ids: string[], cls: Class, goal: Goal, s: 
 
 // The runs per case of a stored control for d: the harmonic mean over the counted must-finds of the cases, because the variance of a
 // mean falls with 1 / runs. undefined: no must-find.
-function controlRuns(r: EvalResult, ids: readonly string[]): number | undefined {
+export function controlRuns(r: EvalResult, ids: readonly string[]): number | undefined {
   const per = r.cases
     .filter((c) => ids.includes(c.id))
     .flatMap((c) => mustFind(c, r.volume).map(() => 1 / r.runs.filter((x) => x.case === c.id).length));
@@ -909,18 +918,22 @@ function dropReplays(w: Wave, control: string, tag: string, stateOf: (part: stri
   }
 }
 
-// The two arms of the verdict of arm a at block b. A replay or rescore arm pairs repeat by repeat with its recording, so with a stored
-// control both arms keep the repeats 1 to b of it.
-function verdictArms(w: Wave, a: WaveArm, b: number): [Arm, Arm] {
-  const ids = new Set(a.ids);
-  const own = w.stored !== null && (a.cls === "replay" || a.cls === "rescore");
-  const load = (file: string): Arm => {
+// A replay or rescore arm pairs repeat by repeat with its recording, the first control file.
+export const pairsRecording = (cls: Class) => cls === "replay" || cls === "rescore";
+// The two arms of the verdict of an arm at block b. The wave and record.ts both use it. Each file keeps its repeats 1 to b, but an arm
+// that pairs no recording reads all runs of a stored control.
+export function verdictArms(
+  control: readonly string[],
+  variant: string,
+  a: { ids: ReadonlySet<string>; cls: Class; stored: boolean },
+  b: number,
+): [Arm, Arm] {
+  const own = pairsRecording(a.cls);
+  const load = (file: string, all = false): Arm => {
     const r = readResult(file);
-    return { r: scoped(own ? { ...r, runs: r.runs.filter((x) => x.repeat <= b) } : r), g: loadGrounding(r) };
+    return { r: onlyCases(scoped(all ? r : { ...r, runs: r.runs.filter((x) => x.repeat <= b) }), a.ids), g: loadGrounding(r) };
   };
-  const cut = (x: Arm): Arm => ({ ...x, r: onlyCases(x.r, ids) });
-  const files = w.stored ? w.stored.files.slice(0, own ? 1 : undefined) : [fileOf(w, CONTROL) as string];
-  return [cut(pool(files.map(load))), cut(load(fileOf(w, a.dir) as string))];
+  return [pool(control.slice(0, own ? 1 : undefined).map((f) => load(f, a.stored && !own))), load(variant)];
 }
 
 // Why the stored control does not fit this CLI or this checkout, or null. With a --control-range reason, other code gives a note.
@@ -1119,10 +1132,12 @@ async function wave(w: Wave, plan: Plan | null, saved: Saved | null, deps: Deps)
     for (const a of live) {
       const s = stateOf(a.part);
       if (s.at !== "labelled") continue;
-      const fixed = w.stored && a.cls !== "replay" && a.cls !== "rescore" ? controlRuns(w.stored.pooled, a.ids) : undefined;
+      const fixed = w.stored && !pairsRecording(a.cls) ? controlRuns(w.stored.pooled, a.ids) : undefined;
+      const files = w.stored?.files ?? [fileOf(w, CONTROL) as string];
+      const own = { ids: new Set(a.ids), cls: a.cls, stored: w.stored !== null };
       let v: Verdict;
       try {
-        v = deps.verdict(...verdictArms(w, a, b), a.cls, {
+        v = deps.verdict(...verdictArms(files, fileOf(w, a.dir) as string, own, b), a.cls, {
           ...armJudge(w.arms, w.arms.indexOf(a), b, w.blocks, fixed),
           ...(w.dev && { design: w.dev }),
           ...(w.waiver && { waiver: w.waiver }),

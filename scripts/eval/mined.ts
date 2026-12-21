@@ -65,6 +65,9 @@ const minedLine = z
     source: z.enum(["A", "B"]),
     introPr: prNumber,
     introBase: hash,
+    // The miner read introBase from the pull request activity: the target commit for this introHead. The target branch was rewritten
+    // later, so git alone gives an older merge base.
+    baseSource: z.literal("pr").optional(),
     introHead: hash,
     introMergedAs: hash.nullable(),
     introFiles: z.number().int().min(0),
@@ -127,8 +130,8 @@ const devOnly = (l: MinedLine) => l.caughtBy === "app" || (l.aiReviewed === true
 const REASONS = ["json", "missing-field", "invalid-field", "missing-commit", "base", "leak", "range", "place", "alt", "duplicate"] as const;
 type Reason = (typeof REASONS)[number];
 type Problem = { repo: string; line: number; id?: string; reason: Reason; detail: string };
-// base: the base of the case. merge: it is the merge base of the PR, not the parent of the head.
-type Passed = { repo: string; line: number; l: MinedLine; base: string; merge: boolean; counted: boolean };
+// base: the base of the case, one for all lines of a head. recorded: it comes from baseSource, not from git.
+type Passed = { repo: string; line: number; l: MinedLine; base: string; recorded: boolean; counted: boolean };
 type G = (args: string[], stdin?: string) => Promise<string>;
 // The change of a range. keys: what shows that two ranges hold the same change: its commits, and the patch ID of the whole range
 // (git-patch-id(1)), which a squash commit keeps. added: the added lines with their path, for sameContent.
@@ -269,17 +272,51 @@ async function scanRepo(repo: string, input: string, o: { at: string; clone: Clo
     // A target that already holds the head says nothing about the base.
     return { merge: merge === l.introHead ? null : merge, parent };
   };
+  const knownBase = (l: MinedLine, b: { merge: string | null; parent: string | null }) =>
+    l.introBase === b.merge || l.introBase === b.parent;
+  // The one base of a head. A recorded base goes first: all lines with baseSource must name it, and it is a strict ancestor of the head.
+  // Else the merge base of the first line that gives one, else the parent. null: no base.
+  const recorded = Map.groupBy(
+    parsed.map((p) => p.l).filter((l) => l.baseSource),
+    (l) => l.introHead,
+  );
+  const baseOf = async (head: string): Promise<string | null> => {
+    const named = new Set(recorded.get(head)?.map((l) => l.introBase));
+    if (named.size) {
+      const [base = ""] = named;
+      const fits = named.size === 1 && base !== head && idOf("commit", base) !== null;
+      return fits && (await orNull(g(["merge-base", "--is-ancestor", base, head]))) !== null ? base : null;
+    }
+    for (const { l } of whole.filter((p) => p.l.introHead === head)) {
+      const b = await basesOf(l);
+      if (b.merge && knownBase(l, b)) return b.merge;
+    }
+    return idOf("commit", `${head}^1`);
+  };
+  const headBases = new Map<string, Promise<string | null>>();
 
   const good: Passed[] = [];
   const checkLine = async ({ line, l }: { line: number; l: MinedLine }) => {
     const own: Problem[] = [];
     const add = (reason: Reason, detail: string) => own.push({ repo, line, id: l.id, reason, detail });
     if (!safe.get(l.introHead)?.has(l.fixCommit)) add("leak", "The fix is reachable from introHead.");
-    const bases = await basesOf(l);
-    const base = bases.merge ?? bases.parent;
-    if (base === null || (l.introBase !== bases.merge && l.introBase !== bases.parent)) {
-      add("base", `Merge base ${bases.merge ?? "unknown"}, parent ${bases.parent ?? "none"}.`);
-      return own;
+    const found = headBases.get(l.introHead) ?? baseOf(l.introHead);
+    headBases.set(l.introHead, found);
+    const base = await found;
+    if (recorded.has(l.introHead)) {
+      if (base === null || l.introBase !== base) {
+        add(
+          "base",
+          base ? `The recorded base of this head is ${base}.` : "The recorded bases of this head differ, or one is no strict ancestor.",
+        );
+        return own;
+      }
+    } else {
+      const bases = await basesOf(l);
+      if (base === null || !knownBase(l, bases)) {
+        add("base", `Merge base ${bases.merge ?? "unknown"}, parent ${bases.parent ?? "none"}.`);
+        return own;
+      }
     }
     const total = linesAt(l.introHead, l.file);
     if (total === null) add("place", "introHead has no such file.");
@@ -294,7 +331,7 @@ async function scanRepo(repo: string, input: string, o: { at: string; clone: Clo
       const n = linesAt(l.introHead, a.file);
       if (n === null || a.line < 1 || a.line > n) add("alt", "An alt place does not exist at introHead.");
     }
-    if (!own.length) good.push({ repo, line, l, base, merge: bases.merge !== null, counted: counts(l, o.needValidated) });
+    if (!own.length) good.push({ repo, line, l, base, recorded: recorded.has(l.introHead), counted: counts(l, o.needValidated) });
     return own;
   };
   for (const p of parsed)
@@ -364,7 +401,7 @@ type Mined = { id: string; repo: string; base: string; head: string; lines: Pass
 const casesOf = (s: Scan): Promise<Mined[]> =>
   Promise.all(
     [...Map.groupBy(s.passed, (p) => `${p.repo} ${p.l.introHead}`).values()].map(async (lines) => {
-      const { repo, base, l } = lines.find((p) => p.merge) ?? (lines[0] as Passed);
+      const { repo, base, l } = lines[0] as Passed;
       const head = l.introHead;
       const change = await (s.clones.get(repo) as Clone).change(base, head);
       const id = `mined-${sha(repo).slice(0, 8)}-${head.slice(0, 12)}-${base.slice(0, 8)}`;
@@ -394,6 +431,7 @@ async function checkText(s: Scan): Promise<string> {
   // The names of missing and invalid fields come from the schema, so they show nothing of the data.
   const fields = (r: Reason) => tally(s.problems.filter((p) => p.reason === r).map((p) => p.detail));
   const counted = s.passed.filter((p) => p.counted);
+  const recorded = s.passed.filter((p) => p.recorded);
   const sizes = groupsOf(await casesOf(s)).map((g) => g.flatMap((c) => c.lines).filter((p) => p.counted).length);
   const unknown = (k: "aiReviewed" | "caughtBy" | "publicUpstream") => counted.filter((p) => p.l[k] == null).length;
   const unsure = counted.filter((p) => !devOnly(p.l) && (p.l.publicUpstream == null || p.l.caughtBy == null)).length;
@@ -401,6 +439,7 @@ async function checkText(s: Scan): Promise<string> {
     `Mined lines: ${s.lines} in ${s.clones.size} repositories. Passed: ${s.passed.length}. Left out: ${s.lines - s.passed.length}.`,
     `Problems: ${tally(s.problems.map((p) => p.reason))}.`,
     `Missing fields: ${fields("missing-field")}. Invalid fields: ${fields("invalid-field")}.`,
+    `Lines with a recorded base: ${recorded.length}, at ${new Set(recorded.map((p) => p.l.introHead)).size} heads.`,
     `Must-finds: ${counted.length}, at ${new Set(counted.map((p) => p.l.introHead)).size} heads. ${counted.filter((p) => devOnly(p.l)).length} of them are for the dev set only. Neutral: ${s.passed.length - counted.length}.`,
     groupText(sizes),
     `Unknown in the must-finds: aiReviewed ${unknown("aiReviewed")}, caughtBy ${unknown("caughtBy")}, publicUpstream ${unknown("publicUpstream")}. Holdout must-finds with an unknown publicUpstream or caughtBy: ${unsure}.`,
@@ -457,7 +496,8 @@ async function build(s: Scan, clones: string[], old: Frozen, out: string, tmp: s
   const urls = new Map<string, string>();
   for (const c of baseCases) {
     if (!c.local) throw new Error(`Base case ${c.id} has no bundle.`);
-    await bundleRepo(c.local, tmp, urls);
+    // Each range is read by its hashes, so one fetch of a bundle is enough for all its cases.
+    if (!urls.has(c.local.bundle)) await bundleRepo(c.local, tmp, urls);
   }
   const present = await Promise.all(
     baseCases.map(async (c) => {

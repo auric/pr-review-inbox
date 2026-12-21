@@ -169,20 +169,23 @@ A mined bug is a real bug that one change introduced and a later change fixed (d
 
 | Reason | Rule |
 |---|---|
-| `json`, `missing-field`, `invalid-field` | The line fits the schema `minedLine` in scripts/eval/mined.ts. `prText`, `prTextRisk`, `alt`, and `validated` can be absent. `caughtBy`, `aiReviewed`, and `publicUpstream` can be absent or null, which means unknown. A line with `altFile` needs `alt`. |
+| `json`, `missing-field`, `invalid-field` | The line fits the schema `minedLine` in scripts/eval/mined.ts. `prText`, `prTextRisk`, `alt`, `validated`, and `baseSource` can be absent. `caughtBy`, `aiReviewed`, and `publicUpstream` can be absent or null, which means unknown. A line with `altFile` needs `alt`. |
 | `missing-commit` | The clone holds `introBase`, `introHead`, `introMergedAs`, and `fixCommit`. |
-| `base` | `introBase` is the parent of `introHead`, or its merge base with the target branch. The target is the first parent of `introMergedAs`. Without `introMergedAs`, it is `origin/HEAD` of the clone. |
+| `base` | `introBase` is the parent of `introHead`, or its merge base with the target branch. The target is the first parent of `introMergedAs`. Without `introMergedAs`, it is `origin/HEAD` of the clone. A recorded base has its own rule below. |
 | `leak` | `introHead` does not reach the fix. |
 | `place`, `range`, `alt` | The file, the lines, and each `alt` place exist at `introHead`. The lines are at most 3 lines from a changed line, as the scorer widens a place. |
 | `duplicate` | Another line of the repository has the same `bugKey`. The first line that counts stays. |
 
+- Recorded base: a line with `baseSource: "pr"` says that `introBase` comes from the pull request activity, as the target commit for this `introHead`. Use it when the target branch was rewritten later, because git then gives an older merge base.
+- A recorded `introBase` must be a strict ancestor of `introHead`. All lines of one `introHead` with `baseSource` must have the same `introBase`, else `check` refuses each line of that head. A line of that head without `baseSource` passes only with the same `introBase`.
+- The totals give the lines that use a recorded base.
 - Both commands print one progress line for each repository, with counts only. They run at most 4 git processes at once.
 - The totals give the unknown values of the must-finds and the share of the largest PR group. A large share means that a few PRs decide the result.
 
 ### Build
 
 - The build copies the base set byte for byte, with its labels, as `--freeze` does. It refuses an `--out` that exists. MANIFEST.json `mined` holds the counts of the new cases, and `frozen` lists the copied cases. The other fields keep the values of the base set.
-- One `introHead` gives one case, with all its bugs. The base of the case is the merge base, or the parent when the line gives no merge base.
+- One `introHead` gives one case, with all its bugs. The base of the case is the recorded base, else the merge base, else the parent. All lines of the head are checked at this one base.
 - Each case has its own bundle with only the history of its head. A bundle of the whole repository also holds later heads, and with them the fix. So the bundles need much disk space.
 - A case has no PR threads and no task. The PR text is `prText`. The build uses the message of `introHead` when `prText` is absent, has `prTextRisk`, or names a fix commit.
 - A bug is a must-find when `confidence` is high or medium, `visibleIn` is `diff` or `repo`, and `severity` is not low. `validated` must be true when it is present. With `--need-validated`, it must be present. Severity `high` becomes `major`, and `medium` becomes `minor`.
@@ -467,10 +470,21 @@ Ship decisions use grounded metrics only. Grounded metrics come from the matcher
 `bun run eval:measure` runs a wave of docs/plans/review-v2/measurement.md: the control and each arm in blocks, the labels, and the verdict of each arm after each block. Point `REVIEW_LOOP_EVAL_LOCAL` at the frozen set and `CLAUDE_CONFIG_DIR` at the run account first.
 
 ```
-bun run eval:measure -- --arms what-else@out:<pilot result.json>,obligations@all --blocks 2 --model <model ID> --results <folder> --real
+bun run eval:measure -- --arms what-else@out:<design result.json>,obligations@out:<design result.json> --design <design result.json> --blocks 2 --model <model ID> --results <folder> --real
 ```
 
-- An arm is `<variant>[+<variant>]@<subset>`. `in:<result.json>` takes the cases of that file, and `out:<result.json>` takes the other cases of the local set. The file must come from the same build of the set. `large` takes the cases whose case field `large` is true (rules 5). `all` takes all cases.
+- An arm is `<variant>[+<variant>]@<subset>`. `in:<result.json>` takes the cases of that file, and `out:<result.json>` takes the other cases of the local set, without each PR group that has a case of that file or a case with `split: "dev"`. The file must come from the same build of the set. `large` takes the cases whose case field `large` is true (rules 5). `all` takes all cases.
+- With `--design`, one dev case in an arm blocks its pass. `all`, `large`, and `in:` keep the dev cases. So give an arm that must be able to pass `out:<the --design file>`.
+- `--optional <n>` says that arm n is an optional switch, so its cost has no limit. The report gives the cost beside the gain. Without it, the arm is a change of the default, and the limit of 1.4 applies.
+- `--control <c.json>[,<more.json>]` compares the arms with finished control files of an earlier wave, and no new control run starts. The set, prompt version, profile, model, effort, CLI version, and the files that a review run executes must be the same. A replay or rescore arm uses the first file only.
+- `--control-range "<reason>"` lets the stored control count when the files that a review run executes differ. The output and `plan.json` keep the reason.
+- `--extend` needs `--control` and takes no `--arms`. Each block adds one control run on each case with a counted must-find, in a new result file. Give the old and the new file with `--control` to the next arms.
+
+```
+bun run eval:measure -- --control <c.json> --extend --blocks 4 --model <model ID> --results <folder> --real
+bun run eval:measure -- --control <c.json>,<more.json> --arms <variant>@out:<design result.json> --design <design result.json> --optional 1 --blocks 4 --model <model ID> --results <new folder> --real
+```
+
 - `large` here is the case field. It is not the `--large` rule of eval:ab, which takes the cases that give the shipped profile the rl-reviewer agent.
 - The class of an arm comes from its variants. obligations, recheck, and recheck-plain are replay. show-unsure is rescore. what-else, twice-small, and twice are addon. All other variants are arms. A stored result with the removed `verify-scope` keeps the class replay, and one with `second-look` keeps addon. The command refuses an arm with variants of two classes.
 - The control is the shipped profile without a variant. It runs the cases of all arms in each block, also after an arm stops. The wave ends when no arm is live.
@@ -489,7 +503,7 @@ bun run eval:measure -- --arms what-else@out:<pilot result.json>,obligations@all
 ### Offline verdict
 
 ```
-bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<more.json>] [--cases-from <c.json>] [--design <d.json>] [--final] [--class arms]
+bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<more.json>] [--cases-from <c.json>] [--design <d.json>] [--optional] [--final] [--class arms]
 ```
 
 - The repeats of several files of one arm pool, paired by case ID. `--cases-from` keeps only the cases of that file on both arms. `--design` gives the design set: a compared case in it refuses a pass. Without `--final`, no pass.
@@ -497,20 +511,23 @@ bun run eval:measure -- verdict <control.json>[,<more.json>] <variant.json>[,<mo
 - For class addon, c is the add-on cost when each variant run records a pass-2 cost. When one run records none, c is the whole-run ratio for the whole arm, and the report says so. twice, twice-small, and older files record no pass-2 cost.
 - `--class arms` is allowed on any variant, and the report says that it overrides the derived class. Another `--class` must be the derived class.
 - An add-on arm in which no run has an item of pass 2 gives not-measured, never no-gain. The report gives the count of runs with an item of pass 2.
-- A d range of zero width never gives no-gain (user decision 2026-12-04). The other rules still apply, so such a range below +4 points gives inconclusive or a fail state. The help text says "the same in every run" in place of the range.
+- A d range of zero width never gives no-gain (user decision 2026-12-04). The other rules still apply, so such a range below the gain floor (+3 points) gives inconclusive or a fail state. The help text says "the same in every run" in place of the range.
 - Truth origin (docs/plans/review-v2/measurement.md B9): d leaves out each must-find whose `origin` names a variant that only one arm runs. Both arms leave it out. The must-find stays gold, so a finding on it is no noise. A comment of a reviewer and a must-find without `origin` count. The report prints the "Truth origin" line with both counts when a compared case has a must-find with `origin`. `eval:compare` and the result header do not apply this rule.
 - `bun scripts/eval/verdict.ts --control <a.json> --variant <b.json>` takes the same flags.
 
 ### Record a verdict
 
 ```
-bun run eval:measure -- record <wave folder> [--design <d.json>]
-bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--final]
+bun run eval:measure -- record <wave folder> [--control <c.json>[,<more.json>]] [--design <d.json>]
+bun run eval:measure -- record <variant> <control.json>[,...] <variant.json>[,...] [--cases-from <c.json>] [--design <d.json>] [--class arms] [--optional] [--final]
 bun run eval:measure -- record <variant> --not-measured "<reason>"
 bun run eval:measure -- record <variant> --probe "<sentence>"
 ```
 
 - The wave form recomputes each arm from the files of the folder, with the pairing of the wave. It records the variants of each arm.
+- The wave form reads the goal, the slice, the optional switch, and the gain floor from `plan.json`. The floor is `rule.gain`. A `plan.json` without it reads as +4 points. So a wave that ran under the +4 floor keeps its state.
+- A wave that ran with `--control` needs `--control` with the same files in the same order. `plan.json` holds only their hash, and record refuses other files.
+- For stored files, `--optional` says that the variant is an optional switch. The entry of an optional switch has `optional: true`.
 - The stored form recomputes the verdict as the offline verdict does. The variant files must add the named variant to the control.
 - The not-measured form records a reason without numbers. The reason is one sentence of at most 12 words, with no digit. It refuses to replace a measured verdict.
 - The probe form sets only the probe result of the entry: one sentence of at most 20 words, never the word "pass". Digits are allowed. Without an entry, it makes a not-measured entry with the reason "No run on real pull requests yet.". The help and the ledger line show the sentence after the status. The other forms keep it.

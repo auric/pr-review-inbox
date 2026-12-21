@@ -29,11 +29,12 @@ A change that acts only after the finder (check step, display) is tested on the 
 A mined bug is a real bug that one change introduced and a later change fixed. The case is the introducing change.
 
 1. Trace: read the introducing diff and the fix diff. Git blame alone proves nothing.
-2. Check: a fresh agent that never sees the fix answers three times. The claim must be false at the base, true at the case head, and false at the fix.
+2. Check: a fresh agent that never sees the fix answers three times. The claim must be false at the base, true at the case head, and false at the fix. Each mined bug gets this check, and only a bug that passes counts (section 8).
 3. Leak rule: the fix commit is not reachable from the case. The PR text is the text as of the case head.
 4. Overlap: a case that shares history with a present PR group joins that group. The same bug drops out.
 5. Split: each counted bug that no AI review found goes to the holdout. AI-found, low-confidence, and outside-knowledge bugs go to the dev set.
 6. Audit: the user checks a random sample. Then the set is frozen.
+7. Base: when the target branch was rewritten after the review, the line takes the base from the pull request activity (`baseSource: "pr"`, docs/eval/local.md).
 
 Agents that design review changes, and the main session, never read the mined bugs. They see totals only.
 
@@ -69,3 +70,25 @@ Agents that design review changes, and the main session, never read the mined bu
 | WP-BS2 | The three-point check with a blind agent, and the audit sheet |
 | WP-BS3 | The pass rule in `verdict.ts`, after the user's answer |
 | WP-BS4 | `measure.ts`: a stored control for later arms of the same prompt, model, and CLI; unequal runs; the subset with counted bugs |
+
+## 8. Facts of 2026-12-22
+
+The first blind check passed 15 of 20 bugs, one below the mark. The checker was right on all 5 failures. The miners had shown that a fix changed the line, but not that the wrong result happens at the case head and not at the base. No automatic filter finds this, so each bug gets the check. Rules of the check:
+
+1. The claim is false at the base when the defective code does not exist there, even if the same bad result occurs. The checker records that case as a gap.
+2. Two questions per state: is the mechanism in the code, and can the result happen through code of that state? The answer names the caller or the input that reaches it.
+3. Comments and commit messages are no evidence.
+4. Git runs with `--git-dir` from an empty folder, so its errors do not show the present checkout.
+
+What the present set can prove. An arm with a case of the design set never passes, and a decisive verdict needs 17 PR groups (C0):
+
+| Cases | Counted bugs | PR groups with a counted bug |
+|---|---|---|
+| All | 87 | 25 |
+| Design set (r6) | 48 | 18 |
+| Can support a pass of a variant that was designed from r6 | 39 | 7 |
+
+- A model or effort swap needs no design set (C2), so it can pass on all 87 bugs.
+- `lists2` asks only for no harm, and harm needs no design rule.
+- `blind-spots` was designed from r6 misses. It can pass only after the mined cases add at least 10 PR groups. Section 2 did not say this.
+- Order: higher effort, `lists2`, then `blind-spots` and `twice` on the set with the mined cases.

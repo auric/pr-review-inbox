@@ -40,7 +40,7 @@ export type Interval = NonNullable<z.infer<typeof interval>>;
 // record arguments, each path below its eval-results folder. Strings, not arrays: biome keeps the JSON as record writes it. scope: the scope hash of the label store at the record. stale: a later record found another scope hash.
 // waiver: the --no-design-waiver reason. An entry without these fields predates them. goal: the goal of the arm; absent: gain. slice: the
 // case slice of goal target. futility: the block at which the futility rule stopped the arm (C5). level: the interval level of d, c, and
-// j when it is not 0.9 (a stop before the final block). Absent fields keep the ledger line of an older entry.
+// j when it is not 0.9 (a stop before the final block). optional: an optional switch, so c had no limit. Absent fields keep the ledger line of an older entry.
 export const verdictEntry = z
   .object({
     state: z.enum(STATES),
@@ -76,6 +76,7 @@ export const verdictEntry = z
     slice: z.enum(SLICES).optional(),
     futility: z.number().int().positive().optional(),
     level: z.literal(0.95).optional(),
+    optional: z.literal(true).optional(),
   })
   .strict();
 export type VerdictEntry = z.infer<typeof verdictEntry>;
@@ -141,9 +142,10 @@ export function entryLine(name: Variant, v: VerdictEntry): string {
   const probe = `${v.stale ? " Stale: the must-find scope changed after this record." : ""}${v.probe ? ` Probe: ${v.probe}` : ""}`;
   if (v.state === "not-measured") return `- ${name}: not-measured (${v.recorded}). ${v.reason ?? ""}${probe}`.trimEnd();
   const goal = v.goal && v.goal !== "gain" ? `, goal ${v.goal}${v.slice ? ` on the ${v.slice} slice` : ""}` : "";
+  const optional = v.optional ? ", optional switch" : "";
   const level = v.level ? `, ${v.level * 100}% intervals` : "";
   const stopped = v.futility ? ` Stopped for futility at block ${v.futility}.` : "";
-  return `- ${name}: ${v.state} (${v.recorded}, ${v.source} files)${goal}, class ${v.class}, d ${ci(v.d, pts)} points, c ${ci(v.c, (n) => n.toFixed(2))}${v.costKind ? ` ${v.costKind}` : ""}, j ${ci(v.j, signed)}${level}, ${v.cases} cases, ${v.repeats} variant repeat${v.repeats === 1 ? "" : "s"}${v.design ? ", design set" : ""}.${stopped}${probe}`;
+  return `- ${name}: ${v.state} (${v.recorded}, ${v.source} files)${goal}${optional}, class ${v.class}, d ${ci(v.d, pts)} points, c ${ci(v.c, (n) => n.toFixed(2))}${v.costKind ? ` ${v.costKind}` : ""}, j ${ci(v.j, signed)}${level}, ${v.cases} cases, ${v.repeats} variant repeat${v.repeats === 1 ? "" : "s"}${v.design ? ", design set" : ""}.${stopped}${probe}`;
 }
 
 export function ledgerBlock(from: Verdicts): string {

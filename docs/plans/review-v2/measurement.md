@@ -44,6 +44,7 @@ The class comes from code, not from a per-variant choice.
 - All arms get the same `--model <id>` and `--effort medium`.
 - The environment is `REVIEW_LOOP_EVAL_LOCAL=<frozen set folder>` and `CLAUDE_CONFIG_DIR=<run account folder>`. The result records only authMethod and the CLI version.
 - Case subsets come from a stored result file: `in:<result.json>`, `out:<result.json>` (holdout), `large` (case field), or `all`. No case ID goes into the repo.
+- `out:` leaves out what `--design` with the same file reads as the design set: each PR group with a case of the file or a case of split dev (B8). `all`, `large`, and `in:` keep the dev cases, so with `--design` such an arm cannot pass when it holds one.
 - The estimators pair by case ID in memory, so labels keep working and no fingerprint cut is needed.
 - The command writes `plan.json` (cases hash, blocks, rule, commit, model) before block 1. New runs never pool with other files in the results folder.
 - `--control <c.json>[,<more.json>]` compares the arms with stored control runs, and no new control run starts (bug-set.md WP-BS4). plan.json keeps the hash of the files.
@@ -94,6 +95,7 @@ Pass rule (user decision 2026-12-22, bug-set.md section 4, WP-BS3):
 - Two arms with the same setup (A/A) never give a pass or a trade-off.
 - The report gives the provable gain: 2.49 × SE, the gain that a wave of this size shows with 80% power.
 - A state in `src/shared/verdicts.json` does not change until `record` writes it again.
+- `record <wave folder>` decides by the floor in `plan.json` (`rule.gain`). A plan.json without it reads as +4. So a wave that ran under the +4 floor keeps its state.
 
 Goals (user decision 2026-12-18, research/eval-suite-code-review-2026-12-18.md C1 to C5, WP-M5). L is the j limit: 0.05 for a replay, else 0.07.
 
@@ -132,9 +134,10 @@ Preconditions (user decision 2026-12-18, research/eval-suite-code-review-2026-12
 
 - `bun run eval:measure -- --arms what-else@out:<p10.json>,handoff@large --blocks 2 --model <id> --results <folder> --real` runs the wave. Without `--real` it prints the plan and the open label work.
 - `eval:measure -- --control <c.json> --extend --blocks 4 --results <folder> --real` adds 4 control runs on the cases with a counted must-find.
-- `eval:measure -- --control <c.json>,<more.json> --arms <variant>@all --optional 1 --blocks 4 --results <folder> --real` runs an optional arm against the stored control.
+- `eval:measure -- --control <c.json>,<more.json> --arms <variant>@out:<d.json> --design <d.json> --optional 1 --blocks 4 --results <folder> --real` runs an optional arm against the stored control.
 - `eval:measure -- verdict <control.json> <variant.json>...` gives an offline verdict from stored files, with pooled repeats.
 - `eval:measure -- record <results folder>` runs offline. It updates `src/shared/verdicts.json`, appends an aggregate section to `docs/eval/results.md`, and rewrites a generated block in `review-ledger.md`.
+- `record` needs the `--control` files of a wave with a stored control, and checks their hash against plan.json. `--optional` is for stored files only, because plan.json holds it for a wave.
 - A paid run writes only to its results folder.
 
 ### B5. Gaps and labels

@@ -460,8 +460,7 @@ const MINED_ID = /^mined-([0-9a-f]{8})-/;
 // bug-set.md section 4: the checks of the mined cases. dOf: the d of the class of the arm. The other cases name no repository in a result
 // file, so the check drops the repositories of the mined cases only.
 function minedCheck(cases: EvalResult["cases"], volume: EvalResult["volume"], dOf: (ids: ReadonlySet<string>) => Delta | null) {
-  // cases.ts ITEM_SOURCES gets "mined" with mined.ts.
-  const mined = cases.filter((c) => mustFind(c, volume).some((b) => (b.source as string | undefined) === "mined"));
+  const mined = cases.filter((c) => mustFind(c, volume).some((b) => b.source === "mined"));
   const own = dOf(new Set(mined.map((c) => c.id)));
   if (!own) return undefined;
   const repo = (c: { id: string }) => MINED_ID.exec(c.id)?.[1];
@@ -597,6 +596,8 @@ export type VerdictOptions = {
   stored?: boolean;
   // The arm is an optional switch, so c has no limit. Absent: a change of the default (bug-set.md section 4).
   optional?: boolean;
+  // The gain floor of a finished wave (record.ts). Absent: VERDICT_RULE.gain.
+  floor?: number;
   // C5: block b of a wave of `blocks` blocks, and the interval level of its final block. Absent: no futility rule. control: the runs
   // per case of a stored control. Absent: the control runs in the wave, one run per block.
   block?: { b: number; blocks: number; finalLevel: Level; control?: number };
@@ -611,12 +612,12 @@ export const runNoise = (n: number, control = n) => 1 / control + 1 / n;
 // is SE_b × sqrt(b × (B − b)) / B, and SE falls as 1 / sqrt(blocks) (docs/eval/grow-set.md 3.1). A stored control gets no more runs, so
 // only the B − b runs of the arm stay open. SE_b comes from the interval of d at
 // its level. A zero-width range gives no SE, so it never stops (as the no-gain rule, user decision 2026-12-04).
-function futility(d: Interval, level: Level, goal: Goal, x: NonNullable<VerdictOptions["block"]>): string | null {
+function futility(d: Interval, level: Level, goal: Goal, floor: number, x: NonNullable<VerdictOptions["block"]>): string | null {
   if ((goal !== "gain" && goal !== "cheaper") || x.b >= x.blocks || d.high - d.low <= EPS) return null;
   const se = (d.high - d.low) / (2 * Z[level]);
   const one = se / Math.sqrt(runNoise(x.b, x.control));
   const finalSe = one * Math.sqrt(runNoise(x.blocks, x.control));
-  const t = goal === "gain" ? Math.max(VERDICT_RULE.gain, Z[x.finalLevel] * finalSe) : -VERDICT_RULE.margin + Z[x.finalLevel] * finalSe;
+  const t = goal === "gain" ? Math.max(floor, Z[x.finalLevel] * finalSe) : -VERDICT_RULE.margin + Z[x.finalLevel] * finalSe;
   const bound = t - (FUTILITY_Z * one * Math.sqrt((x.control === undefined ? 2 : 1) * (x.blocks - x.b))) / x.blocks;
   return d.value < bound - EPS
     ? `Stopped for futility at block ${x.b}: d ${pts(d.value)} pts is below ${pts(bound)} pts, so the final d is not likely to reach ${pts(t)} pts (C5).`
@@ -629,7 +630,7 @@ function futility(d: Interval, level: Level, goal: Goal, x: NonNullable<VerdictO
 // written waiver (user decisions 2026-12-01 and 2026-12-18). design: the IDs of the dev cases. The goals cheaper, target, and trade-off
 // replace the pass rule with C1, C3, and C4. A swap arm needs no design set (C2).
 export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
-  const R = VERDICT_RULE;
+  const R = { ...VERDICT_RULE, gain: o.floor ?? VERDICT_RULE.gain };
   const goal = o.goal ?? "gain";
   if (goal === "cheaper" && o.stored)
     throw new Error("Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).");
@@ -676,7 +677,7 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
   const flat = d.high - d.low <= EPS;
   if (goal !== "cheaper" && !flat && d.high < R.gain - EPS)
     return decide("no-gain", `The upper bound of d is below +${R.gain * 100} points.`);
-  const stop = o.block && !open.length ? futility(d, e.level ?? 0.9, goal, o.block) : null;
+  const stop = o.block && !open.length ? futility(d, e.level ?? 0.9, goal, R.gain, o.block) : null;
   if (stop && o.block) return { state: "inconclusive", why: stop, futile: o.block.b };
   const inDesign = o.design ? [...e.ids, ...(off?.ids ?? [])].filter((id) => o.design?.has(id)).length : 0;
   const waiver = o.design || e.swaps ? undefined : o.waiver?.trim() || undefined;

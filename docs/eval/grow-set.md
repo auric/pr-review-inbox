@@ -4,7 +4,8 @@ Status: plan by the planner, 2026-12-10. The user approved it on 2026-12-10 with
 
 ## 0. Answer first
 
-- Under the B3 rule, a real +4 gain passes at most half the time, whatever the set size. A pass needs the point value of d at +4 or more (scripts/eval/verdict.ts:403). So this plan sizes the set for a real +6 gain.
+- The gain floor of B3 is +3 points since 2026-12-22, before +4 (bug-set.md section 4). The figures of this plan use the old floor of +4.
+- A pass needs the point value of d at the floor or more (`VERDICT_RULE.gain` in scripts/eval/verdict.ts). So a real gain at the floor passes at most half the time, whatever the set size. With the old floor, that was a real +4. So this plan sizes the set for a real +6 gain.
 - A real +6 gain passes the d checks about 75% of the time with about 190 counted must-finds in about 70 PR groups. That holds at 2 control and 2 variant repeats. The set has 48 counted must-finds in 18 groups now.
 - A variant built from misses on the 41 cases can pass only on new cases (B3 design rule, verdict.ts:400-407). So the 190 must-finds must be new holdout must-finds.
 - Free sources can supply about 150 holdout must-finds in 1 to 2 months, and about 190 in 2 to 3 months: new reviews in the app, plus line comments of other reviewers that a later push changed. Both estimates are unverified.
@@ -13,7 +14,7 @@ Status: plan by the planner, 2026-12-10. The user approved it on 2026-12-10 with
 ## 1. Problem
 
 - The latest full run (blind-spots, 2026-12-10) gave d +9.4 points, with a 90% interval of +0.0 to +18.2. It counted 48 must-finds in 18 PR groups (docs/eval/results.md, last section).
-- B3 (docs/plans/review-v2/measurement.md) needs all four conditions: d at least +4, the lower bound of d above 0, c at most 1.4, and j at most +0.07. It also needs the planned final block and no compared case in the design set (verdict.ts:381-411).
+- B3 (docs/plans/review-v2/measurement.md) needs all four conditions: d at least +3 (before 2026-12-22: +4), the lower bound of d above 0, c at most 1.4, and j at most +0.07. It also needs the planned final block and no compared case in the design set (verdict.ts:381-411).
 - With this set, even a real +9 gain comes out "inconclusive" about half the time.
 
 ## 2. Facts now
@@ -83,7 +84,7 @@ Status: plan by the planner, 2026-12-10. The user approved it on 2026-12-10 with
 
 - Derivation of V: per-run noise s² = E[p(1-p)] = r - P(both runs). r6 had 35.8% recall per run and 48.3% for the union of 2 runs. That gives P(both) = 2r - u = 0.233, and s² = 0.125.
 - With no effect at 2 against 2 repeats, V = s² × (1/2 + 1/2) × DEFF. callers fits DEFF = 0.92. blind-spots adds an effect spread τ² of about 0.03.
-- Pass condition: d ≥ max(4, 1.645 × SE). So P(pass on d) ≈ Φ((δ - max(4, 1.645 × SE)) / SE). At δ = 4 this is at most 50%.
+- Pass condition with the old floor of +4, which the tables below use: d ≥ max(4, 1.645 × SE). So P(pass on d) ≈ Φ((δ - max(4, 1.645 × SE)) / SE). At δ = 4 this is at most 50%.
 
 ### 3.2 Simulation
 
@@ -171,7 +172,7 @@ Other designs and group shapes (rates for the d conditions, ±6 points):
 
 - First paid check: at least 150 counted holdout must-finds in at least 45 PR groups.
 - Plan target: about 190 counted holdout must-finds in about 60 to 70 groups. Then use a stored control of 3 to 4 repeats, through the rolling control.
-- A real +4 is out of reach under B3. A real +6 has about a 70 to 80% chance on the d conditions. Multiply that by the j condition.
+- A real +4 is out of reach under the old floor of +4. The chance under the floor of +3 is not simulated. A real +6 has about a 70 to 80% chance on the d conditions. Multiply that by the j condition.
 
 ### 6.2 Holdout and freeze rule (needs the user, Q2)
 
@@ -237,7 +238,7 @@ Changes:
 - The verdict pairs by case ID and refuses only a different truth on common cases (verdict.ts:337-344, compare.ts:421-427). So a stored control on r6 pairs with an arm on r7 for the common cases.
 - Each pooled item keeps the labels of its own file (verdict.ts:94-128).
 - The judge prompt reads the code, the PR text, and the task text. It never reads the gold (label.ts:84-109, 113). So a judge label stays valid when other gold changes.
-- A pass needs the point value of d at +4 or more, the lower bound above 0, the point value of c at 1.4 or less, the point value of j within its limit, the planned final block, and no design case (verdict.ts:381-411).
+- A pass needs the point value of d at +3 or more (before 2026-12-22: +4), the lower bound above 0, the point value of c at 1.4 or less, the point value of j within its limit, the planned final block, and no design case (verdict.ts:381-411).
 - `origin` is in the case.json of new builds only, and `LOCAL_RULES` stays 6. `ownTruth` (scripts/eval/local.ts) leaves `origin` out, so an old copy without it is no newer decision. A must-find without `origin` counts for every arm (scripts/eval/verdict.ts `fair`).
 - The builder writes only into `--out`. It never changes a file in `labels/`. With `--freeze` (WP-GS2), it adds the label folders and the root mark files of the old set there. It adds each one only when the new store has none (scripts/eval/local.ts, `KEPT_NAMES` and `build`).
 

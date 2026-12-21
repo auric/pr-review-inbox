@@ -388,6 +388,22 @@ describe("arms and classes (measurement.md B1)", () => {
     );
   });
 
+  test("out: names the cases that can count beside its file as --design: no dev case, and no case of a PR group with one", () => {
+    const set = [
+      { id: "a", group: "g1" },
+      { id: "b", group: "g1" },
+      { id: "c", group: "g2", split: "dev" as const },
+      { id: "d", group: "g2" },
+      { id: "e", group: "g3" },
+    ];
+    const file = join(TMP, "subset-design.json");
+    const r = synth(["a"], [], 1);
+    writeFileSync(file, JSON.stringify({ ...r, cases: r.cases.map((c) => ({ ...c, group: "g1" })) }));
+    expect(subsetIds({ kind: "out", file }, set, 1)).toEqual(["e"]);
+    expect(subsetIds({ kind: "in", file }, set, 1)).toEqual(["a"]);
+    expect(subsetIds({ kind: "all" }, set, 1)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
   test("the options: --real needs --model, --real and --runner refuse each other, and --blocks keeps the --repeat limit", () => {
     const base = ["--arms", "architecture@all", "--blocks", "2", "--results", "r"];
     expect(parseMeasure([...base, "--real"])).toEqual({ error: "--real needs --model, so each run pins the same model." });

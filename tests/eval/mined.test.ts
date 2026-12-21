@@ -28,7 +28,7 @@ afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 3 }));
 // The output may show none of these: the repository name, the path, the PR title, the bug text, and the bug key.
 const REPO = "quokkarepo";
 const PATH = "src/zebra.ts";
-const SECRETS = [REPO, "zebra", "SECRETTITLE", "SECRETBUG", "secretkey", "extra-file", "grown-file"];
+const SECRETS = [REPO, "zebra", "SECRETTITLE", "SECRETBUG", "secretkey", "extra-file", "grown-file", "side-file", "late-file"];
 
 let env: Record<string, string>;
 let clone = "";
@@ -43,60 +43,69 @@ const grown = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const fileOf = (changed: Record<number, string>) =>
   `${Array.from({ length: 60 }, (_, k) => `export const v${k + 1} = ${changed[k + 1] ?? k + 1};`).join("\n")}\n`;
 
-// The history, oldest first. main: c0, t1, mergeA (a1, a2), fixA, mergeB (b1, b2), fixB, squash, fixS, copied, fixC, grown, fixG.
+// The history of main, oldest first: c0, t1, mergeA (a1, a2), fixA, mergeB (b1, b2), fixB, squash, fixS, copied, fixC, grown, fixG.
 // a1 changes line 10, a2 line 20, b1 lines 30 and 31, b2 line 50, and squash line 40. copied adds a file with the change of the commit
-// other, which is on no branch of main. grown is a squash commit of a PR whose earlier head is the commit early, on no branch of main: it
-// keeps 5 of the 10 lines that early adds.
+// other, which main does not hold. grown is a squash commit of a PR whose earlier head is the commit early, which main does not hold: it
+// keeps 5 of the 10 lines that early adds. The PR P (p1, p2) started at the commit side of a side branch. The branch was then rewritten:
+// rewritten starts at c0 again, and mergeP merges the PR into it. So git gives c0 as the merge base, and only a line can name side.
 async function makeClone() {
   clone = join(TMP, "clone");
-  mkdirSync(join(clone, "src"), { recursive: true });
+  mkdirSync(clone);
   const empty = join(TMP, "empty.gitconfig");
   writeFileSync(empty, "");
-  const who = { NAME: "Eval Author", EMAIL: "eval@example.invalid", DATE: "2026-01-01T00:00:00Z" };
   env = gitEnv(empty);
-  for (const [k, v] of Object.entries(who)) Object.assign(env, { [`GIT_AUTHOR_${k}`]: v, [`GIT_COMMITTER_${k}`]: v });
   await g(["init", "-q", "--template=", "-b", "main"]);
-  const lines: Record<number, string> = {};
-  const commit = async (name: string, change: Record<number, string>, files: Record<string, string> = {}) => {
-    Object.assign(lines, change);
-    writeFileSync(join(clone, PATH), fileOf(lines));
-    for (const [f, text] of Object.entries(files)) writeFileSync(join(clone, f), text);
-    await g(["add", "."]);
-    await g(["commit", "-q", "-m", `Commit ${name} SECRETTITLE\n\nBody of ${name}.`]);
-    h[name] = (await g(["rev-parse", "HEAD"])).trim();
+  // One fast-import (git-fast-import(1)) makes all commits: a process start is slow on Windows. A commit has the tree of its first
+  // parent, then its lines of PATH and its files. Each commit has a branch of its name, so git log finds it.
+  const made = new Map<string, { mark: number; lines: Record<number, string> }>();
+  const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  const who = "Eval Author <eval@example.invalid> 1767225600 +0000";
+  let stream = "";
+  const commit = (
+    name: string,
+    parents: string[],
+    change: Record<number, string> = {},
+    files: Record<string, string> = {},
+    message = `Commit ${name} SECRETTITLE\n\nBody of ${name}.\n`,
+  ) => {
+    const [first, second] = parents.map((x) => made.get(x) as { mark: number; lines: Record<number, string> });
+    const lines = { ...first?.lines, ...change };
+    const mark = made.size + 1;
+    made.set(name, { mark, lines });
+    stream += `commit refs/heads/${name}\nmark :${mark}\nauthor ${who}\ncommitter ${who}\n${data(message)}`;
+    if (first) stream += `from :${first.mark}\n`;
+    if (second) stream += `merge :${second.mark}\n`;
+    for (const [f, text] of Object.entries({ [PATH]: fileOf(lines), ...files })) stream += `M 100644 inline ${f}\n${data(text)}`;
   };
-  const merge = async (name: string, branch: string) => {
-    await g(["merge", "-q", "--no-ff", "-m", `Merge ${name}`, branch]);
-    h[name] = (await g(["rev-parse", "HEAD"])).trim();
-  };
-  await commit("c0", {});
-  await g(["checkout", "-q", "-b", "other"]);
-  await commit("other", {}, { "extra-file.ts": "export const extra = 1;\nexport const more = 2;\n" });
-  await g(["checkout", "-q", "-b", "earlier", at("c0")]);
-  await commit("early", {}, { "grown-file.ts": grown(1, 10) });
-  await g(["checkout", "-q", "main"]);
-  await g(["checkout", "-q", "-b", "prA"]);
-  await commit("a1", { 10: "bad10" });
-  await commit("a2", { 20: "bad20" });
-  await g(["checkout", "-q", "main"]);
-  // The other branch keeps its own text of the file, so the shared lines start again from c0.
-  delete lines[10];
-  delete lines[20];
-  await commit("t1", {}, { "other.ts": "export const t = 1;\n" });
-  await merge("mergeA", "prA");
-  await commit("fixA", { 10: "good10", 20: "good20" });
-  await g(["checkout", "-q", "-b", "prB"]);
-  await commit("b1", { 30: "bad30", 31: "bad31" });
-  await commit("b2", { 50: "bad50" });
-  await g(["checkout", "-q", "main"]);
-  await merge("mergeB", "prB");
-  await commit("fixB", { 30: "good30", 50: "good50" });
-  await commit("squash", { 40: "bad40" });
-  await commit("fixS", { 40: "good40" });
-  await commit("copied", {}, { "extra-file.ts": "export const extra = 1;\nexport const more = 2;\n" });
-  await commit("fixC", {}, { "extra-file.ts": "export const extra = 3;\n" });
-  await commit("grown", {}, { "grown-file.ts": grown(6, 24) });
-  await commit("fixG", {}, { "grown-file.ts": grown(7, 24) });
+  const merge = (name: string, parents: [string, string], files: Record<string, string> = {}) =>
+    commit(name, parents, made.get(parents[1])?.lines, files, `Merge ${name}\n`);
+  const extra = { "extra-file.ts": "export const extra = 1;\nexport const more = 2;\n" };
+  commit("c0", []);
+  commit("other", ["c0"], {}, extra);
+  commit("early", ["c0"], {}, { "grown-file.ts": grown(1, 10) });
+  commit("side", ["c0"], {}, { "side-file.ts": "export const side = 1;\n" });
+  commit("p1", ["side"], {}, { "late-file.ts": grown(1, 3) });
+  commit("p2", ["p1"], {}, { "late-file.ts": grown(1, 6) });
+  commit("rewritten", ["c0"], {}, { "side-file.ts": "export const side = 2;\n" });
+  merge("mergeP", ["rewritten", "p2"], { "late-file.ts": grown(1, 6) });
+  commit("fixP", ["mergeP"], {}, { "late-file.ts": grown(1, 4) });
+  commit("a1", ["c0"], { 10: "bad10" });
+  commit("a2", ["a1"], { 20: "bad20" });
+  commit("t1", ["c0"], {}, { "other.ts": "export const t = 1;\n" });
+  merge("mergeA", ["t1", "a2"]);
+  commit("fixA", ["mergeA"], { 10: "good10", 20: "good20" });
+  commit("b1", ["fixA"], { 30: "bad30", 31: "bad31" });
+  commit("b2", ["b1"], { 50: "bad50" });
+  merge("mergeB", ["fixA", "b2"]);
+  commit("fixB", ["mergeB"], { 30: "good30", 50: "good50" });
+  commit("squash", ["fixB"], { 40: "bad40" });
+  commit("fixS", ["squash"], { 40: "good40" });
+  commit("copied", ["fixS"], {}, extra);
+  commit("fixC", ["copied"], {}, { "extra-file.ts": "export const extra = 3;\n" });
+  commit("grown", ["fixC"], {}, { "grown-file.ts": grown(6, 24) });
+  commit("fixG", ["grown"], {}, { "grown-file.ts": grown(7, 24) });
+  await g(["fast-import", "--quiet"], stream);
+  for (const x of (await g(["log", "--all", "--format=%H %s"])).trim().split("\n")) h[x.split(" ")[2] as string] = x.slice(0, 40);
 }
 
 const sha = (s: string | Uint8Array) => createHash("sha256").update(s).digest("hex");
@@ -204,6 +213,19 @@ const squash = (over: Line = {}): Line => ({
   endLine: 40,
   ...over,
 });
+// A line on line 5 of the PR P, with the base from the pull request activity.
+const late = (over: Line = {}): Line => ({
+  introPr: 15,
+  introBase: at("side"),
+  introHead: at("p2"),
+  introMergedAs: at("mergeP"),
+  fixCommit: at("fixP"),
+  file: "late-file.ts",
+  line: 5,
+  endLine: 5,
+  baseSource: "pr",
+  ...over,
+});
 
 const inputs = (lines: (Line | string)[]) => {
   const folder = join(TMP, `in-${runs++}`);
@@ -240,6 +262,12 @@ const build = async (lines: Line[], o: { set?: string; flags?: string[] } = {}) 
   const r = await run(["build", folder, "--clones", clones, "--base", o.set ?? base, "--out", out, ...(o.flags ?? [])]);
   const cases = existsSync(out) ? loadCases("all", join(out, "cases")).filter((c) => c.id.startsWith("mined-")) : [];
   return { ...r, folder, out, cases };
+};
+const commitsIn = async (bundle: string) => {
+  const bare = join(TMP, `bare-${runs++}.git`);
+  await git(["init", "-q", "--bare", "--template=", bare], { env });
+  await git(["--git-dir", bare, "fetch", "-q", bundle, "+refs/*:refs/*"], { env });
+  return (await git(["--git-dir", bare, "rev-list", "--all"], { env })).trim().split("\n").sort();
 };
 const files = (root: string, dir = root): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((f) =>
@@ -327,6 +355,43 @@ describe("check", () => {
   );
 
   test(
+    "recorded base: a strict ancestor of the head passes with baseSource, and all lines of the head must agree with it",
+    async () => {
+      const git = { baseSource: undefined };
+      const alone = await check([mined("git-only", late(git))]);
+      expect(alone.problems).toEqual(["1 base"]);
+      expect(alone.text).toContain("Lines with a recorded base: 0, at 0 heads.");
+      const r = await check([
+        mined("recorded", late()),
+        mined("same", late(git)),
+        // Without the field, git accepts the parent. This head has a recorded base.
+        mined("parent", late({ ...git, introBase: at("p1") })),
+        // The diff starts at the recorded base, so a change of the side branch is no change of the case.
+        mined("side", late({ file: "side-file.ts", line: 1, endLine: 1 })),
+        mined("one", late({ introHead: at("p1"), line: 2, endLine: 2 })),
+        mined("two", late({ introHead: at("p1"), line: 2, endLine: 2, introBase: at("c0") })),
+        mined("later", { baseSource: "pr", introBase: at("squash") }),
+        mined("self", squash({ baseSource: "pr", introBase: at("squash") })),
+        mined("source", late({ baseSource: "guess" })),
+      ]);
+      expect(r.problems).toEqual(["3 base", "4 place", "5 base", "6 base", "7 base", "8 base", "9 invalid-field"]);
+      expect(r.text).toContain("Lines with a recorded base: 2, at 1 heads.");
+    },
+    SLOW,
+  );
+
+  test(
+    "one head has one base: a line that knows only the parent is checked at the merge base of the other lines",
+    async () => {
+      // b1 changed line 30, so the diff from the parent of b2 does not hold it.
+      const parent = mined("parent", { introMergedAs: null, introBase: at("b1") });
+      expect((await check([parent])).problems).toEqual(["1 place"]);
+      expect((await check([parent, mined("merge")])).problems).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
     "a neighbor of the diff passes up to 3 lines away",
     async () => {
       const r = await check([mined("near", { line: 34, endLine: 34 }), mined("far", { line: 35, endLine: 35 })]);
@@ -357,7 +422,6 @@ describe("totals, groups, and the git limit", () => {
       expect(r.text).toContain("Must-finds: 4, at 1 heads. 1 of them are for the dev set only.");
       expect(r.text).toContain("Unknown in the must-finds: aiReviewed 1, caughtBy 3, publicUpstream 2.");
       expect(r.text).toContain("Holdout must-finds with an unknown publicUpstream or caughtBy: 2.");
-      expect((await build([bare])).cases.map((c) => c.split)).toEqual([undefined]);
     },
     SLOW,
   );
@@ -369,7 +433,6 @@ describe("totals, groups, and the git limit", () => {
       const r = await check(lines);
       expect(r.text).toContain("Repository 1 of 2: 4 lines at 3 heads.");
       expect(r.text).toContain("PR groups with a must-find: 2. The largest has 3 of 4 must-finds (75%).");
-      expect((await build(lines)).text).toContain("PR groups with a must-find: 2. The largest has 3 of 4 must-finds (75%).");
     },
     SLOW,
   );
@@ -463,11 +526,8 @@ describe("build", () => {
       ]);
 
       // The bundle holds the head and its history. The merge, the fix, and the later commits are not in it.
-      const bare = join(TMP, `bare-${runs++}.git`);
-      await git(["init", "-q", "--bare", "--template=", bare], { env });
-      await git(["--git-dir", bare, "fetch", "-q", c?.local?.bundle as string, "+refs/*:refs/*"], { env });
-      const all = (await git(["--git-dir", bare, "rev-list", "--all"], { env })).trim().split("\n");
-      expect(all.sort()).toEqual((await g(["rev-list", at("b2")])).trim().split("\n").sort());
+      const all = await commitsIn(c?.local?.bundle as string);
+      expect(all).toEqual((await g(["rev-list", at("b2")])).trim().split("\n").sort());
       expect(all).not.toContain(at("fixB"));
 
       // The base set and its copy keep their bytes.
@@ -485,11 +545,23 @@ describe("build", () => {
   );
 
   test(
-    "a line that fails the check, such as a leak, gives no case",
+    "a recorded base is the base of the case, and the bundle holds it",
     async () => {
-      const r = await build([mined("leak", { fixCommit: at("fixA") }), mined("squash", squash())]);
+      const r = await build([mined("recorded", late()), mined("same", late({ baseSource: undefined, line: 2, endLine: 2 }))]);
+      expect(r.cases).toMatchObject([{ local: { base: at("side"), head: at("p2") }, changedLines: 6 }]);
+      expect(r.cases[0]?.bugs.map((b) => b.lines[0])).toEqual([5, 2]);
+      expect(await commitsIn(r.cases[0]?.local?.bundle as string)).toEqual(["c0", "side", "p1", "p2"].map(at).sort());
+    },
+    SLOW,
+  );
+
+  test(
+    "a line that fails the check, such as a leak, and a head with no must-find give no case",
+    async () => {
+      const r = await build([mined("leak", { fixCommit: at("fixA") }), mined("low", late({ severity: "low" })), mined("squash", squash())]);
       expect(r.cases.map((c) => c.local?.head)).toEqual([at("squash")]);
       expect(r.text).toContain("Left out: 1 lines that fail the check");
+      expect(r.text).toContain("1 cases with no must-find");
     },
     SLOW,
   );
@@ -497,21 +569,14 @@ describe("build", () => {
   test(
     "the PR text: the commit message without a safe prText, and never a text that names the fix",
     async () => {
-      const message = { title: "Commit squash SECRETTITLE", description: "Body of squash." };
-      for (const over of [{}, { prText: "Edited later.", prTextRisk: true }, { prText: `Fixed in ${at("fixS").slice(0, 8)}.` }]) {
-        const r = await build([mined("s", squash(over))]);
-        expect(r.cases[0]?.pr).toEqual(message);
-        expect(r.text).toContain("PR text: message 1.");
-      }
-    },
-    SLOW,
-  );
-
-  test(
-    "the base of the case is the merge base, also when the line gives the parent",
-    async () => {
-      const r = await build([mined("p", { introBase: at("b1"), line: 50, endLine: 50 })]);
-      expect(r.cases[0]?.local?.base).toBe(at("fixA"));
+      const r = await build([
+        mined("none", squash()),
+        mined("risk", { prText: "Edited later.", prTextRisk: true }),
+        mined("fix", late({ prText: `Fixed in ${at("fixP").slice(0, 8)}.` })),
+      ]);
+      const pr = (name: string) => [at(name), { title: `Commit ${name} SECRETTITLE`, description: `Body of ${name}.` }];
+      expect(Object.fromEntries(r.cases.map((c) => [c.local?.head, c.pr]))).toEqual(Object.fromEntries(["squash", "b2", "p2"].map(pr)));
+      expect(r.text).toContain("PR text: message 3.");
     },
     SLOW,
   );
@@ -554,7 +619,7 @@ describe("build", () => {
   );
 
   test(
-    "overlap by content: a squash commit joins the group of an earlier head of its PR",
+    "overlap by content: a squash commit joins the group of an earlier head of its PR; the case base is the merge base",
     async () => {
       const line = {
         introPr: 14,
@@ -566,9 +631,12 @@ describe("build", () => {
         line: 1,
         endLine: 1,
       };
-      const r = await build([mined("grown", line), mined("b")]);
+      // The base of the case b2 is the merge base, also when the line gives the parent.
+      const r = await build([mined("grown", line), mined("b", { introBase: at("b1"), line: 50, endLine: 50 })]);
       expect(r.cases.find((c) => c.local?.head === at("grown"))?.group).toBe("pr9");
-      expect(r.cases.find((c) => c.local?.head === at("b2"))?.group).toMatch(/^mined-/);
+      const b = r.cases.find((c) => c.local?.head === at("b2"));
+      expect(b?.group).toMatch(/^mined-/);
+      expect(b?.local?.base).toBe(at("fixA"));
     },
     SLOW,
   );
@@ -599,36 +667,51 @@ describe("build", () => {
   test(
     "split: an AI-found or public bug makes its whole PR group dev, and every other bug is holdout",
     async () => {
-      const devLines: Line[] = [{ caughtBy: "app" }, { aiReviewed: true, caughtBy: null }, { publicUpstream: true }];
-      for (const over of devLines) {
-        const r = await build([mined("s", squash(over)), mined("b")]);
-        expect(r.cases.map((c) => [c.local?.head, c.split]).sort()).toEqual(
-          [
-            [at("squash"), "dev"],
-            [at("b2"), undefined],
-          ].sort(),
-        );
-        expect(r.text).toContain("Holdout: 1 must-finds in 1 PR groups. Dev: 1 must-finds in 1 PR groups.");
-      }
-      // An AI review ran, and a person found the bug after the merge: the AI missed it.
-      expect((await build([mined("s", squash({ aiReviewed: true }))])).cases[0]?.split).toBeUndefined();
-      // Two heads of one PR. The app found a bug at one of them.
-      const two = await build([
+      const {
+        publicUpstream: _,
+        caughtBy: __,
+        ...bare
+      } = mined("bare", {
+        introPr: 21,
+        introBase: at("squash"),
+        introHead: at("fixS"),
+        introMergedAs: at("fixS"),
+        fixCommit: at("fixG"),
+        line: 40,
+        endLine: 40,
+      });
+      const r = await build([
+        // An AI review ran, and a person found the bug after the merge: the AI missed it.
+        mined("missed", squash({ aiReviewed: true })),
+        bare,
+        mined("ai", late({ aiReviewed: true, caughtBy: null })),
+        mined("public", {
+          introPr: 22,
+          introBase: at("mergeA"),
+          introHead: at("fixA"),
+          introMergedAs: at("fixA"),
+          line: 10,
+          endLine: 10,
+          publicUpstream: true,
+        }),
+        // Two heads of one PR. The app found a bug at one of them.
         mined("late"),
         mined("early", { introHead: at("b1"), source: "B", fixCommit: at("b2"), introPr: null, caughtBy: "app" }),
       ]);
-      expect(two.cases.map((c) => c.split)).toEqual(["dev", "dev"]);
-      expect(new Set(two.cases.map((c) => c.group)).size).toBe(1);
-    },
-    SLOW,
-  );
-
-  test(
-    "a case with no must-find is not built",
-    async () => {
-      const r = await build([mined("low", { severity: "low" })]);
-      expect(r.cases).toEqual([]);
-      expect(r.text).toContain("1 cases with no must-find");
+      const of = (head: string) => r.cases.find((c) => c.local?.head === at(head));
+      expect(["squash", "fixS", "p2", "fixA", "b2", "b1"].map((x) => [x, of(x)?.split])).toEqual([
+        ["squash", undefined],
+        ["fixS", undefined],
+        ["p2", "dev"],
+        ["fixA", "dev"],
+        ["b2", "dev"],
+        ["b1", "dev"],
+      ]);
+      expect(r.cases).toHaveLength(6);
+      expect(new Set(r.cases.map((c) => c.group)).size).toBe(5);
+      expect(of("b1")?.group).toBe(of("b2")?.group);
+      expect(r.text).toContain("Holdout: 2 must-finds in 2 PR groups. Dev: 4 must-finds in 3 PR groups.");
+      expect(r.text).toContain("PR groups with a must-find: 5. The largest has 2 of 6 must-finds (33%).");
     },
     SLOW,
   );

@@ -8,7 +8,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { EvalBug } from "../../scripts/eval/cases";
-import { casesHash, main as measureMain, type Plan, type Saved } from "../../scripts/eval/measure";
+import { itemHash, MATCHER_HASH, MATCHER_VERSION } from "../../scripts/eval/label";
+import { casesHash, filesHash, main as measureMain, type Plan, type Saved } from "../../scripts/eval/measure";
 import {
   entryOf,
   main,
@@ -378,16 +379,28 @@ describe("eval:measure record, a wave folder", () => {
   // A two-block wave: arm 1 stopped with fail-cost at block 1, and the control ran on to block 2 with a much higher cost. A recompute on
   // all control repeats would give c below 1.4, so only the cut to block 1 keeps fail-cost.
   function makeWave(
-    o: { state?: Saved["parts"][string]; design?: string | null; pair?: boolean; goal?: "trade-off"; swap?: boolean } = {},
+    o: {
+      state?: Saved["parts"][string];
+      design?: string | null;
+      pair?: boolean;
+      goal?: "trade-off";
+      swap?: boolean;
+      // The --control files of the wave. The folder then has no control file.
+      stored?: string[];
+      optional?: true;
+      cls?: "replay";
+      blocks?: number;
+      rule?: Plan["rule"];
+    } = {},
   ) {
     const dir = join(RES, `wave-${++n}`);
     const ctl = result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)]));
-    save(join(dir, "control", "t-c.json"), ctl);
+    if (!o.stored) save(join(dir, "control", "t-c.json"), ctl);
     save(join(dir, "arm1-architecture", "t-c.json"), costly);
     const plan = {
       format: 1,
       createdAt: "2026-12-01T00:00:00.000Z",
-      blocks: 2,
+      blocks: o.blocks ?? 2,
       model: "claude-test",
       effort: "medium",
       design: o.design ?? null,
@@ -397,10 +410,11 @@ describe("eval:measure record, a wave folder", () => {
           part: "arm1",
           name: "architecture@all",
           variants: ["architecture"],
-          class: "arms",
+          class: o.cls ?? "arms",
           cases: casesHash(CASES.map((c) => c.id)),
           count: CASES.length,
           ...(o.goal && { goal: o.goal }),
+          ...(o.optional && { optional: o.optional }),
         },
         ...(o.swap
           ? [
@@ -433,7 +447,8 @@ describe("eval:measure record, a wave folder", () => {
       dirty: false,
       cliVersion: "2.1.300",
       authMethod: "claude.ai",
-      rule: VERDICT_RULE,
+      rule: "rule" in o ? o.rule : VERDICT_RULE,
+      ...(o.stored && { stored: filesHash(o.stored) }),
     } satisfies Plan;
     const st: Saved = {
       format: 1,
@@ -517,10 +532,15 @@ describe("eval:measure record, a wave folder", () => {
   });
 
   // Both arms find no must-find at the same cost, with an empty label store: d is 0 to 0 and recomputes to inconclusive.
-  function flatWave(state: Saved["parts"][string]) {
-    const dir = makeWave({ state });
-    const runs = CASES.map((c) => run(c.id, 1, 1));
-    const flat = (variants: string[]) => ({ ...result(runs, variants), fingerprint: "fp-flat" });
+  function flatWave(state: Saved["parts"][string], o: Parameters<typeof makeWave>[0] = {}, cost = 1) {
+    const dir = makeWave({ ...o, state });
+    const flat = (variants: string[]) => ({
+      ...result(
+        CASES.map((c) => run(c.id, 1, variants.length ? cost : 1)),
+        variants,
+      ),
+      fingerprint: "fp-flat",
+    });
     save(join(dir, "control", "t-c.json"), flat([]));
     save(join(dir, "arm1-architecture", "t-c.json"), flat(["architecture"]));
     mkdirSync(join(TMP, "local", "labels", "fp-flat"), { recursive: true });
@@ -550,6 +570,92 @@ describe("eval:measure record, a wave folder", () => {
       "Refused: arm architecture@all recomputes to inconclusive, but state.json has inconclusive with a futility stop. Nothing is written.",
     );
     expect(text(p)).toBe(before);
+  });
+
+  const entryIn = (p: Paths) => verdictsFile.parse(JSON.parse(readFileSync(p.verdicts, "utf8"))).architecture;
+
+  test("a wave with a stored control needs the same --control files and pools all their runs, as the wave does", async () => {
+    const p = copies();
+    const before = text(p);
+    const [a, b] = ["a", "b"].map((f) => join(RES, "ctl", `${f}.json`)) as [string, string];
+    // The mean control cost is 1.25, so c is 2.4. Repeat 1 alone gives 1.
+    save(a, result(CASES.flatMap((c) => [run(c.id, 1, 3), run(c.id, 2, 0.5)])));
+    save(b, result(CASES.map((c) => run(c.id, 1, 0.25))));
+    const dir = makeWave({ stored: [a, b] });
+    expect((await quiet(() => main([dir], p, DATE))).out).toContain(
+      "Refused: the wave ran with a stored control. Give its files with --control.",
+    );
+    expect((await quiet(() => main([dir, "--control", a], p, DATE))).out).toContain("are not the stored control of the wave");
+    expect((await quiet(() => main([makeWave(), "--control", a], p, DATE))).out).toContain("Refused: the control ran in the wave.");
+    expect(text(p)).toBe(before);
+    const r = await quiet(() => main([dir, "--control", `${a},${b}`], p, DATE));
+    expect([r.code, r.out]).toEqual([0, "Recorded architecture: fail-cost."]);
+    expect(entryIn(p)?.c?.value).toBeCloseTo(2.4);
+    expect(entryIn(p)?.files?.control).toBe("ctl/a.json,ctl/b.json");
+    expect(readFileSync(p.results, "utf8")).toContain("Control repeats: 3.");
+    for (const x of [TMP, "wombat", "zebra"]) expect(text(p).replace(before, "")).not.toContain(x);
+  });
+
+  test("a replay arm of a wave with a stored control reads the repeats of its block of the first file only", async () => {
+    const p = copies();
+    const [a, b] = ["a2", "b2"].map((f) => join(RES, "ctl", `${f}.json`)) as [string, string];
+    save(a, result(CASES.flatMap((c) => [run(c.id, 1, 1), run(c.id, 2, 10)])));
+    save(b, result(CASES.map((c) => run(c.id, 1, 10))));
+    const r = await quiet(() => main([makeWave({ stored: [a, b], cls: "replay" }), "--control", `${a},${b}`], p, DATE));
+    expect(r.out).toBe("Recorded architecture: fail-cost.");
+    expect(entryIn(p)?.c?.value).toBeCloseTo(3);
+  });
+
+  test("an optional switch has no cost limit, in a wave from plan.json and for stored files with --optional", async () => {
+    const p = copies();
+    const dir = flatWave({ at: "final", b: 2, state: "inconclusive" }, { optional: true }, 3);
+    const wave = await quiet(() => main([dir], p, DATE));
+    expect(wave.out).toBe("Recorded architecture: inconclusive.");
+    expect(entryIn(p)).toMatchObject({ state: "inconclusive", optional: true });
+    expect(readFileSync(p.ledger, "utf8")).toContain("- architecture: inconclusive (2026-12-02, wave files), optional switch, class arms,");
+    expect((await quiet(() => main([dir, "--optional"], p, DATE))).out).toContain("Usage:");
+    const files = [join(dir, "control", "t-c.json"), join(dir, "arm1-architecture", "t-c.json")];
+    expect((await quiet(() => main(["architecture", ...files], p, DATE))).out).toContain("Recorded architecture: fail-cost.");
+    expect(entryIn(p)?.optional).toBeUndefined();
+    const stored = await quiet(() => main(["architecture", ...files, "--optional"], p, DATE));
+    expect(stored.out).toContain("Recorded architecture: inconclusive.");
+    expect(entryIn(p)).toMatchObject({ state: "inconclusive", source: "stored", optional: true });
+    expect((await quiet(() => main(["architecture", ...files, "--control", files[0] as string], p, DATE))).out).toContain("Usage:");
+  });
+
+  test("the gain floor comes from plan.json, and a plan without it reads as +4 points", async () => {
+    const p = copies();
+    // 16 of 17 cases hit once in 28 runs, so d is +3.4 points and its upper bound is +3.6 at most.
+    const REPEATS = 28;
+    const hit = item("hit");
+    const at = { state: "no-gain", at: "stopped", b: REPEATS } as const;
+    const wave = (state: Saved["parts"][string], rule: Plan["rule"]) => {
+      const dir = makeWave({ state, rule, blocks: REPEATS });
+      const arm = (variants: string[]) => ({
+        ...result(
+          CASES.flatMap((c, k) => Array.from({ length: REPEATS }, (_, n) => run(c.id, n + 1, 1, variants.length && k && !n ? [hit] : []))),
+          variants,
+        ),
+        fingerprint: "fp-floor",
+      });
+      save(join(dir, "control", "t-c.json"), arm([]));
+      save(join(dir, "arm1-architecture", "t-c.json"), arm(["architecture"]));
+      return dir;
+    };
+    const key = `${itemHash(hit)} bug:B1 m${MATCHER_VERSION} ${MATCHER_HASH}`;
+    save(join(TMP, "local", "labels", "fp-floor", "matches.json"), {
+      format: 1,
+      cases: Object.fromEntries(CASES.map((c) => [c.id, { [key]: { match: true, why: "w" } }])),
+      changed: Object.fromEntries(CASES.map((c) => [c.id, ["zebra/g.ts"]])),
+    });
+    const { gain: _, ...bare } = VERDICT_RULE;
+    for (const rule of [{ ...VERDICT_RULE, gain: 0.04 }, bare, undefined])
+      expect((await quiet(() => main([wave(at, rule)], p, DATE))).out).toBe("Recorded architecture: no-gain.");
+    expect((await quiet(() => main([wave(at, VERDICT_RULE)], p, DATE))).out).toContain(
+      "recomputes to inconclusive, but state.json has no-gain",
+    );
+    const now = await quiet(() => main([wave({ ...at, at: "final", state: "inconclusive" }, VERDICT_RULE)], p, DATE));
+    expect(now.out).toBe("Recorded architecture: inconclusive.");
   });
 });
 

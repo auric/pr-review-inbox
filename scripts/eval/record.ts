@@ -22,17 +22,19 @@ import {
   type Verdicts,
   verdictsFile,
 } from "../../src/shared/verdicts";
-import { onlyCases, readResult } from "./compare";
-import { labelsRoot, SCOPE_FILE } from "./label";
-import { armJudge, casesHash, type Plan, type Saved } from "./measure";
-import type { EvalResult } from "./score";
-import { EPS, type Estimates, GOALS, type Goal, judge, SLICES, type Slice, storedVerdict, waiverRefusal } from "./verdict";
+import { readResult } from "./compare";
+import { labelsRoot, SCOPE_FILE, scoped } from "./label";
+import { armJudge, casesHash, controlRuns, filesHash, type Plan, pairsRecording, type Saved, verdictArms } from "./measure";
+import { designIds, EPS, type Estimates, GOALS, type Goal, judge, pool, SLICES, type Slice, storedVerdict, waiverRefusal } from "./verdict";
 
-export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--design <d.json> | --no-design-waiver "<reason>"]
-       bun run eval:measure -- record <variant> <control.json>[#k][,...] <variant.json>[#k][,...] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--class arms] [--goal <goal>] [--slice <slice>] [--final]
+export const RECORD_USAGE = `Usage: bun run eval:measure -- record <wave folder> [--control <c.json>[,<more.json>]] [--design <d.json> | --no-design-waiver "<reason>"]
+       bun run eval:measure -- record <variant> <control.json>[#k][,...] <variant.json>[#k][,...] [--cases-from <c.json>] [--design <d.json> | --no-design-waiver "<reason>"] [--class arms] [--goal <goal>] [--slice <slice>] [--optional] [--final]
        bun run eval:measure -- record <variant> --not-measured "<reason>"
        bun run eval:measure -- record <variant> --probe "<sentence>"
 A wave folder records each arm that is stopped or final, with the goal, the slice, and the interval level of the wave. It refuses a state that differs from state.json. A swap arm (no variant) is not recorded.
+The goal, the slice, the optional switch, and the gain floor come from plan.json. A plan.json without a floor reads as +4 points.
+--control: the stored control files of a wave that ran with --control, in the same order. plan.json holds only their hash.
+--optional: the variant of stored files is an optional switch, so c has no limit.
 --design: the result file of the design set. A wave with a design set needs it.
 --no-design-waiver: the reason to record without a design set. Without --design or this flag, no pass.
 A result file can end in #<repeat> to keep one repeat, for example r6.json#2.
@@ -97,6 +99,7 @@ export function entryOf(
     goal?: Goal;
     slice?: Slice;
     futility?: number;
+    optional?: boolean;
   },
 ): VerdictEntry {
   if (state === "not-measured")
@@ -124,6 +127,7 @@ export function entryOf(
     ...(o.slice && { slice: o.slice }),
     ...(o.futility && { futility: o.futility }),
     ...(e.level && { level: e.level }),
+    ...(o.optional && { optional: true }),
   };
 }
 
@@ -200,22 +204,34 @@ const firstJson = (dir: string) => {
   if (f === undefined) throw new Error("Refused: a part of the wave has no result file.");
   return join(dir, f);
 };
-// measure.ts gives each arm the folder <part>-<variants>, and a verdict at block b saw the runs of repeats 1 to b.
-const upTo = (r: EvalResult, b: number): EvalResult => ({ ...r, runs: r.runs.filter((x) => x.repeat <= b) });
+// The gain floor of a wave whose plan.json holds none: B3 before 2026-12-22 (bug-set.md section 4).
+const OLD_FLOOR = 0.04;
 
-// The items of a wave folder: each arm of one variant that is stopped or final, recomputed with the pairing of measure.ts.
-export async function waveItems(folder: string, designFile: string | undefined, date: string, waiver?: string): Promise<Item[]> {
-  const { loadGrounding, scoped } = await import("./label");
+// The items of a wave folder: each arm of one variant that is stopped or final, recomputed with the pairing and the rules of its wave.
+// stored: the --control files.
+export function waveItems(
+  folder: string,
+  designFile: string | undefined,
+  date: string,
+  waiver?: string,
+  stored: readonly string[] = [],
+): Item[] {
   const plan = JSON.parse(readFileSync(join(folder, "plan.json"), "utf8")) as Plan;
   const st = JSON.parse(readFileSync(join(folder, "state.json"), "utf8")) as Saved;
-  let design: Set<string> | undefined;
+  let designCases: ReturnType<typeof readResult>["cases"] | undefined;
   if (plan.design !== null) {
     if (!designFile) throw new Error("Refused: the wave ran with a design set. Give it with --design.");
-    design = new Set(readResult(designFile).cases.map((c) => c.id));
-    if (casesHash(design) !== plan.design) throw new Error("Refused: the --design file is not the design set of the wave.");
+    designCases = readResult(designFile).cases;
+    if (casesHash(designCases.map((c) => c.id)) !== plan.design)
+      throw new Error("Refused: the --design file is not the design set of the wave.");
   } else if (designFile) throw new Error("Refused: the wave ran without a design set. Leave out --design.");
-  const controlFile = firstJson(join(folder, "control"));
-  const control = readResult(controlFile);
+  if (plan.stored === undefined && stored.length) throw new Error("Refused: the control ran in the wave. Leave out --control.");
+  if (plan.stored !== undefined && !stored.length)
+    throw new Error("Refused: the wave ran with a stored control. Give its files with --control.");
+  if (plan.stored !== undefined && filesHash(stored) !== plan.stored)
+    throw new Error("Refused: the --control files are not the stored control of the wave. Give the same files in the same order.");
+  const controls = stored.length ? stored : [firstJson(join(folder, "control"))];
+  const control = pool(controls.map((f) => ({ r: scoped(readResult(f)) }))).r;
   const scope = storeScope();
   const items: Item[] = [];
   for (const [k, arm] of plan.arms.entries()) {
@@ -236,13 +252,15 @@ export async function waveItems(folder: string, designFile: string | undefined, 
     const r = readResult(armFile);
     const ids = new Set(r.cases.map((c) => c.id));
     if (casesHash(ids) !== arm.cases) throw new Error(`Refused: the result file of arm ${arm.name} does not hold the cases of the plan.`);
-    const o = armJudge(plan.arms, k, s.b, plan.blocks);
-    const { e, v } = judge(
-      { r: upTo(onlyCases(scoped(control), ids), s.b), g: loadGrounding(control) },
-      { r: upTo(onlyCases(scoped(r), ids), s.b), g: loadGrounding(r) },
-      arm.class,
-      { ...o, ...(design && { design }), ...(waiver && { waiver }) },
-    );
+    const design = designCases && designIds(designCases, [...control.cases, ...r.cases]);
+    const fixed = stored.length && !pairsRecording(arm.class) ? controlRuns(control, [...ids]) : undefined;
+    const o = armJudge(plan.arms, k, s.b, plan.blocks, fixed);
+    const { e, v } = judge(...verdictArms(controls, armFile, { ids, cls: arm.class, stored: stored.length > 0 }, s.b), arm.class, {
+      ...o,
+      floor: plan.rule?.gain ?? OLD_FLOOR,
+      ...(design && { design }),
+      ...(waiver && { waiver }),
+    });
     // C5: an arm that stopped with the state inconclusive stopped for futility.
     const futile = s.at === "stopped" && s.state === "inconclusive";
     const guarded = s.state === "no-gain" && v.state === "inconclusive" && e.d !== null && e.d.high - e.d.low <= EPS;
@@ -252,7 +270,7 @@ export async function waveItems(folder: string, designFile: string | undefined, 
         `Refused: arm ${arm.name} recomputes to ${v.state}${v.futile ? " with a futility stop" : ""}, but state.json has ${s.state}${futile ? " with a futility stop" : ""}. Nothing is written.`,
       );
     const files = {
-      control: resultPath(controlFile),
+      control: controls.map(resultPath).join(","),
       variant: resultPath(armFile),
       ...(designFile && { design: resultPath(designFile) }),
     };
@@ -266,6 +284,7 @@ export async function waveItems(folder: string, designFile: string | undefined, 
       goal: o.goal,
       slice: o.slice,
       futility: v.futile,
+      optional: o.optional,
     });
     items.push({ variant: arm.variants[0] as Variant, entry, controlRepeats: e.arms.control.repeats });
   }
@@ -286,6 +305,8 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
         final: { type: "boolean" },
         goal: { type: "string" },
         slice: { type: "string" },
+        optional: { type: "boolean" },
+        control: { type: "string" },
         "not-measured": { type: "string" },
         probe: { type: "string" },
       },
@@ -295,7 +316,15 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     const known = (VARIANTS as readonly string[]).includes(first);
     const waiver = values["no-design-waiver"];
     const extraFlags =
-      values["cases-from"] || values.design || waiver !== undefined || values.class || values.final || values.goal || values.slice;
+      values["cases-from"] ||
+      values.design ||
+      waiver !== undefined ||
+      values.class ||
+      values.final ||
+      values.goal ||
+      values.slice ||
+      values.optional ||
+      values.control;
     if (values.probe !== undefined) {
       const probe = values.probe.trim();
       if (!known || control || extraFlags || values["not-measured"] !== undefined) throw new Error(RECORD_USAGE);
@@ -322,8 +351,9 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     const waived = waiverRefusal(waiver, values.design);
     if (waived) throw new Error(`${waived}\n${RECORD_USAGE}`);
     if (!control) {
-      if (known || values["cases-from"] || values.class || values.final || values.goal || values.slice) throw new Error(RECORD_USAGE);
-      const items = await waveItems(resolve(first), values.design, date, waiver);
+      if (known || values["cases-from"] || values.class || values.final || values.goal || values.slice || values.optional)
+        throw new Error(RECORD_USAGE);
+      const items = waveItems(resolve(first), values.design, date, waiver, values.control?.split(","));
       if (!items.length) {
         console.log("No arm of the wave is recorded. Nothing is written.");
         return 0;
@@ -338,6 +368,7 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     if (
       !known ||
       !variantFiles ||
+      values.control ||
       (asked !== undefined && !CLASSES.includes(asked)) ||
       (goal !== undefined && !GOALS.includes(goal)) ||
       (slice !== undefined && !SLICES.includes(slice))
@@ -360,6 +391,7 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
       final: values.final === true,
       goal,
       slice,
+      optional: values.optional,
     });
     if (variants.length !== 1 || variants[0] !== first)
       throw new Error(`Refused: the variant files must add only ${first} to the control. They add: ${variants.join(", ") || "nothing"}.`);
@@ -372,7 +404,17 @@ export async function main(argv: string[], paths: Paths = PATHS, date = new Date
     const added = has(variantFiles);
     const lacking = [...new Set(has(control))].filter((x) => !added.includes(x));
     if (lacking.length) throw new Error(`Refused: the control files have variants that the variant files lack: ${lacking.join(", ")}.`);
-    const entry = entryOf(e, v.state, { design, source: "stored", date, files, scope: storeScope(), waiver, goal, slice });
+    const entry = entryOf(e, v.state, {
+      design,
+      source: "stored",
+      date,
+      files,
+      scope: storeScope(),
+      waiver,
+      goal,
+      slice,
+      optional: values.optional,
+    });
     write([{ variant: first as Variant, entry, controlRepeats: e.arms.control.repeats }], `verdict of ${first}, stored files`, paths);
     console.log(`Recorded ${first}: ${v.state}. ${v.why}`);
     return 0;
