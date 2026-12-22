@@ -353,7 +353,7 @@ const BUG_CLASSES: readonly { modules: readonly string[]; categories: readonly s
   { modules: [], categories: ["resource", "ownership", "resources", "memory", "windows"] },
   { modules: ["api"], categories: ["behavior", "abi", "packaging"] },
 ];
-// The index of the bug class of a finding. A finding of no class gets BUG_CLASSES.length, so it sorts after each bug.
+// The index of the bug class of a finding. A finding of no class gets BUG_CLASSES.length, so it sorts after each bug of its severity.
 export function bugClass(c: { module?: string | null; category?: string }): number {
   const category = (c.category ?? "").trim().toLowerCase();
   const byCategory = BUG_CLASSES.findIndex((k) => k.categories.includes(category));

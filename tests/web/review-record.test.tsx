@@ -4,6 +4,7 @@
 // docs/plans/ui-polish-design.md sections 1 and 2: the section order of the detail, the closed line "How this review ran", the severity
 // weights, and the check chips. Pure rules and static markup.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReviewItemDto, RunDto, RunSummary } from "../../src/shared/dto";
@@ -17,6 +18,7 @@ const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { RunRecord } = await import("../../src/web/review/RunLine");
 const { CheckChip, Drafts, Severity } = await import("../../src/web/review/Drafts");
+const { useTriage } = await import("../../src/web/review/useTriage");
 if (stub) delete g.document;
 
 const VERIFY = { candidates: 1, confirmed: 1, refuted: 0, unsure: 0, questions: 0, duplicates: 0, unchecked: 0 };
@@ -54,6 +56,12 @@ const finding = (id: number, o: Partial<ReviewItemDto> = {}, payload: object = {
     status: "new",
     ...o,
   }) as unknown as ReviewItemDto;
+type Triage = ReturnType<typeof useTriage>;
+function Probe({ onTriage, ...p }: { items: ReviewItemDto[]; summary: RunSummary; onTriage: (t: Triage) => void }) {
+  const o = { ...p, meta: {}, replyItems: [], threads: [], announce() {}, focusAfter() {}, onVerdict() {} };
+  onTriage(useTriage({ id: 7 } as Parameters<typeof useTriage>[0], o as unknown as Parameters<typeof useTriage>[1]));
+  return null;
+}
 // The text as the page shows it.
 const text = (html: string) => html.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
 
@@ -202,5 +210,32 @@ describe("severity and check chips", () => {
     expect(text(/<p[^>]*data-drafts-ledger[^>]*>(.*?)<\/p>/s.exec(html)?.[1] ?? "")).toBe("1 major · 1 nit");
     expect(html).toContain('data-ledger="major"');
     expect(html).toContain('data-ledger="nit"');
+  });
+  // The next draft after Accept or Discard comes from the list of useTriage. The keys j and k follow the rows on the page.
+  test("AC-R25: the rows, the next draft, the open draft, and the counts use one order", () => {
+    const items = [
+      finding(1, {}, { severity: "minor", category: "Concurrency" }),
+      finding(2),
+      finding(3, {}, { category: "Security" }),
+      finding(4, {}, { severity: "blocker" }),
+    ];
+    const s = summary({ verify: true });
+    let tr: Triage | undefined;
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <Probe
+          items={items}
+          summary={s}
+          onTriage={(t) => {
+            tr = t;
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    const order = [4, 3, 2, 1];
+    expect(tr?.list.map((i) => i.id)).toEqual(order);
+    expect(items.filter((i) => tr?.isDraftOpen(i)).map((i) => i.id)).toEqual([4]);
+    expect([...drafts(items, s).matchAll(/data-draft="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(order);
+    expect(ledgerParts(draftGroups(items, s), null).map((p) => p.first)).toEqual([4, 3, 1]);
   });
 });

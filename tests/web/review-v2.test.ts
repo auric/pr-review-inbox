@@ -191,7 +191,16 @@ describe("display groups per volume (spec.md section 1.4)", () => {
     expect(displayGroup({ severity: "nit" }, "balanced")).toBe("fold");
   });
 
-  test("AC-R25: bug classes come first in class order; a class sorts by severity, then keeps the run order; no finding drops", () => {
+  test("AC-R25: a minor finding with a class stands below a blocker and a major without one", () => {
+    const list = [
+      finding(1, { category: "Concurrency", severity: "minor" }),
+      finding(2, { category: "Correctness", severity: "major" }),
+      finding(3, { category: "Correctness", severity: "blocker" }),
+    ];
+    expect(ids(draftGroups(list, summary()).main)).toEqual([3, 2, 1]);
+  });
+
+  test("AC-R25: inside one severity the bug classes come first in class order; the rest keeps the run order; no finding drops", () => {
     const list = [
       finding(1, { category: "delete" }),
       finding(2, { category: "Behavior", severity: "nit" }),
@@ -203,16 +212,16 @@ describe("display groups per volume (spec.md section 1.4)", () => {
       finding(8, { category: "memory" }),
     ];
     const g = draftGroups(list, summary());
-    // security, concurrency, resource, behavior (category behavior or module api), then the rest. A demoted finding stays last.
-    expect(ids(g.main)).toEqual([4, 5, 8, 3, 2, 1, 7, 6]);
+    // The majors: security, resource, behavior (module api), then the rest. A demoted finding stays last.
+    expect(ids(g.main)).toEqual([4, 8, 3, 1, 7, 5, 2, 6]);
     const balanced = draftGroups(list, summary({ volume: "balanced", verify: VERIFY }));
     expect([ids(balanced.main), ids(balanced.fold)]).toEqual([
-      [4, 5, 8, 3, 1, 7],
+      [4, 8, 3, 1, 7, 5],
       [2, 6],
     ]);
   });
 
-  test("AC-R25: inside a class the blockers come first; equal severities keep the run order; a demoted blocker stays last", () => {
+  test("AC-R25: the blockers come first; equal findings keep the run order; a demoted blocker stays last", () => {
     const list = [
       finding(1, { category: "Security", severity: "nit" }),
       finding(2, { category: "Security", severity: "blocker", verify: mark("refuted"), demoted: true }),
@@ -222,7 +231,7 @@ describe("display groups per volume (spec.md section 1.4)", () => {
       finding(6, { category: "Security", severity: "minor" }),
       finding(7, { category: "Security", severity: "blocker" }),
     ];
-    expect(ids(draftGroups(list, summary()).main)).toEqual([7, 5, 4, 6, 1, 3, 2]);
+    expect(ids(draftGroups(list, summary()).main)).toEqual([7, 3, 5, 4, 6, 1, 2]);
   });
 });
 

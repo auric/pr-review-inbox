@@ -777,13 +777,13 @@ export function draftGroups(ds: ReviewItemDto[], summary: RunSummary | null | un
     checked: !!summary?.verify,
     why: uncheckedWhy(summary),
   };
-  // spec.md AC-R25: the bug classes first, in class order, and blockers first in a class. The sort is stable, so equals keep the run order.
-  const rank = (it: ReviewItemDto) => {
-    const p = it.payload as FindingPayload;
-    return bugClass(p) * severities.length + severities.indexOf(p.severity);
-  };
-  const byClass = [...ds].sort((a, b) => rank(a) - rank(b));
-  for (const d of byClass) g[displayGroup(d.payload as FindingPayload, volume)].push(d);
+  // spec.md AC-R25: blockers first, and the bug classes in class order inside a severity. The sort is stable, so equals keep the run order.
+  const bySeverity = [...ds].sort((a, b) => {
+    const x = a.payload as FindingPayload;
+    const y = b.payload as FindingPayload;
+    return severities.indexOf(x.severity) - severities.indexOf(y.severity) || bugClass(x) - bugClass(y);
+  });
+  for (const d of bySeverity) g[displayGroup(d.payload as FindingPayload, volume)].push(d);
   // spec.md section 1.8: a demoted finding goes last in its group.
   g.main = [...g.main.filter((d) => !isDemoted(d)), ...g.main.filter(isDemoted)];
   g.fold = [...g.fold.filter((d) => !isDemoted(d)), ...g.fold.filter(isDemoted)];

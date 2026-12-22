@@ -67,7 +67,7 @@ Each draft shows:
 - The case that triggers it ("When:").
 - The reason of the check and its evidence.
 
-The Drafts list shows bugs first: security, concurrency, resource handling, and behavior changes, in that order. The other findings follow. Inside each of these groups, the blockers come first, then major, minor, and nit. The order never hides a finding.
+The Drafts list shows the blockers first, then major, minor, and nit. Inside each severity, bugs come first: security, concurrency, resource handling, and behavior changes, in that order. The other findings of that severity follow. The order never hides a finding.
 
 The Drafts header counts the open drafts with the card words, for example "1 blocker · 2 minors · 4 more". Click a count to go to its first draft. The volume of the run decides what waits in the fold "More". A run keeps its view after a volume change.
 
