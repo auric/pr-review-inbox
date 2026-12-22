@@ -577,8 +577,7 @@ const proofReplyDraft = replyDraft.extend({
 });
 export const proofReplyResult = replyResult.extend({ replies: z.array(proofReplyDraft).max(MAX_REPLY_THREADS) });
 export type ProofReplyDraft = z.infer<typeof proofReplyDraft>;
-// docs/plans/review-v2/build-record.md section 5: what a verdict rests on. Only a reply run with context/build-record.md sends the field
-// (the hidden variant "build-record").
+// docs/plans/review-v2/build-record.md section 5: what a verdict rests on. Only a reply run with context/build-record.md sends the field.
 export const BASIS_SOURCES = ["plan", "answers", "task"] as const;
 export type BasisSource = (typeof BASIS_SOURCES)[number];
 const basisReplyDraft = proofReplyDraft.extend({

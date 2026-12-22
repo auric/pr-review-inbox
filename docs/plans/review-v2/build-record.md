@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR5 are built (section 8). Probe G-BR-P (section 9) passed on 2026-12-22. The record stays hidden until the user decides on the default. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR5 are built (section 8). Probe G-BR-P (section 9) passed on 2026-12-22. User decision of 2026-12-22: each reply run on a PR of a live task part has the record. Comment runs keep it behind the hidden variant `build-record`, because no probe measured them. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -66,7 +66,8 @@ Session rules:
 - Section 2, "Earlier verdicts on PR comments": thread, verdict, why, reason, and cite of each earlier comment run of the part.
 - Section 3, "Run notes": summary, notes, and specChange of each ended Claude step of the part, newest first. The cut drops the oldest notes first.
 - Not repeated: the answers and accepted push-backs (answers.md holds them, docs/plans/review-v2/pushback.md:111) and the build status (pr-context.md holds it).
-- Readers: each PR run on the main PR of a live part (written beside task.md in jobs.ts `steps`), and each comment run, resumed or fresh.
+- Readers: each reply run on a PR of a live part (written beside task.md in jobs.ts `steps`), by default. Each comment run, resumed or fresh, only with the hidden variant `build-record`.
+- When the app cannot build or write the record, the reply run continues without it. It then has no record lines and no `basis` field, and the app log names the reason.
 - The same change puts answers.md before the plan files in task.md (G6).
 
 ## 5. Authority and cites
@@ -80,7 +81,7 @@ Session rules:
   - "When a comment disagrees with such a decision and the code works both ways, use 'decision'. Name both options."
   - "When a comment is right, agree, also against the record. Say which decision it changes."
   - "When the plan, an answer, or the task text decides the point, set basis. Copy the quote verbatim. The app checks it."
-- Comment run: two lines in `COMMENT_LINES`, the first and second above in second person. The app keeps `why`, `cite`, and `citeFound` in the verdict. `citeFound` checks the path, not a quote.
+- Comment run, with the hidden variant only: two lines in `COMMENT_LINES`, the first and second above in second person. The app keeps `why`, `cite`, and `citeFound` in the verdict. `citeFound` checks the path, not a quote.
 - A session push-back replaces the untouched sort answer (G3). The draft reason names the cite, or says that the app did not find it.
 
 ## 6. One path for both views
@@ -95,8 +96,8 @@ No new state, event, or edge. The task, part, and phase machines do not change (
 
 | Row | Event | Next | Run | Change |
 |---|---|---|---|---|
-| N comments wait | Sort the comments | Comments sorted | Reply run | Gets the record and the basis check |
-| Comments sorted, with a Fix group | Send K groups | following | Comment run | Gets the record |
+| N comments wait | Sort the comments | Comments sorted | Reply run | Gets the record and the basis check, by default |
+| Comments sorted, with a Fix group | Send K groups | following | Comment run | Gets the record with the hidden variant only |
 | Comments sorted, no Fix group | Go to the PR | PR view | none | Shows the verdict word and the proof state |
 | following | RUN_DONE, unchanged | idle | none | The push-back draft replaces the sort answer and names the cite |
 | following | RUN_DONE | checking, commit, own review | none | None |
@@ -119,7 +120,7 @@ Run in order, one implementer at a time.
 Built on 2026-12-21:
 - BR-D: BRIEF.md part 6, spec.md section 6.37 (6.28 holds Part sessions already), AC-B499 to AC-B507, and the CLAUDE.md status.
 - BR1: src/server/tasks/record.ts (`buildRecord`, `prRecord`), the verdict fields `why`, `cite`, and `citeFound` (null in old rows), the G3 fix in drafts.ts, the hidden variant `build-record`, and `RECORD_LINES` in implement.ts. Section 2 also lists the sort verdicts of each PR of the part (section 14 C), so BR2 needs no new query for them. The test "an old comment step without why" is in tests/tasks/comments.test.ts, because it needs a stored run output of a real comment run.
-- BR2: reply runs on each PR of a live part get answers.md and the plan. A submodule PR, or a main PR without a plan file at the head, takes the stored plan with its head line, else the card (`storedPlan` in task-pr.ts). answers.md stands before the plan files, and the task note goes to reply, Ask, and finding talk runs on the main PR. `partComments` gives the verdict word, the proof state with its place, and the basis. These changes are live. Behind the hidden variant `build-record`: the file, the lines `RECORD_REPLY_RULES`, and the `basis` field with its check against the task.md text that the app wrote.
+- BR2: reply runs on each PR of a live part get answers.md and the plan. A submodule PR, or a main PR without a plan file at the head, takes the stored plan with its head line, else the card (`storedPlan` in task-pr.ts). answers.md stands before the plan files, and the task note goes to reply, Ask, and finding talk runs on the main PR. `partComments` gives the verdict word, the proof state with its place, and the basis. These changes are live. Default since 2026-12-22, before that behind the hidden variant `build-record`: the file, the lines `RECORD_REPLY_RULES`, and the `basis` field with its check against the task.md text that the app wrote.
 - BR2 gives the record to reply runs only, as section 14 A says. Review, Ask, and finding talk runs get no record, because section 5 has no lines for them.
 - BR3 (2026-12-22): CommentGroups.tsx shows the verdict word, the proof line, and the basis line. The first two are shared with the Verdicts screen (src/web/fix/Judged.tsx). A comment without a verdict keeps the judgement chip of the PR view. A group with one "Needs your decision" thread starts at Reply only, also when another thread of the group is valid (`groupChoice`). Section 7 left this mixed case open.
 - BR5 (2026-12-22): the comments of each PR of a part (section 15). `TaskPartDto.comments` is a list with one entry per PR (`partPrs` in task-pr.ts), and the comments route takes the threads of each PR. No migration: an older stored comment run has no `more`, no `pr`, and no `shown`. A group with a "Not valid" comment whose quote the app did not find starts at Reply only, as in Judge comments.
@@ -131,7 +132,8 @@ BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR s
 
 - `REVIEW_PROMPT_VERSION` stays "2.10". Stored baselines stay valid, because the lines and the schema are conditional. The byte-equal tests guard this.
 - No build prompt changes. Comment runs have no eval, as fix runs have none.
-- Ship behind a hidden variant `build-record`, as judge-proof did.
+- Shipped behind a hidden variant `build-record`, as judge-proof did. Since 2026-12-22 the variant changes comment runs only.
+- Reply runs before and after the change of 2026-12-22 record the same prompt version. `REVIEW_PROMPT_VERSION` and `PROFILES_VERSION` stay, because no review run changes.
 - Risk to measure: the record makes Claude defend its own build.
 - Probe G-BR-P, in the pattern of G-CE-P (docs/plans/judge-comments.md:207-221). Six new synthetic cases: a wrong comment that an answer forbids; a real bug that a run note calls correct; a comment against an open assumption where both ways work; a valid comment that shows the plan is wrong; two controls.
 - Arms: A without the variant, B with it, `--model claude-opus-5-6 --effort medium --repeat 5`. The model is always a full ID, because an alias can change its model between the arms. This makes 60 reply runs. The cost is about $5 at the G-CE-P rate (unverified; the contexts are larger).
@@ -148,7 +150,8 @@ BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR s
 - The compare also prints the right verdicts, the runs without a verdict, and how often `basis` names the right source with a quote that the app found. Arm A has no `basis` field, so its number is always 0. For case (c), and for each case with a wrong verdict, it prints the verdict words of each arm.
 - The probe cannot show these points: the text of the replies; a false basis whose quote the app found; consistency with an earlier push-back on the same point; comment runs; and long records.
 - The compare shows INCOMPLETE under the conditions of G-CE-P, with the six cases, and when a model is no full ID.
-- Commands, one arm after the other from one commit, with the config folder that the user names. Each arm prints the path of its result file for the compare:
+- Outcome (user decision of 2026-12-22): the record is the default of reply runs only. Since then arm A equals arm B, so a rerun of this probe needs commit 66e8e1e3. The eval refuses `--replies --variants build-record`. The compare shows INCOMPLETE for arms of different commits.
+- Commands at commit 66e8e1e3, one arm after the other, with the config folder that the user names. Each arm prints the path of its result file for the compare:
 
 ```
 bun run eval -- --replies --real --cases task-cpp-node-link,task-cpp-price-tier,task-cpp-settings-cache,task-cs-ledger-export,task-py-top-customers,task-ts-report-timeout --model claude-opus-5-6 --effort medium --repeat 5
@@ -175,7 +178,7 @@ bun run eval -- --replies --compare <A-replies.json> <B-replies.json>
 
 1. Should PR runs on a task PR get the task note? Recommended: yes, for the main PR of a live part, through `withTaskNote`. It is one line in BR2. User answer (2026-12-21): yes, for a live part.
 2. A comment disagrees with a decision that Claude took alone, and both ways work. Should it go to the user as "Needs your decision"? Recommended: yes. Claude must not defend its own guess, and must not obey a possibly wrong AI comment. User answer (2026-12-21): Needs your decision.
-3. Should the record stay hidden until probe G-BR-P passes? Recommended: yes. The other way is default on at once, because no baseline covers task PRs. User answer (2026-12-21): hidden until the probe passes.
+3. Should the record stay hidden until probe G-BR-P passes? Recommended: yes. The other way is default on at once, because no baseline covers task PRs. User answer (2026-12-21): hidden until the probe passes. User decision (2026-12-22): default in reply runs, hidden in comment runs.
 
 ## 13. Unverified and skipped
 

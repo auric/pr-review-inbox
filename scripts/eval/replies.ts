@@ -325,6 +325,9 @@ export const RECORD_CASES = [
   "task-ts-report-timeout",
 ];
 const PROBE_REPEAT = 5;
+// build-record.md section 9: with the variant, a reply run equals the one without it, so an arm B can measure nothing.
+const RECORD_DEFAULT =
+  "Each reply run on a task PR has the build record by default, so the variant build-record changes no reply run. To repeat probe G-BR-P, use commit 66e8e1e3.";
 
 // Probe G-CE-P, and probe G-BR-P when an arm has one of its cases. a: the control arm. b: the arm with the variant of the probe.
 // INCOMPLETE: the arms do not compare, or a run of an arm did not complete, so the counts can hide a refuse or an agree. limits: the
@@ -352,6 +355,8 @@ export function replyCompare(a: ReplyEvalResult, b: ReplyEvalResult): string {
     (a.repeat < PROBE_REPEAT || b.repeat < PROBE_REPEAT) && `each arm must run at least ${PROBE_REPEAT} repeats`,
     a.repeat !== b.repeat && "the arms ran different repeats",
     (a.requested.model !== b.requested.model || a.requested.effort !== b.requested.effort) && "the arms ran different models or efforts",
+    // From RECORD_DEFAULT on, an arm without the variant has the record too.
+    record && a.commit !== b.commit && "the arms ran at different commits",
     // An alias can name another model on another day.
     record && [a, b].some((r) => !r.requested.model.startsWith("claude-")) && "each arm must name a full model ID, such as claude-opus-5-6",
     (variants(a).includes(probe.variant) || !variants(b).includes(probe.variant)) &&
@@ -433,6 +438,10 @@ export async function mainReplies(argv: string[]): Promise<number> {
   const o = parseOptions(argv);
   if ("error" in o) {
     console.error(`${o.error}\n${USAGE}`);
+    return 2;
+  }
+  if (o.variants?.includes("build-record")) {
+    console.error(RECORD_DEFAULT);
     return 2;
   }
   let cases: ReplyCase[];

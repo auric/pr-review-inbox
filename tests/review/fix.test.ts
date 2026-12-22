@@ -1293,7 +1293,7 @@ describe("task PR (AC-B386, AC-B396)", () => {
     SLOW,
   );
 
-  // build-record.md BR2. Turns the hidden variant build-record on.
+  // Turns the hidden variant build-record on. It must change no reply run.
   const recordOn = async (h: Awaited<ReturnType<typeof setup>>) => {
     const profiles = [{ ...SHIPPED_PROFILES[0], variants: ["build-record"] }];
     const put = await h.json("/api/settings", { method: "PUT", body: { baseUrl: "http://127.0.0.1:9", profiles } });
@@ -1334,7 +1334,6 @@ describe("task PR (AC-B386, AC-B396)", () => {
       const h = await setup();
       const task = h.taskPart({ main: mainPr(h), docs: { plan: "# Plan\n\nSTORED-CANARY: keep the flush." } });
       assumed(h, task);
-      await recordOn(h);
       const { rec } = await replyRun(h);
       const text = rec.context["task.md"] ?? "";
       expect(text.startsWith(UNTRUSTED)).toBe(true);
@@ -1365,7 +1364,7 @@ describe("task PR (AC-B386, AC-B396)", () => {
   );
 
   test(
-    "without the variant the stdin is byte-equal, and the run gets no record, no record lines, and no basis field; so does an untracked PR",
+    "a reply run on a live task PR has the record, its lines, and the basis field by default; a PR of no task has the prompt, files, and schema without them",
     async () => {
       const arm = async (on: boolean, live: boolean) => {
         const h = await setup();
@@ -1378,16 +1377,35 @@ describe("task PR (AC-B386, AC-B396)", () => {
         return { stdin, main: rlMain(rec), schema: flag(rec.argv, "--json-schema"), task, record, files: Object.keys(rest) };
       };
       const [on, off, other, otherOff] = [await arm(true, true), await arm(false, true), await arm(true, false), await arm(false, false)];
-      expect(on.record).toContain("RECORD-CANARY");
-      expect(on.stdin).toBe(off.stdin);
-      expect(off.main).toBe(on.main.replace(`${RECORD_REPLY_RULES.join("\n")}\n`, ""));
-      expect(off.main).not.toBe(on.main);
-      expect(off).toMatchObject({ schema: JSON.stringify(replyJsonSchema(true)), task: on.task, files: on.files });
-      expect(off.record).toBeUndefined();
-      // The variant changes nothing on a PR of no live task part.
+      expect(off.record).toContain("RECORD-CANARY");
+      expect(off.main).toContain(`\n${RECORD_REPLY_RULES.join("\n")}\n`);
+      expect(off.schema).toBe(JSON.stringify(replyJsonSchema(true, true)));
+      // The step IDs and dates of the two databases are equal, so the variant changes no byte.
+      expect(on).toEqual(off);
+      // A PR of no live task part: the agent prompt minus the plan and record lines, and no more.
       expect(other).toEqual(otherOff);
+      expect(other.main).toBe(off.main.replace(`${[...PLAN_REPLY_RULES, ...RECORD_REPLY_RULES].join("\n")}\n`, ""));
+      expect(other).toMatchObject({ schema: JSON.stringify(replyJsonSchema(true)), files: off.files });
+      expect(other.stdin).not.toContain(RECORD_FILE);
       expect(other.record).toBeUndefined();
       expect(other.task).toBeUndefined();
+    },
+    SLOW,
+  );
+
+  test(
+    "a record that the app cannot build does not fail the reply run: no file, no record lines, no basis field",
+    async () => {
+      const h = await setup();
+      const task = h.taskPart();
+      assumed(h, task);
+      h.db.query("UPDATE task_question SET options_json = 'x' WHERE state = 'assumed'").run();
+      const { rec } = await replyRun(h);
+      expect(rec.context[RECORD_FILE]).toBeUndefined();
+      expect(rec.context["task.md"]).toContain("ANSWER-CANARY");
+      for (const line of PLAN_REPLY_RULES) expect(rlMain(rec)).toContain(line);
+      for (const line of RECORD_REPLY_RULES) expect(rlMain(rec)).not.toContain(line);
+      expect(flag(rec.argv, "--json-schema")).toBe(JSON.stringify(replyJsonSchema(true)));
     },
     SLOW,
   );
@@ -1424,7 +1442,6 @@ describe("task PR (AC-B386, AC-B396)", () => {
       const h = await setup();
       assumed(h, h.taskPart());
       h.scenario({ replies });
-      await recordOn(h);
       const payloads = (d: RunDetail) =>
         new Map(d.items.map((i) => [(i.payload as ReplyPayload).thread, i.payload as ReplyPayload] as const));
       const run = await replyRun(h, threads);
@@ -1439,7 +1456,6 @@ describe("task PR (AC-B386, AC-B396)", () => {
       expect("basis" in (on.get(801) as ReplyPayload)).toBe(false);
 
       const plain = await setup();
-      plain.taskPart();
       plain.scenario({ replies });
       const off = payloads((await replyRun(plain, threads)).detail);
       expect(off.size).toBe(threads.length);

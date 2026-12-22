@@ -573,7 +573,7 @@ export type RunFiles = {
   prContext?: boolean;
   notes?: boolean;
   plan?: boolean;
-  // ./context/build-record.md exists (build-record.md BR2). Reply runs with the hidden variant "build-record" only, and only with plan.
+  // ./context/build-record.md exists (build-record.md BR2). Reply runs only, and only with plan.
   record?: boolean;
   // ./context/noted-prs.md exists (noted-prs.ts). Absent without the file, so the prompt keeps its bytes.
   noted?: boolean;
@@ -854,8 +854,6 @@ export const lineHistory = (p: Partial<Pick<Profile, "variants">>) => has(p, "li
 // docs/plans/judge-comments.md: the hidden variant "judge-proof" changes the fix runs and the session runs only. Reply runs always
 // have its lines (probe G-CE-P).
 export const judgeProof = (p: Partial<Pick<Profile, "variants">>) => has(p, "judge-proof");
-// docs/plans/review-v2/build-record.md: hidden until probe G-BR-P passes.
-export const withRecord = (p: Partial<Pick<Profile, "variants">>) => has(p, "build-record");
 export const LINE_HISTORY_LINES = [
   "The rl-git tool git_line_history lists the earlier commits of a line range, with their full messages and task keys.",
   "Call it only when the reason for existing lines decides a finding or an answer. Name the hash of each commit that you rely on.",

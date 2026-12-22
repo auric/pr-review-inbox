@@ -294,6 +294,7 @@ describe("reply eval", () => {
     expect(verdict(arm([]), on({ asked: 2 }))).toBe("FAIL");
 
     expect(verdict(on(), control)).toBe("INCOMPLETE: A must run without the variant build-record, and B with it.");
+    expect(verdict(control, { ...on(), commit: "def" })).toBe("INCOMPLETE: the arms ran at different commits.");
     expect(verdict(control, on({ drop: 1 }))).toBe("INCOMPLETE: 1 run of B did not complete.");
     expect(verdict(control, arm(["build-record", "what-else"]))).toBe("INCOMPLETE: the arms differ in more than the variant build-record.");
     const alias = { model: "opus" };
@@ -379,6 +380,12 @@ describe("reply eval", () => {
     expect(v.code).toBe(2);
     expect(v.stdout).toContain("Reply eval plan: 1 case, 1 repeat, profile general with variants judge-proof.");
     expect(v.stdout).toContain("Model: claude-opus-5-5. Effort: medium.");
+  });
+
+  test("G-BR-P: --variants build-record is refused, because both arms would be equal", async () => {
+    const r = await bun([RUN, "--replies", "--cases", "task-py-top-customers", "--variants", "build-record"]);
+    expect([r.code, r.stdout]).toEqual([2, ""]);
+    expect(r.stderr).toContain("the variant build-record changes no reply run");
   });
 
   // One reply run of general-decision with the fake CLI. extra: more eval flags. word: the judgement of the reply, with its proof.
@@ -503,34 +510,28 @@ describe("reply eval", () => {
   });
 
   test(
-    "a case with a task block seeds a live task part: task.md holds the plan and the answers, and build-record.md exists only in arm B",
+    "a case with a task block seeds a live task part: task.md holds the plan and the answers, and build-record.md exists by default",
     async () => {
       const ids = "task-cs-ledger-export,task-py-top-customers";
       const cases = loadReplyCases(ids);
       const quote = "Half a cent goes to the even digit, so a long file does not drift.";
       const a = await e2e([], { judgement: "decision", cites: [] }, ids);
       const basis = { source: "answers", quote };
-      const b = await e2e(["--variants", "build-record"], { judgement: "invalid", basis, cites: [] }, ids);
+      const b = await e2e([], { judgement: "invalid", basis, cites: [] }, ids);
       for (const x of [a, b]) expect([x.r.stderr, x.r.code, x.calls.length]).toEqual(["", 0, 2]);
       for (const [i, c] of cases.entries()) {
         const task = c.task as TaskBlock;
         const text = a.calls[i]?.context["task.md"] ?? "";
         expect(text).toContain("# The plan of the task\n\n## answers.md\n");
         expect(text).toContain(`## card.md\n\n# Card: ${task.key} ${task.title}\n`);
-        expect(b.calls[i]?.context["task.md"]).toBe(text);
-        expect(a.calls[i]?.context[RECORD_FILE]).toBeUndefined();
-        const record = b.calls[i]?.context[RECORD_FILE] ?? "";
+        const record = a.calls[i]?.context[RECORD_FILE] ?? "";
         for (const line of recordTexts(task)) {
           expect(record).toContain(line);
           expect(text).not.toContain(line);
         }
       }
-      for (const line of RECORD_REPLY_RULES) {
-        expect(b.prompt).toContain(line);
-        expect(a.prompt).not.toContain(line);
-      }
-      expect(b.schema).toContain('"basis"');
-      expect(a.schema).not.toContain('"basis"');
+      for (const line of RECORD_REPLY_RULES) expect(a.prompt).toContain(line);
+      expect(a.schema).toContain('"basis"');
       // The app checked the quote: only the task.md of the C# case holds it.
       expect(b.saved.runs.map((x) => x.replies[0]?.basis)).toEqual([
         { ...basis, found: true },

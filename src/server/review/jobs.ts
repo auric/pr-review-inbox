@@ -164,7 +164,6 @@ import {
   withExplorer,
   withInstructions,
   withMcp,
-  withRecord,
   withSkills,
   withVerifyDelegation,
 } from "./catalog";
@@ -1571,9 +1570,17 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       taskText = existsSync(task) ? `${readFileSync(task, "utf8").trimEnd()}\n\n${plan}` : UNTRUSTED + plan;
       writeFileSync(task, taskText);
     }
-    // build-record.md section 5: the hidden variant build-record. The record goes with the plan, because its lines name both.
-    const record = j.kind === "reply" && plan && withRecord(j.profile) ? prRecord(j.db, j.pr) : null;
-    if (record) writeFileSync(join(ws.context, record.name), UNTRUSTED + record.text);
+    // build-record.md section 5: a reply run gets the record by default (probe G-BR-P). It goes with the plan, because its lines name
+    // both. The record only explains the build, so without it the run continues with no record lines and no basis field.
+    let record: ContextFile | null = null;
+    if (j.kind === "reply" && plan)
+      try {
+        record = prRecord(j.db, j.pr);
+        if (record) writeFileSync(join(ws.context, record.name), UNTRUSTED + record.text);
+      } catch (e) {
+        record = null;
+        log(`Review run ${j.id} has no build record: ${(e as Error).message}`);
+      }
     const taskFile = files.length > 0 || plan !== null;
     const subs = await submodules(j, ws, pr, ctx?.related ?? []);
     if (subs === "cancelled") return cancelled();
