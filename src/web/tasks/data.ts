@@ -6,7 +6,7 @@
 // ['task-settings', project, repo],
 // ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
-import { keepPreviousData, type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
   BranchCheckDto,
@@ -32,6 +32,7 @@ import type {
   TaskRowDto,
   TaskTransitionsDto,
 } from "../../shared/dto";
+import { MAX_REPLY_THREADS } from "../../shared/review";
 import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
 import { api } from "../api";
 import { confirmPosts, fetchPlan } from "../publish/data";
@@ -565,23 +566,20 @@ export async function reopenTask(qc: QueryClient, t: TaskDto): Promise<TaskDto> 
 // ---------- PR comments of a task PR (ps6-ps7-plan.md section 1 items 3 and 7) ----------
 
 const pr$ = (pr: number) => ({ param: { id: String(pr) } });
-// "Sort the comments": the reply run of the PR for every thread where it is your turn (POST /api/prs/:id/reply-run).
-export const sortComments = async (pr: number) => read<RunDto>(await api.api.prs[":id"]["reply-run"].$post({ ...pr$(pr), json: {} }));
-// The sort runs that this page started, one per PR. null: the run list is not loaded. live.ts refetches ['runs', 'pr', pr] at each run
-// event of the PR.
-export function useSortRuns(sorts: readonly { pr: number; run: number }[]): (RunDto | null)[] {
-  const all = useQueries({
-    queries: sorts.map((s) => ({
-      queryKey: ["runs", "pr", s.pr],
-      queryFn: async () => read<RunDto[]>(await api.api.prs[":id"].runs.$get(pr$(s.pr))),
-    })),
-  });
-  return sorts.map((s, i) => all[i]?.data?.find((r) => r.id === s.run) ?? null);
-}
-// The accepted reply drafts of the PR, for the text of the post confirm.
+// "Sort the comments": the reply run of the PR for the threads that wait for a sort (POST /api/prs/:id/reply-run). bulk: the run keeps
+// the drafts of the user. A run takes at most MAX_REPLY_THREADS threads.
+export const sortComments = async (pr: number, threads: readonly number[]) =>
+  read<RunDto>(
+    await api.api.prs[":id"]["reply-run"].$post({ ...pr$(pr), json: { threads: threads.slice(0, MAX_REPLY_THREADS), bulk: true } }),
+  );
+// The accepted reply drafts of the PR that can post, for the text of the post confirm. The count of the button leaves out the same ones.
 export async function acceptedReplies(pr: number): Promise<ReviewItemDto[]> {
-  const items = await read<ReviewItemDto[]>(await api.api.prs[":id"]["reply-drafts"].$get(pr$(pr)));
-  return items.filter((x) => x.status === "accepted");
+  const [items, { blocked }] = await Promise.all([
+    api.api.prs[":id"]["reply-drafts"].$get(pr$(pr)).then((r) => read<ReviewItemDto[]>(r)),
+    fetchPlan(pr),
+  ]);
+  const stale = new Set(blocked?.filter((b) => b.reason === "out-of-date" || b.reason === "resolved-since").map((b) => b.item));
+  return items.filter((x) => x.status === "accepted" && !stale.has(x.id));
 }
 
 // The reply posts of each PR, after the push. The push sends every repository, and a failed push throws, so no reply of any PR posts

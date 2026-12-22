@@ -12,6 +12,8 @@ import { useRef } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
+import type { RunStatus } from "../../shared/run-log";
 import { keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
 import { ClampText } from "../components/ClampText";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
@@ -20,6 +22,7 @@ import { DECIDED_TEXT, shellText } from "./allow";
 import { ArgvLine } from "./CommandProposal";
 import {
   CI_CAUSE_TEXT,
+  commentPr,
   isCi,
   isComments,
   type LogRow,
@@ -86,13 +89,31 @@ export function LogTab({
 }: {
   t: TaskDto;
   runner: string;
-  onRunLog: (run: number) => void;
+  // pr: a run of a PR of the task, not of the task.
+  onRunLog: (run: number, pr?: boolean) => void;
   onDiff?: () => void;
 }) {
-  if (!t.steps.length) return <p className="m-0 text-sm text-muted-foreground">No step has run yet.</p>;
+  if (!t.steps.length && !t.sorts.length) return <p className="m-0 text-sm text-muted-foreground">No step has run yet.</p>;
   return (
     <>
-      {t.advice.length > 0 && <AdviceRuns t={t} onRunLog={onRunLog} />}
+      {t.advice.length > 0 && (
+        <SideRuns
+          label="Second opinions, newest first"
+          rows={t.advice.map((r) => ({ ...r, title: "Second opinion", result: ADVICE_RESULT[r.status] }))}
+          onRunLog={onRunLog}
+        />
+      )}
+      {t.sorts.length > 0 && (
+        <SideRuns
+          label="Sorts of the PR comments, newest first"
+          rows={t.sorts.map((r) => ({
+            ...r,
+            title: `Sort of ${plural(r.threads, "comment")}${t.sorts.some((x) => x.prId !== r.prId || x.repo !== r.repo) ? ` of ${commentPr(r)}` : ""}`,
+            result: SORT_RESULT[r.status],
+          }))}
+          onRunLog={(run) => onRunLog(run, true)}
+        />
+      )}
       <ol aria-label="Steps, newest first" className="m-0 grid list-none gap-2 p-0">
         {sessionRows(logRows(t.steps)).map((r) =>
           "rows" in r ? (
@@ -106,14 +127,14 @@ export function LogTab({
   );
 }
 
-const ADVICE_LOOK: Record<TaskDto["advice"][number]["status"], StepLook> = {
+const RUN_LOOK: Record<RunStatus, StepLook> = {
   running: "running",
   completed: "ok",
   incomplete: "ok",
   failed: "failed",
   cancelled: "cancelled",
 };
-const ADVICE_RESULT: Record<TaskDto["advice"][number]["status"], string> = {
+const ADVICE_RESULT: Record<RunStatus, string> = {
   running: "Judging the push-backs.",
   completed: "Gave its advice.",
   incomplete: "Gave its advice. It could not read everything.",
@@ -121,12 +142,22 @@ const ADVICE_RESULT: Record<TaskDto["advice"][number]["status"], string> = {
   cancelled: "Stopped.",
 };
 
-// pushback.md section 6.23.12: the second-opinion runs, newest first. They are no steps of the task. The run log shows the usage.
-function AdviceRuns({ t, onRunLog }: { t: TaskDto; onRunLog: (run: number) => void }) {
+const SORT_RESULT: Record<RunStatus, string> = {
+  running: "Sorting the comments.",
+  completed: "Sorted.",
+  incomplete: "Sorted. The run could not read everything.",
+  failed: "Failed.",
+  cancelled: "Stopped.",
+};
+
+// The runs that are no steps of the task: the second opinions (pushback.md section 6.23.12) and the sorts of the PR comments
+// (task-comments.md section 3.3). The run log shows the usage.
+type SideRun = { run: number; status: RunStatus; startedAt: number; error: string | null; title: string; result: string };
+function SideRuns({ label, rows, onRunLog }: { label: string; rows: SideRun[]; onRunLog: (run: number) => void }) {
   return (
-    <ol aria-label="Second opinions, newest first" className="m-0 mb-2 grid list-none gap-2 p-0">
-      {t.advice.map((r) => {
-        const look = ADVICE_LOOK[r.status];
+    <ol aria-label={label} className="m-0 mb-2 grid list-none gap-2 p-0">
+      {rows.map((r) => {
+        const look = RUN_LOOK[r.status];
         const Icon = ICON[look].icon;
         return (
           <li
@@ -137,7 +168,7 @@ function AdviceRuns({ t, onRunLog }: { t: TaskDto; onRunLog: (run: number) => vo
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <Icon aria-hidden className={cn("size-4 shrink-0", ICON[look].className)} />
-              <span className="font-semibold">Second opinion</span>
+              <span className="font-semibold">{r.title}</span>
               <time dateTime={new Date(r.startedAt).toISOString()} className="text-xs text-muted-foreground">
                 {new Date(r.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
               </time>
@@ -147,7 +178,7 @@ function AdviceRuns({ t, onRunLog }: { t: TaskDto; onRunLog: (run: number) => vo
               </Button>
             </div>
             <p className={cn("m-0 text-sm", r.status === "failed" ? "text-destructive" : "text-ink-2")}>
-              {ADVICE_RESULT[r.status]}
+              {r.result}
               {r.status === "failed" && r.error ? ` ${r.error}` : ""}
             </p>
           </li>

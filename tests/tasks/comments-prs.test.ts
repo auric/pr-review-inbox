@@ -105,6 +105,7 @@ const blocked = async (s: S, pr: number, thread: number) =>
   (await blockedDrafts(s.db, pr, [draft(s, pr, thread)?.item as NonNullable<ReturnType<typeof draft>>["item"]])).map((x) => x.reason);
 const subHead = (s: S) => (s.db.query("SELECT head FROM task_pr WHERE part = $p").get({ p: s.part().id }) as { head: string }).head;
 const comments = (s: S) => s.steps().find((x) => x.kind === "instruct")?.detail.instruct?.comments;
+const CHANGED = "The comments changed. Check the groups, then send them again.";
 const run = (s: S) => s.runCalls().find((c) => s.modeOf(c) === "comments") as Call;
 const synced = (s: S, pr: number, hash: string) =>
   s.db.query("INSERT INTO pr_commit (pr, hash, ord, message, author_name, ts) VALUES ($pr, $hash, 0, 'm', 'Me', 1)").run({ pr, hash });
@@ -135,15 +136,11 @@ describe("the comments of a submodule PR and a main PR", () => {
 
       // AC-B515: the submodule PR has its own entry, before the main PR.
       const libRun = sorted(s, h.lib, [101, 102]);
-      expect(list(s)?.map((c) => [c.pr, `${c.project}/${c.repo}`, c.turn, c.sorted?.groups.length ?? null])).toEqual([
-        [h.lib, "PROJ/lib", 2, 2],
-        [h.app, "PROJ/app", 1, null],
+      expect(list(s)?.map((c) => [c.pr, `${c.project}/${c.repo}`, c.fresh, c.groups.length])).toEqual([
+        [h.lib, "PROJ/lib", [], 2],
+        [h.app, "PROJ/app", [101], 0],
       ]);
-      expect(list(s)?.map((c) => [c.fresh, c.drafts])).toEqual([
-        [0, 2],
-        [1, 0],
-      ]);
-      // A comment after the sort is new. The groups stay. A new message in a sorted thread makes that thread new too.
+      // AC-B522: a comment after the sort is new. A new message in a sorted thread moves only that thread. The other group stays.
       comment(s, h.lib, 105);
       s.db
         .query(
@@ -152,28 +149,36 @@ describe("the comments of a submodule PR and a main PR", () => {
         )
         .run({ pr: h.lib });
       const late = list(s)?.[0];
-      expect([late?.turn, late?.fresh, late?.drafts, late?.sorted?.groups.length]).toEqual([3, 2, 2, 2]);
-      // The Task view shows the newest message of another person, never your own answer.
+      expect([late?.fresh, late?.groups.map((g) => g.threads.map((t) => t.thread))]).toEqual([[101, 105], [[102]]]);
+      // Your own answer closes the thread. A draft that answers it shows the newest message of another person.
       s.db
         .query(
           `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
             updated_at) VALUES ($pr, 107, 0, 101, 101, 'jdoe', 'Me', 'I look at it.', 0, 107, 107)`,
         )
         .run({ pr: h.lib });
-      expect(list(s)?.[0]?.sorted?.groups.map((g) => g.threads[0]?.comment)).toEqual([
+      const closed = list(s)?.[0];
+      expect([closed?.fresh, closed?.groups.map((g) => g.threads.map((t) => t.thread))]).toEqual([[105], [[102]]]);
+      const answers = (to: number) =>
+        s.db
+          .query("UPDATE review_item SET payload_json = json_set(payload_json, '$.replyTo', $to) WHERE run = $run AND thread = 101")
+          .run({ to, run: libRun });
+      answers(107);
+      expect(list(s)?.[0]?.groups.map((g) => g.threads[0]?.comment)).toEqual([
         { author: "Alex", text: "And the name?" },
         { author: "Alex", text: `Comment 102 on PR row ${h.lib}.` },
       ]);
+      answers(101);
       s.db.query("DELETE FROM comment WHERE pr = $pr AND comment_id IN (105, 106, 107)").run({ pr: h.lib });
       // Before the main PR opens, the list shows the submodule PR, and a send still needs the main PR.
       s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: s.part().id });
-      expect(list(s)?.map((c) => [c.pr, c.turn])).toEqual([[h.lib, 2]]);
+      expect(list(s)?.map((c) => [c.pr, c.groups.length])).toEqual([[h.lib, 2]]);
       expect(send(s, [{ pr: h.lib, threads: [101] }]).status).toBe(409);
       s.db.query("UPDATE task_part SET pr = $pr WHERE id = $id").run({ pr: h.app, id: s.part().id });
-      // Only the sorted PR can go. The refusals name what is missing.
+      // Only a thread with a draft can go.
       const no = (r: ReturnType<typeof send>) => [r.status, (r as { error: string }).error];
-      expect(no(send(s, [{ pr: h.app, threads: [101] }]))).toEqual([409, "Sort the comments first."]);
-      expect(no(send(s, [{ pr: h.lib, threads: [104] }]))).toEqual([400, "Thread 104 is not in the newest sorted run."]);
+      expect(no(send(s, [{ pr: h.app, threads: [101] }]))).toEqual([409, CHANGED]);
+      expect(no(send(s, [{ pr: h.lib, threads: [104] }]))).toEqual([409, CHANGED]);
       expect(no(send(s, [{ pr: 9999, threads: [101] }]))[0]).toBe(409);
       expect(s.steps().some((x) => x.kind === "instruct")).toBe(false);
 
@@ -222,8 +227,8 @@ describe("the comments of a submodule PR and a main PR", () => {
       expect(appDraft?.payload.fix).toEqual({ id: null, commit: after.app, replaced: [expect.any(Number)] });
       expect(draft(s, h.lib, 102)?.payload.origin).toBe("nofix");
       expect(draft(s, h.app, 102)).toBeNull();
-      // Both runs are sent, and the record names the PR of each verdict.
-      expect(list(s)?.map((c) => c.sorted)).toEqual([null, null]);
+      // Each thread has its final reply, and the record names the PR of each verdict.
+      expect(list(s)?.map((c) => c.groups.map((g) => g.threads.map((t) => t.state)))).toEqual([[["ready"], ["ready"]], [["ready"]]]);
       const record = buildRecord(s.db, s.part().id).text;
       expect(record).toContain("PR #101 of PROJ/lib, thread 102");
       expect(record).toContain("PR #101, thread 101");

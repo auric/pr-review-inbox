@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The server needs it for the task notifications (src/server/tasks/notify.ts), so it is shared.
-import type { BuildDto, PartCommentsDto, PartWait, PartWaitKind, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
+import type { BuildDto, CommentState, PartWait, PartWaitKind, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
 import { plural } from "./outcome";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
@@ -71,16 +71,27 @@ export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "ado
   build: Pick<BuildDto, "state" | "head"> | null;
 };
 
-type SortFacts = Pick<PartCommentsDto, "turn" | "accepted"> & { sorted: { groups: readonly unknown[] } | null };
+type SortFacts = {
+  sort: { state: "running" | "failed" } | null;
+  accepted: number;
+  fresh: readonly number[];
+  groups: readonly { threads: readonly { state: CommentState }[] }[];
+};
 
+// docs/plans/review-v2/task-comments.md section 3.4: the user decides on this thread. A group holds only such threads, or one other.
+export const takesChoice = (t: { state: CommentState }) => t.state === "choose" || t.state === "again" || t.state === "decide";
+export const openGroups = <G extends SortFacts["groups"][number]>(c: { groups: readonly G[] }): G[] =>
+  c.groups.filter((g) => g.threads.some(takesChoice));
+// task-comments.md section 3.3: a sort runs on one of the PRs. A PR has one reply run at a time.
+export const sortRuns = (comments: readonly SortFacts[]) => comments.some((c) => c.sort?.state === "running");
 // build-record.md section 15.2, state Waiting: the PRs that "Sort the comments" sorts, submodules first.
 export const unsorted = <T extends SortFacts>(comments: readonly T[]): T[] =>
-  comments.filter((c) => c.turn > 0 && !c.sorted?.groups.length);
-// build-record.md section 15.6: the sums over the PRs of a part. turn: only of the PRs that wait for a sort.
+  comments.filter((c) => c.fresh.length > 0 && c.sort?.state !== "running");
+// build-record.md section 15.6: the sums over the PRs of a part. fresh: only of the PRs that wait for a sort.
 export const commentSums = (comments: readonly SortFacts[]) => ({
   accepted: comments.reduce((n, c) => n + c.accepted, 0),
-  groups: comments.reduce((n, c) => n + (c.sorted?.groups.length ?? 0), 0),
-  turn: unsorted(comments).reduce((n, c) => n + c.turn, 0),
+  groups: comments.reduce((n, c) => n + openGroups(c).length, 0),
+  fresh: unsorted(comments).reduce((n, c) => n + c.fresh.length, 0),
 });
 
 // The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list.
@@ -113,9 +124,11 @@ export function partWait(p: PartFacts): PartWait | null {
   if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
   if (unpushed(p)) return wait("push");
   const c = commentSums(p.comments ?? []);
-  if (c.accepted) return wait("replies", c.accepted);
   if (c.groups) return wait("sorted", c.groups);
-  if (c.turn) return wait("comments", c.turn);
+  if (c.accepted) return wait("replies", c.accepted);
+  if (c.fresh) return wait("comments", c.fresh);
+  // Nothing to do until the sort ends.
+  if (sortRuns(p.comments ?? [])) return null;
   if (p.kind !== "spec" && p.build?.state === "failed") return wait("build", null, p.build.head);
   if (p.state === "changes_requested") return wait("changes");
   return null;

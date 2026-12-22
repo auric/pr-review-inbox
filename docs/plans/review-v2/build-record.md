@@ -233,6 +233,8 @@ Unverified: whether the branch of a submodule PR names the Jira key; whether ado
 
 No new stored state and no migration. The task, part, and phase machines do not change. Each state below is derived from stored rows at read time. "New" marks what BR5 changes. With one PR in the part, each row reads as before BR5.
 
+Changed on 2026-12-22 by task-comments.md (UC1): the state now belongs to a thread, not to the newest sort run. The tables of task-comments.md section 3 win over 15.2, 15.3, and 15.6. The rows below that changed say so.
+
 ### 15.1 The PRs of a part
 
 - The list is each `task_pr` row of the part with an open PR, submodules deepest first, then the main PR. The pushes use the same order.
@@ -245,13 +247,13 @@ No new stored state and no migration. The task, part, and phase machines do not 
 | State | Derived from |
 |---|---|
 | Quiet | No thread waits for the user, no sorted run waits, and no accepted reply waits. |
-| Waiting | At least one thread waits for the user, and no unsent sorted run has a group. |
-| Sorting | A reply run of this PR runs. |
-| Sorted | The newest ended reply run has open drafts, and no comment run of the part names that run. |
-| Sent | An open comment run of the part names the sorted run of this PR. |
+| Waiting | At least one thread waits for a sort (`fresh`), and no group takes a choice. |
+| Sorting | A reply run of this PR runs. The view shows its time, Log, and Stop (task-comments.md section 3.3). |
+| Sorted | At least one thread takes a choice (task-comments.md section 3.1: Choose, Wrote again, or Decide), from any run. |
+| Sent | An open comment run of the part names a thread of this PR. |
 | Judged | The comment run stored a verdict for each thread, and `drafted` is false. |
 | Drafted | `drafted` is true. The drafts are "Fixed in", a push-back, or the kept answer of the sort. |
-| Accepted | At least one reply draft of this PR is accepted. |
+| Accepted | At least one reply draft of this PR is accepted, has something to post, and is not out of date. |
 | Sorted, with new comments | Sorted, and a thread that waits for the user has a newest message without a reply draft (`fresh`). |
 | Posted | The outbox posted the reply. |
 
@@ -269,17 +271,18 @@ No new stored state and no migration. The task, part, and phase machines do not 
 | Sorted | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | New: one comment run takes the threads of each such PR |
 | Sorted | Send K groups | This PR has no Fix group | Sorted | none | New |
 | Sorted | A newer sort ends | none | Sorted | review jobs | None |
-| Sorted | A reviewer comments | The newest message of the thread has no reply draft | Sorted, with new comments | sync | 15.8: the line names them. The groups, the picks, and the drafts stay |
-| Sorted, with new comments | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | None. The new comments wait for the sort after the push and the post |
+| Sorted | A reviewer comments | The newest message of the thread has no reply draft | Sorted, with new comments | sync | 15.8: the line names them. Changed by UC1: a sorted thread with a new message leaves its group. The other groups, the picks, and the drafts stay |
+| Sorted, with new comments | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | None. The new comments wait for the sort after the push |
+| Sorted, with new comments | Sort N new comments | No sort of this PR runs | Sorted | `POST /prs/:id/reply-run` | UC2: the groups and the picks stay |
 | Sorted, with new comments | The user posts or discards each draft of the sort | none | Waiting | PR view, outbox | None. "Sort the comments" comes back |
 | Sent | The run reaches its turn cap | firstCut | Sent | loop, `requeue` | None |
 | Sent | The run ends with verdicts | none | Judged | loop, `judgeComments` | New: a verdict goes to the PR of its thread |
-| Sent | Stop, or the run fails | none | Waiting | loop, `endFollow` | None. The drafts of the sort stay |
+| Sent | Stop, or the run fails | none | Sorted | loop, `endFollow` | Changed by UC1: the drafts of the sort stay, and their groups come back with Fix. No new sort |
 | Judged | A thread is pushed back | none | Drafted | loop, at the run end | None |
-| Judged | The run changed no file | none | Drafted | loop, `followRun` | None. A "fixed" verdict writes no draft |
+| Judged | The run changed no file | none | Sorted | loop, `followRun` | Changed by UC1: a "fixed" verdict writes no draft, so the thread comes back |
 | Judged | Checks green, one commit | none | Drafted | loop, `draftFixes` | New: "Fixed in" names the commit of the repository of this PR (15.4) |
 | Judged | Red checks | none | Judged | loop | None. The commit after Continue writes the drafts |
-| Judged | Stop or a reset removes the work | none | Drafted | loop, `closeComments` | None. No "Fixed in" draft |
+| Judged | Stop or a reset removes the work | none | Sorted | loop, `closeComments` | Changed by UC1: no "Fixed in" draft, and the thread comes back |
 | Drafted | The user accepts a draft | none | Accepted | PR view | None |
 | Accepted | Push and post | Each push succeeds, and the PR holds the commit | Posted | The page, then the outbox | New: the replies of each PR go to that PR |
 | Accepted | Push and post | A push fails | Accepted | The push route answers 409 or 502 | New: nothing posts, also not for the other PR |
@@ -299,21 +302,21 @@ No new stored state and no migration. The task, part, and phase machines do not 
 
 - "Sort the comments" starts one reply run per waiting PR, in the order of 15.1. The runs do not depend on each other.
 - A user start never waits for a slot (design.md B12). A PR whose start got 409 stays Waiting, and the page shows its name and the reason.
-- A PR that is Sorted can be sent while another PR sorts or failed. The primary button is then "Send K groups", and "Sort the comments" moves to More.
+- A PR that is Sorted can be sent while another PR sorts or failed. The primary button is then "Send K groups", and "Sort N new comments" stands beside it.
 
 ### 15.6 The row of the part
 
 Changed on 2026-12-22: the push row now comes before the conflict row, because the server reports the old conflict until the push. The order in spec.md section 6.12 wins.
 
-The order does not change. The first match wins.
+The first match wins. Changed by UC1: Sorted comes before "N replies wait", so an accepted reply does not hide "Send K groups".
 
 | Order | Row | Condition | Primary | Change |
 |---|---|---|---|---|
 | 1 | A step runs | An open step of the part | none, Stop in More | None |
 | 2 | A PR row failed, pointer, base, conflict | As before | As before | None |
 | 3 | New commits | The head of any PR of the part is not on the server | Push and post N replies, or Push | New: also a repository that is no submodule. More has "Send K groups" with several PRs |
-| 4 | N replies wait | Any PR is Accepted | Post N replies | New: the sum of each PR. More has "Send K groups" with several PRs |
-| 5 | Sorted | Any PR is Sorted | Send K groups, else Go to the PR of the first group | New: the counts of each PR, and the PRs that still wait |
+| 4 | Sorted | Any PR is Sorted | Send K groups, else Post N replies, else Go to the PR of the first group | New: the counts of each PR, and the PRs that still wait |
+| 5 | N replies wait | Any PR is Accepted | Post N replies | New: the sum of each PR |
 | 6 | N comments wait | Any PR is Waiting | Sort the comments | New: the sum of each PR |
 | 7 | Build, review | As before | As before | None |
 
@@ -331,7 +334,7 @@ One line stands under the status while comments wait and the view does not offer
 | Order | Condition | Line |
 |---|---|---|
 | 1 | The view offers "Sort the comments" | none |
-| 2 | Sorted, with new comments, and the groups show | "2 new comments on the PR came after the sort. You can sort them after you send or post the groups." |
+| 2 | The sort of these comments runs | none. The line of the sort names them |
 | 3 | A thread waits without a reply draft | "3 comments on the PR wait for you.", then the next step |
 | 4 | Groups wait, and the view does not offer the send | "2 comment groups wait for you.", then the next step |
 | 5 | Reply drafts wait for a decision, and no step runs | "2 reply drafts on the PR wait for your decision. Go to the PR to check them." |
@@ -347,7 +350,6 @@ The next step comes from the state that picked the main button:
 | The usage limit | "You can sort them after the usage limit ends." |
 | A changed plan | "You can sort them after you approve the changed plan." |
 | New commits | "You can sort them after the push." or "… after you push and post the replies." |
-| Accepted replies | "You can sort them after you post the replies." |
 | A changed base, conflicts, or an asked update | "You can sort them after the update and the push." |
 | The lower part merged | "You can sort them after you move ABC-13 to main." |
 | A PR of the part is not open | "You can sort them after all PRs are open." |
@@ -366,7 +368,7 @@ The next step comes from the state that picked the main button:
 - The Task view starts the sort, not the PR view. It waits for its first read and checks the rule again. A sort that the task no longer offers does not start, and the line says why.
 - Each click starts at most one sort. A second effect run, a new mount, Back, and a reload start none. A refusal of the server shows as the error text of the task.
 - Fix on a thread or a finding only opens the task.
-- N is `turn` of 15.1: the threads that wait for the user. The page and the server use the same rule (`threadTurn`).
+- N counts the threads where it is your turn (`threadTurn`). UC4 of task-comments.md changes it to what the task lists.
 - The task opens at the part of the PR. The focus goes to "Sort the comments", else to the status. After "Judge comments" it goes to the status, and then to the main button when the groups show. The view can show the cached task first. So the focus lands again after the first read, unless the user moved it.
 - "Fix" on a finding opens the task too. A toast names "Tell Claude", or says that it is not available now.
 

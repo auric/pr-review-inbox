@@ -1,6 +1,6 @@
 # One place for the comments of a task PR
 
-Status: designed on 2026-12-22, not built. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
+Status: designed on 2026-12-22. UC-D, UC1, and UC2 are built. UC3 to UC5 are not started. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
 
 This design needs no migration and no prompt change. Line numbers are of commit a1a857a3.
 
@@ -48,10 +48,10 @@ Every state is derived from stored rows at read time. The key of a thread is the
 | Fresh | It is your turn. There is no draft for the newest message, or only an untouched sort answer or a discarded draft for an older one | Counted in "Sort N comments" |
 | Sorting | Fresh, and the running reply run of the PR holds the thread | Counted in the sort line |
 | Choose | An open sort draft answers the newest message | Verdict, reply, Fix or Reply |
-| Wrote again | A colleague wrote after a "Fixed in", push-back, or edited draft, or after Claude read the thread | The same row, no choice pressed, "Ada wrote again after this draft." |
+| Wrote again | A colleague wrote after a "Fixed in", push-back, or edited draft, or after a comment run got the draft (then Claude read the thread) | The same row, no choice pressed, "Ada wrote again after this draft." |
 | Decide | A revision waits on a draft that you edited | "Use revision" or "Keep mine" |
 | With Claude | An open comment step names the thread, or its verdict is "fixed" and `drafted` is false | Hidden while the step runs, then "The reply comes with the commit" |
-| Ready | A "Fixed in", push-back, or edited draft answers the newest message | The final reply with Edit and Discard |
+| Ready | A "Fixed in", push-back, edited, or accepted draft, a used revision, or a resolve proposal answers the newest message | The final reply with Edit and Discard |
 | No reply | You discarded the draft, or the sort found that no reply is needed | One folded line with Restore. It never counts as waiting |
 | Gone | The thread is posted, resolved, or deleted, or you answered it yourself | Nothing |
 
@@ -83,7 +83,8 @@ The preset choice in Choose:
 | Choose (Fix) | Send | With Claude | "Claude works on the PR comments" |
 | Choose (Fix) | Send from an old page (409) | Choose | The list refreshes with the server text |
 | Choose (Reply), Ready | Post succeeds | Gone | The row leaves |
-| Choose | A colleague writes | Fresh | The thread leaves its group. The other threads stay |
+| Choose, never sent | A colleague writes | Fresh | The thread leaves its group. The other threads stay |
+| Choose, returned from a run | A colleague writes | Wrote again | No paid sort. The rows cannot tell if the message came during the run |
 | Ready | A colleague writes | Wrote again | No paid sort, and the commit hash stays in the text |
 | Wrote again | Fix | With Claude | Claude reads the new comment |
 | Wrote again | Reply, then post | Gone | The present text answers the newest comment |
@@ -132,7 +133,7 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
 | Only a sort runs | None | Log and Stop in the line |
 | Only rows without a choice | None. "1 comment needs your decision." | Sort N new comments |
 
-`partWait` on the server does not know the choices. Its order becomes push, sorted, replies, comments. "Sorted" counts the groups in Choose, Wrote again, and Decide.
+`partWait` on the server does not know the choices. Its order becomes push, sorted, replies, comments. "Sorted" counts the groups in Choose, Wrote again, and Decide. UC1: when no group is Fix and an accepted reply can post, the main button is "Post K replies".
 
 ### 3.5 Push and post
 
@@ -159,11 +160,12 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
 ## 5. Server and data
 
 - **Migration:** none. Old runs and drafts read the same way.
-- **Prompts:** no change. For one sort run, `comments.md` stays byte-equal. With two merged runs, only the group numbers of the second run move up. A test pins this.
-- **`PartCommentsDto`** loses `sorted`, `accepted`, and `drafts`. `fresh` becomes a list of thread IDs. New fields:
-  - `sort: {run, state, startedAt, error} | null`
-  - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`
-- **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`.
+- **Prompts:** no change. For one sort run, `comments.md` stays byte-equal. A thread without a group keeps its null group in the step row. With two merged runs, only the group numbers of the second run move up. A test pins this.
+- **`PartCommentsDto`** loses `turn`, `sorted`, and `drafts`, and in UC3 `accepted`. No reader of `turn` was left. `fresh` becomes a list of thread IDs. New fields:
+  - `sort: {run, state, threads, startedAt, error} | null`. `threads` is the count from the key of the run
+  - `TaskDto.sorts`: the newest 20 reply runs on the PRs of the task, for the Log tab
+  - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`. A thread in Ready or With Claude stands alone after the groups. A thread in No reply is not in the list. UC3 adds it with Restore
+- **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`. A thread that takes no choice gives 409. The "Fixed in" and push-back drafts of the run answer that message when a colleague wrote later, so they cannot post under the new one.
 - **More than 25 fresh threads:** the sort takes the first 25, as the Judge panel does. Today the route refuses.
 
 ## 6. Files
@@ -207,6 +209,18 @@ Run them in this order, one at a time. UC1 to UC3 share `model.ts` and `TaskView
 | **UC4** PR view | `implementer` | Read-only cards, header, post bar, Ready to post, keys | `fix-bar.test.tsx`, `names.test.ts`; e2e: "Open in the task" lands on the comment; a PR without a task is unchanged | Must come after UC3, else no place can accept |
 | **UC5** Guide | `implementer` | Section 8, changelog, screenshots | `bun run screenshots`, image check | None |
 
+What UC1 leaves for later packages:
+- The three choices stay. "No choice" of section 3.1 is Reply only until UC3.
+- `fresh` holds the threads of a running sort too, so the page can keep its sort line. `sort.threads` gives their count.
+- `accepted` counts a reply whose commit is not on the server yet, because "Push and post" sends it. It also counts a "Fixed in" reply of a commit that left its branch, because that check needs git.
+
+What UC2 decided:
+- While only a sort runs, the part has no wait: the row in the lists says "Working on the PR", and the status says "Nothing to do while Claude sorts the comments.". A failed build or a "Needs work" shows again after the sort.
+- A Stop brings the last wait back and gives no notification. The new groups give one.
+- The Log button uses `GET /api/runs/:id`, because the task route refuses a run of a PR. Live events of the run refresh it.
+- The Log tab lists each sort as "Sort of 3 comments", with its result and "Run log".
+- The sort of new comments stands beside "Send N groups" and "Post N replies". Before a push, the comments still wait for the push. The rows of section 3.4 with "Sort N new comments" beside the push come with UC3.
+
 UC1 starts with these failing tests:
 - A "Draft reply" run keeps the other groups.
 - A stopped send brings its groups back.
@@ -238,7 +252,7 @@ UC1 starts with these failing tests:
 - Fix on a "Wrote again" row replaces the old "Fixed in" line with the new commit only.
 
 Unverified:
-- Whether a draft that only resolves a thread comes as a "reply" post in the plan. UC3 must check it.
+- Whether a draft that only resolves a thread comes as a "reply" post in the plan: yes, `plan.ts:141-151`, when its tick is on.
 - How a reply run reports a thread that it skipped.
 - The exact text of the PR footer and More menu at 280 px.
 

@@ -13,9 +13,12 @@ import { baseCheckOf, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow } fr
 const SQL = {
   last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
   lastPr: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
-  // The parts that hold a reason or a step that waits or runs, so partWait gives them no wait.
+  // The parts that hold a reason or a step that waits or runs, so partWait gives them no wait. A sort of the PR comments counts too: a
+  // Stop of it brings the last wait back, which is no new wait.
   busy: `SELECT p.id FROM task_part p WHERE p.task = $task AND (p.blocked_json IS NOT NULL
-    OR EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')))`,
+    OR EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running'))
+    OR EXISTS (SELECT 1 FROM review_run r WHERE r.kind = 'reply' AND r.status = 'running'
+      AND (r.pr = p.pr OR r.pr IN (SELECT x.pr FROM task_pr x WHERE x.part = p.id))))`,
   linked: `SELECT p.task FROM task_part p JOIN json_each($prs) j ON j.value = p.pr
     UNION SELECT p.task FROM task_pr x JOIN json_each($prs) j ON j.value = x.pr JOIN task_part p ON p.id = x.part`,
   insert: "INSERT INTO task_event (task, kind, ref, created_at) VALUES ($task, $kind, $ref, $now) ON CONFLICT DO NOTHING",

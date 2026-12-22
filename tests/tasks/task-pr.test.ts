@@ -17,9 +17,10 @@ import { toItemDto } from "../../src/server/review/run-rows";
 import { reviewStats } from "../../src/server/review/stats";
 import { UNTRUSTED } from "../../src/server/review/workspace";
 import { openDb } from "../../src/server/storage/db";
-import { type LiveTaskPart, liveCard, liveTaskPart, storedPlan } from "../../src/server/tasks/task-pr";
+import { type LiveTaskPart, liveCard, liveTaskPart, partComments, RESET_COMMENTS, storedPlan } from "../../src/server/tasks/task-pr";
 import { threadOutcome } from "../../src/shared/outcome";
 import { type ReplyPayload, replyDraft, replyResult } from "../../src/shared/review";
+import { partWait, unsorted } from "../../src/shared/task-status";
 
 for (const m of ["tasks/task-pr", "publish/outbox", "inbox/queries", "review/context-files", "review/history"])
   console.log(`task-pr.test.ts imports ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -290,5 +291,226 @@ describe("task PR context files", () => {
     // The submodule PR can open before the main PR.
     h.db.query("UPDATE task_part SET pr = NULL").run();
     expect(stored({ plan: "P" })).toEqual([{ name: "plan.md", text: "(As approved.)\n\nP" }]);
+  });
+});
+
+// docs/plans/review-v2/task-comments.md section 3, UC1. comments.test.ts has the states after a real comment run.
+describe("the state of each thread (task-comments.md section 3)", () => {
+  // A part with the threads 101 (valid, group 1), 102 (invalid, group 2), and 103 (question, group 3) of one sort run.
+  function sorted() {
+    const h = setup();
+    const pr = h.prRow(1);
+    const t = h.task();
+    const p = h.part(t.id, pr);
+    const wrote = (id: number, root = id, who = "alex") =>
+      h.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+            updated_at) VALUES ($pr, $id, 0, IIF($id = $root, NULL, $root), $root, $who, $who, 'Text', 0, $id, $id)`,
+        )
+        .run({ pr, id, root, who });
+    const run = (kind = "reply", status = "completed", error: string | null = null) =>
+      (
+        h.db
+          .query(
+            `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, error_text, started_at)
+            VALUES ($pr, $kind, 'general', '', '1:reply:' || (SELECT COUNT(*) FROM review_run) || ':101@201:105@105', $s, $t, $status, $error, 5) RETURNING id`,
+          )
+          .get({ pr, kind, s: S, t: T, status, error }) as { id: number }
+      ).id;
+    const draft = (r: number, thread: number, o: Partial<ReplyPayload> = {}, status = "new") => {
+      const payload = { thread, action: "reply", body: "B", reason: "r", evidenceStatus: "code", replyTo: thread, origin: "reply", ...o };
+      h.db.query("UPDATE review_item SET status = 'discarded' WHERE thread = $thread AND status = 'new'").run({ thread });
+      return (
+        h.db
+          .query(
+            "INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($r, 'reply', $p, 'B', $status, $thread) RETURNING id",
+          )
+          .get({ r, p: JSON.stringify(payload), status, thread }) as { id: number }
+      ).id;
+    };
+    // An ended comment run of these threads.
+    const sent = (r: number, threads: number[], o: { verdicts?: object[] | null; result?: string; notes?: string[]; drafted?: boolean }) =>
+      h.db
+        .query(
+          `INSERT INTO task_step (task, part, ord, kind, item, state, detail_json, started_at)
+          VALUES ($t, $p, 1, 'instruct', 'C1', 'ok', $d, 1)`,
+        )
+        .run({
+          t: t.id,
+          p,
+          d: JSON.stringify({
+            notes: o.notes ?? [],
+            instruct: {
+              text: "x",
+              part: p,
+              blockedBefore: null,
+              result: o.result ?? null,
+              purpose: "comments",
+              comments: {
+                pr,
+                run: r,
+                threads: threads.map((thread) => ({ thread, replyTo: thread, group: null })),
+                verdicts: o.verdicts ?? null,
+                drafted: o.drafted ?? true,
+              },
+            },
+          }),
+        });
+    const set = (thread: number, sql: string) =>
+      h.db.query(`UPDATE review_item SET ${sql} WHERE thread = $thread AND status = 'new'`).run({ thread });
+    for (const id of [101, 102, 103]) wrote(id);
+    const first = run();
+    draft(first, 101, { judgement: "valid", group: 1 });
+    draft(first, 102, { judgement: "invalid", group: 2 });
+    draft(first, 103, { judgement: "question", group: 3 });
+    const dto = () => {
+      const c = partComments(h.db, { id: p }, "me")?.[0];
+      if (!c) throw new Error("no list");
+      return c;
+    };
+    const states = () => dto().groups.map((g) => [g.n, ...g.threads.map((x) => `${x.thread} ${x.state}${x.back ? ` ${x.back}` : ""}`)]);
+    return { ...h, pr, first, wrote, run, draft, sent, set, dto, states };
+  }
+
+  test("a Draft reply run keeps the other groups", () => {
+    const h = sorted();
+    h.draft(h.run(), 103, { judgement: "question", group: 1 });
+    expect(h.states()).toEqual([
+      [1, "101 choose"],
+      [2, "102 choose"],
+      [3, "103 choose"],
+    ]);
+  });
+
+  test("a new message moves only its own thread, and your own answer closes it", () => {
+    const h = sorted();
+    h.wrote(201, 101);
+    expect(h.states()).toEqual([
+      [2, "102 choose"],
+      [3, "103 choose"],
+    ]);
+    expect(h.dto().fresh).toEqual([101]);
+    h.wrote(202, 101, "me");
+    expect(h.dto().fresh).toEqual([]);
+    expect(h.states()).toHaveLength(2);
+    h.db.query("UPDATE comment SET thread_resolved = 1 WHERE root_id = 102").run();
+    expect(h.states()).toEqual([[3, "103 choose"]]);
+  });
+
+  test("a discarded draft asks for no sort until a reviewer writes", () => {
+    const h = sorted();
+    for (const id of [101, 102, 103]) h.set(id, "status = 'discarded'");
+    expect(h.dto()).toMatchObject({ groups: [], fresh: [] });
+    expect(unsorted([h.dto()])).toEqual([]);
+    h.wrote(201, 101);
+    expect(unsorted([h.dto()]).map((c) => c.fresh)).toEqual([[101]]);
+  });
+
+  test("an accepted draft that is out of date counts as no reply", () => {
+    const h = sorted();
+    h.set(102, "status = 'accepted'");
+    h.set(103, "status = 'accepted', body = ''");
+    // 103 has no text and no tick, so it posts nothing.
+    expect(h.dto().accepted).toBe(1);
+    expect(h.states()).toEqual([
+      [1, "101 choose"],
+      [2, "102 ready"],
+      [3, "103 ready"],
+    ]);
+    h.wrote(201, 102);
+    expect(h.dto()).toMatchObject({ accepted: 0, fresh: [] });
+    expect(h.states()[1]).toEqual([2, "102 again"]);
+    h.db
+      .query(
+        "UPDATE review_item SET payload_json = json_set(payload_json, '$.replyTo', 201, '$.threadOpen', json('true')) WHERE thread = 102",
+      )
+      .run();
+    expect(h.dto().accepted).toBe(1);
+    h.db.query("UPDATE comment SET thread_resolved = 1 WHERE root_id = 102").run();
+    expect(h.dto().accepted).toBe(0);
+  });
+
+  test("the final drafts, a revision, and a proposal on a thread that waits for a reviewer", () => {
+    const h = sorted();
+    h.draft(h.first, 101, { origin: "nofix" });
+    const mine = h.draft(h.first, 102, {}, "accepted");
+    h.draft(h.first, 102, { revises: mine }, "discarded");
+    h.wrote(104, 104, "me");
+    h.draft(h.first, 104, { origin: "resolve" });
+    expect(h.states()).toEqual([
+      [3, "103 choose"],
+      [4, "102 decide"],
+      [5, "101 ready"],
+    ]);
+    // A push-back never goes to a sort.
+    h.wrote(201, 101);
+    expect(h.dto().fresh).toEqual([]);
+    expect(h.states()).toContainEqual([4, "101 again"]);
+  });
+
+  test("a returned thread says why it came back, and a newer draft forgets it", () => {
+    const fixed = [{ thread: 101, verdict: "fixed", reason: "r" }];
+    const cases: [Parameters<ReturnType<typeof sorted>["sent"]>[2], string][] = [
+      [{ drafted: false }, "101 choose stopped"],
+      [{ verdicts: fixed, drafted: false }, "101 claude"],
+      [{ verdicts: fixed, result: "stopped" }, "101 choose stopped"],
+      [{ verdicts: fixed, notes: [RESET_COMMENTS] }, "101 choose stopped"],
+      [{ verdicts: fixed, result: "no_change" }, "101 choose no-change"],
+      [{ verdicts: [], result: "no_change" }, "101 choose no-answer"],
+    ];
+    for (const [o, state] of cases) {
+      const h = sorted();
+      h.sent(h.first, [101], o);
+      expect(h.states().flat()).toContain(state);
+      if (state === "101 claude") continue;
+      // Claude read the thread, so a new message asks for your decision and not for a sort.
+      h.wrote(201, 101);
+      expect(h.dto().fresh).toEqual([]);
+      expect(h.states().flat()).toContain(state.replace("choose", "again"));
+      h.draft(h.run(), 101, { replyTo: 201 });
+      expect(h.states().flat()).toContain("101 choose");
+    }
+  });
+
+  test("the sort of the PR: running, failed while a thread waits, else none", () => {
+    const h = sorted();
+    h.run("reply", "failed", "It broke.");
+    expect(h.dto().sort).toBeNull();
+    h.wrote(105);
+    expect(h.dto().sort).toEqual({ run: expect.any(Number), state: "failed", threads: 2, startedAt: 5, error: "It broke." });
+    const r = h.run("reply", "running");
+    expect(h.dto().sort).toEqual({ run: r, state: "running", threads: 2, startedAt: 5, error: null });
+    h.db.query("UPDATE review_run SET status = 'cancelled' WHERE id = $r").run({ r });
+    expect(h.dto().sort).toBeNull();
+  });
+
+  test("the part waits for the groups before the replies, and for the replies before a sort", () => {
+    const h = sorted();
+    const wait = () =>
+      partWait({
+        id: 1,
+        ord: 1,
+        kind: "single",
+        state: "pr_open",
+        adopted: false,
+        head: S,
+        pushed: S,
+        prState: "OPEN",
+        bases: [],
+        busy: false,
+        lower: false,
+        prs: [],
+        asked: false,
+        comments: [h.dto()],
+        build: null,
+      });
+    h.set(102, "status = 'accepted'");
+    h.wrote(105);
+    expect(wait()).toMatchObject({ kind: "sorted", n: 2 });
+    for (const id of [101, 103]) h.set(id, "status = 'discarded'");
+    expect(wait()).toMatchObject({ kind: "replies", n: 1 });
+    h.db.query("UPDATE review_item SET status = 'posted' WHERE thread = 102 AND status = 'accepted'").run();
+    expect(wait()).toMatchObject({ kind: "comments", n: 1 });
   });
 });

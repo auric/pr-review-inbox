@@ -92,6 +92,7 @@ const task = (o: object = {}): TaskDto =>
     prs: [],
     questions: [],
     advice: [],
+    sorts: [],
     assumptions: [],
     steps: [
       {
@@ -142,7 +143,7 @@ const summary = (h: string) => fold(h).slice(0, fold(h).indexOf("</summary>"));
 describe("the Task view shows the status first", () => {
   // build-record.md section 15.8.
   test("comments that wait for the push have one line under the status, and the status names it", () => {
-    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, turn: 2, sorted: null, accepted: 0, fresh: 2, drafts: 0 }];
+    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, sort: null, groups: [], accepted: 0, fresh: [1, 2] }];
     const open = { ...part, lower: null, state: "pr_open", pr: 5, remotePr: 7, prState: "OPEN", pushed: SUB, comments };
     const h = header(html({ state: "ready", needsBase: null, parts: [open] }));
     expect(h).toContain("2 comments on the PR wait for you. You can sort them after the push.</p>");

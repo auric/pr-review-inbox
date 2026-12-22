@@ -141,7 +141,7 @@ import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, S
 import { buildRecord } from "./record";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
-import { groupsOf, liveTaskPart, NO_TASK_PR, partPrs, sortedRun } from "./task-pr";
+import { groupsOf, liveTaskPart, NO_TASK_PR, partPrs, RESET_COMMENTS, sendable } from "./task-pr";
 import {
   advance,
   advancePart,
@@ -829,8 +829,6 @@ const isFollow = (r: { kind: string; item: string | null }) =>
 // fix-setup-checks.md section 6.2: a repair row is a fix row with item repair. It leaves no work of its own.
 const NOT_REPAIR = "NOT (kind = 'fix' AND item IS 'repair')";
 const isRepair = (r: { kind: string; item: string | null }) => r.kind === "fix" && r.item === "repair";
-// ps6-ps7-plan.md AC-B392: the note of a comment run whose fixes a reset removed before their commit.
-const RESET_COMMENTS = "The app reset the work before its commit, so it writes no Fixed-in draft for this run.";
 // What a driver does first with the uncommitted work of each part that builds (build-redesign.md section 2.2). false: nothing. true:
 // the Continue rule.
 type Reset = boolean;
@@ -2222,6 +2220,7 @@ export function createLoop(opts: LoopOptions) {
                 origin: "fix",
                 fix: { id: null, commit: fix.commit, ...(fix.pr === undefined ? {} : { pr: fix.pr }) },
                 resolveEvidence: null,
+                read: readOf(k, pr, v.thread),
               });
         }
         patchStep(c.db, id, { instruct: { ...info, comments: { ...k, drafted: true } } });
@@ -2231,6 +2230,9 @@ export function createLoop(opts: LoopOptions) {
 
   // The sorted runs of a comment run, one per PR (build-record.md section 15).
   const runsOf = (k: InstructComments) => [{ pr: k.pr, run: k.run }, ...(k.more ?? [])];
+  // The newest message of a sent thread at the send.
+  const readOf = (k: InstructComments, pr: number, thread: number) =>
+    k.threads.find((t) => t.thread === thread && (t.pr ?? k.pr) === pr)?.replyTo;
 
   type PrRow = { id: number; project: string; repo: string; pr_id: number };
   const prRowOf = (db: Database, id: number) => db.query(Q.prHeads).get({ id }) as (PrRow & Parameters<typeof contextThreads>[1]) | null;
@@ -2363,6 +2365,7 @@ export function createLoop(opts: LoopOptions) {
               }`,
               origin: "nofix",
               resolveEvidence: null,
+              read: readOf(k, pr, v.thread),
             });
       }
     })();
@@ -5460,8 +5463,8 @@ export function createLoop(opts: LoopOptions) {
       return { status: 202, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/comments (ps6-ps7-plan.md section 3, AC-B388): the picked threads of the newest sorted run of each
-    // PR go to the part session as one waiting instruct row with purpose comments, as a send of "Tell Claude" does. The comment text
+    // POST /api/tasks/:id/parts/:part/comments (ps6-ps7-plan.md section 3, AC-B388): the picked threads of each PR
+    // (task-pr.ts sendable) go to the part session as one waiting instruct row with purpose comments, as a send of "Tell Claude" does. The comment text
     // never goes to the stdin of a running run, so a working driver refuses.
     comments(db: Database, id: number, partId: number, input: TaskCommentsInput): TaskResult {
       const t = load(db, id, input.version);
@@ -5479,17 +5482,17 @@ export function createLoop(opts: LoopOptions) {
       for (const x of input.prs) {
         const at = prs.find((p) => p.pr === x.pr);
         if (!at) return conflict(db, id, "A picked PR is no longer an open PR of this part. Load the page again.");
-        const sorted = sortedRun(db, partId, x.pr);
-        if (!sorted) return conflict(db, id, "Sort the comments first.");
-        const by = new Map(sorted.threads.map((s) => [s.thread, s.payload]));
-        runs.push({ pr: x.pr, run: sorted.run });
-        for (const thread of x.threads) {
-          const p = by.get(thread);
-          if (!p) return { status: 400, error: `Thread ${thread} is not in the newest sorted run.` };
+        const by = sendable(db, partId, x.pr, settings.config()?.userSlug ?? null);
+        const picked = x.threads.flatMap((thread) => by.get(thread) ?? []);
+        if (picked.length < x.threads.length) return conflict(db, id, "The comments changed. Check the groups, then send them again.");
+        // One run per PR owns the new drafts: the newest one of the picked drafts.
+        runs.push({ pr: x.pr, run: Math.max(...picked.map((p) => p.run)) });
+        for (const [i, thread] of x.threads.entries()) {
+          const { replyTo, group } = picked[i] as (typeof picked)[number];
           const other = runs.length > 1 ? { pr: x.pr } : {};
           const twin = shown.has(thread) ? { shown: ++free } : {};
           shown.add(thread);
-          threads.push({ thread, replyTo: p.replyTo, group: p.group ?? null, ...other, ...twin });
+          threads.push({ thread, replyTo, group, ...other, ...twin });
         }
       }
       const [first, ...more] = runs as [(typeof runs)[number], ...typeof runs];

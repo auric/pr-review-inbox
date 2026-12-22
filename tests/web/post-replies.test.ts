@@ -10,7 +10,7 @@ import type { PartCommentsDto } from "../../src/shared/dto";
 const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
-const { postReplies } = await import("../../src/web/tasks/data");
+const { acceptedReplies, postReplies } = await import("../../src/web/tasks/data");
 if (stub) delete g.document;
 
 const real = globalThis.fetch;
@@ -23,11 +23,10 @@ const pr = (id: number, repo: string): PartCommentsDto => ({
   project: "PROJ",
   repo,
   prId: id + 100,
-  turn: 0,
-  sorted: null,
+  sort: null,
+  groups: [],
   accepted: 1,
-  fresh: 0,
-  drafts: 0,
+  fresh: [],
 });
 const PRS = [pr(4, "lib"), pr(5, "app")];
 
@@ -75,4 +74,23 @@ test("a PR that cannot post names itself and does not stop the other PR", async 
   expect(await postReplies([pr(5, "app")], false, null)).toBe(
     "The replies wait until the server shows the pushed commits. Post them again later.",
   );
+});
+
+// The button counts only the replies that can post, so its confirm lists the same ones.
+test("the confirm leaves out an accepted reply that is out of date, and keeps one that waits for the push", async () => {
+  const item = (id: number, status = "accepted") => ({ id, status, body: `Reply ${id}` });
+  globalThis.fetch = (async (input: RequestInfo | URL) =>
+    Response.json(
+      String(input).includes("reply-drafts")
+        ? [item(1), item(2), item(3), item(4, "new")]
+        : {
+            posts: [],
+            blocked: [
+              { item: 1, reason: "out-of-date" },
+              { item: 2, reason: "resolved-since" },
+              { item: 3, reason: "unpushed" },
+            ],
+          },
+    )) as typeof fetch;
+  expect((await acceptedReplies(4)).map((x) => x.id)).toEqual([3]);
 });

@@ -102,7 +102,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
-import { type PartFacts, partWaits } from "../../shared/task-status";
+import { type PartFacts, partWaits, sortRuns } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -207,7 +207,7 @@ import {
   subtaskDtos,
   subtaskRows,
 } from "./subtasks";
-import { partComments } from "./task-pr";
+import { partComments, taskSorts } from "./task-pr";
 import { firstFree, pathBlock, remoteBranches } from "./worktree";
 
 type TaskSizeInput = z.infer<typeof taskSizeInput>;
@@ -1338,6 +1338,7 @@ export function rowDtos(
     const docs = docsOf(t);
     const checking = t.state === "spec_draft" && checkWaits(docs?.check);
     const builds = t.state === "implementing" || t.state === "ready";
+    const facts = waitFacts(db, t, all, me, on(t.id));
     const reasons = all.map((p) => parseBlocked(p.blocked_json)?.kind).filter((k) => k !== undefined);
     return {
       progress: {
@@ -1345,8 +1346,8 @@ export function rowDtos(
         checking,
         part: code.find((p) => !merged(p) && p.state !== "abandoned")?.ord ?? 0,
         parts: code.length,
-        waits: partWaits(waitFacts(db, t, all, me, on(t.id))),
-        working: all.some((p) => p.working === 1) || on(t.id),
+        waits: partWaits(facts),
+        working: all.some((p) => p.working === 1) || on(t.id) || facts.some((f) => sortRuns(f.comments ?? [])),
         merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
         building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
         held: reasons.filter((k) => k === "held").length,
@@ -2051,6 +2052,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     questions: asks.filter((q) => q.blocking === 1).map((q) => questionDto(db, q)),
     assumptions: asks.filter((q) => q.blocking === 0).map((q) => questionDto(db, q)),
     advice: adviceRuns(db, t.id),
+    sorts: taskSorts(db, t.id),
     steps,
     createdAt: t.created_at,
     interview: interviewOf(db, t.id),

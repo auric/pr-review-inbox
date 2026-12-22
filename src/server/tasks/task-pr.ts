@@ -3,14 +3,24 @@
 
 // The task part of a PR (docs/plans/review-v2/ps6-ps7-plan.md section 1 item 11).
 import type { Database } from "bun:sqlite";
-import type { PartCommentsDto, TaskPartDto } from "../../shared/dto";
+import type { CommentBack, CommentState, PartCommentsDto, RunDto, TaskPartDto, TaskSortDto } from "../../shared/dto";
 import { isMe } from "../../shared/me";
 import { proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
-import { type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
+import { staleReasons } from "../../shared/stale";
+import {
+  type InstructComments,
+  type InstructDetail,
+  type PartKind,
+  stepDetail,
+  TASK_DOCS,
+  type TaskDoc,
+  type TaskSize,
+} from "../../shared/task";
+import { takesChoice } from "../../shared/task-status";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import { threadPlace } from "../review/context-files";
-import { currentDrafts, revisions } from "../review/drafts";
+import { currentDrafts, revisions, touched, withRevision } from "../review/drafts";
 import type { ItemRow } from "../review/run-rows";
 import type { ContextFile } from "../review/workspace";
 import { docsLevel, levelDocs, sizeLevel } from "./plan";
@@ -121,13 +131,22 @@ export function partPrs(db: Database, part: number, early = false): PartPr[] {
   return live?.main && live.part === part ? [...others(), main] : [];
 }
 
-// Item 8: the newest reply run of the PR. An instruct row of the part whose comments name that run sent it.
-const SORT = {
-  newest: `SELECT id FROM review_run WHERE pr = $pr AND kind = 'reply' AND status IN ('completed', 'incomplete') ORDER BY id DESC LIMIT 1`,
-  sent: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'instruct' AND (json_extract(detail_json, '$.instruct.comments.run') = $run
-    OR EXISTS (SELECT 1 FROM json_each(detail_json, '$.instruct.comments.more') m WHERE json_extract(m.value, '$.run') = $run))`,
-  items: `SELECT id, thread, body, payload_json FROM review_item
-    WHERE run = $run AND kind = 'reply' AND status IN ('new', 'accepted') AND thread IS NOT NULL ORDER BY thread, id`,
+const MAX_SORTS = 20;
+// The key of a reply run holds one "<thread>@<message>" for each thread (review/jobs.ts startReplies).
+const threadCount = (key: string) => key.split(":").filter((x) => /^\d+@\d+$/.test(x)).length;
+
+const LIST = {
+  // The comment runs of the part, newest first.
+  sent: `SELECT state, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
+    AND json_extract(detail_json, '$.instruct.comments') IS NOT NULL ORDER BY id DESC`,
+  sort: `SELECT id AS run, status, idem_key AS key, started_at AS startedAt, error_text AS error FROM review_run WHERE pr = $pr AND kind = 'reply'
+    ORDER BY id DESC LIMIT 1`,
+  // MAX_SORTS keeps the DTO small. The PR view lists every run.
+  sorts: `SELECT r.id AS run, p.project, p.repo, p.pr_id AS prId, r.status, r.idem_key AS key, r.started_at AS startedAt, r.error_text AS error
+    FROM review_run r JOIN pull_request p ON p.id = r.pr
+    WHERE r.kind = 'reply' AND (r.pr IN (SELECT pr FROM task_part WHERE task = $task)
+      OR r.pr IN (SELECT x.pr FROM task_pr x JOIN task_part t ON t.id = x.part WHERE t.task = $task))
+    ORDER BY r.id DESC LIMIT ${MAX_SORTS}`,
   role: "SELECT my_role FROM pull_request WHERE id = $pr",
   turns: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr`,
@@ -146,79 +165,165 @@ export function groupsOf<T extends { group: number | null }>(threads: readonly T
   return [...out].sort((a, b) => a[0] - b[0]).map(([n, list]) => ({ n, threads: list }));
 }
 
-// A thread of the sorted run: its open reply draft of that run. One draft per thread: the newest.
-export type SortedThread = { thread: number; item: number; body: string; payload: ReplyPayload };
+// The note of a comment run whose uncommitted work the app reset. The state of a thread reads it.
+export const RESET_COMMENTS = "The app reset the work before its commit, so it writes no Fixed-in draft for this run.";
 
-// The sorted run of a PR of a part that no comment run sent yet, with its open drafts. null: none.
-export function sortedRun(db: Database, part: number, pr: number): { run: number; threads: SortedThread[] } | null {
-  const r = db.query(SORT.newest).get({ pr }) as { id: number } | null;
-  if (!r || db.query(SORT.sent).get({ part, run: r.id })) return null;
-  const rows = db.query(SORT.items).all({ run: r.id }) as { id: number; thread: number; body: string; payload_json: string }[];
-  const by = new Map<number, SortedThread>();
-  for (const x of rows)
-    by.set(x.thread, { thread: x.thread, item: x.id, body: x.body, payload: JSON.parse(x.payload_json) as ReplyPayload });
-  return { run: r.id, threads: [...by.values()] };
+type Sent = { open: boolean; info: InstructDetail; k: InstructComments; reset: boolean };
+function sentRuns(db: Database, part: number): Sent[] {
+  return (db.query(LIST.sent).all({ part }) as { state: string; detail_json: string }[]).flatMap((r) => {
+    const { instruct: info, notes } = stepDetail.parse(JSON.parse(r.detail_json));
+    const open = r.state === "waiting" || r.state === "running";
+    return info?.comments ? [{ open, info, k: info.comments, reset: notes.includes(RESET_COMMENTS) }] : [];
+  });
+}
+const sentRun = (k: InstructComments, pr: number) => (k.pr === pr ? k.run : (k.more?.find((m) => m.pr === pr)?.run ?? 0));
+const verdictOf = (k: InstructComments, pr: number, thread: number) =>
+  k.verdicts?.find((v) => v.thread === thread && (v.pr ?? k.pr) === pr);
+
+// Why an ended comment run left the draft that it got (task-comments.md section 3.2). null: it wrote its own reply.
+function backOf(r: Sent, pr: number, thread: number): CommentBack | null {
+  if (!r.k.verdicts) return "stopped";
+  const v = verdictOf(r.k, pr, thread);
+  if (!v) return "no-answer";
+  if (v.verdict === "pushback") return null;
+  if (r.info.result === "no_change") return "no-change";
+  return r.reset || (r.info.result === "stopped" && !r.info.committed) ? "stopped" : null;
+}
+
+// A listed thread: its open draft d with the state of task-comments.md section 3.1. last: its newest live message.
+type Listed = { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; back: CommentBack | null; last: number };
+type NumberedGroup = { key: string; n: number; threads: Listed[] };
+type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
+
+// The threads of one PR of a part, from the stored rows only. fresh: your turn, and no draft answers the newest message. An untouched
+// draft of a sort for an older message is no answer, unless Claude got it: then Claude read the thread. accepted: the accepted drafts
+// that can post after the push. commit-gone needs git, so such a draft still counts.
+function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string | null) {
+  const author = (db.query(LIST.role).get({ pr }) as { my_role: string } | null)?.my_role === "AUTHOR";
+  const threads = byThread(
+    (db.query(LIST.turns).all({ pr }) as Row[]).map((m) => ({ ...m, deleted: m.deleted === 1, threadResolved: m.threadResolved === 1 })),
+  );
+  const current = currentDrafts(db, pr);
+  const revs = revisions(db, pr);
+  const payload = (d: ItemRow) => JSON.parse(d.payload_json) as ReplyPayload;
+  const fresh: number[] = [];
+  const rows: Listed[] = [];
+  for (const [thread, msgs] of [...threads].sort((a, b) => a[0] - b[0])) {
+    const last = newestLive(msgs)?.id;
+    const turn = threadTurn(msgs, me, author);
+    if (last === undefined || turn === "resolved") continue;
+    const d = current.get(thread);
+    const p = d && payload(d);
+    const rev = d && revs.get(d.id);
+    const answers = p?.replyTo === last || (!!rev && payload(rev).replyTo === last);
+    const runs = sent.filter((r) => r.k.threads.some((t) => t.thread === thread && (t.pr ?? r.k.pr) === pr));
+    const claude = runs.some((r) => r.open || (!r.k.drafted && verdictOf(r.k, pr, thread)?.verdict === "fixed"));
+    if (!d || !p || (d.status !== "new" && d.status !== "accepted")) {
+      if (turn === "your" && !answers && !claude) fresh.push(thread);
+      continue;
+    }
+    const got = runs.find((r) => d.run <= sentRun(r.k, pr));
+    const written = p.origin === "fix" || p.origin === "nofix" || p.origin === "resolve";
+    const final = written || touched(d) || p.origin === "user" || p.revisionOf !== undefined;
+    const row = { thread, d, p, last, back: got && !got.open ? backOf(got, pr, thread) : null };
+    if (claude) rows.push({ ...row, state: "claude" });
+    else if (answers) {
+      // A draft of the app on a thread that waits for a reviewer is no waiting comment.
+      if (turn === "your" || !written) rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
+    } else if (turn === "your") {
+      if (final || got) rows.push({ ...row, state: "again" });
+      else fresh.push(thread);
+    }
+  }
+  const accepted = [...current.values()].filter((d) => {
+    const p = payload(d);
+    if (d.status !== "accepted" || (!d.body.trim() && !p.resolveTick)) return false;
+    const msgs = threads.get(p.thread) ?? [];
+    const at = { newest: newestLive(msgs)?.id ?? null, resolved: msgs.some((m) => m.threadResolved), orphanedAt: null };
+    return !staleReasons({ body: d.body, payload: p }, at, null).length;
+  }).length;
+  return { threads, revs, fresh, rows, accepted };
+}
+
+// The threads that take a choice, by group. The groups of an older run come first and keep their numbers, and the numbers of each later
+// run go on after them. Each other thread stands alone after the groups.
+function numbered(rows: readonly Listed[]): NumberedGroup[] {
+  const out: NumberedGroup[] = [];
+  const byRun = [...Map.groupBy(rows.filter(takesChoice), (r) => r.d.run)].sort((a, b) => a[0] - b[0]);
+  const top = () => out.at(-1)?.n ?? 0;
+  for (const [run, list] of byRun) {
+    const from = top();
+    for (const g of groupsOf(list.map((r) => ({ ...r, group: r.p.group ?? null }))))
+      out.push({ key: `${run}:${g.threads[0]?.group ?? `t${g.threads[0]?.thread}`}`, n: from + g.n, threads: g.threads });
+  }
+  for (const r of rows) if (!takesChoice(r)) out.push({ key: `${r.d.run}:t${r.thread}`, n: top() + 1, threads: [r] });
+  return out;
+}
+
+// A thread that can go to Claude, for the comments route. group: the number of its group, null when the sort gave it none.
+export function sendable(db: Database, part: number, pr: number, me: string | null) {
+  const { rows } = prThreads(db, sentRuns(db, part), pr, me);
+  return new Map(
+    numbered(rows).flatMap((g) =>
+      g.threads.flatMap((t) =>
+        takesChoice(t) ? [[t.thread, { run: t.d.run, replyTo: t.last, group: t.p.group == null ? null : g.n }] as const] : [],
+      ),
+    ),
+  );
 }
 
 // TaskPartDto.comments of one part. me: the user slug of the settings.
 export function partComments(db: Database, part: { id: number }, me: string | null): TaskPartDto["comments"] {
   const prs = partPrs(db, part.id, true);
-  return prs.length ? prs.map((p) => prComments(db, part.id, p, me)) : null;
+  if (!prs.length) return null;
+  const sent = sentRuns(db, part.id);
+  return prs.map((p) => prComments(db, sent, p, me));
 }
 
-function prComments(db: Database, part: number, at: PartPr, me: string | null): PartCommentsDto {
+// TaskDto.sorts.
+export const taskSorts = (db: Database, task: number): TaskSortDto[] =>
+  (db.query(LIST.sorts).all({ task }) as (TaskSortDto & { key: string })[]).map(({ key, ...r }) => ({ ...r, threads: threadCount(key) }));
+
+function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string | null): PartCommentsDto {
   const { pr, project, repo, prId } = at;
-  const author = (db.query(SORT.role).get({ pr }) as { my_role: string } | null)?.my_role === "AUTHOR";
-  type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
-  const rows = (db.query(SORT.turns).all({ pr }) as Row[]).map((m) => ({
-    ...m,
-    deleted: m.deleted === 1,
-    threadResolved: m.threadResolved === 1,
-  }));
-  const threads = byThread(rows);
+  const { threads, revs, fresh, rows, accepted } = prThreads(db, sent, pr, me);
   // The newest message of another person, which the user decides on. null: the server deleted them all.
   const comment = (thread: number) => {
     const others = (threads.get(thread) ?? []).filter((m) => !isMe({ slug: m.authorSlug, login: m.authorLogin }, me));
     const id = newestLive(others)?.id;
-    return id === undefined ? null : (db.query(SORT.message).get({ pr, id }) as { author: string; text: string } | null);
+    return id === undefined ? null : (db.query(LIST.message).get({ pr, id }) as { author: string; text: string } | null);
   };
-  const yours = [...threads].filter(([, t]) => threadTurn(t, me, author) === "your");
-  const current = currentDrafts(db, pr);
-  const revs = revisions(db, pr);
-  const answers = (d: ItemRow | undefined, last: number | undefined) =>
-    !!d && (JSON.parse(d.payload_json) as ReplyPayload).replyTo === last;
-  const fresh = yours.filter(([root, t]) => {
-    const d = current.get(root);
-    const last = newestLive(t)?.id;
-    return !answers(d, last) && !answers(d && revs.get(d.id), last);
-  }).length;
-  const count = (status: ItemRow["status"]) => [...current.values()].filter((d) => d.status === status).length;
-  const s = sortedRun(db, part, pr);
-  const sorted = s && {
-    run: s.run,
-    groups: groupsOf(s.threads.map((t) => ({ ...t, group: t.payload.group ?? null }))).map((g) => ({
-      n: g.n,
-      threads: g.threads.map((t) => {
-        const root = db.query(SORT.root).get({ pr, thread: t.thread }) as {
-          anchor_json: string | null;
-          excerpt_json: string | null;
-        } | null;
-        return {
-          thread: t.thread,
-          comment: comment(t.thread),
-          place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
-          judgement: t.payload.judgement ?? null,
-          verdict: replyVerdict(t.payload),
-          proof: proofState(t.payload),
-          at: t.payload.proof?.found ? `${t.payload.proof.path}:${t.payload.proof.line}` : null,
-          basis: t.payload.basis ?? null,
-          body: t.body,
-          item: t.item,
-        };
-      }),
-    })),
-  };
-  return { pr, project, repo, prId, turn: yours.length, sorted, accepted: count("accepted"), fresh, drafts: count("new") };
+  const groups = numbered(rows).map((g) => ({
+    key: g.key,
+    n: g.n,
+    threads: g.threads.map(({ thread, d, p, state, back }) => {
+      const root = db.query(LIST.root).get({ pr, thread }) as { anchor_json: string | null; excerpt_json: string | null } | null;
+      return {
+        thread,
+        state,
+        back,
+        comment: comment(thread),
+        place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
+        judgement: p.judgement ?? null,
+        verdict: replyVerdict(p),
+        proof: proofState(p),
+        at: p.proof?.found ? `${p.proof.path}:${p.proof.line}` : null,
+        basis: p.basis ?? null,
+        draft: withRevision(d, revs),
+      };
+    }),
+  }));
+  const r = db.query(LIST.sort).get({ pr }) as {
+    run: number;
+    status: RunDto["status"];
+    key: string;
+    startedAt: number;
+    error: string | null;
+  } | null;
+  // A failed sort counts until no thread waits for one (task-comments.md section 3.3).
+  const state = r?.status === "running" || (r?.status === "failed" && fresh.length) ? r.status : null;
+  const sort = r && state && { run: r.run, state, threads: threadCount(r.key), startedAt: r.startedAt, error: r.error };
+  return { pr, project, repo, prId, sort, groups, accepted, fresh };
 }
 
 // ps6-ps7-plan.md section 3: the refusal of a part route that needs the main PR of a live task part.

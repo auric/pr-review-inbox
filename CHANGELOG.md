@@ -6,6 +6,11 @@
 - Build a Jira task: when comments wait and you cannot sort them yet, a line under the status now says how many wait and what comes first. It also names comments that arrive after a sort, and comments on another part.
 - Build a Jira task: "Fix" on a review finding of such a pull request now tells you to describe the finding in "Tell Claude".
 - Build a Jira task: the sorted comments now show the author and the text of each comment. Claude's text below has the label "Reply draft:". "Show all" opens a long text.
+- Build a Jira task: while Claude sorts the comments of a pull request, the task shows "Claude sorts 3 comments", the time, "Log", and "Stop". This stays after a reload and in each tab. The Log tab keeps the log of each sort. New comments get "Sort N new comments" beside your groups.
+- Build a Jira task: the comments of a task pull request keep their state one by one. A stopped or failed "Send N groups" brings its groups back, so you do not pay for a second sort. "Draft reply" on one thread keeps the other groups, and a new message moves only its own thread.
+- Build a Jira task: a reply draft that you discarded no longer brings "Sort the comments" back.
+- Build a Jira task: an accepted reply that is out of date no longer keeps "Post N replies" up with the wrong reason. An accepted reply no longer hides "Send N groups".
+- Build a Jira task: a comment that arrives while Claude works on its thread no longer looks answered. The row says who wrote again.
 - Build a Jira task: the Task view no longer repeats its status in the small line above it.
 - Inbox: the row of a task pull request now starts with the status, so a narrow list does not cut it. A narrow list shows out-of-date drafts as an icon with a count, so the repository and the number stay readable.
 - Pull request: "Judge comments" and "Comments in the task" show no number when no comment waits.

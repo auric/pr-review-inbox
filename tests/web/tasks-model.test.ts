@@ -133,6 +133,7 @@ import {
   tellBox,
   ticks,
   timedOutCommand,
+  toSort,
   unsorted,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
@@ -276,6 +277,7 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
     prs: [],
     questions: [],
     advice: [],
+    sorts: [],
     assumptions: [],
     steps: [],
     createdAt: NOW - 30 * MIN,
@@ -2359,11 +2361,10 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       project: "PROJ",
       repo,
       prId: pr,
-      turn: 0,
-      sorted: null,
+      sort: null,
+      groups: [],
       accepted: 1,
-      fresh: 0,
-      drafts: 0,
+      fresh: [],
     });
     const several = { ...pushed, comments: [on(4, "lib"), on(5, "app")] };
     const post = subtaskView(subTask([p12(), several]), several, SUB_OPTS);
@@ -3967,35 +3968,45 @@ describe("the files from the runner in the Log", () => {
 // in the order of section 2.1.
 describe("AC-B398: the PR comment rows of a task PR", () => {
   const rows = tellRows();
-  const checks = { comment: null, verdict: null, proof: null, at: null, basis: null };
+  type Thread = PartCommentsDto["groups"][number]["threads"][number];
+  const row = (thread: number, judgement: Thread["judgement"], o: Partial<Thread> = {}): Thread => ({
+    thread,
+    judgement,
+    state: "choose",
+    back: null,
+    comment: null,
+    place: "src/a.ts:3",
+    verdict: null,
+    proof: null,
+    at: null,
+    basis: null,
+    draft: { status: "new", body: "A reply." } as Thread["draft"],
+    ...o,
+  });
+  // The groups of the sort run 9, or of another run.
   const groups = [
-    { n: 1, threads: [{ ...checks, thread: 101, place: "src/a.ts:3", judgement: "valid" as const, body: "Agreed.", item: 1 }] },
-    {
-      n: 2,
-      threads: [{ ...checks, thread: 102, place: "General comment", judgement: "invalid" as const, body: "The name is fine.", item: 2 }],
-    },
-    {
-      n: 3,
-      threads: [{ ...checks, thread: 103, place: "General comment", judgement: "question" as const, body: "It runs once.", item: 3 }],
-    },
+    { key: "9:1", n: 1, threads: [row(101, "valid")] },
+    { key: "9:2", n: 2, threads: [row(102, "invalid")] },
+    { key: "9:3", n: 3, threads: [row(103, "question")] },
   ];
+  const of8 = groups.map((g) => ({ ...g, key: `8:${g.n}` }));
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => 200 + i);
   const onPr = (c: Partial<PartCommentsDto> = {}): PartCommentsDto => ({
     pr: 5,
     project: "PROJ",
     repo: "app",
     prId: 7,
-    turn: 0,
-    sorted: null,
+    sort: null,
+    groups: [],
     accepted: 0,
-    fresh: 0,
-    drafts: 0,
+    fresh: [],
     ...c,
   });
   const withC = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => ({
     ...rows.open,
     parts: [part({ ...PR_PART, ...o, comments: [onPr(c)] })],
   });
-  const sortedPr = (g: NonNullable<PartCommentsDto["sorted"]>["groups"]) => [onPr({ sorted: { run: 9, groups: g } })];
+  const sortedPr = (g: PartCommentsDto["groups"]) => [onPr({ groups: g })];
   const comments = (
     o: Parameters<typeof instruct>[0] & { verdicts?: { thread: number; verdict: "fixed" | "pushback"; reason: string }[] },
   ) =>
@@ -4016,7 +4027,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     });
 
   test("PR comments: 'N comments on the PR wait for you.' with Sort the comments", () => {
-    const v = view(withC({ turn: 3 }));
+    const v = view(withC({ fresh: ids(3) }));
     expect(shape(v)).toEqual({
       status: "3 comments on the PR wait for you.",
       primary: "Sort the comments",
@@ -4027,7 +4038,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   });
 
   test("Comments sorted: the counts by choice, and Send N groups sends only the Fix groups", () => {
-    const t = withC({ turn: 3, sorted: { run: 9, groups } });
+    const t = withC({ groups });
     expect(shape(view(t))).toEqual({
       status: "1 group to fix, 1 to push back, 1 to answer.",
       primary: "Send 1 group to Claude",
@@ -4037,38 +4048,31 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(groups.map(groupChoice)).toEqual(["fix", "pushback", "reply"]);
     expect(fixThreads(sortedPr(groups))).toEqual([{ pr: 5, threads: [101] }]);
     // The user picks Fix for group 2: the count and the threads follow.
-    const picks = { 9: { 2: "fix" as const } };
+    const picks = { "9:2": "fix" as const };
     expect(taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }).primary?.label).toBe("Send 2 groups to Claude");
     expect(fixThreads(sortedPr(groups), picks)).toEqual([{ pr: 5, threads: [101, 102] }]);
     // No Fix group: Go to the PR, where the drafts of the sort post.
-    const none = taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks: { 9: { 1: "reply" } } });
+    const none = taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks: { "9:1": "reply" } });
     expect([none.status, none.primary?.kind]).toEqual(["1 group to push back, 2 to answer.", "go-pr"]);
   });
 
   // build-record.md section 6: "Needs your decision" stores no judgement, so the valid thread beside it would make the group Fix.
   test("a group with a comment that needs your decision goes to Claude only after the user picks Fix", () => {
-    const decision = {
-      ...checks,
-      thread: 104,
-      place: "src/a.ts:9",
-      judgement: null,
-      verdict: "decision" as const,
-      body: "A or B.",
-      item: 4,
-    };
-    const mixed = [{ n: 1, threads: [...(groups[0]?.threads ?? []), decision] }];
+    const decision = row(104, null, { verdict: "decision" });
+    const mixed = [{ key: "9:1", n: 1, threads: [...(groups[0]?.threads ?? []), decision] }];
     expect(mixed.map(groupChoice)).toEqual(["reply"]);
     expect(fixThreads(sortedPr(mixed))).toEqual([]);
-    expect(view(withC({ turn: 2, sorted: { run: 9, groups: mixed } })).primary?.kind).toBe("go-pr");
-    expect(fixThreads(sortedPr(mixed), { 9: { 1: "fix" } })).toEqual([{ pr: 5, threads: [101, 104] }]);
+    expect(view(withC({ groups: mixed })).primary?.kind).toBe("go-pr");
+    expect(fixThreads(sortedPr(mixed), { "9:1": "fix" })).toEqual([{ pr: 5, threads: [101, 104] }]);
   });
 
   // The user decided it for Judge comments, and the review of BR3 for the groups: Push back needs a quote that the app found.
   test("a group with an invalid comment starts at Push back only when no quote is missing", () => {
     const g = (...t: { judgement: "valid" | "invalid"; proof: "found" | "missing" | null }[]) =>
       groupChoice({
+        key: "9:1",
         n: 1,
-        threads: t.map((x, i) => ({ ...checks, ...x, verdict: x.judgement, thread: i, place: "src/a.ts:3", body: "x", item: i })),
+        threads: t.map((x, i) => row(i, x.judgement, { verdict: x.judgement, proof: x.proof })),
       });
     expect(g({ judgement: "invalid", proof: "missing" })).toBe("reply");
     expect(g({ judgement: "invalid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("reply");
@@ -4078,6 +4082,16 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     // The part session judges a valid comment again.
     expect(g({ judgement: "valid", proof: "missing" })).toBe("fix");
     expect(g({ judgement: "valid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("fix");
+  });
+
+  // task-comments.md section 3.1: the preset of a returned group.
+  test("a stopped send keeps Fix. A new message, a revision, or no result of the run waits for the user", () => {
+    const g = (...threads: Thread[]) => groupChoice({ key: "9:1", n: 1, threads });
+    expect(g(row(101, "question", { back: "stopped" }))).toBe("fix");
+    expect(g(row(101, "valid", { state: "again", back: "stopped" }))).toBe("fix");
+    expect(g(row(101, "valid", { back: "no-change" }))).toBe("reply");
+    expect(g(row(101, "valid", { back: "no-answer" }), row(102, "valid"))).toBe("reply");
+    for (const state of ["again", "decide"] as const) expect(g(row(101, "valid", { state }))).toBe("reply");
   });
 
   // build-record.md section 15.6 (BR5): a part with a submodule PR and a main PR. Both sorts have a group 1.
@@ -4090,7 +4104,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const GO = ["Go to PR #8 of PROJ/lib", "Go to PR #7 of PROJ/app"];
 
     test("comments that wait name each PR, and Go to PR opens the PR of its label", () => {
-      const v = view(two({ turn: 2 }, { turn: 1 }));
+      const v = view(two({ fresh: ids(2) }, { fresh: ids(1) }));
       expect(shape(v)).toEqual({
         status: "2 comments on PR #8 of PROJ/lib and 1 comment on PR #7 of PROJ/app wait for you.",
         primary: "Sort the comments",
@@ -4098,29 +4112,42 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         screen: "pr",
       });
       expect(v.more.map((a) => a.pr)).toEqual([4, 5, undefined]);
-      expect(view(two({ turn: 1 }, {})).status).toBe("1 comment on PR #8 of PROJ/lib waits for you.");
+      expect(view(two({ fresh: ids(1) }, {})).status).toBe("1 comment on PR #8 of PROJ/lib waits for you.");
+    });
+
+    test("reply drafts that wait for a decision keep the way to each PR", () => {
+      const ready = [{ key: "9:t101", n: 1, threads: [row(101, "valid", { state: "ready" })] }];
+      const v = view(two({ groups: ready }, { groups: ready }, { head: "d".repeat(40) }));
+      expect([v.primary?.kind, ...v.more.map((a) => a.label)]).toEqual([
+        "push",
+        "Show the diff",
+        "Go to PR #8 of PROJ/lib",
+        "Go to PR #7 of PROJ/app",
+        "Close the task",
+      ]);
     });
 
     test("a sorted PR can go to Claude while the other one still waits for its sort", () => {
-      const v = view(two({ turn: 3, sorted: { run: 8, groups } }, { turn: 2 }));
+      const v = view(two({ groups: of8 }, { fresh: ids(2) }));
       expect(shape(v)).toEqual({
         status: "1 group to fix, 1 to push back, 1 to answer. 2 comments on PR #7 of PROJ/app wait for a sort.",
         primary: "Send 1 group to Claude",
-        more: ["Sort the comments", ...GO, "Close the task"],
+        more: [...GO, "Close the task"],
         screen: "pr",
       });
-      expect(unsorted(two({ turn: 3, sorted: { run: 8, groups } }, { turn: 2 }).parts[0]?.comments ?? []).map((c) => c.pr)).toEqual([5]);
+      expect(v.second).toEqual({ kind: "sort-comments", label: "Sort 2 new comments" });
+      expect(unsorted(two({ groups: of8 }, { fresh: ids(2) }).parts[0]?.comments ?? []).map((c) => c.pr)).toEqual([5]);
     });
 
     test("Send takes the Fix groups of both PRs, and a pick counts only for its own sort", () => {
-      const t = two({ sorted: { run: 8, groups } }, { sorted: { run: 9, groups } });
+      const t = two({ groups: of8 }, { groups });
       const list = t.parts[0]?.comments ?? [];
       expect(view(t).primary?.label).toBe("Send 2 groups to Claude");
       expect(fixThreads(list)).toEqual([
         { pr: 4, threads: [101] },
         { pr: 5, threads: [101] },
       ]);
-      const picks = { 8: { 1: "reply" as const, 2: "fix" as const } };
+      const picks = { "8:1": "reply" as const, "8:2": "fix" as const };
       expect(fixThreads(list, picks)).toEqual([
         { pr: 4, threads: [102] },
         { pr: 5, threads: [101] },
@@ -4129,12 +4156,12 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     });
 
     test("without a Fix group the primary goes to the PR of the first group", () => {
-      const v = view(two({}, { sorted: { run: 9, groups: groups.slice(1) } }));
+      const v = view(two({}, { groups: groups.slice(1) }));
       expect([v.primary?.label, v.primary?.pr, v.more.map((a) => a.label)]).toEqual([GO[1], 5, [GO[0] as string, "Close the task"]]);
     });
 
     test("the replies of both PRs count together, and a waiting group can still go", () => {
-      const v = view(two({ accepted: 2, sorted: { run: 8, groups } }, { accepted: 1 }, { head: "d".repeat(40) }));
+      const v = view(two({ accepted: 2, groups: of8 }, { accepted: 1 }, { head: "d".repeat(40) }));
       expect(shape(v)).toEqual({
         status: "Your change has new commits that are not on the server yet. 3 replies wait.",
         primary: "Push and post 3 replies",
@@ -4172,14 +4199,55 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(view(withC({}, { head: "d".repeat(40) })).primary?.kind).toBe("push");
   });
 
-  test("Replies wait: Post N replies, before the sorted and PR comment rows", () => {
-    const v = view(withC({ accepted: 1, turn: 2, sorted: { run: 9, groups } }));
-    expect(shape(v)).toEqual({ status: "1 reply waits.", primary: "Post 1 reply", more: ["Go to the PR", "Close the task"], screen: "pr" });
+  test("Replies wait: Post N replies, after the sorted row and before the PR comments row", () => {
+    const v = view(withC({ accepted: 1, fresh: ids(2) }));
+    expect(shape(v)).toEqual({
+      status: "1 reply waits. 2 new comments wait for a sort.",
+      primary: "Post 1 reply",
+      more: ["Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect(v.second?.label).toBe("Sort 2 new comments");
+    expect(view(withC({ accepted: 1 })).second).toBeUndefined();
     expect(v.primary?.kind).toBe("post-replies");
-    // A sorted run with no group left falls through to the PR comments row.
-    expect(view(withC({ turn: 2, sorted: { run: 9, groups: [] } })).primary?.kind).toBe("sort-comments");
-    // Section 2.1 order: sorted before PR comments.
-    expect(view(withC({ turn: 2, sorted: { run: 9, groups } })).primary?.kind).toBe("send-comments");
+    // An accepted reply does not hide the send of the groups, and it can still post.
+    expect(shape(view(withC({ accepted: 1, groups })))).toEqual({
+      status: "1 group to fix, 1 to push back, 1 to answer. 1 reply waits.",
+      primary: "Send 1 group to Claude",
+      more: ["Post 1 reply", "Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect(shape(view(withC({ accepted: 2, groups: groups.slice(2) })))).toEqual({
+      status: "1 group to answer. 2 replies wait.",
+      primary: "Post 2 replies",
+      more: ["Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    // A thread that Claude works on, or a final reply, is no group.
+    const rest = (["claude", "ready"] as const).map((state, i) => ({ key: `9:t${i}`, n: i + 1, threads: [row(i, "valid", { state })] }));
+    expect(view(withC({ fresh: ids(2), groups: rest })).primary?.kind).toBe("sort-comments");
+    const more = view(withC({ fresh: ids(1), groups }));
+    expect([more.primary?.kind, more.second?.label]).toEqual(["send-comments", "Sort 1 new comment"]);
+    expect(more.status).toBe("1 group to fix, 1 to push back, 1 to answer. 1 new comment waits for a sort.");
+  });
+
+  // task-comments.md sections 3.3 and 3.4: the server names the running sort. Its line has Log and Stop, so no button starts a second one.
+  test("a sort runs: no main button, and no second sort beside the groups", () => {
+    const sort = { run: 7, state: "running" as const, threads: 2, startedAt: 5, error: null };
+    const t = withC({ fresh: ids(2), sort }, { state: "changes_requested" });
+    const v = view(t);
+    expect(shape(v)).toEqual({
+      status: "Nothing to do while Claude sorts the comments.",
+      primary: null,
+      more: ["Go to the PR", "Close the task"],
+      screen: "pr",
+    });
+    expect([v.needsYou, toSort(t.parts[0] ?? null, v)]).toEqual([false, []]);
+    const beside = view(withC({ fresh: ids(2), groups, sort }));
+    expect([beside.primary?.label, beside.second]).toEqual(["Send 1 group to Claude", undefined]);
+    // A failed sort can start again.
+    const failed = view(withC({ fresh: ids(2), sort: { ...sort, state: "failed", error: "It broke." } }));
+    expect(failed.primary?.kind).toBe("sort-comments");
   });
 
   // build-record.md section 15.8: one line under the status while comments wait and the sort is not offered.
@@ -4188,7 +4256,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const single = (t: TaskDto, picks = {}, at: number | null = null) =>
       commentsLine(t, currentPart(t), taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }), at);
     const waits = (c: Partial<PartCommentsDto> = {}, o: Partial<TaskPartDto> = {}, t: Partial<TaskDto> = {}): TaskDto => ({
-      ...withC({ turn: 3, fresh: 3, ...c }, o),
+      ...withC({ fresh: ids(3), ...c }, o),
       ...t,
     });
     const red = { kind: "red" as const, step: null, text: "Needs you: the tests fail." };
@@ -4196,7 +4264,14 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const twoPrs = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => [
       part({ ...PR_PART, ...o, comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...c }), onPr()] }),
     ];
-    const onLib = { turn: 2, fresh: 2 };
+    const onLib = { fresh: ids(2) };
+    const SORT = { run: 7, state: "running" as const, threads: 3, startedAt: 5, error: null };
+    const ready = (n: number, status: "new" | "accepted") =>
+      ids(n).map((id, i) => ({
+        key: `9:t${id}`,
+        n: i + 1,
+        threads: [row(id, null, { state: "ready", draft: { status, body: "Fixed." } as Thread["draft"] })],
+      }));
     const LINES: [state: string, t: TaskDto, line: string | null][] = [
       [
         "a step runs",
@@ -4205,7 +4280,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       ],
       [
         "one comment",
-        waits({ turn: 1, fresh: 1 }, { head: "d".repeat(40) }),
+        waits({ fresh: ids(1) }, { head: "d".repeat(40) }),
         "1 comment on the PR waits for you. You can sort it after the push.",
       ],
       [
@@ -4270,25 +4345,22 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         },
         "2 comments on PR #8 of PROJ/lib wait for you. You can sort them after all PRs are open.",
       ],
-      ["an accepted reply", waits({ accepted: 1 }), "3 comments on the PR wait for you. You can sort them after you post the replies."],
-      [
-        "sorted, then new comments",
-        waits({ turn: 5, fresh: 2, sorted: { run: 9, groups } }),
-        "2 new comments on the PR came after the sort. You can sort them after you send or post the groups.",
-      ],
-      ["sorted, and no new comment", waits({ turn: 3, fresh: 0, sorted: { run: 9, groups } }), null],
+      ["a running sort", waits({ sort: SORT }), null],
+      ["a running sort, and an unpushed commit", waits({ sort: SORT }, { head: "d".repeat(40) }), null],
+      ["sorted, and no new comment", waits({ fresh: [], groups }), null],
+      ["groups that need no fix beside an accepted reply", waits({ fresh: [], accepted: 1, groups: groups.slice(2) }), null],
       [
         "sorted, and the groups cannot go while a step runs",
-        waits({ fresh: 0, sorted: { run: 9, groups } }, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
+        waits({ fresh: [], groups }, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
         "3 comment groups wait for you. You can send or answer them when this step ends.",
       ],
       [
         "each comment has a draft, and a commit is not pushed",
-        waits({ fresh: 0, drafts: 3 }, { head: "d".repeat(40) }),
+        waits({ fresh: [], groups: ready(3, "new") }, { head: "d".repeat(40) }),
         "3 reply drafts on the PR wait for your decision. Go to the PR to check them.",
       ],
       ["the PR merged", waits({}, { prState: "MERGED", state: "merged" }), null],
-      ["nothing waits", waits({ turn: 0, fresh: 0 }), null],
+      ["nothing waits", waits({ fresh: [] }), null],
     ];
 
     test.each(LINES)("%s", (_, t, line) => {
@@ -4296,8 +4368,10 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     });
 
     test("after a click with nothing to sort: no comment waits, each has a draft, or the app no longer changes the PR", () => {
-      expect(single(waits({ turn: 0, fresh: 0 }), {}, 5)).toBe("No comment on the PR waits for you.");
-      expect(single(waits({ fresh: 0, accepted: 3 }), {}, 5)).toBe("Each comment on the PR has a reply draft.");
+      expect(single(waits({ fresh: [] }), {}, 5)).toBe("No comment on the PR waits for you.");
+      expect(single(waits({ fresh: [], accepted: 3, groups: ready(3, "accepted") }), {}, 5)).toBe(
+        "Each comment on the PR has a reply draft.",
+      );
       expect(single(waits({}, { prState: "MERGED", state: "merged" }), {}, 5)).toBe(
         "The app no longer changes this PR. Answer its comments on the PR.",
       );
@@ -4307,26 +4381,26 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     test("the line never shows together with an offered sort, and comments that wait never go without one of them", () => {
       let sorts = 0;
       for (const [state, t] of LINES)
-        for (const turn of [0, 1, 3])
-          for (const fresh of [0, 1, 3].filter((n) => n <= turn))
-            for (const accepted of [0, 1])
-              for (const sorted of [null, { run: 9, groups }]) {
-                const mixed = {
-                  ...t,
-                  parts: t.parts.map((p) => ({ ...p, comments: (p.comments ?? []).map((c) => ({ ...c, turn, fresh, accepted, sorted })) })),
-                };
-                const v = view(mixed);
-                const offered = [v.primary, ...v.more].some((a) => a?.kind === "sort-comments");
-                const line = single(mixed, {}, 5);
-                if (offered) sorts++;
-                expect([state, offered && line !== null]).toEqual([state, false]);
-                if (fresh && state !== "the PR merged") expect([state, offered || line !== null]).toEqual([state, true]);
-              }
+        for (const fresh of [0, 1, 3].map(ids))
+          for (const accepted of [0, 1])
+            for (const list of [[], groups]) {
+              const mixed = {
+                ...t,
+                parts: t.parts.map((p) => ({ ...p, comments: (p.comments ?? []).map((c) => ({ ...c, fresh, accepted, groups: list })) })),
+              };
+              const v = view(mixed);
+              const offered = [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
+              const line = single(mixed, {}, 5);
+              if (offered) sorts++;
+              expect([state, offered && line !== null]).toEqual([state, false]);
+              if (fresh.length && state !== "the PR merged" && !state.startsWith("a running sort"))
+                expect([state, offered || line !== null]).toEqual([state, true]);
+            }
       expect(sorts).toBeGreaterThan(0);
     });
 
     // Parts of a plan: part 13 has the comments.
-    const c13 = { comments: [onPr({ turn: 2, fresh: 2 })] };
+    const c13 = { comments: [onPr({ fresh: ids(2) })] };
     const open13 = p13({ state: "pr_open", remotePr: 52, prState: "OPEN", pushed: HEAD, ...c13 });
     const sub = (t: TaskDto, p: TaskPartDto | null, at: number | null = null) => {
       const focus = p ?? defaultFocus(t);
@@ -4348,9 +4422,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(at(waits())).toBe(true);
       // Another PR of the part waits while this one is sorted: "Sort the comments" would not sort this one.
       const mixed = { ...rows.open, repos: REPOS, prs: [lib(), opened(MAIN, 101)] };
-      const parts = [
-        part({ ...PR_PART, comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...onLib }), onPr({ sorted: { run: 9, groups } })] }),
-      ];
+      const parts = [part({ ...PR_PART, comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...onLib }), onPr({ groups })] })];
       expect([at({ ...mixed, parts }, 4), at({ ...mixed, parts })]).toEqual([true, false]);
       // The part of the PR decides, not the part that has the default focus.
       const t = subTask([p12(), open13, p14({ state: "self_reviewed", head: "d".repeat(40) })]);

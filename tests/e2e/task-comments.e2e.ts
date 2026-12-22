@@ -3,8 +3,9 @@
 
 // docs/plans/review-v2/ps6-ps7-plan.md section 4 (PS6-C, AC-B399): PR comments on a task PR in the browser. A small task opens its PR,
 // and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups with verdict and proof. A first send stops,
-// and the Tell box stays empty. A second sort and send: Claude fixes one thread and pushes back on the other. The PR view shows the
+// and the Tell box stays empty. The groups come back, and a second send goes: Claude fixes one thread and pushes back on the other. The PR view shows the
 // "Fixed in" draft and the push-back draft. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
+// The line of the sort has the time, Log, and Stop, and it stays after a reload (task-comments.md section 3.3).
 // The button of the PR opens the task on the sort, and the line under the status names a comment that has to wait (section 15.8).
 // The second test (build-record.md BR5) has a submodule PR and a main PR: one sort per PR, one send, and each reply names the commit of
 // its own PR.
@@ -69,6 +70,7 @@ test("the README title says that the app works", () => expect(readFileSync("READ
 // The reviewer's threads: one asks for a change, one is not valid.
 const RENAME = 6000001;
 const KEEP = 6000002;
+const EXTRA = 6000003;
 const LATE = 6000004;
 const THREADS = [
   { id: RENAME, text: "Say in the title that it works well." },
@@ -103,6 +105,14 @@ const REPLIES = {
 const DECISION = {
   ...REPLIES,
   replies: REPLIES.replies.map((r) => (r.thread === KEEP ? { ...r, judgement: "decision", body: "Keep the test, or drop it?" } : r)),
+};
+// The sort of a comment that came after the first sort.
+const SECOND = {
+  ...REPLIES,
+  summary: "One reply.",
+  replies: [
+    { thread: EXTRA, action: "reply", body: "It runs once.", reason: "Asked.", evidenceStatus: "code", judgement: "question", group: 1 },
+  ],
 };
 const POINTS = {
   summary: "Changed the title. Kept the test.",
@@ -236,13 +246,53 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   const sortRuns = async () =>
     ((await api(page, "GET", `/api/prs/${own?.id}/runs`)).json as { kind: string }[]).filter((r) => r.kind === "reply").length;
   expect(await sortRuns()).toBe(0);
+  await control("claude", { ...CLAUDE, stream: "tree", seq: { reply: [{ delayMs: 300, hang: true }] } });
+  // This sort writes one event each 300 ms and then runs until Stop.
   await inTask.dblclick();
   await page.waitForURL(/\/tasks\/\d+$/);
+
+  // task-comments.md section 3.3: the line of the sort comes from the server. Its Log follows the run, and a reload keeps the line.
+  const line = page.locator("[data-sort]");
+  await expect(line).toContainText(/\S+ sorts 2 comments·\d+s/, { timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^Nothing to do while \S+ sorts the comments\.$/);
+  await expect(primary(page)).toHaveCount(0);
+  await expect(page.locator("#rows [aria-current]")).toContainText("Working on the PR");
+  await line.getByRole("button", { name: "Log" }).click();
+  const events = page.locator("#run-log").getByRole("list", { name: "Tool calls" }).getByRole("listitem");
+  await expect(events.first()).toContainText("Read");
+  const seen = await events.count();
+  await expect.poll(() => events.count(), { timeout: 30_000 }).toBeGreaterThan(seen);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#run-log")).toBeHidden();
+  await expect(line.getByRole("button", { name: "Log" })).toBeFocused();
+  await page.reload();
+  await expect(line).toContainText("sorts 2 comments");
+  await more(page, "Go to the PR");
+  await expect(inTask).toHaveAccessibleName("Comments in the task, 2 comments wait for you", { timeout: 30_000 });
+  await inTask.click();
+  await page.waitForURL(/\/tasks\/\d+$/);
+  await expect(line).toContainText("sorts 2 comments");
+  expect(await sortRuns()).toBe(1);
+
+  // Stop brings the button back, and the focus goes to the status. The Log tab keeps the log of the stopped sort.
+  await line.getByRole("button", { name: "Stop" }).click();
+  await expect(primary(page)).toHaveText("Sort the comments", { timeout: 30_000 });
+  await expect(line).toHaveCount(0);
+  await expect(status(page)).toBeFocused();
+  await page.getByRole("tab", { name: "Log" }).click();
+  const sorts = page.getByRole("list", { name: "Sorts of the PR comments, newest first" }).getByRole("listitem");
+  await expect(sorts).toHaveCount(1);
+  await expect(sorts.first()).toContainText(/Sort of 2 comments.*Stopped\./);
+  await sorts.first().getByRole("button", { name: "Run log" }).click();
+  await expect(events.first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await control("claude", { ...CLAUDE, replies: DECISION });
+  await primary(page).click();
 
   // 3. The sort lists one group per cause with the defaults: Fix for valid, Reply only for a comment that needs the user's
   // decision. Each comment shows its verdict word and the state of its proof.
   await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
-  expect(await sortRuns()).toBe(1);
+  expect(await sortRuns()).toBe(2);
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(groups(page)).toHaveCount(2);
   // The user decides on the comment of the reviewer, so each row shows it before the draft.
@@ -261,26 +311,34 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(status(page)).toHaveText("2 groups to fix.");
   await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
 
+  // A comment that arrives now sorts beside the groups. The groups and the choice of the user stay.
+  await control("claude", { ...CLAUDE, replies: SECOND });
+  await taskPrComments([...THREADS, { id: EXTRA, text: "How often does this test run?" }]);
+  await page.getByRole("button", { name: "Sort 1 new comment" }).click({ timeout: 60_000 });
+  await expect(status(page)).toHaveText("2 groups to fix, 1 to answer.", { timeout: 60_000 });
+  await expect(groups(page)).toHaveCount(3);
+  await expect(groups(page).nth(1).getByRole("button", { name: "Fix", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
+  await control("claude", { ...CLAUDE, replies: DECISION });
+
   // 4. The first send runs until Stop. The Tell box stays empty: the comments are no text of the user.
   await primary(page).click();
   await expect(status(page)).toHaveText(/^\S+ works on the PR comments for your change\.$/, { timeout: 60_000 });
   await more(page, "Stop");
-  await expect(status(page)).toHaveText("2 comments on the PR wait for you.", { timeout: 60_000 });
+  // AC-B521: the groups are back without a second sort. After a reload the page has no choice of its own, and both groups are still Fix.
+  await expect(status(page)).toHaveText("2 groups to fix, 1 to answer.", { timeout: 60_000 });
   await expect(page.locator("[data-send]").first()).toContainText("Stopped");
+  await openApp(page, new URL(page.url()).pathname);
+  await expect(status(page)).toHaveText("2 groups to fix, 1 to answer.", { timeout: 30_000 });
+  await expect(groups(page)).toHaveCount(3);
+  expect(await sortRuns()).toBe(3);
   const box = page.getByRole("form", { name: /^Tell \S+$/ });
   await expect(box.getByRole("textbox", { name: /^Tell \S+$/ })).toHaveValue("");
   expect((await taskRemote()).heads[branch]).toBeTruthy();
 
-  // 5. Sort and send again. Claude fixes one thread and pushes back on the other. The commit and the own review follow.
+  // 5. Send again. Claude fixes one thread and pushes back on the other. The commit and the own review follow.
   await control("claude", { ...CLAUDE, seq: { ...CLAUDE.seq, "implement:comments": [WELL, WELL] } });
   const pushed = (await taskRemote()).heads[branch];
-  await primary(page).click();
-  // The sort gave no quote for "Not valid", so the group starts at Reply only.
-  await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
-  await expect(groups(page).nth(1).locator("[data-verdict]")).toHaveText("Not valid");
-  await expect(groups(page).nth(1)).toContainText("Proof not found");
-  await expect(groups(page).nth(1).getByRole("button", { name: "Reply only" })).toHaveAttribute("aria-pressed", "true");
-  await groups(page).nth(1).getByRole("button", { name: "Fix", exact: true }).click();
   await primary(page).click();
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
@@ -289,9 +347,9 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(page.locator("[data-send]").first()).toContainText("Comments: 1 fixed, 1 pushed back.");
   expect((await taskRemote()).heads[branch]).toBe(pushed);
   // A comment that arrives now has to wait for the push. The line under the status says so.
-  await taskPrComments([...THREADS, { id: LATE, text: "Name the owner too." }]);
-  const line = page.locator("#task-comments-line");
-  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after the push.", { timeout: 60_000 });
+  await taskPrComments([...THREADS, { id: EXTRA, text: "How often does this test run?" }, { id: LATE, text: "Name the owner too." }]);
+  const waiting = page.locator("#task-comments-line");
+  await expect(waiting).toHaveText("1 comment on the PR waits for you. You can sort it after the push.", { timeout: 60_000 });
 
   // 6. The PR view shows the drafts: "Fixed in <short>" and the push-back reason. Accept both. Nothing posts yet.
   await more(page, "Go to the PR");
@@ -306,12 +364,12 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   expect(await taskPrComments()).toEqual([]);
 
   // The task cannot sort now, so the button only opens the task. The line there says why.
-  await expect(inTask).toHaveAccessibleName("Comments in the task, 3 comments wait for you");
+  await expect(inTask).toHaveAccessibleName("Comments in the task, 4 comments wait for you");
   await inTask.click();
   await page.waitForURL(/\/tasks\/\d+$/);
-  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
+  await expect(waiting).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
   await expect(status(page)).toBeFocused();
-  expect(await sortRuns()).toBe(2);
+  expect(await sortRuns()).toBe(3);
   await more(page, "Go to the PR");
   await openThread(page, RENAME);
 
@@ -320,7 +378,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await page.waitForURL(/\/tasks\/\d+$/);
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet. 2 replies wait.", { timeout: 30_000 });
   await expect(status(page)).toBeFocused();
-  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
+  await expect(waiting).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
   await expect(primary(page)).toHaveText("Push and post 2 replies");
   await primary(page).click();
   const confirm = page.getByRole("dialog", { name: `Push to ${branch} and post 2 replies?` });

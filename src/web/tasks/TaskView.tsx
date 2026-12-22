@@ -23,6 +23,7 @@ import type { Layer } from "../keys";
 import { formatRoute, listRoute, type PrRef } from "../lib/route";
 import { namedBuild } from "../pr/build";
 import { BuildLine, webLink } from "../pr/Header";
+import { useRun } from "../review/data";
 import { LimitText, type OpenSettings } from "../review/LimitText";
 import { RunLog } from "../review/RunLog";
 import { trackerOf } from "../review/tasks";
@@ -46,7 +47,6 @@ import {
   sortComments,
   type TaskAction,
   useAdvice,
-  useSortRuns,
   useTask,
   useTaskAction,
   useTaskRun,
@@ -56,6 +56,7 @@ import { LogTab, stepId } from "./LogTab";
 import {
   type Action,
   type ActionKind,
+  type CommentPicks,
   codeParts,
   commentPr,
   commentsLine,
@@ -69,6 +70,7 @@ import {
   listText,
   NO_MERGE,
   noteEditable,
+  openGroups,
   openQuestions,
   overLimit,
   parentHint,
@@ -87,7 +89,6 @@ import {
   prTarget,
   questionPart,
   questionSource,
-  type RunPicks,
   readyNotes,
   rowStatus,
   type SubRow,
@@ -112,6 +113,7 @@ import { OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
+import { SortLine } from "./SortLine";
 import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
@@ -211,8 +213,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // A stack plan has no sub-tasks, so it reads and moves nothing in the tracker (self-approved-plans.md section 5.1).
   const fromTracker = t.subtasks !== null;
   const [focusId, setFocusId] = useState<number | null>(at?.part ?? null);
-  // The choices in the sorted groups by sort run.
-  const [groupPicks, setGroupPicks] = useState<RunPicks>({});
+  // The choices in the sorted groups.
+  const [groupPicks, setGroupPicks] = useState<CommentPicks>({});
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const { focused, part, view } = shownView(t, focusId, opts);
   // The PR comments of each PR of the part.
@@ -272,13 +274,16 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // The part of the open "Let <runner> fix the build" dialog.
   const [ciPart, setCiPart] = useState<number | null>(null);
   const [limit, setLimit] = useState("");
-  const [runLog, setRunLog] = useState<{ run: number; raw: boolean; n: number } | null>(null);
-  const log = useTaskRun(t.id, runLog?.run ?? null);
+  const [runLog, setRunLog] = useState<{ run: number; pr: boolean; raw: boolean; n: number } | null>(null);
+  // pr: a run of a PR, such as a sort. The task route refuses it, and its live events name the run, not the task.
+  const taskLog = useTaskRun(t.id, runLog && !runLog.pr ? runLog.run : null);
+  const prLog = useRun(runLog?.pr ? runLog.run : null);
+  const log = runLog?.pr ? prLog : taskLog;
   const logBack = useFocusBack(runLog !== null);
-  const openLog = (r: number) => {
+  const openLog = (r: number, pr = false) => {
     const at = document.activeElement;
     if (at instanceof HTMLElement && !at.closest("#run-log")) logBack.current = at;
-    setRunLog({ run: r, raw: false, n: (runLog?.n ?? 0) + 1 });
+    setRunLog({ run: r, pr, raw: false, n: (runLog?.n ?? 0) + 1 });
   };
   const root = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
@@ -416,33 +421,23 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // plan go out. A reply whose commit the server does not show yet stays blocked and waits.
   // posting: a sort start or a post is on its way, so no second click can send.
   const [posting, setPosting] = useState(false);
-  // The sort runs that this page started, one per PR (build-record.md section 15.5). The note goes when the groups show.
-  const [sorting, setSorting] = useState<{ pr: number; run: number }[]>([]);
-  const sortRuns = useSortRuns(sorting);
   const manyPrs = comments.length > 1;
-  // The PRs that still wait for a sort, with the run of this page. A sort that ended well leaves the list.
+  // The PRs that wait for a sort. The server holds the running sorts (PartCommentsDto.sort).
   const waits = toSort(part, view);
-  const sorts = waits.flatMap((c) => {
-    const i = sorting.findIndex((s) => s.pr === c.pr);
-    return i < 0 ? [] : [{ c, run: sortRuns[i] ?? null }];
-  });
-  const sortsNow = sorts.filter((s) => !s.run || s.run.status === "running").map((s) => s.c);
-  const sortsFailed = sorts.filter((s) => s.run?.status === "failed" || s.run?.status === "cancelled");
-  // Every PR that waits has a run now, so another click can start nothing.
-  const sortsAll = sortsNow.length > 0 && sortsNow.length === waits.length;
   const sortNow = async () => {
     setErrorText(null);
     setPosting(true);
     const errors: string[] = [];
-    for (const c of waits.filter((x) => !sortsNow.includes(x)))
+    for (const c of waits)
       try {
-        const { id } = await sortComments(c.pr);
-        setSorting((all) => [...all.filter((s) => s.pr !== c.pr), { pr: c.pr, run: id }]);
+        await sortComments(c.pr, c.fresh);
       } catch (e) {
         errors.push(manyPrs ? `The sort of ${commentPr(c)} did not start: ${(e as Error).message}` : (e as Error).message);
       }
-    setPosting(false);
     if (errors.length) setErrorText(errors.join(" "));
+    // The button stays off until the task shows the runs.
+    await qc.invalidateQueries({ queryKey: ["task", t.id] });
+    setPosting(false);
   };
   const postAll = async (prs: PartCommentsDto[], push: number | null) => {
     setErrorText(null);
@@ -664,6 +659,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // A click on a sub-task row changes the shown part, not the state, so the keyboard focus stays on the row.
   const mark = `${t.state}:${t.blocked?.kind ?? ""}:${part?.blocked?.kind ?? ""}:${view.primary?.kind ?? ""}:${focused?.id ?? ""}`;
   const userPick = useRef(focusId);
+  const sortStop = useRef(false);
   useEffect(() => {
     const moved = userPick.current !== focusId;
     userPick.current = focusId;
@@ -674,6 +670,10 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     if (focusAfter.current === mark) return;
     focusAfter.current = mark;
     const a = document.activeElement;
+    // task-comments.md section 6: after Stop of a sort, the focus stays on the status.
+    const stopped = sortStop.current && a?.id === "task-status";
+    sortStop.current = false;
+    if (stopped) return;
     const inside = !a || a === document.body || !!root.current?.contains(a);
     if (inside && !keepsFocus(a) && !document.querySelector(OPEN_DIALOG) && !prOpen)
       (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
@@ -758,12 +758,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         {a.label}
       </Button>
     ) : (
-      <Button
-        ref={primaryRef}
-        data-primary
-        disabled={busy || (sortsAll && a.kind === "sort-comments")}
-        onClick={() => run(a.kind, partFor(a), a.pr)}
-      >
+      <Button ref={primaryRef} data-primary disabled={busy} onClick={() => run(a.kind, partFor(a), a.pr)}>
         {a.kind === "move" && part && retry === part.id ? "Try again" : a.label}
       </Button>
     );
@@ -845,16 +840,18 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               {waiting}
             </p>
           )}
-          {sortsNow.length > 0 && (
-            <p className="m-0 text-sm text-ink-2">
-              {runner} sorts the comments{manyPrs ? ` of ${listText(sortsNow.map(commentPr))}` : ""}. The groups show here when the run
-              ends.
-            </p>
-          )}
-          {sortsFailed.map(({ c, run }) => (
-            <p key={c.pr} role="alert" className="m-0 text-sm text-destructive">
-              The sort of the comments{manyPrs ? ` of ${commentPr(c)}` : ""} stopped{run?.errorText ? `: ${run.errorText}` : "."}
-            </p>
+          {comments.map((c) => (
+            <SortLine
+              key={`${c.pr}:${c.sort?.run}`}
+              of={c}
+              named={manyPrs}
+              runner={runner}
+              onLog={(r) => openLog(r, true)}
+              onStop={() => {
+                sortStop.current = true;
+                document.getElementById("task-status")?.focus({ preventScroll: true });
+              }}
+            />
           ))}
           {view.screen === "pr" && (
             <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
@@ -876,21 +873,19 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         </div>
         {view.screen === "pr" &&
           !view.running &&
-          comments.map((c) => {
-            const run = c.sorted?.groups.length ? c.sorted.run : null;
-            return (
-              run !== null && (
+          comments.map(
+            (c) =>
+              openGroups(c).length > 0 && (
                 <CommentGroups
                   key={c.pr}
                   of={c}
                   named={manyPrs}
-                  picks={groupPicks[run] ?? {}}
+                  picks={groupPicks}
                   disabled={busy}
-                  onPick={(n, x) => setGroupPicks((all) => ({ ...all, [run]: { ...all[run], [n]: x } }))}
+                  onPick={(key, x) => setGroupPicks((all) => ({ ...all, [key]: x }))}
                 />
-              )
-            );
-          })}
+              ),
+          )}
         {gone && (
           <BaseField
             id={PICK_BASE}
@@ -945,11 +940,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                           </DropdownMenuItem>
                         )
                       ) : (
-                        <DropdownMenuItem
-                          key={`${a.kind}-${a.pr ?? ""}`}
-                          disabled={sortsAll && a.kind === "sort-comments"}
-                          onClick={() => run(a.kind, partFor(a), a.pr)}
-                        >
+                        <DropdownMenuItem key={`${a.kind}-${a.pr ?? ""}`} onClick={() => run(a.kind, partFor(a), a.pr)}>
                           {a.label}
                         </DropdownMenuItem>
                       ),

@@ -77,7 +77,7 @@ function setup(state: TaskState, plan: "one" | "parts", list: PartSpec[]) {
       { n: ++n, state, head: HEAD, base: BASE },
     ).id;
   const facts = (part: number, pr: number, f: Facts) => {
-    const threads = Math.max(f.comments ?? 0, f.accepted ?? 0, f.sorted ?? 0);
+    const threads = Math.max(f.comments ?? 0, (f.accepted ?? 0) + (f.sorted ?? 0));
     const mine = (i: number) => i > (f.comments ?? 0);
     for (let i = 1; i <= threads; i++) {
       const add = (cid: number, root: number, who: string) =>
@@ -90,9 +90,9 @@ function setup(state: TaskState, plan: "one" | "parts", list: PartSpec[]) {
       add(100 + i, 100 + i, "ann");
       if (mine(i)) add(200 + i, 100 + i, ME);
     }
-    for (const [status, count] of [
-      ["accepted", f.accepted ?? 0],
-      ["new", f.sorted ?? 0],
+    for (const [status, count, from] of [
+      ["accepted", f.accepted ?? 0, 0],
+      ["new", f.sorted ?? 0, f.accepted ?? 0],
     ] as const) {
       if (!count) continue;
       const run = one(
@@ -100,10 +100,15 @@ function setup(state: TaskState, plan: "one" | "parts", list: PartSpec[]) {
           VALUES ($pr, 'reply', 'general', '', $key, $h, $b, 'completed', 1, 1) RETURNING id`,
         { pr, key: `k${pr}${status}`, h: HEAD, b: BASE },
       ).id;
-      for (let i = 1; i <= count; i++)
+      for (let i = from + 1; i <= from + count; i++)
         db.query(
           "INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'Agreed.', $status, $t)",
-        ).run({ run, status, t: 100 + i, p: JSON.stringify({ thread: 100 + i, judgement: "valid", group: i }) });
+        ).run({
+          run,
+          status,
+          t: 100 + i,
+          p: JSON.stringify({ thread: 100 + i, replyTo: (mine(i) ? 200 : 100) + i, judgement: "valid", group: i }),
+        });
     }
     if (f.build) {
       const failed = f.build === "failed" ? 1 : 0;
@@ -209,9 +214,10 @@ describe("a task with one PR (spec.md section 6.12, the part wait table)", () =>
     ["i, k: conflicts after a local update", open({ conflicted: true, unpushed: true }), ["Needs you: push the new commits", true, "push"]],
     ["k: commits not pushed", open({ unpushed: true, comments: 2 }), ["Needs you: push the new commits", true, "push"]],
     ["k: with replies", open({ unpushed: true, accepted: 1 }), ["Needs you: push the new commits", true, "push-post"]],
-    ["l: replies", open({ accepted: 2, comments: 3 }), ["Needs you: 2 replies to post", true, "post-replies"]],
-    ["l: one reply", open({ accepted: 1 }), ["Needs you: 1 reply to post", true, "post-replies"]],
-    ["m: sorted", open({ sorted: 2, comments: 2 }), ["Needs you: 2 comment groups", true, "send-comments"]],
+    ["m: replies", open({ accepted: 2, comments: 3 }), ["Needs you: 2 replies to post", true, "post-replies"]],
+    ["m: one reply", open({ accepted: 1 }), ["Needs you: 1 reply to post", true, "post-replies"]],
+    ["l: sorted", open({ sorted: 2, comments: 2 }), ["Needs you: 2 comment groups", true, "send-comments"]],
+    ["l: sorted, before a reply", open({ sorted: 2, accepted: 1 }), ["Needs you: 2 comment groups", true, "send-comments"]],
     ["n: comments", open({ comments: 3, build: "failed" }), ["Needs you: 3 comments", true, "sort-comments"]],
     ["n: one comment", open({ comments: 1 }), ["Needs you: 1 comment", true, "sort-comments"]],
     ["o: build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "fix-build"]],
@@ -269,10 +275,10 @@ describe("a part with a submodule PR and a main PR (build-record.md section 15.6
     ["nothing waits", {}, {}, ["Waiting for review", false, "go-pr"]],
     ["n: comments only on the submodule PR", { comments: 2 }, {}, ["Needs you: 2 comments", true, "sort-comments"]],
     ["n: comments on both: the sum", { comments: 2 }, { comments: 1 }, ["Needs you: 3 comments", true, "sort-comments"]],
-    ["l: replies on one, comments on the other", { accepted: 1 }, { comments: 2 }, ["Needs you: 1 reply to post", true, "post-replies"]],
-    ["l: replies on both: the sum", { accepted: 1 }, { accepted: 2 }, ["Needs you: 3 replies to post", true, "post-replies"]],
-    ["m: groups on one, comments on the other", { comments: 4 }, { sorted: 2 }, ["Needs you: 2 comment groups", true, "send-comments"]],
-    ["m: groups on both: the sum", { sorted: 1 }, { sorted: 2 }, ["Needs you: 3 comment groups", true, "send-comments"]],
+    ["m: replies on one, comments on the other", { accepted: 1 }, { comments: 2 }, ["Needs you: 1 reply to post", true, "post-replies"]],
+    ["m: replies on both: the sum", { accepted: 1 }, { accepted: 2 }, ["Needs you: 3 replies to post", true, "post-replies"]],
+    ["l: groups on one, comments on the other", { comments: 4 }, { sorted: 2 }, ["Needs you: 2 comment groups", true, "send-comments"]],
+    ["l: groups on both: the sum", { sorted: 1 }, { sorted: 2 }, ["Needs you: 3 comment groups", true, "send-comments"]],
     ["k: commits only in the submodule", { unpushed: true }, { comments: 1 }, ["Needs you: push the new commits", true, "push"]],
     ["k: with replies", { unpushed: true }, { accepted: 1 }, ["Needs you: push the new commits", true, "push-post"]],
   ];
@@ -444,6 +450,36 @@ describe("the notification of a part wait (spec.md section 6.25.7)", () => {
     expect(note(h, 14)).toBe(true);
     expect(texts(h.db, 15)).toEqual(["Needs you: the PR build failed"]);
     expect(note(h, 16)).toBe(false);
+  });
+
+  // task-comments.md section 3.3: Claude works while the sort runs. The wait that a Stop brings back is not new.
+  test("a sort of the comments: the row says that Claude works, a Stop gives no event, and its groups give one", () => {
+    const h = setup("ready", "one", [open({ comments: 2 })]);
+    expect(note(h, 10)).toBe(true);
+    texts(h.db, 11);
+    const status = (s: string) => h.db.query("UPDATE review_run SET status = $s").run({ s });
+    h.db
+      .query(
+        `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at)
+          VALUES ($pr, 'reply', 'general', '', 'k', $h, $h, 'running', 1)`,
+      )
+      .run({ pr: h.prs[0] as number, h: HEAD });
+    expect(h.look()).toEqual(["Working on the PR", false, null]);
+    expect(note(h, 12)).toBe(false);
+    status("cancelled");
+    expect(h.look().slice(0, 2)).toEqual(["Needs you: 2 comments", true]);
+    expect(note(h, 13)).toBe(false);
+    status("running");
+    expect(note(h, 14)).toBe(false);
+    status("completed");
+    h.db
+      .query(
+        `INSERT INTO review_item (run, kind, payload_json, body, status, thread)
+          SELECT id, 'reply', '{"thread":101,"replyTo":101,"judgement":"valid","group":1}', 'Agreed.', 'new', 101 FROM review_run`,
+      )
+      .run();
+    expect(note(h, 15)).toBe(true);
+    expect(texts(h.db, 16)).toEqual(["Needs you: 1 comment group"]);
   });
 
   test("a comment on the submodule PR gives one event; more comments on either PR give none", () => {

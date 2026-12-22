@@ -128,6 +128,9 @@ async function prTask(o: Setup = {}) {
   return { s, pr, run, part: p.id, send, draft, dto };
 }
 
+const states = (h: Awaited<ReturnType<typeof prTask>>) =>
+  h.dto()?.groups.flatMap((g) => g.threads.map((t) => [t.thread, t.state, t.back])) ?? [];
+
 describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
   test(
     "AC-B389, AC-B390, AC-B391: a push-back only gives no commit, a nofix draft, one note per unknown or missing verdict, and no Your instructions",
@@ -185,8 +188,12 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       // build-record.md section 5 (G3): the push-back replaces the untouched answer of the sort.
       expect(h.draft(102)?.body).toBe("The name follows the plan.");
       expect(h.draft(101)?.payload.origin).toBe("reply");
-      // AC-B387: the run is sent, so no sorted run waits.
-      expect(h.dto()).toMatchObject({ sorted: null });
+      // AC-B521: the thread without a verdict comes back, the thread that was not sent stays, and the push-back is the final reply.
+      expect(states(h)).toEqual([
+        [101, "choose", "no-answer"],
+        [103, "choose", null],
+        [102, "ready", null],
+      ]);
     },
     SLOW,
   );
@@ -251,6 +258,9 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       expect(commits()).toBe(before);
       expect(h.draft(101)?.payload.origin).toBe("reply");
       expect(comments(s)[0]).toMatchObject({ drafted: false, verdicts: [{ thread: 101, verdict: "fixed" }] });
+      // The fix waits for its commit, so the thread stays with Claude and asks for no sort.
+      expect(states(h).at(-1)).toEqual([101, "claude", null]);
+      expect(h.dto()?.fresh).toEqual([]);
       s.mode("feature");
       expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
       await s.loop.idle(s.task);
@@ -286,6 +296,8 @@ describe("the comment run of a task part (ps6-ps7-plan.md PS6-B)", () => {
       expect(detail(s, row.id).notes).toContain("Stopped. The app undid the work on the PR comments, so it wrote no Fixed-in draft.");
       expect(comments(s)[0]).toMatchObject({ drafted: true });
       expect(h.draft(101)?.payload.origin).toBe("reply");
+      // The run had its verdicts, and the reset took its work.
+      expect(states(h)[0]).toEqual([101, "choose", "stopped"]);
       s.mode("feature");
       expect(s.loop.instruct(s.db, s.task, { version: s.t().version, text: "Add the flag checked." }).status).toBe(202);
       await s.loop.idle(s.task);
@@ -525,31 +537,29 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         project: "PROJ",
         repo: "repo",
         prId: 7,
-        turn: 3,
+        sort: null,
         accepted: 0,
         // Each draft of the sort answers the newest message of its thread.
-        fresh: 0,
-        drafts: 3,
-        sorted: {
-          run: h.run,
-          groups: SORT.map((t) => ({
-            n: t.group,
-            threads: [
-              {
-                thread: t.thread,
-                comment: { author: "Alex", text: `Comment ${t.thread}: please rename feature.` },
-                place: "general comment",
-                judgement: t.judgement,
-                verdict: t.judgement,
-                proof: null,
-                at: null,
-                basis: null,
-                body: t.body,
-                item: expect.any(Number),
-              },
-            ],
-          })),
-        },
+        fresh: [],
+        groups: SORT.map((t) => ({
+          key: `${h.run}:${t.group}`,
+          n: t.group,
+          threads: [
+            {
+              thread: t.thread,
+              state: "choose",
+              back: null,
+              comment: { author: "Alex", text: `Comment ${t.thread}: please rename feature.` },
+              place: "general comment",
+              judgement: t.judgement,
+              verdict: t.judgement,
+              proof: null,
+              at: null,
+              basis: null,
+              draft: expect.objectContaining({ body: t.body, run: h.run, status: "new", revision: 0 }),
+            },
+          ],
+        })),
       });
       s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: h.part });
       expect(partComments(s.db, { id: h.part }, "u")).toBeNull();
@@ -567,7 +577,8 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
       expect([twice.status, ((await twice.json()) as { error: string }).error]).toEqual([400, "Give each thread once."]);
       const conflict = (r: ReturnType<typeof h.send>) => [r.status, (r as { error: string }).error];
       expect(conflict(h.send([101], s.t().version - 1))[0]).toBe(409);
-      expect(conflict(h.send([104]))).toEqual([400, "Thread 104 is not in the newest sorted run."]);
+      // A click from an old page refreshes the list.
+      expect(conflict(h.send([101, 104]))).toEqual([409, "The comments changed. Check the groups, then send them again."]);
       s.db.query("UPDATE task_part SET blocked_json = $b WHERE id = $id").run({
         b: JSON.stringify({ kind: "held", step: null, text: "On hold." }),
         id: h.part,
@@ -580,8 +591,8 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
       s.db.query("UPDATE task_part SET adopted = 0 WHERE id = $id").run({ id: h.part });
       expect(h.send([102, 101]).status).toBe(202);
       await s.loop.idle(s.task);
-      // The run is sent now.
-      expect(conflict(h.send([101]))).toEqual([409, "Sort the comments first."]);
+      // 101 has its final reply now, so it cannot go again.
+      expect(conflict(h.send([101]))[0]).toBe(409);
       // The first run reached its turn cap, so the follow-up ran again on a new row with the same item and comments.
       const rows = instructRows(s);
       expect(rows.map((x) => [x.item, x.state])).toEqual([
@@ -598,15 +609,6 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         ],
         verdicts: [{ thread: 101, verdict: "pushback", reason: "Fine." }],
       });
-      // A newer sort is not sent yet.
-      s.db
-        .query(
-          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
-          VALUES ($pr, 'reply', 'general', '', 'k2', $s, $s, 'incomplete', 2, 2)`,
-        )
-        .run({ pr: h.pr, s: S });
-      expect(h.dto()?.sorted).toEqual({ run: expect.any(Number), groups: [] });
-      expect(conflict(h.send([101]))).toEqual([400, "Thread 101 is not in the newest sorted run."]);
     },
     SLOW,
   );
@@ -628,7 +630,7 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
       patch(103, { verdict: "decision", judgement: null });
       const seen = h
         .dto()
-        ?.sorted?.groups.flatMap((g) => g.threads.map((t) => [t.thread, t.judgement, t.verdict, t.proof, t.at, t.basis?.found ?? null]));
+        ?.groups.flatMap((g) => g.threads.map((t) => [t.thread, t.judgement, t.verdict, t.proof, t.at, t.basis?.found ?? null]));
       expect(seen).toEqual([
         [101, "invalid", "scope", "found", "src/a.ts:3", true],
         [102, "invalid", "already", "missing", null, false],
@@ -659,6 +661,173 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
     expect(ok({ pr: 5, threads: [1] }, { pr: 5, threads: [2] })).toBe(false);
     expect(ok({ pr: 5, threads: Array.from({ length: 26 }, (_, i) => i + 1) })).toBe(false);
   });
+});
+
+// docs/plans/review-v2/task-comments.md section 3, UC1. task-pr.test.ts has the states that need no run.
+describe("the threads after a comment run (task-comments.md UC1)", () => {
+  // A later run with one draft for a thread, as jobs.ts stores it: the untouched open draft of the thread goes.
+  const later = (h: Awaited<ReturnType<typeof prTask>>, kind: "reply" | "review", thread: number, group?: number) => {
+    const run = (
+      h.s.db
+        .query(
+          `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+          VALUES ($pr, $kind, 'general', '', 'later', $s, $s, 'completed', 2, 2) RETURNING id`,
+        )
+        .get({ pr: h.pr, kind, s: S }) as { id: number }
+    ).id;
+    h.s.db.query("UPDATE review_item SET status = 'discarded' WHERE thread = $thread").run({ thread });
+    const p = {
+      thread,
+      action: "reply",
+      body: "Later.",
+      reason: "r",
+      evidenceStatus: "code",
+      judgement: "valid",
+      replyTo: thread,
+      origin: kind,
+    };
+    h.s.db
+      .query("INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'Later.', 'new', $thread)")
+      .run({ run, p: JSON.stringify({ ...p, ...(group && { group }) }), thread });
+    return run;
+  };
+  const file = (h: Awaited<ReturnType<typeof prTask>>) =>
+    h.s.runCalls().find((c) => h.s.modeOf(c) === "comments")?.context["comments.md"] as string;
+
+  test(
+    "AC-B521: a stopped send brings its groups back without a sort",
+    async () => {
+      const h = await prTask({ seq: { "implement:comments": [{ hang: true }] } });
+      expect(h.send([101, 103]).status).toBe(202);
+      await until(() => instructRows(h.s).some((x) => x.state === "running" && x.run !== null));
+      expect(states(h).slice(1)).toEqual([
+        [101, "claude", null],
+        [103, "claude", null],
+      ]);
+      expect(h.s.loop.stop(h.s.db, h.s.task, { version: h.s.t().version }).status).toBe(200);
+      await h.s.loop.idle(h.s.task);
+      expect(states(h)).toEqual([
+        [101, "choose", "stopped"],
+        [102, "choose", null],
+        [103, "choose", "stopped"],
+      ]);
+      expect(h.dto()).toMatchObject({ fresh: [], groups: [{ n: 1 }, { n: 2 }, { n: 3 }] });
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B523: a comment that arrives during the run gives Wrote again, and the Fixed in draft cannot post under it",
+    async () => {
+      const h = await prTask({
+        runLimits: { testFixTries: 1 },
+        seq: {
+          "implement:comments": [{ writes: [MORE], implement: result([{ id: 101, verdict: "fixed", reason: "Renamed the flag." }]) }],
+          "implement:fix": [{ writes: [FIXED] }],
+        },
+      });
+      const { s } = h;
+      s.mode("red");
+      expect(h.send([101]).status).toBe(202);
+      await s.loop.idle(s.task);
+      s.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+            updated_at) VALUES ($pr, 201, 0, 101, 101, 'alex', 'Alex', 'One more thing.', 0, 201, 201)`,
+        )
+        .run({ pr: h.pr });
+      s.mode("feature");
+      expect(s.loop.resume(s.db, s.task, { version: s.t().version }).status).toBe(200);
+      await s.loop.idle(s.task);
+      expect(h.draft(101)?.payload).toMatchObject({ origin: "fix", replyTo: 101 });
+      expect(states(h)).toContainEqual([101, "again", null]);
+      // It asks for no paid sort, and a send gives Claude the new message.
+      expect(h.dto()?.fresh).toEqual([]);
+      expect(h.send([101]).status).toBe(202);
+      expect(comments(s).at(-1)?.threads).toEqual([{ thread: 101, replyTo: 201, group: null }]);
+      await s.loop.idle(s.task);
+    },
+    SLOW,
+  );
+
+  test(
+    "AC-B524: a draft of a review run can be sent, and with two runs only the group numbers of the second run move up",
+    async () => {
+      const h = await prTask({
+        seq: { "implement:comments": [{ implement: result([{ id: 102, verdict: "pushback", reason: "Fine." }]) }] },
+      });
+      const review = later(h, "review", 101);
+      const run = later(h, "reply", 102, 1);
+      expect(h.dto()?.groups.map((g) => [g.key, g.n, g.threads[0]?.thread])).toEqual([
+        [`${h.run}:3`, 3, 103],
+        [`${review}:t101`, 4, 101],
+        [`${run}:1`, 5, 102],
+      ]);
+      expect(h.send([101, 102, 103]).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      // One run per PR owns the new drafts: the newest one.
+      expect(comments(h.s)[0]).toMatchObject({ pr: h.pr, run, threads: [{ group: null }, { group: 5 }, { group: 3 }] });
+      expect(comments(h.s)[0]?.more).toBeUndefined();
+      expect(file(h).match(/^##+ (Group|Thread) \d+/gm)).toEqual([
+        "## Group 3",
+        "### Thread 103",
+        "## Group 5",
+        "### Thread 102",
+        "## Group 6",
+        "### Thread 101",
+      ]);
+      expect(h.draft(102)?.payload.origin).toBe("nofix");
+    },
+    SLOW,
+  );
+
+  test(
+    "comments.md of one sort run keeps its bytes",
+    async () => {
+      const h = await prTask({ seq: { "implement:comments": [{ implement: result([]) }] } });
+      h.s.db.query("UPDATE review_item SET payload_json = json_set(payload_json, '$.group', NULL) WHERE thread = 102").run();
+      expect(h.send([103, 101, 102]).status).toBe(202);
+      await h.s.loop.idle(h.s.task);
+      expect(comments(h.s)[0]?.threads).toEqual([
+        { thread: 103, replyTo: 103, group: 3 },
+        { thread: 101, replyTo: 101, group: 1 },
+        { thread: 102, replyTo: 102, group: null },
+      ]);
+      expect(file(h)).toBe(
+        UNTRUSTED +
+          [
+            "## Group 1",
+            "",
+            "### Thread 101 · general comment · started by Alex (another person)",
+            "- State: To fix",
+            "",
+            "#### Message 101 by Alex (another person), 1970-01-01T00:00Z",
+            "",
+            "    Comment 101: please rename feature.",
+            "",
+            "## Group 3",
+            "",
+            "### Thread 103 · general comment · started by Alex (another person)",
+            "- State: Answered",
+            "",
+            "#### Message 103 by Alex (another person), 1970-01-01T00:00Z",
+            "",
+            "    Comment 103: please rename feature.",
+            "",
+            "## Group 4",
+            "",
+            "### Thread 102 · general comment · started by Alex (another person)",
+            "- State: Answered",
+            "",
+            "#### Message 102 by Alex (another person), 1970-01-01T00:00Z",
+            "",
+            "    Comment 102: please rename feature.",
+            "",
+          ].join("\n"),
+      );
+    },
+    SLOW,
+  );
 });
 
 describe("Push to <branch> awaits one sync cycle (ps6-ps7-plan.md section 1 item 7, AC-B395)", () => {

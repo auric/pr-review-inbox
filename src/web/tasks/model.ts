@@ -55,6 +55,7 @@ import {
   ahead,
   commentSums,
   failedPrs,
+  openGroups,
   type PartFacts,
   partWait,
   partWaits,
@@ -62,6 +63,7 @@ import {
   pointerRow,
   type RowPhase,
   rowPhase,
+  sortRuns,
   unsorted,
 } from "../../shared/task-status";
 import { namedBuild } from "../pr/build";
@@ -208,6 +210,7 @@ export type TaskView = {
   lines: string[];
   primary: Action | null;
   // A visible button beside the primary: "ask-again" of a plan that waits for the approval.
+  // "sort-comments": new comments beside sorted groups or accepted replies.
   second?: Action;
   more: Action[];
   screen: Screen;
@@ -1092,26 +1095,29 @@ export const timedOutCommand = (t: TaskDto) => {
 
 // fix: the group goes to the part session. pushback and reply: the draft of the sort stays the answer, and nothing goes to the session.
 export type CommentChoice = "fix" | "pushback" | "reply";
-export type CommentPicks = Readonly<Record<number, CommentChoice>>;
-// The choices by the ID of the sort run, because each PR of a part has its own groups 1, 2, and so on.
-export type RunPicks = Readonly<Record<number, CommentPicks>>;
-type SortedGroup = NonNullable<PartCommentsDto["sorted"]>["groups"][number];
+// The choices by the key of the group. A key starts with the ID of its sort run, so no two PRs share one.
+export type CommentPicks = Readonly<Record<string, CommentChoice>>;
+type SortedGroup = PartCommentsDto["groups"][number];
 // part-session.md section 2.14 step 3: Fix for valid and partly, Push back for invalid, Reply only for a question. A group with mixed
 // judgements takes the first match in that order, so one thread that asks for a change makes the group Fix. A thread that needs the
 // decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice. So does an
 // invalid thread whose quote the app did not find. A reply without a proof field is older than the check and keeps Push back.
+// docs/plans/review-v2/task-comments.md section 3.1: a stopped or failed send keeps Fix, because the user sent the group as Fix. A thread
+// with a new message, a revision, or no result of the run needs the decision of the user.
 export function groupChoice(g: SortedGroup): CommentChoice {
+  if (g.threads.some((x) => x.back === "stopped")) return "fix";
+  if (g.threads.some((x) => x.back || x.state !== "choose")) return "reply";
   if (g.threads.some((x) => x.verdict === "decision")) return "reply";
   const j = new Set(g.threads.map((x) => x.judgement));
   if (j.has("valid") || j.has("partly")) return "fix";
   return j.has("invalid") && !g.threads.some((x) => x.judgement === "invalid" && x.proof === "missing") ? "pushback" : "reply";
 }
-export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => picks[g.n] ?? groupChoice(g);
+export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => picks[g.key] ?? groupChoice(g);
 // The threads of the Fix groups of each PR, for POST /tasks/:id/parts/:part/comments.
-export const fixThreads = (comments: readonly PartCommentsDto[], picks: RunPicks = {}) =>
-  comments.flatMap(({ pr, sorted }) => {
-    const groups = sorted?.groups.filter((g) => choiceOf(g, picks[sorted.run]) === "fix") ?? [];
-    return groups.length ? [{ pr, threads: groups.flatMap((g) => g.threads.map((x) => x.thread)) }] : [];
+export const fixThreads = (comments: readonly PartCommentsDto[], picks: CommentPicks = {}) =>
+  comments.flatMap((c) => {
+    const groups = openGroups(c).filter((g) => choiceOf(g, picks) === "fix");
+    return groups.length ? [{ pr: c.pr, threads: groups.flatMap((g) => g.threads.map((x) => x.thread)) }] : [];
   });
 export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">) => `PR #${c.prId} of ${prName(c)}`;
 
@@ -1122,7 +1128,7 @@ export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">)
 // part: the part of a narrow view (subtaskView) that codeParts leaves out, the spec part. Its PR reads no build (spec-pr-path.md Q7).
 export function taskView(
   t: TaskDto,
-  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: RunPicks; part?: TaskPartDto },
+  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: CommentPicks; part?: TaskPartDto },
 ): TaskView {
   const R = o.runner;
   const run = runningStep(t);
@@ -1469,18 +1475,18 @@ export function taskView(
   // build-record.md section 15.6: with several PRs, the row counts the comments of each PR and names them.
   const cs = part?.comments ?? [];
   const many = cs.length > 1;
-  const { accepted, turn: openTurn } = commentSums(cs);
-  const groups = cs.flatMap(({ pr, sorted }) =>
-    (sorted?.groups ?? []).map((g) => ({ pr, choice: choiceOf(g, o.picks?.[sorted?.run ?? 0]) })),
-  );
+  const { accepted, fresh: openFresh } = commentSums(cs);
+  const groups = cs.flatMap((c) => openGroups(c).map((g) => ({ pr: c.pr, choice: choiceOf(g, o.picks) })));
   const by = (k: CommentChoice) => groups.filter((g) => g.choice === k).length;
   const [fix, back, reply] = [by("fix"), by("pushback"), by("reply")];
   const sendFix: Action[] = fix ? [{ kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` }] : [];
   const open = unsorted(cs);
-  const onPrs = listText(open.map((c) => `${plural(c.turn, "comment")} on ${commentPr(c)}`));
-  const sort: Action = { kind: "sort-comments", label: "Sort the comments" };
+  const onPrs = listText(open.map((c) => `${plural(c.fresh.length, "comment")} on ${commentPr(c)}`));
+  // task-comments.md section 3.4: the sort of new comments stands beside the main button of the groups and the replies.
+  const sortNew = open.length ? { second: { kind: "sort-comments", label: `Sort ${plural(openFresh, "new comment")}` } as Action } : {};
+  const toCome = `${many ? onPrs : plural(openFresh, "new comment")} ${openFresh === 1 ? "waits" : "wait"} for a sort.`;
   const goTo = (c: PartCommentsDto): Action => ({ kind: "go-pr", label: `Go to ${commentPr(c)}`, pr: c.pr });
-  const goPrs = many && (accepted || groups.length || openTurn) ? cs.map(goTo) : [goPr];
+  const goPrs = many && cs.some((c) => c.accepted || c.groups.length || c.fresh.length) ? cs.map(goTo) : [goPr];
   const replies = (n: number) => plural(n, "reply", "replies");
   const waits = (n: number) => `${replies(n)} ${n === 1 ? "waits" : "wait"}.`;
   if (part && wants === "push") {
@@ -1494,10 +1500,9 @@ export function taskView(
       true,
     );
   }
-  if (wants === "replies") {
-    const post: Action = { kind: "post-replies", label: `Post ${replies(accepted)}` };
-    return wait(waits(accepted), post, [...(many ? sendFix : []), ...goPrs, CLOSE], "pr", true);
-  }
+  const post: Action = { kind: "post-replies", label: `Post ${replies(accepted)}` };
+  if (wants === "replies")
+    return { ...wait(`${waits(accepted)}${open.length ? ` ${toCome}` : ""}`, post, [...goPrs, CLOSE], "pr", true), ...sortNew };
   // A sorted run whose drafts all posted or went has no group left, so the row falls through.
   if (wants === "sorted") {
     const words = [
@@ -1507,24 +1512,29 @@ export function taskView(
     ];
     // part-session.md section 2.17 and ps6-ps7-plan.md section 10 item 4: the drafts of the sort post from the PR view.
     const first = many ? goPrs[cs.findIndex((c) => c.pr === groups[0]?.pr)] : goPr;
-    const rest = goPrs.filter((a) => fix || a !== first);
-    return wait(
-      `${words.join(", ")}.${open.length ? ` ${onPrs} ${openTurn === 1 ? "waits" : "wait"} for a sort.` : ""}`.replace(/^./, (x) =>
-        x.toUpperCase(),
+    const acts = [...sendFix, ...(accepted ? [post] : [])];
+    const main = acts[0] ?? first ?? goPr;
+    const status = [`${words.join(", ")}.`, ...(accepted ? [waits(accepted)] : []), ...(open.length ? [toCome] : [])].join(" ");
+    return {
+      ...wait(
+        status.replace(/^./, (x) => x.toUpperCase()),
+        main,
+        [...acts.slice(1), ...goPrs.filter((a) => a !== main), CLOSE],
+        "pr",
+        true,
       ),
-      sendFix[0] ?? first ?? goPr,
-      [...(open.length ? [sort] : []), ...rest, CLOSE],
-      "pr",
-      true,
-    );
+      ...sortNew,
+    };
   }
   if (wants === "comments") {
     const on = prs.length > 1 ? ` of part ${part?.ord}` : "";
     const status = many
-      ? `${onPrs} ${openTurn === 1 ? "waits" : "wait"} for you.`
-      : `${plural(openTurn, "comment")} on the PR${on} ${openTurn === 1 ? "waits" : "wait"} for you.`;
-    return wait(status, sort, [...goPrs, CLOSE], "pr", true);
+      ? `${onPrs} ${openFresh === 1 ? "waits" : "wait"} for you.`
+      : `${plural(openFresh, "comment")} on the PR${on} ${openFresh === 1 ? "waits" : "wait"} for you.`;
+    return wait(status, { kind: "sort-comments", label: "Sort the comments" }, [...goPrs, CLOSE], "pr", true);
   }
+  // The line of the sort holds its Log and Stop.
+  if (!wants && sortRuns(cs)) return wait(`Nothing to do while ${R} sorts the comments.`, null, [...goPrs, CLOSE], "pr", false);
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
   const build = prBuild(t);
   if (build && wants === "build") {
@@ -1580,9 +1590,9 @@ export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   return { focused, part, view: withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)) };
 }
 
+const offersSort = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
 // The PRs that "Sort the comments" of v sorts. Empty: v does not offer it.
-export const toSort = (part: TaskPartDto | null, v: TaskView): PartCommentsDto[] =>
-  [v.primary, ...v.more].some((a) => a?.kind === "sort-comments") ? unsorted(part?.comments ?? []) : [];
+export const toSort = (part: TaskPartDto | null, v: TaskView): PartCommentsDto[] => (offersSort(v) ? unsorted(part?.comments ?? []) : []);
 
 // build-record.md section 15.8: the Task view of this part offers the sort of this PR, so the button of the PR starts it.
 export function sortOffered(t: TaskDto, at: Pick<TaskAt, "part" | "pr">, o: SubOpts): boolean {
@@ -1603,8 +1613,6 @@ function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | nul
       return "after the push";
     case "push-post":
       return "after you push and post the replies";
-    case "post-replies":
-      return "after you post the replies";
     case "update":
     case "move":
     case "push-move":
@@ -1624,7 +1632,7 @@ function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | nul
 // that shows, so the line never contradicts its main button. at: the PR whose button opened the task, else null. null: no line.
 export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, at: number | null = null): string | null {
   const acts = [v.primary, ...v.more];
-  if (acts.some((a) => a?.kind === "sort-comments")) return null;
+  if (offersSort(v)) return null;
   const closed = (p: TaskPartDto) => FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
   if (part && !closed(part)) {
     const cs = part.comments ?? [];
@@ -1635,37 +1643,41 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
       const after = commentsAfter(t, part, v);
       return after ? `You can ${what} ${after}.` : `Act on ${status} first. Then you can ${what}.`;
     };
-    // The groups show with their own button, or with the way to the PR when no group is Fix.
-    const sorted = groups > 0 && !part.blocked && !t.blocked && (v.primary?.kind === "send-comments" || v.primary?.kind === "go-pr");
-    const fresh = cs.filter((c) => c.fresh > 0);
-    const n = fresh.reduce((sum, c) => sum + c.fresh, 0);
+    // The groups show with their own button. When no group is Fix, they show with "Post N replies" or with the way to the PR.
+    const sorted = groups > 0 && !part.blocked && !t.blocked && ["send-comments", "post-replies", "go-pr"].includes(v.primary?.kind ?? "");
+    // The line of a running sort names its comments.
+    const fresh = unsorted(cs);
+    const n = fresh.reduce((sum, c) => sum + c.fresh.length, 0);
     if (n) {
       const [it, waits] = n === 1 ? ["it", "waits"] : ["them", "wait"];
-      const word = sorted ? "new comment" : "comment";
       // Before the main PR opens, the list can hold one PR of another repository.
       const named = cs.length > 1 || part.remotePr === null;
-      const on = named ? listText(fresh.map((c) => `${plural(c.fresh, word)} on ${commentPr(c)}`)) : `${plural(n, word)} on the PR`;
-      if (sorted)
-        return `${on} came after the sort. You can sort ${it} after you send or post ${groups === 1 ? "the group" : "the groups"}.`;
+      const on = named
+        ? listText(fresh.map((c) => `${plural(c.fresh.length, "comment")} on ${commentPr(c)}`))
+        : `${plural(n, "comment")} on the PR`;
       return `${on} ${waits} for you. ${can(`sort ${it}`)}`;
     }
     if (groups) {
       if (sorted || acts.some((a) => a?.kind === "send-comments")) return null;
       return `${plural(groups, "comment group")} ${groups === 1 ? "waits" : "wait"} for you. ${can(`send or answer ${groups === 1 ? "it" : "them"}`)}`;
     }
-    // A run on the comments writes these drafts again, so a running step gets no line. A draft on a thread that waits for a reviewer is
-    // no waiting comment.
-    const drafts = cs.reduce((sum, c) => sum + (c.turn ? c.drafts : 0), 0);
+    // A run on the comments writes these drafts again, so a running step gets no line.
+    const drafts = cs.flatMap((c) =>
+      c.groups.flatMap((g) => g.threads.filter((x) => x.state === "ready" && x.draft.status === "new")),
+    ).length;
     if (drafts && !v.running)
       return `${plural(drafts, "reply draft")} on the PR ${drafts === 1 ? "waits" : "wait"} for your decision. Go to the PR to check ${drafts === 1 ? "it" : "them"}.`;
   }
   const others = t.parts.flatMap((p) => {
-    const turn = (p.comments ?? []).reduce((sum, c) => sum + (c.fresh || c.sorted?.groups.length ? c.turn : 0), 0);
-    return p.id === part?.id || closed(p) || !turn ? [] : [{ p, turn }];
+    const n = (p.comments ?? []).reduce(
+      (sum, c) => sum + (sortRuns([c]) ? 0 : c.fresh.length) + openGroups(c).flatMap((g) => g.threads).length,
+      0,
+    );
+    return p.id === part?.id || closed(p) || !n ? [] : [{ p, n }];
   });
   if (others.length) {
-    const on = listText(others.map(({ p, turn }) => `${plural(turn, "comment")} on the PR of ${partRef(t, p)}`));
-    const waits = others.length === 1 && others[0]?.turn === 1 ? "waits" : "wait";
+    const on = listText(others.map(({ p, n }) => `${plural(n, "comment")} on the PR of ${partRef(t, p)}`));
+    const waits = others.length === 1 && others[0]?.n === 1 ? "waits" : "wait";
     // Without a parts plan, the view always shows the first open part.
     const next = partsPlan(t)
       ? `Select ${others.length === 1 ? "that part" : "one of these parts"} in the list to see the next step.`
@@ -1675,7 +1687,8 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
   if (at === null) return null;
   const c = t.parts.flatMap((p) => (closed(p) ? [] : (p.comments ?? []))).find((x) => x.pr === at);
   if (!c) return "The app no longer changes this PR. Answer its comments on the PR.";
-  return c.turn ? "Each comment on the PR has a reply draft." : "No comment on the PR waits for you.";
+  if (sortRuns([c])) return null;
+  return c.groups.length ? "Each comment on the PR has a reply draft." : "No comment on the PR waits for you.";
 }
 
 // The state words of the Tasks row say the same as the status of the Task view: the status starts with them, without "Needs you:".
@@ -1708,7 +1721,7 @@ export function listText(names: string[]): string {
 export const partRows = (t: Pick<TaskDto, "prs">, part: Pick<TaskPartDto, "id"> | null): TaskPrDto[] =>
   part ? t.prs.filter((r) => r.part === part.id) : [];
 
-export { pointerRow, unsorted };
+export { openGroups, pointerRow, unsorted };
 
 // The one reviewer who did not approve is the one who asks. With several, the DTO does not say who.
 const changesText = (p: Pick<TaskPartDto, "waiting">) => `${p.waiting.length === 1 ? p.waiting[0] : "A reviewer"} asks for changes.`;
@@ -1991,7 +2004,7 @@ export function goneBase(t: Pick<TaskDto, "blocked" | "repos" | "project" | "rep
 // ---------- Sub-tasks: one PR per sub-task (spec.md section 6.20) ----------
 
 // tracker: the tracker name from meta. forge: the code host name from meta. UI code names no product.
-export type SubOpts = { runner: string; forge: string; tracker: string; now: number; newest?: number | null; picks?: RunPicks };
+export type SubOpts = { runner: string; forge: string; tracker: string; now: number; newest?: number | null; picks?: CommentPicks };
 
 const FINAL = new Set<TaskPartDto["state"]>(["merged", "abandoned"]);
 const WITH_PR = new Set<TaskPartDto["state"]>(["pr_open", "changes_requested", "approved"]);

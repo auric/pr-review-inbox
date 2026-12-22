@@ -2085,8 +2085,8 @@ export const taskInstructionsInput = z.object({
   part: positiveInt.optional(),
   text: z.string().trim().min(1).max(MAX_INSTRUCTION),
 });
-// POST /api/tasks/:id/parts/:part/comments (docs/plans/review-v2/ps6-ps7-plan.md section 3): the threads that go to Claude, from the
-// newest sorted run of each PR of the part. Two PRs can hold the same thread ID (build-record.md section 15.1).
+// POST /api/tasks/:id/parts/:part/comments (docs/plans/review-v2/ps6-ps7-plan.md section 3): the threads that go to Claude, with an
+// open draft on a PR of the part. Two PRs can hold the same thread ID (build-record.md section 15.1).
 export const taskCommentsInput = z.object({
   version,
   prs: z
@@ -2199,6 +2199,18 @@ export type RepoTaskSettingsDto = Omit<
   runChecks: boolean;
 };
 
+// task-comments.md section 3.3: one reply run on a PR of the task. prId: its number on the forge. threads: the count of its threads.
+export type TaskSortDto = {
+  run: number;
+  project: string;
+  repo: string;
+  prId: number;
+  status: RunStatus;
+  threads: number;
+  startedAt: number;
+  error: string | null;
+};
+
 export type TaskAdviceDto = {
   run: number;
   part: number;
@@ -2232,34 +2244,41 @@ export type TaskQuestionDto = {
   answeredAt: number | null;
 };
 
-// TaskPartDto.comments: one PR of the part.
+// docs/plans/review-v2/task-comments.md section 3.1: the state of a listed thread. choose: a sort draft answers the newest message.
+// again: a reviewer wrote after the draft. decide: a revision waits on your draft. claude: a comment run works on it, or its fix waits
+// for the commit. ready: a final reply, which only posts.
+export type CommentState = "choose" | "again" | "decide" | "claude" | "ready";
+// Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work.
+export type CommentBack = "stopped" | "no-change" | "no-answer";
+
+// TaskPartDto.comments: one PR of the part. sort: the newest reply run while it runs, or after it failed while a thread waits. sort.threads: the
+// count of its threads, which are also in fresh.
+// groups: the threads with an open draft. key: stable while the group lives. n: the shown number.
 export type PartCommentsDto = {
   pr: number;
   project: string;
   repo: string;
   prId: number;
-  turn: number;
-  sorted: {
-    run: number;
-    groups: {
-      n: number;
-      threads: {
-        thread: number;
-        comment: { author: string; text: string } | null;
-        place: string;
-        judgement: Judgement | null;
-        verdict: Verdict | null;
-        proof: ProofState;
-        at: string | null;
-        basis: Basis | null;
-        body: string;
-        item: number;
-      }[];
+  sort: { run: number; state: "running" | "failed"; threads: number; startedAt: number; error: string | null } | null;
+  groups: {
+    key: string;
+    n: number;
+    threads: {
+      thread: number;
+      state: CommentState;
+      back: CommentBack | null;
+      comment: { author: string; text: string } | null;
+      place: string;
+      judgement: Judgement | null;
+      verdict: Verdict | null;
+      proof: ProofState;
+      at: string | null;
+      basis: Basis | null;
+      draft: ReviewItemDto;
     }[];
-  } | null;
+  }[];
   accepted: number;
-  fresh: number;
-  drafts: number;
+  fresh: number[];
 };
 
 // pushed: the lease of the next push. prState and waiting: the synced PR row of pr (OPEN, MERGED, DECLINED), and the names of its
@@ -2302,11 +2321,9 @@ export type TaskPartDto = {
   // no session run of the part takes a send now; canInstruct then decides.
   instructRun: "live" | "queued" | null;
   // ps6-ps7-plan.md section 4, PS6-B, and build-record.md section 15: the PR comments of each PR of a live task part, submodules deepest
-  // first and the main PR last. Before the main PR opens, only the open PRs of the other repositories. null: no such PR. prId: the number on the forge. turn: the threads that wait
-  // for your reply. sorted: the newest reply run that no comment run sent yet, by group (tasks/task-pr.ts groupsOf); item: the reply
-  // draft. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
-  // without one. accepted: the accepted reply drafts that wait to post. fresh: the threads of turn whose newest message has no reply draft.
-  // drafts: the reply drafts that wait for the decision of the user. The routes set it.
+  // first and the main PR last. Before the main PR opens, only the open PRs of the other repositories. null: no such PR. prId: the number on the forge. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
+  // without one. accepted: the accepted reply drafts that can post, some of them only after the push. fresh: the threads that wait for a sort.
+  // The routes set it.
   comments: PartCommentsDto[] | null;
   // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
   // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the
@@ -2586,6 +2603,8 @@ export type TaskDto = TaskRowDto & {
   // pushback.md section 6.23.12: the second-opinion runs of the task, newest first. current: the run covers the open push-backs of
   // its part now. The Log tab lists every run, and the Questions form reads the newest current run of a part.
   advice: TaskAdviceDto[];
+  // The reply runs on the PRs of the task, newest first, for the Log tab.
+  sorts: TaskSortDto[];
   // docs/plans/task-builder-v2.md section 7.3: the details and choices that Claude decided itself, with Confirm and Change.
   assumptions: TaskQuestionDto[];
   steps: TaskStepDto[];

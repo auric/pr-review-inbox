@@ -5,7 +5,7 @@
 // Task view. One element tree per case.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PartCommentsDto } from "../../src/shared/dto";
+import type { PartCommentsDto, ReviewItemDto } from "../../src/shared/dto";
 import { VERDICT, VERDICTS } from "../../src/shared/outcome";
 
 // src/web/api.ts reads the session token of the page at import.
@@ -17,9 +17,12 @@ if (stub) delete g.document;
 
 console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
 
-type Thread = NonNullable<PartCommentsDto["sorted"]>["groups"][number]["threads"][number];
+type Thread = PartCommentsDto["groups"][number]["threads"][number];
+const draftOf = (body: string) => ({ body, status: "new" }) as ReviewItemDto;
 const OLD: Thread = {
   thread: 101,
+  state: "choose",
+  back: null,
   comment: null,
   place: "src/a.ts:3",
   judgement: null,
@@ -27,19 +30,17 @@ const OLD: Thread = {
   proof: null,
   at: null,
   basis: null,
-  body: "A reply.",
-  item: 1,
+  draft: draftOf("A reply."),
 };
 const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto => ({
   pr,
   project: "PROJ",
   repo,
   prId: 7,
-  turn: 0,
+  sort: null,
   accepted: 0,
-  fresh: 0,
-  drafts: 0,
-  sorted: { run: pr * 10, groups: [{ n: 1, threads: [{ ...OLD, ...o }] }] },
+  fresh: [],
+  groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
 const markup = (c: PartCommentsDto, named: boolean) =>
   renderToStaticMarkup(<CommentGroups of={c} named={named} picks={{}} onPick={() => {}} disabled={false} />);
@@ -104,6 +105,15 @@ describe("the sorted PR comments of a task part", () => {
   test("the author and the comment come first, and the draft of the run has its label", () => {
     const comment = { author: "Alex Smith", text: "Rename <b>it</b>." };
     expect(text({ comment, verdict: "valid" })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|");
-    expect(text({ comment, body: "" })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|");
+    expect(text({ comment, draft: draftOf("") })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|");
+  });
+
+  test("a thread that came back says why, and a final reply is no group", () => {
+    const comment = { author: "Alex Smith", text: "Rename it." };
+    expect(text({ comment, state: "again" })).toContain("|Rename it.|Alex Smith wrote again after this draft.|");
+    expect(text({ back: "no-change" })).toContain("|The last run changed no file.|");
+    expect(text({ back: "no-answer" })).toContain("|The last run gave no answer for this comment.|");
+    expect(text({ back: "stopped" })).not.toContain("The last run");
+    for (const state of ["ready", "claude"] as const) expect(text({ state })).not.toContain("A reply.");
   });
 });

@@ -155,6 +155,7 @@ const WRITE = {
 
 // One writer draft of one thread, such as "Fixed in X: <what>". run: the run that owns the draft. line: the text after the kept answer.
 // fix.id: the fix_commit row, null for a task commit. fix.pr: as in ReplyPayload. resolveEvidence: the proof of a resolve proposal, null for no proposal.
+// read: the newest message when the writer read the thread. The draft answers it when another person wrote later, so it cannot post.
 export type ThreadDraft = {
   pr: number;
   run: number;
@@ -164,6 +165,7 @@ export type ThreadDraft = {
   origin: ReplyOrigin;
   fix?: { id: number | null; commit: string; pr?: number };
   resolveEvidence: string | null;
+  read?: number;
 };
 
 // docs/plans/thread-outcome.md. The caller holds the transaction. The user asked for this write, so a discarded draft does not block it.
@@ -194,6 +196,15 @@ export function writeThreadDraft(db: Database, drafts: Map<number, ItemRow>, me:
   const root = msgs.find((m) => m.id === thread);
   const body = answer ? `${answer}\n\n${d.line}` : d.line;
   const resolve = d.resolveEvidence !== null;
+  const read = msgs.find((m) => m.id === d.read);
+  const wroteAgain =
+    read &&
+    msgs.some(
+      (m) =>
+        !m.deleted &&
+        !isMe({ slug: m.authorSlug, login: m.authorLogin }, me) &&
+        (m.createdAt > read.createdAt || (m.createdAt === read.createdAt && m.id > read.id)),
+    );
   const payload: ReplyPayload = {
     thread,
     action: "reply",
@@ -201,7 +212,7 @@ export function writeThreadDraft(db: Database, drafts: Map<number, ItemRow>, me:
     reason: d.reason,
     evidenceStatus: "code",
     judgement: null,
-    replyTo: last.id,
+    replyTo: wroteAgain ? read.id : last.id,
     ...(d.fix && { fix: { ...d.fix, ...(replaced.length > 0 && { replaced }) } }),
     resolve,
     resolveEvidence: d.resolveEvidence ?? "",
