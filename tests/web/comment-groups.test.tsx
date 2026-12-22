@@ -6,9 +6,10 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { DiscussTurnDto, PartCommentsDto, ReviewItemDto } from "../../src/shared/dto";
+import type { DiscussTurnDto, PartCommentsDto } from "../../src/shared/dto";
 import { VERDICT, VERDICTS } from "../../src/shared/outcome";
 import type { CommentPicks } from "../../src/web/tasks/model";
+import { prComments, draft as sampleDraft, thread } from "../support/task-samples";
 
 // src/web/api.ts reads the session token of the page at import.
 const g = globalThis as { document?: unknown };
@@ -21,37 +22,11 @@ if (stub) delete g.document;
 console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
 
 type Thread = PartCommentsDto["groups"][number]["threads"][number];
-const draftOf = (body: string, o: object = {}) => ({ id: 9, revision: 0, body, status: "new", payload: {}, ...o }) as ReviewItemDto;
-const OLD: Thread = {
-  thread: 101,
-  last: 101,
-  state: "choose",
-  post: null,
-  back: null,
-  backReason: null,
-  objection: null,
-  comment: null,
-  place: "src/a.ts:3",
-  judgement: null,
-  verdict: null,
-  proof: null,
-  at: null,
-  basis: null,
-  plan: null,
-  change: null,
-  draft: draftOf("A reply."),
-};
-const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto => ({
-  pr,
-  project: "PROJ",
-  repo,
-  prId: 7,
-  head: null,
-  sort: null,
-  talks: [],
-  fresh: [],
-  groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
-});
+type Payload = NonNullable<Parameters<typeof sampleDraft>[0]>["payload"];
+const draftOf = (body: string, o: Parameters<typeof sampleDraft>[0] = {}) => sampleDraft({ body, ...o });
+const OLD = thread(101, { draft: draftOf("A reply.") });
+const of = (pr: number, repo: string, o: Partial<Thread> = {}) =>
+  prComments({ pr, repo, groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }] });
 // live: the part and the task take a talk and a plan change. open: the rows with an open talk. turns: the talk of thread 101.
 type Opts = { live?: boolean; disabled?: boolean; open?: string[]; turns?: DiscussTurnDto[]; error?: { row: string; text: string } };
 const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}, o: Opts = {}) => {
@@ -199,7 +174,7 @@ describe("the sorted PR comments of a task part", () => {
       "|Resolves the thread without a reply.|Resolve after posting|",
     );
     expect(text({ state: "claude" })).toBe("|src/a.ts:3|The reply comes with the commit.|");
-    const gone = (discardedBy: string) =>
+    const gone = (discardedBy: "ai" | "user") =>
       ({ state: "none", draft: draftOf("A reply.", { status: "discarded", payload: { discardedBy } }) }) as const;
     expect(text(gone("user"))).toBe("|src/a.ts:3|You discarded the reply.|Restore|");
     expect(text(gone("ai"))).toBe("|src/a.ts:3|Claude found that no reply is needed.|Restore|");
@@ -239,7 +214,7 @@ describe("the sorted PR comments of a task part", () => {
   });
 
   test("a waiting revision hides the choice and offers its text", () => {
-    const revised = { ...draftOf("Another reply."), id: 10, payload: { reason: "New proof.", revises: 9 } } as unknown as ReviewItemDto;
+    const revised = draftOf("Another reply.", { id: 10, payload: { reason: "New proof.", revises: 9 } });
     const draft = { ...draftOf("A reply."), revised };
     expect(buttonsOf({ state: "decide", draft })).toEqual(["Use revision", "Keep mine"]);
   });
@@ -290,17 +265,12 @@ describe("the sorted PR comments of a task part", () => {
 
 // docs/plans/review-v2/verdict-talk.md, VT4.
 describe("the talk about a verdict in the task", () => {
-  const PUSH = { judgement: "invalid", thread: 101, replyTo: 101 };
+  const PUSH = { judgement: "invalid", thread: 101, replyTo: 101 } as const;
   const push = draftOf("We keep it.", { kind: "reply", payload: PUSH });
   const basis = { source: "plan", quote: "Keep the old name.", found: true } as const;
   const ROW: Partial<Thread> = { verdict: "invalid", judgement: "invalid", basis, plan: { source: "plan", changedAt: null }, draft: push };
-  const waiting = (p: object = {}) =>
-    ({
-      ...push,
-      id: 10,
-      body: "You are right.",
-      payload: { ...PUSH, judgement: "valid", origin: "discuss", revises: 9, ...p },
-    }) as ReviewItemDto;
+  const waiting = (p: Payload = {}) =>
+    draftOf("You are right.", { id: 10, payload: { ...PUSH, judgement: "valid", origin: "discuss", revises: 9, ...p } });
   const PLAN = { quote: "Keep the old name.", now: "Use the new name." };
   const turn = (o: Partial<DiscussTurnDto> = {}): DiscussTurnDto => ({
     run: 60,
@@ -343,7 +313,7 @@ describe("the talk about a verdict in the task", () => {
     };
     expect(no({ state: "claude" })).toContain("You cancelled this message.");
     no({}, false);
-    no({ draft: { ...push, payload: { ...PUSH, fix: { id: 1, commit: "c" } } } as unknown as ReviewItemDto });
+    no({ draft: draftOf("We keep it.", { payload: { ...PUSH, fix: { id: 1, commit: "c" } } }) });
     no({ draft: { ...push, status: "discarded" }, state: "none" });
     expect(page({}, { turns })).toContain("Ask again");
   });

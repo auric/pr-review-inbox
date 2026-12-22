@@ -30,6 +30,7 @@ import {
   toDraft,
 } from "../../src/web/tasks/commands";
 import { SPEC_ITEM } from "../../src/web/tasks/LogTab";
+import { PLAN, task } from "../support/task-samples";
 
 describe("task command lines", () => {
   test("spaces split; quotes keep spaces and the other quote; backslashes stay", () => {
@@ -160,7 +161,8 @@ describe("the command checks of the plan screen", () => {
     const { planProblem } = await import("../../src/web/tasks/PlanTab").finally(() => {
       g.document = before;
     });
-    const t = { plan: { commands: cmds, warning: null } } as unknown as TaskDto;
+    const commands = cmds.map((c) => ({ ...c, saved: false, unused: false }));
+    const t = task({ plan: { ...PLAN, commands, warning: false } });
     const at = (ids: string[], list = drafts) => planProblem(t, list, new Set(ids), false);
     expect(at(["unit", "make"])).toEqual({
       text: "make cannot run on this computer. Untick it, or change the command.",
@@ -181,7 +183,7 @@ describe("the command checks of the plan screen", () => {
     const noTest = "Pick at least one test command. The build runs it to see failing and passing tests.";
     expect(at([])).toEqual({ text: noTest, field: "plan-cmd-unit-run" });
     expect(at([], [])).toEqual({ text: noTest, field: "plan-cmd-add" });
-    const warn = { plan: { commands: cmds, warning: "w" } } as unknown as TaskDto;
+    const warn = task({ plan: { ...PLAN, commands, warning: true } });
     expect(planProblem(warn, drafts, new Set(["unit"]), false)?.field).toBe("plan-understand");
     expect(planProblem(warn, drafts, new Set(["unit"]), true)).toBeNull();
   });

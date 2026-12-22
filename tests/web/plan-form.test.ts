@@ -5,10 +5,12 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskDto } from "../../src/shared/dto";
 import { dropPlanForm, keepPlanForm, loadPlanForm, planFormKey } from "../../src/web/tasks/plan-form";
+import { PLAN, task as sample, step } from "../support/task-samples";
 
 console.log(`plan-form.test.ts imported from ${Bun.resolveSync("../../src/web/tasks/plan-form", import.meta.dir)}`);
 
-const command = (id: string, name: string, argv: string[]) => ({
+type Plan = NonNullable<TaskDto["plan"]>;
+const command = (id: string, name: string, argv: string[]): Plan["commands"][number] => ({
   id,
   name,
   kind: "test",
@@ -21,25 +23,24 @@ const command = (id: string, name: string, argv: string[]) => ({
 const pattern = (id: string, p: string, saved = false) => ({ id, pattern: p, reason: "r", saved, warning: null });
 const TESTS = command("new-1", "Tests", ["bun", "test"]);
 const LINT = command("new-2", "Lint", ["bun", "run", "lint"]);
-const starts = (...keys: string[]) =>
+const starts = (...keys: string[]): Plan["starts"] =>
   keys.map((k, i) => ({ n: i + 1, keys: [k], start: "base", after: null, reason: "", skip: false, title: k, lines: 10 }));
 
 let nextId = 1;
-const task = (plan: Record<string, unknown> = {}, o: { id?: number; run?: number; docs?: number } = {}) =>
-  ({
+const task = (plan: Partial<Plan> = {}, o: { id?: number; run?: number; docs?: number } = {}) =>
+  sample({
     id: o.id ?? nextId++,
-    settings: {},
     docs: { plan: "# Plan", version: o.docs ?? 1 },
-    steps: [{ id: o.run ?? 5, kind: "spec", state: "ok" }],
+    steps: [step({ id: o.run ?? 5, kind: "spec" })],
     plan: {
-      adding: false,
+      ...PLAN,
       maxOpen: { value: 3, reason: "" },
       starts: starts("ABC-2", "ABC-3"),
       commands: [TESTS, LINT],
       allow: [pattern("new-1", "cargo *"), pattern("new-2", "npm *")],
       ...plan,
     },
-  }) as unknown as TaskDto;
+  });
 const changed = (t: TaskDto) => {
   const f = loadPlanForm(t);
   const form = {

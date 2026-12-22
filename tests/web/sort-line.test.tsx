@@ -5,7 +5,8 @@
 import { expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PartCommentsDto, TaskDto, TaskSortDto } from "../../src/shared/dto";
+import type { PartCommentsDto, TaskSortDto } from "../../src/shared/dto";
+import { prComments, task } from "../support/task-samples";
 
 // src/web/api.ts reads the session token from the page when it loads, so the modules load under this stub.
 const g = globalThis as { document?: unknown };
@@ -19,13 +20,7 @@ const none = () => {};
 const line = (sort: PartCommentsDto["sort"], named = false) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <SortLine
-        of={{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort, talks: [], groups: [], fresh: [1] }}
-        named={named}
-        runner="Claude"
-        onLog={none}
-        onStop={none}
-      />
+      <SortLine of={prComments({ sort, fresh: [1] })} named={named} runner="Claude" onLog={none} onStop={none} />
     </QueryClientProvider>,
   );
 
@@ -74,10 +69,7 @@ test("the Log tab lists each sort with its result, and names the PR when the tas
     ...o,
   });
   const text = (sorts: TaskSortDto[]) =>
-    renderToStaticMarkup(<LogTab t={{ steps: [], advice: [], sorts } as unknown as TaskDto} runner="Claude" onRunLog={none} />).replace(
-      /<[^>]+>/g,
-      "|",
-    );
+    renderToStaticMarkup(<LogTab t={task({ sorts })} runner="Claude" onRunLog={none} />).replace(/<[^>]+>/g, "|");
   const one = text([sort({ run: 2, status: "failed", error: "It broke." }), sort({})]);
   expect(one).toMatch(/\|Sort of 2 comments\|.*Run log.*\|Failed\. It broke\..*\|Sorted\.\|/);
   expect(text([sort({ run: 2, repo: "lib", prId: 8, threads: 1 }), sort({})])).toContain("|Sort of 1 comment of PR #8 of PROJ/lib|");

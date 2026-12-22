@@ -5,7 +5,8 @@
 // (build-record.md section 15.3). The confirm is the acceptance, so nothing posts that differs from its list. A fake fetch stands for the
 // server.
 import { afterEach, describe, expect, test } from "bun:test";
-import type { PartCommentsDto, TaskDto, TaskPartDto } from "../../src/shared/dto";
+import type { PartCommentsDto, TaskPartDto } from "../../src/shared/dto";
+import { draft, part, prComments, prRow, task as sampleTask, thread } from "../support/task-samples";
 
 // src/web/api.ts reads the session token of the page at import.
 const g = globalThis as { document?: unknown };
@@ -22,44 +23,38 @@ afterEach(() => {
 });
 
 type Row = PartCommentsDto["groups"][number]["threads"][number];
-const row = (thread: number, o: Partial<Row> = {}): Row =>
-  ({
-    thread,
-    last: thread,
+const row = (id: number, o: Partial<Row> = {}): Row =>
+  thread(id, {
     state: "ready",
-    post: null,
-    comment: { author: "Ada", text: `Ask ${thread}` },
-    place: `src/${thread}.ts:3`,
+    comment: { author: "Ada", text: `Ask ${id}` },
+    place: `src/${id}.ts:3`,
     judgement: "invalid",
-    draft: { id: thread * 10, revision: 0, status: "new", body: `Reply ${thread}`, payload: {} },
+    draft: draft({ id: id * 10, body: `Reply ${id}` }),
     ...o,
-  }) as Row;
-const on = (pr: number, repo: string, threads: Row[]): PartCommentsDto => ({
-  pr,
-  project: "PROJ",
-  repo,
-  prId: pr + 100,
-  head: `old${pr}`,
-  sort: null,
-  talks: [],
-  groups: threads.map((x) => ({ key: `1:t${x.thread}`, n: x.thread, threads: [x] })),
-  fresh: [],
-});
+  });
+const on = (pr: number, repo: string, threads: Row[]) =>
+  prComments({
+    pr,
+    repo,
+    prId: pr + 100,
+    head: `old${pr}`,
+    groups: threads.map((x) => ({ key: `1:t${x.thread}`, n: x.thread, threads: [x] })),
+  });
 
 // The server state of a part with a submodule PR (4) and a main PR (5). change: what another tab, a reviewer, or a run does before the
 // call with this name.
 function server(prs: PartCommentsDto[], change: Record<string, () => void> = {}) {
   const calls: string[] = [];
   const s = {
-    part: { id: 7, branch: "feature/x", head: "new5", comments: prs } as unknown as TaskPartDto,
-    rows: [{ part: 7, project: "PROJ", repo: "lib", head: "new4" }] as TaskDto["prs"],
+    part: part({ branch: "feature/x", head: "new5", comments: prs }),
+    rows: [prRow({ taskRepo: 2, repo: "lib", head: "new4" })],
     pushError: null as string | null,
     // The items that the post plan leaves out, with their reason, and a text that it changes.
     blocked: [] as { item: number; reason: string; commit?: string }[],
     mark: "🤖 ",
     postError: {} as Record<number, string>,
   };
-  const task = () => ({ id: 1, version: 3, parts: [s.part], prs: s.rows }) as unknown as TaskDto;
+  const task = () => sampleTask({ parts: [s.part], prs: s.rows });
   const threads = () => (s.part.comments ?? []).flatMap((c) => c.groups.flatMap((x) => x.threads.map((t) => ({ c, t }))));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const [url = "", query] = String(input)

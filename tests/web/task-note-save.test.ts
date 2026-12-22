@@ -4,6 +4,7 @@
 // "Save the note" while a step of the task moves the version (src/web/tasks/data.ts saveNote). A fake fetch stands for the server.
 import { afterEach, expect, test } from "bun:test";
 import type { TaskDto } from "../../src/shared/dto";
+import { task } from "../support/task-samples";
 
 // src/web/api.ts reads the session token of the page at import.
 const g = globalThis as { document?: unknown };
@@ -20,7 +21,7 @@ afterEach(() => {
 });
 
 const CHANGED = "The task changed on another page. Check it again.";
-const seen = { id: 1, version: 3, note: "Old." } as TaskDto;
+const seen = task({ note: "Old." });
 
 // The task on the server. step: each GET is followed by one more version, as when steps start all the time.
 function server(row: { version: number; note: string | null; closed?: boolean }, step = false) {
@@ -70,14 +71,14 @@ test("a refusal without a new version is not sent again, and the tries have a li
 });
 
 test("ux-audit-2026-12-22.md finding 10: Close stops a task that builds first, and sends its new version", async () => {
-  const at = (state: string, stopped: { status: number; body: unknown }) => {
+  const at = (state: TaskDto["state"], stopped: { status: number; body: unknown }) => {
     const calls: [string, unknown][] = [];
     globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(url), "http://127.0.0.1").pathname;
       calls.push([path, JSON.parse(String(init?.body))]);
       return path.endsWith("/stop") ? Response.json(stopped.body, { status: stopped.status }) : Response.json({ id: 1, state: "done" });
     }) as typeof fetch;
-    return { calls, close: () => send({ ...seen, state } as TaskDto, { kind: "close" }) };
+    return { calls, close: () => send({ ...seen, state }, { kind: "close" }) };
   };
   const built = at("implementing", { status: 200, body: { id: 1, version: 5, state: "stopped" } });
   expect((await built.close()).state).toBe("done");

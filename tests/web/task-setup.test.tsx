@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { MetaDto, TaskDto } from "../../src/shared/dto";
 import { stepDetail } from "../../src/shared/task";
 import * as model from "../../src/web/tasks/model";
+import { prComments, part as samplePart, task as sampleTask, thread } from "../support/task-samples";
 
 // src/web/api.ts reads the session token from the page when it loads, so the module loads under this stub.
 const g = globalThis as { document?: unknown };
@@ -28,72 +29,21 @@ const meta = {
   profiles: [{ id: "general", name: "General", kind: "review" }],
 } as unknown as MetaDto;
 
-const part = {
-  id: 7,
-  ord: 1,
-  kind: "single",
+const part = samplePart({
   title: "Trim spaces",
   branch: "feature/ABC-12-trim",
-  baseBranch: "main",
-  pr: null,
-  remotePr: null,
   state: "self_reviewed",
   head: HASH,
-  pushed: null,
-  lines: 80,
-  prState: null,
-  waiting: [],
-  build: null,
-  keys: [],
-  bases: [],
-  blocked: null,
-  comments: null,
-};
-const task = (o: object = {}): TaskDto =>
-  ({
-    id: 1,
-    project: "PROJ",
+});
+const task = (o: Partial<TaskDto> = {}) =>
+  sampleTask({
     repo: "app",
-    key: "ABC-12",
-    title: "Trim spaces in user names",
     state: "implementing",
     size: "small",
-    blocked: null,
-    queued: 0,
-    version: 3,
-    updatedAt: 1,
-    createdAt: 1,
-    closedFrom: null,
-    progress: {
-      planReady: false,
-      checking: false,
-      part: 1,
-      parts: 1,
-      waits: [],
-      working: false,
-      merged: false,
-      building: [],
-      held: 0,
-      checklist: 0,
-      spec: null,
-    },
-    interview: null,
-    plan: null,
     strip: { steps: ["Questions", "Plan", "Build", "Done"], current: 2 },
-    profile: "general",
     workflow: "Lead and agents",
     note: "Use tabs.",
-    targetBranch: "main",
-    titleFormat: "{key}: {title}",
-    settings: {},
-    docs: null,
     parts: [part],
-    repos: [],
-    prs: [],
-    questions: [],
-    advice: [],
-    sorts: [],
-    assumptions: [],
     steps: [
       {
         id: 9,
@@ -109,25 +59,10 @@ const task = (o: object = {}): TaskDto =>
         detail: stepDetail.parse({ notes: [`Commit ${HASH}`, `Commit ${SUB} in PROJ/lib`, "The commit has no test."] }),
       },
     ],
-    reviewers: [],
-    points: [],
-    working: false,
-    attachments: [],
-    files: [],
-    bases: [],
-    subtasks: null,
-    issueStatus: null,
-    shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
-    allowAsk: null,
-    commandAsk: null,
-    commandFind: { run: null, ask: null, last: null },
-    capabilities: [],
-    external: [],
-    commands: [],
     ...o,
-  }) as unknown as TaskDto;
+  });
 
-function html(o: object = {}) {
+function html(o: Partial<TaskDto> = {}) {
   const client = new QueryClient();
   client.setQueryData(["task", 1], task(o));
   return renderToStaticMarkup(
@@ -144,27 +79,15 @@ describe("the Task view shows the status first", () => {
   // build-record.md section 15.8.
   test("comments that wait for the push have one line under the status, and the status names it", () => {
     // The group with Fix has the button beside the push, so the new comments keep a line.
-    const draft = { id: 9, revision: 0, body: "B", status: "new", payload: {} };
-    const x = {
-      thread: 3,
-      last: 3,
-      state: "choose",
-      post: null,
-      back: null,
-      comment: null,
-      place: "src/a.ts:3",
-      judgement: "valid",
-      draft,
-    };
-    const group = { key: "1:1", n: 1, threads: [x] };
-    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort: null, groups: [group], fresh: [1, 2] }];
-    const open = { ...part, lower: null, state: "pr_open", pr: 5, remotePr: 7, prState: "OPEN", pushed: SUB, comments };
+    const group = { key: "1:1", n: 1, threads: [thread(3, { judgement: "valid" })] };
+    const comments = prComments({ groups: [group], fresh: [1, 2] });
+    const open = { ...part, state: "pr_open" as const, pr: 5, remotePr: 7, prState: "OPEN", pushed: SUB, comments: [comments] };
     const h = header(html({ state: "ready", needsBase: null, parts: [open] }));
     expect(h).toContain("2 comments on the PR wait for you. You can sort them after the push.</p>");
     expect(h).toMatch(/<p id="task-status"[^>]* aria-describedby="task-comments-line"/);
     expect(h).toContain("Send 1 group to Claude</button>");
     // The push went out: the sort is the main button, so the line goes away.
-    const only = [{ ...comments[0], groups: [] }];
+    const only = [{ ...comments, groups: [] }];
     const sort = header(html({ state: "ready", needsBase: null, parts: [{ ...open, pushed: HASH, comments: only }] }));
     expect(sort).toContain("Sort the comments</button>");
     expect(sort).not.toContain("task-comments-line");

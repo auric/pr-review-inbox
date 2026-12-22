@@ -193,6 +193,16 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(spec).toBeInViewport();
   const run = page.getByRole("checkbox", { name: /^Run test: / });
   await run.uncheck();
+  // Two problems at once: the fake remote always has the branch "feature", which blocks "feature/". The wait is for the branch check,
+  // because a click before its answer shows only the second problem. The button shows one problem at a time.
+  await expect(page.locator("[data-branch-blocked]")).toBeVisible();
+  await primary(page).click();
+  await expect(page.locator("#plan-problem")).toHaveText(/^The server has the branch feature, /);
+  await expect(page.locator("#task-prefix-chip")).toBeFocused();
+  await expect(page.locator("[data-plan-problem]")).toHaveCount(0);
+  await taskPrefix(page);
+  await expect(page.locator("#plan-problem")).toHaveCount(0);
+  await expect(page.locator("[data-branch-blocked]")).toHaveCount(0);
   await primary(page).click();
   await expect(page.locator("#plan-problem")).toHaveText(/^Pick at least one test command\./);
   await expect(page.locator("[data-plan-problem]")).toHaveText(/^Pick at least one test command\./);
@@ -201,7 +211,6 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await run.check();
   await expect(page.locator("#plan-problem")).toHaveCount(0);
   await expect(page.locator("[data-command-local='runs']")).toHaveCount(3);
-  await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
 

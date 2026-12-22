@@ -148,6 +148,7 @@ import {
 } from "../../src/web/tasks/model";
 import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
+import { draft, MIN, NOW, PLAN, part, prComments, prRow, step, task, thread } from "../support/task-samples";
 
 // src/web/api.ts reads the session token when it loads, so the Task view loads under this stub. The test files share one global object.
 const g = globalThis as { document?: unknown };
@@ -159,56 +160,7 @@ if (stub) delete g.document;
 
 console.log(`tasks-model.test.ts imported from ${Bun.resolveSync("../../src/web/tasks/model", import.meta.dir)}`);
 
-const NOW = 1_800_000_000_000;
 const R = "Claude";
-const MIN = 60_000;
-
-const step = (o: Partial<TaskStepDto> & Pick<TaskStepDto, "id" | "kind">): TaskStepDto => ({
-  part: null,
-  ord: o.id,
-  run: null,
-  state: "ok",
-  attempt: 1,
-  item: null,
-  detail: stepDetail.parse({}),
-  startedAt: NOW - 5 * MIN,
-  endedAt: NOW - 4 * MIN,
-  ...o,
-});
-
-const part = (o: Partial<TaskPartDto> = {}): TaskPartDto => ({
-  id: 7,
-  ord: 1,
-  kind: "single",
-  title: "Trim spaces in user names",
-  branch: "feature/ABC-12-trim-spaces-in-user-names",
-  baseBranch: "main",
-  pr: null,
-  remotePr: null,
-  state: "implementing",
-  head: "a".repeat(40),
-  pushed: null,
-  lines: 80,
-  usage: null,
-  prState: null,
-  waiting: [],
-  build: null,
-  keys: [],
-  start: null,
-  after: null,
-  adopted: false,
-  specDir: null,
-  bases: [],
-  lower: null,
-  gate: null,
-  wait: null,
-  blocked: null,
-  instructRun: null,
-  comments: null,
-  ci: null,
-  descriptionStale: null,
-  ...o,
-});
 
 const question = (o: Partial<TaskQuestionDto> = {}): TaskQuestionDto => ({
   id: 1,
@@ -233,107 +185,6 @@ const question = (o: Partial<TaskQuestionDto> = {}): TaskQuestionDto => ({
   ...o,
 });
 
-function task(o: Partial<TaskDto> = {}): TaskDto {
-  return {
-    id: 1,
-    project: "PROJ",
-    repo: "repo",
-    key: "ABC-12",
-    title: "Trim spaces in user names",
-    state: "interview",
-    size: null,
-    blocked: null,
-    queued: 0,
-    version: 3,
-    updatedAt: NOW,
-    closedAt: null,
-    closedFrom: null,
-    progress: {
-      planReady: false,
-      checking: false,
-      part: 0,
-      parts: 0,
-      waits: [],
-      working: false,
-      merged: false,
-      building: [],
-      held: 0,
-      checklist: 0,
-      spec: null,
-    },
-    interview: null,
-    plan: null,
-    strip: { steps: ["Questions", "Plan", "Build", "Done"], current: 0 },
-    originPr: 5,
-    profile: "general",
-    workflow: null,
-    note: null,
-    titleFormat: "{key}: {title}",
-    stoppedFrom: null,
-    sizeBy: null,
-    targetBranch: "main",
-    baseCommit: null,
-    specDir: "specs/ABC-12/",
-    specBranch: null,
-    estimate: null,
-    settings: {},
-    docs: null,
-    parts: [],
-    repos: [],
-    prs: [],
-    questions: [],
-    advice: [],
-    sorts: [],
-    assumptions: [],
-    steps: [],
-    createdAt: NOW - 30 * MIN,
-    reviewers: [],
-    points: [],
-    working: false,
-    attachments: [],
-    files: [],
-    bases: [],
-    needsBase: null,
-    canInstruct: false,
-    canUndoUpdate: false,
-    canSetup: false,
-    canChecks: false,
-    subtasks: null,
-    issueStatus: null,
-    shell: { mode: "allowlist", allow: [], bashTimeoutSec: 600, warned: false, checks: 0 },
-    allowAsk: null,
-    commandAsk: null,
-    commandFind: { run: null, ask: null, last: null },
-    capabilities: [],
-    external: [],
-    commands: [],
-    ...o,
-  };
-}
-
-const PLAN: NonNullable<TaskDto["plan"]> = {
-  proposed: "small",
-  minimum: "small",
-  rules: [],
-  budget: 400,
-  missing: 0,
-  base: "b".repeat(40),
-  commands: [
-    { id: "new-1", name: "test", kind: "test", argv: ["bun", "test"], timeoutSec: 600, saved: false, unused: false, local: "runs" },
-  ],
-  warning: true,
-  approved: false,
-  maxOpen: null,
-  starts: [],
-  notes: [],
-  adding: false,
-  contracts: [],
-  risks: [],
-  checks: [],
-  check: null,
-  allow: [],
-  shellWarning: true,
-};
 const ESTIMATE: NonNullable<TaskDto["estimate"]> = { parts: 1, lines: 80, files: 1, modules: [], db: false, api: false, unknowns: [] };
 
 const view = (t: TaskDto) => taskView(t, { runner: R, forge: "Bitbucket", now: NOW });
@@ -1572,7 +1423,7 @@ describe("the branch picks of the plan screen (spec.md sections 6.16.1 to 6.16.4
 describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
   const row = (o: Partial<TaskRowDto>): TaskRowDto => {
     const { interview: _i, plan: _p, ...r } = task();
-    return { ...r, ...o } as TaskRowDto;
+    return { ...r, ...o };
   };
   const progress = (o: Partial<TaskRowDto["progress"]>): TaskRowDto["progress"] => ({
     planReady: false,
@@ -1865,29 +1716,6 @@ const REPOS: TaskRepoDto[] = [
   }),
   repoRow({ id: 5, role: "added", repo: "old", access: "none", baseBranch: null, proposal: "skipped" }),
 ];
-const prRow = (o: Partial<TaskPrDto> & Pick<TaskPrDto, "taskRepo" | "repo">): TaskPrDto => ({
-  id: o.taskRepo === 1 ? null : 50 + o.taskRepo,
-  part: 7,
-  role: o.taskRepo === 1 ? "main" : "submodule",
-  project: "PROJ",
-  path: o.taskRepo === 1 ? null : o.repo,
-  branch: "feature/ABC-12-trim-spaces-in-user-names",
-  baseBranch: "main",
-  head: "a".repeat(40),
-  pushed: null,
-  files: 2,
-  lines: 30,
-  pr: null,
-  remotePr: null,
-  state: "changed",
-  error: null,
-  running: null,
-  pointer: null,
-  waits: null,
-  reviewers: ["anna"],
-  build: null,
-  ...o,
-});
 const LIB = prRow({ taskRepo: 2, repo: "lib" });
 const MAIN = prRow({ taskRepo: 1, repo: "repo" });
 const opened = (r: TaskPrDto, remotePr: number): TaskPrDto => ({
@@ -2368,23 +2196,13 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       { kind: "push", label: "Push to feature/ABC-13-flush" },
     ]);
     // build-record.md section 15.6: with several PRs, the replies of each PR go with the push.
-    const on = (pr: number, repo: string) => ({
-      pr,
-      project: "PROJ",
-      repo,
-      prId: pr,
-      head: null,
-      sort: null,
-      talks: [],
-      groups: [
-        {
-          key: `${pr}:t9`,
-          n: 1,
-          threads: [{ thread: 9, state: "ready", draft: { body: "Fixed.", payload: {} } }],
-        },
-      ] as unknown as PartCommentsDto["groups"],
-      fresh: [],
-    });
+    const on = (pr: number, repo: string) =>
+      prComments({
+        pr,
+        repo,
+        prId: pr,
+        groups: [{ key: `${pr}:t9`, n: 1, threads: [thread(9, { state: "ready", draft: draft({ body: "Fixed." }) })] }],
+      });
     const several = { ...pushed, comments: [on(4, "lib"), on(5, "app")] };
     const post = subtaskView(subTask([p12(), several]), several, SUB_OPTS);
     expect([post.status, post.primary?.label]).toEqual([
@@ -2520,7 +2338,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25.6, 
 
   test("the Tasks row names the waiting reasons", () => {
     const { interview: _i, plan: _p, ...r } = both();
-    expect(rowStatus(r as TaskRowDto)).toEqual({ text: "Needs you: a question, and 1 more", needsYou: true });
+    expect(rowStatus(r)).toEqual({ text: "Needs you: a question, and 1 more", needsYou: true });
   });
 });
 
@@ -3988,27 +3806,9 @@ describe("the files from the runner in the Log", () => {
 describe("AC-B398: the PR comment rows of a task PR", () => {
   const rows = tellRows();
   type Thread = PartCommentsDto["groups"][number]["threads"][number];
-  const row = (thread: number, judgement: Thread["judgement"], o: Partial<Thread> = {}): Thread => ({
-    thread,
-    judgement,
-    last: thread,
-    state: "choose",
-    post: null,
-    back: null,
-    backReason: null,
-    objection: null,
-    comment: null,
-    place: "src/a.ts:3",
-    verdict: null,
-    proof: null,
-    at: null,
-    basis: null,
-    plan: null,
-    change: null,
-    draft: { id: thread, revision: 0, status: "new", body: "A reply.", payload: {} } as Thread["draft"],
-    ...o,
-  });
-  const noText = { status: "new", body: " ", payload: {} } as Thread["draft"];
+  const row = (id: number, judgement: Thread["judgement"], o: Partial<Thread> = {}) =>
+    thread(id, { judgement, draft: draft({ id }), ...o });
+  const noText = draft({ body: " " });
   // Final replies: "Fixed in", edited, or accepted drafts.
   const finals = (n: number, from = 300) =>
     Array.from({ length: n }, (_, i) => ({ key: `9:t${from + i}`, n: 10 + i, threads: [row(from + i, null, { state: "ready" })] }));
@@ -4020,18 +3820,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   ];
   const of8 = groups.map((g) => ({ ...g, key: `8:${g.n}` }));
   const ids = (n: number) => Array.from({ length: n }, (_, i) => 200 + i);
-  const onPr = (c: Partial<PartCommentsDto> = {}): PartCommentsDto => ({
-    pr: 5,
-    project: "PROJ",
-    repo: "app",
-    prId: 7,
-    head: "a".repeat(40),
-    sort: null,
-    talks: [],
-    groups: [],
-    fresh: [],
-    ...c,
-  });
+  const onPr = (c: Partial<PartCommentsDto> = {}) => prComments({ head: "a".repeat(40), ...c });
   const withC = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => ({
     ...rows.open,
     parts: [part({ ...PR_PART, ...o, comments: [onPr(c)] })],
@@ -4107,7 +3896,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const g = { key: "9:1", n: 1, threads: [row(1, "valid")] };
     expect(choiceOf(g)).toBe("fix");
     expect(choiceOf(g, { "9:1": null })).toBeNull();
-    const c = [{ pr: 5, groups: [g], fresh: [] }] as unknown as PartCommentsDto[];
+    const c = [prComments({ groups: [g] })];
     expect(fixThreads(c)).toHaveLength(1);
     expect(fixThreads(c, { "9:1": null })).toEqual([]);
     expect(replyPosts(c, { "9:1": null })).toEqual([]);
@@ -4164,7 +3953,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       {
         key: "9:t111",
         n: 10,
-        threads: [row(111, null, { state: "ready", draft: { ...noText, payload: { resolveTick: true } } as Thread["draft"] })],
+        threads: [row(111, null, { state: "ready", draft: draft({ body: " ", payload: { resolveTick: true } }) })],
       },
       ...finals(1),
     ]);
@@ -4177,7 +3966,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
 
   // task-comments.md section 3.2: the server answers a newer message only with a text, and one refusal stops every reply of the confirm.
   test("a draft without text on a thread with a newer message, an old post, and a failed resolve never join the replies", () => {
-    const tick = { ...noText, payload: { resolveTick: true } } as Thread["draft"];
+    const tick = draft({ body: " ", payload: { resolveTick: true } });
     const post = { id: 4, body: "Old text.", error: "HTTP 500", unknown: false };
     const list = sortedPr([
       { key: "9:t101", n: 1, threads: [row(101, "invalid", { state: "again", draft: tick })] },
@@ -4409,7 +4198,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       ids(n).map((id, i) => ({
         key: `9:t${id}`,
         n: i + 1,
-        threads: [row(id, null, { state: "ready", draft: { status, body: "Fixed.", payload: {} } as Thread["draft"] })],
+        threads: [row(id, null, { state: "ready", draft: draft({ status, body: "Fixed." }) })],
       }));
     const LINES: [state: string, t: TaskDto, line: string | null][] = [
       [
@@ -5281,7 +5070,7 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
           spec,
           ...o,
         },
-      } as TaskRowDto);
+      });
     };
     expect(row("implementing")).toEqual({ text: "Working on the plan", needsYou: false });
     expect(row("pr_open")).toEqual({ text: "Waiting for a review of the plan", needsYou: false });
