@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type Profile, profileRevision } from "../../src/server/review/catalog";
+import { namingOf } from "./cases";
 import {
   BOOTSTRAP,
   EVIDENCE_LABELS,
@@ -441,6 +442,8 @@ export function refusal(a: EvalResult, b: EvalResult, byCase = false): string | 
     return `A and B ran different fixtures of ${changed} common case${changed === 1 ? "" : "s"}. Run both on one build of the local set.`;
   if (!byCase && (a.fingerprint ?? null) !== (b.fingerprint ?? null))
     return `A and B ran different case sets: fingerprint ${a.fingerprint?.slice(0, 12) ?? "none"} and ${b.fingerprint?.slice(0, 12) ?? "none"}. Run both on one build of the local set and with the same --cases.`;
+  if (namingOf(a) !== namingOf(b))
+    return `A and B gave the reviewer different case names: naming ${namingOf(a)} and ${namingOf(b)}. Old names can show the kind of a case. Run both with one naming.`;
   if ((a.tolerance ?? 0) !== (b.tolerance ?? 0))
     return `A and B use different tolerances: ${a.tolerance ?? 0} and ${b.tolerance ?? 0} lines. Re-score one with bun run eval:rescore --tolerance.`;
   return null;

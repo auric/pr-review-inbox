@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { buildRepo, loadCases, SETS } from "../../scripts/eval/cases";
+import { buildRepo, loadCases, NAMING, SETS } from "../../scripts/eval/cases";
+import { refusal } from "../../scripts/eval/compare";
 import { callsDir, resumeRefusal } from "../../scripts/eval/run";
 import type { CaseRun, EvalResult } from "../../scripts/eval/score";
 import { claudeStream } from "../support/review-fixture";
@@ -25,7 +26,7 @@ afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 3 }));
 async function bun(args: string[]) {
   const p = Bun.spawn([process.execPath, "--preload", NO_REAL, ...args], {
     cwd: ROOT,
-    env: { ...process.env, REVIEW_LOOP_DATA_DIR: join(TMP, "data") },
+    env: { ...process.env, REVIEW_LOOP_DATA_DIR: join(TMP, "data"), REVIEW_LOOP_EVAL_SEEDS: "seeds", npm_lifecycle_event: "eval" },
     stdout: "pipe",
     stderr: "pipe",
     timeout: SLOW,
@@ -248,6 +249,61 @@ describe("eval --resume with the fake CLI", () => {
         "Refused: --resume: the saved result ran model claude-opus-5-5, but this run ran claude-haiku-5-5. The file keeps the saved runs.",
       );
       expect(read(other).runs).toHaveLength(1);
+    },
+    SLOW,
+  );
+});
+
+describe("the case names of a stored result", () => {
+  test(
+    "a result of the old names resumes with them and stays without naming, and its replay keeps them too",
+    async () => {
+      const dir = join(TMP, "old-names");
+      mkdirSync(dir);
+      const s = scenario("old-names");
+      const args = ["--set", "probe", "--cases", TASK, "--runner", process.execPath, FAKE, s];
+      const run = async (out: string, more: string[] = []) => {
+        const r = await bun([RUN, ...more, ...(out.endsWith(".json") ? ["--resume", out] : ["--out", out]), ...args]);
+        expect([r.code, r.stderr]).toEqual([0, ""]);
+        return out.endsWith(".json") ? out : join(out, readdirSync(out).find((f) => f.endsWith(".json")) as string);
+      };
+      const calls = () =>
+        readFileSync(join(TMP, "old-names-calls.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as { argv: string[]; cwd: string; env: Record<string, string> })
+          .filter((x) => x.argv.includes("-p"));
+      const cwds = () => calls().map((x) => x.cwd);
+      // cases.ts naming 1 keeps these variables, as before the neutral names. Naming 2 hides them.
+      const evalEnv = () => calls().map((x) => [x.env.REVIEW_LOOP_EVAL_SEEDS, x.env.npm_lifecycle_event]);
+      const file = await run(join(dir, "out"));
+      const { naming, ...rest } = read(file);
+      expect(naming).toBe(NAMING);
+      expect(cwds().filter((c) => c.includes(TASK) || c.includes("rl-eval-"))).toEqual([]);
+      for (const e of evalEnv()) expect(e).toEqual([undefined, undefined]);
+
+      writeFileSync(file, JSON.stringify({ ...rest, cases: [], runs: [] }));
+      const before = cwds().length;
+      await run(file);
+      expect(read(file).naming).toBeUndefined();
+      expect(read(file).runs).toMatchObject([{ status: "completed", error: null }]);
+      const replayed = await run(join(dir, "replay"), ["--replay-find", file]);
+      expect(read(replayed).naming).toBeUndefined();
+      expect(read(replayed).runs).toMatchObject([{ status: "completed", error: null }]);
+      const old = cwds().slice(before);
+      expect(old).toHaveLength(3);
+      for (const e of evalEnv().slice(before)) expect(e).toEqual(["seeds", "eval"]);
+      // Another --naming than the stored one is a mix.
+      for (const [flag, why] of [
+        ["--resume", "the saved result ran naming 1, but this run has 2."],
+        ["--replay-find", "the recording ran naming 1, but this run has naming 2."],
+      ] as const) {
+        const mix = await bun([RUN, "--naming", "2", flag, file, "--out", join(dir, "mix"), ...args]);
+        expect([mix.code, mix.stderr.includes(why)]).toEqual([2, true]);
+      }
+      for (const c of old) expect(c).toMatch(new RegExp(`rl-eval-[^\\\\/]+[\\\\/]${TASK}-1-`));
+      // The two namings do not compare.
+      expect(refusal(read(file), { ...read(file), naming: NAMING })).toContain("naming 1 and 2");
     },
     SLOW,
   );

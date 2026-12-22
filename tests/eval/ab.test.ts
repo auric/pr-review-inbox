@@ -4,7 +4,7 @@
 // bun run eval:ab: the local set from a temp "live" data folder, read only, then baseline and candidate runs with the fake CLI.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
   runArgs,
   runFlags,
 } from "../../scripts/eval/ab";
+import { NAMING } from "../../scripts/eval/cases";
 import { callsDir, evalProfile, parseOptions } from "../../scripts/eval/run";
 import { type EvalResult, endedOnLimit, LIMIT_EXIT } from "../../scripts/eval/score";
 
@@ -223,6 +224,7 @@ function header(mode: "review" | "rereview", side: "baseline" | "candidate", o =
     set: "local",
     tolerance: 3,
     fingerprint: "f".repeat(64),
+    naming: NAMING,
     ...(mode === "rereview" && { rereview: true }),
     repeat: 1,
     cases: [],
@@ -240,6 +242,8 @@ describe("eval:ab --baseline checks", () => {
     expect(refused({ requested: { ...(a.requested as NonNullable<EvalResult["requested"]>), tasksOverlay: "0123456789ab" } })).toBe(
       "Refused: the stored review baseline ran with the task overlay 0123456789ab, but a baseline runs the stored task rows.",
     );
+    // The candidate takes the names of the baseline, so an old baseline still counts.
+    expect(refused({ naming: undefined })).toBeNull();
     expect(reuseRefusal("review", a, opts(), "e".repeat(64))).toContain(
       "ran case set ffffffffffff, but the set now has fingerprint eeeeeeeeeeee",
     );
@@ -861,6 +865,32 @@ describe("eval:ab end to end with the fake CLI", () => {
       // Same base profile, same effort: the candidate adds only variants and modules.
       expect(r.stdout).not.toContain("A and B used different profiles");
       expect(readdirSync(again).sort()).toEqual([FLAGS_FILE, "review-candidate"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "the candidate takes the names of an old baseline, stored or resumed, and the table compares them",
+    async () => {
+      expect(firstRun).toBeGreaterThan(0);
+      const res = join(TMP, "results-old-names");
+      cpSync(results, res, { recursive: true });
+      rmSync(join(res, "review-candidate"), { recursive: true });
+      const at = (d: string) => join(d, readdirSync(d).find((x) => x.endsWith(".json")) as string);
+      const read = (f: string) => JSON.parse(readFileSync(f, "utf8")) as EvalResult;
+      const base = at(join(res, "review-baseline"));
+      expect(read(base).naming).toBe(NAMING);
+      writeFileSync(base, JSON.stringify({ ...read(base), naming: undefined }));
+      const other = join(TMP, "results-old-stored");
+      for (const [to, args] of [
+        [res, ["--results", res, "--candidate-effort", "low", "--resume"]],
+        [other, ["--results", other, "--baseline", res]],
+      ] as const) {
+        const r = await run([...args]);
+        expect([r.code, r.stderr]).toEqual([0, ""]);
+        expect(r.stdout).toContain("== Review cases: 1 cases x 1 ==");
+        expect(read(at(join(to, "review-candidate"))).naming).toBeUndefined();
+      }
     },
     SLOW,
   );

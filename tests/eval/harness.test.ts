@@ -658,7 +658,7 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(calls.some((x) => x.argv.includes("--bare"))).toBe(false);
       const stdin = runs[0]?.stdin ?? "";
       expect(stdin).toContain("- ./context/task.md holds the text of the linked tasks");
-      expect(stdin).toContain("- Task IDs from the pull request fields: EVAL-1 (branch)");
+      expect(stdin).toContain("- Task IDs from the pull request fields: APP-1 (branch)");
       expect(stdin).toContain(c.instructions ?? "no instructions in the case");
 
       const cmp = await bun([COMPARE, file, file]);
@@ -1408,7 +1408,8 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
     async () => {
       const [c] = loadCases("probe-obl-criterion-deferred", SETS.probe);
       if (!c) throw new Error("The case probe-obl-criterion-deferred is missing.");
-      const repo = await buildRepo(c, temp("repo"));
+      // Naming 1: the label and re-score tools build the commits of a result with the old names.
+      const repo = await buildRepo(c, temp("repo"), 1);
       expect([repo.base, repo.head]).toEqual(["3dea3d52b9ae35f29d3eb47dc9efe6dfda0f25e3", "bb323f6520d9a4ba0e13e9ccb0cdad8a032af7c4"]);
       const ref = (name: string) => git(["--git-dir", repo.url, "rev-parse", "--verify", "-q", name], { env: repo.env }).catch(() => "");
       expect(await ref("refs/heads/parent")).toBe("");
@@ -1418,7 +1419,22 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
       const [sub] = await fakeRun(c.id, ["--variants", "submodules"]);
       // A probe case has no note.md, so --notes changes no byte.
       const [notes] = await fakeRun(c.id, ["--notes"]);
-      for (const x of [plain, variant, sub, notes]) {
+      const pins = {
+        stdin: "d6a4ba69babe4a7ec079298fcd1ac62c1006b8dca0ac3e657ae0f05f73e08956",
+        prContext: "1176489b713b9c8edb1873a0428960ff4d9de17a543379c437206605c25236ff",
+        pr: "c1ff1987e95a10ee4309506a2bbd27ab39c470f78080166b2c1f611b84e9a838",
+        // A prompt change of catalog.ts changes this pin.
+        agents: "26d79267f825fb89532da6ad8ec4e9904c58973676171b4efe9b7490949f20a0",
+      };
+      // --naming 1 gives the bytes of the harness before the neutral names.
+      const oldPins = {
+        ...pins,
+        stdin: "8146d0b96eed6e046b8708d996584e1c5e80b5a1471185849442b93a9a842d56",
+        prContext: "c2a6d3d041135f89ac1b4127f72cea904a9cd796f5d4cecd7d2e178a070a119a",
+        pr: "bb514415e70b2ac1c35a280b5af825236a885ac1a438060cb2d9499d637a8110",
+      };
+      const [old] = await fakeRun(c.id, ["--naming", "1"]);
+      for (const [x, want] of [...[plain, variant, sub, notes].map((y) => [y, pins] as const), [old, oldPins] as const]) {
         if (!x) throw new Error("No finder call.");
         // task.md holds the fetch time, so it is left out.
         expect({
@@ -1426,13 +1442,7 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
           prContext: sha(x.context["pr-context.md"] ?? ""),
           pr: sha(x.context["pr.md"] ?? ""),
           agents: sha(JSON.stringify(x.agents)),
-        }).toEqual({
-          stdin: "8146d0b96eed6e046b8708d996584e1c5e80b5a1471185849442b93a9a842d56",
-          prContext: "c2a6d3d041135f89ac1b4127f72cea904a9cd796f5d4cecd7d2e178a070a119a",
-          pr: "bb514415e70b2ac1c35a280b5af825236a885ac1a438060cb2d9499d637a8110",
-          // A prompt change of catalog.ts changes this pin.
-          agents: "26d79267f825fb89532da6ad8ec4e9904c58973676171b4efe9b7490949f20a0",
-        });
+        }).toEqual(want);
         expect(prompt(x)).not.toContain("stacked");
         expect(parentBase(x)).toBeUndefined();
         expect(Object.keys(x.context)).not.toContain("submodules.md");
@@ -1458,12 +1468,12 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
 
       const [stacked] = await fakeRun(c.id, ["--variants", "stack"]);
       const file = stacked?.context["pr-context.md"] ?? "";
-      expect(file).toContain(`- Source: feature/eval at ${repo.head.slice(0, 7)}. Target: parent at ${repo.base.slice(0, 7)}.`);
+      expect(file).toContain(`- Source: feature/change at ${repo.head.slice(0, 7)}. Target: parent at ${repo.base.slice(0, 7)}.`);
       expect(file).toContain(
         [
           "## Stacked pull requests",
           "",
-          '### Parent #2 "Add parseQuota for quota settings" by Eval Author, open',
+          '### Parent #2 "Add parseQuota for quota settings" by Author, open',
           `- Source: parent at ${repo.base.slice(0, 7)}. Target: main.`,
           "- Changed paths (1): src/config/quota.ts.",
         ].join("\n"),
@@ -1502,7 +1512,7 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
       const [stacked] = await fakeRun(c.id, ["--variants", "stack"]);
       expect(stacked?.context["pr-context.md"]).toContain(
         [
-          '### Parent #2 "Move the order SQL into src/db/queries.ts" by Eval Author, open',
+          '### Parent #2 "Move the order SQL into src/db/queries.ts" by Author, open',
           `- Source: parent at ${repo.base.slice(0, 7)}. Target: main.`,
           "- Changed paths (3): src/account/page.ts, src/db/queries.ts, src/orders/store.ts.",
         ].join("\n"),
@@ -1529,10 +1539,12 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
           // Each call holds the stdin, every context file, the agents, and the MCP arguments.
           if (stackIds.includes(c.id)) expect({ id: c.id, leak: JSON.stringify(x).includes(c.title) }).toEqual({ id: c.id, leak: false });
           const task = x.context["task.md"];
-          if (c.id === "probe-stack-child-fills") expect(task).toContain("## Task EVAL-1: Add a rate limit to the public API\n");
-          // The pin comes from the harness before taskSummary.
+          if (c.id === "probe-stack-child-fills") expect(task).toContain("## Task APP-1: Add a rate limit to the public API\n");
+          // The pin comes from the harness before taskSummary, with the task key of naming 1.
           if (c.id === "probe-obl-criterion-deferred")
-            expect(sha(fetched(task ?? ""))).toBe("afa70b1c70f1bf6dc8114192ffc11f506a048d434279c315bd749e1b40a1cb04");
+            expect(sha(fetched(task ?? "").replaceAll("APP-1", "EVAL-1"))).toBe(
+              "afa70b1c70f1bf6dc8114192ffc11f506a048d434279c315bd749e1b40a1cb04",
+            );
         }
       }
     },
@@ -1568,8 +1580,8 @@ describe("stacked probe cases with the fake CLI (WP-SK3)", () => {
       const files = calls.map((x) => x.context["pr-context.md"] ?? "");
       for (const f of files) expect(f).toContain("## Stacked pull requests");
       const [fills, relies, unreached] = calls;
-      expect(files[0]).toContain('### Child #3 "Add the Retry-After header" by Eval Author, open');
-      expect(files[0]).toContain("- Source: feature/eval-child-1. Target: feature/eval, the source branch of this pull request.");
+      expect(files[0]).toContain('### Child #3 "Add the Retry-After header" by Author, open');
+      expect(files[0]).toContain("- Source: feature/change-child-1. Target: feature/change, the source branch of this pull request.");
       expect(files[0]).toContain("- Changed paths (2): src/api/limit.ts, src/api/server.ts.");
       expect(files[0]).not.toContain("### Parent");
       expect(files[0]).toContain("Target: main at");

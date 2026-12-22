@@ -630,7 +630,7 @@ describe("eval:local re-review cases", () => {
       expect(context?.["pr-context.md"]).toContain("### Thread 7 · general comment · started by reviewer-1 (another person)");
       expect(context?.["pr-context.md"]).not.toContain("quinn");
       // The reply of the PR author is the newest message of the thread of the posted finding.
-      expect(context?.["pr-context.md"]).toContain("- Newest message 8 by eval-author:\n\n    The author explains the posted finding.");
+      expect(context?.["pr-context.md"]).toContain("- Newest message 8 by author:\n\n    The author explains the posted finding.");
       for (const gone of ["After the run start.", "Another person in your thread."]) expect(context?.["pr-context.md"]).not.toContain(gone);
       const [file] = readdirSync(out).filter((f) => f.endsWith(".json"));
       const result = JSON.parse(readFileSync(join(out, file as string), "utf8")) as EvalResult;

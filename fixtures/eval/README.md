@@ -77,7 +77,7 @@ bun run eval:rescore eval-results/<baseline>.json --out eval-results/<baseline>-
 bun run eval:compare eval-results/<baseline>-rescored.json eval-results/<new>.json
 ```
 
-Each run uses the review pipeline of the app: a sanitized snapshot of a temp git repository, the auth route check, the scrubbed env, and no `--bare`. The harness serves the repository through the `gitRemote` option and keeps its data in a temp folder with memory secrets. No run reaches Bitbucket or your data folder.
+Each run uses the review pipeline of the app: a sanitized snapshot of a temp git repository, the auth route check, the scrubbed env, and no `--bare`. The harness serves the repository through the `gitRemote` option and keeps its data in a temp folder with memory secrets. No run reaches Bitbucket or your data folder. The reviewer sees neutral names with a hash of the case ID, not the ID. The result file records them as `naming: 2`. A result without `naming` ran with the case ID in the names. It does not compare with a run of naming 2. `--naming 1` gives a new run the old names, and `eval:measure` and `eval:ab` use the naming of their stored control or baseline.
 
 ## Compare a later run
 

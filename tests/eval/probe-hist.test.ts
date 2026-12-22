@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { buildRepo, type EvalCase, HISTORY_DIR, loadCases, SETS } from "../../scripts/eval/cases";
+import { buildRepo, caseNames, type EvalCase, HISTORY_DIR, loadCases, NAMING, SETS } from "../../scripts/eval/cases";
 import { mustFind } from "../../scripts/eval/score";
 import { git } from "../../src/server/review/git";
 import { createGitMcp, LINE_HISTORY_TOOL } from "../../src/server/review/git-mcp";
@@ -52,9 +52,10 @@ const messages = (c: EvalCase) => (c.history ?? []).map((h) => h.message);
 const secrets = (c: EvalCase) => messages(c).flatMap((m) => [...scanKeys(m, 3), ...m.split("\n").filter((l) => l.trim())]);
 
 type Repo = Awaited<ReturnType<typeof buildRepo>>;
+// Naming 1: the commit pins come from the builder before the neutral names.
 const built = new Map<string, Promise<Repo>>();
 const repoOf = (c: EvalCase) => {
-  const p = built.get(c.id) ?? buildRepo(c, temp(c.id));
+  const p = built.get(c.id) ?? buildRepo(c, temp(c.id), 1);
   built.set(c.id, p);
   return p;
 };
@@ -288,7 +289,7 @@ async function fakeRun(list: EvalCase[]) {
   for (const c of list) {
     expect(stdout).toContain(`${c.id} #1: completed`);
     expect(calls).toContain(c.pr.title);
-    expect(calls).toContain(c.id);
+    expect(calls).toContain(caseNames(c.id, NAMING).repo);
     const truth = [c.title, ...c.bugs.map((b) => b.note), ...c.traps.map((t) => t.why)];
     expect({ id: c.id, leaked: truth.filter((s) => calls.includes(s)) }).toEqual({ id: c.id, leaked: [] });
   }
@@ -518,7 +519,7 @@ describe("probe cases from before WP-LH6", () => {
     async () => {
       const now = await Promise.all(
         loadCases(PINS.map((p) => p.split(" ")[0]).join(","), SETS.probe).map(async (c) => {
-          const repo = await buildRepo(c, temp(c.id));
+          const repo = await buildRepo(c, temp(c.id), 1);
           const main = await out(repo, ["rev-parse", "refs/heads/main"]);
           const want = c.stack?.parent ? await out(repo, ["rev-parse", `${repo.base}^`]) : repo.base;
           expect({ id: c.id, main }).toEqual({ id: c.id, main: want });

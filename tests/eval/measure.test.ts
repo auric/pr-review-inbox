@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { setFingerprint } from "../../scripts/eval/cases";
+import { NAMING, setFingerprint } from "../../scripts/eval/cases";
 import {
   advance,
   armJudge,
@@ -127,6 +127,7 @@ function synth(list: string[], variants: string[], repeat: number, createdAt = n
   const known = list.every((id) => existsSync(join(nat.dir, "cases", id, "case.json")));
   return {
     format: 1,
+    naming: NAMING,
     createdAt,
     commit: "abc123",
     dirty: false,
@@ -1429,6 +1430,7 @@ describe("a stored control (--control and --extend)", () => {
       profile: { ...profile, revision: profileRevision(profile) } as unknown as EvalResult["profile"],
       volume: profile.volume ?? null,
       tolerance: LOCAL_TOLERANCE,
+      naming: NAMING,
       requested: {
         model: "opus",
         effort: "medium",
@@ -1540,11 +1542,22 @@ describe("a stored control (--control and --extend)", () => {
 
   test("the refusals: each setting of the stored control that differs, before any run and with a clear text", async () => {
     const base = ["--arms", "architecture@all"];
-    const refused = async (r: EvalResult, want: string, o: { more?: string[]; script?: Script; blocks?: number } = {}) => {
+    const refused = async (
+      r: EvalResult,
+      want: string,
+      o: { more?: string[]; script?: Script; blocks?: number; mix?: EvalResult } = {},
+    ) => {
       const results = folder("refused");
       const s = standIns({ like: stored(), ...o.script });
       const { code, text } = await capture(() =>
-        main(cmd(results, o.blocks ?? 2, [...(o.more ?? base), "--control", save("control", r)]), s.deps),
+        main(
+          cmd(results, o.blocks ?? 2, [
+            ...(o.more ?? base),
+            "--control",
+            (o.mix ? [o.mix, r] : [r]).map((x) => save("control", x)).join(","),
+          ]),
+          s.deps,
+        ),
       );
       expect(text).toContain(want);
       expect(code).toBe(2);
@@ -1575,6 +1588,10 @@ describe("a stored control (--control and --extend)", () => {
       stored(2, ids, { fingerprint: "f".repeat(64) }),
       "Refused: the stored control ran set fingerprint ffffffffffff, but this run has",
     );
+    await refused(stored(), "A and B gave the reviewer different case names: naming 1 and 2.", {
+      more: ["--arms", "architecture@all", "--control-range", "x"],
+      mix: stored(2, ids, { naming: undefined }),
+    });
     await refused(
       stored(2, ids, { requested: { ...(stored().requested as object), notes: true } as EvalResult["requested"] }),
       "ran requested notes true",
@@ -1677,11 +1694,13 @@ describe("a stored control (--control and --extend)", () => {
   test(
     "a replay arm and a rescore arm read the first stored file, repeat by repeat",
     async () => {
-      const first = save("control", stored());
-      const files = [first, save("more", stored(4, [ids[0] as string]))].join(",");
+      // A control of the old case names: these arms keep the names of the recording, so it still counts.
+      const old = { naming: undefined };
+      const first = save("control", stored(2, ids, old));
+      const files = [first, save("more", stored(4, [ids[0] as string], old))].join(",");
       const seen: unknown[] = [];
       const s = standIns({
-        like: stored(),
+        like: stored(2, ids, old),
         verdict: (c, v, cls, o) => {
           seen.push([cls, c.r.runs.length, v.r.runs.length, o.block?.control]);
           return DEPS.verdict(c, v, cls, o);
@@ -1802,6 +1821,8 @@ describe("a wave with the real run.ts and eval:label and the fake CLI", () => {
       expect(code).toBe(0);
       const control = fileIn(join(results, "control"));
       const replay = fileIn(join(results, "arm2-obligations"));
+      // A wave with its own control gives the neutral names.
+      expect([read(control).naming, read(replay).naming]).toEqual([NAMING, NAMING]);
       const spec = fileIn(join(results, "arm1-spec-focus"));
       for (const f of [control, replay, spec]) {
         const r = read(f);
@@ -1861,7 +1882,22 @@ describe("a stored control of a real run", () => {
     "the real run.ts and the fake CLI: its control result passes the check, --extend adds a file, and an arm runs against both",
     async () => {
       const control = folder("real-control");
-      const base = ["--set", "local", "--cases", ids.join(","), "--repeat", "1", "--model", "opus", "--effort", "medium", "--out", control];
+      const base = [
+        "--set",
+        "local",
+        "--cases",
+        ids.join(","),
+        "--repeat",
+        "1",
+        "--model",
+        "opus",
+        "--effort",
+        "medium",
+        "--naming",
+        "1",
+        "--out",
+        control,
+      ];
       expect((await capture(() => runMain([...base, "--ordinals", ...runner]))).code).toBe(0);
       // run.ts sets these for its own process.
       for (const [k, v] of savedEnv) if (k !== "REVIEW_LOOP_EVAL_LOCAL" && v === undefined) delete process.env[k];
@@ -1881,6 +1917,8 @@ describe("a stored control of a real run", () => {
         return file;
       };
       const f = clean(fileIn(control));
+      // A control of the old names: each new run takes them, and the verdict compares.
+      expect(read(f).naming).toBeUndefined();
       const counted = read(f).cases.filter((c) => c.bugs.length).length;
       expect(counted).toBeGreaterThan(0);
       const extra = folder("real-extend");
@@ -1893,6 +1931,10 @@ describe("a stored control of a real run", () => {
       const arm = await capture(() => main(cmd(results, 1, ["--arms", "spec-focus@all", "--control", `${f},${more}`]), deps));
       expect(arm.text).not.toContain("Refused");
       expect(arm.code).toBe(0);
+      expect(read(more).naming).toBeUndefined();
+      expect(read(fileIn(join(results, "arm1-spec-focus"))).naming).toBeUndefined();
+      const planned = cmd(folder("real-plan"), 1, ["--arms", "spec-focus@all", "--control", f]).slice(0, -runner.length);
+      expect((await capture(() => main(planned, deps))).text).toContain("Names: old, as in the control.");
       expect(arm.text).toContain(`Control: 3 repeats, ${ids.length + 2 * counted} runs`);
       expect(steps(results)).toEqual({ control: "final(done, block 1)", arm1: "final(not-measured, block 1)" });
       noCaseId(ext.text + arm.text);

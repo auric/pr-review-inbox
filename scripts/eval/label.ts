@@ -37,6 +37,7 @@ import {
   findCase,
   loadCase,
   localDir,
+  namingOf,
   rereviewDir,
   setDir,
   targetBranch,
@@ -625,7 +626,9 @@ async function caseRepo(r: EvalResult, c: EvalCaseInfo, ctx: Pick<Ctx, "tmp" | "
   const fx = r.set === "local" ? loadCase(join(r.rereview ? rereviewDir() : setDir("local"), c.id)) : findCase(c.id);
   // The messages name no case: main adds its ordinal, as the output of a local set holds no case ID.
   if (!fx) throw new Error("The case has no fixture now.");
-  const repo = fx.local ? await bundleRepo(fx.local, ctx.tmp, ctx.bundles) : await buildRepo(fx, mkdtempSync(join(ctx.tmp, "repo-")));
+  const repo = fx.local
+    ? await bundleRepo(fx.local, ctx.tmp, ctx.bundles)
+    : await buildRepo(fx, mkdtempSync(join(ctx.tmp, "repo-")), namingOf(r));
   if (repo.head !== c.head) throw new Error("The fixture head is not the head that the runs reviewed.");
   return { fx, repo };
 }

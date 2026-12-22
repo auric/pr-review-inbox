@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { removePathSync } from "../../src/server/remove";
 import { displayGroup, type VerifyVerdictName } from "../../src/shared/review";
-import { buildRepo, type EvalBug, type EvalExtra, type EvalTrap, findCase, rereviewDir, setDir, setFingerprint } from "./cases";
+import { buildRepo, type EvalBug, type EvalExtra, type EvalTrap, findCase, namingOf, rereviewDir, setDir, setFingerprint } from "./cases";
 import { readResult, suiteDelta, summaryText } from "./compare";
 import { type EvalResult, score, unscoped } from "./score";
 
@@ -124,7 +124,7 @@ async function currentTruth(r: EvalResult): Promise<Map<string, CaseTruth>> {
     for (const c of r.cases) {
       const fx = findCase(c.id);
       if (!fx) continue;
-      const repo = await buildRepo(fx, mkdtempSync(join(tmp, `${c.id}-`)));
+      const repo = await buildRepo(fx, mkdtempSync(join(tmp, `${c.id}-`)), namingOf(r));
       out.set(c.id, { head: repo.head, bugs: fx.bugs, traps: fx.traps, extras: fx.extras ?? [] });
     }
     return out;

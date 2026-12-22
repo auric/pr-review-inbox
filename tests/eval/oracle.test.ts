@@ -376,7 +376,7 @@ describe("eval:oracle with the fake CLI", () => {
     const local = join(dir, "local");
     const fx = findCase("probe-task-csv-quoting");
     if (!fx) throw new Error("The probe case is missing.");
-    const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")));
+    const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")), 1);
     const r = result(
       [
         info(

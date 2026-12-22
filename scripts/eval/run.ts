@@ -74,6 +74,8 @@ import { stubListTools } from "../../tests/support/review-fixture";
 import {
   buildRepo,
   bundleRepo,
+  type CaseNames,
+  caseNames,
   EVAL_AUTHOR,
   EVAL_USER,
   type EvalCase,
@@ -83,6 +85,8 @@ import {
   loadCases,
   localDir,
   mapSpot,
+  NAMING,
+  namingOf,
   PARENT_PATCH,
   pointRefs,
   rereviewDir,
@@ -117,14 +121,13 @@ const VOLUMES = ["quiet", "balanced", "thorough"] as const;
 const MAX_REPEAT = 10;
 // No request goes to this origin: the gitRemote option serves the repository.
 const BASE_URL = "https://bitbucket.example.invalid";
-const PROJECT = "EVAL";
-const TASK_KEY = "EVAL-1";
 const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
 export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_NAMES.join("|")}] [--cases all|id,id] [--rereview] [--profile general] [--profile-version ${PROFILES_VERSION}] [--modules security,api]
   [--volume balanced] [--model opus] [--effort ${EFFORTS.join("|")}] [--reviewer-effort ${EFFORTS.join("|")}] [--reviewer-mode ${REVIEWER_MODES.join("|")}] [--verifier ${VERIFIER_MODES.join("|")}] [--verifier-effort ${EFFORTS.join("|")}]
-  [--verifier-model sonnet] [--advisor off] [--verifier-advisor off] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
+  [--verifier-model sonnet] [--advisor off] [--verifier-advisor off] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--naming 1|2] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
 --jira-family turns on the profile option "Include the Jira parent and sub-tasks". --tasks-overlay seeds the task rows of eval:refetch-tasks in place of the stored rows of the local cases (Gate JC-A). It refuses --replay-find.
+--naming 1 gives the reviewer the old names, with the case ID in them. 2 is the default: neutral names. --resume and --replay-find take the naming of the stored result, and they refuse another --naming.
 --advisor off runs the whole review without the advisor of the profile. --verifier-advisor off runs only the check calls and the re-check call without it, so it can replay the finder (docs/plans/review-v2/advisor.md).
 --real runs the claude CLI on PATH. --runner runs the given CLI instead and must come last. Without both, the plan prints and the exit code is 2.
 --rereview runs the re-review cases of the set: each case seeds its earlier run, then runs a re-review as the app does.
@@ -173,6 +176,8 @@ export type Options = {
   notes: boolean;
   // jira-context.md Gate JC-A: the profile option jiraFamily, and the tasks-overlay.json file. null: the stored task rows.
   jiraFamily: boolean;
+  // cases.ts caseNames. null: no flag, so the naming of the stored result, or NAMING, applies.
+  naming: number | null;
   tasksOverlay: string | null;
   // docs/plans/review-v2/recheck-findings.md: the re-check phase on or off (ReviewJobsOptions.recheck). --recheck, --no-recheck, or
   // RECHECK_POSTED.
@@ -214,6 +219,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
         resume: { type: "string" },
         variants: { type: "string" },
         "jira-family": { type: "boolean", default: false },
+        naming: { type: "string" },
         "tasks-overlay": { type: "string" },
         rereview: { type: "boolean", default: false },
         notes: { type: "boolean", default: false },
@@ -233,6 +239,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
   }
   if (v.real && runner) return { error: "Pass --real or --runner, not both." };
   if (v.recheck && v["no-recheck"]) return { error: "Pass --recheck or --no-recheck, not both." };
+  if (v.naming !== undefined && v.naming !== "1" && v.naming !== "2") return { error: "--naming must be 1 or 2." };
   const set = v.set ?? "v1";
   if (!(SET_NAMES as readonly string[]).includes(set)) return { error: `--set must be one of ${SET_NAMES.join(", ")}.` };
   const repeat = Number(v.repeat);
@@ -299,6 +306,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
     rereview,
     notes: v.notes ?? false,
     jiraFamily: v["jira-family"] ?? false,
+    naming: v.naming === undefined ? null : Number(v.naming),
     tasksOverlay: v["tasks-overlay"] === undefined ? null : resolve(v["tasks-overlay"]),
     recheck: v.recheck ? true : v["no-recheck"] ? false : RECHECK_POSTED,
     ordinals: v.ordinals ?? false,
@@ -397,6 +405,8 @@ export function replayRefusal(rec: EvalResult, o: Options, profile: Profile): st
   if (!o.replayFind || !existsSync(callsDir(o.replayFind))) return `${it}: the result has no recorded calls.`;
   if (!!rec.rereview !== o.rereview) return `${it}: the recording ran the other mode.`;
   if (!!rec.requested?.notes !== o.notes) return `${it}: the recording ran ${o.notes ? "without" : "with"} --notes.`;
+  if (o.naming !== null && o.naming !== namingOf(rec))
+    return `${it}: the recording ran naming ${namingOf(rec)}, but this run has naming ${o.naming}.`;
   if ((rec.set ?? "v1") !== o.set) return `${it}: the recording ran set ${rec.set ?? "v1"}, but this run has set ${o.set}.`;
   if (o.repeat > rec.repeat) return `${it}: the recording has ${rec.repeat} repeats, but this run asks for ${o.repeat}.`;
   // thorough-review.md section 9: the recorder numbers a salvage call of "twice" in end order, so a replay can read the wrong call.
@@ -432,6 +442,7 @@ export function resumeRefusal(saved: EvalResult, now: EvalResult, ids: string[])
     ["runner", saved.runner, now.runner],
     ["set", saved.set ?? "v1", now.set ?? "v1"],
     ["set fingerprint", saved.fingerprint, now.fingerprint],
+    ["naming", namingOf(saved), namingOf(now)],
     ["mode", saved.rereview ? "re-review" : "review", now.rereview ? "re-review" : "review"],
     ["volume", saved.volume, now.volume],
     ["tolerance", saved.tolerance ?? 0, now.tolerance ?? 0],
@@ -612,7 +623,10 @@ function seedThreads(
   threads: EvalThreadComment[],
   offset: number,
   roots: Map<string, number>,
+  names: CaseNames,
 ) {
+  // The set stores EVAL_AUTHOR and EVAL_USER as the placeholders of the two people, in the author field and in the text.
+  const named = (s: string) => s.replaceAll(EVAL_AUTHOR, names.author).replaceAll(EVAL_USER, names.user);
   for (const c of threads) {
     const anchor =
       c.id !== c.root || c.path === undefined
@@ -652,8 +666,8 @@ function seedThreads(
       id: offset + c.id,
       parent: c.id === c.root && earlier === undefined ? null : root,
       root,
-      author: c.author,
-      text: c.text,
+      author: named(c.author),
+      text: named(c.text),
       anchor: anchor && JSON.stringify(anchor),
       resolved: c.resolved ? 1 : 0,
       at: c.at,
@@ -664,7 +678,7 @@ function seedThreads(
 
 // docs/plans/review-v2/recheck-findings.md section 4.1, as jobs.ts unanswered() applies it to the same rows: the posted earlier
 // findings whose seeded thread is open. The user wrote its live root and its newest live message. roots: seedEarlier.
-function unansweredRoots(db: Database, pr: number, roots: ReadonlyMap<number, string>): Set<string> {
+function unansweredRoots(db: Database, pr: number, roots: ReadonlyMap<number, string>, user: string): Set<string> {
   type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
   const rows = db.query(RUN_SQL.turns).all({ pr }) as Row[];
   const threads = byThread(rows.map((m): TurnMsg => ({ ...m, deleted: m.deleted === 1, threadResolved: m.threadResolved === 1 })));
@@ -672,8 +686,8 @@ function unansweredRoots(db: Database, pr: number, roots: ReadonlyMap<number, st
   for (const [root, id] of roots) {
     const msgs = threads.get(root) ?? [];
     const first = msgs.find((m) => m.id === root);
-    const mine = !!first && !first.deleted && isMe({ slug: first.authorSlug, login: first.authorLogin }, USER);
-    if (mine && threadTurn(msgs, USER, false) === "wait") out.add(id);
+    const mine = !!first && !first.deleted && isMe({ slug: first.authorSlug, login: first.authorLogin }, user);
+    if (mine && threadTurn(msgs, user, false) === "wait") out.add(id);
   }
   return out;
 }
@@ -737,6 +751,8 @@ type Context = {
   calls: string;
   // --replay-find: the callsDir of the recording, and the head of each recorded case by case ID.
   replay: { dir: string; heads: Map<string, string> } | null;
+  // cases.ts NAMING, or the naming of the result that the run continues or replays.
+  naming: number;
   // --tasks-overlay: the IssueContext JSON by task key, by "<case ID> <head>".
   overlay: Map<string, Record<string, string>>;
 };
@@ -805,19 +821,15 @@ function recorder(c: EvalCase, repeat: number, ctx: Context, missing: { name: st
   });
 }
 
-const USER = EVAL_USER;
-// The source branch of the PR row that runCase seeds.
-const SOURCE_BRANCH = "feature/eval";
-
 // docs/plans/review-v2/stacked-prs.md WP-SK3: the stack of a case for the stackReader of the variant "stack". The parent is PR 2 from
 // branch parent into main at parentHead, with the paths of parent.patch. The children are PRs 3 and up into the source branch.
-export function caseStack(c: EvalCase, parentHead: string): Stack | null {
+export function caseStack(c: EvalCase, parentHead: string, names = caseNames(c.id, NAMING)): Stack | null {
   if (!c.stack) return null;
   const pr = (prId: number, p: { title: string; description: string }, more: Partial<StackPr>): StackPr => ({
     prId,
     title: p.title,
     description: p.description,
-    author: "Eval Author",
+    author: names.authorName,
     mine: false,
     state: "OPEN",
     source: "",
@@ -840,7 +852,7 @@ export function caseStack(c: EvalCase, parentHead: string): Stack | null {
           }),
         ]
       : [],
-    children: children.map((x, i) => pr(3 + i, x, { source: `feature/eval-child-${i + 1}`, target: SOURCE_BRANCH, paths: x.paths })),
+    children: children.map((x, i) => pr(3 + i, x, { source: `${names.branch}-child-${i + 1}`, target: names.branch, paths: x.paths })),
     childrenLeft: 0,
     notes: [],
   };
@@ -876,12 +888,13 @@ async function runCase(
   repeat: number,
   ctx: Context,
 ): Promise<{ run: CaseRun; head: string; base: string; earlier?: EarlierInfo[] }> {
-  const root = mkdtempSync(join(ctx.tmp, `${c.id}-${repeat}-`));
+  const names = caseNames(c.id, ctx.naming);
+  const root = mkdtempSync(join(ctx.tmp, `${names.repo}-${repeat}-`));
   let base = "";
   let head = "";
   try {
     mkdirSync(join(root, "remote"));
-    const repo = c.local ? await bundleRepo(c.local, ctx.tmp, ctx.bundles) : await buildRepo(c, join(root, "remote"));
+    const repo = c.local ? await bundleRepo(c.local, ctx.tmp, ctx.bundles) : await buildRepo(c, join(root, "remote"), ctx.naming);
     base = repo.base;
     head = repo.head;
     const { since, sinceBase } = repo;
@@ -891,7 +904,7 @@ async function runCase(
       return { run: errorRun(c, repeat, "The recording has no run of this case at this head."), head, base };
     const before = rr ? await earlierAt(rr, rr.earlier) : undefined;
     const dir = join(root, "data");
-    writeConfig(dir, { baseUrl: BASE_URL, userSlug: USER, notifications: false, profiles: ctx.profiles });
+    writeConfig(dir, { baseUrl: BASE_URL, userSlug: names.user, notifications: false, profiles: ctx.profiles });
     const settings = createSettings({ dir, secrets: createSecrets(null), jiraSecrets: createSecrets(null, "jira-token") });
     const db = settings.db();
     if (!db) throw new Error("The temp database did not open.");
@@ -905,7 +918,7 @@ async function runCase(
       fetchConfig: [],
     };
     const missing: { name: string | null } = { name: null };
-    const stack = caseStack(c, base);
+    const stack = caseStack(c, base, names);
     const jobs = createReviewJobs({
       ...(stack && { stackReader: async () => stack }),
       ...("sub" in repo && repo.sub && caseSubmodule(repo.sub.url)),
@@ -925,7 +938,7 @@ async function runCase(
         await pointRefs(rr.url, rr.env, rr.sinceBase, rr.since);
         await syncCache({
           dataDir: dir,
-          pr: { ref: { project: PROJECT, repo: c.id, id: 1 }, sourceHead: rr.since, targetHead: rr.sinceBase },
+          pr: { ref: { project: names.project, repo: names.repo, id: 1 }, sourceHead: rr.since, targetHead: rr.sinceBase },
           remote,
         });
         await pointRefs(rr.url, rr.env, base, head);
@@ -934,25 +947,26 @@ async function runCase(
         .query(
           `INSERT INTO pull_request (project, repo, pr_id, title, description, author_slug, author_name, my_role, state, source_head,
             target_head, source_branch, target_branch, web_url, updated_date, on_dashboard, followed)
-          VALUES ($project, $repo, 1, $title, $description, $author, 'Eval Author', 'REVIEWER', 'OPEN', $head, $base, $source,
+          VALUES ($project, $repo, 1, $title, $description, $author, $name, 'REVIEWER', 'OPEN', $head, $base, $source,
             $target, $web, $now, 1, 1) RETURNING id`,
         )
         .get({
-          source: SOURCE_BRANCH,
+          source: names.branch,
           target: targetBranch(c),
-          project: PROJECT,
-          repo: c.id,
+          project: names.project,
+          repo: names.repo,
           title: c.pr.title,
           description: c.pr.description,
-          author: EVAL_AUTHOR,
+          author: names.author,
+          name: names.authorName,
           head,
           base,
-          web: `${BASE_URL}/projects/${PROJECT}/repos/${c.id}/pull-requests/1`,
+          web: `${BASE_URL}/projects/${names.project}/repos/${names.repo}/pull-requests/1`,
           now: Date.now(),
         }) as { id: number };
       if (c.task !== undefined) {
         const issue: IssueContext = {
-          key: TASK_KEY,
+          key: names.task,
           summary: c.taskSummary ?? c.title,
           status: "In Progress",
           description: c.task,
@@ -960,10 +974,10 @@ async function runCase(
           commentsTotal: 0,
           truncated: false,
         };
-        db.query("INSERT INTO pr_task (pr, key, source, url, ord) VALUES ($pr, $key, 'branch', NULL, 0)").run({ pr, key: TASK_KEY });
+        db.query("INSERT INTO pr_task (pr, key, source, url, ord) VALUES ($pr, $key, 'branch', NULL, 0)").run({ pr, key: names.task });
         db.query("INSERT INTO task_context (pr, key, source, json, fetched_at) VALUES ($pr, $key, 'jira', $json, $now)").run({
           pr,
-          key: TASK_KEY,
+          key: names.task,
           json: JSON.stringify(issue),
           now: Date.now(),
         });
@@ -988,12 +1002,12 @@ async function runCase(
           });
       }
       if (c.instructions !== undefined)
-        saveInstructionSettings(db, { project: PROJECT, repo: c.id }, { target: true, local: [], extra: c.instructions });
+        saveInstructionSettings(db, { project: names.project, repo: names.repo }, { target: true, local: [], extra: c.instructions });
       jobs.saveBrief(db, pr, { note: ctx.notes ? (c.note ?? "") : "", profile: ctx.profile });
-      const roots = rr ? seedEarlier(db, pr, ctx.profile, rr, rr.earlier, USER) : new Map<number, string>();
+      const roots = rr ? seedEarlier(db, pr, ctx.profile, rr, rr.earlier, names.user) : new Map<number, string>();
       const earlierRoots = new Map([...roots].map(([root, id]) => [id, root]));
-      seedThreads(db, pr, { head, base }, c.threads ?? [], rr ? rr.earlier.length : 0, earlierRoots);
-      const earlier = before && withTurns(before, unansweredRoots(db, pr, roots));
+      seedThreads(db, pr, { head, base }, c.threads ?? [], rr ? rr.earlier.length : 0, earlierRoots, names);
+      const earlier = before && withTurns(before, unansweredRoots(db, pr, roots, names.user));
       const started = rr ? jobs.rereview(db, pr) : jobs.review(db, pr);
       if (started.status !== 202) {
         const why = "error" in started ? started.error : "conflict" in started ? started.conflict.error : `status ${started.status}`;
@@ -1138,11 +1152,14 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   let replay: Context["replay"] = null;
+  // A resumed result and a replay keep the names of the stored runs, so all runs of a file, and an arm and its recording, have one input.
+  let naming = o.naming ?? NAMING;
   if (o.replayFind) {
     try {
       const rec = readResult(o.replayFind);
       const refused = replayRefusal(rec, o, p.profile);
       if (refused) throw new Error(refused);
+      naming = namingOf(rec);
       replay = { dir: callsDir(o.replayFind), heads: new Map(rec.cases.map((c) => [c.id, c.head])) };
     } catch (e) {
       console.error((e as Error).message);
@@ -1166,9 +1183,23 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  let saved: EvalResult | null = null;
+  if (o.resume) {
+    try {
+      saved = readResult(o.resume);
+    } catch (e) {
+      console.error(`--resume: ${(e as Error).message}`);
+      return 2;
+    }
+    if (!replay && o.naming === null) naming = namingOf(saved);
+  }
+
+  // claude.ts childEnv gives the environment to the CLI. These variables hold the folder of the set and the name of this script.
+  const hidden = naming < 2 ? [] : Object.entries(process.env).filter(([k]) => /^(REVIEW_LOOP_EVAL_|npm_lifecycle_)/i.test(k));
+  for (const [k] of hidden) delete process.env[k];
   // The run sets these before any app module reads them. A missed option then still lands in the temp folder, never in the
   // user's data folder or secret store.
-  const tmp = mkdtempSync(join(tmpdir(), "rl-eval-"));
+  const tmp = mkdtempSync(join(tmpdir(), naming < 2 ? "rl-eval-" : "pr-"));
   process.env.REVIEW_LOOP_DATA_DIR = tmp;
   process.env.REVIEW_LOOP_SECRETS = "memory";
   let jobs: ReviewJobs | null = null;
@@ -1225,6 +1256,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(o.set === "local" && {
         fingerprint: setFingerprint(cases.flatMap((c) => (c.local ? [{ id: c.id, hash: c.local.hash }] : []))),
       }),
+      ...(naming > 1 && { naming }),
       ...(o.rereview && { rereview: true }),
       repeat: o.repeat,
       cases: [],
@@ -1232,14 +1264,7 @@ export async function main(argv: string[]): Promise<number> {
     };
     let file = join(o.out, `${new Date().toISOString().replace(/[:.]/g, "-")}-${commit}.json`);
     let resumed = "";
-    if (o.resume) {
-      let saved: EvalResult;
-      try {
-        saved = readResult(o.resume);
-      } catch (e) {
-        console.error(`--resume: ${(e as Error).message}`);
-        return 2;
-      }
+    if (o.resume && saved) {
       const ids = cases.map((c) => c.id);
       // A4: when the saved runs record their model, the model that ran decides, so the --model value leaves the revision check too.
       const asRan = ranModels(saved).size
@@ -1305,6 +1330,7 @@ export async function main(argv: string[]): Promise<number> {
       notes: o.notes,
       calls: callsDir(file),
       replay,
+      naming,
       overlay,
     };
     console.log(
@@ -1371,6 +1397,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   } finally {
     process.off("SIGINT", onSigint);
+    Object.assign(process.env, Object.fromEntries(hidden));
     if (!o.keep) removePathSync(tmp);
     else console.log(`Kept the temp folders in ${tmp}.`);
   }

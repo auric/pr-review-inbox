@@ -5,10 +5,10 @@
 // set made here, the fake CLI, no network.
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
-import { type LocalCaseFile, loadCases, localCaseFile, setFingerprint } from "../../scripts/eval/cases";
+import { dirname, join, relative, resolve } from "node:path";
+import { caseNames, type LocalCaseFile, loadCases, localCaseFile, NAMING, setFingerprint } from "../../scripts/eval/cases";
 import { type Manifest, readFrozen, writeBundle } from "../../scripts/eval/local";
 import { ERROR_FILE, GIT_AT_ONCE, groupsOf, limited, main, PROBLEMS_FILE, sameContent } from "../../scripts/eval/mined";
 import { type EvalResult, mustFind, score } from "../../scripts/eval/score";
@@ -807,6 +807,32 @@ describe("build", () => {
       expect(stdout).toContain(`[1/1] ${id} #1: completed`);
       const [file] = readdirSync(join(dir, "out")).filter((f) => f.endsWith(".json"));
       const result = JSON.parse(readFileSync(join(dir, "out", file as string), "utf8")) as EvalResult;
+      // The result file keeps the case ID. Nothing that the reviewer gets holds it, or a word that names the kind of the set.
+      expect(id).toStartWith("mined-");
+      expect([result.naming, result.runs[0]?.case]).toEqual([NAMING, id]);
+      type Call = {
+        argv: string[];
+        env: Record<string, string>;
+        cwd: string;
+        stdin: string;
+        context: Record<string, string>;
+        mcp: unknown;
+      };
+      const calls = readFileSync(join(dir, "calls.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Call)
+        .filter((x) => x.argv.includes("-p"));
+      expect(calls.length).toBeGreaterThan(1);
+      const { repo } = caseNames(id, NAMING);
+      for (const x of calls) {
+        const at = (path: string) => relative(realpathSync.native(tmpdir()), path);
+        const got = [at(x.cwd), at(realpathSync.native(dirname(x.env.REVIEW_LOOP_DATA_DIR as string))), x.stdin, JSON.stringify(x.context)];
+        for (const text of got) expect(text).not.toMatch(/mined|eval|seed/i);
+        expect(JSON.stringify([x.stdin, x.context, x.mcp, x.env, x.cwd])).not.toContain(id);
+        expect(Object.keys(x.env).filter((k) => /^(REVIEW_LOOP_EVAL_|npm_lifecycle_)/i.test(k))).toEqual([]);
+        expect(x.cwd).toContain(repo);
+      }
       const s = score(result).suite;
       expect(result.runs[0]?.items.map((i) => i.line)).toEqual([30, 50]);
       expect([s.recall?.mean, s.precision?.mean, s.noise?.mean, s.extras?.mean]).toEqual([1, 1, 0, 1]);

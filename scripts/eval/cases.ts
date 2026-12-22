@@ -119,6 +119,33 @@ const rereviewBlock = z.object({ earlier: z.array(evalEarlier).min(1) });
 // The user and the PR author of the PR row that run.ts seeds. local.ts gives the people of a thread placeholders that differ from both.
 export const EVAL_USER = "eval-reviewer";
 export const EVAL_AUTHOR = "eval-author";
+// The version of the names that a review run can read (EvalResult.naming). 1: the case ID and "eval" words. 2: neutral names with a hash
+// of the case ID, because a case ID such as mined-<n> tells the reviewer that the case holds a known bug.
+export const NAMING = 2;
+export const namingOf = (r: { naming?: number }) => r.naming ?? 1;
+export const caseNames = (id: string, naming: number) =>
+  naming < 2
+    ? {
+        project: "EVAL",
+        repo: id,
+        task: "EVAL-1",
+        branch: "feature/eval",
+        user: EVAL_USER,
+        author: EVAL_AUTHOR,
+        authorName: "Eval Author",
+        authorEmail: "eval@example.invalid",
+      }
+    : {
+        project: "APP",
+        repo: `app-${createHash("sha256").update(id).digest("hex").slice(0, 8)}`,
+        task: "APP-1",
+        branch: "feature/change",
+        user: "reviewer",
+        author: "author",
+        authorName: "Author",
+        authorEmail: "author@example.invalid",
+      };
+export type CaseNames = ReturnType<typeof caseNames>;
 // A comment of a PR thread at the reviewed head (local.ts caseThreads, docs/plans/review-v2/review-ideas.md idea 2). id: a case-local
 // number. root: the id of the root comment, equal to id for a root. author: EVAL_AUTHOR or reviewer-<n>, never a real name.
 // at: created time in ms. path, side, lines: the place of an inline root at the reviewed head. A file comment has a path only.
@@ -390,14 +417,14 @@ export function findCase(id: string): EvalCase | null {
 }
 
 // A fixed identity and date, so a case gives the same commits on each run.
-const AUTHOR = {
-  GIT_AUTHOR_NAME: "Eval Author",
-  GIT_AUTHOR_EMAIL: "eval@example.invalid",
+const identity = (n: CaseNames) => ({
+  GIT_AUTHOR_NAME: n.authorName,
+  GIT_AUTHOR_EMAIL: n.authorEmail,
   GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
-  GIT_COMMITTER_NAME: "Eval Author",
-  GIT_COMMITTER_EMAIL: "eval@example.invalid",
+  GIT_COMMITTER_NAME: n.authorName,
+  GIT_COMMITTER_EMAIL: n.authorEmail,
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
-};
+});
 
 // A bare repository in root: main holds the base commit, feature and refs/pull-requests/1/from hold base plus head.patch.
 // The git config is isolated, so no user filter or hook changes the files. A re-review fixture also makes the earlier head (base plus
@@ -406,11 +433,15 @@ const AUTHOR = {
 // target of the PR, and main keeps the base commit. A submodule fixture also makes the bare repository sub.git, whose main holds the head
 // of sub/base plus sub/head.patch. The base commit gets .gitmodules and the gitlink at the submodule base, and the head moves the gitlink.
 // A history fixture also makes one commit per history patch on top of the base/ commit, each with its message. Then base/ is the oldest
-// commit, and main is the last history commit.
-export async function buildRepo(c: Pick<EvalCase, "base" | "dir" | "pr" | "rereview" | "stack" | "submodule" | "history">, root: string) {
+// commit, and main is the last history commit. naming: the commit author depends on it, so a build for a stored result needs its naming.
+export async function buildRepo(
+  c: Pick<EvalCase, "base" | "dir" | "pr" | "rereview" | "stack" | "submodule" | "history">,
+  root: string,
+  naming = NAMING,
+) {
   const empty = join(root, "empty.gitconfig");
   writeFileSync(empty, "");
-  const env = { ...gitEnv(empty), ...AUTHOR, GIT_INDEX_FILE: join(root, "eval.index") };
+  const env = { ...gitEnv(empty), ...identity(caseNames("", naming)), GIT_INDEX_FILE: join(root, "eval.index") };
   const bare = async (name: string, index: string) => {
     const at = join(root, name);
     const e = { ...env, GIT_INDEX_FILE: join(root, index) };

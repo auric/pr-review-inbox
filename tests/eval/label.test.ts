@@ -675,7 +675,7 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       const local = join(dir, "local");
       const fx = findCase("probe-task-csv-quoting");
       if (!fx) throw new Error("The probe case is missing.");
-      const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")));
+      const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")), 1);
       const result = {
         format: 1,
         createdAt: "2026-12-01T00:00:00.000Z",
@@ -786,7 +786,7 @@ describe("eval:label with the fake CLI (E3, E4)", () => {
       const local = join(dir, "local");
       const fx = findCase("probe-task-csv-quoting");
       if (!fx) throw new Error("The probe case is missing.");
-      const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")));
+      const repo = await buildRepo(fx, mkdtempSync(join(dir, "repo-")), 1);
       const result: EvalResult = {
         format: 1,
         createdAt: "2026-11-14T00:00:00.000Z",

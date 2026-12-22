@@ -20,7 +20,7 @@ import { aiJsonSchema, parseCut } from "../../src/shared/caps";
 import { oneLine } from "../../src/shared/consult";
 import { EFFORTS, type Effort } from "../../src/shared/dto";
 import { severities } from "../../src/shared/review";
-import { buildRepo, bundleRepo, type EvalCase, findCase, loadCase, localDir, setDir } from "./cases";
+import { buildRepo, bundleRepo, type EvalCase, findCase, loadCase, localDir, namingOf, setDir } from "./cases";
 import { readResult } from "./compare";
 import { call, caseWorkspace, itemHash, labelKey, labelsRoot, matchCase, openStore } from "./label";
 import { ignored, isInside, seededSet } from "./local";
@@ -581,7 +581,7 @@ export async function main(argv: string[]): Promise<number> {
       if (have) return have;
       const fx = r.set === "local" ? loadCase(join(setDir("local"), c.id)) : findCase(c.id);
       if (!fx) throw new Error("The case has no fixture now.");
-      const repo = fx.local ? await bundleRepo(fx.local, tmp, bundles) : await buildRepo(fx, mkdtempSync(join(tmp, "repo-")));
+      const repo = fx.local ? await bundleRepo(fx.local, tmp, bundles) : await buildRepo(fx, mkdtempSync(join(tmp, "repo-")), namingOf(r));
       if (repo.head !== c.head) throw new Error("The fixture head is not the head that the runs reviewed.");
       let v: View = { repo, fx, info: c, items: null, seeds: seedPlaces(c) };
       if (seedStore) {

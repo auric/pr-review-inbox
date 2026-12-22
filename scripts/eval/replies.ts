@@ -199,7 +199,7 @@ async function runCase(
   });
   try {
     mkdirSync(join(root, "remote"));
-    const repo = await buildRepo(c, join(root, "remote"));
+    const repo = await buildRepo(c, join(root, "remote"), 1);
     const dir = join(root, "data");
     writeConfig(dir, { baseUrl: BASE_URL, userSlug: ME, notifications: false, profiles: o.profiles as never });
     const settings = createSettings({ dir, secrets: createSecrets(null), jiraSecrets: createSecrets(null, "jira-token") });

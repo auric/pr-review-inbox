@@ -271,6 +271,8 @@ export type EvalResult = {
   tolerance?: number;
   // Local set only: setFingerprint of the cases that ran.
   fingerprint?: string;
+  // The version of the names that the runs could read (cases.ts NAMING). Absent: 1.
+  naming?: number;
   // --rereview: each case ran as a re-review after its seeded earlier run. Absent: false.
   rereview?: boolean;
   // eval:rescore --fold-refuted moved each refuted item of main to fold. Absent: false.

@@ -16,7 +16,7 @@ import { parseDiff } from "../../src/server/review/diffmap";
 import { git } from "../../src/server/review/git";
 import { diffArgs } from "../../src/server/review/workspace";
 import { EFFORTS, REVIEWER_MODES, VERIFIER_MODES } from "../../src/shared/dto";
-import { bundleRepo, type EvalCase, loadCases, localDir, seedsDir, setDir, setFingerprint } from "./cases";
+import { bundleRepo, type EvalCase, loadCases, localDir, namingOf, seedsDir, setDir, setFingerprint } from "./cases";
 import { compareText, readResult, refusal, suiteDelta } from "./compare";
 import { main as buildMain, type Manifest, seededSet } from "./local";
 import { callsDir, checkoutState, evalProfile, finderChange, parseOptions, main as runMain } from "./run";
@@ -250,6 +250,7 @@ function shipped() {
 
 // The eval runner arguments of one run. The candidate adds its variants and modules to the shipped profile. cases: the --large cases.
 // replay: the baseline result whose recorded finder calls the candidate replays. resume: the cut result that the run continues.
+// naming: the names of the baseline (cases.ts caseNames), so both sides have one input.
 export function runArgs(
   mode: Mode,
   side: "baseline" | "candidate",
@@ -258,6 +259,7 @@ export function runArgs(
   cases: string[] = [],
   replay?: string,
   resume?: string,
+  naming?: number,
 ): string[] {
   const cand = side === "candidate";
   const repeat = (cand ? o.candidateRepeat : null) ?? o.repeat;
@@ -280,6 +282,7 @@ export function runArgs(
   if (cand && o.tasksOverlay !== null) args.push("--tasks-overlay", o.tasksOverlay);
   if (cand && replay) args.push("--replay-find", replay);
   if (resume) args.push("--resume", resume);
+  if (naming !== undefined) args.push("--naming", String(naming));
   args.push("--ordinals");
   if (out) args.push("--out", out);
   args.push(...(o.runner ? ["--runner", ...o.runner] : ["--real"]));
@@ -556,7 +559,8 @@ export async function main(argv: string[]): Promise<number> {
       const out = join(results, `${mode}-${side}`);
       console.log(`\n--- ${mode} ${side} ---`);
       const replay = o.replay ? (stored.get(mode)?.origin ?? files[0]) : undefined;
-      const code = await runMain(runArgs(mode, side, o, out, cases(mode), replay, resumed.get(`${mode}-${side}`)));
+      const naming = side === "candidate" ? namingOf(readResult(files[0] as string)) : undefined;
+      const code = await runMain(runArgs(mode, side, o, out, cases(mode), replay, resumed.get(`${mode}-${side}`), naming));
       const file = existsSync(out) ? readdirSync(out).find((f) => f.endsWith(".json")) : undefined;
       if (code !== 0 || !file) console.error(`The ${mode} ${side} run failed with exit code ${code}.`);
       // 2: run.ts refused the run before its first case run, for example a --resume refusal.

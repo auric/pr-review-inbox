@@ -16,7 +16,7 @@ import { createClaudeRunner } from "../../src/server/review/claude";
 import { git, gitEnv } from "../../src/server/review/git";
 import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { EFFORTS, type Effort, modelName, VARIANTS } from "../../src/shared/dto";
-import { type EvalCase, loadCases, localDir, setDir, setFingerprint } from "./cases";
+import { type EvalCase, loadCases, localDir, NAMING, namingOf, setDir, setFingerprint } from "./cases";
 import { onlyCases, readResult } from "./compare";
 import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles, scoped } from "./label";
 import { localRefusal, rescore, showUnsure } from "./rescore";
@@ -549,6 +549,8 @@ export function levelOf(arms: readonly { swaps?: readonly Swap[] }[], k: number,
 
 // The control runs of an earlier wave stand in for the control step of this one.
 const fixedControl = (w: Wave) => w.stored !== null && !w.extend;
+// The names that each run of the wave gives the reviewer (cases.ts caseNames): those of the stored control, so both sides have one input.
+const waveNaming = (w: Wave) => (w.stored ? namingOf(w.stored.pooled) : NAMING);
 // The recording that a replay or rescore arm reads.
 const controlFile = (w: Wave) => w.stored?.files[0] ?? fileOf(w, CONTROL);
 const runsOf = (w: Wave, part: string) => {
@@ -585,6 +587,7 @@ export function planText(w: Wave): string {
       : w.stored
         ? `Control: stored, ${many(w.stored.files.length, "file")} with ${many(w.stored.pooled.runs.length, "run")} of ${many(w.stored.pooled.cases.length, "case")}. No new control run. The CLI must be ${cliVersions(w.stored.pooled).join(", ")}.`
         : `Control: the shipped profile without a variant, ${many(w.control.length, "case")}.`,
+    `Names: ${waveNaming(w) < 2 ? "old" : "neutral"}${w.stored ? ", as in the control" : ""}.`,
     ...w.arms.map(
       (a) =>
         `Arm ${a.part.slice(3)} ${a.name}: class ${a.cls}, goal ${a.goal}${a.slice ? ` on slice ${a.slice}` : ""}${a.optional ? ", optional switch without a cost limit" : ""}, ${many(a.ids.length, "case")}${a.cls === "rescore" ? ", no run (eval:rescore --show-unsure of the control)" : ""}${a.variants.length ? "" : `, swap arm ${a.swaps.length ? `with swaps ${swapText(a.swaps)}` : "without a swap"}${a.cls === "replay" ? ", replays the finder calls of the control" : ""}`}.`,
@@ -890,6 +893,7 @@ function runArgs(w: Wave, part: string, b: number, file: string | null): string[
     // run.ts recorder: repeat b replays <case>-<b>-<k>.json, so the control must have run repeat b first.
     ...(a?.cls === "replay" && control ? ["--replay-find", control] : []),
     ...(file ? ["--resume", file] : ["--out", join(w.results, dirOf(w, part))]),
+    ...["--naming", String(waveNaming(w))],
     "--ordinals",
     ...(w.runner ? ["--runner", ...w.runner] : ["--real"]),
   ];
