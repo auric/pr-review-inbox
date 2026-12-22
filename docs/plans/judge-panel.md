@@ -101,7 +101,7 @@ The Tell Claude rows come from docs/plans/judge-feedback.md section 4.7.
 
 ## 5. Live progress view
 
-- One component, `ChainProgress`. It shows on top of Verdicts and, with the panel closed, as the Judge part of the bottom bar. It replaces "Fix: checking…" for a chain fix step.
+- One component, `ChainProgress`. It shows on top of Verdicts and, with the panel closed, as the Judge part of the bottom bar. It replaces "Fix: checking…" for a chain fix step. The bar shows no Apply while the panel is open.
 - Row 1: `StepStrip` (src/web/tasks/StepStrip.tsx:10), "Judge › Second pass › Propose fixes". Second pass shows only when it runs or ran.
 - Row 2, `role="status"`: `chainText` (judge.ts:64-72). It changes one time per step.
 - Row 3, outside the live region: "N tool calls · N agents · m:ss" from `runLine` (model.ts:295-298) and `Elapsed` (RunLine.tsx:56). "Now: tool target" comes from the newest running event (src/shared/run-log.ts:27-34).

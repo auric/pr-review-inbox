@@ -8,7 +8,7 @@ Changed on 2026-12-22 by ui-polish-design.md sections 1 to 3: the section order 
 
 - Inputs: user feedback of 2026-10-14 (items 1-8 and "Panels"), docs/plans/fix-ux.md (Option A and the user decisions), the session-consult design notes (not in the repo yet), BRIEF.md:69 and :237, `src/web` at efd8f8c.
 - Tokens: prototype/v3 through `src/web/index.css`, because the app uses them. `prototype/index.html` is the older spec, and its tokens do not match the app.
-- Hue rule stays: `--turn` marks only "your turn". `--err` marks only errors and Blocker. `--pen` marks links and focus. `--warn` marks only what a review did not do: "Not checked", "Incomplete", and dropped findings. `--major` marks only Major findings. The tokens exist in index.css.
+- Hue rule stays: `--turn` marks only "your turn". `--err` marks only errors and Blocker. `--pen` marks links and focus. `--warn` marks only what a review did not do: "Not checked", "Incomplete", and dropped findings. `--warn` also marks a proof that the app did not find. `--major` marks only Major findings. The tokens exist in index.css.
 - Names: the prototype says "the server" and "the assistant". The app takes the names from GET /api/meta (`tests/ui/names.test.ts`).
 
 ## 1. Problems (audit)

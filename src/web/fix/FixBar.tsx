@@ -77,7 +77,7 @@ export type FixUi = {
   button: (at: LeadAttrs) => ReactNode;
   // The count of that button: the reviewer comments without a current verdict.
   need: number;
-  // A finished fix run has ticked edits, so the bar has Apply.
+  // The bar has Apply: a finished fix run has ticked edits, and the Judge comments sheet is closed.
   ready: boolean;
   // The fix card of each thread, keyed by thread ID.
   cards: ReadonlyMap<number, ReactNode>;
@@ -663,6 +663,8 @@ export function useFix(
     const s = selection(list ?? [], f, ticks, rework, out);
     return s.edits.length ? [{ f, s }] : [];
   });
+  // The open panel has its own Apply, so the Apply parts of the bar wait until it closes (docs/plans/ui-polish-design.md section 6).
+  const applies = sheet === null ? free : [];
   // The folder of this PR: the worktree of the clone with the source branch, else the clone.
   const prClone = useClone(pr.id, author && free.length > 0).data;
   const folder = prClone?.problems.some((p) => p.kind === "missing") ? undefined : prClone?.path;
@@ -722,7 +724,7 @@ export function useFix(
     ) : null;
   const bar = (at: LeadAttrs) =>
     author &&
-    (judgeBar !== null || runningRun !== null || free.length > 0) && (
+    (judgeBar !== null || runningRun !== null || applies.length > 0) && (
       <>
         {judgeBar}
         {runningRun !== null && (
@@ -736,7 +738,7 @@ export function useFix(
             </Button>
           </span>
         )}
-        {free.map(({ f, s }, i) => (
+        {applies.map(({ f, s }, i) => (
           <span key={f.run.id} data-fixbar className={part}>
             <span className="inline-flex items-center gap-1.5 text-ink-2">
               <Wrench aria-hidden className={icon} />
@@ -981,7 +983,7 @@ export function useFix(
         </Hint>
       ),
     need: need.size,
-    ready: author && free.length > 0,
+    ready: author && applies.length > 0,
     cards,
     findingCards,
     bar,

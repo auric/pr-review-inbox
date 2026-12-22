@@ -11,6 +11,8 @@
 - Pull request: Ask and Explain show only their icon in a page narrower than 1100 px. In the one-pane layout, Review is in More while another button is the main button.
 - Inbox: a row no longer repeats the task key in the title when the line above shows it.
 - Judge comments: the bottom bar now applies only the edits of comments whose choice is Fix, as the panel does. Before, it also took the edits of comments on Push back or Reply only.
+- Judge comments: while the panel is open, the bottom bar shows no Apply, because the panel has its own. The Apply of the bar comes back when you close the panel.
+- Judge comments: "Proof not found" is now a warning in color with a warning icon, also in the answer of your session and in the Task view.
 - Judge comments: your choices (Fix, Push back, Reply only) now stay after a switch to another pull request and after a reload.
 - Unread marks: a message that shows only for a moment, for example while the page loads, now stays unread.
 - Review runs: a click on a finished review now goes to its findings. A click on the notification of a finished review does the same.

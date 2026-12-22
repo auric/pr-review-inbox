@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The verdict word and the proof line of a judged comment. The Verdicts screen and the Task view share them.
-import { CircleAlert, CircleCheck } from "lucide-react";
+// The verdict word and the proof line of a judged comment. The Verdicts screen, the session answer, and the Task view share them.
+import { CircleCheck, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { type ProofState, VERDICT, type Verdict } from "../../shared/outcome";
 
@@ -26,8 +26,8 @@ export function ProofLine({ r }: { r: { proof: ProofState; at: string | null } }
       </code>
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1 font-medium text-ink-2">
-      <CircleAlert aria-hidden className="size-[13px] shrink-0" />
+    <span className="inline-flex items-center gap-1 font-semibold text-warn">
+      <TriangleAlert aria-hidden className="size-[13px] shrink-0" />
       Proof not found
     </span>
   );

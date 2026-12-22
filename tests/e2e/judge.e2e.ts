@@ -172,6 +172,15 @@ test("one click judges both reviewer comments and proposes the valid fix; Accept
     .press("Enter");
   await expect(row(page, LOOP)).toContainText("The PR takes the lock per entry on purpose");
 
+  // The panel has its own Apply, so the bar has none while the panel is open. It comes back after Close.
+  const barApply = page.locator("[data-fixbar]").getByRole("button", { name: /^Apply / });
+  await expect(barApply).toHaveCount(0);
+  await sheet(page).getByRole("button", { name: "Close", exact: true }).last().click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(barApply).toHaveText("Apply 1 edit from 1 comment");
+  await page.locator("#fix-btn").click();
+  await expect(barApply).toHaveCount(0);
+
   // Accept takes the push-back draft. It goes to Ready to post. Nothing posts.
   const accept = sheet(page).getByRole("button", { name: "Accept 1 reply" });
   await accept.click();
@@ -687,11 +696,15 @@ test("the bottom bar takes only the edits of Fix rows; the choice stays after a 
   await control("claude", { stream: "tree", replies: VERDICTS, fix: FIX });
   await judge(page, true);
   const apply = page.locator("[data-fixbar]").getByRole("button", { name: "Apply 1 edit from 1 comment" });
+  // The bar shows its Apply only with the panel closed.
+  await page.keyboard.press("Escape");
   await expect(apply).toBeVisible();
+  await page.locator("#fix-btn").click();
   await row(page, LOCK).getByRole("button", { name: "Reply only" }).click();
-  await expect(apply).toHaveCount(0);
   await expect(sheet(page).getByRole("button", { name: /^Apply \d/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  await expect(apply).toHaveCount(0);
 
   await page.locator("[data-row]").filter({ hasNotText: TITLE }).first().click();
   await expect(page.locator("section[aria-label='Details'] h1")).not.toHaveText(TITLE);
@@ -701,9 +714,9 @@ test("the bottom bar takes only the edits of Fix rows; the choice stays after a 
   await page.reload();
   await page.locator("#fix-btn").click();
   await expect(pressed(page, LOCK)).toHaveText("Reply only");
-  await expect(apply).toHaveCount(0);
 
   await row(page, LOCK).getByRole("button", { name: "Fix", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(apply).toBeVisible();
   expect(await writes()).toEqual([]);
 });

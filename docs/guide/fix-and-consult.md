@@ -29,7 +29,7 @@ The thread button "Fix" (key `f`) opens the same sheet with only that thread tic
 Each row shows the author, the place, the comment, the verdict, and the reason. The arrow before the author opens the full comment, the reply draft, and the count of proposed edits.
 
 - Verdicts: Valid, Partly valid, Not valid, Already done, Out of scope, Needs your decision, and Question.
-- When the verdict cites the code, the app looks for the quote in the file at the head commit. The row shows "Quote found at path:line" or "Proof not found". A found quote proves only that the text exists, not that the argument is right.
+- When the verdict cites the code, the app looks for the quote in the file at the head commit. The row shows "Quote found at path:line" or the warning "Proof not found". A found quote proves only that the text exists, not that the argument is right.
 - Default choice: Fix for Valid and Partly valid, and Reply only for Question. Push back is the default only for a verdict that refuses a fix and has a found quote. A row with "Proof not found" or "Needs your decision" has no default.
 
 ![The Verdicts screen with a found quote, a missing proof, and a proposed fix](../screenshots/judge-verdicts.webp)
@@ -45,6 +45,7 @@ The batch buttons:
 - "Propose fixes for K" starts one fix run for the Fix rows without edits.
 - "Apply K fixes…" opens the Apply dialog. It commits the edits of the Fix rows into your clone in one commit.
 - The bottom bar follows the same choices: "Apply N edits" leaves out the edits of a comment on Push back, on Reply only, without a choice, or out of date.
+- The bottom bar shows no Apply while the sheet is open, because the sheet has its own. Edits of findings and of your session also wait. Close the sheet (Esc), and "Apply N edits" comes back.
 - Your choices stay when you switch to another pull request or reload the page. A new message from another person in a thread clears the choice of that thread.
 - "Accept K replies" accepts the reply drafts of the Push back and Reply only rows. They go to Ready to post.
 

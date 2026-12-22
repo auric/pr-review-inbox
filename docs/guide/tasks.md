@@ -386,7 +386,7 @@ When colleagues comment on the pull request of a task, the view tells you. An ex
 5. Accept or edit the drafts in the pull request as usual.
 6. Click "Push and post 2 replies". One confirm shows the branch and each reply. The app pushes first, then posts the replies.
 
-- Each comment shows Claude's verdict, with the same words as [Judge comments](fix-and-consult.md). A line below shows "Quote found at" with the file and line, or "Proof not found".
+- Each comment shows Claude's verdict, with the same words as [Judge comments](fix-and-consult.md). A line below shows "Quote found at" with the file and line, or the warning "Proof not found".
 - When a verdict rests on the plan, your answers, or the task text, a line shows the source and the quote. "Quote not found" means that the app did not find that quote in the text that Claude got.
 - Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". Each push-back gets Claude's reason as its draft.
 - A "Fixed in" reply waits until Bitbucket shows its commit.

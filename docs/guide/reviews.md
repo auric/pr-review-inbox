@@ -32,7 +32,7 @@ The header of a pull request has one filled button, the main button. It names yo
 | Drafts, questions, or reply drafts wait for your decision | "Check N drafts" (`2`). It goes to the first one. |
 | Accepted drafts can post | "Post to Bitbucket" (`p`). It opens the confirm. |
 | A review runs | None |
-| Your pull request has proposed edits with a tick | "Apply N edits" |
+| Your pull request has proposed edits with a tick, and the Judge comments sheet is closed | "Apply N edits" |
 | Your pull request has reviewer comments without a current verdict | "Judge comments · N" (`F`) |
 | New commits came after your last review | "Review changes since" (`c`) |
 | Everything else | "Review" (`r`) |

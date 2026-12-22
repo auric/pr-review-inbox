@@ -40,6 +40,7 @@ import type { PrRow } from "../../shared/dto";
 import { defaultChoice, VERDICT as JUDGED, proofState, sessionVerdict } from "../../shared/outcome";
 import { dialogKeys } from "../fix/CloneDialog";
 import { fixesKey } from "../fix/data";
+import { ProofLine } from "../fix/Judged";
 import { OVER_LIMIT, overLimit } from "../fix/judge";
 import type { FixTarget } from "../fix/model";
 import { useMeta } from "../meta";
@@ -291,7 +292,7 @@ function CopyBody({ pr, announce, onClose, finalFocus, onSession }: Body & { onS
 type RowPick = { on: (r: PlanRow) => boolean; set: (r: PlanRow, on: boolean) => void };
 
 // The verdict and the checked quote of a Judge comments row (judge-comments.md section 3).
-function JudgedCell({ r }: { r: PlanRow }) {
+export function JudgedCell({ r }: { r: PlanRow }) {
   if (!r.verdict) return <>–</>;
   const proof = proofState(r);
   return (
@@ -299,16 +300,7 @@ function JudgedCell({ r }: { r: PlanRow }) {
       {JUDGED[sessionVerdict(r.verdict, r.word)]}
       {proof && (
         <div className="text-xs font-normal whitespace-normal text-muted-foreground">
-          {proof === "found" && r.proof ? (
-            <>
-              Quote found at{" "}
-              <code translate="no" className="font-mono [overflow-wrap:anywhere]">
-                {r.proof.path}:{r.proof.line}
-              </code>
-            </>
-          ) : (
-            "Proof not found"
-          )}
+          <ProofLine r={{ proof, at: r.proof ? `${r.proof.path}:${r.proof.line}` : null }} />
         </div>
       )}
     </>

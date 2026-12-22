@@ -67,7 +67,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* prototype/v3/index.html:7-54. Hue rule: --turn marks only "your turn", --destructive (prototype --err) marks only errors, --pen marks links and focus. --major marks only Major findings. The primary action is an ink fill. */
+/* prototype/v3/index.html:7-54. Hue rule: --turn marks only "your turn", --destructive (prototype --err) marks only errors, --pen marks links and focus. --major marks only Major findings. --warn also marks a proof that the app did not find. The primary action is an ink fill. */
 :root {
   --frame: #dadee3;
   --pane-2: #edeff2;
