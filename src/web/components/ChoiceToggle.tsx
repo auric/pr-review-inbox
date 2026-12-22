@@ -13,9 +13,10 @@ const CHOICES: { value: Choice; label: string }[] = [
   { value: "reply", label: "Reply only" },
 ];
 
-// value null: no choice is pressed. clear: a click on the pressed choice clears it, else the choice stays.
+// choices: other labels, or fewer choices. value null: no choice is pressed. clear: a click on the pressed choice clears it, else the choice stays.
 export function ChoiceToggle(props: {
   value: Choice | null;
+  choices?: { value: Choice; label: string }[];
   onChange: (c: Choice | null) => void;
   labelledBy: string;
   disabled?: boolean;
@@ -36,7 +37,7 @@ export function ChoiceToggle(props: {
         if (c || props.clear) props.onChange(c ?? null);
       }}
     >
-      {CHOICES.map((c) => (
+      {(props.choices ?? CHOICES).map((c) => (
         <ToggleGroupItem
           key={c.value}
           value={c.value}

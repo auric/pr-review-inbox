@@ -894,6 +894,8 @@ export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 // kept no why and no cite (docs/plans/review-v2/build-record.md section 14).
 // build-record.md section 15: more holds the sorted runs of the other PRs of the part in the same send. pr of a thread or a verdict:
 // its PR; absent, the pr of the run. shown: the number of the thread in comments.md, when another PR of the run has the same thread ID.
+// task-comments.md section 3.7: objection: Claude found new proof against the fix, and citeFound checks its quote. anyway: the user saw an
+// objection and chose Fix anyway.
 export const instructComments = z.object({
   pr: z.number().int(),
   run: z.number().int(),
@@ -905,6 +907,7 @@ export const instructComments = z.object({
       group: z.number().int().nullable(),
       pr: z.number().int().optional(),
       shown: z.number().int().optional(),
+      anyway: z.boolean().optional(),
     }),
   ),
   verdicts: z
@@ -912,11 +915,12 @@ export const instructComments = z.object({
       z.object({
         thread: z.number().int(),
         pr: z.number().int().optional(),
-        verdict: z.enum(["fixed", "cannot", "pushback"]),
+        verdict: z.enum(["fixed", "cannot", "objection", "pushback"]),
         reason: z.string(),
         why: z.enum(PUSHBACK_WHYS).nullable().default(null),
         cite: z.string().default(""),
         citeFound: z.boolean().nullable().default(null),
+        quote: z.string().optional(),
       }),
     )
     .nullable()
@@ -1438,19 +1442,13 @@ const commandChangeItem = z.object({
   why: z.string().max(300),
 });
 
-const resultPoints = <const V extends readonly [string, ...string[]]>(verdicts: V) =>
-  z
-    .array(
-      z.object({
-        id: z.number().int().describe("The point number from ./context/failure.md."),
-        verdict: z.enum(verdicts),
-        why: z.enum(PUSHBACK_WHYS).nullable(),
-        reason: z.string().min(1).max(500),
-        cite: z.string().max(300).default(""),
-      }),
-    )
-    .max(MAX_FINDINGS)
-    .default([]);
+const resultPoint = z.object({
+  id: z.number().int().describe("The point number from ./context/failure.md."),
+  verdict: z.enum(["fixed", "pushback"]),
+  why: z.enum(PUSHBACK_WHYS).nullable(),
+  reason: z.string().min(1).max(500),
+  cite: z.string().max(300).default(""),
+});
 export const implementResult = z.object({
   summary: z.string().max(1000),
   done: z.boolean().describe("true only when the step is complete."),
@@ -1486,7 +1484,7 @@ export const implementResult = z.object({
   // part-session.md section 2.3: the task IDs that the run ticked in the tasks file, the verdict on each review point (pushback.md
   // section 6.23.2), and the cause of a red CI build (section 2.15).
   ticked: z.array(z.string().max(40)).max(30).default([]).describe("The task IDs that you ticked in this run."),
-  points: resultPoints(["fixed", "pushback"]),
+  points: z.array(resultPoint).max(MAX_FINDINGS).default([]),
   // "Description may be out of date": a comment run names a reviewer request about the PR title or description.
   descriptionAsk: z.string().max(300).default("").describe("A reviewer request about the PR title or description. Empty when none."),
   ci: z
@@ -1523,10 +1521,17 @@ export const implementResult = z.object({
 });
 // The result of a comment run. The schema for the CLI has no pushback, because the user chose Fix (task-comments.md section 3.6). The app
 // still reads one, and loop.ts judgeComments stores it as cannot.
-export const commentsResult = implementResult.extend({ points: resultPoints(["fixed", "cannot", "pushback"]) });
+const commentPoints = <const V extends readonly [string, ...string[]]>(verdicts: V) => {
+  const quote = z.string().max(500).optional().describe("Only for objection: the line at cite, copied verbatim.");
+  return z
+    .array(resultPoint.extend({ verdict: z.enum(verdicts), quote }))
+    .max(MAX_FINDINGS)
+    .default([]);
+};
+export const commentsResult = implementResult.extend({ points: commentPoints(["fixed", "cannot", "objection", "pushback"]) });
 export type ImplementResult = z.infer<typeof commentsResult>;
 export const implementJsonSchema = (comments = false): Record<string, unknown> =>
-  aiJsonSchema(comments ? implementResult.extend({ points: resultPoints(["fixed", "cannot"]) }) : implementResult);
+  aiJsonSchema(comments ? implementResult.extend({ points: commentPoints(["fixed", "cannot", "objection"]) }) : implementResult);
 
 // find-commands.md sections 2.3 and 2.4a: one change of a "Find the commands" run. The app checks each one (proposals.ts checkFound),
 // so the kind rules are no schema caps. null timeoutSec keeps the stored limit, or takes the default of the kind.

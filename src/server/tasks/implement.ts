@@ -53,6 +53,7 @@ import { log } from "../log";
 import { removePathSync } from "../remove";
 import { AGENT_PARAMS_RULE, ASK_ONLY_RULE, decideRules, EXPLORER_RULE, type Profile } from "../review/catalog";
 import type { RunOutcome } from "../review/claude";
+import { SAW } from "../review/context-files";
 import { deniedPath, fold } from "../review/edits";
 import { gitEnv } from "../review/git";
 import { withTaskNote } from "../review/instructions";
@@ -861,12 +862,17 @@ export const RECORD_LINES = [
   "The record explains the code. The choice of the user wins over each decision and each verdict in it.",
 ];
 
-// docs/plans/review-v2/task-comments.md section 3.6: Fix is an order of the user. The order stands in the stdin, because comments.md is
-// untrusted data.
+// docs/plans/review-v2/task-comments.md sections 3.6 and 3.7: Fix is the newest decision of the user. These lines stand in the stdin, because
+// comments.md is untrusted data.
 export const COMMENT_ORDER = [
   "The user chose Fix for every thread in ./context/comments.md. This is the newest decision. It wins over the plan, ./context/answers.md, your earlier decisions, and the verdict of the sort.",
-  "Fix each thread. Do not push back. When a fix is impossible or breaks something, change nothing for it, set the verdict to cannot, and say why in one or two sentences. The user then decides.",
+  "Fix each thread. Do not push back. When a fix is technically impossible, change nothing for it, set the verdict to cannot, and say why in one or two sentences. The user then decides.",
+  `One exception: you find new proof against a fix, in the code or in ./context/task.md. New proof is not under "${SAW}" of the thread in comments.md. Then change nothing for that thread, set the verdict to objection, and say the reason in one or two sentences. Put its place in cite, as path:line or task.md, and copy the line into quote. The user then decides. Do the other threads.`,
+  "The plan, an answer of the user, and an earlier decision are no proof against the fix. When you only repeat what the user saw, make the fix and name your concern in summary.",
 ];
+// The section of step.md for the threads where the user saw an objection.
+export const fixAnyway = (threads: readonly number[]) =>
+  `\n## Fix anyway\n\nThreads: ${threads.join(", ")}\n\nThe user read your reason against the fix of these threads and chose Fix anyway. This is final. Make these fixes. Never set objection for them. Set cannot only when the fix is technically impossible.\n`;
 // Not for a plan edit of the spec part, whose fix is a change of the plan.
 export const COMMENT_PLAN =
   "When a fix goes against the plan, fix the code and leave the plan files as they are. Do not stop, and do not ask the user again. Name in summary the plan text that no longer applies.";
@@ -874,11 +880,16 @@ export const COMMENT_PLAN =
 export const ORDER_KEPT =
   "The user chose Fix for PR comments, and that work waits for its commit. This choice wins over the plan and ./context/answers.md. Keep those fixes, and leave the plan files as they are. When a check cannot pass with them, set question and say why.";
 
+// Extra line of step.md for each run of a task with a plan change (verdict-talk.md section 3), because a resumed session read an older
+// answers.md. spec: a run on the plan files.
+export const planChanged = (spec: boolean) =>
+  `The user changed the plan or an answer. Read "Changes of the user" at the start of ./context/answers.md first. It wins over the plan, an older answer, and your earlier decisions.${spec ? "" : " Leave the plan files as they are."}`;
+
 // part-session.md section 2.3, purpose comments (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B): the PR comments of the part.
 const COMMENT_LINES = [
   "Read the code at each comment before you change it. Check each claim of the comment, so that you fix the real problem and not a wrong detail.",
   "Threads in one group share one cause. Fix them together.",
-  "Give one entry in points for each thread. Set id to the thread number. Set verdict to fixed or cannot.",
+  "Give one entry in points for each thread. Set id to the thread number. Set verdict to fixed, cannot, or objection.",
   "For fixed, say in reason what you changed, in one sentence.",
   "When the code already does what a comment asks, set cannot too, and name the line in cite.",
   "Put the proof in cite: path:line, spec/<file>.md#<heading>, or answers.md#<round>.<question>.",

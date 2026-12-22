@@ -4,6 +4,7 @@
 // docs/plans/review-v2/spec.md sections 6.2, 6.5, and 6.6 (WP-B2): the checks of the interview questions, the round rules, the
 // recommended answers, context/answers.md, and the agent and stdin lines of the interview, spec, and replan runs.
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   INTERVIEW_ANSWERS_RULE,
   INTERVIEW_RULES,
@@ -124,6 +125,43 @@ describe("answers (spec.md sections 6.11 and 6.12)", () => {
     expect(answerProblem(row(), {})).toBe("Question 7 needs a choice or a note.");
     expect(answerProblem(row({ kind: "text", options_json: "[]" }), { choice: 0 })).toBe("Question 7 takes text, not a choice.");
     expect(answerProblem(row({ kind: "text", options_json: "[]" }), { text: "" })).toBeNull();
+  });
+
+  // docs/plans/review-v2/verdict-talk.md section 3. The hash is of the file before the plan changes came.
+  test("answers.md of a task without a plan change is byte-equal to the old file, and a replaced answer of an earlier task has its mark", () => {
+    const OPTIONS = JSON.stringify([
+      { label: "Keep", detail: "Same." },
+      { label: "Drop", detail: "Less code." },
+    ]);
+    const of = (o: Partial<QuestionRow>) => row({ options_json: OPTIONS, blocking: 1, state: "answered", ...o });
+    const empty = JSON.stringify({ choice: null, text: "" });
+    const rows = [
+      of({ answer_json: JSON.stringify({ choice: 1, text: "Also log it." }) }),
+      of({ id: 8, ord: 1, kind: "text", options_json: "[]", answer_json: empty }),
+      of({ id: 9, ord: 2, blocking: 0, answer_json: empty }),
+      of({ id: 10, round: 2 }),
+    ];
+    const interview = { round: 2, summary: "Trim.", unknowns: ["Size."], done: true };
+    const old = [of({ id: 11, answer_json: JSON.stringify({ choice: 0, text: "" }) })];
+    const text = answersFile(rows, interview, { key: "ABC-1", rows: old, changes: [] }, [])?.text ?? "";
+    expect(createHash("sha256").update(text).digest("hex")).toBe("ee708bc04b0f866cc6ba28f990a939615e772c03fda9b7f032121de32b77e4f8");
+    const thread = { pr: 1, thread: 5, replyTo: 5, at: "PR #7, thread 5, general comment" };
+    const change = {
+      id: 12,
+      at: 0,
+      now: "New.",
+      source: "answers" as const,
+      quote: "Same.",
+      ask: 11,
+      threads: [thread],
+      item: null,
+      talk: true,
+    };
+    const marked = answersFile(rows, interview, { key: "ABC-1", rows: old, changes: [change] }, [])?.text ?? "";
+    // The plan of the other task is not here, so its change only marks the answer.
+    expect(marked).not.toContain("## Changes of the user");
+    expect(marked.replace("- Replaced on 1970-01-01. This answer does not apply. What applies now: New.\n", "")).toBe(text);
+    expect(marked).not.toBe(text);
   });
 
   test("answers.md: the summary, the unknowns, each answer by round; question text stays on one line; notes are indented", () => {

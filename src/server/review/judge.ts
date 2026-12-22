@@ -1646,7 +1646,9 @@ function parseReplies(out: unknown, proof: boolean, basis: boolean) {
 }
 
 type Cite = { path: string; line: number; quote: string };
-const longQuote = (quote: string) => quote.replace(/\s/g, "").length >= MIN_PROOF_CHARS;
+// A quote that is long enough to prove something, in the text.
+export const quoteHolds = (quote: string, text: string | undefined) =>
+  quote.replace(/\s/g, "").length >= MIN_PROOF_CHARS && citeHolds(quote, text);
 // docs/plans/judge-comments.md section 3: the app check of each proof, in list order. Only a repository file at the head counts. The
 // check reads it from the cache clone, as placeObligations reads a cite. A file of ./context holds comment text, so a comment could
 // prove itself with it. null: no proof.
@@ -1669,17 +1671,18 @@ export async function checkProofs(ws: Workspace, cites: readonly (Cite | null | 
       path: c.path,
       line: c.line,
       quote: c.quote,
-      found: path !== null && longQuote(c.quote) && citeHolds(c.quote, blobs?.newFiles.get(path)),
+      found: path !== null && quoteHolds(c.quote, blobs?.newFiles.get(path)),
     };
   });
 }
 
-const checkedBasis = (b: Omit<Basis, "found"> | null | undefined, task: string): Basis | null =>
-  b ? { source: b.source, quote: b.quote, found: longQuote(b.quote) && citeHolds(b.quote, task) } : null;
+// plan: the plan section of task.md with the answers, null for a run without it. A plan or an answer never rests on the text of the issue.
+const checkedBasis = (b: Omit<Basis, "found"> | null | undefined, task: string, plan: string | null): Basis | null =>
+  b ? { source: b.source, quote: b.quote, found: quoteHolds(b.quote, b.source === "task" ? task : (plan ?? undefined)) } : null;
 
 // proofs: the workspace of the run, for the proof check. A reply run always has it (probe G-CE-P). null: no proof check.
 // task: context/task.md as the app wrote it, for a run with the build record (build-record.md section 5). The basis check reads no other
-// file, so the record and a comment cannot prove themselves. null: the run has no basis field.
+// file, so the record and a comment cannot prove themselves. null: the run has no basis field. plan: as in judgeVerdict.
 export async function judgeReplies(
   o: RunOutcome,
   threads: ReplyThread[],
@@ -1688,6 +1691,7 @@ export async function judgeReplies(
   live: ReadonlySet<number>,
   proofs: Workspace | null = null,
   task: string | null = null,
+  plan: string | null = null,
 ): Promise<Ending> {
   const raw = rawOutput(o);
   if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
@@ -1707,7 +1711,7 @@ export async function judgeReplies(
       if (judged) r.payload.proof = checked[i] ?? null;
       else delete r.payload.proof;
       if (task === null || !judged) delete r.payload.basis;
-      else r.payload.basis = checkedBasis(r.payload.basis, task);
+      else r.payload.basis = checkedBasis(r.payload.basis, task, plan);
     }
   }
   const down = unavailable(o, servers, gaps);
@@ -1748,9 +1752,9 @@ export async function judgeVerdict(
   if (!parsed.success) return schemaFailure(parsed.error.issues, "discuss", raw, o);
   const { revision: rev, plan: change, ...r } = parsed.data;
   const [proof = null] = await checkProofs(ws, [rev?.proof]);
-  const revision = rev && { ...rev, proof, basis: checkedBasis(rev.basis, task) };
+  const revision = rev && { ...rev, proof, basis: checkedBasis(rev.basis, task, plan) };
   const agrees = !!change?.now.trim() && (rev?.judgement === "valid" || rev?.judgement === "partly");
-  const found = !!change && plan !== null && longQuote(change.quote) && citeHolds(change.quote, plan);
+  const found = !!change && plan !== null && quoteHolds(change.quote, plan);
   const down = unavailable(o, servers, gaps);
   const dropped = change && !agrees ? ["Plan change dropped: it needs a new text and a verdict that is valid or partly."] : [];
   const coverage = {

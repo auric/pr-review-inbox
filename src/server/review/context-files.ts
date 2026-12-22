@@ -1278,14 +1278,17 @@ export function prContextFile(i: PrContextInput): ContextFile & { threads: numbe
 
 // ---------- Task PR context (docs/plans/review-v2/ps6-ps7-plan.md section 1 items 2 and 12) ----------
 
+// The heading in comments.md that the prompt of the comment run names.
+export const SAW = "What the user saw";
 // The byte cap of context/comments.md, the UNTRUSTED banner included.
 export const COMMENTS_BYTES = 48 * 1024;
 
 // context/comments.md of a comment run of a task part: the picked threads with every live message, by group. The run writer puts the
 // UNTRUSTED banner before the text. The cut drops the threads after the first thread that does not fit. threads: the IDs in the file.
-// sort: the verdict of the sort, null for none. No State line: the draft of the sort itself would make it "Answered".
+// sort: the verdict of the sort, null for none. No State line: the draft of the sort itself would make it "Answered". saw: what the sort and
+// the last run showed the user, as untrusted lines, so that Claude can tell a new reason from a known one (task-comments.md section 3.7).
 export function commentsFile(
-  groups: { n: number; threads: (PrContextThread & { sort: Verdict | null })[]; pr?: string }[],
+  groups: { n: number; threads: (PrContextThread & { sort: Verdict | null; saw?: string[] })[]; pr?: string }[],
 ): ContextFile & { threads: number[]; left: number } {
   const all = groups.flatMap((g) => g.threads.map((t) => ({ g, t })));
   const LEFT = (n: number) => `${n} more threads left out.`;
@@ -1296,7 +1299,8 @@ export function commentsFile(
   let group: (typeof groups)[number] | null = null;
   for (const { g, t } of all) {
     const choice = `- Choice of the user: Fix.${t.sort ? ` The sort said: ${VERDICT[t.sort]}.` : ""}`;
-    const lines = focusLines(t, new Set(t.msgs.map((m) => m.id)), choice).join("\n");
+    const saw = t.saw?.length ? ["", "", `#### ${SAW}`, "", ...t.saw].join("\n") : "";
+    const lines = focusLines(t, new Set(t.msgs.map((m) => m.id)), choice + saw).join("\n");
     const head = g.pr !== undefined && g.pr !== group?.pr ? `${g.pr}\n\n` : "";
     const text = g === group ? lines : `${head}## Group ${g.n}\n\n${lines}`;
     if (used + size(text) + 2 > room) break;

@@ -8,7 +8,7 @@
 // A restart or a resume starts again from the last commit of the part branch: the commit rows and the ticks of the plan file tell what
 // is done.
 import type { Database } from "bun:sqlite";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { initialTransition, transition } from "xstate";
@@ -21,6 +21,7 @@ import type {
   TaskCommandListInput,
   TaskCommandsInput,
   TaskCommentsInput,
+  TaskPlanChangeInput,
   TaskResumeInput,
 } from "../../shared/dto";
 import { replyVerdict, shortHash } from "../../shared/outcome";
@@ -82,11 +83,13 @@ import { DEFAULT_PROFILE, type Profile, SHIPPED_PROFILES } from "../review/catal
 import { identity } from "../review/clone";
 import { commentsFile, continueDiffFile, continueFile, pushbackHistory } from "../review/context-files";
 import { storeDescriptionAsk } from "../review/description-head";
+import { findingItem, sentRun } from "../review/discuss";
 import { currentDrafts, writeThreadDraft } from "../review/drafts";
 import { fold } from "../review/edits";
 import { git } from "../review/git";
+import { triage } from "../review/items";
 import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
-import type { Ending } from "../review/judge";
+import { type Ending, quoteHolds } from "../review/judge";
 import { contextThreads } from "../review/pr-context";
 import { quoteIn } from "../review/quote";
 import { TIME_LIMIT_TEXT } from "../review/stream";
@@ -104,6 +107,7 @@ import {
   CARD_TICK,
   commitTask,
   endStep,
+  fixAnyway,
   inDir,
   insertStep,
   MARK,
@@ -113,6 +117,7 @@ import {
   type PathProblem,
   partBudget,
   patchStep,
+  planChanged,
   runningStep,
   type StepInput,
   type StepOutcome,
@@ -120,7 +125,7 @@ import {
   stepAfterCommit,
   stepDetailOf,
 } from "./implement";
-import { type Answer, answerProblem, type QuestionRow } from "./interview";
+import { type Answer, answerHolding, answerProblem, type QuestionRow } from "./interview";
 import { PHASE_GUARDS, type Phase, type PhaseContext, type PhaseEvent, partMachine, phaseMachine } from "./machine";
 import { noteTaskWaits } from "./notify";
 import {
@@ -135,6 +140,7 @@ import {
   partStepFile,
   tickDoc,
 } from "./plan";
+import { changesText, dropChange, RESET_COMMENTS, storeSent, storeTalk, planChanges as userChanges, verdictOf } from "./plan-changes";
 import { moveSpecPr } from "./pr";
 import { startPrTexts } from "./pr-text";
 import { type PreflightDeps, preflight } from "./preflight";
@@ -142,7 +148,7 @@ import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, S
 import { buildRecord } from "./record";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
-import { groupsOf, liveTaskPart, NO_TASK_PR, partPrs, RESET_COMMENTS, sendable } from "./task-pr";
+import { groupsOf, liveTaskPart, NO_TASK_PR, type PartPr, partPrs, placeOf, sendable, sentRuns } from "./task-pr";
 import {
   advance,
   advancePart,
@@ -185,6 +191,7 @@ import {
   setTaskCommands,
   setUsageArmed,
   sha256File,
+  shownAnswers,
   softReason,
   stepAnswers,
   stopForRun,
@@ -1641,12 +1648,13 @@ export function createLoop(opts: LoopOptions) {
           })
         : null;
       const refused = SHELL_STEPS.has(mode) ? [...refusedOf(c.db, c.id)].map(refusedLine) : [];
-      // task-comments.md section 3.6: the order of the user holds until the commit of the comment run.
+      // task-comments.md section 3.6: the choice of the user holds until the commit of the comment run.
       const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
       const extra = [
         ...refused,
         ...rejectedLines(c, item),
         ...(kept ? [ORDER_KEPT] : []),
+        ...(userChanges(c.db, c.id).length ? [planChanged(c.part.kind === "spec")] : []),
         ...(cont ? [cont.line] : []),
         ...(o.extra ?? []),
       ];
@@ -2237,6 +2245,10 @@ export function createLoop(opts: LoopOptions) {
     })();
   }
 
+  // The source of a plan change, as each file and the Questions tab name it. Only facts of the app: the comment text is untrusted.
+  const changeAt = (p: PartPr, many: boolean, thread: number, place: string) =>
+    `PR #${p.prId}${many ? ` of ${p.project}/${p.repo}` : ""}, thread ${thread}, ${oneLine(place).slice(0, 300)}`;
+
   // The sorted runs of a comment run, one per PR (build-record.md section 15).
   const runsOf = (k: InstructComments) => [{ pr: k.pr, run: k.run }, ...(k.more ?? [])];
   // The newest message of a sent thread at the send.
@@ -2293,6 +2305,7 @@ export function createLoop(opts: LoopOptions) {
   function commentsOf(c: Ctx, k: InstructComments): ContextFile {
     const me = settings.config()?.userSlug ?? null;
     const named = runsOf(k).length > 1 || partPrs(c.db, c.part.id).length > 1;
+    const ended = sentRuns(c.db, c.part.id).filter((x) => x.k.verdicts);
     const groups = runsOf(k).flatMap((r) => {
       const pr = prRowOf(c.db, r.pr);
       if (!pr) return [];
@@ -2300,7 +2313,18 @@ export function createLoop(opts: LoopOptions) {
       const drafts = currentDrafts(c.db, r.pr);
       const sortOf = (thread: number) => {
         const d = drafts.get(thread);
-        return d ? replyVerdict(JSON.parse(d.payload_json) as ReplyPayload) : null;
+        const p = d ? (JSON.parse(d.payload_json) as ReplyPayload) : null;
+        const old = ended.map((x) => verdictOf(x.k, r.pr, thread)).find((v) => v);
+        const told = old?.verdict === "cannot" || old?.verdict === "objection" ? old.reason : "";
+        const said = d?.body.trim();
+        const saw = [
+          ...(p?.reason.trim() ? [`- Reason of the sort: ${oneLine(p.reason)}`] : []),
+          ...(p?.proof ? [`- Proof: ${oneLine(p.proof.path)}:${p.proof.line} “${oneLine(p.proof.quote)}”`] : []),
+          ...(p?.basis ? [`- Basis (${p.basis.source}): “${oneLine(p.basis.quote)}”`] : []),
+          ...(told ? [`- Reason of your last run: ${oneLine(told)}`] : []),
+          ...(said ? ["- Reply draft:", "", indentBlock(said)] : []),
+        ];
+        return { sort: p && replyVerdict(p), saw };
       };
       const head = named
         ? { pr: `# PR #${pr.pr_id} in ${pr.project}/${pr.repo}\n\nThe files of this PR are in ${folderOf(c, r.pr)}.` }
@@ -2309,7 +2333,7 @@ export function createLoop(opts: LoopOptions) {
         n: g.n,
         threads: g.threads.flatMap((t) => {
           const x = now.get(t.thread);
-          return x ? [{ ...x, id: t.shown ?? x.id, sort: sortOf(t.thread) }] : [];
+          return x ? [{ ...x, id: t.shown ?? x.id, ...sortOf(t.thread) }] : [];
         }),
         ...head,
       }));
@@ -2323,9 +2347,21 @@ export function createLoop(opts: LoopOptions) {
     return full.startsWith("../") ? `./${full.slice(3)}` : full ? `./repo/${full}` : "./repo";
   };
 
+  // task-comments.md section 3.7: the proof of an objection is a line of a repository file or of the task text. The plan and an answer
+  // prove nothing against the choice of the user, so a quote of them does not count as found.
+  function objectionHolds(c: Ctx, cite: string, quote: string, root = ""): boolean {
+    const path = (cite.trim().split(/[:#]/)[0] ?? "").replace(/^\.\//, "").replace(/^context[\\/]/, "");
+    const issue = taskFilesOf(c.db, dataDir, c.t, filesFor(c)).files.find((f) => f.name === path);
+    if (issue) return quoteHolds(quote, issue.text);
+    const names = levelDocs(docsLevel(c.docs));
+    const plan = names.map((n) => onDisk(c.wt, specPath(c.specDir, n)));
+    if (names.some((n) => path === `spec/${n}.md`)) return false;
+    return citePaths(c, path, root).some((f) => !plan.includes(f) && statSync(f).isFile() && quoteHolds(quote, readFileSync(f, "utf8")));
+  }
+
   // AC-B390 and AC-B391: one verdict per sent thread, kept in the run row. The user chose Fix, so a push-back is a cannot: it writes no
-  // reply, and the thread comes back with the reason (task-comments.md section 3.6). build-record.md section 5: the verdict keeps why and
-  // cite with the path check.
+  // reply, and the thread comes back with the reason (task-comments.md section 3.6). So is an objection after Fix anyway (section 3.7).
+  // build-record.md section 5: the verdict keeps why and cite with the path check.
   function judgeComments(c: Ctx, r: { step: number; result: ImplementResult }, k: InstructComments) {
     // build-record.md section 15.7: Claude answers with the number of comments.md. A thread of another PR has its PR in the note.
     const sent = new Map(k.threads.map((t) => [t.shown ?? t.thread, t]));
@@ -2342,14 +2378,19 @@ export function createLoop(opts: LoopOptions) {
       else if (seen.has(p.id)) notes.push(`Claude gave ${name(t)} a second verdict. The app kept the first.`);
       else {
         seen.add(p.id);
+        const verdict = p.verdict === "fixed" || (p.verdict === "objection" && !t.anyway) ? p.verdict : "cannot";
+        const root = treeOf(c, t.pr ?? k.pr)?.full;
+        const quote = p.quote?.trim() ?? "";
         verdicts.push({
           thread: t.thread,
           ...(t.pr === undefined ? {} : { pr: t.pr }),
-          verdict: p.verdict === "fixed" ? "fixed" : "cannot",
+          verdict,
           reason: p.reason.trim(),
           why: p.why,
           cite: p.cite.trim(),
-          citeFound: citeFound(c, p.cite, treeOf(c, t.pr ?? k.pr)?.full),
+          ...(verdict === "objection"
+            ? { citeFound: objectionHolds(c, p.cite, quote, root), quote }
+            : { citeFound: citeFound(c, p.cite, root) }),
         });
       }
     }
@@ -2730,6 +2771,9 @@ export function createLoop(opts: LoopOptions) {
           )
         : null;
       const plans = planFiles(c).map((f) => `## ${f.name.slice("spec/".length)}\n\n${f.text}`);
+      // verdict-talk.md section 3: without the changes, the review reports a fix that the user chose as a break of the plan.
+      const changes = changesText(userChanges(c.db, c.id));
+      if (changes) plans.unshift(changes);
       const goals = c.plan.parts.map((x) => `- Part ${x.n}: ${oneLine(x.title)}. ${oneLine(x.goal)}`);
       type Ended = {
         step: number;
@@ -2898,11 +2942,16 @@ export function createLoop(opts: LoopOptions) {
   function citeFound(c: Ctx, cite: string, root = ""): boolean {
     const path = (cite.trim().split(/[:#]/)[0] ?? "").replace(/^\.\//, "");
     if (path === "answers.md" || levelDocs(docsLevel(c.docs)).some((n) => path === `spec/${n}.md`)) return true;
-    if (path === "" || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return false;
+    return citePaths(c, path, root).length > 0;
+  }
+  // The files on disk that the path of a cite can name.
+  function citePaths(c: Ctx, path: string, root: string): string[] {
+    if (path === "" || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return [];
     const short = path.replace(/^repo[\\/]/, "");
-    return [path, short, ...(root ? [`${root}/${path}`] : []), ...(root.startsWith("../") ? [`../${path}`] : [])].some(
-      (p) => p !== "" && existsSync(onDisk(c.wt, p)),
-    );
+    return [path, short, ...(root ? [`${root}/${path}`] : []), ...(root.startsWith("../") ? [`../${path}`] : [])]
+      .filter((p) => p !== "")
+      .map((p) => onDisk(c.wt, p))
+      .filter((f) => existsSync(f));
   }
 
   type Pushback = { id: number; why: FindingPushback["why"]; reason: string; cite: string; citeFound: boolean };
@@ -3377,7 +3426,11 @@ export function createLoop(opts: LoopOptions) {
     const k = info?.purpose === "comments" ? info.comments : null;
     const ci = info?.purpose === "ci" ? info.ci : null;
     const allow = allFiles(c);
-    const step = (a: number) => partStepFile(c.plan, c.plan.parts, k ? "comments" : ci ? "ci" : info ? "instruct" : "review", a);
+    const final = k?.threads.filter((t) => t.anyway).map((t) => t.shown ?? t.thread) ?? [];
+    const step = (a: number) => {
+      const f = partStepFile(c.plan, c.plan.parts, k ? "comments" : ci ? "ci" : info ? "instruct" : "review", a);
+      return final.length ? { ...f, text: f.text + fixAnyway(final) } : f;
+    };
     const forced = f.item === "pushback";
     const points: Point[] = info
       ? []
@@ -5469,6 +5522,7 @@ export function createLoop(opts: LoopOptions) {
       if (drivers.has(id)) return conflict(db, id, WORKING);
       const runs: { pr: number; run: number }[] = [];
       const threads: InstructComments["threads"] = [];
+      const changes: Parameters<typeof storeSent>[2][number][] = [];
       // build-record.md section 15.7: a free number for a thread whose ID another PR of the run has too.
       const shown = new Set<number>();
       let free = Math.max(...input.prs.flatMap((x) => x.threads));
@@ -5481,17 +5535,21 @@ export function createLoop(opts: LoopOptions) {
         // One run per PR owns the new drafts: the newest one of the picked drafts.
         runs.push({ pr: x.pr, run: Math.max(...picked.map((p) => p.run)) });
         for (const [i, thread] of x.threads.entries()) {
-          const { replyTo, group } = picked[i] as (typeof picked)[number];
+          const { replyTo, group, anyway, place, rests } = picked[i] as (typeof picked)[number];
+          changes.push({ pr: x.pr, thread, replyTo, at: changeAt(at, prs.length > 1, thread, place), rests });
           const other = runs.length > 1 ? { pr: x.pr } : {};
           const twin = shown.has(thread) ? { shown: ++free } : {};
           shown.add(thread);
-          threads.push({ thread, replyTo, group, ...other, ...twin });
+          threads.push({ thread, replyTo, group, ...other, ...twin, ...(anyway && { anyway }) });
         }
       }
       const [first, ...more] = runs as [(typeof runs)[number], ...typeof runs];
       db.transaction(() => {
         const n = (db.query(Q.sends).get({ task: id, kind: "instruct" }) as { n: number }).n + 1;
-        const r = insertStep(db, { task: id, part: partId, kind: "instruct", item: `C${n}`, state: "waiting" }, now());
+        const item = `C${n}`;
+        const r = insertStep(db, { task: id, part: partId, kind: "instruct", item, state: "waiting" }, now());
+        const where = target.part.kind === "spec" ? "the plan" : `the code of part ${target.part.ord}`;
+        storeSent(db, { task: id, part: partId, item, where, now: now() }, changes);
         patchStep(db, r, {
           instruct: {
             text: `Address the PR comments of ${target.part.kind === "spec" ? "the plan" : `part ${target.part.ord}`}`,
@@ -5508,6 +5566,55 @@ export function createLoop(opts: LoopOptions) {
       goPart(db, id, partId);
       changed(id);
       return { status: 202, task: dto(db, id) };
+    },
+
+    // POST /api/tasks/:id/plan-changes (docs/plans/review-v2/verdict-talk.md section 4.2), "Change the plan and fix": the draft takes the
+    // verdict of the talk, and the plan change that waits with it becomes an answer of the user. The user sends the comment after that.
+    takePlanChange(db: Database, id: number, input: TaskPlanChangeInput): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      const row = findingItem(db, input.item);
+      const p = row?.kind === "reply" ? (JSON.parse(row.payload_json) as ReplyPayload) : null;
+      const on = row && liveTaskPart(db, row.pr);
+      const prs = on?.task === id ? partPrs(db, on.part, true) : [];
+      const at = prs.find((x) => x.pr === row?.pr);
+      if (!row || !on || !at || !p?.plan || p.revises === undefined || p.dropped)
+        return conflict(db, id, "No change of the plan waits for this comment. Load the page again.");
+      const change = p.plan;
+      if (sentRun(db, row.pr, p.thread).works) return conflict(db, id, "Claude works on this comment now.");
+      let refused: string | null = null;
+      const failed = new Error("refused");
+      try {
+        db.transaction(() => {
+          const r = triage(db, row.id, { action: "use-revision", revision: input.revision, draft: input.draft }, now());
+          if (r.status !== 200) {
+            refused = r.status === 409 ? r.conflict.error : r.status === 400 ? r.error : "The verdict is gone. Load the page again.";
+            throw failed;
+          }
+          const ask = answerHolding(shownAnswers(db, id), change.quote);
+          const thread = { pr: row.pr, thread: p.thread, replyTo: p.replyTo };
+          const where = changeAt(at, prs.length > 1, p.thread, placeOf(db, row.pr, p.thread));
+          storeTalk(db, { task: id, part: on.part, now: now() }, { quote: change.quote, ask }, change.now, { ...thread, at: where });
+          bump(db, id, t.version);
+        })();
+      } catch (e) {
+        if (e !== failed) throw e;
+        return conflict(db, id, refused ?? TASK_CHANGED);
+      }
+      live.broadcast("changed", { prs: [row.pr] });
+      changed(id);
+      return { status: 200, task: dto(db, id) };
+    },
+
+    // DELETE /api/tasks/:id/plan-changes/:change, Undo: the plan counts again. Only a change from a talk that no send and no run took.
+    undoPlanChange(db: Database, id: number, change: number, input: { version: number }): TaskResult {
+      const t = load(db, id, input.version);
+      if ("status" in t) return t;
+      if (drivers.has(id)) return conflict(db, id, WORKING);
+      if (!dropChange(db, id, change)) return conflict(db, id, "Claude started with this change already, so Undo is not possible.");
+      bump(db, id, t.version);
+      changed(id);
+      return { status: 200, task: dto(db, id) };
     },
 
     // POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3, AC-B400): the pasted end of the log of a failed build goes to the

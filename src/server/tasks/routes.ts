@@ -50,6 +50,7 @@ import {
   taskMoveInput,
   taskNoteInput,
   taskPlanAgainInput,
+  taskPlanChangeInput,
   taskPlanInput,
   taskPointerInput,
   taskPrInput,
@@ -457,6 +458,26 @@ export function createTaskRoutes(opts: {
           return answer(c, loop.changeAsk(db, id, ask, c.req.valid("json")));
         },
       )
+      // docs/plans/review-v2/verdict-talk.md section 4.2: "Change the plan and fix" of a talk, and its Undo.
+      .post(
+        "/tasks/:id/plan-changes",
+        idParam,
+        body(taskPlanChangeInput, "Give the task version, the item, and both revisions."),
+        async (c) => {
+          const db = openDb();
+          if (!db) return c.json(unconfigured, 409);
+          const { id } = c.req.valid("param");
+          await loop.settle(id);
+          return answer(c, loop.takePlanChange(db, id, c.req.valid("json")));
+        },
+      )
+      .delete("/tasks/:id/plan-changes/:ask", askParam, body(taskVersionInput, "Give the task version."), async (c) => {
+        const db = openDb();
+        if (!db) return c.json(unconfigured, 409);
+        const { id, ask } = c.req.valid("param");
+        await loop.settle(id);
+        return answer(c, loop.undoPlanChange(db, id, ask, c.req.valid("json")));
+      })
       // docs/plans/task-builder-v2.md section 11.4: done, waive, or reopen one checklist step.
       .post("/tasks/:id/external/:item", itemParam, body(taskExternalInput, "Give the task version and done, waive, or reopen."), (c) => {
         const db = openDb();

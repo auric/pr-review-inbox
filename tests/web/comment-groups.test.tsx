@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PartCommentsDto, ReviewItemDto } from "../../src/shared/dto";
 import { VERDICT, VERDICTS } from "../../src/shared/outcome";
+import type { CommentPicks } from "../../src/web/tasks/model";
 
 // src/web/api.ts reads the session token of the page at import.
 const g = globalThis as { document?: unknown };
@@ -24,6 +25,7 @@ const OLD: Thread = {
   state: "choose",
   back: null,
   backReason: null,
+  objection: null,
   comment: null,
   place: "src/a.ts:3",
   judgement: null,
@@ -31,6 +33,7 @@ const OLD: Thread = {
   proof: null,
   at: null,
   basis: null,
+  plan: null,
   draft: draftOf("A reply."),
 };
 const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto => ({
@@ -43,8 +46,10 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   fresh: [],
   groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
-const markup = (c: PartCommentsDto, named: boolean) =>
-  renderToStaticMarkup(<CommentGroups of={c} named={named} runner="Claude" picks={{}} onPick={() => {}} disabled={false} />);
+const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}) =>
+  renderToStaticMarkup(
+    <CommentGroups of={c} named={named} runner="Claude" picks={picks} onPick={() => {}} onDraft={() => {}} disabled={false} />,
+  );
 // The text of the row without its tags.
 const text = (o: Partial<Thread>) =>
   markup(of(5, "app", o), false)
@@ -126,5 +131,46 @@ describe("the sorted PR comments of a task part", () => {
     }
     expect(markup(of(5, "app", { back: "stopped" }), false)).toContain('aria-pressed="true"');
     for (const state of ["ready", "claude"] as const) expect(text({ state })).not.toContain("A reply.");
+  });
+
+  // verdict-talk.md section 3: the page says before the send what Fix changes.
+  test("Fix on a push-back that rests on the plan or an answer names the change, and a replaced text has the guard line", () => {
+    const row = (plan: Thread["plan"], picks: CommentPicks = {}) =>
+      markup(of(5, "app", { verdict: "invalid", judgement: "invalid", plan }), false, picks);
+    const fix: CommentPicks = { "50:1": "fix" };
+    const plan = { source: "plan", changedAt: null } as const;
+    expect(row(plan)).not.toContain("Fix goes against");
+    expect(row(plan, fix)).toContain("Fix goes against the plan. Claude gets your choice as a change of the plan.");
+    expect(row({ ...plan, source: "answers" }, fix)).toContain(
+      "Fix goes against your earlier answer. Claude gets your choice as a change of that answer.",
+    );
+    expect(row({ ...plan, source: "decision" }, fix)).toContain("Claude left this point to you.");
+    expect(row(null, fix)).not.toContain("Fix goes against");
+    const old = row({ ...plan, changedAt: Date.UTC(2026, 11, 22, 12) });
+    expect(old).toMatch(/You changed this plan text on [^.]*22[^.]*\. Claude used the old text\./);
+    expect(old).not.toContain('aria-pressed="true"');
+  });
+
+  // task-comments.md section 3.7.
+  test("a reason against the fix shows its proof with Fix anyway and Use the reply, and never a reply that agrees with the comment", () => {
+    const back = {
+      back: "objection",
+      backReason: "Another module needs it.",
+      objection: { cite: "src/b.ts:4", quote: "use(name);", found: true },
+    } as const;
+    const buttons = (o: Partial<Thread>, picks: CommentPicks = {}) =>
+      [...markup(of(5, "app", { ...back, ...o }), false, picks).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
+    const row = text({ ...back, judgement: "invalid" });
+    expect(row).toContain("|Claude found a reason against this fix: Another module needs it.|");
+    expect(row).toContain("|src/b.ts:4: “use(name);”|");
+    expect(row).not.toContain("Quote not found");
+    expect(row).toContain("|Reply draft:|A reply.|");
+    expect(text({ ...back, objection: { ...back.objection, found: false } })).toContain("“use(name);”|Quote not found|");
+    expect(text({ ...back, objection: { cite: "", quote: "", found: false } })).toContain("|No place given|Quote not found|");
+    expect(buttons({ judgement: "invalid" })).toEqual(["Fix anyway", "Use the reply"]);
+    expect(buttons({ judgement: "valid" })).toEqual(["Fix anyway", "Draft reply"]);
+    expect(buttons({ judgement: "invalid", draft: draftOf("") })).toEqual(["Fix anyway", "Draft reply"]);
+    expect(text({ ...back, judgement: "valid" })).not.toContain("A reply.");
+    expect(markup(of(5, "app", { ...back, judgement: "invalid" }), false, { "50:1": "fix" })).not.toContain("A reply.");
   });
 });

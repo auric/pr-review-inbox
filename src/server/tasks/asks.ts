@@ -20,10 +20,12 @@ const SQL = {
   // Section 7.5: the key query reads the other tasks of the same project, repository, and Jira key.
   earlier: `SELECT q.* FROM task_question q JOIN task t ON t.id = q.task
     WHERE t.project = $project AND t.repo = $repo AND t.key = $key AND q.task <> $id AND q.state IN ('answered', 'overridden')
+      AND q.cause IS NOT 'plan'
     ORDER BY q.task, q.round, q.ord, q.id`,
 };
 
 export type AskDbRow = QuestionRow & {
+  task: number;
   source: QuestionSource;
   cause: string | null;
   state: AskState;

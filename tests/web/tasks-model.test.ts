@@ -69,6 +69,7 @@ import {
   listText,
   logRows,
   NO_MERGE,
+  objected,
   openQuestions,
   otherChecksLine,
   overLimit,
@@ -99,6 +100,7 @@ import {
   readyNotes,
   repairAnswer,
   repairsOf,
+  replies,
   repoChoices,
   repoMatches,
   repoName,
@@ -3975,12 +3977,14 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     state: "choose",
     back: null,
     backReason: null,
+    objection: null,
     comment: null,
     place: "src/a.ts:3",
     verdict: null,
     proof: null,
     at: null,
     basis: null,
+    plan: null,
     draft: { status: "new", body: "A reply." } as Thread["draft"],
     ...o,
   });
@@ -4103,6 +4107,20 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const again = taskView(withC({ groups: back }), { runner: R, forge: "Bitbucket", now: NOW, picks: { "9:1:4": "fix" } });
     expect(again.primary?.label).toBe("Send 1 group to Claude");
     for (const state of ["again", "decide"] as const) expect(g(row(101, "valid", { state }))).toBe("reply");
+  });
+
+  // verdict-talk.md section 3, App guard, and task-comments.md section 3.7.
+  test("a push-back with a replaced text and a reason against the fix wait for the user, and a reply that agrees is no answer", () => {
+    const g = (...threads: Thread[]) => ({ key: "9:1", n: 1, threads });
+    const plan = (changedAt: number | null) => ({ source: "plan" as const, changedAt });
+    expect(groupChoice(g(row(102, "invalid", { plan: plan(null) })))).toBe("pushback");
+    expect(groupChoice(g(row(102, "invalid", { plan: plan(5) })))).toBeNull();
+    expect(groupChoice(g(row(101, "valid"), row(102, "invalid", { plan: plan(5) })))).toBeNull();
+    const against = g(row(102, "invalid", { back: "objection", backReason: "R." }));
+    expect([groupChoice(against), objected(against), replies(against)]).toEqual([null, true, true]);
+    expect(replies(g(row(101, "valid")))).toBe(false);
+    expect(replies(g(row(102, "invalid"), row(101, "partly")))).toBe(false);
+    expect(replies(g(row(102, "invalid", { draft: { status: "new", body: " " } as Thread["draft"] })))).toBe(false);
   });
 
   // build-record.md section 15.6 (BR5): a part with a submodule PR and a main PR. Both sorts have a group 1.

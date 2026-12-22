@@ -2264,12 +2264,18 @@ export type TaskQuestionDto = {
 // again: a reviewer wrote after the draft. decide: a revision waits on your draft. claude: a comment run works on it, or its fix waits
 // for the commit. ready: a final reply, which only posts.
 export type CommentState = "choose" | "again" | "decide" | "claude" | "ready";
-// Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work. cannot: Claude could not fix it.
-export type CommentBack = "stopped" | "cannot" | "no-change" | "no-answer";
+// Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work. cannot: Claude could not fix it. objection:
+// Claude found new proof against the fix (section 3.7).
+export type CommentBack = "stopped" | "cannot" | "objection" | "no-change" | "no-answer";
+// found: the file of the cite, or the task text, holds the quote.
+export type Objection = { cite: string; quote: string; found: boolean };
+// docs/plans/review-v2/verdict-talk.md section 3: what a push-back rests on. decision: the sort left the point to the user.
+export type PlanSource = "plan" | "answers" | "decision";
 
 // TaskPartDto.comments: one PR of the part. sort: the newest reply run while it runs, or after it failed while a thread waits. sort.threads: the
 // count of its threads, which are also in fresh.
-// groups: the threads with an open draft. key: stable while the group lives. n: the shown number. backReason: Claude's reason for cannot.
+// groups: the threads with an open draft. key: stable while the group lives. n: the shown number. backReason: Claude's reason for cannot and
+// objection. plan: the text that Fix goes against. changedAt: the user replaced this text already, else null.
 export type PartCommentsDto = {
   pr: number;
   project: string;
@@ -2284,6 +2290,7 @@ export type PartCommentsDto = {
       state: CommentState;
       back: CommentBack | null;
       backReason: string | null;
+      objection: Objection | null;
       comment: { author: string; text: string } | null;
       place: string;
       judgement: Judgement | null;
@@ -2291,6 +2298,7 @@ export type PartCommentsDto = {
       proof: ProofState;
       at: string | null;
       basis: Basis | null;
+      plan: { source: PlanSource; changedAt: number | null } | null;
       draft: ReviewItemDto;
     }[];
   }[];
@@ -2694,6 +2702,15 @@ export const taskAskInput = z.object({
   text: z.string().trim().max(ASK_NOTE_MAX).optional(),
 });
 export type TaskAskInput = z.infer<typeof taskAskInput>;
+// POST /api/tasks/:id/plan-changes (docs/plans/review-v2/verdict-talk.md section 4.2): "Change the plan and fix". item, revision: the
+// waiting verdict of a talk. draft: the revision of the draft that it replaces.
+export const taskPlanChangeInput = z.object({
+  version: z.number().int().nonnegative(),
+  item: positiveInt,
+  revision: z.number().int().nonnegative(),
+  draft: z.number().int().nonnegative(),
+});
+export type TaskPlanChangeInput = z.infer<typeof taskPlanChangeInput>;
 
 // taskRepo: task_repo.id. branch: the base branch that the user picked for the repository. changed: "Pick a base branch" set the branch
 // after commits on the old base, so the update must run before the PR (spec.md section 6.16.7).

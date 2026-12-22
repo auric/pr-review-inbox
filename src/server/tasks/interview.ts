@@ -6,7 +6,9 @@
 import { indentBlock, oneLine } from "../../shared/consult";
 import type { TaskInterviewDto } from "../../shared/dto";
 import { type AskState, INTERVIEW_QUESTIONS, INTERVIEW_ROUNDS, type InterviewResult } from "../../shared/task";
+import { collapse } from "../review/validate";
 import type { ContextFile } from "../review/workspace";
+import { changesText, type PlanChangeRow, replacedLine } from "./plan-changes";
 
 export type Question = InterviewResult["questions"][number];
 export type Answer = { choice: number | null; text: string };
@@ -89,33 +91,48 @@ function answerLines(q: QuestionRow, head: string): string[] {
   return out;
 }
 
-// context/answers.md of a task run: the newest summary of Claude, its unknowns, every answer, and the answers of the earlier tasks of the
-// same Jira key (task-builder-v2.md section 7.5). The user picked or wrote each answer, so the file has no UNTRUSTED banner. An open
-// assumption is no answer of the user, so it stays out.
+const kind = (q: QuestionRow) => (q.blocking === 0 ? "Assumption" : "Question");
+const headOf = (q: QuestionRow) => `### ${kind(q)}${q.blocking === 0 ? "" : ` ${q.ord + 1}`}: ${oneLine(q.text)}`;
+
+// The row of the only answer in answers.md that holds the quote. null: none, or more than one.
+export function answerHolding(rows: readonly QuestionRow[], quote: string): number | null {
+  const q = collapse(quote);
+  const held = q ? rows.filter((r) => collapse(answerLines(r, headOf(r)).join("\n")).includes(q)) : [];
+  return held.length === 1 ? (held[0]?.id ?? null) : null;
+}
+
+// context/answers.md of a task run: the changes of the user (verdict-talk.md section 3), the newest summary of Claude, its unknowns, every
+// answer, and the answers of the earlier tasks of the same Jira key (task-builder-v2.md section 7.5). The user picked or wrote each
+// answer, so the file has no UNTRUSTED banner. An open assumption is no answer of the user, so it stays out. earlier.changes: the changes
+// of those tasks. They only mark an answer, because the plan of another task is not here.
 export function answersFile(
   rows: QuestionRow[],
   interview: TaskInterviewDto | null,
-  earlier: { key: string; rows: QuestionRow[] } | null = null,
+  earlier: { key: string; rows: QuestionRow[]; changes?: PlanChangeRow[] } | null = null,
+  changes: readonly PlanChangeRow[] = [],
 ): ContextFile | null {
   const own = rows.filter((q) => q.state !== "assumed");
   const old = earlier?.rows ?? [];
-  if (!own.length && !interview && !old.length) return null;
+  if (!own.length && !interview && !old.length && !changes.length) return null;
+  const replaced = [...changes, ...(earlier?.changes ?? [])];
+  const answer = (q: QuestionRow, head: string) => {
+    const by = replaced.find((c) => c.ask === q.id);
+    const [h = "", gap = "", ...lines] = answerLines(q, head);
+    return [h, gap, ...(by ? [replacedLine(by)] : []), ...lines];
+  };
   const out = ["# Answers", "", "The user picked or wrote each answer. An earlier interview run wrote the questions.", ""];
+  if (changes.length) out.push(changesText(changes), "");
   if (interview) {
     out.push("## Your summary of the task", "", indentBlock(interview.summary.trim() || "(none)"), "");
     if (interview.unknowns.length) out.push("## Unknowns", "", ...interview.unknowns.map((u) => `- ${oneLine(u)}`), "");
   }
-  const kind = (q: QuestionRow) => (q.blocking === 0 ? "Assumption" : "Question");
   for (const round of [...new Set(own.map((r) => r.round))].sort((a, b) => a - b)) {
     out.push(`## Round ${round}`, "");
-    for (const q of own.filter((r) => r.round === round).sort((a, b) => a.ord - b.ord))
-      out.push(
-        ...answerLines(q, q.blocking === 0 ? `### Assumption: ${oneLine(q.text)}` : `### Question ${q.ord + 1}: ${oneLine(q.text)}`),
-      );
+    for (const q of own.filter((r) => r.round === round).sort((a, b) => a.ord - b.ord)) out.push(...answer(q, headOf(q)));
   }
   if (earlier && old.length) {
     out.push(`## Earlier answers for ${earlier.key}`, "", "The user gave these answers in an earlier task of the same Jira key.", "");
-    for (const q of old) out.push(...answerLines(q, `### ${kind(q)}: ${oneLine(q.text)}`));
+    for (const q of old) out.push(...answer(q, `### ${kind(q)}: ${oneLine(q.text)}`));
   }
   return { name: "answers.md", text: out.join("\n") };
 }

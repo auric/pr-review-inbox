@@ -17,6 +17,7 @@ import type { ReviewJobs, TaskReviewStart } from "../review/jobs";
 import { type ContextFile, cachePath, gitSetup, longPath, noUrl } from "../review/workspace";
 import type { Settings } from "../settings";
 import { type Docs, docsLevel, levelDocs } from "./plan";
+import { changesText, planChanges } from "./plan-changes";
 import { movedSubs, ownParts, partsOf, type TextParts } from "./pr";
 import { type PrRow, prRows, taskRepos } from "./repos";
 import { docsOf, keysOf, partDocsOf, type TaskRow, taskFilesOf, taskProfile, taskRow } from "./tasks";
@@ -255,7 +256,9 @@ export function taskPlanFile(
   const task = taskFilesOf(db, dataDir, t, t.subtasks === 1 ? { keys: keysOf(part) } : {});
   const issue = task.files.map((x) => x.text).join("\n\n");
   const docs = partDocsOf(db, t, part) ?? fallback;
+  const changes = changesText(planChanges(db, t.id));
   const plans = levelDocs(docsLevel(docs)).flatMap((n) => (docs[n] ? [`## ${n}.md\n\n${docs[n]}`] : []));
+  if (changes) plans.unshift(changes);
   return {
     file: { name: "task.md", text: `${issue || "(no task text)"}\n\n# The plan of the task\n\n${plans.join("\n\n")}\n` },
     attachments: task.attachments,

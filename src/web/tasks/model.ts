@@ -655,8 +655,8 @@ export const CI_CAUSE_TEXT: Record<CiCause, string> = {
 export function verdictText(s: Pick<TaskStepDto, "detail">): string | null {
   const v = s.detail.instruct?.comments?.verdicts;
   if (!v?.length) return null;
-  const words = { fixed: "fixed", cannot: "not possible", pushback: "pushed back" };
-  return (["fixed", "cannot", "pushback"] as const)
+  const words = { fixed: "fixed", cannot: "not possible", objection: "with a reason against the fix", pushback: "pushed back" };
+  return (["fixed", "cannot", "objection", "pushback"] as const)
     .flatMap((k) => {
       const n = v.filter((x) => x.verdict === k).length;
       return n ? [`${n} ${words[k]}`] : [];
@@ -1108,10 +1108,11 @@ type SortedGroup = PartCommentsDto["groups"][number];
 // decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice. So does an
 // invalid thread whose quote the app did not find. A reply without a proof field is older than the check and keeps Push back.
 // docs/plans/review-v2/task-comments.md section 3.1: a stopped or failed send keeps Fix, because the user sent the group as Fix. A thread
-// that the run gave back has no choice (null) until the user decides again. A thread with a new message or a revision starts at Reply only.
+// that the run gave back has no choice (null) until the user decides again. So has a push-back with a text that the user replaced
+// (verdict-talk.md section 3, App guard). A thread with a new message or a revision starts at Reply only.
 export function groupChoice(g: SortedGroup): CommentChoice | null {
   if (g.threads.some((x) => x.back === "stopped")) return "fix";
-  if (g.threads.some((x) => x.back)) return null;
+  if (g.threads.some((x) => x.back || x.plan?.changedAt)) return null;
   if (g.threads.some((x) => x.state !== "choose")) return "reply";
   if (g.threads.some((x) => x.verdict === "decision")) return "reply";
   const j = new Set(g.threads.map((x) => x.judgement));
@@ -1119,6 +1120,11 @@ export function groupChoice(g: SortedGroup): CommentChoice | null {
   return j.has("invalid") && !g.threads.some((x) => x.judgement === "invalid" && x.proof === "missing") ? "pushback" : "reply";
 }
 export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => picks[g.key] ?? groupChoice(g);
+// task-comments.md section 3.7: the run found a reason against the fix of a thread. replies: each draft of the group argues against its
+// comment too, so the user can take it as the answer.
+export const objected = (g: SortedGroup) => g.threads.some((x) => x.back === "objection");
+export const replies = (g: SortedGroup) =>
+  g.threads.every((x) => x.draft.body.trim() !== "" && x.judgement !== "valid" && x.judgement !== "partly");
 // The threads of the Fix groups of each PR, for POST /tasks/:id/parts/:part/comments.
 export const fixThreads = (comments: readonly PartCommentsDto[], picks: CommentPicks = {}) =>
   comments.flatMap((c) => {

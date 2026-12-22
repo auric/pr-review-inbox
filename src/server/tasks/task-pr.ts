@@ -3,28 +3,34 @@
 
 // The task part of a PR (docs/plans/review-v2/ps6-ps7-plan.md section 1 item 11).
 import type { Database } from "bun:sqlite";
-import type { CommentBack, CommentState, PartCommentsDto, RunDto, TaskPartDto, TaskSortDto } from "../../shared/dto";
+import type { CommentBack, CommentState, Objection, PartCommentsDto, RunDto, TaskPartDto, TaskSortDto } from "../../shared/dto";
 import { isMe } from "../../shared/me";
-import { proofState, replyVerdict } from "../../shared/outcome";
+import { fromTalk, proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
 import { staleReasons } from "../../shared/stale";
-import {
-  type InstructComments,
-  type InstructDetail,
-  type PartKind,
-  stepDetail,
-  TASK_DOCS,
-  type TaskDoc,
-  type TaskSize,
-} from "../../shared/task";
+import { type InstructComments, type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
 import { takesChoice } from "../../shared/task-status";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import { threadPlace } from "../review/context-files";
 import { currentDrafts, revisions, touched, withRevision } from "../review/drafts";
 import type { ItemRow } from "../review/run-rows";
 import type { ContextFile } from "../review/workspace";
+import { answerHolding, type QuestionRow } from "./interview";
 import { docsLevel, levelDocs, sizeLevel } from "./plan";
-import { committedPlan, partDocsOf, sliced, taskRow } from "./tasks";
+import {
+  backOf,
+  type PlanChangeRow,
+  planChanges,
+  type Rests,
+  replacedBy,
+  restsOn,
+  type Sent,
+  type SentRow,
+  sentOf,
+  verdictOf,
+  worksOn,
+} from "./plan-changes";
+import { committedPlan, partDocsOf, shownAnswers, sliced, taskRow } from "./tasks";
 
 // A live task PR: the PR of a task_part or task_pr row whose part is not adopted and whose task is not done or failed. The newest
 // part wins. main: the PR is task_part.pr, so its branch holds the plan files. plan: the repository paths of the plan files.
@@ -165,38 +171,32 @@ export function groupsOf<T extends { group: number | null }>(threads: readonly T
   return [...out].sort((a, b) => a[0] - b[0]).map(([n, list]) => ({ n, threads: list }));
 }
 
-// The note of a comment run whose uncommitted work the app reset. The state of a thread reads it.
-export const RESET_COMMENTS = "The app reset the work before its commit, so it writes no Fixed-in draft for this run.";
-
-type Sent = { id: number; open: boolean; info: InstructDetail; k: InstructComments; reset: boolean };
-function sentRuns(db: Database, part: number): Sent[] {
-  return (db.query(LIST.sent).all({ part }) as { id: number; state: string; detail_json: string }[]).flatMap((r) => {
-    const { instruct: info, notes } = stepDetail.parse(JSON.parse(r.detail_json));
-    const open = r.state === "waiting" || r.state === "running";
-    return info?.comments ? [{ id: r.id, open, info, k: info.comments, reset: notes.includes(RESET_COMMENTS) }] : [];
-  });
+// The comment runs of a part, newest first.
+export function sentRuns(db: Database, part: number): Sent[] {
+  return (db.query(LIST.sent).all({ part }) as SentRow[]).flatMap((r) => sentOf(r) ?? []);
 }
 const sentRun = (k: InstructComments, pr: number) => (k.pr === pr ? k.run : (k.more?.find((m) => m.pr === pr)?.run ?? 0));
-const verdictOf = (k: InstructComments, pr: number, thread: number) =>
-  k.verdicts?.find((v) => v.thread === thread && (v.pr ?? k.pr) === pr);
 
-// Why an ended comment run left the draft that it got (task-comments.md section 3.2). null: it wrote its own reply. An old run wrote the
-// reason of a push-back as the reply.
-function backOf(r: Sent, pr: number, thread: number): CommentBack | null {
-  if (!r.k.verdicts) return "stopped";
-  const v = verdictOf(r.k, pr, thread);
-  if (!v) return "no-answer";
-  if (v.verdict === "cannot") return "cannot";
-  if (v.verdict === "pushback") return null;
-  if (r.info.result === "no_change") return "no-change";
-  return r.reset || (r.info.result === "stopped" && !r.info.committed) ? "stopped" : null;
+// The plan changes in force and the answers of the task, for the push-backs of one part. kind: a Fix on the plan PR changes the plan
+// text itself, so it goes against no plan.
+type PlanOf = { kind: PartKind; changes: PlanChangeRow[]; answers: () => QuestionRow[] };
+function planOf(db: Database, part: number): PlanOf {
+  const p = db.query("SELECT task, kind FROM task_part WHERE id = $part").get({ part }) as { task: number; kind: PartKind };
+  let rows: QuestionRow[] | null = null;
+  return { kind: p.kind, changes: planChanges(db, p.task), answers: () => (rows ??= shownAnswers(db, p.task)) };
+}
+function ofPlan(o: PlanOf, p: ReplyPayload): Rests | null {
+  const r = restsOn(p);
+  if (!r || (r.source === "plan" && o.kind === "spec")) return null;
+  return { ...r, ask: r.quote ? answerHolding(o.answers(), r.quote) : null };
 }
 
 // A listed thread: its open draft d with the state of task-comments.md section 3.1. last: its newest live message. by: the step ID of the
-// comment run that gave it back, else 0.
-type Back = { back: CommentBack | null; backReason: string | null; by: number };
-type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number };
-const NOT_BACK: Back = { back: null, backReason: null, by: 0 };
+// comment run that gave it back, else 0. objection: the proof of Claude's reason against the fix. anyway: the user saw such a reason, and
+// nobody wrote since, so the next Fix is final (section 3.7).
+type Back = { back: CommentBack | null; backReason: string | null; objection: Objection | null; by: number };
+type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number; anyway: boolean };
+const NOT_BACK: Back = { back: null, backReason: null, objection: null, by: 0 };
 type NumberedGroup = { key: string; n: number; threads: Listed[] };
 type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
 
@@ -222,17 +222,27 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
     const rev = d && revs.get(d.id);
     const answers = p?.replyTo === last || (!!rev && payload(rev).replyTo === last);
     const runs = sent.filter((r) => r.k.threads.some((t) => t.thread === thread && (t.pr ?? r.k.pr) === pr));
-    const claude = runs.some((r) => r.open || (!r.k.drafted && verdictOf(r.k, pr, thread)?.verdict === "fixed"));
+    const claude = runs.some((r) => worksOn(r, pr, thread));
     if (!d || !p || (d.status !== "new" && d.status !== "accepted")) {
       if (turn === "your" && !answers && !claude) fresh.push(thread);
       continue;
     }
     const got = runs.find((r) => d.run <= sentRun(r.k, pr));
     const written = p.origin === "fix" || p.origin === "nofix" || p.origin === "resolve";
-    const final = written || touched(d) || p.origin === "user" || p.revisionOf !== undefined;
-    const back = got && !got.open ? backOf(got, pr, thread) : null;
-    const backReason = got && back === "cannot" ? (verdictOf(got.k, pr, thread)?.reason ?? null) : null;
-    const row = { thread, d, p, last, ...(got && back ? { back, backReason, by: got.id } : NOT_BACK) };
+    // verdict-talk.md section 3: the user took the verdict of a talk, and the choice for it is still open.
+    const final = written || touched(d) || p.origin === "user" || (p.revisionOf !== undefined && !fromTalk(p));
+    const objected = (r: Sent) =>
+      verdictOf(r.k, pr, thread)?.verdict === "objection" &&
+      r.k.threads.some((t) => t.thread === thread && (t.pr ?? r.k.pr) === pr && t.replyTo === last);
+    const ended = got && !got.open ? backOf(got, pr, thread) : null;
+    // A new message ends an objection.
+    const back = got && ended === "objection" && !objected(got) ? null : ended;
+    const v = got && verdictOf(got.k, pr, thread);
+    const from = {
+      backReason: back === "cannot" || back === "objection" ? (v?.reason ?? null) : null,
+      objection: back === "objection" && v ? { cite: v.cite, quote: v.quote ?? "", found: v.citeFound === true } : null,
+    };
+    const row = { thread, d, p, last, anyway: runs.some(objected), ...(got && back ? { back, ...from, by: got.id } : NOT_BACK) };
     if (claude) rows.push({ ...row, state: "claude" });
     else if (answers) {
       // A draft of the app on a thread that waits for a reviewer is no waiting comment.
@@ -271,16 +281,33 @@ function numbered(rows: readonly Listed[]): NumberedGroup[] {
   return out;
 }
 
-// A thread that can go to Claude, for the comments route. group: the number of its group, null when the sort gave it none.
+// A thread that can go to Claude, for the comments route. group: the number of its group, null when the sort gave it none. rests: what the
+// push-back of its draft rests on.
 export function sendable(db: Database, part: number, pr: number, me: string | null) {
   const { rows } = prThreads(db, sentRuns(db, part), pr, me);
+  const plan = planOf(db, part);
   return new Map(
     numbered(rows).flatMap((g) =>
       g.threads.flatMap((t) =>
-        takesChoice(t) ? [[t.thread, { run: t.d.run, replyTo: t.last, group: t.p.group == null ? null : g.n }] as const] : [],
+        takesChoice(t)
+          ? [
+              [
+                t.thread,
+                {
+                  ...{ run: t.d.run, replyTo: t.last, group: t.p.group == null ? null : g.n },
+                  ...{ anyway: t.anyway, place: placeOf(db, pr, t.thread), rests: ofPlan(plan, t.p) },
+                },
+              ] as const,
+            ]
+          : [],
       ),
     ),
   );
+}
+
+export function placeOf(db: Database, pr: number, thread: number): string {
+  const root = db.query(LIST.root).get({ pr, thread }) as { anchor_json: string | null; excerpt_json: string | null } | null;
+  return threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place;
 }
 
 // TaskPartDto.comments of one part. me: the user slug of the settings.
@@ -288,14 +315,15 @@ export function partComments(db: Database, part: { id: number }, me: string | nu
   const prs = partPrs(db, part.id, true);
   if (!prs.length) return null;
   const sent = sentRuns(db, part.id);
-  return prs.map((p) => prComments(db, sent, p, me));
+  const plan = planOf(db, part.id);
+  return prs.map((p) => prComments(db, sent, p, me, plan));
 }
 
 // TaskDto.sorts.
 export const taskSorts = (db: Database, task: number): TaskSortDto[] =>
   (db.query(LIST.sorts).all({ task }) as (TaskSortDto & { key: string })[]).map(({ key, ...r }) => ({ ...r, threads: threadCount(key) }));
 
-function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string | null): PartCommentsDto {
+function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string | null, plan: PlanOf): PartCommentsDto {
   const { pr, project, repo, prId } = at;
   const { threads, revs, fresh, rows, accepted } = prThreads(db, sent, pr, me);
   // The newest message of another person, which the user decides on. null: the server deleted them all.
@@ -307,20 +335,22 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
   const groups = numbered(rows).map((g) => ({
     key: g.key,
     n: g.n,
-    threads: g.threads.map(({ thread, d, p, state, back, backReason }) => {
-      const root = db.query(LIST.root).get({ pr, thread }) as { anchor_json: string | null; excerpt_json: string | null } | null;
+    threads: g.threads.map(({ thread, d, p, state, back, backReason, objection }) => {
+      const rests = ofPlan(plan, p);
       return {
         thread,
         state,
         back,
         backReason,
+        objection,
         comment: comment(thread),
-        place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
+        place: placeOf(db, pr, thread),
         judgement: p.judgement ?? null,
         verdict: replyVerdict(p),
         proof: proofState(p),
         at: p.proof?.found ? `${p.proof.path}:${p.proof.line}` : null,
         basis: p.basis ?? null,
+        plan: rests && { source: rests.source, changedAt: replacedBy(plan.changes, rests)?.at ?? null },
         draft: withRevision(d, revs),
       };
     }),

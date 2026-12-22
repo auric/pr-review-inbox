@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: designed on 2026-12-22. VT-D, VT2, and VT3 are built. VT1, VT4, and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22. VT-D, VT1, VT2, and VT3 are built. VT4 and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 
@@ -88,17 +88,19 @@ It almost answers the question. `basis.source = "plan"` means that the plan deci
 | **(c) Both, (a) first** | (a) wins everywhere, and (b) keeps the PR honest | One more package |
 
 **(a) in detail**
-- It is one answered row in `task_question`, as "Ask Claude again" already writes (`tasks.ts:642`). `cause` is `plan`, and `payload_json` holds the quote, new text, PR, and thread.
-- `answers.md` shows it before the plan files: "The plan says: “<old>”. What applies now?", "This replaces the plan text.", then the new text.
-- Until (b) ships, the row also says: "Leave the plan files as they are." Otherwise the comment run could change the file and stop for a second approval.
-- The own review, the PR text run, and the second opinion get the section "Plan changes of the user". Without a change, their files stay byte-equal.
-- With the short way, the new text is: "The user chose a PR comment over this text. The code of part 2 shows what applies now." The comment text never goes into this trusted file.
+- It is one answered row in `task_question`. `cause` is `plan`, the answer holds the new text, and `payload_json` holds the source, the quote, the replaced answer, the threads, and the item of the send. `plan-changes.ts` owns it.
+- The basis can be the plan, an earlier answer, or a point that the sort left to the user. The app found the quote. A claim about the code ("Already done"), a quote from the task text, and a missing quote store nothing.
+- On a spec part, a push-back that rests on the plan stores nothing, because the fix edits the plan itself.
+- `answers.md` starts with "Changes of the user": the source, the old text, and "What applies now". A replaced answer has the line "Replaced on <date>. This answer does not apply."
+- Until (b) ships, step.md also says: "Leave the plan files as they are." Otherwise the comment run could change the file and stop for a second approval.
+- The own review, the PR text run, and the second opinion get the same section before the plan text. Without a change, their files stay byte-equal.
+- With the short way, the new text is: "The PR comment wins over this text. After its fix, the code of part 2 shows what applies." The comment text never goes into this trusted file.
 
-**App guard.** The app compares the basis quote of each later verdict with the replaced quotes. A match gives no preset and the line "You changed this plan text on 22 Dec. Claude used the old text." This works even when Claude ignores the row.
+**App guard.** The app compares the basis quote of each later verdict with the replaced quotes. It also compares the answer that holds the quote. A match gives no preset and the line "You changed this plan text on 22 Dec. Claude used the old text." This works even when Claude ignores the row.
 
 **Other parts.** The block names each part whose plan holds the quote: "The same text is in the plan of part 1 (PR #11)." Parts not built yet follow the change by themselves. For a built part, you send a message. A merged part stays as it is.
 
-**PR description.** "Change the plan and fix" sets the present chip "Description may be out of date" (`description-head.ts:46`).
+**PR description.** The chip "Description may be out of date" shows after the new commits, as for each fix. The change itself does not set it, because its text says that a reviewer asked.
 
 **(b) in detail.** At the start of the next comment run, the app replaces the quote in the plan file and commits "Change the plan". It does so only when the file holds the quote exactly once. It reuses the commit part of `specChange` (`loop.ts:5370-5386`).
 
@@ -108,7 +110,9 @@ Yes, start with no choice. This comes from the stored field, without a prompt ch
 
 - The verdict is Not valid or Out of scope, `basis.source` is `plan`, and the quote is found. Then there is no preset, for the whole group.
 - "Already done" keeps its preset, because it is a claim about the code.
-- A basis from your answers keeps Reply.
+- A basis from your answers keeps its preset.
+
+This rule comes with VT4. VT1 has only the guard.
 
 If push-backs without a basis still rest on the plan, add this line to `RECORD_REPLY_RULES`: "When the code works both ways and only the plan decides, use 'decision', and set basis to the plan." That is a prompt change. It needs one new case and a new G-BR-P run, about $8. Do not do it now.
 
@@ -150,32 +154,39 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 | State | Event | Next | You see |
 |---|---|---|---|
 | None | Change the plan and fix | Changed | "You changed the plan here.", Undo |
-| None | Fix on a row that rests on the plan, then Send | In work | One transaction with the send |
+| None | Fix on a row that rests on the plan, an answer, or an open decision, then Send | In work | "Fix goes against the plan. …" before the send. One transaction with the send. Threads with one basis share one row |
 | None | The same from an old page (409) | None | The list refreshes, nothing is stored |
 | Changed | A change of the same plan text from another thread | Changed | The newest one replaces the older one |
 | Changed | Undo | None | "The plan counts again." The verdict stays |
 | Changed | You switch to Reply and post | Changed | "The plan change stays." with Undo |
 | Changed | Send | In work | "Claude works on the PR comments" |
 | In work | Fixed, green commit | In code | "Fixed in <hash>: …" |
-| In work | Claude pushes back again | Changed | "Claude did not follow your plan change." and no preset |
-| In work | Stop, failure, or reset | Changed | The group is back at Fix |
+| In work | `cannot`, `objection`, no verdict, or no changed file, for each thread of the change | Withdrawn | The reason and no preset. The Questions tab does not show the change |
+| In work | One thread fixed, another one not | In code | The change stays, because one fix follows it |
+| In work | Stop, failure, or reset | Withdrawn | The group is back at Fix |
+| In work | Red checks | In work | The red-check row. Continue goes on with the change |
+| Withdrawn | Continue of the same send | In work | The same row counts again |
+| Withdrawn | Fix or Fix anyway, then Send | In work | A new row. A change of a talk keeps its row and its text |
+| Withdrawn | Reply only, or a new message | Withdrawn | The old text applies |
 | Changed, In code | A later verdict quotes the old text | The same | The guard line, no preset |
 | Any | The part is pushed | The same | The next commit needs a push |
 | Any | The part merges or is declined | The same | It counts for the other parts. No Undo |
 | Any | Start again of the part | The same | Answered rows stay (`loop.ts:1020`) |
 | Any | A second tab acts | From the rows | 409 on the old version |
 
-Undo deletes the row. It is there only until a comment run starts after the change.
+**Withdrawn** is derived, not stored: the app reads the end of the newest step with the item of the send. So no end path can forget to write it, and Continue brings the change back.
+
+Undo deletes the row. Only a change of a talk has it, until a send takes the change or a run that can change files starts. The short way starts Claude at once. There, undo is another choice before the send, or Stop.
 
 ## 5. Files
 
 | File | Lines | Change |
 |---|---|---|
-| `src/server/tasks/asks.ts` | 14-99 | Insert, delete, and list plan changes; the section text; the quote compare |
+| `src/server/tasks/plan-changes.ts` | new | Insert, delete, and list plan changes; the section text; the quote compare |
 | `src/server/tasks/loop.ts` | 2762, 5466-5515 | Section for the own review; the rows at Send |
 | `src/server/tasks/pr-text.ts` | 248-264 | The same section |
-| `src/server/tasks/routes.ts` | near 446 | `POST /tasks/:id/plan-changes`, `DELETE …/:change` |
-| `src/server/tasks/task-pr.ts` | 199-219 | `plan: "rests" \| "changed" \| null` per thread; the Choose rule for a used talk verdict |
+| `src/server/tasks/routes.ts` | near 446 | `POST /tasks/:id/plan-changes`, `DELETE …/:ask` |
+| `src/server/tasks/task-pr.ts` | 199-219 | `plan: {source, changedAt} \| null` per thread; the Choose rule for a used talk verdict |
 | `src/server/tasks/record.ts` | 38-40 | Also read verdicts of talks. Otherwise the next sort sees the old "Not valid" |
 | `src/shared/review.ts`, `dto.ts` | 367-445, 1177-1215 | Schema, record, and turn DTO |
 | `src/server/review/discuss.ts` | 26-264 | Turns by thread, revision of a reply, newest-message check |
@@ -209,7 +220,7 @@ Run them in this order. New criteria start after those of UC5.
 | Package | Agent | Scope | Tests | Main risk |
 |---|---|---|---|---|
 | **VT-D** | `implementer` | This file, spec, BRIEF part 6 | None | Two specs disagree |
-| **VT1** Plan change, server and short way | `implementer-high` | `asks.ts`, `loop.ts`, `pr-text.ts`, `routes.ts`, `task-pr.ts`, two lines in `CommentGroups.tsx` | `asks`, `comments`, `pr-text`, and `task-pr` tests: Fix against the plan writes one row; a refused send writes none; the own review gets the section; no change gives byte-equal files; the guard. e2e: Fix on such a row, and the next sort shows the guard line | `loop.ts` is shared with PS7a, PS7b, and PS9 |
+| **VT1** Plan change, server and short way | `implementer-high` | `plan-changes.ts`, `loop.ts`, `pr-text.ts`, `routes.ts`, `task-pr.ts`, lines in `CommentGroups.tsx` | `asks`, `comments`, `pr-text`, and `task-pr` tests: Fix against the plan writes one row; a refused send writes none; the own review gets the section; no change gives byte-equal files; the guard. e2e: Fix on such a row, and the next sort shows the guard line | `loop.ts` is shared with PS7a, PS7b, and PS9 |
 | **VT2** Talk, server | `implementer-high` | `src/server/review/*`, `src/shared/*`, `record.ts`, the fake CLI | `discuss` and `record` tests: an untouched draft changes only after a click; a new comment, an edit, or a send applies nothing; a plan quote only in the Jira text is refused; two talks run together; finding talks keep a byte-equal prompt | A draft changes without a click |
 | **VT3** Judge panel | `implementer` | `Discuss.tsx`, `discuss-model.ts`, `Verdicts.tsx` | `judge.test.tsx`; e2e: ask, Cancel, reload, Use this verdict sets Fix | An old stored pick hides the new preset |
 | **VT4** Task view, after UC3 | `implementer-high` | `CommentGroups.tsx`, `model.ts`, `TaskView.tsx`, guide, screenshots | `comment-groups` and `tasks-model` tests; e2e: plan question, change, Undo, Send, Push and post; two talks; a second tab | The Decide state of UC |

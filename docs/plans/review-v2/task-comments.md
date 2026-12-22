@@ -89,7 +89,10 @@ The preset choice in Choose:
 | Wrote again | Fix | With Claude | Claude reads the new comment |
 | Wrote again | Reply, then post | Gone | The present text answers the newest comment |
 | Wrote again | Discard | Fresh | "Sort 1 new comment" |
-| With Claude | Verdict "cannot", or "pushback" against the order | Choose (none) | "Claude could not fix this: <reason>", with the draft of the sort |
+| With Claude | Verdict "cannot", or "pushback" against the choice | Choose (none) | "Claude could not fix this: <reason>", with the draft of the sort |
+| With Claude | Verdict "objection" | Choose (none) | "Claude found a reason against this fix: <reason>", the quote, Fix anyway, and Use the reply or Draft reply |
+| Choose, after an objection | Fix anyway | With Claude | The run may answer only fixed or cannot. An objection counts as cannot |
+| Choose, after an objection | A colleague writes | Wrote again | The objection is over. Claude can object again |
 | With Claude | Verdict "fixed", checks green | Ready | "Fixed in <hash>: …" |
 | With Claude | Verdict "fixed", red checks | With Claude | The red-check row, then Continue |
 | With Claude | Continue, then a green commit | Ready | "Fixed in <hash>: …" |
@@ -147,18 +150,31 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
 | 4. The same | One PR fails | The other PR posts. The text names the failed one |
 | Any | Reload after step 2 or 3 | The drafts stay Ready. The same button goes on |
 
-### 3.6 Fix is an order (FB2)
+### 3.6 Fix wins over the plan and older answers (FB2)
 
 User rule of 2026-12-22: "i selected fix, it should fix". Fix is the newest decision of the user. It wins over the plan, older answers, decisions of Claude, and the verdict of the sort.
 
-- **Prompt:** `COMMENT_ORDER` and `COMMENT_PLAN` in `implement.ts` stand in the stdin, because comments.md is untrusted data. Claude still checks each claim, so that it fixes the real problem. The order covers only the problem that the comment names, inside the task.
+- **Prompt:** `COMMENT_ORDER` and `COMMENT_PLAN` in `implement.ts` stand in the stdin, because comments.md is untrusted data. Claude still checks each claim, so that it fixes the real problem. The choice covers only the problem that the comment names, inside the task.
 - **comments.md:** each thread has "Choice of the user: Fix. The sort said: <verdict>." in place of its state. The draft of the sort itself made that state "Answered".
-- **Against the plan:** Claude fixes the code, leaves the plan files as they are, asks nothing, and names the plan text in its summary. A later package stores the plan change. The plan edit of a spec part changes the plan, so it does not get this line.
-- **Verdicts:** fixed or cannot. The app stores a pushback of a new run as cannot. A stored pushback of an older run keeps its reply, and its thread stays Ready.
-- **Red checks:** the fix runs before the commit get `ORDER_KEPT` in step.md, also after Continue. A repeated or stopped step sends the same order again.
+- **Against the plan:** Claude fixes the code, leaves the plan files as they are, asks nothing, and names the plan text in its summary. The send stores the plan change (verdict-talk.md section 4.2). The plan edit of a spec part changes the plan, so it does not get this line.
+- **Verdicts:** fixed, cannot, or objection (section 3.7). The app stores a pushback of a new run as cannot. A stored pushback of an older run keeps its reply, and its thread stays Ready.
+- **Red checks:** the fix runs before the commit get `ORDER_KEPT` in step.md, also after Continue. A repeated or stopped step sends the same choice again.
 - **Reply:** "Fixed in" replaces a sort draft that argues against the fix.
 - **Group key:** a group that came back gets the step ID in its key. So a Fix that the page still holds does not press again.
-- **Open:** the own review after the commit reads the plan and not this choice. It can report the fix as a break of the plan.
+- **Own review:** it gets the plan change before the plan text, so it does not report the fix as a break of the plan. A fix that names no basis stores no change, so the review can still report it.
+
+### 3.7 A reason against a fix (VT1)
+
+User question of 2026-12-22: "maybe i was wrong, and claude understood better requirements then me?" Fix stays the decision of the user. Claude warns, and it never overrules silently.
+
+- **Verdict `objection`:** Claude found new proof in the code or in the task text. It changes nothing for the thread and gives a reason, a cite, and a quote. The other fixes are committed.
+- **New:** not under "What the user saw" of the thread in comments.md. That block holds the reason, the proof, the basis, and the draft of the sort, and the reason of the last run. It is untrusted text, so the choice line of the app stands apart.
+- **A known concern:** Claude makes the fix and names the concern in its summary. Only the prompt says so. The app cannot compare two reasons.
+- **No proof:** the plan, an answer, and an earlier decision. A quote from these files counts as not found.
+- **Quote not found:** the row says so. It is still a warning.
+- **Fix anyway:** step.md gets the section "Fix anyway" with the thread numbers. The state comes from the rows: an ended run has an objection for the thread and for its newest message.
+- **Use the reply:** shown only when each draft of the group has text and does not agree with its comment. Else the row offers "Draft reply", which sorts these threads again.
+- **Plan change:** an objection withdraws it, and Fix anyway stores it again (verdict-talk.md section 4.2).
 
 ## 4. Section 15 of build-record.md against the code
 

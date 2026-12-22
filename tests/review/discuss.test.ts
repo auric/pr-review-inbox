@@ -1412,7 +1412,8 @@ describe("the talk about a verdict (verdict-talk.md VT2)", () => {
           revision: valid({
             judgement: "already",
             proof: { ...LOCK, quote: "not in the file" },
-            basis: { source: "plan", quote: "not in the plan" },
+            // The text of the issue is in task.md too, but it is no plan (verdict-talk.md section 3).
+            basis: { source: "plan", quote: JIRA },
           }),
         }),
       );

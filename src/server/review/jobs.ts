@@ -651,7 +651,7 @@ export type ImplementRunStart = {
   session?: { keep: string; resume?: string; live?: boolean };
   // docs/plans/review-v2/fix-setup-checks.md section 5.2: ImplementSpec readOnly, for a repair run.
   readOnly?: true;
-  // A comment run of a task part: its result has the verdict cannot in place of pushback (shared/task.ts commentsResult).
+  // A comment run of a task part: its result has the verdicts cannot and objection in place of pushback (shared/task.ts commentsResult).
   comments?: true;
   // docs/plans/review-v2/writing-subagents.md R1: ImplementSpec agents, the pinned workflow agents of the run. Absent: none.
   agents?: Record<string, AgentDef>;
@@ -1992,7 +1992,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
     if (reply) {
       const live = new Set(liveThreads(j.db, j.pr, null).keys());
-      const judged = (r: RunOutcome) => judgeReplies(r, reply, servers, gaps, live, ws, record && taskText);
+      const judged = (r: RunOutcome) => judgeReplies(r, reply, servers, gaps, live, ws, record && taskText, plan);
       // docs/plans/judge-comments.md section 4: only the judge step of a chain gets the salvage run of reviews.
       const cut = j.chain?.step === "judge" ? salvageCut(o) : null;
       if (!cut || !j.chain) return noted(await judged(o));

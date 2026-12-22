@@ -176,6 +176,7 @@ import {
   sizeFloor,
   toPlan,
 } from "./plan";
+import { planChanges } from "./plan-changes";
 import {
   CHECK_WAITS_TEXT,
   checkWaits,
@@ -1966,7 +1967,10 @@ const stepDtos = (db: Database, task: number) =>
 
 export function taskDto(db: Database, t: TaskRow): TaskDto {
   const partRows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
-  const asks = db.query(Q.questions).all({ id: t.id }) as FullQuestionRow[];
+  const rows = db.query(Q.questions).all({ id: t.id }) as FullQuestionRow[];
+  // A plan change that is not in force is no answer.
+  const kept = new Set(rows.some((q) => q.cause === "plan") ? planChanges(db, t.id).map((c) => c.id) : []);
+  const asks = rows.filter((q) => q.cause !== "plan" || kept.has(q.id));
   const schedule = scheduleOf(db, t, partRows);
   const approvals = approvalsOf(db, t);
   const parts = partRows.map((p): TaskPartDto => {
@@ -2115,16 +2119,27 @@ export type TaskResult =
 // A task with sub-tasks adds subtasks.md (spec.md section 6.20.3). o.keys: the sub-task keys of a part run.
 export const taskFilesOf = (db: Database, dataDir: string, t: TaskRow, o: TaskFileOptions = {}) => taskFileContext(db, dataDir, t, o);
 
-// context/answers.md of a build step: the interview answers, the answered questions of the loop, and the answers of the other tasks of
-// the key (docs/plans/task-builder-v2.md section 7.5).
+// context/answers.md of a build step: the plan changes, the interview answers, the answered questions of the loop, and the answers of the
+// other tasks of the key (docs/plans/task-builder-v2.md section 7.5).
 export function stepAnswers(db: Database, id: number): ContextFile | null {
-  const rows = (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter((q) => q.source === "interview" || q.answer_json !== null);
   const t = taskRow(db, id);
-  return answersFile(rows, interviewOf(db, id), t && earlierOf(db, t));
+  return answersFile(answered(db, id), interviewOf(db, id), t && earlierOf(db, t), planChanges(db, id));
+}
+const answered = (db: Database, id: number) =>
+  (db.query(Q.questions).all({ id }) as FullQuestionRow[]).filter(
+    (q) => q.cause !== "plan" && (q.source === "interview" || q.answer_json !== null),
+  );
+// The answers that stepAnswers shows.
+export function shownAnswers(db: Database, id: number): AskDbRow[] {
+  const t = taskRow(db, id);
+  return [...answered(db, id).filter((q) => q.state !== "assumed"), ...(t ? earlierAnswers(db, t) : [])];
 }
 
 // Section 7.5: the answers of the other tasks of the same Jira key in the same repository.
-const earlierOf = (db: Database, t: TaskRow) => ({ key: t.key, rows: earlierAnswers(db, t) });
+function earlierOf(db: Database, t: TaskRow) {
+  const rows = earlierAnswers(db, t);
+  return { key: t.key, rows, changes: [...new Set(rows.map((r) => r.task))].flatMap((id) => planChanges(db, id)) };
+}
 
 // spec.md section 6.16.3, base preselection: the last pick when the branch search still finds exactly that name, else the default
 // branch of Bitbucket (Gate G13), else the remote HEAD of `git ls-remote --symref`. A failed read goes on to the next source.
@@ -2426,7 +2441,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const p = profile(t);
     const budget = budgetOf(db, t);
     const { files, attachments } = taskFiles(db, t);
-    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t));
+    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t), planChanges(db, t.id));
     const { version, parsed } = docs;
     let nested: SnapshotRepo[] = [];
     let kept: { summary: string; problems: PlanProblem[] } | null = null;
@@ -2538,7 +2553,7 @@ export function createTaskService(opts: TaskServiceOptions) {
     const p = profile(t);
     const budget = budgetOf(db, t);
     const { files, attachments } = taskFiles(db, t);
-    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t));
+    const answers = answersFile(interviewRows(db, t.id), interviewOf(db, t.id), earlierOf(db, t), planChanges(db, t.id));
     let plan: Plan | null = null;
     let sub: SubtaskPlan | null = null;
     let listed: ListedRepo[] = [];

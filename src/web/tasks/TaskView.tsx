@@ -424,11 +424,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const manyPrs = comments.length > 1;
   // The PRs that wait for a sort. The server holds the running sorts (PartCommentsDto.sort).
   const waits = toSort(part, view);
-  const sortNow = async () => {
+  const sortNow = async (list: PartCommentsDto[] = waits) => {
     setErrorText(null);
     setPosting(true);
     const errors: string[] = [];
-    for (const c of waits)
+    for (const c of list)
       try {
         await sortComments(c.pr, c.fresh);
       } catch (e) {
@@ -884,6 +884,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                   picks={groupPicks}
                   disabled={busy}
                   onPick={(key, x) => setGroupPicks((all) => ({ ...all, [key]: x }))}
+                  onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
                 />
               ),
           )}

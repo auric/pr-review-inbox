@@ -8,7 +8,9 @@
 // The line of the sort has the time, Log, and Stop, and it stays after a reload (task-comments.md section 3.3).
 // The button of the PR opens the task on the sort, and the line under the status names a comment that has to wait (section 15.8).
 // The second test (build-record.md BR5) has a submodule PR and a main PR: one sort per PR, one send, and each reply names the commit of
-// its own PR. The sort pushes back on the submodule comment, and the user picks Fix, so Claude fixes it (task-comments.md section 3.6).
+// its own PR. The sort pushes back on the submodule comment with an earlier answer, and the user picks Fix, so Claude fixes it (task-comments.md
+// section 3.6). The next sort with that answer waits for the user (verdict-talk.md section 3). Then Claude finds a reason against a fix, and Fix
+// anyway fixes it (task-comments.md section 3.7).
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
@@ -444,8 +446,13 @@ const oneReply = (body: string, o: object = {}) => ({
   ],
   coverage: NO_COVERAGE,
 });
+// The answer that "Send answers" sends for the first question of the interview.
+const EARLIER = { source: "answers", quote: "Keep it. No change for callers." };
+const LONG = 6000004;
+const LONG_ASK = "Write the comment on its own line.";
 const PUSH_BACK = oneReply("The value needs no comment.", {
   judgement: "invalid",
+  basis: EARLIER,
   proof: { path: "lib.c", line: 1, quote: "int lib = 2; // the lib value" },
 });
 const LIB_CLAUDE = {
@@ -543,6 +550,9 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await expect(groups(page).first().getByRole("button", { name: "Push back" })).toHaveAttribute("aria-pressed", "true");
   await groups(page).first().getByRole("button", { name: "Fix", exact: true }).click();
   await expect(status(page)).toHaveText("2 groups to fix.");
+  await expect(groups(page).first()).toContainText(
+    /Fix goes against your earlier answer\. \S+ gets your choice as a change of that answer\./,
+  );
 
   // 4. AC-B516: one send fixes both comments. Nothing leaves the machine.
   await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
@@ -583,5 +593,61 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
     expect(pushed[repo][branch]?.startsWith(short)).toBe(true);
     expect(pushed[repo][branch]).not.toBe(opened[repo][branch]);
   }
+
+  // 7. The next sort pushes back with the replaced answer: the row says so, and no choice is pressed.
+  const point = (verdict: string, reason: string, o: object = {}) => ({
+    ...POINTS,
+    points: [{ id: LONG, verdict, reason, why: null, cite: "", ...o }],
+  });
+  await control("claude", {
+    ...LIB_CLAUDE,
+    match: [
+      {
+        when: LONG_ASK,
+        seq: { reply: [{ replies: oneReply("One line is enough.", { thread: LONG, judgement: "invalid", basis: EARLIER }) }] },
+      },
+    ],
+    seq: {
+      "implement:comments": [
+        // The count goes on from the first send.
+        ...LIB_CLAUDE.seq["implement:comments"],
+        { implement: point("objection", "A tool reads this line.", { cite: "lib/lib.c:1", quote: "int lib = 2; /* two locks */" }) },
+        {
+          writes: [{ path: "repo/lib/lib.c", text: "/* two locks */\nint lib = 2;\n" }],
+          implement: point("fixed", "The comment has its own line."),
+        },
+      ],
+    },
+  });
+  await taskPrComments(
+    [
+      { id: SAME, text: LIB_ASK },
+      { id: LONG, text: LONG_ASK },
+    ],
+    "lib",
+  );
+  await expect(primary(page)).toHaveText("Sort the comments", { timeout: 60_000 });
+  await primary(page).click();
+  await expect(status(page)).toHaveText("1 group to decide.", { timeout: 120_000 });
+  const last = groups(page).first();
+  await expect(last).toContainText(/You changed this answer on [^.]+\. \S+ used the old one\./);
+  await expect(last.locator('[aria-pressed="true"]')).toHaveCount(0);
+  await last.getByRole("button", { name: "Fix", exact: true }).click();
+  await primary(page).click();
+
+  // 8. Claude found a reason against this fix. The user reads it and chooses Fix anyway.
+  await expect(last).toContainText(/\S+ found a reason against this fix: A tool reads this line\./, { timeout: 180_000 });
+  await expect(last.locator("[data-objection]")).toHaveText("lib/lib.c:1: “int lib = 2; /* two locks */”");
+  await expect(status(page)).toHaveText("1 group to decide.");
+  await expect(last.getByRole("button", { name: "Use the reply" })).toBeVisible();
+  await expect(last.locator('[aria-pressed="true"]')).toHaveCount(0);
+  expect((await taskRepos()).heads).toEqual(pushed);
+  await last.getByRole("button", { name: "Fix anyway" }).click();
+  await expect(primary(page)).toHaveText(/^Send 1 group to \S+$/);
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
+  // The newest change of the earlier answer stays in the task with its source.
+  await page.getByRole("tab", { name: "Questions" }).click();
+  await expect(page.getByText(/thread 6000004, .*Your earlier answer says: “Keep it\. No change for callers\.”\./).first()).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
