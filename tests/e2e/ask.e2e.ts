@@ -399,6 +399,26 @@ test("a failed answer shows the reason and its raw output", async ({ page }) => 
   await expect(page.locator("#raw-copy")).toBeFocused();
 });
 
+// The page has the detail of the running run. The answer list can show the end before the new detail arrives.
+test("Show raw output focuses Copy also when the detail of the ended run arrives after the click", async ({ page }) => {
+  await control("claude", { stream: "tree", answer: { answer: 42, coverage: COVERAGE } });
+  await connect(page);
+  const clicked = Promise.withResolvers<void>();
+  await page.route(/\/api\/runs\/\d+$/, async (route) => {
+    const response = await route.fetch();
+    if ((await response.json()).run.status !== "running") await clicked.promise;
+    await route.fulfill({ response });
+  });
+  await page.keyboard.press("q");
+  await box(page).fill(QUESTION);
+  await box(page).press("Control+Enter");
+  await answers(page).first().getByRole("button", { name: "Show raw output" }).click({ timeout: RUN_MS });
+  await expect(page.locator("#run-log")).toBeVisible();
+  await expect(page.locator("#raw-copy")).toHaveCount(0);
+  clicked.resolve();
+  await expect(page.locator("#raw-copy")).toBeFocused();
+});
+
 // docs/plans/review-v2/spec.md sections 2.14 and 2.18 (AC-F10). mermaid.e2e.ts checks a diagram in a conversation: Mermaid logs CSP
 // messages, and this file fails on any.
 const FOLLOW = "And who calls flush() on shutdown?";

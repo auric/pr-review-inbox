@@ -141,11 +141,14 @@ export function RunLog(props: {
   useLayoutEffect(() => {
     const ol = list.current;
     if (!ol || !events || done.current === target.n) return;
-    done.current = target.n;
     if (target.raw) {
-      document.getElementById("raw-copy")?.focus({ preventScroll: true });
+      // A detail from before the end of the run has no raw output. The request waits for the new detail.
+      const copy = document.getElementById("raw-copy");
+      if (copy) done.current = target.n;
+      copy?.focus({ preventScroll: true });
       return;
     }
+    done.current = target.n;
     const id = target.agent ? agentPath(events, target.agent)[0] : undefined;
     const row = id ? document.getElementById(`lg-${id}`) : null;
     if (!row) {
