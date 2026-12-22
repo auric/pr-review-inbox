@@ -58,10 +58,12 @@ import {
   type ActionKind,
   codeParts,
   commentPr,
+  commentsLine,
   commitNote,
   currentPart,
   defaultFocus,
   docList,
+  findingToast,
   fixThreads,
   gitNote,
   goneBase,
@@ -97,6 +99,7 @@ import {
   stripSteps,
   subtaskRows,
   subtaskView,
+  type TaskAt,
   taskView,
   tellBox,
   ticks,
@@ -151,8 +154,8 @@ function useTick(on: boolean) {
   return now;
 }
 
-// onSection: a limit hint in a message opens its Settings section.
-type ViewProps = { id: number; meta: MetaDto; onPr: (ref: PrRef) => void; onSection: OpenSettings };
+// onSection: a limit hint in a message opens its Settings section. at: the PR whose button opened the task, else null.
+type ViewProps = { id: number; meta: MetaDto; at: TaskAt | null; onPr: (ref: PrRef) => void; onSection: OpenSettings };
 
 export const TaskView = forwardRef<TaskApi, ViewProps>(function TaskView(props, ref) {
   const q = useTask(props.id);
@@ -172,10 +175,10 @@ export const TaskView = forwardRef<TaskApi, ViewProps>(function TaskView(props, 
         </p>
       </div>
     );
-  return <Loaded key={q.data.id} ref={ref} t={q.data} meta={props.meta} onPr={props.onPr} onSection={props.onSection} />;
+  return <Loaded key={q.data.id} ref={ref} t={q.data} meta={props.meta} at={props.at} onPr={props.onPr} onSection={props.onSection} />;
 });
 
-const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(function Loaded({ t, meta, onPr, onSection }, ref) {
+const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(function Loaded({ t, meta, at, onPr, onSection }, ref) {
   const runner = meta.runner.short;
   // spec.md section 6.2: the profile that the next step uses, by the same rule as the server.
   const profileId = taskProfileId(meta.profiles, t.profile);
@@ -192,7 +195,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const subs = partsPlan(t);
   // A stack plan has no sub-tasks, so it reads and moves nothing in the tracker (self-approved-plans.md section 5.1).
   const fromTracker = t.subtasks !== null;
-  const [focusId, setFocusId] = useState<number | null>(null);
+  const [focusId, setFocusId] = useState<number | null>(at?.part ?? null);
   const focused = subs ? (t.parts.find((p) => p.id === focusId) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
   // The PR comments of each PR of the part, and the choices in the sorted groups by sort run.
@@ -200,6 +203,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const [groupPicks, setGroupPicks] = useState<RunPicks>({});
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const view = withSetup(t, part, subs ? subtaskView(t, focused, opts) : taskView(t, opts));
+  const waiting = commentsLine(t, part, view, at && (!focused || focused.id === at.part) ? at.pr : null);
   const late = timedOutCommand(t);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [moving, setMoving] = useState<{ key: string; status: string | null } | null>(null);
@@ -661,6 +665,19 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
   }, [mark, prOpen, focusId]);
 
+  // build-record.md section 15.8: a click on the PR lands on "Sort the comments", else on the status. The ref keeps the second effect run
+  // of StrictMode from a second toast.
+  const landed = useRef<TaskAt | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the click moves the focus. Later changes use the effect above.
+  useEffect(() => {
+    if (!at || landed.current === at) return;
+    landed.current = at;
+    const status = document.getElementById("task-status");
+    status?.scrollIntoView({ block: "nearest" });
+    (view.primary?.kind === "sort-comments" ? primaryRef.current : status)?.focus({ preventScroll: true });
+    if (at.finding) toast.add(findingToast(box, runner));
+  }, [at]);
+
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
   const allOpen = several && rows.every((r) => r.remotePr !== null);
   useEffect(() => {
@@ -786,11 +803,22 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           </p>
           <div className="flex items-center gap-1.5">
             {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
-            <p id="task-status" tabIndex={-1} aria-live="polite" className="m-0 text-[15px] font-medium outline-none">
+            <p
+              id="task-status"
+              tabIndex={-1}
+              aria-live="polite"
+              aria-describedby={waiting ? "task-comments-line" : undefined}
+              className="m-0 text-[15px] font-medium outline-none"
+            >
               <LimitText text={view.status} onOpen={onSection} />
             </p>
           </div>
           {view.detail && <p className="m-0 text-sm text-ink-2">{view.detail}</p>}
+          {waiting && (
+            <p id="task-comments-line" className="m-0 text-sm text-ink-2">
+              {waiting}
+            </p>
+          )}
           {sortsNow.length > 0 && (
             <p className="m-0 text-sm text-ink-2">
               {runner} sorts the comments{manyPrs ? ` of ${listText(sortsNow.map(commentPr))}` : ""}. The groups show here when the run

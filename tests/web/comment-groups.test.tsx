@@ -36,6 +36,8 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   prId: 7,
   turn: 0,
   accepted: 0,
+  fresh: 0,
+  drafts: 0,
   sorted: { run: pr * 10, groups: [{ n: 1, threads: [{ ...OLD, ...o }] }] },
 });
 const markup = (c: PartCommentsDto, named: boolean) =>

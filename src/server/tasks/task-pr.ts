@@ -7,9 +7,10 @@ import type { PartCommentsDto, TaskPartDto } from "../../shared/dto";
 import { proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
 import { type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
-import { byThread, type TurnMsg, threadTurn } from "../../shared/turn";
+import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
 import { threadPlace } from "../review/context-files";
-import { currentDrafts } from "../review/drafts";
+import { currentDrafts, revisions } from "../review/drafts";
+import type { ItemRow } from "../review/run-rows";
 import type { ContextFile } from "../review/workspace";
 import { docsLevel, levelDocs, sizeLevel } from "./plan";
 import { committedPlan, partDocsOf, sliced, taskRow } from "./tasks";
@@ -108,13 +109,15 @@ const PART_PRS = `SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId
   WHERE x.part = $part AND r.state = 'OPEN' AND x.state NOT IN ('merged', 'declined') ORDER BY t.depth DESC, t.id`;
 
 // The open PRs of the other repositories of a part, submodules deepest first, then its main PR. []: the part has no live main PR.
-export function partPrs(db: Database, part: number): PartPr[] {
+// early: before the main PR opens, the open PRs of the other repositories. A send still needs the main PR.
+export function partPrs(db: Database, part: number, early = false): PartPr[] {
   const main = db
     .query("SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId FROM task_part p JOIN pull_request r ON r.id = p.pr WHERE p.id = $part")
     .get({ part }) as PartPr | null;
-  const live = main && liveTaskPart(db, main.pr);
-  if (!main || !live?.main || live.part !== part) return [];
-  return [...(db.query(PART_PRS).all({ part }) as PartPr[]).filter((r) => liveTaskPart(db, r.pr)?.part === part), main];
+  const others = () => (db.query(PART_PRS).all({ part }) as PartPr[]).filter((r) => liveTaskPart(db, r.pr)?.part === part);
+  if (!main) return early ? others() : [];
+  const live = liveTaskPart(db, main.pr);
+  return live?.main && live.part === part ? [...others(), main] : [];
 }
 
 // Item 8: the newest reply run of the PR. An instruct row of the part whose comments name that run sent it.
@@ -157,7 +160,7 @@ export function sortedRun(db: Database, part: number, pr: number): { run: number
 
 // TaskPartDto.comments of one part. me: the user slug of the settings.
 export function partComments(db: Database, part: { id: number }, me: string | null): TaskPartDto["comments"] {
-  const prs = partPrs(db, part.id);
+  const prs = partPrs(db, part.id, true);
   return prs.length ? prs.map((p) => prComments(db, part.id, p, me)) : null;
 }
 
@@ -170,8 +173,17 @@ function prComments(db: Database, part: number, at: PartPr, me: string | null): 
     deleted: m.deleted === 1,
     threadResolved: m.threadResolved === 1,
   }));
-  const turn = [...byThread(rows).values()].filter((t) => threadTurn(t, me, author) === "your").length;
-  const accepted = [...currentDrafts(db, pr).values()].filter((d) => d.status === "accepted").length;
+  const yours = [...byThread(rows)].filter(([, t]) => threadTurn(t, me, author) === "your");
+  const current = currentDrafts(db, pr);
+  const revs = revisions(db, pr);
+  const answers = (d: ItemRow | undefined, last: number | undefined) =>
+    !!d && (JSON.parse(d.payload_json) as ReplyPayload).replyTo === last;
+  const fresh = yours.filter(([root, t]) => {
+    const d = current.get(root);
+    const last = newestLive(t)?.id;
+    return !answers(d, last) && !answers(d && revs.get(d.id), last);
+  }).length;
+  const count = (status: ItemRow["status"]) => [...current.values()].filter((d) => d.status === status).length;
   const s = sortedRun(db, part, pr);
   const sorted = s && {
     run: s.run,
@@ -196,7 +208,7 @@ function prComments(db: Database, part: number, at: PartPr, me: string | null): 
       }),
     })),
   };
-  return { pr, project, repo, prId, turn, sorted, accepted };
+  return { pr, project, repo, prId, turn: yours.length, sorted, accepted: count("accepted"), fresh, drafts: count("new") };
 }
 
 // ps6-ps7-plan.md section 3: the refusal of a part route that needs the main PR of a live task part.

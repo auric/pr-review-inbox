@@ -153,8 +153,8 @@ export function useReview(
     openAsk: (run: number) => void;
     // Opens a changed file in the Files diff: the unread files of Details.
     openFile: (path: string) => void;
-    // AC-B397: opens the Task view of the live task part of the PR. null: the PR has none.
-    onTask: (() => void) | null;
+    // AC-B397: opens the Task view of the live task part of the PR. finding: a click on Fix of a finding. null: the PR has no such part.
+    onTask: ((finding: boolean) => void) | null;
   },
 ): ReviewUi {
   const meta = useMeta().data as MetaDto;

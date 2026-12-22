@@ -237,7 +237,7 @@ No new stored state and no migration. The task, part, and phase machines do not 
 
 - The list is each `task_pr` row of the part with an open PR, submodules deepest first, then the main PR. The pushes use the same order.
 - A merged, declined, or missing submodule PR leaves the list. A new commit cannot reach it.
-- The main PR stays the condition. While the part has no main PR, the row "N of M PRs are open" comes first, and the list is empty.
+- The main PR stays the condition of a send. While the part has no main PR, the row "N of M PRs are open" comes first. The list then holds only the open PRs of the other repositories, so the comments line (15.8) can name their comments.
 - The key of a thread is the PR and the thread ID. Two PRs can hold the same thread ID.
 
 ### 15.2 States of one PR
@@ -252,6 +252,7 @@ No new stored state and no migration. The task, part, and phase machines do not 
 | Judged | The comment run stored a verdict for each thread, and `drafted` is false. |
 | Drafted | `drafted` is true. The drafts are "Fixed in", a push-back, or the kept answer of the sort. |
 | Accepted | At least one reply draft of this PR is accepted. |
+| Sorted, with new comments | Sorted, and a thread that waits for the user has a newest message without a reply draft (`fresh`). |
 | Posted | The outbox posted the reply. |
 
 ### 15.3 Transitions of one PR
@@ -267,6 +268,9 @@ No new stored state and no migration. The task, part, and phase machines do not 
 | Sorted | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | New: one comment run takes the threads of each such PR |
 | Sorted | Send K groups | This PR has no Fix group | Sorted | none | New |
 | Sorted | A newer sort ends | none | Sorted | review jobs | None |
+| Sorted | A reviewer comments | The newest message of the thread has no reply draft | Sorted, with new comments | sync | 15.8: the line names them. The groups, the picks, and the drafts stay |
+| Sorted, with new comments | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | None. The new comments wait for the sort after the push and the post |
+| Sorted, with new comments | The user posts or discards each draft of the sort | none | Waiting | PR view, outbox | None. "Sort the comments" comes back |
 | Sent | The run reaches its turn cap | firstCut | Sent | loop, `requeue` | None |
 | Sent | The run ends with verdicts | none | Judged | loop, `judgeComments` | New: a verdict goes to the PR of its thread |
 | Sent | Stop, or the run fails | none | Waiting | loop, `endFollow` | None. The drafts of the sort stay |
@@ -318,3 +322,48 @@ The order does not change. The first match wins.
 - A part with one PR keeps its file and its prompt byte for byte. The prompt lines do not change with several PRs either.
 - Two threads of one run with the same ID: the second one gets a free number in comments.md. The step row keeps the number in `shown`, and the app maps the verdict back to the PR and the thread.
 - The result of a comment run names one request about a PR text (`descriptionAsk`) and no PR. So each PR of the run gets its "Description may be out of date" chip.
+
+### 15.8 The comments line and the way from the PR (2026-12-22)
+
+One line stands under the status while comments wait and the view does not offer "Sort the comments". `commentsLine` in src/web/tasks/model.ts derives it from the view that shows, so it never contradicts the main button. The first match wins:
+
+| Order | Condition | Line |
+|---|---|---|
+| 1 | The view offers "Sort the comments" | none |
+| 2 | Sorted, with new comments, and the groups show | "2 new comments on the PR came after the sort. You can sort them after you send or post the groups." |
+| 3 | A thread waits without a reply draft | "3 comments on the PR wait for you.", then the next step |
+| 4 | Groups wait, and the view does not offer the send | "2 comment groups wait for you.", then the next step |
+| 5 | Reply drafts wait for a decision, and no step runs | "2 reply drafts on the PR wait for your decision. Go to the PR to check them." |
+| 6 | Another part has comments that wait | "2 comments on the PR of ABC-13 (2 of 3) wait for you. Select that part in the list to see the next step." |
+| 7 | The user came from the PR | "No comment on the PR waits for you.", "Each comment on the PR has a reply draft.", or "The app no longer changes this PR. Answer its comments on the PR." |
+
+The next step comes from the state that picked the main button:
+
+| State of the view | Next step |
+|---|---|
+| A step runs | "You can sort them when this step ends." |
+| Stopped | "You can sort them after you continue the task." |
+| The usage limit | "You can sort them after the usage limit ends." |
+| A changed plan | "You can sort them after you approve the changed plan." |
+| New commits | "You can sort them after the push." or "… after you push and post the replies." |
+| Accepted replies | "You can sort them after you post the replies." |
+| A changed base, conflicts, or an asked update | "You can sort them after the update and the push." |
+| The lower part merged | "You can sort them after you move ABC-13 to main." |
+| A PR of the part is not open | "You can sort them after all PRs are open." |
+| A merged submodule PR with an old pointer | "You can sort them after PROJ/app points at the merged commit." |
+| Another reason, or the part is held | "Act on the message above first. Then you can sort them." |
+| The reason of another part | "Act on ABC-14 (3 of 3) first. Then you can sort them." |
+
+- On the PR of a live task, the header button is "Comments in the task · N". Its click starts no sort, because each sort uses quota.
+- N is `turn` of 15.1: the threads that wait for the user. The page and the server use the same rule (`threadTurn`).
+- The task opens at the part of the PR. The focus goes to "Sort the comments", else to the status.
+- "Fix" on a finding opens the task too. A toast names "Tell Claude", or says that it is not available now.
+
+Planned, not built: a sort of only the new comments while the groups of the first sort wait. It needs these changes:
+
+- `sortedRun` merges each unsent reply run of the PR, and it numbers the groups again without a clash.
+- The picks belong to a run and a group number. The merged list keeps both for each group.
+- `comments()` in loop.ts records each run of a PR in the comment run. Today, one run per PR counts as sent.
+- The sort posts only the threads without a reply draft. A thread with a new message needs a rule for its old draft and its old group.
+
+Known gap: the newest reply run of a PR is its sort. So "Draft reply" on one thread in the PR view replaces the groups in the task.

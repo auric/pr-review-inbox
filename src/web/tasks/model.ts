@@ -1522,7 +1522,7 @@ export function taskView(
     const on = prs.length > 1 ? ` of part ${part?.ord}` : "";
     const status = many
       ? `${onPrs} ${openTurn === 1 ? "waits" : "wait"} for you.`
-      : `${plural(openTurn, "comment")} on the PR${on} wait for you.`;
+      : `${plural(openTurn, "comment")} on the PR${on} ${openTurn === 1 ? "waits" : "wait"} for you.`;
     return wait(status, sort, [...goPrs, CLOSE], "pr", true);
   }
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
@@ -1566,6 +1566,108 @@ export function taskView(
   if (update && moved) return wait(`${waiting}${ci} ${baseNews(t)}.`, goPr, [update, CLOSE], "pr", false);
   return wait(`${waiting}${ci || " Nothing to do."}`, goPr, [CLOSE], "pr", false);
 }
+
+// ---------- The comments line (build-record.md section 15.8) ----------
+
+// The PR whose button opened the task. finding: the click was on Fix of a review finding.
+export type TaskAt = { part: number; pr: number; finding: boolean };
+
+// The next step before the user can sort the comments or send their groups, from the main button of v. null: the status says it.
+function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | null {
+  if (v.running) return "when this step ends";
+  const b = part.blocked ?? t.blocked;
+  switch (v.primary?.kind) {
+    case "resume":
+      return t.state === "stopped" ? "after you continue the task" : b?.kind === "usage" ? "after the usage limit ends" : null;
+    case "approve":
+      return "after you approve the changed plan";
+    case "push":
+      return "after the push";
+    case "push-post":
+      return "after you push and post the replies";
+    case "post-replies":
+      return "after you post the replies";
+    case "update":
+    case "move":
+    case "push-move":
+      if (part.lower) return `after you move ${partName(t, part)} to ${t.targetBranch}`;
+      return b ? null : "after the update and the push";
+    case "open-pr":
+    case "retry-prs":
+      return "after all PRs are open";
+    case "pointer":
+      return `after ${t.project}/${t.repo} points at the merged commit`;
+    default:
+      return null;
+  }
+}
+
+// One line under the status while PR comments wait and v does not offer "Sort the comments": what waits, and the next step. v: the view
+// that shows, so the line never contradicts its main button. at: the PR whose button opened the task, else null. null: no line.
+export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, at: number | null = null): string | null {
+  const acts = [v.primary, ...v.more];
+  if (acts.some((a) => a?.kind === "sort-comments")) return null;
+  const closed = (p: TaskPartDto) => FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
+  if (part && !closed(part)) {
+    const cs = part.comments ?? [];
+    const { groups } = commentSums(cs);
+    const first = blockedPart(t);
+    const status = partsPlan(t) && first !== null && first !== part.id ? firstLabel(t) : "the message above";
+    const can = (what: string) => {
+      const after = commentsAfter(t, part, v);
+      return after ? `You can ${what} ${after}.` : `Act on ${status} first. Then you can ${what}.`;
+    };
+    // The groups show with their own button, or with the way to the PR when no group is Fix.
+    const sorted = groups > 0 && !part.blocked && !t.blocked && (v.primary?.kind === "send-comments" || v.primary?.kind === "go-pr");
+    const fresh = cs.filter((c) => c.fresh > 0);
+    const n = fresh.reduce((sum, c) => sum + c.fresh, 0);
+    if (n) {
+      const [it, waits] = n === 1 ? ["it", "waits"] : ["them", "wait"];
+      const word = sorted ? "new comment" : "comment";
+      // Before the main PR opens, the list can hold one PR of another repository.
+      const named = cs.length > 1 || part.remotePr === null;
+      const on = named ? listText(fresh.map((c) => `${plural(c.fresh, word)} on ${commentPr(c)}`)) : `${plural(n, word)} on the PR`;
+      if (sorted)
+        return `${on} came after the sort. You can sort ${it} after you send or post ${groups === 1 ? "the group" : "the groups"}.`;
+      return `${on} ${waits} for you. ${can(`sort ${it}`)}`;
+    }
+    if (groups) {
+      if (sorted || acts.some((a) => a?.kind === "send-comments")) return null;
+      return `${plural(groups, "comment group")} ${groups === 1 ? "waits" : "wait"} for you. ${can(`send or answer ${groups === 1 ? "it" : "them"}`)}`;
+    }
+    // A run on the comments writes these drafts again, so a running step gets no line. A draft on a thread that waits for a reviewer is
+    // no waiting comment.
+    const drafts = cs.reduce((sum, c) => sum + (c.turn ? c.drafts : 0), 0);
+    if (drafts && !v.running)
+      return `${plural(drafts, "reply draft")} on the PR ${drafts === 1 ? "waits" : "wait"} for your decision. Go to the PR to check ${drafts === 1 ? "it" : "them"}.`;
+  }
+  const others = t.parts.flatMap((p) => {
+    const turn = (p.comments ?? []).reduce((sum, c) => sum + (c.fresh || c.sorted?.groups.length ? c.turn : 0), 0);
+    return p.id === part?.id || closed(p) || !turn ? [] : [{ p, turn }];
+  });
+  if (others.length) {
+    const on = listText(others.map(({ p, turn }) => `${plural(turn, "comment")} on the PR of ${partRef(t, p)}`));
+    const waits = others.length === 1 && others[0]?.turn === 1 ? "waits" : "wait";
+    // Without a parts plan, the view always shows the first open part.
+    const next = partsPlan(t)
+      ? `Select ${others.length === 1 ? "that part" : "one of these parts"} in the list to see the next step.`
+      : part && `You can sort them after ${partRef(t, part)} merges.`;
+    return `${on} ${waits} for you. ${next}`;
+  }
+  if (at === null) return null;
+  const c = t.parts.flatMap((p) => (closed(p) ? [] : (p.comments ?? []))).find((x) => x.pr === at);
+  if (!c) return "The app no longer changes this PR. Answer its comments on the PR.";
+  return c.turn ? "Each comment on the PR has a reply draft." : "No comment on the PR waits for you.";
+}
+
+// The toast after a click on Fix of a review finding of a task PR. box: the state of the Tell box in the view that opened.
+export const findingToast = (box: TellBox, runner: string) => ({
+  title: `${runner} fixes this finding only in the task`,
+  description:
+    box === "none"
+      ? `“Tell ${runner}” is not available now. The message at the top of the task says why.`
+      : `Describe the finding in “Tell ${runner}”.`,
+});
 
 // ---------- Several repositories (spec.md sections 6.16.5 and 6.16.8) ----------
 

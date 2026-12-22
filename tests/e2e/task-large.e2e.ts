@@ -6,7 +6,19 @@
 // the click, a colleague approves it on the fake server, part 2 starts on top of it, and the PR dialog of part 2 names the branch of
 // part 1 as the target. Runs against serve.ts only.
 import { test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, buildTask, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_URL, makeClone, openApp, taskRemote } from "./control";
+import {
+  APP_PORT,
+  buildTask,
+  control,
+  E2E_JIRA_TOKEN,
+  E2E_TOKEN,
+  FAKE_URL,
+  JIRA_URL,
+  makeClone,
+  openApp,
+  taskPrComments,
+  taskRemote,
+} from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const NO_COVERAGE = { read: [], skipped: [], unavailable: [], notChecked: [] };
@@ -190,7 +202,28 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   const dto = (await api(page, "GET", `/api/tasks/${id}`)).json as { parts: { ord: number; baseBranch: string }[] };
   expect(dto.parts.find((p) => p.ord === 2)?.baseBranch).toBe(branch1);
 
-  // 5. The PR dialog of part 2 names the branch of part 1 as the target. Cancel sends nothing.
+  // 5. build-record.md section 15.8: a comment arrives on the PR of part 1. Part 2 has the focus, and its line names part 1. The button of
+  // the PR opens the task at part 1, with the focus on the sort.
+  await row(page, 2)
+    .getByRole("button", { name: new RegExp(`^${KEY} \\(2 of 2\\)`) })
+    .click();
+  await taskPrComments([{ id: 6000010, text: "Name the owner of the cache." }]);
+  await expect(page.locator("#task-comments-line")).toHaveText(
+    `1 comment on the PR of ${KEY} (1 of 2) waits for you. Select that part in the list to see the next step.`,
+    { timeout: 60_000 },
+  );
+  const row1 = row(page, 1).getByRole("button", { name: new RegExp(`^${KEY} \\(1 of 2\\)`) });
+  await row1.click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Go to the PR" }).click();
+  const inTask = page.locator("#fix-btn");
+  await expect(inTask).toHaveAccessibleName("Comments in the task, 1 comment waits for you", { timeout: 30_000 });
+  await inTask.click();
+  await expect(row1).toHaveAttribute("aria-pressed", "true");
+  await expect(primary(page)).toHaveText("Sort the comments");
+  await expect(primary(page)).toBeFocused();
+
+  // 6. The PR dialog of part 2 names the branch of part 1 as the target. Cancel sends nothing.
   await row(page, 2)
     .getByRole("button", { name: new RegExp(`^${KEY} \\(2 of 2\\)`) })
     .click();

@@ -26,6 +26,8 @@ const pr = (id: number, repo: string): PartCommentsDto => ({
   turn: 0,
   sorted: null,
   accepted: 1,
+  fresh: 0,
+  drafts: 0,
 });
 const PRS = [pr(4, "lib"), pr(5, "app")];
 

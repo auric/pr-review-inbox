@@ -43,6 +43,7 @@ import { ApiError, sendSeen, usePr } from "../shell/data";
 import { createHints, SharedHint } from "../shell/Hint";
 import { useMinute } from "../shell/ListPane";
 import { ArchiveNotice, Calm } from "../states";
+import type { TaskAt } from "../tasks/model";
 import { Header, Strip, webLink } from "./Header";
 import { leadAttrs, leadOf } from "./lead";
 import { Notes } from "./Notes";
@@ -175,13 +176,14 @@ export function PrDetail({
   // A limit hint in a run message opens its Settings section.
   onSection: OpenSettings;
   onRestore: (pr: PrRow) => void;
-  // AC-B397: opens the Task view of a task.
-  onTask: (task: number) => void;
+  // AC-B397: opens the Task view of a task at the part of this PR.
+  onTask: (task: number, at: TaskAt) => void;
   ref: Ref<DetailApi | null>;
 }) {
   const q = usePr(row.id);
   const data = q.data;
   const pr = data?.pr ?? row;
+  const task = data?.task ?? null;
   const comments = data?.comments ?? NO_COMMENTS;
   const meta = useMeta().data;
   const forge = meta?.forge.name ?? "";
@@ -367,7 +369,7 @@ export function PrDetail({
     openExplain: () => onExplain(true),
     openAsk: (run) => openAsk(run),
     openFile: (path) => onDiff({ path, line: null, side: "new" }),
-    onTask: data?.task ? () => onTask((data.task as NonNullable<typeof data.task>).id) : null,
+    onTask: task ? (finding) => onTask(task.id, { part: task.part, pr: row.id, finding }) : null,
   });
   draftReply.current = review.api.draftReply;
   fixRef.current = { open: review.api.fix, copy: review.fix.copyPrompt };

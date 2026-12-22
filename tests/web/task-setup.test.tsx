@@ -131,7 +131,7 @@ function html(o: object = {}) {
   client.setQueryData(["task", 1], task(o));
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <TaskView id={1} meta={meta} onPr={() => {}} onSection={() => {}} />
+      <TaskView id={1} meta={meta} at={null} onPr={() => {}} onSection={() => {}} />
     </QueryClientProvider>,
   );
 }
@@ -140,6 +140,19 @@ const fold = (h: string) => header(h).slice(header(h).indexOf("<details data-tas
 const summary = (h: string) => fold(h).slice(0, fold(h).indexOf("</summary>"));
 
 describe("the Task view shows the status first", () => {
+  // build-record.md section 15.8.
+  test("comments that wait for the push have one line under the status, and the status names it", () => {
+    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, turn: 2, sorted: null, accepted: 0, fresh: 2, drafts: 0 }];
+    const open = { ...part, lower: null, state: "pr_open", pr: 5, remotePr: 7, prState: "OPEN", pushed: SUB, comments };
+    const h = header(html({ state: "ready", needsBase: null, parts: [open] }));
+    expect(h).toContain("2 comments on the PR wait for you. You can sort them after the push.</p>");
+    expect(h).toMatch(/<p id="task-status"[^>]* aria-describedby="task-comments-line"/);
+    // The push went out: the sort is the main button, so the line goes away.
+    const sort = header(html({ state: "ready", needsBase: null, parts: [{ ...open, pushed: HASH }] }));
+    expect(sort).toContain("Sort the comments</button>");
+    expect(sort).not.toContain("task-comments-line");
+  });
+
   test("the order is title, status, main button, More, step strip, and the closed fold", () => {
     const h = header(html());
     const at = ["<h2", 'id="task-status"', "data-primary", "More actions", 'aria-label="Steps"', "data-task-setup"].map((x) =>

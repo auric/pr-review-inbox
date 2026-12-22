@@ -2257,6 +2257,8 @@ export type PartCommentsDto = {
     }[];
   } | null;
   accepted: number;
+  fresh: number;
+  drafts: number;
 };
 
 // pushed: the lease of the next push. prState and waiting: the synced PR row of pr (OPEN, MERGED, DECLINED), and the names of its
@@ -2299,10 +2301,11 @@ export type TaskPartDto = {
   // no session run of the part takes a send now; canInstruct then decides.
   instructRun: "live" | "queued" | null;
   // ps6-ps7-plan.md section 4, PS6-B, and build-record.md section 15: the PR comments of each PR of a live task part, submodules deepest
-  // first and the main PR last. null: the part has no live main PR. prId: the number on the forge. turn: the threads that wait
+  // first and the main PR last. Before the main PR opens, only the open PRs of the other repositories. null: no such PR. prId: the number on the forge. turn: the threads that wait
   // for your reply. sorted: the newest reply run that no comment run sent yet, by group (tasks/task-pr.ts groupsOf); item: the reply
   // draft. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
-  // without one. accepted: the accepted reply drafts that wait to post. The routes set it.
+  // without one. accepted: the accepted reply drafts that wait to post. fresh: the threads of turn whose newest message has no reply draft.
+  // drafts: the reply drafts that wait for the decision of the user. The routes set it.
   comments: PartCommentsDto[] | null;
   // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
   // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the

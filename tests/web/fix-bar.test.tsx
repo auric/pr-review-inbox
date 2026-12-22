@@ -5,10 +5,12 @@
 // is a warning in each place. Static markup.
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PlanRow } from "../../src/shared/consult";
 import type { FixDto, PrRow } from "../../src/shared/dto";
 import { leadAttrs, leadOf } from "../../src/web/pr/lead";
+import type { ThreadModel } from "../../src/web/pr/threads";
 
 // src/web/api.ts reads the session token from the page when it loads, so the modules load under this stub.
 const g = globalThis as { document?: unknown; HTMLElement?: unknown };
@@ -30,28 +32,30 @@ const DONE = fix(50, "completed", [{ id: 1, finding: 5, path: "src/a.ts", added:
 const RUNNING = fix(51, "running", []);
 const nothing = () => {};
 
+const OPTIONS: Parameters<typeof useFix>[1] = {
+  meta: { runner: { short: "Claude", login: "claude" }, tools: {} } as never,
+  hints: {} as never,
+  threads: [],
+  replies: [],
+  findings: [],
+  profile: { id: "general", name: "General", explain: false },
+  busy: null,
+  synced: true,
+  announce: nothing,
+  focusAfter: nothing,
+  onLog: nothing,
+  slotTaken: nothing,
+  refused: () => "",
+  show: nothing,
+  showFindings: nothing,
+  onConsult: nothing,
+  onSession: nothing,
+  onTask: null,
+};
+
 // step: what the user did. The server renderer takes a state change during the render, so each step runs before the markup.
 function Bar({ steps }: { steps: ("open" | "close")[] }) {
-  const ui = useFix(pr, {
-    meta: { runner: { short: "Claude", login: "claude" }, tools: {} } as never,
-    hints: {} as never,
-    threads: [],
-    replies: [],
-    findings: [],
-    profile: { id: "general", name: "General", explain: false },
-    busy: null,
-    synced: true,
-    announce: nothing,
-    focusAfter: nothing,
-    onLog: nothing,
-    slotTaken: nothing,
-    refused: () => "",
-    show: nothing,
-    showFindings: nothing,
-    onConsult: nothing,
-    onSession: nothing,
-    onTask: null,
-  });
+  const ui = useFix(pr, OPTIONS);
   const step = steps.shift();
   if (step === "open") ui.openWith([]);
   if (step === "close") ui.closeSheet();
@@ -63,18 +67,14 @@ function Bar({ steps }: { steps: ("open" | "close")[] }) {
   );
 }
 
-const render = (fixes: FixDto[], ...steps: ("open" | "close")[]) => {
+const markup = (fixes: FixDto[], el: ReactElement) => {
   const old = { document: g.document, HTMLElement: g.HTMLElement };
   g.document = { activeElement: null, body: null, getElementById: () => null, querySelector: () => null };
   g.HTMLElement = class {};
   try {
     const qc = new QueryClient();
     qc.setQueryData(fixesKey(pr.id), fixes);
-    return renderToStaticMarkup(
-      <QueryClientProvider client={qc}>
-        <Bar steps={steps} />
-      </QueryClientProvider>,
-    );
+    return renderToStaticMarkup(<QueryClientProvider client={qc}>{el}</QueryClientProvider>);
   } finally {
     for (const k of ["document", "HTMLElement"] as const) {
       if (old[k] === undefined) delete g[k];
@@ -82,6 +82,8 @@ const render = (fixes: FixDto[], ...steps: ("open" | "close")[]) => {
     }
   }
 };
+
+const render = (fixes: FixDto[], ...steps: ("open" | "close")[]) => markup(fixes, <Bar steps={steps} />);
 
 describe("the bottom bar beside the Judge comments panel", () => {
   test("the panel is closed: the bar has Apply, and Apply leads", () => {
@@ -107,6 +109,61 @@ describe("the bottom bar beside the Judge comments panel", () => {
     expect(html).toContain('data-open="true"');
     expect(html).toContain("Fix: checking the points and proposing edits");
     expect(html).not.toContain("fix-apply-");
+  });
+});
+
+// Two threads wait for the user, and one waits for the reviewer.
+const threads = ["your", "your", "theirs"].map((turn, i) => ({ id: 10 + i, turn })) as unknown as ThreadModel[];
+function TaskButton({ onTask, act }: { onTask: ((finding: boolean) => void) | null; act?: (ui: ReturnType<typeof useFix>) => void }) {
+  const ui = useFix(pr, { ...OPTIONS, threads, onTask });
+  act?.(ui);
+  return <div data-need={ui.need}>{ui.button(leadAttrs("judge", "judge", true))}</div>;
+}
+
+// build-record.md section 15.8: the PR of a live task.
+describe("the button of a task PR", () => {
+  test("the name, the count of the comments that wait, and the lead", () => {
+    const html = markup([], <TaskButton onTask={nothing} />);
+    expect(html).toContain('data-need="2"');
+    expect(html).toContain('aria-label="Comments in the task, 2 comments wait for you"');
+    expect(html).not.toContain("Judge comments");
+  });
+
+  test("the tooltip says why the click opens the task", () => {
+    let label = "";
+    markup(
+      [],
+      <TaskButton
+        onTask={nothing}
+        act={(ui) => {
+          const hint = ui.button(leadAttrs("judge", "judge", true));
+          if (isValidElement<{ label: string }>(hint)) label = hint.props.label;
+        }}
+      />,
+    );
+    expect(label).toBe("Claude works on this branch only in the task. Opens the task at this pull request. Key: F.");
+  });
+
+  test("on another PR the button stays Judge comments", () => {
+    const html = markup([], <TaskButton onTask={null} />);
+    expect(html).toContain("Judge comments");
+    expect(html).not.toContain("Comments in the task");
+  });
+
+  test("the button and key F open the task, and only Fix of a finding says so", () => {
+    const calls: boolean[] = [];
+    markup(
+      [],
+      <TaskButton
+        onTask={(finding) => calls.push(finding)}
+        act={(ui) => {
+          ui.open();
+          ui.open(10, true);
+          ui.openFinding(5);
+        }}
+      />,
+    );
+    expect(calls).toEqual([false, false, true]);
   });
 });
 

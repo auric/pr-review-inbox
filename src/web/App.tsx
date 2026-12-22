@@ -92,6 +92,7 @@ import { Sidebar, useNow } from "./shell/Sidebar";
 import { Splitter } from "./shell/Splitter";
 import { Calm } from "./states";
 import { createTask, useTasks } from "./tasks/data";
+import type { TaskAt } from "./tasks/model";
 import { defaultTask, rowStatus, taskGroups } from "./tasks/model";
 import type { TaskApi } from "./tasks/TaskView";
 
@@ -211,6 +212,8 @@ function Shell({ stale }: { stale: boolean }) {
   const [view, setView] = useState<ListView>(r0?.view ?? "needs");
   // The task that the Tasks view shows (docs/plans/review-v2/spec.md section 6.12). The PR selection stays apart from it.
   const [task, setTask] = useState<number | null>(r0?.task ?? null);
+  // The PR whose button opened the task.
+  const [taskAt, setTaskAt] = useState<(TaskAt & { task: number }) | null>(null);
   const taskApi = useRef<TaskApi | null>(null);
   const [repo, setRepo] = useState<string | null>(r0?.repo ?? null);
   const [query, setQuery] = useState(r0?.q ?? "");
@@ -528,6 +531,11 @@ function Shell({ stale }: { stale: boolean }) {
     if (detail.explain && shownKey !== null && shownKey !== detail.key) setDetail((d) => ({ ...d, explain: false }));
   }, [at, shownKey, detail.explain, detail.key]);
 
+  // The click on a PR counts for one visit of its task.
+  useEffect(() => {
+    if (taskAt && (showSettings || shownTask !== taskAt.task)) setTaskAt(null);
+  }, [taskAt, shownTask, showSettings]);
+
   useEffect(() => {
     const same =
       frozen.scope === scope &&
@@ -711,12 +719,14 @@ function Shell({ stale }: { stale: boolean }) {
   };
 
   // docs/plans/review-v2/spec.md section 6.12: "Build this task" opens the Task view. A history entry is pushed (navMode).
+  // to: the PR of a task whose button opens it.
   const openTask = useCallback(
-    (id: number) => {
+    (id: number, to: TaskAt | null = null) => {
       opened.current = true;
       setView("tasks");
       setRepo(null);
       setTask(id);
+      setTaskAt(to && { ...to, task: id });
       pending.current = null;
       setKs((k) => ({ ...k, settings: locked, focus: "detail", mobile: "detail" }));
     },
@@ -929,6 +939,7 @@ function Shell({ stale }: { stale: boolean }) {
                         ref={taskApi}
                         id={shownTask}
                         meta={meta.data}
+                        at={taskAt?.task === shownTask ? taskAt : null}
                         onPr={openPr}
                         onSection={(section, profile, repo) => openSettings(section, profile, undefined, repo)}
                       />

@@ -5,6 +5,7 @@
 // and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups with verdict and proof. A first send stops,
 // and the Tell box stays empty. A second sort and send: Claude fixes one thread and pushes back on the other. The PR view shows the
 // "Fixed in" draft and the push-back draft. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
+// The button of the PR opens the task on the sort, and the line under the status names a comment that has to wait (section 15.8).
 // The second test (build-record.md BR5) has a submodule PR and a main PR: one sort per PR, one send, and each reply names the commit of
 // its own PR.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
@@ -68,6 +69,7 @@ test("the README title says that the app works", () => expect(readFileSync("READ
 // The reviewer's threads: one asks for a change, one is not valid.
 const RENAME = 6000001;
 const KEEP = 6000002;
+const LATE = 6000004;
 const THREADS = [
   { id: RENAME, text: "Say in the title that it works well." },
   { id: KEEP, text: "Drop the README test. It tests nothing." },
@@ -224,6 +226,17 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comments");
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Sort the comments");
+  await expect(page.locator("#task-comments-line")).toHaveCount(0);
+
+  // build-record.md section 15.8: the button of the PR opens the task with the focus on the sort. The click starts no sort.
+  await more(page, "Go to the PR");
+  const inTask = page.locator("#fix-btn");
+  await expect(inTask).toHaveAccessibleName("Comments in the task, 2 comments wait for you", { timeout: 30_000 });
+  await inTask.click();
+  await page.waitForURL(/\/tasks\/\d+$/);
+  await expect(primary(page)).toHaveText("Sort the comments");
+  await expect(primary(page)).toBeFocused();
+  await expect(status(page)).toHaveText("2 comments on the PR wait for you.");
 
   // 3. The sort lists one group per cause with the defaults: Fix for valid, Reply only for a comment that needs the user's
   // decision. Each comment shows its verdict word and the state of its proof.
@@ -271,6 +284,10 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(page.locator("[data-send]").first()).toContainText("PR comments");
   await expect(page.locator("[data-send]").first()).toContainText("Comments: 1 fixed, 1 pushed back.");
   expect((await taskRemote()).heads[branch]).toBe(pushed);
+  // A comment that arrives now has to wait for the push. The line under the status says so.
+  await taskPrComments([...THREADS, { id: LATE, text: "Name the owner too." }]);
+  const line = page.locator("#task-comments-line");
+  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after the push.", { timeout: 60_000 });
 
   // 6. The PR view shows the drafts: "Fixed in <short>" and the push-back reason. Accept both. Nothing posts yet.
   await more(page, "Go to the PR");
@@ -288,6 +305,8 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await page.locator(`#t-${RENAME}`).getByRole("button", { name: "Fix", exact: true }).click();
   await page.waitForURL(/\/tasks\/\d+$/);
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet. 2 replies wait.", { timeout: 30_000 });
+  await expect(status(page)).toBeFocused();
+  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
   await expect(primary(page)).toHaveText("Push and post 2 replies");
   await primary(page).click();
   const confirm = page.getByRole("dialog", { name: `Push to ${branch} and post 2 replies?` });

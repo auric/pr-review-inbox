@@ -410,6 +410,8 @@ Claude makes one change step. The app then runs your commands, commits the chang
 
 When colleagues comment on the pull request of a task, the view tells you. An example is "3 comments on the PR wait for you." with "Sort the comments".
 
+On such a pull request, the header button is "Comments in the task · N". N counts the comments that wait for you. The button opens the task at the part of that pull request. It starts no sort, because each sort uses quota.
+
 1. Click "Sort the comments". Claude drafts a reply for each thread and puts threads with one cause into one group.
 2. For each group, pick Fix, Push back, or Reply only. The defaults: Fix for a valid comment, Push back for a comment that is not valid, already done, or out of scope, Reply only for a question. When the app did not find the quote that proves such a verdict, the group starts at Reply only. A group with a comment that needs your decision starts at Reply only. Claude fixes it only after you pick Fix.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
@@ -423,6 +425,8 @@ When colleagues comment on the pull request of a task, the view tells you. An ex
 - Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". Each push-back gets Claude's reason as its draft.
 - A "Fixed in" reply waits until Bitbucket shows its commit.
 - The comment text never goes into the Tell Claude box, and Stop does not put it there.
+- Sometimes you cannot sort the comments yet, for example before a push. A line under the status then says how many comments wait and what comes first. An example is "3 comments on the PR wait for you. You can sort them after the push."
+- When comments arrive after the sort, the line names them. Your groups and picks stay. Send or post the groups first, and then sort the new comments.
 - A task can have a pull request in a submodule or in an added repository too. The view then lists the comments of each pull request under its own heading.
   - "Sort the comments" starts one run per pull request. When one of them fails or cannot start, the view names it and says why. You can send the groups of the other one.
   - "Send 2 groups to Claude" sends the Fix groups of all pull requests in one run. Each "Fixed in" reply names the commit of its own repository.

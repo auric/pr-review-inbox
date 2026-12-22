@@ -139,6 +139,26 @@ describe("the comments of a submodule PR and a main PR", () => {
         [h.lib, "PROJ/lib", 2, 2],
         [h.app, "PROJ/app", 1, null],
       ]);
+      expect(list(s)?.map((c) => [c.fresh, c.drafts])).toEqual([
+        [0, 2],
+        [1, 0],
+      ]);
+      // A comment after the sort is new. The groups stay. A new message in a sorted thread makes that thread new too.
+      comment(s, h.lib, 105);
+      s.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+            updated_at) VALUES ($pr, 106, 0, 101, 101, 'alex', 'Alex', 'And the name?', 0, 106, 106)`,
+        )
+        .run({ pr: h.lib });
+      const late = list(s)?.[0];
+      expect([late?.turn, late?.fresh, late?.drafts, late?.sorted?.groups.length]).toEqual([3, 2, 2, 2]);
+      s.db.query("DELETE FROM comment WHERE pr = $pr AND comment_id IN (105, 106)").run({ pr: h.lib });
+      // Before the main PR opens, the list shows the submodule PR, and a send still needs the main PR.
+      s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: s.part().id });
+      expect(list(s)?.map((c) => [c.pr, c.turn])).toEqual([[h.lib, 2]]);
+      expect(send(s, [{ pr: h.lib, threads: [101] }]).status).toBe(409);
+      s.db.query("UPDATE task_part SET pr = $pr WHERE id = $id").run({ pr: h.app, id: s.part().id });
       // Only the sorted PR can go. The refusals name what is missing.
       const no = (r: ReturnType<typeof send>) => [r.status, (r as { error: string }).error];
       expect(no(send(s, [{ pr: h.app, threads: [101] }]))).toEqual([409, "Sort the comments first."]);

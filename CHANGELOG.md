@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Build a Jira task: on the pull request of a task, the header button is now "Comments in the task · N" in place of "Judge comments". It opens the task at the part of that pull request, with the focus on "Sort the comments".
+- Build a Jira task: when comments wait and you cannot sort them yet, a line under the status now says how many wait and what comes first. It also names comments that arrive after a sort, and comments on another part.
+- Build a Jira task: "Fix" on a review finding of such a pull request now tells you to describe the finding in "Tell Claude".
 - Build a Jira task: reply drafts on the pull requests of a task now use a record of the build. Claude sees which decisions it took alone, and such a decision cannot back a push-back. When both ways work, the comment gets "Needs your decision". A verdict can name the plan, your answers, or the task text, and the app checks the quote.
 - Reviews: the drafts now come right under the summary of the review. The closed line "How this review ran" holds what the review did not check, the refuted points, the risks, and the read files. The closed line still names an incomplete run, the number of gaps, and the dropped findings.
 - Reviews: the counts by severity now show in one place, the Drafts header. A click on a count goes to its first draft. The runs of the other kinds moved below the drafts, under "Other runs".

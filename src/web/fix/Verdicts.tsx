@@ -21,20 +21,26 @@ import { Conversation, Tell, type TellActs } from "./Tell";
 
 const icon = "size-[15px] shrink-0";
 
-// Key F opens the sheet. count: the reviewer comments without a current verdict (judge.ts needsVerdict). rest: the props of a tooltip
-// trigger that renders this button, and leadAttrs (pr/lead.ts).
-export function JudgeButton({ count, ...rest }: { count: number } & ComponentProps<typeof Button>) {
+// Key F opens the sheet. count: the reviewer comments without a current verdict (judge.ts needsVerdict). task: the PR of a live task, so
+// the click opens the task, and count holds the comments that wait for you. rest: the props of a tooltip trigger that renders this
+// button, and leadAttrs (pr/lead.ts).
+export function JudgeButton({ count, task, ...rest }: { count: number; task?: boolean } & ComponentProps<typeof Button>) {
+  const comments = plural(count, "comment");
   return (
     <Button
       variant="outline"
       {...rest}
       id="fix-btn"
       size="sm"
-      aria-label={`Judge comments, ${plural(count, "comment")} without a current verdict`}
+      aria-label={
+        task
+          ? `Comments in the task, ${comments} ${count === 1 ? "waits" : "wait"} for you`
+          : `Judge comments, ${comments} without a current verdict`
+      }
       aria-keyshortcuts="Shift+F"
     >
       <Gavel aria-hidden data-icon="inline-start" />
-      Judge comments
+      {task ? "Comments in the task" : "Judge comments"}
       <span aria-hidden className="rounded-[4px] bg-sel px-1 text-xs font-semibold text-ink-2">
         {count}
       </span>

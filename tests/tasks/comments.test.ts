@@ -527,6 +527,9 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         prId: 7,
         turn: 3,
         accepted: 0,
+        // Each draft of the sort answers the newest message of its thread.
+        fresh: 0,
+        drafts: 3,
         sorted: {
           run: h.run,
           groups: SORT.map((t) => ({

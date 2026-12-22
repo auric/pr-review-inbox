@@ -26,7 +26,7 @@ Press `?` in the app for the full list of keys.
 | `Ctrl+Enter` | Start the review from the brief, or send the question or the message |
 | `a` `e` `d` | Accept, edit, or discard the current draft |
 | `p` | Post the accepted items |
-| `f` `F` | Your pull request: `f` opens Judge comments with the current thread or finding ticked. `F` opens it with the default ticks. While a judge run works, or when nothing is ticked by default, `F` shows the verdicts. |
+| `f` `F` | Your pull request: `f` opens Judge comments with the current thread or finding ticked. `F` opens it with the default ticks. While a judge run works, or when nothing is ticked by default, `F` shows the verdicts. On the pull request of a Jira task, both keys open the task. |
 | `x` | Resolve the current thread, or reopen it when it is resolved |
 | `j` `k`, `Enter` | In a task: move over the steps and parts, or press the main button |
 

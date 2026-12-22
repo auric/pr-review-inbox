@@ -15,7 +15,7 @@ export type LeadInput = {
   own: boolean;
   // A finished fix run has ticked edits.
   edits: boolean;
-  // The comments without a current verdict.
+  // The comments without a current verdict. On the pull request of a live task: the comments that wait for you.
   need: number;
   // The server takes a review of the new commits.
   rereview: boolean;

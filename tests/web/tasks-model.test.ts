@@ -48,6 +48,8 @@ import {
   branchesError,
   branchNote,
   checkLine,
+  commentsLine,
+  currentPart,
   defaultFocus,
   defaultTask,
   elapsed,
@@ -56,6 +58,7 @@ import {
   fileChoices,
   fileGroups,
   fileMeta,
+  findingToast,
   firstPick,
   firstPicks,
   fixThreads,
@@ -2349,7 +2352,17 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       { kind: "push", label: "Push to feature/ABC-13-flush" },
     ]);
     // build-record.md section 15.6: with several PRs, the replies of each PR go with the push.
-    const on = (pr: number, repo: string) => ({ pr, project: "PROJ", repo, prId: pr, turn: 0, sorted: null, accepted: 1 });
+    const on = (pr: number, repo: string) => ({
+      pr,
+      project: "PROJ",
+      repo,
+      prId: pr,
+      turn: 0,
+      sorted: null,
+      accepted: 1,
+      fresh: 0,
+      drafts: 0,
+    });
     const several = { ...pushed, comments: [on(4, "lib"), on(5, "app")] };
     const post = subtaskView(subTask([p12(), several]), several, SUB_OPTS);
     expect([post.status, post.primary?.label]).toEqual([
@@ -3972,6 +3985,8 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     turn: 0,
     sorted: null,
     accepted: 0,
+    fresh: 0,
+    drafts: 0,
     ...c,
   });
   const withC = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => ({
@@ -4163,6 +4178,185 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(view(withC({ turn: 2, sorted: { run: 9, groups: [] } })).primary?.kind).toBe("sort-comments");
     // Section 2.1 order: sorted before PR comments.
     expect(view(withC({ turn: 2, sorted: { run: 9, groups } })).primary?.kind).toBe("send-comments");
+  });
+
+  // build-record.md section 15.8: one line under the status while comments wait and the sort is not offered.
+  describe("the comments line", () => {
+    const HEAD = "a".repeat(40);
+    const single = (t: TaskDto, picks = {}, at: number | null = null) =>
+      commentsLine(t, currentPart(t), taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }), at);
+    const waits = (c: Partial<PartCommentsDto> = {}, o: Partial<TaskPartDto> = {}, t: Partial<TaskDto> = {}): TaskDto => ({
+      ...withC({ turn: 3, fresh: 3, ...c }, o),
+      ...t,
+    });
+    const red = { kind: "red" as const, step: null, text: "Needs you: the tests fail." };
+    const lib = (o: Partial<TaskPrDto> = {}) => ({ ...LIB, state: "pr_open" as const, remotePr: 8, pushed: HEAD, ...o });
+    const twoPrs = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => [
+      part({ ...PR_PART, ...o, comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...c }), onPr()] }),
+    ];
+    const onLib = { turn: 2, fresh: 2 };
+    const LINES: [state: string, t: TaskDto, line: string | null][] = [
+      [
+        "a step runs",
+        waits({}, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
+        "3 comments on the PR wait for you. You can sort them when this step ends.",
+      ],
+      [
+        "one comment",
+        waits({ turn: 1, fresh: 1 }, { head: "d".repeat(40) }),
+        "1 comment on the PR waits for you. You can sort it after the push.",
+      ],
+      [
+        "a reason to act on",
+        waits({}, {}, { blocked: red }),
+        "3 comments on the PR wait for you. Act on the message above first. Then you can sort them.",
+      ],
+      [
+        "the usage limit",
+        waits({}, {}, { blocked: { kind: "usage", step: null, text: "Usage limit reached.", resetsAt: NOW + 60_000 } as TaskBlocked }),
+        "3 comments on the PR wait for you. You can sort them after the usage limit ends.",
+      ],
+      ["stopped", waits({}, {}, { state: "stopped" }), "3 comments on the PR wait for you. You can sort them after you continue the task."],
+      [
+        "held",
+        waits({}, { blocked: { kind: "held", step: null, text: "On hold." } }),
+        "3 comments on the PR wait for you. Act on the message above first. Then you can sort them.",
+      ],
+      ["an unpushed commit", waits({}, { head: "d".repeat(40) }), "3 comments on the PR wait for you. You can sort them after the push."],
+      [
+        "an unpushed commit with accepted replies",
+        waits({ accepted: 1 }, { head: "d".repeat(40) }),
+        "3 comments on the PR wait for you. You can sort them after you push and post the replies.",
+      ],
+      [
+        "conflicts",
+        waits({}, {}, { bases: moved(0, { conflicted: true }) }),
+        "3 comments on the PR wait for you. You can sort them after the update and the push.",
+      ],
+      [
+        "a changed base",
+        waits({}, {}, { bases: moved(0, { changed: true }) }),
+        "3 comments on the PR wait for you. You can sort them after the update and the push.",
+      ],
+      [
+        "an asked update",
+        waits({}, {}, { bases: moved(), needsBase: { reason: "the new parser API" } }),
+        "3 comments on the PR wait for you. You can sort them after the update and the push.",
+      ],
+      [
+        "another PR of the part failed",
+        { ...rows.open, repos: REPOS, parts: twoPrs(onLib), prs: [lib(), { ...MAIN, state: "failed", error: "Refused." }] },
+        "2 comments on PR #8 of PROJ/lib wait for you. You can sort them after all PRs are open.",
+      ],
+      [
+        "a merged submodule PR with an old pointer",
+        {
+          ...rows.open,
+          repos: REPOS,
+          parts: twoPrs(onLib),
+          prs: [lib({ state: "merged", pointer: "task_branch" }), opened(MAIN, 101)],
+        },
+        "2 comments on PR #8 of PROJ/lib wait for you. You can sort them after PROJ/repo points at the merged commit.",
+      ],
+      [
+        "a submodule PR while the main PR is not open",
+        {
+          ...rows.ready,
+          repos: REPOS,
+          parts: [part({ state: "self_reviewed", comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...onLib })] })],
+          prs: [lib(), MAIN],
+        },
+        "2 comments on PR #8 of PROJ/lib wait for you. You can sort them after all PRs are open.",
+      ],
+      ["an accepted reply", waits({ accepted: 1 }), "3 comments on the PR wait for you. You can sort them after you post the replies."],
+      [
+        "sorted, then new comments",
+        waits({ turn: 5, fresh: 2, sorted: { run: 9, groups } }),
+        "2 new comments on the PR came after the sort. You can sort them after you send or post the groups.",
+      ],
+      ["sorted, and no new comment", waits({ turn: 3, fresh: 0, sorted: { run: 9, groups } }), null],
+      [
+        "sorted, and the groups cannot go while a step runs",
+        waits({ fresh: 0, sorted: { run: 9, groups } }, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
+        "3 comment groups wait for you. You can send or answer them when this step ends.",
+      ],
+      [
+        "each comment has a draft, and a commit is not pushed",
+        waits({ fresh: 0, drafts: 3 }, { head: "d".repeat(40) }),
+        "3 reply drafts on the PR wait for your decision. Go to the PR to check them.",
+      ],
+      ["the PR merged", waits({}, { prState: "MERGED", state: "merged" }), null],
+      ["nothing waits", waits({ turn: 0, fresh: 0 }), null],
+    ];
+
+    test.each(LINES)("%s", (_, t, line) => {
+      expect(single(t)).toBe(line);
+    });
+
+    test("after a click with nothing to sort: no comment waits, each has a draft, or the app no longer changes the PR", () => {
+      expect(single(waits({ turn: 0, fresh: 0 }), {}, 5)).toBe("No comment on the PR waits for you.");
+      expect(single(waits({ fresh: 0, accepted: 3 }), {}, 5)).toBe("Each comment on the PR has a reply draft.");
+      expect(single(waits({}, { prState: "MERGED", state: "merged" }), {}, 5)).toBe(
+        "The app no longer changes this PR. Answer its comments on the PR.",
+      );
+    });
+
+    // The states of the table in each mix of comment facts, with a part that has two PRs too.
+    test("the line never shows together with an offered sort, and comments that wait never go without one of them", () => {
+      let sorts = 0;
+      for (const [state, t] of LINES)
+        for (const turn of [0, 1, 3])
+          for (const fresh of [0, 1, 3].filter((n) => n <= turn))
+            for (const accepted of [0, 1])
+              for (const sorted of [null, { run: 9, groups }]) {
+                const mixed = {
+                  ...t,
+                  parts: t.parts.map((p) => ({ ...p, comments: (p.comments ?? []).map((c) => ({ ...c, turn, fresh, accepted, sorted })) })),
+                };
+                const v = view(mixed);
+                const offered = [v.primary, ...v.more].some((a) => a?.kind === "sort-comments");
+                const line = single(mixed, {}, 5);
+                if (offered) sorts++;
+                expect([state, offered && line !== null]).toEqual([state, false]);
+                if (fresh && state !== "the PR merged") expect([state, offered || line !== null]).toEqual([state, true]);
+              }
+      expect(sorts).toBeGreaterThan(0);
+    });
+
+    // Parts of a plan: part 13 has the comments.
+    const c13 = { comments: [onPr({ turn: 2, fresh: 2 })] };
+    const open13 = p13({ state: "pr_open", remotePr: 52, prState: "OPEN", pushed: HEAD, ...c13 });
+    const sub = (t: TaskDto, p: TaskPartDto | null, at: number | null = null) => {
+      const focus = p ?? defaultFocus(t);
+      return commentsLine(t, focus, subtaskView(t, p, SUB_OPTS), at);
+    };
+
+    test("another part has the focus: the line names the part with the comments", () => {
+      const t = subTask([p12(), open13, p14({ state: "self_reviewed", head: "d".repeat(40) })]);
+      expect(sub(t, null)).toBe("2 comments on the PR of ABC-13 (2 of 3) wait for you. Select that part in the list to see the next step.");
+      // In the part itself, the sort is the main button.
+      expect(subtaskView(t, open13, SUB_OPTS).primary?.kind).toBe("sort-comments");
+      expect(sub(t, open13)).toBeNull();
+    });
+
+    test("another part holds the reason", () => {
+      const t = subTask([p12(), open13, p14({ state: "implementing" })], { blocked: { ...red, part: 14 } });
+      expect(sub(t, open13)).toBe("2 comments on the PR wait for you. Act on ABC-14 (3 of 3) first. Then you can sort them.");
+    });
+
+    test("the lower part merged: the move comes first", () => {
+      const p = { ...open13, lower: { key: "ABC-12", how: "merge" as const } };
+      const t = subTask([p12({ state: "merged" }), p]);
+      expect(sub(t, p)).toBe("2 comments on the PR wait for you. You can sort them after you move ABC-13 to main.");
+    });
+  });
+
+  test("the toast of Fix on a finding names the Tell box, and says so when the box is not available", () => {
+    expect(findingToast("open", R)).toEqual({
+      title: "Claude fixes this finding only in the task",
+      description: "Describe the finding in “Tell Claude”.",
+    });
+    expect(findingToast("none", R).description).toBe("“Tell Claude” is not available now. The message at the top of the task says why.");
   });
 
   test("Following (comments): Claude works on the PR comments; Stop only", () => {

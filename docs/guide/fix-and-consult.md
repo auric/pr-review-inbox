@@ -82,7 +82,7 @@ The clone folder:
 - When a git worktree of that clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows its folder and "A worktree of <clone>." Open folder opens it.
 - Two worktrees with the source branch block Apply. Keep the branch in one worktree.
 
-On the pull request of a Jira task, Judge comments opens the Task view, because the task owns the branch. On a pull request of another author, the panel does not open.
+On the pull request of a Jira task, the header shows "Comments in the task · N" in place of Judge comments, because the task owns the branch. The button and `F` open the task at [the comments](tasks.md#comments-of-colleagues). "Fix" on a finding opens the task too. Describe the finding there in "Tell Claude". On a pull request of another author, the panel does not open.
 
 ### When the run gives no fix
 

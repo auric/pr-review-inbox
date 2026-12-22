@@ -742,6 +742,10 @@ describe("the entry and screen 1", () => {
     // The outline is the default. The main button of the pull request fills it (pr/lead.ts).
     expect(html).not.toContain("bg-primary");
     expect(renderToStaticMarkup(<JudgeButton count={2} variant="default" />)).toContain("bg-primary");
+    // The PR of a live task: the button opens the task, so it has another name.
+    const task = renderToStaticMarkup(<JudgeButton task count={1} />);
+    expect(task).toContain('aria-label="Comments in the task, 1 comment waits for you"');
+    expect(task).not.toContain("Judge comments");
   });
 
   test("criterion 11: with the session opt-in off, Judge with offers only the app run", () => {

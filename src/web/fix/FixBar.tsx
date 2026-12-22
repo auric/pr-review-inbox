@@ -73,9 +73,10 @@ import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter
 const icon = "size-[15px] shrink-0";
 
 export type FixUi = {
-  // "Judge comments N" next to Draft replies. false on a pull request of another author.
+  // "Judge comments N" next to Draft replies, or "Comments in the task N" on the PR of a live task. false on a pull request of another
+  // author.
   button: (at: LeadAttrs) => ReactNode;
-  // The count of that button: the reviewer comments without a current verdict.
+  // The count of that button: the reviewer comments without a current verdict. On the PR of a live task: the comments that wait for you.
   need: number;
   // The bar has Apply: a finished fix run has ticked edits, and the Judge comments sheet is closed.
   ready: boolean;
@@ -193,8 +194,9 @@ export function useFix(
     onConsult: () => void;
     // A session run that the sheet started: its dialog.
     onSession: (run: number) => void;
-    // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. null: Fix works here.
-    onTask: (() => void) | null;
+    // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. finding: the Fix of a finding. null: Fix
+    // works here.
+    onTask: ((finding: boolean) => void) | null;
   },
 ): FixUi {
   const author = pr.role === "AUTHOR";
@@ -318,8 +320,10 @@ export function useFix(
 
   // Criterion 13: a reviewer gets the reason, and a live task PR opens its Task view.
   const entry = judgeEntry(pr.role, o.onTask !== null);
-  const enter = () => {
-    if (entry === "task") o.onTask?.();
+  // The Task view counts the same threads (tasks/task-pr.ts prComments: turn).
+  const count = entry === "task" ? o.threads.filter((t) => t.turn === "your").length : need.size;
+  const enter = (finding = false) => {
+    if (entry === "task") o.onTask?.(finding);
     else if (entry === "none") toast.add({ title: OWN_ONLY });
     return entry === "sheet";
   };
@@ -356,7 +360,7 @@ export function useFix(
     showSheet([tick("thread", t.id)], key);
   };
   const openFinding = (id: number, key = false) => {
-    if (!enter()) return;
+    if (!enter(true)) return;
     const why = findingFixWhy(findings.current.find((x) => x.id === id));
     if (why !== null) return void toast.add({ title: why });
     showSheet([tick("finding", id)], key);
@@ -984,11 +988,17 @@ export function useFix(
   return {
     button: (at) =>
       entry !== "none" && (
-        <Hint label="Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread.">
-          <JudgeButton count={need.size} onClick={() => open()} {...at} />
+        <Hint
+          label={
+            entry === "task"
+              ? `${o.meta.runner.short} works on this branch only in the task. Opens the task at this pull request. Key: F.`
+              : "Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread."
+          }
+        >
+          <JudgeButton task={entry === "task"} count={count} onClick={() => open()} {...at} />
         </Hint>
       ),
-    need: need.size,
+    need: count,
     ready: author && applies.length > 0,
     cards,
     findingCards,
