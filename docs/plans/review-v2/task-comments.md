@@ -1,0 +1,249 @@
+# One place for the comments of a task PR
+
+Status: designed on 2026-12-22, not built. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
+
+This design needs no migration and no prompt change. Line numbers are of commit a1a857a3.
+
+## 1. The flow
+
+1. Click "Judge comments · 3" on the PR, or "Sort the comments" in the task. The task opens and the sort starts, as today.
+2. The task shows "Claude sorts 3 comments · 0:42" with **Log** and **Stop**.
+3. Each comment shows its verdict and reply. **Fix** or **Reply** is already pressed. You can switch it, or edit or discard the reply.
+4. Click "Send 2 groups to Claude". Claude fixes, the app checks and commits.
+5. The same list shows the final replies, such as "Fixed in abc1234: …". You can still edit or discard each one.
+6. Click "Push and post 4 replies". One confirm lists each text, pushes, then posts.
+
+Without a Fix group, steps 4 and 5 drop out and the button is "Post 3 replies". New comments show "Sort 2 new comments" beside the groups, at any point where no task step runs.
+
+**The confirm is the acceptance.** The task has no Accept button.
+
+## 2. What goes away
+
+- In the task: "Go to the PR" as a main button, and the line "Go to the PR to check them".
+- "Push back" and "Reply only" as two choices. In the task both only keep the draft (`src/web/tasks/model.ts:1093`), so they become **Reply**. The Judge panel keeps three choices.
+- On the PR of a live task: "Check N drafts" for replies, "Draft replies", "Draft reply", and Accept, Edit, and Discard on reply cards. Reply posts also leave the post bar and Ready to post.
+- The second paid sort after Stop or a failed send.
+- `sortedRun`, `useSortRuns`, `acceptedReplies`, and the page-local sort state.
+
+Defects in the present code that this design removes:
+
+| Defect | Cause |
+|---|---|
+| One accepted reply hides "Send N groups" on a part with one PR | `partWait` puts replies before sorted (`src/shared/task-status.ts:115`). "Send" is in More only with several PRs (`model.ts:1499`) |
+| An accepted draft that is out of date keeps "Post N replies" up for good, with a wrong reason | `accepted` counts by status only (`src/server/tasks/task-pr.ts:195`). The text always blames the push (`src/web/tasks/data.ts:602`) |
+| A discarded draft brings "Sort the comments" back again and again | `unsorted` reads `turn`, not `fresh` (`task-status.ts:77`) |
+| A stopped send needs a new paid sort | `SORT.sent` ignores the step state (`task-pr.ts:127`) |
+| "Draft reply" on one thread replaces all groups | `SORT.newest` takes one run (`task-pr.ts:126`) |
+| The post sends every reply of the plan, not only the listed ones | `data.ts:595-600` |
+| A comment that arrives while Claude works looks answered | `writeThreadDraft` sets `replyTo` to the newest message at write time (`src/server/review/drafts.ts:208`) |
+
+## 3. State machines
+
+Every state is derived from stored rows at read time. The key of a thread is the PR plus the thread ID. "Current draft" is `currentDrafts` (`drafts.ts:33`).
+
+### 3.1 States of one thread
+
+| State | Derived from | The user sees |
+|---|---|---|
+| Fresh | It is your turn. There is no draft for the newest message, or only an untouched sort answer or a discarded draft for an older one | Counted in "Sort N comments" |
+| Sorting | Fresh, and the running reply run of the PR holds the thread | Counted in the sort line |
+| Choose | An open sort draft answers the newest message | Verdict, reply, Fix or Reply |
+| Wrote again | A colleague wrote after a "Fixed in", push-back, or edited draft, or after Claude read the thread | The same row, no choice pressed, "Ada wrote again after this draft." |
+| Decide | A revision waits on a draft that you edited | "Use revision" or "Keep mine" |
+| With Claude | An open comment step names the thread, or its verdict is "fixed" and `drafted` is false | Hidden while the step runs, then "The reply comes with the commit" |
+| Ready | A "Fixed in", push-back, or edited draft answers the newest message | The final reply with Edit and Discard |
+| No reply | You discarded the draft, or the sort found that no reply is needed | One folded line with Restore. It never counts as waiting |
+| Gone | The thread is posted, resolved, or deleted, or you answered it yourself | Nothing |
+
+The preset choice in Choose:
+
+| Verdict or history | Preset |
+|---|---|
+| Valid, partly valid | Fix |
+| Not valid, already done, or out of scope, with the quote found; question | Reply |
+| Needs your decision, or quote not found | None (question 3) |
+| Returned from a stopped or failed send | Fix, because you sent it as Fix |
+| Returned because Claude changed no file, or gave no verdict | None, with one line that says so |
+
+### 3.2 Transitions of one thread
+
+| State | Event | Next | The user sees |
+|---|---|---|---|
+| Fresh | Sort starts | Sorting | The sort line |
+| Fresh | No free slot, or the PR has another run (409) | Fresh | Error text that names the PR |
+| Sorting | The run ends with a reply | Choose | A new group. Older groups and choices stay |
+| Sorting | The run ends with "no reply needed" | No reply | The folded line |
+| Sorting | The run ends without an answer for this thread | Fresh | "Sort 1 comment" |
+| Sorting | The run fails, or Stop | Fresh | After a failure its reason, after Stop only the button |
+| Sorting | A colleague writes in the thread | Fresh at the run end | "Sort 1 new comment" |
+| Choose | Switch Fix or Reply | Choose | The main button follows |
+| Choose | Edit, then Save | Ready | Your text. The row moves to Reply |
+| Choose, Ready | Discard | No reply | The folded line with Restore |
+| No reply | Restore | Choose or Ready | The row |
+| Choose (Fix) | Send | With Claude | "Claude works on the PR comments" |
+| Choose (Fix) | Send from an old page (409) | Choose | The list refreshes with the server text |
+| Choose (Reply), Ready | Post succeeds | Gone | The row leaves |
+| Choose | A colleague writes | Fresh | The thread leaves its group. The other threads stay |
+| Ready | A colleague writes | Wrote again | No paid sort, and the commit hash stays in the text |
+| Wrote again | Fix | With Claude | Claude reads the new comment |
+| Wrote again | Reply, then post | Gone | The present text answers the newest comment |
+| Wrote again | Discard | Fresh | "Sort 1 new comment" |
+| With Claude | Verdict "pushback" | Ready | Claude's reason as the reply |
+| With Claude | Verdict "fixed", checks green | Ready | "Fixed in <hash>: …" |
+| With Claude | Verdict "fixed", red checks | With Claude | The red-check row, then Continue |
+| With Claude | Continue, then a green commit | Ready | "Fixed in <hash>: …" |
+| With Claude | The work is reset, Stop, or the run fails | Choose (Fix) | The draft is back. No new sort |
+| With Claude | "fixed" but no file changed, or no verdict | Choose (none) | "Claude changed no file." or "Claude gave no answer for this comment." |
+| With Claude | A colleague writes | Wrote again after the run | The line with the name |
+| With Claude | You had edited the draft | Decide | The revision |
+| Decide | Use revision, or Keep mine | Ready | The chosen text |
+| Any | Resolved, deleted, or you reply by hand | Gone | The row leaves. A running step still ends |
+| Any | The submodule PR merges or is declined | Gone | Its heading leaves |
+| Any | Reload | The same | Choices come back from sessionStorage, edit text from localStorage |
+| Any | A second tab acts | From the rows | SSE refreshes both tabs. An old click gets 409 |
+
+### 3.3 The sort of one PR
+
+| State | Event | Next | The user sees |
+|---|---|---|---|
+| Idle | Sort | Running | The line with the time, Log, Stop |
+| Running | The same click in a second tab | Running | The server returns the running run (200). No second run starts |
+| Running | Reload | Running | The same line, because it now comes from the server |
+| Running | Ends | Idle | The groups, and the "sorted" notification |
+| Running | Stop | Idle | The button is back |
+| Running | Fails | Failed | The error with the PR name, Log, and the Sort button |
+| Failed | Sort | Running | The line |
+| Failed | No fresh thread is left | Idle | The error leaves |
+
+A part with a submodule PR and a main PR has one sort per PR. One can run while the other failed or is sorted. One send takes the Fix groups of both.
+
+### 3.4 The main button of the part
+
+The first match counts. K is the number of Ready drafts plus Choose or Wrote again drafts with the choice Reply.
+
+| Condition | Main button | Beside it (outline) or in More |
+|---|---|---|
+| A task step runs, or the part is blocked | As today | Blocked: "Post K replies" in More |
+| Commits are not pushed, K > 0 | Push and post K replies | Send N groups, else Sort N new comments |
+| Commits are not pushed, K = 0 | Push to <branch> | The same |
+| A group has the choice Fix | Send N groups to Claude | Sort N new comments; "Post K replies" in More |
+| K > 0 | Post K replies | Sort N new comments |
+| Fresh threads, no sort runs | Sort the comments | None |
+| Only a sort runs | None | Log and Stop in the line |
+| Only rows without a choice | None. "1 comment needs your decision." | Sort N new comments |
+
+`partWait` on the server does not know the choices. Its order becomes push, sorted, replies, comments. "Sorted" counts the groups in Choose, Wrote again, and Decide.
+
+### 3.5 Push and post
+
+| Step | Failure | Result |
+|---|---|---|
+| 1. The confirm lists the texts and any thread that it resolves | Cancel | Nothing changes |
+| 2. Accept each listed draft with its shown revision. "Wrote again" first moves to the newest message | 409, another tab changed it | Stop. Nothing is pushed. The list refreshes |
+| 3. Push, submodules first | A push fails | Nothing posts on any PR. The same button tries again |
+| 4. Read the post plan and confirm only the listed items | The server does not show the commit yet | Other replies post. "Post 1 reply" stays, and the text names the commit |
+| 4. The same | A colleague wrote, or resolved the thread | That reply does not post, and the text gives that reason |
+| 4. The same | One PR fails | The other PR posts. The text names the failed one |
+| Any | Reload after step 2 or 3 | The drafts stay Ready. The same button goes on |
+
+## 4. Section 15 of build-record.md against the code
+
+| Planned item | Decision |
+|---|---|
+| `sortedRun` merges each unsent run | Replace it with the current draft of each thread. This also closes the known gap |
+| Picks belong to a run and a group number | Reuse `src/web/fix/picks.ts`. It already stores choices per PR and thread, and drops one when a colleague writes |
+| `comments()` records each run of a PR | Not needed, because "sent" is now read per thread. Two entries for one PR would write each draft twice (`src/server/tasks/loop.ts:2217` and `:2351`). Record one run per PR: the newest among the picked drafts |
+| Sort only threads without a draft | Send `{threads: fresh, bulk: true}`. The route has it (`src/server/review/jobs.ts:3575`) and keeps the rules of a run without a list |
+| A rule for a thread with a new message | "Fresh" or "Wrote again" in 3.2 |
+
+## 5. Server and data
+
+- **Migration:** none. Old runs and drafts read the same way.
+- **Prompts:** no change. For one sort run, `comments.md` stays byte-equal. With two merged runs, only the group numbers of the second run move up. A test pins this.
+- **`PartCommentsDto`** loses `sorted`, `accepted`, and `drafts`. `fresh` becomes a list of thread IDs. New fields:
+  - `sort: {run, state, startedAt, error} | null`
+  - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`
+- **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`.
+- **More than 25 fresh threads:** the sort takes the first 25, as the Judge panel does. Today the route refuses.
+
+## 6. Files
+
+| File | Lines | Change |
+|---|---|---|
+| `src/server/tasks/task-pr.ts` | 125-222 | List per thread, sort state, states and `back` from the comment steps |
+| `src/shared/dto.ts` | 2236-2263 | The DTO of section 5 |
+| `src/shared/task-status.ts` | 74-84, 100-122 | `unsorted` uses `fresh`; the wait order |
+| `src/server/tasks/loop.ts` | 5466-5515 | The route reads the new list |
+| `src/web/tasks/model.ts` | 1093-1116, 1468-1527, 1573-1679 | Choices, rows, `second`, comments line, `TaskAt.thread` |
+| `src/web/tasks/TaskView.tsx` | 215-220, 414-484, 685-703, 847-893 | Sort line, post flow, landing on a thread |
+| `src/web/tasks/CommentGroups.tsx` | all | Edit, Discard, Restore, Revision, `data-task-item` for `j` and `k` |
+| `src/web/tasks/data.ts` | 565-612 | Accept, push, post; remove two helpers |
+| `src/web/components/ChoiceToggle.tsx` | 11-15 | Optional list of choices |
+| `src/web/review/Triage.tsx` | 209-268 | Optional label "Save" for `Editor` |
+| `src/web/review/ReplyDraft.tsx` | 75, 320, 605-609, 700 | Export `Revision`; read-only card with "Open in the task" |
+| `src/web/review/useReview.tsx` | 432-450, 500, 524-543 | No reply drafts in the count, no "Draft replies" |
+| `src/web/review/useTriage.ts` | 226-259 | `a`, `e`, `d` on such a card say where to go |
+| `src/web/review/useThreadCards.tsx` | 104-149 | No "Draft reply" in the footer |
+| `src/web/pr/PrDetail.tsx` | 192-195, 376, 410-436 | Pass the count and the thread |
+| `src/web/fix/FixBar.tsx` | 324-329 | N is what the task lists, not every your-turn thread |
+| `src/web/publish/PostBar.tsx`, `data.ts` | 86-341, 80-93 | Leave out reply posts of a live task PR |
+
+Reused as they are: `ClampText`, `JudgedBadge`, `ProofLine`, `ConfirmDialog`, `RunLog`, `Elapsed`, `useCancelRun`, `useRun`, and the `second` button.
+
+**Accessibility.** The sort text is a `role="status"` line, and the clock stays outside it. After Stop, the focus goes to the status, because the button leaves. Save, Discard, and Restore keep the focus in the row. All buttons wrap, and the page has no side scroll at 320 px.
+
+**What stays on the PR.** Your own replies, Ask, Resolve, and findings stay. So a blocked task never stops you from answering by hand.
+
+## 7. Work packages
+
+Run them in this order, one at a time. UC1 to UC3 share `model.ts` and `TaskView.tsx`, so they cannot run in parallel. New criteria start at AC-B521.
+
+| Package | Agent | Scope | Tests that prove it | Main risk |
+|---|---|---|---|---|
+| **UC-D** Documents | `implementer` | This plan as a file, spec.md 1867-1870 and 3633-3639, build-record.md section 15, BRIEF part 6, CLAUDE.md status | None | Two specs that disagree |
+| **UC1** List per thread | `implementer-high` | Server, DTO, wait table, route, and the smallest web change that compiles. `accepted` stays until UC3, but counts only drafts that can post | `comments.test.ts` (line 189 changes), `comments-prs.test.ts`, `row-waits.test.ts`, `tasks-model.test.ts`; e2e: after Stop the groups are back without a sort | The derived states |
+| **UC2** Sort line | `implementer` | Log, Stop, reload, sort beside the groups | `tasks-model.test.ts`; e2e: Stop, reload while it sorts, a second sort keeps the choices | Focus after Stop |
+| **UC3** Replies in the task | `implementer-high` | Fix or Reply, Edit, Discard, Restore, Revision, stored choices, confirm with accept, push, post | `post-replies.test.ts`, `comment-groups.test.tsx`; both e2e tests without the PR view, with a failed push and a submodule PR | A reply posts that you did not see |
+| **UC4** PR view | `implementer` | Read-only cards, header, post bar, Ready to post, keys | `fix-bar.test.tsx`, `names.test.ts`; e2e: "Open in the task" lands on the comment; a PR without a task is unchanged | Must come after UC3, else no place can accept |
+| **UC5** Guide | `implementer` | Section 8, changelog, screenshots | `bun run screenshots`, image check | None |
+
+UC1 starts with these failing tests:
+- A "Draft reply" run keeps the other groups.
+- A stopped send brings its groups back.
+- A new message moves only its own thread.
+- A discarded draft asks for no sort.
+- An accepted draft that is out of date counts as no reply.
+- A comment that arrives during the run gives "Wrote again".
+- A draft from a review run can be sent.
+
+## 8. Guide and screenshots
+
+- `docs/guide/tasks.md`: table 363-368, section "Comments of colleagues" 411-438. Step 5 "in the pull request as usual" goes.
+- `docs/guide/reviews.md` 32 and 36-37, `fix-and-consult.md` 85, `posting-and-replies.md` 37 and 80-97, `keyboard.md` 27.
+- `docs/smoke-task.md` 126-131.
+- `docs/screenshots/task-comments.webp`, made at `scripts/screenshots.ts:652-661`.
+
+## 9. What the plan relies on
+
+- One confirm posts only listed items: `confirmPosts` takes IDs with revisions (`src/web/publish/data.ts:33`).
+- "Fixed in" cannot post early: `fixCheck` needs the commit in the stored PR commits (`src/server/publish/outbox.ts:184`).
+- A failed push posts nothing, because the push throws first (`data.ts:591`).
+- A second sort click starts no second run: `taken` returns the running run (`jobs.ts:3313`).
+
+## 10. Risks
+
+- `loop.ts` is also the file of the task session packages PS7a, PS7b, and PS9. Do not run them beside UC1.
+- Notifications change order, because "sorted" now comes before "replies".
+- A failure between accept and post leaves accepted drafts. The same button finishes them, and they show as Ready.
+- Fix on a "Wrote again" row replaces the old "Fixed in" line with the new commit only.
+
+Unverified:
+- Whether a draft that only resolves a thread comes as a "reply" post in the plan. UC3 must check it.
+- How a reply run reports a thread that it skipped.
+- The exact text of the PR footer and More menu at 280 px.
+
+## 11. Questions for the user
+
+1. **Should the reply cards on the PR of a live task be read-only, with "Open in the task"?** I recommend yes. With two places to edit, "Check N drafts" comes back. Your own replies on the PR stay.
+2. **Should push-backs and answers wait for the fix, so that one confirm posts everything?** I recommend yes. "Post N replies" stays in More when you want to answer earlier.
+3. **Should "Needs your decision" and "Quote not found" start with no choice?** I recommend yes. Today they start at Reply only, and with one confirm for all, such a reply could post without a real decision. It costs one click, and that click holds a choice.
