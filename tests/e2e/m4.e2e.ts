@@ -702,7 +702,7 @@ test("Copy tools and switches asks first, then gives every profile the skills, M
   await copy.click();
   const ask = page.getByRole("dialog", { name: `Copy ${COPY_WORDS} of Review?` });
   await expect(ask).toContainText(
-    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Each profile in the list gets the same choices, with the Always use marks and the tools. This replaces its current choices.",
+    "Review has 2 skills and 1 MCP server. Refuted findings: Show last. Show low-confidence findings: on. Each profile in the list gets the same choices, with the Always use marks and the tools. This replaces its current choices.",
   );
   await expect(ask.getByRole("list", { name: "Profiles that change" }).getByRole("listitem")).toHaveText([
     "Over-engineering",
@@ -1011,7 +1011,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(unsure).toBeHidden();
   await openAdvanced(page, 1);
   await expect(unsure).toBeVisible();
-  await expect(unsure).not.toBeChecked();
+  await expect(unsure).toBeChecked();
   await expect(page.locator("#profile-0-show-unsure-help")).toContainText("Measured on 41 cases: gain not proven yet.");
   await fold.locator("summary").focus();
   await page.keyboard.press("Enter");
@@ -1031,14 +1031,14 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(page.locator("#profile-0-blind-spots-help")).toContainText("It costs more. Measured on 41 cases: gain not proven yet.");
   await handoff.check();
   await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["handoff"]);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["handoff", "show-unsure"]);
   await expect(fold.locator("summary")).toContainText("Experimental (1 on)");
   await reloadSettings(page);
   await page.locator("#profile-0-experimental summary").click();
   await expect(field(page, "Helper handoff", 1)).toBeChecked();
   await field(page, "Helper handoff", 1).uncheck();
   await saved(page);
-  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants ?? []).toEqual([]);
+  await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["show-unsure"]);
 });
 
 test("the brief lists the review profiles and names the switches that are on; Edit <profile> opens the settings at the checked profile, through the profile URL", async ({

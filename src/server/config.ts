@@ -79,7 +79,10 @@ export type Config = Omit<z.infer<typeof config>, "profiles"> & { profiles?: Pro
 // lower stores every field, so FORMER[8] marks the advisor null as unedited there.
 // Version 10: Review and Explain add the Jira parent and sub-tasks to task.md (docs/plans/review-v2/jira-context.md WP-JC6). A file
 // of version 6 or lower stores every field, so FORMER[9] marks false as unedited there.
-export const PROFILES_VERSION = 10;
+// Version 11: Review shows low-confidence findings, variant "show-unsure" (user decision of 2026-12-22, review-ledger.md). A stored
+// variants list is an edit as a whole, so catalog.ts upgradeProfile adds the switch to it. Files before version 11 do not record a
+// switch that the user turned off again.
+export const PROFILES_VERSION = 11;
 
 export function dataDir(): string {
   const env = process.env;

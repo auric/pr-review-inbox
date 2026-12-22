@@ -34,7 +34,7 @@ import {
   subsetIds,
   swapLimit,
 } from "../../scripts/eval/measure";
-import { callsDir, evalProfile, parseOptions, replayRefusal, main as runMain } from "../../scripts/eval/run";
+import { callsDir, EVAL_PROFILE_VERSION, evalProfile, parseOptions, replayRefusal, main as runMain } from "../../scripts/eval/run";
 import { type CaseRun, type EvalCaseInfo, type EvalResult, groupBootstrap, keptRun, LOCAL_TOLERANCE } from "../../scripts/eval/score";
 import {
   chosenClass,
@@ -48,7 +48,6 @@ import {
   storedClass,
   verdictOf,
 } from "../../scripts/eval/verdict";
-import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, promptVersion, verifierEffort } from "../../src/server/review/catalog";
 import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { readRecords } from "../support/fake-claude";
@@ -1426,7 +1425,7 @@ describe("a stored control (--control and --extend)", () => {
     return {
       ...synth(list, [], repeat),
       promptVersion: promptVersion(profile),
-      profileVersion: PROFILES_VERSION,
+      profileVersion: EVAL_PROFILE_VERSION,
       profile: { ...profile, revision: profileRevision(profile) } as unknown as EvalResult["profile"],
       volume: profile.volume ?? null,
       tolerance: LOCAL_TOLERANCE,

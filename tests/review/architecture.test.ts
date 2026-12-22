@@ -93,8 +93,8 @@ describe("variant architecture (architecture-bugs.md WP-AR1)", () => {
       expect(architecture(withV(p, "architecture"))).toBe(true);
       expect(salvageAgent(withV(p, "architecture")).prompt).toBe(salvageAgent(p).prompt);
     }
-    expect(promptVersion(withV(general, "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture`);
-    expect(promptVersion(withV(general, "handoff", "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+handoff`);
+    expect(promptVersion(withV(general, "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+show-unsure`);
+    expect(promptVersion(withV(general, "handoff", "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+handoff+show-unsure`);
   });
 
   test("AC-R72: each sentence of the lines has at most 20 words, with no CRITICAL, MUST, or IMPORTANT", () => {

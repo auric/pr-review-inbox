@@ -30,7 +30,7 @@ When you edit Review or Explain, the app keeps only the fields you changed. The 
 
 "Improve prompt" proposes a clearer prompt. You see the changes before you apply them.
 
-"Copy tools and switches to other profiles…" gives the other profiles these settings of the open profile: the skills, the MCP servers, the refuted findings choice, "Show low-confidence findings", and "Blind-spot checks". It asks first and names each profile that changes.
+"Copy tools and switches to other profiles…" gives the other profiles these settings of the open profile: the skills, the MCP servers, the refuted findings choice, "Show low-confidence findings", and "Blind-spot checks". It asks first and names each profile that changes. The two switches copy only between review profiles, because Explain does not use them.
 
 ## The three groups
 
@@ -99,7 +99,7 @@ A run goes on without a picked connector that is gone or not connected. The run 
 - Agent model and Agent effort default to "Same as the main run". They show its model or effort when the app knows it.
 - The check step reads the code of each finding again. It confirms it, refutes it, or marks it low-confidence. You can turn it off or give it its own model and effort.
 - "Refuted findings" in the check step: "Show last" keeps every refuted point in the Drafts list, last.
-- "Show low-confidence findings" is a check box in the check step, next to "Refuted findings". It is off by default and acts only at the "Balanced" volume. A low-confidence finding above nit then shows in Drafts at minor, not in the fold "More".
+- "Show low-confidence findings" is a check box in the check step, next to "Refuted findings". It is on by default, because a hidden finding can be a real bug and the switch adds no usage. It acts only at the "Balanced" volume. A low-confidence finding above nit then shows in Drafts at minor, not in the fold "More".
 
 ### Advisor
 

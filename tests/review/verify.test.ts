@@ -173,7 +173,7 @@ async function setup(o: { reviewTimeMs?: number; recheck?: boolean } = {}) {
     { ...general, id: "tuned", name: "Tuned", maxTurns: 30, verifier: { mode: "on", model: "haiku", effort: "high" } },
     { ...general, id: "off", name: "Off", verifier: { mode: "off", model: null, effort: null } },
     { ...general, id: "obligations", name: "Obligations", variants: ["obligations"] },
-    { ...general, id: "unsure", name: "Unsure", variants: ["show-unsure"] },
+    { ...general, id: "folded", name: "Folded", variants: [] },
     {
       ...general,
       id: "obligations-off",
@@ -323,7 +323,7 @@ describe("verify phase in a review run", () => {
         ["confirmed", "rl-verify", "checked"],
       ]);
       expect(h.db.query("SELECT prompt_version FROM review_run WHERE id = $id").get({ id })).toEqual({
-        prompt_version: REVIEW_PROMPT_VERSION,
+        prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure`,
       });
       // design.md section 5.1: the check events follow the finder events in one log, with their own ids.
       const phases = d.events.map(eventPhase);
@@ -563,8 +563,8 @@ describe("verify phase in a review run", () => {
         ["minor", "major", "unsure"],
         ["minor", "blocker", "checked"],
       ]);
-      expect(displayGroup(h.payload(items[0] as ReviewItemDto), "balanced")).toBe("fold");
-      expect(displayGroup(h.payload(items[1] as ReviewItemDto), "balanced")).toBe("main");
+      // The shipped profile has the variant show-unsure.
+      expect(items.map((i) => displayGroup(h.payload(i), "balanced"))).toEqual(["main", "main"]);
       const questions = d.items.filter((i) => i.kind === "question").map((i) => i.payload as Question);
       expect(questions).toEqual([
         { text: "Title 1", why: "No concrete case was named." },
@@ -576,19 +576,19 @@ describe("verify phase in a review run", () => {
   );
 
   test(
-    "the variant show-unsure: the profile switch marks the unsure finding, so it shows in main at balanced",
+    "without the variant show-unsure, the unsure finding has no mark and goes to the fold at balanced",
     async () => {
       const h = await setup();
       h.runner.write({
         fixture: h.stream(RESULT([F(0), F(1)])),
         bySchema: { verify: { verify: VERIFY([V(1, "unsure"), V(2, "confirmed", { severity: "minor" })]) } },
       });
-      const items = h.findings(await h.done(h.start("unsure")));
+      const items = h.findings(await h.done(h.start("folded")));
       expect(items.map((i) => [h.payload(i).severity, checkOf(h.payload(i)), h.payload(i).showUnsure])).toEqual([
-        ["minor", "unsure", true],
-        ["minor", "checked", true],
+        ["minor", "unsure", undefined],
+        ["minor", "checked", undefined],
       ]);
-      expect(items.map((i) => displayGroup(h.payload(i), "balanced"))).toEqual(["main", "main"]);
+      expect(items.map((i) => displayGroup(h.payload(i), "balanced"))).toEqual(["fold", "main"]);
     },
     SLOW,
   );

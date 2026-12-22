@@ -10,7 +10,6 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { PROFILES_VERSION } from "../../src/server/config";
 import { profileRevision, promptVersion, verifierEffort } from "../../src/server/review/catalog";
 import { createClaudeRunner } from "../../src/server/review/claude";
 import { git, gitEnv } from "../../src/server/review/git";
@@ -20,7 +19,7 @@ import { type EvalCase, loadCases, localDir, NAMING, namingOf, setDir, setFinger
 import { onlyCases, readResult } from "./compare";
 import { main as labelMain, labelsRoot, loadGrounding, openLabelWork, resultFiles, scoped } from "./label";
 import { localRefusal, rescore, showUnsure } from "./rescore";
-import { checkoutState, dropRuns, evalProfile, parseOptions, ranModels, resumeRefusal, main as runMain } from "./run";
+import { checkoutState, dropRuns, EVAL_PROFILE_VERSION, evalProfile, parseOptions, ranModels, resumeRefusal, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, keptRun, type Level, LOCAL_TOLERANCE, mustFind } from "./score";
 import {
   type Arm,
@@ -393,7 +392,7 @@ function storedControl(o: Options, all: EvalCase[]): Stored {
     const now: EvalResult = {
       ...r,
       promptVersion: promptVersion(profile),
-      profileVersion: PROFILES_VERSION,
+      profileVersion: EVAL_PROFILE_VERSION,
       profile: { ...r.profile, revision: profileRevision({ ...profile, model: (r.profile.model as string | null) ?? null }) },
       volume: profile.volume ?? null,
       set: "local",

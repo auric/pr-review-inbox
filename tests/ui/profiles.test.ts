@@ -412,6 +412,15 @@ describe("profile editor model", () => {
     expect(toProfiles(off).map((x) => x.variants)).toEqual([[], ["what-else"], ["stack"]]);
   });
 
+  test("a new profile shows low-confidence findings; copy between Review and Explain leaves the switches of the target", () => {
+    const added = change(toDrafts([p("general", "General")]), { act: "add" });
+    expect(toProfiles(added)[1]?.variants).toEqual(["show-unsure"]);
+    const d = toDrafts([p("general", "Review", { variants: ["show-unsure"] }), p("explain", "Explain", { explain: true })]);
+    expect([copyTargets(d, 0), copyTargets(d, 1)]).toEqual([[], []]);
+    const skilled = change(d, { act: "edit", i: 1, patch: { skills: ["a"] } });
+    expect(toProfiles(change(skilled, { act: "copy", i: 1 }))[0]).toMatchObject({ skills: ["a"], variants: ["show-unsure"] });
+  });
+
   test("Blind-spot checks: copy carries it on and off with Show unsure findings and keeps other variants", () => {
     const d = toDrafts([
       p("general", "General", { variants: ["blind-spots", "show-unsure"] }),
@@ -621,6 +630,7 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     expect(unsureVariant).toBe("show-unsure");
     expect(unsureLabel).toBe("Show low-confidence findings");
     expect(unsureHelp?.startsWith("At Balanced, a low-confidence finding above nit shows in Drafts at minor")).toBe(true);
+    expect(unsureHelp).toContain("It is on by default, because");
     expect(unsureHelp?.endsWith(verdictText("show-unsure"))).toBe(true);
     expect(withVariant(["what-else"], "show-unsure", true)).toEqual(["show-unsure", "what-else"]);
     // The user decision of 2026-11-29: "What else?" names its cost and its precedence over and under the other switches.

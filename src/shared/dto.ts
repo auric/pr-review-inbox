@@ -233,7 +233,7 @@ export const DEFAULT_REVIEWER: ReviewerSetup = { model: null, effort: null, mode
 // docs/plans/review-v2/spec.md sections 1.2 to 1.4: the check sections of the finder prompt, the volume, and the verify phase.
 export const MODULE_IDS = ["security", "concurrency", "performance", "tests", "api", "docs", "simplify", "rules", "intent"] as const;
 export type ModuleId = (typeof MODULE_IDS)[number];
-// Opt-in only. The shipped profiles do not have them. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "architecture":
+// Opt-in, except "show-unsure": the shipped Review profile has it from PROFILES_VERSION 11. "obligations": docs/plans/review-v2/obligations.md WP-OB1. "architecture":
 // docs/plans/review-v2/architecture-bugs.md WP-AR1. "stack": docs/plans/review-v2/stacked-prs.md WP-SK1. "submodules":
 // docs/plans/review-v2/submodule-prs.md WP-SM2. "twice": docs/plans/review-v2/thorough-review.md WP-T1a. "handoff":
 // docs/plans/review-v2/delegation-gaps.md section 3 fixes 1, 3, and 4. "line-history": docs/plans/review-v2/line-history.md.

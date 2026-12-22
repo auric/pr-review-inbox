@@ -113,7 +113,7 @@ describe("variant handoff (delegation-gaps.md fixes 1, 3, and 4)", () => {
 
   // The stdin bytes, the rl-git lines included, stay pinned by the run kind hashes in prompt.test.ts.
   test("the prompt version gets +handoff", () => {
-    expect(promptVersion(withV(general))).toBe(`${REVIEW_PROMPT_VERSION}+handoff`);
+    expect(promptVersion(withV(general))).toBe(`${REVIEW_PROMPT_VERSION}+handoff+show-unsure`);
     expect(promptVersion(withV({ ...general, variants: ["architecture"] }))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+handoff`);
   });
 

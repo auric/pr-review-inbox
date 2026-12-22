@@ -637,7 +637,8 @@ describe("reviewer agents (profile run setup)", () => {
   test("jira-wait-attachments.md WP-JW2: waitJira off keeps the revisions and the prompt bytes; on changes only the revision", () => {
     // The revisions from before the field. Eval baselines compare profiles by revision (scripts/eval/compare.ts, ab.ts).
     expect([general.waitJira, explain.waitJira]).toEqual([false, false]);
-    expect([general, explain].map(profileRevision)).toEqual([
+    // Measurements run general without show-unsure (scripts/eval/run.ts EVAL_PROFILE_VERSION).
+    expect([{ ...general, variants: [] }, explain].map(profileRevision)).toEqual([
       "022c77637ad4e80a9f7d9e31e7af1e377fad7c7fb083d62b04c3117ed87cbe90",
       "ac6313b2c7a65c0cb47d330c34b410b3346f90788b996b739de545337e132c32",
     ]);
@@ -922,7 +923,7 @@ describe("review v3 prompt switches", () => {
         verifyAgent(p, FULL),
         verifierAgent(p, FULL),
       ]);
-    for (const v of ["twice-small", "show-unsure", "what-else"] as const) expect(texts(withVariants(v))).toBe(texts(general));
+    for (const v of ["twice-small", "show-unsure", "what-else"] as const) expect(texts(withVariants(v))).toBe(texts(withVariants()));
   });
 
   test("the default prompt of each run kind is byte for byte the same as its pinned hash (prompt version 2.11)", () => {
@@ -967,7 +968,7 @@ describe("review v3 prompt switches", () => {
       discuss: "1f8484da378fa9c68d8c1738e16e719ca970d43657734853de5f879824c8422d",
       improve: "8b235d9ae1e8d6f7e461aa547a1b43ab65dc53df8082668593bbe71a1e2c0a4b",
     });
-    expect(SHIPPED_PROFILES.map((p) => p.variants)).toEqual([[], []]);
+    expect(SHIPPED_PROFILES.map((p) => p.variants)).toEqual([["show-unsure"], []]);
   });
 
   test("the finder language lines keep their bytes, except the three corrected lines of prompt 2.11", () => {
@@ -1034,7 +1035,7 @@ describe("review v3 prompt switches", () => {
     for (const kind of [askAgent, replyAgent, fixAgent, discussAgent])
       for (const l of [...PREEXISTING_LINES, PREEXISTING_REVIEWER, ...PREEXISTING_VERIFY])
         expect(kind(general, FULL).prompt).not.toContain(l);
-    expect(promptVersion(general)).toBe(REVIEW_PROMPT_VERSION);
+    expect(promptVersion(withVariants())).toBe(REVIEW_PROMPT_VERSION);
   });
 
   test("preexisting (prompt 2.9 default): every CLI schema asks for the mark", () => {
@@ -1083,7 +1084,8 @@ describe("review v3 prompt switches", () => {
   });
 
   test("the prompt version gets the sorted variants; profileRevision and the parse keep old profiles as they were", () => {
-    expect(promptVersion(general)).toBe(REVIEW_PROMPT_VERSION);
+    expect(promptVersion(withVariants())).toBe(REVIEW_PROMPT_VERSION);
+    expect(promptVersion(general)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure`);
     expect(promptVersion(withVariants("handoff", "architecture"))).toBe("2.11+architecture+handoff");
     expect(VARIANTS).toEqual([
       "architecture",
@@ -1106,7 +1108,7 @@ describe("review v3 prompt switches", () => {
     const { variants: _, ...old } = general;
     const parsed = profileInput.parse(old);
     expect(parsed.variants).toEqual([]);
-    expect(profileRevision(parsed)).toBe(profileRevision(general));
+    expect(profileRevision(parsed)).toBe(profileRevision(withVariants()));
     // The retired names drop like any unknown name.
     const retired = ["signal", "order", "rules2", "rereview-strict", "preexisting", "risk-check"];
     // Removed 2026-11-27 after their gates failed. A stored profile with one of them still loads.

@@ -185,7 +185,7 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
   });
 
   test("the prompt version gets +blind-spots", () => {
-    expect(promptVersion(withV(general, "blind-spots"))).toBe(`${REVIEW_PROMPT_VERSION}+blind-spots`);
+    expect(promptVersion(withV(general, "blind-spots"))).toBe(`${REVIEW_PROMPT_VERSION}+blind-spots+show-unsure`);
   });
 
   test("ASD-STE100: every new line has at most 20 words in a sentence", () => {

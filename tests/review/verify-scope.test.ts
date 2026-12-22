@@ -109,8 +109,10 @@ describe("variant spec-focus (miss analysis 2026-11-28)", () => {
   });
 
   test("the prompt version gets +spec-focus, and the variants sort", () => {
-    expect(promptVersion(withV(general, "spec-focus"))).toBe(`${REVIEW_PROMPT_VERSION}+spec-focus`);
-    expect(promptVersion(withV(general, "spec-focus", "architecture"))).toBe(`${REVIEW_PROMPT_VERSION}+architecture+spec-focus`);
+    expect(promptVersion(withV(general, "spec-focus"))).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure+spec-focus`);
+    expect(promptVersion(withV(general, "spec-focus", "architecture"))).toBe(
+      `${REVIEW_PROMPT_VERSION}+architecture+show-unsure+spec-focus`,
+    );
   });
 });
 

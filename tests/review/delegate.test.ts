@@ -398,7 +398,7 @@ describe("delegation in a run", () => {
         expect.arrayContaining(["Project rules: no instructions loaded.", "Matches the task: no description or task."]),
       );
       expect(h.db.query("SELECT prompt_version FROM review_run WHERE id = $id").get({ id })).toEqual({
-        prompt_version: REVIEW_PROMPT_VERSION,
+        prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure`,
       });
       // A profile without these modules gets no such line.
       h.runner.write({ fixture: h.fixture });

@@ -27,6 +27,7 @@ import {
   callsDir,
   caseInfo,
   DEFAULT_MODEL_WARNING,
+  EVAL_PROFILE_VERSION,
   evalProfile,
   finderChange,
   type Options,
@@ -39,7 +40,7 @@ import {
 import { type EvalResult, score } from "../../scripts/eval/score";
 import { profileChanges } from "../../scripts/eval/verdict";
 import { PROFILES_VERSION } from "../../src/server/config";
-import { profileRevision, SHIPPED_PROFILES, shippedProfileAt } from "../../src/server/review/catalog";
+import { profileRevision, promptVersion, SHIPPED_PROFILES, shippedProfileAt } from "../../src/server/review/catalog";
 import { git } from "../../src/server/review/git";
 import { RECHECK_POSTED } from "../../src/server/review/jobs";
 import { createStreamParser } from "../../src/server/review/stream";
@@ -130,15 +131,29 @@ describe("eval harness without --real (AC-M2)", () => {
     expect(profileRevision(v4 as NonNullable<typeof v4>)).toBe("3a4df4727d3b45ecb2b399e811d6bc1a9d379877122c4137d88e672f6c6789d8");
     expect(v4?.advisor).toBeNull();
     // Versions 5 to 7 shipped the finder and rl-reviewer efforts high (FORMER[7]). Versions 1 to 8 shipped no advisor (FORMER[8]).
-    // Versions 1 to 9 shipped jiraFamily off (FORMER[9]).
-    const v9 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), jiraFamily: false };
+    // Versions 1 to 9 shipped jiraFamily off (FORMER[9]). Versions 1 to 10 shipped no variant (FORMER[10]).
+    const v10 = { ...(SHIPPED_PROFILES[0] as NonNullable<typeof v4>), variants: [] };
+    const v9 = { ...v10, jiraFamily: false };
     const v8 = { ...v9, advisor: null };
     const v7 = { ...v8, ...({ effort: "high", reviewer: { model: null, effort: "high", mode: "auto" } } as const) };
     expect(shippedProfileAt("general", 5)).toEqual(v7);
     expect(shippedProfileAt("general", 7)).toEqual(v7);
     expect(shippedProfileAt("general", 8)).toEqual(v8);
     expect(shippedProfileAt("general", 9)).toEqual(v9);
-    expect(shippedProfileAt("general", 10)).toEqual(SHIPPED_PROFILES[0] as NonNullable<typeof v4>);
+    expect(shippedProfileAt("general", 10)).toEqual(v10);
+    expect(shippedProfileAt("general", PROFILES_VERSION)).toEqual(SHIPPED_PROFILES[0] as NonNullable<typeof v4>);
+  });
+
+  test("a measurement keeps the display of the stored controls: no show-unsure in the control or in an arm", () => {
+    expect([EVAL_PROFILE_VERSION, SHIPPED_PROFILES[0]?.variants]).toEqual([10, ["show-unsure"]]);
+    const variants = (args: string[]) => {
+      const p = evalProfile(parseOptions(args) as Options);
+      if ("error" in p) throw new Error(p.error);
+      return [p.profile.variants, promptVersion(p.profile)];
+    };
+    expect(variants([])).toEqual([[], REVIEW_PROMPT_VERSION]);
+    expect(variants(["--variants", "handoff"])).toEqual([["handoff"], `${REVIEW_PROMPT_VERSION}+handoff`]);
+    expect(variants(["--profile-version", "11"])).toEqual([["show-unsure"], `${REVIEW_PROMPT_VERSION}+show-unsure`]);
   });
 
   test("parses --model and --effort with the profile rules of the app", () => {
@@ -609,7 +624,7 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
         reviewerMode: "auto",
         recheck: true,
       });
-      expect(result.profileVersion).toBe(PROFILES_VERSION);
+      expect(result.profileVersion).toBe(EVAL_PROFILE_VERSION);
       expect(r.stdout).toContain(DEFAULT_MODEL_WARNING);
       expect(result.cliVersion).toContain("2.1.302");
       expect(result.profile).toMatchObject({ id: "general" });

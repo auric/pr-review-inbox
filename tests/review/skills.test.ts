@@ -197,6 +197,7 @@ describe("skill prompts and profiles", () => {
       volume: _v,
       verifier: _r,
       jiraFamily: _j,
+      variants: _x,
       ...old
     } = { ...general, prompt: "Mine.", effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     json(join(dir, "config.json"), { baseUrl: "https://example.test", userSlug: "me", notifications: false, profiles: [old] });
@@ -209,6 +210,7 @@ describe("skill prompts and profiles", () => {
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
       jiraFamily: false,
+      variants: [],
     });
     const before = createHash("sha256")
       .update(JSON.stringify(old, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))
@@ -326,6 +328,7 @@ describe("skill index (more than SKILL_INDEX_AFTER skills)", () => {
       volume: _v,
       verifier: _r,
       jiraFamily: _j,
+      variants: _x,
       ...old
     } = {
       ...general,
@@ -344,6 +347,7 @@ describe("skill index (more than SKILL_INDEX_AFTER skills)", () => {
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
       jiraFamily: false,
+      variants: [],
     });
     const before = createHash("sha256")
       .update(JSON.stringify(old, ["id", "name", "note", "prompt", "explain", "docs", "maxTurns"]))
@@ -435,6 +439,7 @@ describe("always-use skills", () => {
       volume: _v,
       verifier: _r,
       jiraFamily: _j,
+      variants: _x,
       ...old
     } = { ...general, prompt: "Mine.", skills: ["x"], effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     json(join(dir, "config.json"), { baseUrl: "https://example.test", userSlug: "me", notifications: false, profiles: [old] });

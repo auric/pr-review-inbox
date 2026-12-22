@@ -222,8 +222,8 @@ describe("line history on demand (line-history.md, the opt-in variant line-histo
     expect(profileInput.parse({ ...general, variants: ["line-history", "git-history"] }).variants).toEqual(["line-history"]);
     expect(SHIPPED_PROFILES.some((p) => p.variants.includes("line-history"))).toBe(false);
     expect(REVIEW_PROMPT_VERSION).toBe("2.11");
-    expect(promptVersion(general)).toBe("2.11");
-    expect(promptVersion(LH)).toBe("2.11+line-history");
+    expect(promptVersion(general)).toBe("2.11+show-unsure");
+    expect(promptVersion(LH)).toBe("2.11+line-history+show-unsure");
   });
 
   test("the run log names the tool", () => {

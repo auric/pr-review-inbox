@@ -459,7 +459,7 @@ describe("run pipeline", () => {
 
       // AC-R15: the row stores the prompt version at the start.
       expect(h.db.query("SELECT prompt_version FROM review_run WHERE id = $id").get({ id: d.run.id })).toEqual({
-        prompt_version: REVIEW_PROMPT_VERSION,
+        prompt_version: `${REVIEW_PROMPT_VERSION}+show-unsure`,
       });
       const argv = h.runCall()?.argv ?? [];
       expect(flag(argv, "--max-turns")).toBe("100");
@@ -2012,7 +2012,10 @@ describe("language checks", () => {
       expect(explain.agents["rl-main"]?.prompt).not.toContain("Set severity by what the merge must wait for.");
       // AC-R15: every run row of these kinds stores the prompt version.
       expect(h.db.query("SELECT kind, prompt_version FROM review_run ORDER BY id").all()).toEqual(
-        ["ask", "reply", "fix", "review", "explain"].map((kind) => ({ kind, prompt_version: REVIEW_PROMPT_VERSION })),
+        ["ask", "reply", "fix", "review", "explain"].map((kind) => ({
+          kind,
+          prompt_version: kind === "ask" || kind === "explain" ? REVIEW_PROMPT_VERSION : `${REVIEW_PROMPT_VERSION}+show-unsure`,
+        })),
       );
 
       const ts = await setup();

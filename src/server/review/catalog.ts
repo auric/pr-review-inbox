@@ -14,6 +14,7 @@ import {
   type ProfileId,
   type ProfileInput,
   profileList,
+  VARIANTS,
   type Variant,
   type Volume,
 } from "../../shared/dto";
@@ -146,7 +147,7 @@ export const SHIPPED_PROFILES: Profile[] = [
     modules: ["security", "concurrency", "api", "rules", "intent"],
     volume: "balanced",
     verifier: { mode: "on", model: null, effort: "medium" },
-    variants: [],
+    variants: ["show-unsure"],
     prompt: REVIEW_LENS,
   },
   {
@@ -298,6 +299,7 @@ type Former = Partial<
     | "modules"
     | "volume"
     | "verifier"
+    | "variants"
   >
 >;
 const FORMER: Record<number, Record<string, Former>> = {
@@ -324,6 +326,7 @@ const FORMER: Record<number, Record<string, Former>> = {
   7: { general: { effort: "high", reviewer: { model: null, effort: "high", mode: "auto" } } },
   8: { general: { advisor: null } },
   9: { general: { jiraFamily: false }, explain: { jiraFamily: false } },
+  10: { general: { variants: [] } },
 };
 const FORMER_VERSIONS = Object.keys(FORMER)
   .map(Number)
@@ -337,6 +340,7 @@ export function shippedProfileAt(id: string, version: number): Profile | undefin
 }
 // version: the PROFILES_VERSION of the saved config. A field equal to its shipped value of that version was never edited,
 // so it gets the current shipped value. A field equal to an older shipped value was set back on purpose, so it stays.
+// variants is a list of switches: an edited list keeps its own switches and gets each switch that a later version turned on.
 // The version 3 upgrade replaced only whole unedited profiles. A version 3 profile with its version 2 prompt kept all its version 2 fields.
 export function upgradeProfile(p: Profile, version: number): Profile {
   const shipped = SHIPPED_PROFILES.find((s) => s.id === p.id) ?? RETIRED_PROFILES[p.id];
@@ -344,7 +348,9 @@ export function upgradeProfile(p: Profile, version: number): Profile {
   const from = version === 3 && p.prompt === FORMER[2]?.[p.id]?.prompt ? 2 : version;
   const former: Former = Object.assign({}, ...FORMER_VERSIONS.filter((v) => v >= from).map((v) => FORMER[v]?.[p.id]));
   const unedited = (Object.keys(former) as (keyof Former)[]).filter((k) => sameValue(p[k], former[k]));
-  return { ...p, ...Object.fromEntries(unedited.map((k) => [k, shipped[k]])) };
+  const added = former.variants ? shipped.variants.filter((v) => !former.variants?.includes(v)) : [];
+  const variants = VARIANTS.filter((v) => p.variants.includes(v) || added.includes(v));
+  return { ...p, variants, ...Object.fromEntries(unedited.map((k) => [k, shipped[k]])) };
 }
 
 // ---------- Stored profiles (PROFILES_VERSION 7) ----------

@@ -205,7 +205,7 @@ describe("review runs of the variant twice (thorough-review.md WP-T1c)", () => {
       expect(d.events.some((e) => e.id.startsWith("check:"))).toBe(true);
       expect(h.findings(d).map((i) => "pass" in h.payload(i))).toEqual([false]);
       expect(d.run.summary?.runs).toBeUndefined();
-      expect(h.version(id)).toBe(REVIEW_PROMPT_VERSION);
+      expect(h.version(id)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure`);
       expect(existsSync(join(h.runs, `${id}-2`))).toBe(false);
     },
     SLOW,

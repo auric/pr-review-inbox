@@ -296,7 +296,7 @@ A fixture case can have `threads` and `clean`, as a local case can. The run seed
 
 - `--repeat N`: run the baseline N times (1 to 10). Default: 1.
 - `--candidate-repeat N`: run the candidate N times. N must not be more than the repeats of the baseline. Default: `--repeat`.
-- `--candidate-variants a,b`: the variants that the candidate adds. Default: none, so the candidate is the shipped profile.
+- `--candidate-variants a,b`: the variants that the candidate adds. Default: none, so the candidate is the shipped profile. Both sides run profile version 10 (EVAL_PROFILE_VERSION), without show-unsure, so they compare with stored results.
 - `--candidate-modules a,b`: the modules that the candidate adds to the shipped modules. Default: none.
 - `--candidate-replay`: the candidate replays the recorded finder and salvage calls of the baseline and runs only the verify calls. The command refuses a candidate flag that changes the finder.
 - `--clean N`: the clean cases of the set build (see "Clean cases"). Give the same N to every command of one set. A different N gives a different set fingerprint, and the command then refuses the stored baseline.

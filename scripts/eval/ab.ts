@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { PROFILES_VERSION } from "../../src/server/config";
 import { removePathSync } from "../../src/server/remove";
 import { delegation, type Profile, profileRevision, promptVersion } from "../../src/server/review/catalog";
 import { parseDiff } from "../../src/server/review/diffmap";
@@ -19,7 +18,7 @@ import { EFFORTS, REVIEWER_MODES, VERIFIER_MODES } from "../../src/shared/dto";
 import { bundleRepo, type EvalCase, loadCases, localDir, namingOf, seedsDir, setDir, setFingerprint } from "./cases";
 import { compareText, readResult, refusal, suiteDelta } from "./compare";
 import { main as buildMain, type Manifest, seededSet } from "./local";
-import { callsDir, checkoutState, evalProfile, finderChange, parseOptions, main as runMain } from "./run";
+import { callsDir, checkoutState, EVAL_PROFILE_VERSION, evalProfile, finderChange, parseOptions, main as runMain } from "./run";
 import { type EvalResult, endedOnLimit, finished, keptRun, LIMIT_EXIT, score } from "./score";
 
 export { baseRevision } from "./compare";
@@ -315,8 +314,8 @@ export function reuseRefusal(
     return `${it} ran case set ${short(a.fingerprint)}, but the set now has fingerprint ${short(fingerprint)}. Give the --clean of the stored run.`;
   if (ran.effort !== (want.effort ?? "default"))
     return `${it} ran with effort ${ran.effort}, but this run needs effort ${want.effort ?? "default"}.`;
-  if (!candidate && a.profileVersion !== PROFILES_VERSION)
-    return `${it} ran profile version ${a.profileVersion ?? "not recorded"}, but the shipped profile is now version ${PROFILES_VERSION}.`;
+  if (!candidate && a.profileVersion !== EVAL_PROFILE_VERSION)
+    return `${it} ran profile version ${a.profileVersion ?? "not recorded"}, but a measurement now runs version ${EVAL_PROFILE_VERSION}.`;
   if (a.promptVersion !== promptVersion(want))
     return `${it} ran prompt version ${a.promptVersion}, but the baseline now has prompt version ${promptVersion(want)}.`;
   if (ran.model !== (want.model ?? "default"))

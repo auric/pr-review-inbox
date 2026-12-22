@@ -542,6 +542,7 @@ describe("user MCP prompts and profiles", () => {
       volume: _v,
       verifier: _r,
       jiraFamily: _j,
+      variants: _x,
       ...old
     } = { ...general, effort: null, reviewer: { model: null, effort: null, mode: "auto" as const } };
     const parsed = profileInput.parse(old);

@@ -678,9 +678,9 @@ describe("settings API", () => {
   const V4_GENERAL = `${OLD_GENERAL}\nWhen the change fixes a bug in one place, Grep the other callers of the same code. A caller with the same bug is a finding.`;
   const V4_EXPLAIN =
     "Explain the change for a reviewer: what it does, why, and which parts need attention. Ask a question where the intent is not clear. Report no findings.";
-  // A profile as a config stored it before version 5: without modules, volume, and verifier.
+  // A profile as a config stored it before version 5: without modules, volume, verifier, and variants.
   const v4stored = (p: Profile, o: Partial<Profile> = {}) => {
-    const { modules: _m, volume: _v, verifier: _r, jiraFamily: _j, ...rest } = { ...p, ...o };
+    const { modules: _m, volume: _v, verifier: _r, jiraFamily: _j, variants: _x, ...rest } = { ...p, ...o };
     return rest;
   };
   const v4 = {
@@ -830,6 +830,7 @@ describe("settings API", () => {
       modules: [],
       volume: "balanced",
       verifier: { mode: "on", model: null, effort: null },
+      variants: [],
     };
     write(undefined, [stored(v4stored(custom)), lookalike]);
     expect(await load()).toEqual([custom, parsed]);
@@ -861,7 +862,7 @@ describe("settings API", () => {
   // ---------- PROFILES_VERSION 5 (docs/plans/review-v2/spec.md section 1.2) ----------
 
   test("AC-R11: a version 4 config with unedited Security and Over-engineering profiles upgrades to two profiles; an edited one stays", async () => {
-    expect(PROFILES_VERSION).toBe(10);
+    expect(PROFILES_VERSION).toBe(11);
     const { write, load } = await oldConfig();
     write(4, [v4.general, v4.over, v4.security, v4.explain]);
     const two = await load();
@@ -1098,13 +1099,55 @@ describe("settings API", () => {
     s.settings.close();
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
       profiles: [{ id: "general", jiraFamily: false, edited: { jiraFamily: shippedHash(true) } }, { id: "explain" }],
-      profilesVersion: 10,
+      profilesVersion: PROFILES_VERSION,
     });
     s = setup();
     got = await s.get();
     s.settings.close();
     expect(got.profiles[0]).toEqual({ ...general, jiraFamily: false });
     expect(got.profileEdits.general).toEqual({ fields: ["jiraFamily"], newer: [] });
+  });
+
+  // ---------- PROFILES_VERSION 11: Review shows low-confidence findings (user decision of 2026-12-22, review-ledger.md) ----------
+
+  test("version 11: Review gets show-unsure, untouched, with other edits, and with other switches on", async () => {
+    expect([general.variants, explain.variants]).toEqual([["show-unsure"], []]);
+    const { file, write } = await oldConfig();
+    const none = shippedHash([]);
+    const own: Profile = { ...custom, variants: ["handoff"] };
+    for (const [version, old, want] of [
+      [10, { id: "general" }, general],
+      [10, { id: "general", maxTurns: 150, edited: { maxTurns: shippedHash(100) } }, { ...general, maxTurns: 150 }],
+      [
+        10,
+        { id: "general", variants: ["handoff", "what-else"], edited: { variants: none } },
+        { ...general, variants: ["handoff", "show-unsure", "what-else"] },
+      ],
+      [10, { id: "general", variants: ["show-unsure"], edited: { variants: none } }, general],
+      [6, { ...general, variants: [], note: "Mine" }, { ...general, note: "Mine" }],
+      [6, { ...general, variants: ["twice"] }, { ...general, variants: ["show-unsure", "twice"] }],
+    ] as const) {
+      // Explain and the user's own profiles get no change.
+      write(version, [old, version === 6 ? explain : { id: "explain" }, own]);
+      const s = setup();
+      expect((await s.get()).profiles).toEqual([want, explain, own] as Profile[]);
+      // A save stamps the version, and a reload gives the same profiles.
+      expect((await s.put({ baseUrl: fake.url, notifications: true })).status).toBe(200);
+      s.settings.close();
+      expect(JSON.parse(readFileSync(file, "utf8")).profilesVersion).toBe(PROFILES_VERSION);
+      expect(readConfig(dir)?.profiles).toEqual([want, explain, own] as Profile[]);
+    }
+  });
+
+  test("version 11: show-unsure turned off stays off after a reload, alone and with another switch on", async () => {
+    const { file, load } = await oldConfig();
+    for (const variants of [[], ["handoff"]] as Profile["variants"][]) {
+      const s = setup();
+      expect((await s.put({ baseUrl: fake.url, profiles: [{ ...general, variants }, explain] })).status).toBe(200);
+      s.settings.close();
+      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ profiles: [{ id: "general", variants }, { id: "explain" }] });
+      expect((await load())[0]).toEqual({ ...general, variants });
+    }
   });
 
   // ---------- jira-wait-attachments.md WP-JW2: the profile switch waitJira, off by default without a version bump ----------

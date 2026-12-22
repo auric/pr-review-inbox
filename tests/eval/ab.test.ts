@@ -21,12 +21,12 @@ import {
   runFlags,
 } from "../../scripts/eval/ab";
 import { NAMING } from "../../scripts/eval/cases";
-import { callsDir, evalProfile, parseOptions } from "../../scripts/eval/run";
+import { callsDir, EVAL_PROFILE_VERSION, evalProfile, parseOptions } from "../../scripts/eval/run";
 import { type EvalResult, endedOnLimit, LIMIT_EXIT } from "../../scripts/eval/score";
 
 console.log(`ab.test.ts imported from ${Bun.resolveSync("../../scripts/eval/ab", import.meta.dir)}`);
 
-import { dbPath, PROFILES_VERSION } from "../../src/server/config";
+import { dbPath } from "../../src/server/config";
 import { profileRevision, promptVersion } from "../../src/server/review/catalog";
 import { git, gitEnv } from "../../src/server/review/git";
 import { openDb } from "../../src/server/storage/db";
@@ -215,7 +215,7 @@ function header(mode: "review" | "rereview", side: "baseline" | "candidate", o =
     commit: "abc",
     dirty: false,
     promptVersion: promptVersion(profile),
-    profileVersion: PROFILES_VERSION,
+    profileVersion: EVAL_PROFILE_VERSION,
     cliVersion: "1.0.0",
     runner: "fake",
     profile: { ...profile, revision: profileRevision(profile) },
@@ -250,7 +250,7 @@ describe("eval:ab --baseline checks", () => {
     expect(refused({}, opts({ baseEffort: "low" }))).toContain("but this run needs effort low");
     // --candidate-effort changes only the candidate, so the baseline still matches.
     expect(refused({}, opts({ effort: "low" }))).toBeNull();
-    expect(refused({ profileVersion: PROFILES_VERSION - 1 })).toContain(`but the shipped profile is now version ${PROFILES_VERSION}`);
+    expect(refused({ profileVersion: EVAL_PROFILE_VERSION - 1 })).toContain(`but a measurement now runs version ${EVAL_PROFILE_VERSION}`);
     expect(refused({ promptVersion: "1.0" })).toContain("ran prompt version 1.0, but the baseline now has prompt version");
     expect(refused({ requested: { model: "opus", effort: a.requested?.effort as string } })).toContain("ran with model opus");
     expect(refused({ profile: { ...a.profile, revision: "0".repeat(64) } })).toContain("ran profile revision 00000000");
@@ -388,8 +388,8 @@ describe("eval:ab --baseline checks", () => {
   });
 
   test("a stored candidate of the current shipped profile passes with an older profile version, a stored baseline does not", () => {
-    const a = { ...header("review", "baseline"), profileVersion: PROFILES_VERSION - 1 };
-    expect(reuseRefusal("review", a, opts(), FP)).toContain(`but the shipped profile is now version ${PROFILES_VERSION}`);
+    const a = { ...header("review", "baseline"), profileVersion: EVAL_PROFILE_VERSION - 1 };
+    expect(reuseRefusal("review", a, opts(), FP)).toContain(`but a measurement now runs version ${EVAL_PROFILE_VERSION}`);
     expect(reuseRefusal("review", a, opts(), FP, true)).toBeNull();
     // The revision still decides: a candidate with its own module is no baseline.
     const b = header("review", "candidate", opts({ variants: [] }));

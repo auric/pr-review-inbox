@@ -246,7 +246,7 @@ const newProfile = (id: string): ProfileInput => ({
   modules: [],
   volume: "balanced",
   verifier: { mode: "on", model: null, effort: null },
-  variants: [],
+  variants: ["show-unsure"],
 });
 
 // The list that an autosave sends. A field with a problem keeps its saved value, so the other fields still save.
@@ -339,7 +339,7 @@ export const SWITCHES: readonly Switch[] = (
     [
       "show-unsure",
       "Show low-confidence findings",
-      'At Balanced, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it.',
+      'At Balanced, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The other volumes ignore it. It is on by default, because a hidden finding can be a real bug and the switch adds no usage.',
       "check",
       true,
     ],
@@ -385,7 +385,7 @@ export const SHOW_UNSURE = SWITCHES.find(([v]) => v === "show-unsure") as Switch
 // The switches that "Copy tools and switches" copies.
 export const COPIED: readonly Switch[] = SWITCHES.filter((s) => s[4]);
 
-// The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: no shipped profile has one.
+// The fields of a shipped profile that the editor can change and reset, in form order. variants has no reset: each switch is a check box.
 export const SHIPPED_FIELDS = [
   ["name", "Name"],
   ["note", "Note"],
@@ -478,14 +478,18 @@ const setupOf = (d: Draft) => ({
   outcome: d.verifier.outcome,
   switches: COPIED.filter(([v]) => d.variants.includes(v)).map(([v]) => v),
 });
-const setupText = (d: Draft) => JSON.stringify(setupOf(d), SETUP_KEYS);
+// switches: false leaves the switches out. An Explain profile ignores them, so they copy only between two review profiles.
+const setupText = (d: Draft, switches: boolean) => JSON.stringify({ ...setupOf(d), ...(!switches && { switches: [] }) }, SETUP_KEYS);
+const bothReview = (a: Draft, b: Draft) => !a.explain && !b.explain;
 
 // The indexes of the other profiles whose setup (setupOf) differs from that of profile i.
 export function copyTargets(list: Draft[], i: number): number[] {
   const from = list[i];
   if (!from) return [];
-  const text = setupText(from);
-  return list.flatMap((d, j) => (j !== i && setupText(d) !== text ? [j] : []));
+  return list.flatMap((d, j) => {
+    const both = bothReview(from, d);
+    return j !== i && setupText(d, both) !== setupText(from, both) ? [j] : [];
+  });
 }
 
 export function change(list: Draft[], c: Change): Draft[] {
@@ -517,7 +521,9 @@ export function change(list: Draft[], c: Change): Draft[] {
       return list.map((d, j) => {
         if (!targets.includes(j)) return d;
         const { outcome, switches, ...setup } = setupOf(from);
-        const variants = COPIED.reduce<Variant[]>((list, [v]) => withVariant(list, v, switches.includes(v)), d.variants);
+        const variants = bothReview(from, d)
+          ? COPIED.reduce<Variant[]>((list, [v]) => withVariant(list, v, switches.includes(v)), d.variants)
+          : d.variants;
         return { ...d, ...setup, verifier: { ...d.verifier, outcome }, variants };
       });
     }

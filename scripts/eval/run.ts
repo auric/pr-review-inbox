@@ -123,6 +123,11 @@ const MAX_REPEAT = 10;
 const BASE_URL = "https://bitbucket.example.invalid";
 const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
+// The PROFILES_VERSION that a measurement runs. Version 11 only turned on the display switch "show-unsure". Stored controls ran without
+// it, and --variants replaces the variants of the profile, so version 11 would give the control the switch and its arms not. Raise this
+// number when a later version changes a value that reaches a prompt. eval:rescore --show-unsure gives the numbers of the shipped display.
+export const EVAL_PROFILE_VERSION = 10;
+
 export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_NAMES.join("|")}] [--cases all|id,id] [--rereview] [--profile general] [--profile-version ${PROFILES_VERSION}] [--modules security,api]
   [--volume balanced] [--model opus] [--effort ${EFFORTS.join("|")}] [--reviewer-effort ${EFFORTS.join("|")}] [--reviewer-mode ${REVIEWER_MODES.join("|")}] [--verifier ${VERIFIER_MODES.join("|")}] [--verifier-effort ${EFFORTS.join("|")}]
   [--verifier-model sonnet] [--advisor off] [--verifier-advisor off] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--naming 1|2] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
@@ -144,7 +149,7 @@ export type Options = {
   set: EvalSet;
   cases: string;
   profile: string;
-  // The PROFILES_VERSION whose shipped profile values run. null: the current shipped profile.
+  // The PROFILES_VERSION whose shipped profile values run. null: EVAL_PROFILE_VERSION.
   profileVersion: number | null;
   modules: string[] | null;
   volume: Volume | null;
@@ -320,7 +325,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
 // --verifier-effort, --verifier-model, --advisor, and --variants values. A field that this app version does not know is an error, so a result file never names a
 // setup that did not run.
 export function evalProfile(o: Options) {
-  const shipped = SHIPPED_PROFILES.some((p) => p.id === o.profile) && shippedProfileAt(o.profile, o.profileVersion ?? PROFILES_VERSION);
+  const shipped = SHIPPED_PROFILES.some((p) => p.id === o.profile) && shippedProfileAt(o.profile, o.profileVersion ?? EVAL_PROFILE_VERSION);
   if (!shipped) return { error: `Unknown profile ${o.profile}. Shipped profiles: ${SHIPPED_PROFILES.map((p) => p.id).join(", ")}.` };
   // One spread per object, so one flag never drops the value of another.
   const reviewer = { ...(o.reviewerEffort && { effort: o.reviewerEffort }), ...(o.reviewerMode && { mode: o.reviewerMode }) };
@@ -1245,7 +1250,7 @@ export async function main(argv: string[]): Promise<number> {
       commit,
       dirty,
       promptVersion: promptVersion(profile),
-      profileVersion: o.profileVersion ?? PROFILES_VERSION,
+      profileVersion: o.profileVersion ?? EVAL_PROFILE_VERSION,
       cliVersion: checked.version,
       runner: o.real ? "real" : "fake",
       profile: { ...profile, revision: profileRevision(profile) },
