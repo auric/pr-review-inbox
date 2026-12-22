@@ -92,3 +92,20 @@ What the present set can prove. An arm with a case of the design set never passe
 - `lists2` asks only for no harm, and harm needs no design rule.
 - `blind-spots` was designed from r6 misses. It can pass only after the mined cases add at least 10 PR groups. Section 2 did not say this.
 - Order: higher effort, `lists2`, then `blind-spots` and `twice` on the set with the mined cases.
+
+## 9. The set with the mined cases
+
+Built on 2026-12-22 from 588 mined lines. 210 of them had the blind check, and 169 passed (80%). The other lines are unchecked and count as neutral places.
+
+| Set | Cases | Counted bugs |
+|---|---|---|
+| Base set (r7) | 63 | 87 |
+| Mined | 119 | 155, in 106 PR groups |
+| Together | 182 | 242 |
+
+- 147 of the mined bugs are holdout bugs, in 101 PR groups. With the 39 of section 8, 186 counted bugs can support a pass of a variant that was designed from r6. Before, the limit was 7 PR groups, and 17 are necessary.
+- The largest PR group holds 5% of the mined bugs, and the largest repository 28%.
+- Mined cases by language: Python 67, C++ 21, Groovy 10, Rust 8, YAML 8, others 5.
+- The mined changes have about the size of the old ones: median 503 changed lines against 610. So one repeat of the 119 cases costs about as much per case as the baseline does.
+- The set stays unfrozen until the user's audit: at least 34 of 40 random bugs must be valid.
+- Next check (section 5): one control run on about 40 small mined cases must find 20 to 80% of the bugs. A full control on all mined cases starts only after that and after the user's go.
