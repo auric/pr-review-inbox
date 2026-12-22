@@ -1758,7 +1758,7 @@ Section 6.17.4 adds POST /api/tasks/issue and PUT /api/tasks/:id/files/:att. Sec
 ### 6.12 UI: the Task view
 
 - Start: the sidebar view "Tasks" with "Build a Jira task" (key, "Main repository", and "Profile" (section 6.19.1), then "Read the task" with the attachment boxes of section 6.17.1, then "Build this task"). The base branch comes from section 6.16.3, and the plan screen shows the branch type, the base picker, the existing-branch choice, and the proposed repositories (section 6.16). The Jira chips of a PR have no Build button (section 6.30).
-- Route `/tasks/:id`. Layout: a header (key, title, size line, repository line, profile name), the step strip, one status sentence, one primary button, a More menu, then the content of the current step. Tabs under the content, all secondary: Questions, Attachments (section 6.17.1), Spec, Plan, Log, Diff. There is no Spec PR tab: the spec part row of the parts list links to the spec PR (section 6.36).
+- Route `/tasks/:id`. Layout: a header with the key, title, size line, and repository line, one status sentence, one primary button, a More menu, the step strip, and the closed fold "Task setup", then the content of the current step. The fold starts closed for each task. It holds the profile, the workflow, the command allowlist, the link "Repository settings", and the note. Its closed line adds "has a note", and "the note is not saved" while the note editor is open in it. A command mode other than the allowlist shows outside the fold, above the status. In the Build box, a note "Commit <40 hex>" of the newest commit shows as the link "Commit <7 hex>", which opens the Diff tab. Tabs under the content, all secondary: Questions, Attachments (section 6.17.1), Spec, Plan, Log, Diff. There is no Spec PR tab: the spec part row of the parts list links to the spec PR (section 6.36).
 - Step strip per size: small "Questions › Plan › Build › Done"; medium "Questions › Plan › Build › Done"; large "Questions › Plan › Build parts (2 of 4) › Done". Medium and large with plan review spec-pr add "Spec review" after "Plan". It is the current step while the spec part is not approved, merged, or abandoned, and no code part has started. The current step is bold with aria-current="step".
 
 Primary button per state:
@@ -2419,7 +2419,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - The Build form has a "Profile" select under "Main repository". It lists the review profiles and no Explain profile. GET /api/tasks/profile preselects the profile of the newest task of the repository, else general, else the first review profile. "Build this task" on a chip sends no profile, so the server uses the same preselection.
 - POST /api/tasks refuses an unknown profile and an Explain profile with 400 "Pick a review profile from the list. An Explain profile cannot build a task." It creates no task then.
 - Each step reads the profile of its task at its start (taskProfileId), as a review run reads its profile at its start. The run row keeps the profile ID, name, and revision of that step. A profile edit reaches the next step, never a running one. A deleted profile falls back to general, else the first review profile.
-- The Task view header shows "Profile: <name>" after the repository line.
+- "Task setup" in the Task view shows "Profile: <name>".
 
 #### 6.19.2 Tools of each step
 
@@ -2448,7 +2448,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 3. AC-B68. The interview and the spec run of a task with a custom profile get its model, all skills of the user and the repository skills of the target head in ./skills with INDEX.md, and the task skill lines in the rl-main prompt. Their run rows hold its ID and name.
 4. AC-B69. The tests, implement, and fix steps and the own review of a part get the model of the task profile, all skills of the user, and the repository skills of the task base: the implement modes in context/skills with the ./context/skills lines in stdin, the own review in ./skills. No commit of the part branch holds a skill file. A skill that only the task branch holds never comes.
 5. AC-B70. An implement run argv holds `--restricted`, `--mcp-config` with the git MCP of the task cache, the ticked tools in `--allowedTools`, and the unticked tools in `--disallowedTools`. The CodeGraph server has `--path` repo/ of the part. The first step runs init and the second runs sync in repo/. repo/.codegraph is gone after each step, and the path check passes.
-6. AC-B71. The Build form preselects the profile of the newest task of the repository, and the created task shows "Profile: <name>" in its header (e2e).
+6. AC-B71. The Build form preselects the profile of the newest task of the repository, and the created task shows "Profile: <name>" in "Task setup" (e2e).
 
 #### 6.19.4 Note for Claude (user request of 2026-12-12)
 
@@ -2460,7 +2460,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - A resumed run of a part session gets the note section again, because its prompt has no project instructions. "Your instructions" of a message run stay the last section.
 - The own review keeps the "Project rules" module off when only the note exists. The rl-reviewer and the verify phase get the same section as the finder.
 - A note that names a skill, such as "Read the ponytail skill first.", needs no other change: each step already gets all skills with INDEX.md (section 6.19.2).
-- The Task view header shows "Note for Claude: <note>" under the header line. A note over 160 characters or with more than one line starts folded. "Edit the note" (or "Add a note for Claude") opens a text box with "Save the note" and Cancel while the task is not done or failed.
+- "Task setup" in the Task view shows "Note for Claude: <note>". The closed line of the fold says "has a note". A note over 160 characters or with more than one line starts folded. "Edit the note" (or "Add a note for Claude") opens a text box with "Save the note" and Cancel while the task is not done or failed.
 
 ### 6.20 Sub-tasks: one branch and one PR per sub-task (design.md B28 to B33, section 10.8, user decisions of 2026-10-29)
 
@@ -2897,7 +2897,7 @@ Constants:
 - The plan screen lists the saved patterns ticked and read-only as "approved before", then the proposals ticked, each with Claude's reason and the interpreter warning. The user can edit, untick, and add rows. An unchanged proposal goes by its ID, an edited or added row as the whole entry. An approval with new patterns shows the first-use warning while TaskDto.plan.shellWarning is true.
 - The row of blocked kind allow lists each request: the pattern, the refused command, Claude's reason, and the choices Allow once (default), Allow for this repository, and Refuse. The primary button "Continue" sends POST /allow. A repository choice while TaskDto.allowAsk.warning is true shows the first-use warning first.
 - The line under the mode switch names what the mode blocks. Allowlist: "Claude runs only the commands that match a pattern of this list. grep, rg, and read-only commands such as ls and cat also run. Claude cannot run cd or read files outside the folder of the step." Unrestricted: "Claude runs every command, except these: git and commands that name the Bitbucket or Jira host. Claude can read and write any file that you can, also your keys and the app data. The list applies again when you switch back." Most commands: "Claude runs every command, except these: git, the Bitbucket and Jira hosts, curl, wget, nc, ncat, netcat, socat, telnet, ftp, tftp, sftp, scp, rsync, ssh, powershell, pwsh, and the password and key store tools. Claude also cannot read the app data or your ssh keys. A pattern for ssh in this list lets every ssh command run. The list applies again when you switch back."
-- The Task view header shows "Commands: allowlist, N patterns" (with ", M approved checks" while M > 0), or "Commands: most commands" or "Commands: unrestricted" in the warning colour. The plan screen of a repository in Most commands or Unrestricted mode names the mode and what it blocks. The Log tab shows the mode of each shell step, "Commands Claude ran (n)" with the command, the state, the time, and the end of the output folded with a Copy button of each, and the choices of an allow request. The run log shows a Bash command as code and the end of its output folded, with a Copy button. A refusal note stays text.
+- "Task setup" in the Task view shows "Commands: allowlist, N patterns" (with ", M approved checks" while M > 0). "Commands: most commands" or "Commands: unrestricted" shows outside the fold, above the status, in the warning colour. The plan screen of a repository in Most commands or Unrestricted mode names the mode and what it blocks. The Log tab shows the mode of each shell step, "Commands Claude ran (n)" with the command, the state, the time, and the end of the output folded with a Copy button of each, and the choices of an allow request. The run log shows a Bash command as code and the end of its output folded, with a Copy button. A refusal note stays text.
 
 #### 6.21.9 Acceptance criteria
 
@@ -3659,7 +3659,7 @@ PS7a-B: the red build in the Task view (AC-B405). The rows use the build of the 
 
 - `src/server/tasks/agents.ts` reads the preset agents and `<config>/agents/*.md` (top level only). `<config>` is CLAUDE_CONFIG_DIR or ~/.claude. It parses the front matter with Bun.YAML and writes the app definition of each agent.
 - Release 1 has two agent sources: preset and user. Repository agents come in release 2 (section 3.7 of the design).
-- First release of writing agents (writing-subagents.md section 12, Q3): the Build form has a "Workflow" select under "Profile" with "App steps" (the default, no workflow) and "Lead and agents" (the preset). The help under it names the pick. POST /api/tasks takes `workflow: "preset"`, and Build stores the pin in task.workflow_json (migration 064). The pin holds the text of each preset agent, so a later preset change reaches only new tasks. The Task view header shows "Workflow: <name>" after the profile. Section 6.19.2 says which runs start the agents. The workflow editor, the user's agent files, and the preselect come with AW3. The user agent files are not used yet.
+- First release of writing agents (writing-subagents.md section 12, Q3): the Build form has a "Workflow" select under "Profile" with "App steps" (the default, no workflow) and "Lead and agents" (the preset). The help under it names the pick. POST /api/tasks takes `workflow: "preset"`, and Build stores the pin in task.workflow_json (migration 064). The pin holds the text of each preset agent, so a later preset change reaches only new tasks. "Task setup" in the Task view shows "Workflow: <name>" after the profile. Section 6.19.2 says which runs start the agents. The workflow editor, the user's agent files, and the preselect come with AW3. The user agent files are not used yet.
 
 Acceptance criteria of the writing agents (writing-subagents.md section 8):
 
@@ -3670,7 +3670,7 @@ Acceptance criteria of the writing agents (writing-subagents.md section 8):
 5. WS-AC5. Build, fix, and message runs of a pinned task have the agents and the lead lines. Repair runs, resolve runs, and plan edits of the spec part have none.
 6. WS-AC6. A nested agent Write of a new file reaches the commit. A nested write to a denied path gives `denied_path`.
 7. WS-AC7. A preset change after Build changes no later run of the task.
-8. WS-AC8. The Build form starts at "App steps" and sends the picked workflow. The Task header shows "Workflow: Lead and agents" (e2e).
+8. WS-AC8. The Build form starts at "App steps" and sends the picked workflow. "Task setup" in the Task view shows "Workflow: Lead and agents" (e2e).
 9. WS-AC9. The run log nests the calls of a workflow agent under its Agent call and does not mark the agent as built-in (e2e).
 
 Acceptance criteria of the agent file library:

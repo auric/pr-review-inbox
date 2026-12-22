@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The note of a task (066_task_note.sql): the Build form sends the note, the Task header shows it, and Edit changes it. Runs against
+// The note of a task (066_task_note.sql): the Build form sends the note, Task setup shows it, and Edit changes it. Runs against
 // serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import { APP_PORT, control, E2E_JIRA_TOKEN, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, JIRA_URL, makeClone, openApp, pickRepo } from "./control";
@@ -67,7 +67,7 @@ const taskNote = async (page: Page) => {
   return ((await api(page, "GET", `/api/tasks/${taskId}`)).json as { note: unknown }).note;
 };
 
-test("the Build form sends the note, the Task header shows it, and Edit saves a new note", async ({ page }) => {
+test("the Build form sends the note, Task setup shows it, and Edit saves a new note", async ({ page }) => {
   test.setTimeout(180_000);
   const { form, note } = await buildForm(page);
   await expect(note).toHaveAccessibleDescription(/ reads this note in every step of the task\. /);
@@ -76,6 +76,11 @@ test("the Build form sends the note, the Task header shows it, and Edit saves a 
   await form.getByRole("button", { name: "Build this task" }).click();
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
   const header = page.locator("header [data-task-note]");
+  // The closed fold names the note. A click opens it.
+  const setup = page.locator("[data-task-setup] > summary");
+  await expect(setup).toHaveText(/has a note/);
+  await expect(header).toBeHidden();
+  await setup.click();
   await expect(header).toContainText(/^Note for \S+: Read the ponytail skill first\.Edit the note$/);
   expect(await taskNote(page)).toBe("Read the ponytail skill first.");
 
@@ -84,6 +89,13 @@ test("the Build form sends the note, the Task header shows it, and Edit saves a 
   await expect(box).toHaveValue("Read the ponytail skill first.");
   await expect(box).toHaveAccessibleDescription(/ reads the new note from the next step that starts\. A running step keeps its note\./);
   await box.fill("Use tabs for indents.");
+  // The closed fold keeps the unsaved text and says so.
+  await setup.click();
+  await expect(box).toBeHidden();
+  await expect(setup.getByText("the note is not saved")).toBeVisible();
+  await setup.click();
+  await expect(setup.getByText("the note is not saved")).toBeHidden();
+  await expect(box).toHaveValue("Use tabs for indents.");
   await page.locator("header").getByRole("button", { name: "Save the note" }).click();
   await expect(header).toContainText(/^Note for \S+: Use tabs for indents\.Edit the note$/);
   await expect(header.getByRole("button", { name: "Edit the note" })).toBeFocused();
@@ -109,6 +121,7 @@ test("a pasted document of over 25,300 characters keeps every character, and a n
   expect(await taskNote(page)).toBe(doc);
 
   const header = page.locator("header [data-task-note]");
+  await page.locator("[data-task-setup] > summary").click();
   await header.getByRole("button", { name: "Edit the note" }).click();
   const box = page.locator("header").getByLabel(/^Note for \S+$/);
   await box.fill("x".repeat(513 * 1024));

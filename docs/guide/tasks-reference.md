@@ -195,7 +195,7 @@ The step stops and the task says "Claude asks to allow a command.". The row show
 Settings, Repository commands and rules edits the list of each repository.
 
 - A closed repository row shows a summary, such as "3 commands, Allowlist, 2 patterns".
-- "Repository settings" in the task header opens the row of the task repository.
+- "Repository settings" in "Task setup" of the Task view opens the row of the task repository.
 - Each pattern says where it came from: a plan, a request, or you.
 - "Longest command" sets how long one command can run: 10 minutes by default, 60 at most.
 
@@ -213,7 +213,7 @@ The switch "Claude may run the approved checks" lets the tests, code, fix, and T
 
 A command with a character other than letters, digits, and `_ . / : = @ % + , -` gets no rule. A command that the deny list refuses gets no rule either. The step notes name them.
 
-The task header says which list applies, such as "Commands: allowlist, 2 patterns, 1 approved check", "Commands: most commands", or "Commands: unrestricted".
+"Task setup" in the Task view says which list applies, such as "Commands: allowlist, 2 patterns, 1 approved check". "Commands: most commands" or "Commands: unrestricted" shows as a warning above the status.
 
 ### The deny list
 

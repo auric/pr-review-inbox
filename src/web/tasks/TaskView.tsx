@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The Task view (docs/plans/review-v2/spec.md sections 6.12 and 7): a header with the key, the title, and the size, the step strip, one
-// status sentence in a polite live region, one primary button, a More menu, the Tell box (section 6.18.1), the content of the
-// current step, then the tabs Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. Focus moves to the
+// The Task view (docs/plans/review-v2/spec.md sections 6.12 and 7): a header with the key, the title, and the size, one status
+// sentence in a polite live region, one primary button, a More menu, the step strip, and the closed fold "Task setup", then the Tell
+// box (section 6.18.1), the content of the current step, and the tabs Questions, Spec, Plan, Log, and Diff. model.ts decides the sentence and the actions. Focus moves to the
 // new primary button after a state change.
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
+import { ChevronRight, Ellipsis, ExternalLink, LoaderCircle, TriangleAlert } from "lucide-react";
 import { type FormEvent, forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -58,6 +58,7 @@ import {
   type ActionKind,
   codeParts,
   commentPr,
+  commitNote,
   currentPart,
   defaultFocus,
   docList,
@@ -762,39 +763,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
           <span translate="no" className="text-xs text-muted-foreground">
             {t.project}/{t.repo} into {t.targetBranch}
           </span>
-          {profileName && <span className="text-xs text-muted-foreground">Profile: {profileName}</span>}
-          {t.workflow && <span className="text-xs text-muted-foreground">Workflow: {t.workflow}</span>}
-          {t.shell.mode !== "allowlist" ? (
-            <span data-task-shell className="inline-flex items-center gap-1 self-center text-xs font-semibold text-warn">
-              <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
-              {shellText(t.shell.mode, 0)}
-            </span>
-          ) : (
-            <span data-task-shell className="text-xs text-muted-foreground">
-              {shellText("allowlist", t.shell.allow.length, t.shell.checks)}
-            </span>
-          )}
-          {/* settings-redesign.md section 2.4: Settings at the row of this repository. A modified click opens the section URL. */}
-          <a
-            href={formatRoute({ kind: "settings", section: "commands", profile: null })}
-            className="text-xs text-pen hover:underline"
-            onClick={(e) => {
-              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              onSection("commands", null, `${t.project}/${t.repo}`);
-            }}
-          >
-            Repository settings
-          </a>
         </div>
-        <TaskNote
-          key={t.id}
-          note={t.note}
-          runner={runner}
-          editable={noteEditable(t)}
-          onSave={(note) => act.mutateAsync({ kind: "note", note })}
-        />
-        <StepStrip steps={stripSteps(t)} />
+        {/* A mode without the allowlist stays outside the closed fold. */}
+        {t.shell.mode !== "allowlist" && (
+          <p data-task-shell className="m-0 flex items-center gap-1 text-xs font-semibold text-warn">
+            <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+            {shellText(t.shell.mode, 0)}
+          </p>
+        )}
         <div className="grid gap-0.5">
           {subRows.length > 0 && focused && (
             <p className="m-0 text-xs text-ink-2">
@@ -930,6 +906,45 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
             )}
           </div>
         )}
+        <StepStrip steps={stripSteps(t)} />
+        <details data-task-setup className="group/setup">
+          <summary className="inline-flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded text-xs font-medium text-ink-2 hover:text-foreground">
+            <ChevronRight aria-hidden className="rl-chev size-[15px] shrink-0" />
+            Task setup
+            {t.note && <span className="font-normal">· has a note</span>}
+            {/* The form of TaskNote is open. The closed fold must not hide an unsaved text or its error. */}
+            <span className="hidden text-warn group-[:not([open]):has(form)]/setup:inline">· the note is not saved</span>
+          </summary>
+          <div className="mt-1.5 grid justify-items-start gap-1 pl-[19px] text-xs text-ink-2 [overflow-wrap:anywhere]">
+            {profileName && <p className="m-0">Profile: {profileName}</p>}
+            {t.workflow && <p className="m-0">Workflow: {t.workflow}</p>}
+            {t.shell.mode === "allowlist" && (
+              <p data-task-shell className="m-0">
+                {shellText("allowlist", t.shell.allow.length, t.shell.checks)}
+              </p>
+            )}
+            {/* settings-redesign.md section 2.4: Settings at the row of this repository. A modified click opens the section URL. */}
+            <a
+              href={formatRoute({ kind: "settings", section: "commands", profile: null })}
+              className="text-pen hover:underline"
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                onSection("commands", null, `${t.project}/${t.repo}`);
+              }}
+            >
+              Repository settings
+            </a>
+            <div className="w-full">
+              <TaskNote
+                note={t.note}
+                runner={runner}
+                editable={noteEditable(t)}
+                onSave={(note) => act.mutateAsync({ kind: "note", note })}
+              />
+            </div>
+          </div>
+        </details>
       </header>
 
       {subRows.length > 0 && (
@@ -1390,9 +1405,31 @@ export function Content(props: {
         </p>
         {notes.length > 0 && (
           <ul aria-label="Notes of the newest commit" className="m-0 grid list-none gap-0.5 p-0 text-sm text-ink-2">
-            {notes.map((n) => (
-              <li key={n}>{n}</li>
-            ))}
+            {notes.map((n) => {
+              // Without a head the Diff tab does not show, so the note stays text.
+              const c = part?.head ? commitNote(n) : null;
+              return (
+                <li key={n}>
+                  {c ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto min-h-6 p-0"
+                        title={c.hash}
+                        onClick={() => props.onRun("show-diff")}
+                      >
+                        Commit {c.hash.slice(0, 7)}
+                        <span className="sr-only">, show the diff</span>
+                      </Button>
+                      {c.repo && <span translate="no"> in {c.repo}</span>}
+                    </>
+                  ) : (
+                    n
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
         {over && !props.limitOpen && limitButton}

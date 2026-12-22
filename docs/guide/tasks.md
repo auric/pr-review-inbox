@@ -30,14 +30,14 @@ About "Lead and agents":
 
 - These agents write files and run commands.
 - Most of these agents use Opus, so a step can cost more.
-- The Task view header then shows "Workflow: Lead and agents".
+- "Task setup" in the Task view then shows "Workflow: Lead and agents".
 
 About the note:
 
 - Claude reads the note in every step of the task, after the project instructions.
 - Draft replies, Ask, and the talk about a finding also read it on the main PR of a part.
 - The note never lifts the limits of a step.
-- The Task view header shows the note with "Edit the note". An edit applies from the next step that starts.
+- "Task setup" in the Task view shows the note with "Edit the note". The closed line says "has a note". An edit applies from the next step that starts.
 
 ### What every step gets
 
@@ -57,6 +57,14 @@ Claude gets the ticked files in every step:
 With "Ask before Claude reads a Jira attachment" off in Settings, Jira, every box starts ticked. Else the first tick asks you to confirm your company AI policy.
 
 "Build this task" downloads the ticked files into the task. The Attachments tab of the task has the same boxes and "Include all". A change applies from the next step.
+
+## Read the Task view
+
+- The status and the main button come first. The button names your next step.
+- The step strip and the closed line "Task setup" are below the button.
+- "Task setup" holds the profile, the workflow, the allowed commands, "Repository settings", and your note for Claude.
+- When Claude may run more than the allowlist, a warning shows above the status.
+- When a part is ready, "Commit" with a short hash opens the Diff tab. Hold the pointer on it to see the full hash.
 
 ## Answer the questions
 

@@ -301,9 +301,10 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator("[data-task-item]", { hasText: "Find the commands" })).toHaveCount(1);
 
-  // 5. settings-redesign.md section 2.4: "Repository settings" in the task header opens Settings at the row of the task repository. The
+  // 5. settings-redesign.md section 2.4: "Repository settings" in "Task setup" opens Settings at the row of the task repository. The
   // row names its commands and its mode (section 2.2): the plan added deps and test to the saved command.
   const box = page.locator(`[data-task-commands='${REPO}']`);
+  await page.locator("[data-task-setup] > summary").click();
   await page.locator("[data-task]").getByRole("link", { name: "Repository settings" }).click();
   await expect(page).toHaveURL(/\/settings\/commands$/);
   await expect(box.locator("details")).toHaveAttribute("open", "");

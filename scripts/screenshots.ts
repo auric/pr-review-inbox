@@ -328,9 +328,9 @@ async function shots(browser: Browser) {
   await build.getByLabel("Main repository").fill("PROJ1/sample-repo-4");
   await build.getByRole("listbox", { name: "Repositories" }).getByRole("option", { name: "PROJ1/sample-repo-4", exact: true }).click();
   await build.getByRole("button", { name: "Read the task" }).click();
-  // docs/plans/review-v2/writing-subagents.md AW3a: the Workflow select with the preset. The Task header of the shots below names it.
+  // docs/plans/review-v2/writing-subagents.md AW3a: the Workflow select with the preset. "Task setup" of the Task view names it.
   await build.getByLabel("Workflow").selectOption({ label: "Lead and agents" });
-  // 066_task_note.sql: the note of the task. The Task header of the shots below shows it.
+  // 066_task_note.sql: the note of the task. "Task setup" of the Task view shows it.
   await build.getByLabel(/^Note for \S+ \(optional\)$/).fill("Read the ponytail skill first.");
   await build.getByRole("button", { name: "Build this task" }).waitFor();
   await rest();

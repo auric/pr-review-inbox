@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// The note of a task in the Task view header (066_task_note.sql). Every runner step of the task reads it at its start.
+// The note of a task in "Task setup" of the Task view (066_task_note.sql). Every runner step of the task reads it at its start.
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";

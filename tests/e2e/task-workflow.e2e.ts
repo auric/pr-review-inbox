@@ -149,6 +149,7 @@ test("the Build form pins Lead and agents, the header shows it, and the run log 
   await form.getByRole("button", { name: "Read the task" }).click();
   await form.getByRole("button", { name: "Build this task" }).click();
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  await page.locator("[data-task-setup] > summary").click();
   await expect(page.locator("header").getByText("Workflow: Lead and agents", { exact: true })).toBeVisible();
   const taskId = Number(new URL(page.url()).pathname.split("/").pop());
   expect(((await api(page, "GET", `/api/tasks/${taskId}`)).json as { workflow: unknown }).workflow).toBe("Lead and agents");
@@ -161,7 +162,7 @@ test("the Build form pins Lead and agents, the header shows it, and the run log 
   await page.getByRole("checkbox", { name: "I understand" }).check();
   await primary(page).click();
   await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
-  // The header keeps the workflow after the build.
+  // The open fold keeps the workflow after the build.
   await expect(page.locator("header").getByText("Workflow: Lead and agents", { exact: true })).toBeVisible();
 
   // WS-AC9: the run log of the build run. The Agent row of rl-implementer is an app agent, and its two writes nest under it.

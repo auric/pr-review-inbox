@@ -40,7 +40,7 @@ async function api(page: Page, method: string, path: string, body?: unknown): Pr
   );
 }
 
-test("the Build form picks the profile of the task, the task header shows it, and the next form preselects it", async ({ page }) => {
+test("the Build form picks the profile of the task, Task setup shows it, and the next form preselects it", async ({ page }) => {
   test.setTimeout(180_000);
   await control("claude", { stream: "task" });
   await openApp(page);
@@ -70,6 +70,7 @@ test("the Build form picks the profile of the task, the task header shows it, an
   await form.getByRole("button", { name: "Read the task" }).click();
   await form.getByRole("button", { name: "Build this task" }).click();
   await expect(page).toHaveURL(/\/tasks\/\d+$/);
+  await page.locator("[data-task-setup] > summary").click();
   await expect(page.locator("header").getByText("Profile: Strict")).toBeVisible();
 
   // The next form of the same repository starts on the profile of the newest task there.

@@ -884,6 +884,12 @@ function readyText(t: TaskDto, p: TaskPartDto, who: string): string {
 export const readyNotes = (t: Pick<TaskDto, "steps">, part: Pick<TaskPartDto, "id"> | null): string[] =>
   (part && t.steps.find((s) => s.part === part.id && s.kind === "commit" && s.state === "ok" && s.item !== "restart")?.detail.notes) || [];
 
+// The stored commit note (src/server/tasks/implement.ts): "Commit <40 hex>", with " in PROJ/repo" for a submodule. null: another note.
+export function commitNote(note: string): { hash: string; repo: string | null } | null {
+  const m = /^Commit ([0-9a-f]{40})(?: in (.+))?$/.exec(note);
+  return m && { hash: m[1] as string, repo: m[2] ?? null };
+}
+
 // ps5-plan.md D1: "Change the limit" shows while the part is over the line limit of the task (loop.ts budgetOf), and not after "Keep one
 // PR" of an old size reason, because the size note then stays away (loop.ts sizeNote).
 export function overLimit(t: Pick<TaskDto, "settings" | "plan">, part: Pick<TaskPartDto, "lines"> | null): boolean {
@@ -1837,7 +1843,7 @@ export const noteHelp = (runner: string, tracker: string) =>
   `${runner} reads this note in every step of the task. Use it for rules that the ${tracker} task does not hold, for example: Read the ponytail skill first.`;
 export const noteEditHelp = (runner: string) =>
   `${runner} reads the new note from the next step that starts. A running step keeps its note.`;
-// A note longer than NOTE_FOLD characters, or with more than one line, starts folded in the Task view header.
+// A note longer than NOTE_FOLD characters, or with more than one line, starts folded in "Task setup" of the Task view.
 export const NOTE_FOLD = 160;
 export const noteFolds = (note: string) => note.length > NOTE_FOLD || note.includes("\n");
 // PUT /api/tasks/:id/note refuses a closed task, so its header shows the note without the edit action.
