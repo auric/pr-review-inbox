@@ -32,6 +32,7 @@ import {
   type AnchoredFinding,
   adviceResult,
   askResult,
+  type Basis,
   basisReplyResult,
   type Check,
   checkOf,
@@ -43,6 +44,7 @@ import {
   describeResult,
   discussQuestionResult,
   discussResult,
+  discussVerdictResult,
   displayGroup,
   type ExplainResult,
   explainResult,
@@ -60,6 +62,7 @@ import {
   type NoteProposal,
   neverHidden,
   type Obligation,
+  type PlanChange,
   PREEXISTING_MAX,
   type Proof,
   proofFixResult,
@@ -76,6 +79,7 @@ import {
   severities,
   tellFixResult,
   tellProofFixResult,
+  type VerdictRevision,
   type VerifyMark,
   type VerifyVerdict,
   type VerifyVerdictName,
@@ -1670,6 +1674,9 @@ export async function checkProofs(ws: Workspace, cites: readonly (Cite | null | 
   });
 }
 
+const checkedBasis = (b: Omit<Basis, "found"> | null | undefined, task: string): Basis | null =>
+  b ? { source: b.source, quote: b.quote, found: longQuote(b.quote) && citeHolds(b.quote, task) } : null;
+
 // proofs: the workspace of the run, for the proof check. A reply run always has it (probe G-CE-P). null: no proof check.
 // task: context/task.md as the app wrote it, for a run with the build record (build-record.md section 5). The basis check reads no other
 // file, so the record and a comment cannot prove themselves. null: the run has no basis field.
@@ -1699,9 +1706,8 @@ export async function judgeReplies(
       const judged = j === "valid" || j === "partly" || j === "invalid";
       if (judged) r.payload.proof = checked[i] ?? null;
       else delete r.payload.proof;
-      const b = r.payload.basis;
       if (task === null || !judged) delete r.payload.basis;
-      else r.payload.basis = b ? { source: b.source, quote: b.quote, found: longQuote(b.quote) && citeHolds(b.quote, task) } : null;
+      else r.payload.basis = checkedBasis(r.payload.basis, task);
     }
   }
   const down = unavailable(o, servers, gaps);
@@ -1719,6 +1725,54 @@ export async function judgeReplies(
       notes: parsed.data.notes,
     },
     [...parsed.cuts, ...v.added, ...down],
+  );
+}
+
+// docs/plans/review-v2/verdict-talk.md section 3: a talk about a verdict. The proof and the basis get the checks of a reply run. plan:
+// the plan section of context/task.md as the app wrote it. A quote of the Jira text above it is no plan text. null: the run has no plan.
+export async function judgeVerdict(
+  o: RunOutcome,
+  servers: string[],
+  gaps: string[],
+  ws: Workspace,
+  task: string,
+  plan: string | null,
+): Promise<Ending> {
+  const raw = rawOutput(o);
+  if (o.status !== "completed") return { status: o.status, kind: o.kind, text: o.text, raw, outcome: o };
+  type Raw = Omit<DiscussResult, "verdict" | "reply" | "revision" | "plan"> & {
+    revision: (Omit<VerdictRevision, "proof" | "basis"> & { proof: Cite | null; basis?: Omit<Basis, "found"> | null }) | null;
+    plan?: PlanChange | null;
+  };
+  const parsed = parseCut<Raw>(discussVerdictResult(plan !== null), o.result?.structured_output);
+  if (!parsed.success) return schemaFailure(parsed.error.issues, "discuss", raw, o);
+  const { revision: rev, plan: change, ...r } = parsed.data;
+  const [proof = null] = await checkProofs(ws, [rev?.proof]);
+  const revision = rev && { ...rev, proof, basis: checkedBasis(rev.basis, task) };
+  const agrees = !!change?.now.trim() && (rev?.judgement === "valid" || rev?.judgement === "partly");
+  const found = !!change && plan !== null && longQuote(change.quote) && citeHolds(change.quote, plan);
+  const down = unavailable(o, servers, gaps);
+  const dropped = change && !agrees ? ["Plan change dropped: it needs a new text and a verdict that is valid or partly."] : [];
+  const coverage = {
+    ...r.coverage,
+    skipped: [...parsed.cuts, ...dropped, ...r.coverage.skipped],
+    unavailable: [...r.coverage.unavailable, ...down],
+  };
+  return ended(
+    raw,
+    o,
+    {
+      summary: { summary: firstLine(r.answer), risks: [], coverage, dropped: [] },
+      items: [],
+      answer: r.answer,
+      notes: r.notes,
+      discuss: {
+        ...r,
+        ...{ verdict: revision ? "revised" : "upheld", reply: "", revision },
+        ...(change && agrees && (found ? { plan: change } : { planMissing: true as const })),
+      },
+    },
+    [...parsed.cuts, ...down],
   );
 }
 

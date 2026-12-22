@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: designed on 2026-12-22, not built. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22. VT-D and VT2 are built. VT1, VT3, VT4, and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 
@@ -65,9 +65,11 @@ It almost answers the question. `basis.source = "plan"` means that the plan deci
 - It uses the same table, run kind `discuss`, route, and component. `review_run.item` points at the reply draft.
 - Turns load by PR and thread, because a new draft gets a new item ID.
 - **Claude sees:** the full thread, the code snapshot, `task.md` with the answers and the plan, `build-record.md`, `discussion.md`, and a new `verdict.md`. That file holds the verdict, proof, basis, reason, and reply. A submodule PR gets the plan too.
-- **Result:** the finding talk schema with another `revision` (judgement, body, proof, basis) and `plan: {quote, now} | null`. The app checks each quote. The plan quote must stand in the plan section, not in the Jira text.
+- **Result:** `discussVerdictResult` in `review.ts`: the finding talk schema without `verdict` and `reply`, with another `revision` (judgement, body, proof, basis) and `plan: {quote, now} | null`. The app sets the verdict of the turn: "revised" with a revision, else "upheld". A run without the plan of a task has no `basis`, no `plan`, and no plan lines. The app checks each quote. The plan quote must stand in the plan section, not in the Jira text.
+- A plan change without new text, or without a revision that is valid or partly, is dropped, and the coverage says so. A new verdict without a reply text is not stored.
 - A new verdict waits as a revision, also on a draft that you did not touch. The present writer would replace that draft without a click (`drafts.ts:92-107`). So the talk stores the revision itself, as it does for findings.
-- **Use this verdict** is the present `use-revision` action (`items.ts:260-305`). UC1 reads a used revision as Ready. One from a talk with a verdict must be Choose instead.
+- **Use this verdict** is the present `use-revision` action (`items.ts:260-305`). UC1 reads a used revision as Ready. One from a talk with a verdict must be Choose instead: `fromTalk` in `outcome.ts` tells it. The click ends the plan change that waits with the verdict. The server refuses the click after a new message in the thread.
+- **Which drafts take a talk:** an open draft with a verdict word, or a push-back of a comment run or fix run (`nofix`), which stores no word. A draft that says that a fix is made takes none.
 
 **Fresh run, not resume.** The sort keeps no session (`claude.ts:629`), so there is nothing to resume.
 
@@ -129,7 +131,8 @@ Each state comes from stored rows, so a reload changes nothing.
 | Running | The same message in a second tab | Running | The same run |
 | Running | Another message in a second tab | Running | 409: one turn at a time |
 | Running | A colleague writes | Overtaken at the end | The answer, "The comment changed. Nothing was applied.", Ask again |
-| Running | You edit, discard, or post the draft | Overtaken at the end | The same |
+| Running | You edit, discard, or post the draft | Overtaken at the end | The answer, "Your reply draft changed. Nothing was applied.", Ask again |
+| Running | The thread is resolved | Overtaken at the end | The answer, "The thread was resolved. Nothing was applied." |
 | Running | You send the comment as Fix | Overtaken at the end | "You sent this comment. Nothing was applied." |
 | Verdict or Plan waits | Use this verdict | Answered | The row is in Choose, with the preset of the new verdict |
 | Plan waits | Change the plan and fix | Answered | Table 4.2, Fix pressed |
@@ -193,7 +196,11 @@ Undo deletes the row. It is there only until a comment run starts after the chan
 - "When the plan or an earlier answer of the user is wrong here, set plan. Copy the old text verbatim into quote. Write the text that replaces it into now."
 - "Set plan only with a revision that is valid or partly."
 
-Add the present proof, record, trust, and reply safety lines.
+The three plan lines ("The plan does not prove", "When the plan", "Set plan only") go only to a run with the plan. The agent also gets the present proof, record, trust, and reply safety lines, and these lines:
+
+- "Earlier turns of this talk are in ./context/discussion.md."
+- "Answer only the user's message. Write the answer as short Markdown."
+- "Never write in a reply that a fix is made. The app writes that reply after the commit."
 
 ## 6. Work packages
 

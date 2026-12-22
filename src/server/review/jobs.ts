@@ -56,6 +56,7 @@ import {
   describeResult,
   discussJsonSchema,
   discussQuestionJsonSchema,
+  discussVerdictJsonSchema,
   explainJsonSchema,
   explainResult,
   type FindingPayload,
@@ -155,6 +156,7 @@ import {
   twiceSmall,
   VERIFIER,
   VERIFY_SPLIT,
+  verdictAgent,
   verifierAgent,
   verifierEffort,
   verifyAgent,
@@ -205,11 +207,25 @@ import {
   reworkable,
   type Stack,
   salvageNotesFile,
+  verdictFile,
 } from "./context-files";
 import { runEffort } from "./defaults";
 import { recordDescriptionHead } from "./description-head";
 import { parseDiff } from "./diffmap";
-import { applyDiscuss, type DiscussStart, discussTurns, earlierTurns, findingItem, planDiscuss, postedThread, turnCount } from "./discuss";
+import {
+  applyDiscuss,
+  type DiscussStart,
+  discussTurns,
+  earlierTurns,
+  findingItem,
+  planDiscuss,
+  postedThread,
+  sentRun,
+  talkKey,
+  talkThread,
+  turnCount,
+  verdictRefusal,
+} from "./discuss";
 import { currentDrafts, placeReplies, replyOutcome, revisions, touched, withRevision } from "./drafts";
 import { prFixes } from "./fix-routes";
 import { gitEnv } from "./git";
@@ -249,6 +265,7 @@ import {
   judgeFix,
   judgeReplies,
   judgeSession,
+  judgeVerdict,
   markCopy,
   mergeFound,
   mergeRuns,
@@ -271,7 +288,7 @@ import {
 import { CHECKLISTS, CHECKLISTS_2, languagesOf, withLanguages } from "./languages";
 import { notedBackground, notedRun } from "./noted-prs";
 import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
-import { loadPrContext } from "./pr-context";
+import { contextThreads, loadPrContext } from "./pr-context";
 import {
   buildAdvicePrompt,
   buildAskPrompt,
@@ -287,6 +304,7 @@ import {
   buildRereviewPrompt,
   buildSalvagePrompt,
   buildSecondCheckPrompt,
+  buildVerdictTalkPrompt,
   buildVerifyPrompt,
   noteSection,
   type PromptInput,
@@ -1116,7 +1134,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         applyRecheck();
         linkDuplicates();
         const ids = proposed ? storeProposals(j.db, j.pr, j.id, proposed.add, now()) : [];
-        if (disc && j.discuss) applyDiscuss(j.db, j.id, j.discuss, disc, ids);
+        if (disc && j.discuss) applyDiscuss(j.db, j, j.discuss, disc, ids);
         return true;
       }
       const c = carryOver(j.db, j.carry, e.result.checked ?? []);
@@ -1492,7 +1510,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // The context of a discuss turn, built again each turn from the stored item and the earlier turns. No session resumes.
     const d = j.discuss;
     const talked = d ? (j.db.query(SQL.fixFinding).get({ id: d.item }) as FindingRow | null) : null;
-    if (d && !talked) return failure("process", `${d.kind === "question" ? "Question" : "Finding"} ${d.item} no longer exists.`);
+    // verdict-talk.md: the reply draft whose verdict the run discusses. about: its thread at the start. told: the thread with its messages now.
+    const about = d?.kind === "reply" ? d.thread : null;
+    const told = about && contextThreads(j.db, pr, settings.config()?.userSlug ?? null, dataDir).find((t) => t.id === about.thread);
+    if (d && (!talked || (about && !told)))
+      return failure(
+        "process",
+        `${{ question: "Question", finding: "Finding", reply: "Reply draft" }[d.kind]} ${d.item} no longer exists.`,
+      );
     const extra = [
       ...(carry && earlier.length
         ? [
@@ -1515,10 +1540,11 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       ...(follow ? [follow] : []),
       ...(questions?.file ? [questions.file] : []),
       ...(j.kind === "describe" && pr.description_ask ? [descriptionAskFile(pr.description_ask)] : []),
-      ...(d && talked
+      ...(d && talked && told ? [verdictFile(talked, told), discussionFile(earlierTurns(j.db, d.item, j.id), told.id, "thread")] : []),
+      ...(d && talked && !told
         ? [
             d.kind === "question" ? questionFile(talked) : findingFile(talked, d.thread?.thread ?? null, d.thread?.shared === true),
-            discussionFile(earlierTurns(j.db, d.item, j.id), d.item, d.kind),
+            discussionFile(earlierTurns(j.db, d.item, j.id), d.item, d.kind === "question" ? "question" : "finding"),
           ]
         : []),
     ];
@@ -1562,7 +1588,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     if (j.cancelled) return cancelled();
     // spec.md section 2.8: the user wrote or kept each note, so notes.md has no UNTRUSTED banner.
     if (ctx?.notes) writeFileSync(join(ws.context, ctx.notes.name), ctx.notes.text);
-    const plan = await taskPlan(j.db, j.pr, j.kind === "reply", ws);
+    // verdict-talk.md section 3: a talk about a verdict reads the plan and the build record as the sort does.
+    const judging = j.kind === "reply" || about !== null;
+    const plan = await taskPlan(j.db, j.pr, judging, ws);
     if (j.cancelled) return cancelled();
     let taskText = "";
     if (plan) {
@@ -1573,7 +1601,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // build-record.md section 5: a reply run gets the record by default (probe G-BR-P). It goes with the plan, because its lines name
     // both. The record only explains the build, so without it the run continues with no record lines and no basis field.
     let record: ContextFile | null = null;
-    if (j.kind === "reply" && plan)
+    if (judging && plan)
       try {
         record = prRecord(j.db, j.pr);
         if (record) writeFileSync(join(ws.context, record.name), UNTRUSTED + record.text);
@@ -1711,17 +1739,23 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
               ? { prompt: buildExplainPrompt(input), schema: explainJsonSchema(), main: explainAgent(profile) }
               : describe
                 ? { prompt: buildDescribePrompt(input), schema: describeJsonSchema(), main: describeAgent(profile, context) }
-                : d
+                : about && d
                   ? {
-                      prompt: buildDiscussPrompt({ ...input, message: d.message, question: d.kind === "question" }),
-                      schema: d.kind === "question" ? discussQuestionJsonSchema() : discussJsonSchema(),
-                      main: discussAgent(profile, context, d.kind === "question"),
+                      prompt: buildVerdictTalkPrompt({ ...input, message: d.message }),
+                      schema: discussVerdictJsonSchema(plan !== null),
+                      main: verdictAgent(profile, context),
                     }
-                  : {
-                      prompt: buildPrompt(input),
-                      schema: reviewJsonSchema(profile.explain),
-                      main: mainAgent(profile, context),
-                    };
+                  : d
+                    ? {
+                        prompt: buildDiscussPrompt({ ...input, message: d.message, question: d.kind === "question" }),
+                        schema: d.kind === "question" ? discussQuestionJsonSchema() : discussJsonSchema(),
+                        main: discussAgent(profile, context, d.kind === "question"),
+                      }
+                    : {
+                        prompt: buildPrompt(input),
+                        schema: reviewJsonSchema(profile.explain),
+                        main: mainAgent(profile, context),
+                      };
     // docs/plans/review-v2/spec.md section 1.9: a review run shows phase finding, then checking.
     const finder = j.kind === "review" && !profile.explain;
     // docs/plans/review-v2/recheck-findings.md section 6.2: the re-check runs once, before the folder of arm 2 exists, so no finder
@@ -1952,6 +1986,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     // The runner ignores a cancel that comes after the process ended.
     if (j.cancelled) return cancelled(o);
     const noted = notedBy(o);
+    if (about) return noted(await judgeVerdict(o, servers, gaps, ws, taskText, plan));
     if (d) return noted(judgeDiscuss(o, servers, gaps, d.kind === "question"));
     if (reply) {
       const live = new Set(liveThreads(j.db, j.pr, null).keys());
@@ -3309,8 +3344,8 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
   // docs/plans/review-v2/spec.md section 6.26. The order matters: the same key returns the running run (A14), then a run that holds the
   // PR refuses (sharesPr), then a running turn of the same talk refuses, then a full pool refuses. null: the start takes a slot.
-  // kind: the kind of the start. item: the item of a discuss start.
-  function taken(db: Database, key: string, pr: number, kind: RunKind, item?: number): StartResult | null {
+  // kind: the kind of the start. talk: discuss.ts talkKey of a discuss start.
+  function taken(db: Database, key: string, pr: number, kind: RunKind, talk?: string): StartResult | null {
     for (const j of active)
       if (j.db === db && j.key === key) {
         const running = runRow(db, j.id);
@@ -3319,7 +3354,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const same = [...active].filter((j): j is Job => j.db === db && j.pr === pr);
     const holds = same.find((j) => !sharesPr(kind, j.kind));
     if (holds) return { status: 409, conflict: busyConflict(holds) };
-    if (item !== undefined && same.some((j) => j.discuss?.item === item)) return { status: 409, error: DISCUSS_TURN_RUNS };
+    if (talk !== undefined && same.some((j) => j.discuss && talkKey(j.discuss) === talk)) return { status: 409, error: DISCUSS_TURN_RUNS };
     const busy = poolFull();
     return busy ? { status: 409, conflict: busy } : null;
   }
@@ -3360,7 +3395,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       judge?: JudgeStart;
     } = {},
   ): StartResult {
-    const busy = taken(db, key, pr.id, kind, o.discuss?.item);
+    const busy = taken(db, key, pr.id, kind, o.discuss && talkKey(o.discuss));
     if (busy) return busy;
     // A missing always-use skill refuses the start, so no failed run is stored.
     const missing = alwaysProblems(profile.alwaysSkills, opts.claudeConfigDir ?? claudeConfigDir());
@@ -4049,15 +4084,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
 
     // docs/plans/review-v2/spec.md sections 2.3 and 2.20: one turn of a talk about a finding or a question, with the brief profile
     // (design.md R11). The same item and message return the running run. revision: the item revision on screen. Nothing of a discuss run
-    // posts.
+    // posts. A reply draft takes a talk about its verdict (docs/plans/review-v2/verdict-talk.md).
     discuss(db: Database, id: number, message: string, revision: number): StartResult {
       const it = findingItem(db, id);
       if (!it) return { status: 404, error: "Item not found." };
       const kind = it.kind;
-      if (kind !== "finding" && kind !== "question")
-        return { status: 409, error: "Only a finding or a question takes a talk with Claude." };
       const p = JSON.parse(it.payload_json) as Partial<Pick<FindingPayload, "revises" | "path" | "anchor">>;
-      if (p.revises !== undefined) return { status: 409, error: `This is a new text for a ${kind}. Use it or keep yours first.` };
+      if (kind !== "reply" && p.revises !== undefined)
+        return { status: 409, error: `This is a new text for a ${kind}. Use it or keep yours first.` };
       // A talk can keep, reword, or withdraw a question. A posted question can do none of these.
       if (kind === "question" && it.status === "posted")
         return { status: 409, error: "A posted question cannot change. Reply in its thread." };
@@ -4065,15 +4099,20 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       if (!pr) return { status: 404, error: "Pull request not found." };
       const { source_head, target_head } = pr;
       if (!source_head || !target_head) return { status: 409, error: "Sync the pull request first." };
-      const key = [pr.id, "discuss", id, sha256(message), source_head, target_head].join(":");
-      const same = taken(db, key, pr.id, "discuss", id);
+      const me = settings.config()?.userSlug ?? null;
+      const thread =
+        kind === "reply" ? talkThread(db, pr.id, it.thread as number, me) : it.status === "posted" ? postedThread(db, pr.id, id, me) : null;
+      const talk = talkKey({ kind, item: id, thread });
+      const key = [pr.id, "discuss", talk, sha256(message), source_head, target_head].join(":");
+      const same = taken(db, key, pr.id, "discuss", talk);
       if (same?.status === 200) return same;
       if (turnCount(db, id) >= MAX_DISCUSS_MESSAGES) return { status: 409, error: DISCUSS_FULL };
       if (it.revision !== revision)
         return { status: 409, error: "The item changed on another page. Check it again.", item: withRevision(it, revisions(db, pr.id)) };
-      const thread = it.status === "posted" ? postedThread(db, pr.id, id, settings.config()?.userSlug ?? null) : null;
+      const no = kind === "reply" ? verdictRefusal(db, it, pr.state, thread) : null;
+      if (no) return { status: 409, error: no };
       // docs/plans/thread-outcome.md section 8: a reply for a draft that the user edited or accepted waits as its revision.
-      const cur = thread ? currentDrafts(db, pr.id).get(thread.thread) : undefined;
+      const cur = thread && kind !== "reply" ? currentDrafts(db, pr.id).get(thread.thread) : undefined;
       // spec.md section 2.21: in a shared comment, the draft of the thread can be about another item, so the run never revises it.
       const threads = thread ? [cur && touched(cur) && !thread.shared ? { ...thread, revise: cur.id } : thread] : undefined;
       const paths = [...new Set([it.path ?? p.path, p.anchor?.oldPath].filter((x): x is string => !!x))];
@@ -4081,7 +4120,10 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       const profile = profileOf(settings.profiles(), brief.profile);
       return launch(db, { ...pr, source_head, target_head }, { ...brief, note: "" }, profile, key, "discuss", {
         ...(threads && { threads }),
-        discuss: { item: id, kind, run: it.run, revision: it.revision, status: it.status, message, thread, paths },
+        discuss: {
+          ...{ item: id, kind, run: it.run, revision: it.revision, status: it.status, message, thread, paths },
+          ...(kind === "reply" && thread && { sent: sentRun(db, pr.id, thread.thread).step }),
+        },
       });
     },
 

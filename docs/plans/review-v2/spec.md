@@ -1028,6 +1028,26 @@ Acceptance criteria (Ask and talk usability):
 8. AC-B497. A finding from Ask stays in the main list at every volume (tests/web/review-v2.test.ts). Add as draft refuses a place without a severity, makes one new finding with the picked severity and the anchored place, and refuses a second draft with the first one. The asks list and the ask drafts name it. The post plan takes it only after accept, and an older head blocks it. Nothing goes to the forge (tests/review/ask.test.ts). E2E: the pick, the draft new in Drafts with "From Ask", and Show draft (tests/e2e/ask.e2e.ts).
 9. AC-B498. An answer without a place becomes a question draft. A running ask, an unknown run, a review run, and an answer at an older head get no draft. A place that fails the schema, quotes no code, or names a missing file leaves the answer complete and gives no place (tests/review/ask.test.ts). An empty why adds nothing to the general comment, and a question of several lines stays one list item (tests/publish/plan.test.ts).
 
+### 2.22 Talk about a verdict (user decisions of 2026-12-22)
+
+The design is verdict-talk.md. The server part (VT2) is built. No screen uses it yet.
+
+- POST and GET /api/items/:id/discuss also take the reply draft of a sorted comment. Its turns belong to the PR and the thread, because a new draft gets a new ID. Talks on several threads run at once, with one turn per thread. The cap of 100 messages counts per thread.
+- A run reads context/verdict.md: the full thread, the verdict, its proof, its basis, its reason, and the reply draft. It also gets discussion.md, and on a PR of a task part, the plan in task.md and build-record.md. The agent has its own lines (catalog.ts verdictAgent). The prompts and files of all other runs keep their bytes.
+- The answer changes nothing. A new verdict waits as a revision of the draft, also when the user did not touch the draft. Use this verdict (use-revision) swaps it in, and Keep mine (keep-mine) drops it. A new message in the thread refuses Use this verdict.
+- A plan change `{quote, now}` waits with a new verdict that is valid or partly. The app keeps it only when the plan section of task.md holds the quote. A quote of the Jira text sets planMissing on the turn, and the verdict waits alone.
+- A new message, a changed draft, a send to Claude, or a resolved thread during the run applies nothing. The turn has the reason in overtaken.
+- No start: a verdict that waits, a draft that is not open, a draft without a verdict, a PR that is not open, a resolved thread, and a comment that Claude works on.
+- prRecord reads the verdict that the user took, so the next sort does not see the old one. A verdict that waits or was dropped does not count.
+
+Acceptance criteria (tests/review/discuss.test.ts and tests/tasks/record.test.ts):
+1. AC-VT1. The run reads verdict.md, the plan, and the build record. The prompt on stdin holds none of their text. Cancel applies nothing.
+2. AC-VT2. An untouched draft changes only after Use this verdict. The next build record has the new verdict.
+3. AC-VT3. A new message, an edit, a discard, a post, a send, or a resolve during the run applies nothing and says why.
+4. AC-VT4. A plan quote that stands only in the Jira text is not found, and only the verdict waits.
+5. AC-VT5. Two talks run at once. The same message returns the same run, also after the draft got a new ID. Another message gets 409.
+6. AC-VT6. Each refusal of the list above starts no run.
+
 ## 3. Part 3: Explain this PR
 
 ### 3.1 What the user sees

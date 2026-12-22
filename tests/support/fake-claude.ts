@@ -53,6 +53,9 @@ export type FakeScenario = {
   verify?: unknown;
   explain?: unknown;
   discuss?: unknown;
+  // docs/plans/review-v2/verdict-talk.md: a talk about a verdict (properties.answer and properties.revision, no properties.verdict).
+  // Absent: the echo.
+  verdict?: unknown;
   // docs/plans/review-v2/recheck-findings.md section 6.6: the result of the re-check phase (properties.rechecked). Absent: the echo.
   recheck?: unknown;
   // Write description (properties.title and properties.description). Absent: the echo.
@@ -153,6 +156,7 @@ export type SchemaKind =
   | "verify"
   | "explain"
   | "discuss"
+  | "verdict"
   | "interview"
   | "spec"
   | "planCheck"
@@ -172,29 +176,31 @@ export const schemaKind = (props: Record<string, unknown>): SchemaKind | null =>
       ? "explain"
       : props.verdict !== undefined && props.answer !== undefined
         ? "discuss"
-        : props.done !== undefined && props.questions !== undefined
-          ? "interview"
-          : props.map !== undefined && props.estimate !== undefined
-            ? "spec"
-            : props.done !== undefined && props.specChange !== undefined
-              ? "implement"
-              : props.findings !== undefined && props.earlier === undefined
-                ? "review"
-                : props.candidates !== undefined
-                  ? "matcher"
-                  : props.labels !== undefined
-                    ? "judge"
-                    : props.problems !== undefined
-                      ? "planCheck"
-                      : props.rechecked !== undefined
-                        ? "recheck"
-                        : props.title !== undefined && props.description !== undefined
-                          ? "describe"
-                          : props.advice !== undefined
-                            ? "advice"
-                            : props.changes !== undefined
-                              ? "findCommands"
-                              : null;
+        : props.answer !== undefined && props.revision !== undefined
+          ? "verdict"
+          : props.done !== undefined && props.questions !== undefined
+            ? "interview"
+            : props.map !== undefined && props.estimate !== undefined
+              ? "spec"
+              : props.done !== undefined && props.specChange !== undefined
+                ? "implement"
+                : props.findings !== undefined && props.earlier === undefined
+                  ? "review"
+                  : props.candidates !== undefined
+                    ? "matcher"
+                    : props.labels !== undefined
+                      ? "judge"
+                      : props.problems !== undefined
+                        ? "planCheck"
+                        : props.rechecked !== undefined
+                          ? "recheck"
+                          : props.title !== undefined && props.description !== undefined
+                            ? "describe"
+                            : props.advice !== undefined
+                              ? "advice"
+                              : props.changes !== undefined
+                                ? "findCommands"
+                                : null;
 
 // AC-B333: a critic run is a review run whose stdin holds the critic task line. This is a copy of CRITIC_TASK of
 // src/server/review/prompt.ts, so a run does not load the prompt modules. tests/review/fake-claude.test.ts checks that both are equal.
@@ -376,6 +382,12 @@ export const echoDiscuss = (stdin: string) => ({
   reason: "Echo: the code still shows the problem.",
   revision: null,
   reply: "",
+  coverage: NO_COVERAGE,
+});
+
+// The result of a talk about a verdict that keeps the verdict.
+export const echoVerdict = (stdin: string) => ({
+  ...{ answer: `Echo: ${lastInstruction(stdin)}`, reason: "Echo: the code still shows it.", revision: null, plan: null },
   coverage: NO_COVERAGE,
 });
 
@@ -858,6 +870,7 @@ async function main() {
     if (kind === "recheck") return s.recheck ?? echoRecheck(stdin);
     if (kind === "explain") return s.explain ?? echoExplain();
     if (kind === "discuss") return s.discuss ?? echoDiscuss(stdin);
+    if (kind === "verdict") return s.verdict ?? echoVerdict(stdin);
     if (kind === "interview") return s.interview ?? echoInterview(stdin);
     if (kind === "spec") return s.spec ?? echoSpec();
     if (kind === "planCheck") return s.planCheck ?? { summary: "Echo: the plan fits the code.", problems: [], coverage: NO_COVERAGE };

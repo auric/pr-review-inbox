@@ -27,6 +27,8 @@ import {
   MAX_QUESTION,
   MAX_REPLY_THREADS,
   NOTE_TEXT_MAX,
+  type Overtaken,
+  type PlanChange,
   type Question,
   type ReplyPayload,
   type SessionMark,
@@ -1182,9 +1184,9 @@ export type DescriptionConflict = ApiError & { title: string; description: strin
 // changed file (path percent-decoded) and lines that its diff shows on that side. A risk with a path has the lines of its code.
 // POST /api/prs/:id/explain takes reviewRunInput and gives RunDto: 202 for a new run, 200 for the running run or a stored result.
 export type ExplainDto = { run: RunDto; result: ShownExplain | null; previous?: { run: RunDto; result: ShownExplain } };
-// POST /api/items/:id/discuss (spec.md sections 2.3 and 2.20). revision: the item revision on screen. A mismatch gives 409 with
-// ItemConflict. 202 with the run. 200 with the running run of the same item and message. 409: not a finding or question, a revision,
-// a posted question, MAX_DISCUSS_MESSAGES, a running turn of the same item (DISCUSS_TURN_RUNS), or no free run slot (RunConflict).
+// POST /api/items/:id/discuss (spec.md sections 2.3 and 2.20, verdict-talk.md for a reply draft). revision: the item revision on screen. A mismatch gives 409 with
+// ItemConflict. 202 with the run. 200 with the running run of the same item and message. 409: a revision, a posted question, a reply
+// draft that takes no talk (review/discuss.ts verdictRefusal), MAX_DISCUSS_MESSAGES, a running turn of the same item (DISCUSS_TURN_RUNS), or no free run slot (RunConflict).
 export const discussInput = z.object({ message: z.string().trim().min(1).max(MAX_QUESTION), revision: version });
 export type DiscussInput = z.infer<typeof discussInput>;
 export const DISCUSS_FULL = `This talk has reached ${MAX_DISCUSS_MESSAGES} messages. Start a new review for a fresh look.`;
@@ -1192,11 +1194,22 @@ export const DISCUSS_TURN_RUNS = "Claude is still answering your last message in
 // The note of a turn whose finding changed during the run (DiscussTurnDto changed).
 export const DISCUSS_CHANGED = "The finding changed while Claude worked. Nothing was applied.";
 export const DISCUSS_CHANGED_QUESTION = "The question changed while Claude worked. Nothing was applied.";
+// The same note of a talk about a verdict (DiscussTurnDto overtaken).
+export const DISCUSS_OVERTAKEN: Record<Overtaken, string> = {
+  message: "The comment changed. Nothing was applied.",
+  draft: "Your reply draft changed. Nothing was applied.",
+  sent: "You sent this comment. Nothing was applied.",
+  resolved: "The thread was resolved. Nothing was applied.",
+};
+export const PLAN_MISSING = "The app did not find this plan text.";
 // GET /api/items/:id/discuss gives DiscussTurnDto[], oldest first. run: the discuss run. message: the user message. at: ms of the start.
 // answer, verdict, reason, revision: null until the run ends with a valid result. error: the error text of a failed run.
 // cites: the checked thread numbers that the answer relies on. notes: the note suggestions of the run that wait for Keep or Dismiss
 // (spec.md section 2.9). applied: what the run stored: revision, the waiting revision item (the finding DTO carries it as revised);
 // discarded, the finding is withdrawn; draft, the reply draft in the thread of a posted finding. changed: show DISCUSS_CHANGED.
+// A talk about a verdict only: the turns are of the thread, also from its older drafts. revision: a VerdictRevision. overtaken: show
+// DISCUSS_OVERTAKEN. plan: the checked plan change; it waits only while the revised DTO of the draft carries it as payload.plan.
+// planMissing: show PLAN_MISSING.
 export type DiscussTurnDto = {
   run: number;
   status: RunStatus;
@@ -1211,6 +1224,9 @@ export type DiscussTurnDto = {
   notes: NoteDto[];
   applied: DiscussRecord["applied"];
   changed: boolean;
+  overtaken?: Overtaken;
+  plan?: PlanChange;
+  planMissing?: true;
 };
 
 // ---------- Improve prompt (Settings > Review profiles) ----------

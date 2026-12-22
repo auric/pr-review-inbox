@@ -8,6 +8,7 @@
 // withdrawn finding.
 import type { Database } from "bun:sqlite";
 import type { ItemActionInput, ItemConflict, ReviewItemDto } from "../../shared/dto";
+import { fromTalk } from "../../shared/outcome";
 import {
   type AnchoredFinding,
   type AnchorState,
@@ -266,8 +267,11 @@ function takeRevision(db: Database, row: Row, reply: ReplyPayload | null, draft:
   if (mine.revision !== draft) return conflict("Your draft changed on another page. Check it again.");
   if (db.query(SQL.otherOpen).get({ pr: row.pr, thread: row.thread, id: row.id, also: mine.id }))
     return conflict("Another reply draft of this thread is open. Discard it first.");
+  // docs/plans/review-v2/verdict-talk.md section 4.1: a new message ends a waiting verdict.
+  if (fromTalk(reply) && !replyCurrent(db, row.pr, reply.replyTo))
+    return conflict("New messages arrived after this verdict. Ask Claude again.");
   const was = JSON.parse(mine.payload_json) as ReplyPayload;
-  const { revises: _, discardedBy: __, ...rest } = reply;
+  const { revises: _, discardedBy: __, plan: ___, ...rest } = reply;
   const open = row.body.trim() !== "" || !!reply.resolve;
   const payload: ReplyPayload = {
     ...rest,

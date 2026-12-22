@@ -492,6 +492,10 @@ export function replyVerdict(p: Pick<ReplyPayload, "judgement" | "verdict">): Ve
   return j === "valid" || j === "partly" || j === "invalid" || j === "question" ? j : null;
 }
 
+// The draft holds a verdict that the user took from a talk, or a verdict that waits for him (docs/plans/review-v2/verdict-talk.md section 3).
+// The reply of a talk about a posted finding has no such verdict.
+export const fromTalk = (p: Pick<ReplyPayload, "origin" | "judgement" | "verdict">) => p.origin === "discuss" && replyVerdict(p) !== null;
+
 // The verdict of a fix note. A note with a fix keeps the verdict of the reply. unclear, risk, and dropped have no verdict word.
 export function noteVerdict(n: Pick<FixNote, "fixed" | "why">): Verdict | null {
   if (n.fixed) return null;

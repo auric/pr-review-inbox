@@ -356,14 +356,43 @@ export function questionFile(r: FindingRow): ContextFile {
   };
 }
 
+// docs/plans/review-v2/verdict-talk.md section 3: context/verdict.md of a talk about the verdict of a reply draft: the thread with its
+// messages as a reply run sees them, then the verdict, its proof, its basis, its reason, and the reply.
+export function verdictFile(r: FindingRow, thread: PrContextThread): ContextFile {
+  const p = JSON.parse(r.payload_json) as ReplyPayload;
+  const block = (label: string, s: string | undefined) => [`${label}:`, "", indentBlock(s?.trim() || "(none)"), ""];
+  const checked = (found: boolean) => `The app ${found ? "found" : "did not find"} the quote.`;
+  return {
+    name: "verdict.md",
+    text: [
+      focusSection([thread]),
+      "",
+      "## The verdict to discuss",
+      "",
+      `- Verdict: ${p.verdict ?? p.judgement ?? "none recorded. A later run pushed back on the comment"}`,
+      `- State: ${r.status}${r.edited ? ", and the user edited the reply" : ""}`,
+      `- Proof: ${p.proof ? `${oneLine(p.proof.path)}:${p.proof.line}. ${checked(p.proof.found)}` : "none"}`,
+      `- Basis: ${p.basis ? `${p.basis.source}. ${checked(p.basis.found)}` : "none"}`,
+      "",
+      ...(p.proof ? block("Quote of the proof", p.proof.quote) : []),
+      ...(p.basis ? block("Quote of the basis", p.basis.quote) : []),
+      ...block("Reason", p.reason),
+      ...block("Reply draft", r.body),
+      `The verdict was given at ${r.run_head}. The code can differ at the head commit.`,
+      "",
+    ].join("\n"),
+  };
+}
+
 // docs/plans/review-v2/spec.md section 0: the cap of context/discussion.md, with the UNTRUSTED banner.
 export const DISCUSSION_CAP = 40 * 1024;
 
 export type DiscussTurnRow = Pick<RunRow, "id" | "status" | "source_head" | "question" | "answer"> & { discuss_json: string | null };
 
 // spec.md section 2.4: context/discussion.md of a discuss run. turns: the earlier turns of the item, oldest first. Above
-// DISCUSSION_CAP, the oldest turns leave and a line counts them. Free text goes in indented blocks. kind: the item kind (section 2.20).
-export function discussionFile(turns: DiscussTurnRow[], item: number, kind: "finding" | "question" = "finding"): ContextFile {
+// DISCUSSION_CAP, the oldest turns leave and a line counts them. Free text goes in indented blocks. kind: the item kind (section 2.20). thread: a talk
+// about a verdict, and item is then the thread.
+export function discussionFile(turns: DiscussTurnRow[], item: number, kind: "finding" | "question" | "thread" = "finding"): ContextFile {
   const head = [
     `# Talk about ${kind} ${item}`,
     "",
@@ -386,7 +415,10 @@ export function discussionFile(turns: DiscussTurnRow[], item: number, kind: "fin
       const rev = d.revision;
       if (rev && "severity" in rev)
         out.push(`New text with severity ${rev.severity}:`, "", indentBlock(`${rev.title}\n\n${rev.body}`.trim()), "");
+      else if (rev && "judgement" in rev) out.push(`New verdict ${rev.judgement} with the reply:`, "", indentBlock(rev.body.trim()), "");
       else if (rev) out.push("New question text:", "", indentBlock(`${rev.text}\n\nWhy: ${rev.why}`.trim()), "");
+      if (d.plan) out.push("Plan text to replace:", "", indentBlock(d.plan.quote), "", "New plan text:", "", indentBlock(d.plan.now), "");
+      if (d.planMissing) out.push("The app did not find the plan text that you quoted.", "");
       if (d.changed) out.push(`The ${kind} changed while you worked, so the app applied nothing.`, "");
     }
     return out;

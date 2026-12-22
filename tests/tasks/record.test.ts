@@ -84,11 +84,11 @@ function seed() {
       { task, part: o.part, ord: ++stepOrd, kind: o.kind, run: o.run ?? null, detail: JSON.stringify(o.detail) },
     ).id;
   // One reply run of a PR with one judged draft per thread.
-  const sort = (pr: number, drafts: Partial<ReplyPayload>[]) => {
+  const sort = (pr: number, drafts: Partial<ReplyPayload>[], kind = "reply") => {
     const run = one<{ id: number }>(
       `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
-      VALUES ($pr, 'reply', 'general', '', $key, 'a', 'b', 'completed', 1, 1) RETURNING id`,
-      { pr, key: `k${pr}-${Math.random()}` },
+      VALUES ($pr, $kind, 'general', '', $key, 'a', 'b', 'completed', 1, 1) RETURNING id`,
+      { pr, kind, key: `k${pr}-${Math.random()}` },
     ).id;
     for (const d of drafts)
       db.query(
@@ -177,6 +177,27 @@ describe("context/build-record.md (build-record.md sections 4 and 14)", () => {
     h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: h.task });
     expect(prRecord(h.db, h.sub)).toBeNull();
     expect(prRecord(h.db, h.main)).toBeNull();
+  });
+
+  // docs/plans/review-v2/verdict-talk.md section 5. Else the next sort reads the verdict that the user replaced.
+  test("the record gives the verdict of a talk that the user took, and no verdict that waits or that he kept out", () => {
+    const h = seed();
+    h.sort(
+      h.main,
+      [101, 102, 103].map((thread) => ({ thread, judgement: "invalid" as const })),
+    );
+    const sorted = prRecord(h.db, h.main);
+    // A waiting verdict, a dropped verdict, and the reply of a talk about a posted finding change nothing.
+    h.sort(h.main, [{ thread: 102, judgement: "valid", origin: "discuss", revises: 1 }], "discuss");
+    h.sort(h.main, [{ thread: 103, judgement: "valid", origin: "discuss", revises: 1, dropped: true }], "discuss");
+    h.sort(h.main, [{ thread: 104, judgement: "settled", origin: "discuss" }], "discuss");
+    expect(prRecord(h.db, h.main)).toEqual(sorted as NonNullable<typeof sorted>);
+    h.sort(h.main, [{ thread: 101, judgement: "valid", origin: "discuss", revisionOf: 1 }], "discuss");
+    const lines = (prRecord(h.db, h.main)?.text ?? "").split("\n").filter((l) => l.startsWith("- Thread "));
+    expect(lines).toEqual([101, 102, 103].map((t) => `- Thread ${t}: ${t === 101 ? "Valid" : "Not valid"}. No proof recorded.`));
+    // A newer sort wins over the talk.
+    h.sort(h.main, [{ thread: 101, judgement: "partly" }]);
+    expect(prRecord(h.db, h.main)?.text).toContain("- Thread 101: Partly valid.");
   });
 
   test("an empty section says not recorded since its date", () => {

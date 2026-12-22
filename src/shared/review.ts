@@ -431,15 +431,25 @@ export const discussQuestionResult = discussResult.extend({
 
 export type FindingRevision = NonNullable<z.infer<typeof discussResult>["revision"]>;
 export type QuestionRevision = NonNullable<z.infer<typeof discussQuestionResult>["revision"]>;
-export type DiscussResult = Omit<z.infer<typeof discussResult>, "revision"> & { revision: FindingRevision | QuestionRevision | null };
+export type DiscussResult = Omit<z.infer<typeof discussResult>, "revision"> & {
+  revision: FindingRevision | QuestionRevision | VerdictRevision | null;
+  plan?: PlanChange;
+  planMissing?: true;
+};
 // review_run.discuss_json (spec.md sections 2.2 and 2.9). cites: the checked cites. notes: the IDs of the stored note suggestions.
 // applied: the revision item, the discard of the item, or the reply draft that the run stored. changed: the item changed during
 // the run, so the run applied nothing. A talk about a question stores a QuestionRevision.
-export type DiscussRecord = Pick<DiscussResult, "verdict" | "reason" | "revision" | "reply" | "cites"> & {
+// verdict-talk.md section 3, a talk about a verdict only: revision is a VerdictRevision. plan: the plan change that Claude proposes.
+// planMissing: the plan does not hold the quote of the change. overtaken: why changed is set.
+export type DiscussRecord = Pick<DiscussResult, "verdict" | "reason" | "revision" | "reply" | "cites" | "plan" | "planMissing"> & {
   notes: number[];
   applied: { revision?: number; discarded?: true; draft?: number };
   changed?: true;
+  overtaken?: Overtaken;
 };
+// What ended a talk about a verdict before its answer. message: a new message in the thread. draft: the reply draft changed. sent: the
+// comment went to Claude. resolved: the thread is resolved.
+export type Overtaken = "message" | "draft" | "sent" | "resolved";
 
 export const discussJsonSchema = (): Record<string, unknown> => aiJsonSchema(discussResult);
 export const discussQuestionJsonSchema = (): Record<string, unknown> => aiJsonSchema(discussQuestionResult);
@@ -601,12 +611,54 @@ export const judgementOf = (j: ProofReplyDraft["judgement"]): Judgement | null =
 // found: the file at the head commit holds the quote (judge.ts checkProofs). It proves that the text exists, not the argument.
 export type Proof = { path: string; line: number; quote: string; found: boolean };
 
+// docs/plans/review-v2/verdict-talk.md section 3: the talk about the verdict of a reply draft. The app derives verdict (upheld or
+// revised) from revision. plan: the run has the plan of the task, so the result also has basis and plan.
+const verdictRevision = z.object({
+  judgement: z
+    .enum(["valid", "partly", "invalid", "question", ...JUDGE_WORDS])
+    .describe(
+      "valid: the review point is right. partly: only a part of it is right. invalid: the review point is wrong. already: the code at the head commit already does what the comment asks. scope: the change belongs outside this pull request. decision: the user must choose between options. question: the newest message asks a question.",
+    ),
+  body: z.string().max(4000).describe("The full reply as short Markdown in the user's voice."),
+  proof: proofReplyDraft.shape.proof,
+});
+const REVISION_TEXT = "The new verdict with its reply. null when the verdict and the reply stay.";
+const talkResult = discussResult
+  .omit({ verdict: true, reply: true })
+  .extend({ revision: verdictRevision.nullable().default(null).describe(REVISION_TEXT) });
+const talkPlanResult = talkResult.extend({
+  revision: verdictRevision.extend({ basis: basisReplyDraft.shape.basis }).nullable().default(null).describe(REVISION_TEXT),
+  plan: z
+    .object({
+      quote: z
+        .string()
+        .max(MAX_PROOF_QUOTE)
+        .describe('A short quote copied verbatim from the section "The plan of the task" of ./context/task.md.'),
+      now: z.string().max(4000).describe("The text that replaces the quote."),
+    })
+    .nullable()
+    .default(null)
+    .describe("Set it only when the plan or an earlier answer of the user is wrong here. The app checks the quote. Else null."),
+});
+export const discussVerdictResult = (plan: boolean) => (plan ? talkPlanResult : talkResult);
+export const discussVerdictJsonSchema = (plan: boolean): Record<string, unknown> => aiJsonSchema(discussVerdictResult(plan));
+// A checked revision (judge.ts judgeVerdict). basis null: none, or a run without the plan.
+export type VerdictRevision = {
+  judgement: z.infer<typeof verdictRevision>["judgement"];
+  body: string;
+  proof: Proof | null;
+  basis: Basis | null;
+};
+// The plan section of the run held quote. now: the text that replaces it.
+export type PlanChange = { quote: string; now: string };
+
 export type ReplyDraft = z.infer<typeof replyDraft>;
 export type ReplyResult = z.infer<typeof replyResult>;
 // review: a review run, such as the reply to an answered question. reply: a reply run. fix: a "Fixed in" draft. nofix: the reply of a fix note without a fix. session: an import of
 // your session. resolve: a proposal of the re-check of posted findings, with or without a reply (docs/plans/review-v2/recheck-findings.md
 // section 6.9). user: a draft that the user wrote. A "Won't fix" draft of a user decline
-// has origin nofix and declined set. discuss: a talk about a posted finding (docs/plans/review-v2/spec.md section 2.5).
+// has origin nofix and declined set. discuss: a talk about a posted finding (docs/plans/review-v2/spec.md section 2.5), or a new verdict
+// from a talk about a verdict (outcome.ts fromTalk).
 export const replyOrigins = ["review", "reply", "fix", "nofix", "session", "resolve", "user", "discuss"] as const;
 export type ReplyOrigin = (typeof replyOrigins)[number];
 // replyTo: the message that the reply answers. The post uses it as the parent.
@@ -635,6 +687,7 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // proof: the proof of the verdict of a reply run, with the app check. null: the run gave no proof. Absent: another writer, or a reply
 // run before 2026-12-20 without the variant "judge-proof".
 // basis: the plan, answer, or task text of the verdict, with the app check. null: the run gave none. Absent: a run without the build record.
+// plan: only on a waiting revision of a talk about a verdict, the plan change that goes with it (verdict-talk.md section 3).
 // fix.pr: the PR that must show the commit, when it is another PR of the task part (build-record.md section 15.4). Absent: the own PR.
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
@@ -659,6 +712,7 @@ export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEv
   verdict?: JudgeWord;
   proof?: Proof | null;
   basis?: Basis | null;
+  plan?: PlanChange;
 };
 
 // recheck-findings.md section 7: the re-check did not find the code, and you gave the proposal no text and no tick. Its card has only

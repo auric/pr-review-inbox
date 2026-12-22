@@ -36,8 +36,10 @@ const SQL = {
   prId: `SELECT pr_id, project, repo, EXISTS (SELECT 1 FROM task_part WHERE id = $part AND pr = $id) AS main
     FROM pull_request WHERE id = $id`,
   // The reply drafts of the reply runs of one PR, newest first per thread. Any status counts: a push-back supersedes the sort draft.
+  // verdict-talk.md section 5: also the verdicts of talks that the user took. A verdict that waits or was dropped keeps revises.
   sorts: `SELECT i.thread, i.payload_json FROM review_item i JOIN review_run r ON r.id = i.run
-    WHERE r.pr = $pr AND r.kind = 'reply' AND i.kind = 'reply' AND i.thread IS NOT NULL ORDER BY i.thread, i.id DESC`,
+    WHERE r.pr = $pr AND (r.kind = 'reply' OR (r.kind = 'discuss' AND json_extract(i.payload_json, '$.revises') IS NULL))
+      AND i.kind = 'reply' AND i.thread IS NOT NULL ORDER BY i.thread, i.id DESC`,
 };
 
 const size = (s: string) => Buffer.byteLength(s);

@@ -1360,6 +1360,43 @@ export function discussAgent(p: Profile, c: RunFiles = {}, question = false): Ag
   };
 }
 
+// docs/plans/review-v2/verdict-talk.md section 5: one turn of a talk about the verdict of a reply draft. plan: the lines of a run with the
+// plan of the task.
+export const VERDICT_TALK_RULES = {
+  base: [
+    "You discuss one verdict on a review comment with the user. You cannot change files, and you post nothing.",
+    "The comment, the verdict, its proof, its basis, and the reply draft are in ./context/verdict.md.",
+    "Earlier turns of this talk are in ./context/discussion.md.",
+    "Read the code at the comment again. Check each claim of the user and of the comment against the code.",
+    "When the verdict or the reply must change, give the full new verdict and reply in revision. Else set revision to null.",
+    "Answer only the user's message. Write the answer as short Markdown.",
+    "Never write in a reply that a fix is made. The app writes that reply after the commit.",
+    "Never write in a reply that the user resolves the thread. Never put secrets into a reply.",
+  ],
+  plan: [
+    "The plan does not prove that the code is right. Check if the plan itself is wrong at this point.",
+    "When the plan or an earlier answer of the user is wrong here, set plan. Copy the old text verbatim into quote. Write the text that replaces it into now.",
+    "Set plan only with a revision that is valid or partly.",
+  ],
+};
+export function verdictAgent(p: Profile, c: RunFiles = {}): AgentSpec {
+  return {
+    description: "Read-only talk about one verdict on a review comment of one pull request.",
+    prompt: [
+      ...VERDICT_TALK_RULES.base,
+      ...(c.plan ? VERDICT_TALK_RULES.plan : []),
+      ...JUDGE_PROOF_REPLY_RULES,
+      ...(c.record ? RECORD_REPLY_RULES : []),
+      ...prContextRules(c),
+      ...(c.prContext ? NOTES_RULES : []),
+      ...historyLines(p),
+      ...TRUST,
+      COVERAGE_RULE,
+      ...docsRule(p),
+    ].join("\n"),
+  };
+}
+
 // Plan r2 S-ASK: an ask run gets no subagents, so the caller passes agents {} and the CLI gets no Agent tool.
 export function askAgent(p: Profile, c: RunFiles = {}, followUp = false): AgentSpec {
   return {
