@@ -53,6 +53,8 @@ export const NO_BASH_TEXT =
     : "Claude Code did not offer the Bash tool, so the step cannot run commands.";
 // init.tools names the agent tool "Task". tool_use blocks name it "Agent" (Gate B8).
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
+// `claude auth login --help` (CLI 2.1.295) names --claudeai for the subscription.
+export const LOGIN = "claude auth login --claudeai";
 const AUTH_ERRORS = new Set<SDKAssistantMessageError>(["authentication_failed", "oauth_org_not_allowed"]);
 const TASK_END: Record<SDKTaskNotificationMessage["status"], RunEventStatus> = { completed: "ok", failed: "error", stopped: "stopped" };
 // RunEvent.tool of an advisor call. Gate G-ADV (gadv-advisor.jsonl): a server_tool_use block named advisor, then an
@@ -478,9 +480,11 @@ export function classify(
       : last
         ? `The run ended with ${last.terminal_reason ?? last.subtype}.`
         : `claude exited with code ${end.exitCode} and sent no result.`;
+  const text = (last?.is_error ? last.result : undefined) || last?.errors?.join("\n") || fallback;
+  // The text of the CLI names /login, which only its terminal UI has.
   return failed(
     kind,
-    (last?.is_error ? last.result : undefined) || last?.errors?.join("\n") || fallback,
+    kind === "auth" ? `${text.replace(/\.?\s*$/, ".")} Run "${LOGIN}" to sign in.` : text,
     kind === "max_turns" ? "turns" : null,
   );
 }

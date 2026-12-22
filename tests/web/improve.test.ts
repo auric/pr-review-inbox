@@ -100,9 +100,9 @@ describe("texts", () => {
     expect(failedText({ id: 1, status: "failed", kind: "usage_limit", text: "Limit reached." }, RUNNER)).toBe(
       "Runner Code: Limit reached. PR Review Inbox does not retry by itself.",
     );
-    expect(failedText({ id: 1, status: "failed", kind: "auth", text: "authMethod is api_key." }, RUNNER)).toBe(
-      "authMethod is api_key. Run: runner auth login",
-    );
+    expect(
+      failedText({ id: 1, status: "failed", kind: "auth", text: 'authMethod is api_key. Run "runner auth login" to sign in.' }, RUNNER),
+    ).toBe('authMethod is api_key. Run "runner auth login" to sign in.');
     expect(failedText({ id: 1, status: "failed", kind: "schema", text: "Bad." }, RUNNER)).toBe("The proposal failed. Bad.");
     expect(runningText("Runner")).toBe("Runner is writing a proposal…");
   });

@@ -30,9 +30,9 @@ export function improveBody(d: Draft, goal: string): ImproveInput {
 export const runningText = (runner: string) => `${runner} is writing a proposal…`;
 
 // A usage limit and a wrong login use the texts of the run line and the review brief.
-export function failedText(p: Extract<ImproveDto, { status: "failed" }>, runner: { name: string; login: string }): string {
+export function failedText(p: Extract<ImproveDto, { status: "failed" }>, runner: { name: string }): string {
   if (p.kind === "usage_limit") return limitText(runner.name, p.text);
-  if (p.kind === "auth") return `${p.text} Run: ${runner.login}`;
+  if (p.kind === "auth") return p.text;
   return `The proposal failed. ${p.text}`;
 }
 

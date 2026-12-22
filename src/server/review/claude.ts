@@ -19,6 +19,7 @@ import {
   BASH_STALL_EXTRA_MS,
   classify,
   createStreamParser,
+  LOGIN,
   LOOP_MAX,
   LOOP_NOTE,
   LOOP_TEXT,
@@ -802,7 +803,11 @@ export function createClaudeRunner(opts: RunnerOptions = {}) {
     // The output holds account data. Log only authMethod.
     log(`claude auth status: authMethod=${String(auth.authMethod)}`);
     if (a.code !== 0 || auth.authMethod !== "claude.ai")
-      return { ok: false, kind: "auth", message: `authMethod is ${String(auth.authMethod)}. Review needs the claude.ai login.` };
+      return {
+        ok: false,
+        kind: "auth",
+        message: `authMethod is ${String(auth.authMethod)}. Review needs the claude.ai login. Run "${LOGIN}" to sign in.`,
+      };
     const configDir =
       typeof auth.configDirectory === "string" ? auth.configDirectory : (env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"));
     const projectsDir = typeof auth.projectsDirectory === "string" ? auth.projectsDirectory : join(configDir, "projects");

@@ -3905,14 +3905,16 @@ Stage 2 (WP-LR4, linked-repos.md section 8):
 
 ### 6.35 Undo Close and Reopen a closed task (user decision of 2026-12-10)
 
-"Close the task" in the More menu acts at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close. AC-UX6 allows no confirm here, so Close gets no dialog.
+"Close the task" in the More menu acted at once. Before this change, nothing could undo it, and a new build of the same key started a new interview. The user decided: an Undo toast after Close, and "Reopen the task" on a closed task. Both return the task to the state before Close.
+
+User decision of 2026-12-22 (ux-audit-2026-12-22.md finding 10): each task in implementing or ready that runs no step offers "Close the task". The web sends Stop first when the task is in implementing. Close gets a confirm. It names the open PRs and the branches whose work is not on the server. A task whose PRs all merged closes at once.
 
 #### 6.35.1 Decisions
 
 - Storage: migration 063 adds `task.closed_from TEXT CHECK (closed_from IN ('spec_pr_open', 'ready', 'stopped'))`. These are the states whose CLOSE goes to done (`CLOSABLE` in machine.ts). CLOSABLE has no spec_pr_open (section 6.36). The CHECK keeps it, and no row holds it. NULL means no Reopen: the task is not closed, its PRs merged, or it closed before migration 063. Old rows need no backfill.
 - Why a new column and not stopped_from: a task closed in stopped needs two facts, the state stopped and its stopped_from. A task whose PRs merged must keep NULL, so the machine can tell the two kinds of done apart. Every reader of stopped_from checks the state stopped first (the resume route, loop.ts resume, stepStrip, and the stopped view of the web model). So a done row can keep stopped_from.
 - REOPEN is a new task event. Only done takes it, with the guard closedFrom, and it goes back to the state in closed_from. Every other state refuses it.
-- Close keeps acting at once. The Task view then shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
+- After Close, the Task view shows the toast "<KEY> closed" with "Undo" for the default toast time of 5 s. F6 moves the focus to the toast list and pauses the timer. Tab then reaches Undo. Undo reads the task from the query cache at click time and sends Reopen.
 - A closed task with closed_from shows "Reopen the task" as its primary. A closed task without closed_from has no primary, as before.
 - A new build of the same key while a closed task exists still makes a new task. The unique index `task_open` covers only open tasks. The closed task stays in the Done group of the Tasks list, where "Reopen the task" applies. This is the smallest option, because the Build form does not change.
 
@@ -4081,7 +4083,7 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 3. AC-UX3 Say what happens. Every running, waiting, and blocked state renders one status sentence that names the actor or the wait. Each sentence comes from one table in src/web/tasks/model.ts with a unit test per state.
 4. AC-UX4 No setup first. "Build this task" works with no repo_task_settings row: the defaults of section 6.3 apply, the commands come from the plan, and the reviewers from the newest own PR. "Start review" works with the shipped profile.
 5. AC-UX5 Questions as a form. Radio buttons, the recommended option preselected and labeled, an optional note field, and "Use the recommended answers".
-6. AC-UX6 Few approvals. The only confirms are: the plan approval, open PR (push), rebase push (force), start without approval, and the first-use warning. A test lists every dialog of src/web/tasks/.
+6. AC-UX6 Few approvals. The only confirms are: the plan approval, open PR (push), rebase push (force), start without approval, Close of a task with work that did not merge (section 6.35), and the first-use warning. A test lists every dialog of src/web/tasks/.
 7. AC-UX7 Errors. Each error state has one sentence with the cause and one button. A stopped task shows the step and "Resume".
 8. AC-UX8 Notifications. Only the three task events and the existing events notify (AC-B21).
 9. AC-UX9 Progress in the inbox. The Tasks row and the task PR row show the status line.

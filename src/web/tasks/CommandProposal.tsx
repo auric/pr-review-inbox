@@ -8,7 +8,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TaskCommandAskDto } from "../../shared/dto";
 import { envForm, limitText } from "../../shared/task";
-import { removalText } from "./commands";
+import { foundText, removalText } from "./commands";
 import { type ArgvItem, argvDiff } from "./model";
 
 export const COMMAND_FORM = "task-commands";
@@ -63,7 +63,6 @@ export function CommandProposalForm(props: {
   const formId = props.formId ?? COMMAND_FORM;
   const [picks, setPicks] = useState<Record<number, Choice>>({});
   const [defaults, setDefaults] = useState(false);
-  const n = ask.proposals.length;
   const hold = ask.proposals.every((_, i) => picks[i] !== undefined) ? null : COMMAND_HOLD;
   useEffect(() => onHold(hold), [hold, onHold]);
   useEffect(() => () => onHold(null), [onHold]);
@@ -83,7 +82,7 @@ export function CommandProposalForm(props: {
     >
       <div className="grid gap-0.5">
         <p id={`${formId}-title`} className="m-0 text-sm font-semibold">
-          {runner} proposes {n === 1 ? "a command change" : `${n} command changes`}.
+          {foundText(runner, ask.proposals.length)}
         </p>
         <p className="m-0 text-sm text-ink-2">
           The app runs a changed command only after you approve it. Approve or discard each change, then click{" "}

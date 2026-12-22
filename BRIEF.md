@@ -334,7 +334,7 @@ Out of scope now: automatic reviews, automatic approvals, merges from the tool, 
 Stack:
 - Runtime: Bun 1.x (latest stable, pinned in Gate 0). Strict TypeScript. Fallback runtime: Node with @hono/node-server if Bun fails a Windows check.
 - Server: Hono. csrf() on mutations, streamSSE (hono/streaming) for live events, zValidator (@hono/zod-validator) on every input, typed client hc<AppType>() in the UI. One process serves the API and the built UI on 127.0.0.1 only.
-- UI: Vite, React, Tailwind CSS, shadcn/ui (Vite setup), TanStack Query for server state. No extra global state library. Notifications use the browser Notification API. The tab title shows the unread count.
+- UI: Vite, React, Tailwind CSS, shadcn/ui (Vite setup), TanStack Query for server state. No extra global state library. Notifications use the browser Notification API. The tab title shows the number of unread messages plus the number of tasks that need the user.
 - Visual reference: prototype/index.html. Port its CSS color tokens to the shadcn theme variables. Keep its three panes and keyboard model.
 - Storage: bun:sqlite, prepared SQL, checked-in migrations. One database file in the user data folder. No ORM.
 - Validation: zod for the AI output, the REST responses that the app uses, and every API input. One shared AI-result schema module (review result and reply result) used by runner, server, and UI.

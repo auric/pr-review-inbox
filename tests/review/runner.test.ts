@@ -220,7 +220,11 @@ describe("outcomes", () => {
   test("auth failure in the stream (Gate B5)", async () => {
     const { runner, spec } = setup({ fixture: sample("auth-failed.jsonl"), exitCode: 1 });
     const o = await runner.run(spec);
-    expect(o).toMatchObject({ status: "failed", kind: "auth", text: "Not logged in · Please run /login" });
+    expect(o).toMatchObject({
+      status: "failed",
+      kind: "auth",
+      text: 'Not logged in · Please run /login. Run "claude auth login --claudeai" to sign in.',
+    });
   });
 
   test("usage limit (synthetic fixture, shape not verified)", async () => {

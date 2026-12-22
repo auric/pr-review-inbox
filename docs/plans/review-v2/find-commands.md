@@ -5,6 +5,7 @@ Status: designed and approved on 2026-12-18. User answers (section 6): (1) task 
 Build status (2026-12-18): WP-FC1a, WP-FC1b, WP-FC2, WP-FC3, and WP-FC4 are built. Gate U-FC (docs/smoke-task.md part FC) is open. WP-FC2 deviations from section 2.7:
 - "Run log" closes the dialog first, then opens the run log.
 - The dialog stays open after "Save the choices".
+- Since 2026-12-22 (ux-audit-2026-12-22.md finding 15), `CommandProposalForm` shows above the editor and does not replace it. The saved choices merge into the unsaved edits. The Task view shows the search and its end while the dialog is closed.
 - `SPEC_ITEMS` (model.ts) also holds item commands, with the status text "looking for the commands". The Log label "Find the commands" is in `SPEC_ITEM` (LogTab.tsx).
 - The e2e fake (tests/e2e/serve.ts) got a `findCommands` answer.
 
@@ -96,7 +97,7 @@ The manual path exists today: the Log shows each argv, and the user adds the row
 ### 2.7 UI (exact labels)
 - Dialog, idle: button "Find the commands", text "<runner> reads the repository files, such as the CI configuration, and proposes commands. You approve each one." The last result shows as one line.
 - Dialog, running: "<runner> looks for the commands." and "Stop", with "Run log".
-- Dialog, open: `CommandProposalForm` replaces the editor. Footer: "Cancel" and "Save the choices".
+- Dialog, open: `CommandProposalForm` shows above the editor, with its own "Save the choices".
 - `CommandProposalForm` gets `formId` and `submitLabel`, so the text "then click Continue" (CommandProposal.tsx:84) is correct in the dialog.
 - Log: "commands" joins `specItem` (LogTab.tsx:314), label "Find the commands" in `SPEC_ITEMS` (model.ts:946).
 - Plan screen (PlanTab.tsx:150, 183): for each saved row that is not ticked, "“<name>” does not run for this task. It stays in the list for new tasks."

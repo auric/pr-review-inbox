@@ -23,6 +23,7 @@ import {
   moveDraft,
   placeholderWarning,
   planNotes,
+  rebaseDrafts,
   removalText,
   rowProblem,
   splitArgv,
@@ -160,19 +161,36 @@ describe("the command checks of the plan screen", () => {
       g.document = before;
     });
     const t = { plan: { commands: cmds, warning: null } } as unknown as TaskDto;
-    const pick = (...ids: string[]) => drafts.filter((d) => ids.includes(d.id));
-    expect(planProblem(t, pick("unit", "make"), false)).toBe("make cannot run on this computer. Untick it, or change the command.");
-    expect(planProblem(t, pick("unit", "bat"), false)).toBe("bat cannot run on this computer. Untick it, or change the command.");
-    expect(planProblem(t, pick("unit"), false)).toBeNull();
-    const changed = pick("unit", "make").map((d) => (d.id === "make" ? { ...d, line: "bun run check" } : d));
-    expect(planProblem(t, changed, false)).toBeNull();
+    const at = (ids: string[], list = drafts) => planProblem(t, list, new Set(ids), false);
+    expect(at(["unit", "make"])).toEqual({
+      text: "make cannot run on this computer. Untick it, or change the command.",
+      field: "plan-cmd-make-line",
+    });
+    expect(at(["unit", "bat"])?.text).toBe("bat cannot run on this computer. Untick it, or change the command.");
+    expect(at(["unit"])).toBeNull();
+    const changed = drafts.map((d) => (d.id === "make" ? { ...d, line: "bun run check" } : d));
+    expect(at(["unit", "make"], changed)).toBeNull();
+    // ux-audit-2026-12-22.md finding 8: the focus goes to the field that is wrong.
+    const edit = (c: Partial<(typeof drafts)[number]>) => drafts.map((d) => (d.id === "unit" ? { ...d, ...c } : d));
+    expect(at(["unit"], edit({ name: " " }))).toEqual({
+      text: "Fix the command without a name first. Give the command a name.",
+      field: "plan-cmd-unit-name",
+    });
+    expect(at(["unit"], edit({ line: "bun 'test" }))?.field).toBe("plan-cmd-unit-line");
+    expect(at(["unit"], edit({ minutes: "0" }))?.field).toBe("plan-cmd-unit-timeout");
+    const noTest = "Pick at least one test command. The build runs it to see failing and passing tests.";
+    expect(at([])).toEqual({ text: noTest, field: "plan-cmd-unit-run" });
+    expect(at([], [])).toEqual({ text: noTest, field: "plan-cmd-add" });
+    const warn = { plan: { commands: cmds, warning: "w" } } as unknown as TaskDto;
+    expect(planProblem(warn, drafts, new Set(["unit"]), false)?.field).toBe("plan-understand");
+    expect(planProblem(warn, drafts, new Set(["unit"]), true)).toBeNull();
   });
 });
 
 // api.ts reads the session token from the page at import time, so the import needs a page. The stub goes away after the import.
 const g = globalThis as { document?: unknown };
 g.document = { querySelector: () => null };
-const { CommandsForm, commandsDialogHead, FindPanel } = await import("../../src/web/tasks/TimeLimitDialog");
+const { CommandsForm, commandsDialogHead, FindLine, FindPanel } = await import("../../src/web/tasks/TimeLimitDialog");
 delete g.document;
 
 describe("the commands dialog of a task (task-commands.md section 3.4)", () => {
@@ -307,5 +325,60 @@ describe("Find the commands (find-commands.md section 2.7)", () => {
     expect(planNotes(drafts, new Set(), new Set(["a"]), new Set(), "Claude").get("a")).toBe(
       "“unit” does not run for this task. It stays in the list for new tasks.",
     );
+  });
+
+  const cmd = (id: string, argv: string[], timeoutSec = 600): TaskCommand => ({ id, name: id, kind: "test", argv, timeoutSec });
+  test("ux-audit-2026-12-22.md finding 15: a taken proposal joins the edits, and each unsaved edit stays", () => {
+    const base = [cmd("c1", ["bun", "test"]), cmd("c2", ["eslint", "."]), cmd("c3", ["old"])];
+    const mine = base.map(toDraft);
+    const lint = cmd("cmd1", ["bun", "run", "lint"]);
+    // No edit: the list of the task, in its order.
+    expect(rebaseDrafts(base, [lint, ...base], mine)).toEqual([lint, ...base].map(toDraft));
+    // The time limit of c1 and a new row are not saved. The user takes a new command, a new argv of c1, and the removal of c3.
+    const edited = [
+      { ...toDraft(base[0] as TaskCommand), minutes: "15" },
+      toDraft(base[1] as TaskCommand),
+      toDraft(base[2] as TaskCommand),
+      { id: "cmd1", name: "mine", kind: "build" as const, line: "make", minutes: "60" },
+    ];
+    const now = [cmd("c1", ["bun", "test", "--bail"]), base[1] as TaskCommand, lint];
+    expect(rebaseDrafts(base, now, edited)).toEqual([
+      { id: "cmd2", name: "mine", kind: "build", line: "make", minutes: "60" },
+      { ...toDraft(now[0] as TaskCommand), minutes: "15" },
+      toDraft(base[1] as TaskCommand),
+      toDraft(lint),
+    ]);
+    // A row that the user deleted stays deleted, unless the user takes a change of it.
+    const gone = edited.slice(1, 2);
+    expect(rebaseDrafts(base, base, gone)).toEqual(gone);
+    expect(rebaseDrafts(base, now, gone).map((d) => d.id)).toEqual(["c2", "c1", "cmd1"]);
+  });
+
+  const proposals = [
+    {
+      id: null,
+      kind: "lint" as const,
+      name: "lint",
+      argv: ["bun", "run", "lint"],
+      timeoutSec: 600,
+      why: "ci.yml:18",
+      old: null,
+      decision: "open" as const,
+      stale: false,
+    },
+  ];
+  test("ux-audit-2026-12-22.md finding 15: the task shows the running search with Run log, Stop, and the way back; then its open changes", () => {
+    const line = (commandFind: TaskDto["commandFind"]) =>
+      render(
+        createElement(FindLine, { task: { ...t, commandFind }, runner: "Claude", onRunLog: () => {}, onShow: () => {}, onStop: () => {} }),
+      );
+    const running = line({ run: 9, ask: null, last: null });
+    expect(running).toContain("Claude looks for the commands.");
+    for (const name of ["Run log", "Stop", "Show the commands"]) expect(running).toContain(`${name}</button>`);
+    const open = line({ run: null, ask: { step: 4, proposals }, last: { state: "ok", text: "Found the lint." } });
+    expect(open).toContain("Claude proposes a command change.");
+    expect(open).toContain("Show the change</button>");
+    // An old result shows in the dialog and in the Log only.
+    expect(line({ run: null, ask: null, last: { state: "ok", text: "Found the lint." } })).toBe("");
   });
 });

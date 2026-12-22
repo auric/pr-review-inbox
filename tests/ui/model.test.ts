@@ -19,6 +19,7 @@ import {
   movedCount,
   navIds,
   otherMatch,
+  pageTitle,
   postGroups,
   repoTree,
   rereviewText,
@@ -378,6 +379,13 @@ describe("sidebar counts", () => {
       },
     ]);
     expect(unreadTotal(prs)).toBe(7);
+  });
+
+  test("the tab title counts the unread messages and the tasks that need the user", () => {
+    expect(pageTitle(0, 0)).toBe("PR Review Inbox");
+    expect(pageTitle(2, 0)).toBe("(2) PR Review Inbox");
+    expect(pageTitle(0, 1)).toBe("(1) PR Review Inbox");
+    expect(pageTitle(2, 1)).toBe("(3) PR Review Inbox");
   });
 
   test("a repository replaces the view, and the filter matches title, key, and author", () => {

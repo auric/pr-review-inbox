@@ -80,6 +80,7 @@ import {
   movedCount,
   navIds,
   otherMatch,
+  pageTitle,
   postGroups,
   prKey,
   repoTree,
@@ -272,6 +273,7 @@ function Shell({ stale }: { stale: boolean }) {
   const forge = meta.data?.forge.name ?? "";
   const runs = useRuns().data;
   const taskRows = useTasks().data;
+  const needTasks = taskRows?.filter((r) => rowStatus(r).needsYou).length ?? 0;
   const tasksView = view === "tasks";
   const taskIds = useMemo(() => taskGroups(taskRows ?? []).flatMap((g) => g.rows.map((r) => r.id)), [taskRows]);
   // The first task is the default, as the first row of a PR list is.
@@ -509,8 +511,8 @@ function Shell({ stale }: { stale: boolean }) {
   }, []);
 
   useEffect(() => {
-    document.title = unread > 0 ? `(${unread}) PR Review Inbox` : "PR Review Inbox";
-  }, [unread]);
+    document.title = pageTitle(unread, needTasks);
+  }, [unread, needTasks]);
 
   // The default row becomes the selection, so the selection follows the PR and not the first place.
   useEffect(() => {
@@ -792,7 +794,7 @@ function Shell({ stale }: { stale: boolean }) {
         counts={viewCounts(all)}
         runs={{ count: all.filter((p) => latest.has(p.id)).length, running }}
         post={all.filter(postable).length}
-        tasks={taskRows?.filter((r) => rowStatus(r).needsYou).length ?? 0}
+        tasks={needTasks}
         repos={repoTree(all)}
         repo={repo}
         status={info}
@@ -832,6 +834,7 @@ function Shell({ stale }: { stale: boolean }) {
               onSelect={openTask}
               onOpen={openTask}
               onCreate={onCreateTask}
+              onTracker={() => openSettings(null, null, "tracker-url")}
               onMenu={() => go({ mobile: "side" })}
               onFocus={() => ks.focus !== "list" && setKs((k) => ({ ...k, focus: "list" }))}
             />

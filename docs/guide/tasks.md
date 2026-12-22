@@ -15,6 +15,8 @@ This page covers a task in one repository and one pull request. For sub-tasks, s
 7. Tick the attachments that Claude may read.
 8. Click "Build this task".
 
+When Jira is not set up, the form says so above the first field. "Set up Jira" opens the setting.
+
 ![The Build form with the key, the main repository, the profile, the Workflow select on Lead and agents, and the Note for Claude box](../screenshots/task-form.webp)
 
 ### Form fields
@@ -136,6 +138,8 @@ See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the default
 The plan screen also lists the [commands Claude may run](tasks-reference.md#commands-claude-may-run) that the plan proposes.
 
 Edit changes a plan file before the approval. "Ask Claude again" beside "Approve the plan" takes your text, and Claude writes the plan again. Then approve the plan.
+
+"Read the plan" beside "Approve the plan" opens the Spec tab. When the approval cannot go on, the reason shows under the button and at the field, and the focus goes to that field.
 
 The screen keeps your edits, ticks, and typed values while you look at another task or pull request. A new plan of Claude, a page reload, and the approval start it again. A command pattern that you untick does not come back ticked while the plan stays the same.
 
@@ -485,7 +489,9 @@ The update moves only your commits onto the new branch, also when it is behind t
 
 ## Close a task
 
-- "Close the task" ends it. Its branch and pull request stay.
+- "Close the task" in More ends a task that is not building, also a finished one that you do not want. Click "Stop" first while Claude works.
+- The app asks first. The question names the pull requests that stay open and the branches whose work is not on the server. A task whose pull requests all merged closes at once.
+- Close deletes no branch, pull request, or worktree. Work that is not on the server stays on this computer.
 - A message with "Undo" shows for a few seconds after Close. Press `F6` to reach it with the keyboard.
 - A closed task shows "Reopen the task".
 - Undo and "Reopen the task" put the task back in the state before Close, with its plan, its work, and its reason. Each part then starts a new Claude session.

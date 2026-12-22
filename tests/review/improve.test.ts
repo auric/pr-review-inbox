@@ -379,7 +379,11 @@ describe("POST /api/profiles/improve", () => {
       const h = setup();
       h.scenario({ authMethod: "api_key" });
       const auth = await h.end((await h.start()).body.id);
-      expect(auth).toMatchObject({ status: "failed", kind: "auth", text: "authMethod is api_key. Review needs the claude.ai login." });
+      expect(auth).toMatchObject({
+        status: "failed",
+        kind: "auth",
+        text: 'authMethod is api_key. Review needs the claude.ai login. Run "claude auth login --claudeai" to sign in.',
+      });
       expect(h.runs()).toHaveLength(0);
 
       h.scenario({ fixture: claudeStream(h.root, "limit", "claude-synthetic/usage-limit.jsonl"), exitCode: 1 });

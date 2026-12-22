@@ -76,6 +76,7 @@ export function BranchSection(props: {
             {props.prefixes.map((p) => (
               <label key={p} className={chip}>
                 <input
+                  id={pick.chip === p ? "task-prefix-chip" : undefined}
                   type="radio"
                   name="task-branch-type"
                   value={p}

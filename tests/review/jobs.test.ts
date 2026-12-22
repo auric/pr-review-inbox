@@ -1492,7 +1492,7 @@ describe("editable profiles (M4)", () => {
         const refused = await h.json<{ error: string }>("/api/mcp-connectors", post);
         expect(refused.status).toBe(502);
         expect(refused.body.error).toBe(
-          "Could not list your claude.ai connectors: authMethod is api_key. Review needs the claude.ai login.",
+          'Could not list your claude.ai connectors: authMethod is api_key. Review needs the claude.ai login. Run "claude auth login --claudeai" to sign in.',
         );
         expect((await h.json("/api/mcp-servers/claude_ai_Example_Docs/tools", post)).status).toBe(502);
         expect(listings()).toBe(n);

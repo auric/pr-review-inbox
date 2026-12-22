@@ -68,6 +68,8 @@ Each task keeps its own command list from its plan approval. A change in one tas
 - Claude also gets the commands that earlier checks of this task ran and that the list no longer holds.
 - Claude proposes commands to add, change, or remove. Each change names the file and the line that show the command.
 - While Claude works, the dialog shows "Stop" and "Run log". Nothing starts the run by itself.
+- You can close the dialog. The task then shows the search with "Run log", "Stop", and "Show the commands". When it ends, the task shows the result with a button back to it.
+- The changes show above the list. Your unsaved edits stay in the list, also when you close the dialog. Only Cancel and Save drop them.
 - Click Approve or Discard for each change, then click "Save the choices". Nothing changes before that click.
 - A removal shows as "Remove “<name>”: <command>", with its reason. The app refuses a removal that leaves no test command.
 - Tick "Also save it for new tasks of <repo>" to save the approved changes in Settings, Repository commands and rules too. Without the box, only the task changes.

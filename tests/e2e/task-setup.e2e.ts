@@ -184,6 +184,22 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(page.getByLabel("Time limit (min) of test")).toHaveValue("10");
   await expect(page.locator("[data-command-row]", { hasText: REASON })).toHaveCount(1);
   await expect(page.getByText("Commands run one at a time by kind: setup, build, test, then lint.")).toBeVisible();
+
+  // 1b. ux-audit-2026-12-22.md finding 8: "Read the plan" goes to the Spec tab. A refused approval says why at the button and at the
+  // field, and the focus goes to the field. A change of the form clears it.
+  await page.getByRole("button", { name: "Read the plan" }).click();
+  const spec = page.getByRole("tab", { name: "Spec" });
+  await expect(spec).toBeFocused();
+  await expect(spec).toBeInViewport();
+  const run = page.getByRole("checkbox", { name: /^Run test: / });
+  await run.uncheck();
+  await primary(page).click();
+  await expect(page.locator("#plan-problem")).toHaveText(/^Pick at least one test command\./);
+  await expect(page.locator("[data-plan-problem]")).toHaveText(/^Pick at least one test command\./);
+  await expect(run).toBeFocused();
+  await expect(run).toBeInViewport();
+  await run.check();
+  await expect(page.locator("#plan-problem")).toHaveCount(0);
   await expect(page.locator("[data-command-local='runs']")).toHaveCount(3);
   await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
@@ -278,9 +294,19 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await more(page, "Commands of this task");
   const find = own.locator("[data-find-commands]");
   await expect(find).toContainText("reads the repository files, such as the CI configuration, and proposes commands.");
+  // ux-audit-2026-12-22.md finding 15: a close of the dialog does not hide the search, and the unsaved edits stay beside its result.
+  await own.getByLabel("Time limit (min) of version").fill("7");
   await find.getByRole("button", { name: "Find the commands" }).click();
+  await page.keyboard.press("Escape");
+  await expect(own).toBeHidden();
+  const line = page.locator("[data-find-line]");
+  await expect(line).toContainText("proposes a command change.", { timeout: 60_000 });
+  await line.getByRole("button", { name: "Show the change" }).click();
   const found = own.getByRole("form", { name: /proposes a command change\.$/ });
-  await expect(found).toBeVisible({ timeout: 60_000 });
+  await expect(found).toBeVisible();
+  await expect(own.getByRole("region", { name: "Found commands" })).toBeFocused();
+  await expect(own.locator("[data-unsaved]")).toBeVisible();
+  await expect(own.getByLabel("Time limit (min) of version")).toHaveValue("7");
   await expect(found).toContainText("lint (new lint command)");
   await expect(found).toContainText("then click Save the choices.");
   const saveChoices = own.getByRole("button", { name: "Save the choices" });
@@ -289,7 +315,9 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   await expect(found.getByRole("checkbox", { name: `Also save it for new tasks of ${REPO}` })).not.toBeChecked();
   await saveChoices.click();
   await expect(own.locator("[data-find-last]")).toHaveText("The CI configuration runs the lint. The list of the task lacks it.");
+  await expect(find).toBeFocused();
   await expect(own.getByLabel("Time limit (min) of lint")).toHaveValue("10");
+  await expect(own.getByLabel("Time limit (min) of version")).toHaveValue("7");
   await expect.poll(async () => (await task()).commands.map((c) => c.name).sort()).toEqual(["deps", "lint", "test", "version"]);
   expect(limits(await settings(page))).toEqual([
     ["deps", 6],
@@ -298,6 +326,9 @@ test("setup: commands by kind, the time limit with its reason, the live output, 
   ]);
   await own.getByRole("button", { name: "Cancel" }).click();
   await expect(own).toBeHidden();
+  await expect(status(page)).toBeFocused();
+  await expect(line).toHaveCount(0);
+  expect((await task()).commands.find((c) => c.name === "version")?.timeoutSec).toBe(300);
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator("[data-task-item]", { hasText: "Find the commands" })).toHaveCount(1);
 

@@ -1651,8 +1651,43 @@ export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null }
 export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
-  const view = withPosts(part, withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)), o.picks);
+  const view = withClose(t, withPosts(part, withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)), o.picks));
   return { focused, part, view };
+}
+
+// spec.md section 6.35: a task that builds nothing now always has a way to end it. machine.ts takes no CLOSE in implementing, so data.ts
+// send stops the task first. The server refuses Close while a step waits or runs.
+function withClose(t: TaskDto, v: TaskView): TaskView {
+  const live = v.running || t.working || runningStep(t) !== null;
+  const ends = [v.primary, ...v.more].some((a) => a?.kind === "stop" || a?.kind === "close");
+  if (live || ends || (t.state !== "implementing" && t.state !== "ready")) return v;
+  return { ...v, more: [...v.more, CLOSE] };
+}
+
+// The confirm of "Close the task": what stays, the open PRs, and the work that is only on this computer. null: every PR merged, so Close
+// acts at once.
+export function closeConfirm(t: TaskDto, o: { runner: string; forge: string }) {
+  const parts = t.parts.filter((p) => p.state !== "abandoned");
+  const merged = (p: TaskPartDto) => p.state === "merged" || p.prState === "MERGED";
+  if (t.state === "done" || (parts.length > 0 && parts.every(merged))) return null;
+  const live = parts.filter((p) => !merged(p));
+  const rows = t.prs.filter((r) => live.some((p) => p.id === r.part));
+  const open = [
+    ...live.filter((p) => p.remotePr !== null && !closed(p)),
+    ...rows.filter((r) => r.remotePr !== null && r.state !== "merged" && r.state !== "declined"),
+  ].map((x) => `#${x.remotePr}`);
+  const prs = [...new Set(open)];
+  const ahead = (x: Pick<TaskPrDto, "head" | "pushed">) => x.head !== null && x.head !== x.pushed;
+  const local = live.filter(
+    (p) => !p.adopted && p.state !== "planned" && (p.state === "implementing" || ahead(p) || rows.some((r) => r.part === p.id && ahead(r))),
+  );
+  const text = [
+    "The app ends its work on this task. It deletes no branch, PR, or worktree.",
+    prs.length ? `${prs.length === 1 ? "PR" : "PRs"} ${listText(prs)} ${prs.length === 1 ? "stays" : "stay"} open on ${o.forge}.` : "",
+    local.length ? `The work on ${listText(local.map((p) => p.branch))} is not on the server. It stays on this computer.` : "",
+    `“Reopen the task” brings it back. ${o.runner} then starts a new session.`,
+  ];
+  return { title: `Close ${t.key}?`, text: text.filter(Boolean).join(" "), confirm: CLOSE.label };
 }
 
 const postLabel = (n: number, word = "Post") => `${word} ${plural(n, "reply", "replies")}`;

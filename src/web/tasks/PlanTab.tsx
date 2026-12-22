@@ -37,7 +37,7 @@ import { AllowEditor, type ShellAsk, ShellDialog, useShellNames } from "./AllowE
 import { allowDraftProblem, planAllow, planModeText } from "./allow";
 import { BaseField, BranchSection } from "./BranchSection";
 import { CommandsEditor } from "./CommandsEditor";
-import { type CommandDraft, draftProblem, draftsToCommands, planNotes, splitArgv } from "./commands";
+import { type CommandDraft, draftProblem, draftsToCommands, planNotes, problemField, splitArgv } from "./commands";
 import { useBranchCheck } from "./data";
 import { loadTaskDraft, saveTaskDraft } from "./drafts";
 import {
@@ -89,21 +89,45 @@ const REVIEW_LINES: [PlanReview, string][] = [
 ];
 const SIZE_RULES = "task-size-rules";
 
+// Why the approval did not go out. field: the ID of the field that is wrong. null: the text names no field of the form. The Task view
+// shows the text at "Approve the plan" too.
+export type FormProblem = { text: string; field: string | null };
+const COMMAND = "plan-cmd";
+const ALLOW = "plan-allow";
+const UNDERSTAND = "plan-understand";
+
 // spec.md section 6.3: the build needs a test command to see red and green tests (loop.ts NO_TEST).
-export function planProblem(t: TaskDto, picks: readonly CommandDraft[], warned: boolean): string | null {
+export function planProblem(t: TaskDto, drafts: readonly CommandDraft[], picked: ReadonlySet<string>, warned: boolean): FormProblem | null {
   const plan = t.plan;
-  if (!plan) return "The plan is not ready yet.";
-  const bad = picks.find((d) => draftProblem(d, picks));
-  if (bad) return `Fix the command ${bad.name.trim() || "without a name"} first. ${draftProblem(bad, picks)}`;
+  if (!plan) return { text: "The plan is not ready yet.", field: null };
+  const picks = drafts.filter((d) => picked.has(d.id));
+  for (const d of picks) {
+    const why = draftProblem(d, picks);
+    if (why)
+      return {
+        text: `Fix the command ${d.name.trim() || "without a name"} first. ${why}`,
+        field: `${COMMAND}-${d.id}-${problemField(d, why)}`,
+      };
+  }
   // task-builder-v2.md section 6.1: the server refuses a picked command whose program it does not find here.
   const lost = picks.find((d) => {
     const c = plan.commands.find((x) => x.id === d.id);
     const r = splitArgv(d.line);
     return c && (c.local === "missing" || c.local === "refused") && "argv" in r && r.argv[0] === c.argv[0];
   });
-  if (lost) return `${lost.name.trim()} cannot run on this computer. Untick it, or change the command.`;
-  if (!picks.some((c) => c.kind === "test")) return "Pick at least one test command. The build runs it to see failing and passing tests.";
-  if (plan.warning && !warned) return "Read the warning and tick “I understand” first.";
+  if (lost)
+    return {
+      text: `${lost.name.trim()} cannot run on this computer. Untick it, or change the command.`,
+      field: `${COMMAND}-${lost.id}-line`,
+    };
+  if (!picks.some((c) => c.kind === "test")) {
+    const row = drafts.find((d) => d.kind === "test");
+    return {
+      text: "Pick at least one test command. The build runs it to see failing and passing tests.",
+      field: row ? `${COMMAND}-${row.id}-run` : `${COMMAND}-add`,
+    };
+  }
+  if (plan.warning && !warned) return { text: "Read the warning and tick “I understand” first.", field: UNDERSTAND };
   return null;
 }
 
@@ -114,14 +138,31 @@ const sameCommand = (a: TaskCommand, b: TaskCommand) =>
 // The branch picks per task. A base change writes the plan again, and this screen comes back with the picks.
 const branchPicks = new Map<number, BranchPick>();
 
+// onProblem: null after a change of the form, so no old problem stays. The focus goes to the field.
+type Problems = { problem: FormProblem | null; onProblem: (p: FormProblem | null) => void };
+const showProblem = (p: FormProblem, onProblem: Problems["onProblem"]) => {
+  onProblem(p);
+  if (p.field) document.getElementById(p.field)?.focus();
+};
+
+// The problem again at its field, because the button can be out of view there. The line at the button is the alert.
+function ProblemAt({ problem, start }: { problem: FormProblem | null; start: string }) {
+  return problem?.field?.startsWith(start) ? (
+    <p data-plan-problem className="m-0 text-sm text-destructive">
+      {problem.text}
+    </p>
+  ) : null;
+}
+
 // The form of the approval, kept while the user looks at another task or PR (plan-form.ts). set merges its change into the newest form,
 // so two changes in one event both stay.
-function usePlanForm(t: TaskDto): [PlanForm, (change: (f: PlanForm) => Partial<PlanForm>) => void] {
+function usePlanForm(t: TaskDto, onProblem: Problems["onProblem"]): [PlanForm, (change: (f: PlanForm) => Partial<PlanForm>) => void] {
   const [form, setForm] = useState(() => loadPlanForm(t));
   const newest = useRef(form);
   return [
     form,
     (change) => {
+      onProblem(null);
       newest.current = { ...newest.current, ...change(newest.current) };
       keepPlanForm(t, newest.current);
       setForm(newest.current);
@@ -129,24 +170,26 @@ function usePlanForm(t: TaskDto): [PlanForm, (change: (f: PlanForm) => Partial<P
   ];
 }
 
-export function PlanApproval(props: {
-  t: TaskDto;
-  runner: string;
-  busy: boolean;
-  onSize: (size: TaskSize) => void;
-  onApprove: (input: Omit<TaskPlanInput, "version">) => void;
-  // taskRepo: absent for the main repository.
-  onBase: (branch: string, taskRepo?: number) => Promise<unknown>;
-  onRepo: (taskRepo: number, add: boolean) => void;
-  // spec.md section 6.20.5, a task with sub-tasks: the tracker name, the move dialog of a merged PR, and the reason that keeps
-  // "Approve the plan" disabled (null: it can approve).
-  tracker?: string;
-  onMove?: (issue: { key: string; status: string | null }) => void;
-  onHold?: (reason: string | null) => void;
-  // "Change the limit" next to the rule lines, when the line rule sets the minimum.
-  limit?: ReactNode;
-}) {
-  const { t, runner } = props;
+export function PlanApproval(
+  props: Problems & {
+    t: TaskDto;
+    runner: string;
+    busy: boolean;
+    onSize: (size: TaskSize) => void;
+    onApprove: (input: Omit<TaskPlanInput, "version">) => void;
+    // taskRepo: absent for the main repository.
+    onBase: (branch: string, taskRepo?: number) => Promise<unknown>;
+    onRepo: (taskRepo: number, add: boolean) => void;
+    // spec.md section 6.20.5, a task with sub-tasks: the tracker name, the move dialog of a merged PR, and the reason that keeps
+    // "Approve the plan" disabled (null: it can approve).
+    tracker?: string;
+    onMove?: (issue: { key: string; status: string | null }) => void;
+    onHold?: (reason: string | null) => void;
+    // "Change the limit" next to the rule lines, when the line rule sets the minimum.
+    limit?: ReactNode;
+  },
+) {
+  const { t, runner, problem, onProblem } = props;
   const names = useShellNames();
   const plan = t.plan;
   // spec.md section 6.22.9: the lines under the missing map line.
@@ -154,20 +197,20 @@ export function PlanApproval(props: {
   const others = otherChecksLine(t);
   const several = showRepos(t);
   const sub = t.subtasks !== null;
-  const [form, set] = usePlanForm(t);
+  const [form, set] = usePlanForm(t, onProblem);
   const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, warned, review } = form;
   const pickless = (t.subtasks ?? []).find((x) => x.category !== "done" && openPrs(x).length > 1 && track[x.key] === undefined);
   const hold = sub ? (pickless ? `Pick the PR that the app tracks for ${pickless.key}.` : startCycle(starts, livePlan(t))) : null;
   const onHold = props.onHold;
   useEffect(() => onHold?.(hold), [hold, onHold]);
   const [ask, setAsk] = useState<ShellAsk | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const settings = useSettings();
   const prefixes = settings.data?.taskBranchPrefixes;
   // null: no pick yet, so the first chip.
   const [own, setOwn] = useState<BranchPick | null>(() => branchPicks.get(t.id) ?? null);
   const pick = own ?? (prefixes ? firstPick(t.settings.branchPrefix, prefixes) : null);
   const setPick = (p: BranchPick) => {
+    onProblem(null);
     branchPicks.set(t.id, p);
     setOwn(p);
   };
@@ -197,18 +240,21 @@ export function PlanApproval(props: {
         e.preventDefault();
         // No pick: Settings did not load, and the server takes the first prefix of Settings > Tasks.
         const branch = pick ? branchApproval(pick, check) : null;
-        if (branch && "problem" in branch) {
-          setProblem(branch.problem);
-          return document.getElementById("task-prefix")?.focus();
-        }
+        if (branch && "problem" in branch)
+          return showProblem({ text: branch.problem, field: pick?.chip === null ? "task-prefix" : "task-prefix-chip" }, onProblem);
         const bad = allowDrafts.find((d) => allowPicked.has(d.id) && !allowSaved.has(d.id) && allowDraftProblem(d, allowDrafts));
         const p =
-          hold ??
-          planProblem(t, picks, warned) ??
-          (bad ? `Fix the pattern ${bad.pattern.trim() || "without text"} first. ${allowDraftProblem(bad, allowDrafts)}` : null) ??
+          (hold ? { text: hold, field: null } : null) ??
+          planProblem(t, drafts, picked, warned) ??
+          (bad
+            ? {
+                text: `Fix the pattern ${bad.pattern.trim() || "without text"} first. ${allowDraftProblem(bad, allowDrafts)}`,
+                field: `${ALLOW}-${bad.id}-pattern`,
+              }
+            : null) ??
           (sub ? (maxOpenProblem(maxOpen) ?? buildsProblem(builds)) : null);
-        setProblem(p);
-        if (p) return;
+        if (p) return showProblem(p, onProblem);
+        onProblem(null);
         const commands = (draftsToCommands(picks) ?? []).map((c) => {
           const offered = plan.commands.find((o) => o.id === c.id);
           return offered && sameCommand(offered, c) ? c.id : c;
@@ -332,6 +378,8 @@ export function PlanApproval(props: {
         // spec-pr-path.md section 4.1: the server names the branches of a spec PR plan from the prefix (subtasks.ts specParts).
         chipsOnly={sub || size === "large" || (size === "medium" && review === "spec-pr")}
       />
+      {/* BranchSection shows the problem of a typed prefix and of a taken name itself. */}
+      {pick?.chip === null && !pick.other && <ProblemAt problem={problem} start="task-prefix" />}
       {several && <RepoSection t={t} runner={runner} busy={props.busy} onBase={props.onBase} onRepo={props.onRepo} />}
       {plan.missing > 0 && (
         <p className="m-0 text-sm text-ink-2">
@@ -354,8 +402,9 @@ export function PlanApproval(props: {
         {plan.commands.length === 0 && (
           <p className="m-0 text-sm text-ink-2">The plan names no command. Add a test command, or ask for a plan with one.</p>
         )}
+        <ProblemAt problem={problem} start={COMMAND} />
         <CommandsEditor
-          idPrefix="plan-cmd"
+          idPrefix={COMMAND}
           drafts={drafts}
           onChange={(next) => set(() => ({ drafts: next }))}
           picked={picked}
@@ -380,8 +429,9 @@ export function PlanApproval(props: {
             {planModeText(t.shell.mode, names)}
           </p>
         )}
+        <ProblemAt problem={problem} start={ALLOW} />
         <AllowEditor
-          idPrefix="plan-allow"
+          idPrefix={ALLOW}
           drafts={allowDrafts}
           onChange={(next) => set(() => ({ allowDrafts: next }))}
           picked={allowPicked}
@@ -404,6 +454,7 @@ export function PlanApproval(props: {
             </p>
             <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 font-medium text-foreground">
               <input
+                id={UNDERSTAND}
                 type="checkbox"
                 checked={warned}
                 className="m-0 size-4 accent-foreground"
@@ -414,11 +465,8 @@ export function PlanApproval(props: {
           </AlertDescription>
         </Alert>
       )}
-      {problem && (
-        <p role="alert" className="m-0 text-sm text-destructive">
-          {problem}
-        </p>
-      )}
+      {/* Below the box: the box is an alert too, so a text in it would be read out again. */}
+      <ProblemAt problem={problem} start={UNDERSTAND} />
       <ShellDialog ask={ask} onClose={() => setAsk(null)} />
     </form>
   );
@@ -426,16 +474,17 @@ export function PlanApproval(props: {
 
 // spec.md section 6.20.14: the approval of the changed plan of "Add to plan". It shows the new sub-tasks only. A new part can start
 // on a part of the approved plan. The header button "Approve the changed plan" submits this form.
-export function AddApproval(props: {
-  t: TaskDto;
-  runner: string;
-  tracker: string;
-  onApprove: (input: Omit<TaskPlanInput, "version">) => void;
-  onHold?: (reason: string | null) => void;
-}) {
-  const { t } = props;
-  const [{ starts, track, maxOpen, builds }, set] = usePlanForm(t);
-  const [problem, setProblem] = useState<string | null>(null);
+export function AddApproval(
+  props: Problems & {
+    t: TaskDto;
+    runner: string;
+    tracker: string;
+    onApprove: (input: Omit<TaskPlanInput, "version">) => void;
+    onHold?: (reason: string | null) => void;
+  },
+) {
+  const { t, onProblem } = props;
+  const [{ starts, track, maxOpen, builds }, set] = usePlanForm(t, onProblem);
   const keys = new Set((t.subtasks ?? []).filter((s) => s.added !== null && s.removed === null && !s.parts.length).map((s) => s.key));
   const pickless = (t.subtasks ?? []).find((x) => keys.has(x.key) && openPrs(x).length > 1 && track[x.key] === undefined);
   const hold = pickless ? `Pick the PR that the app tracks for ${pickless.key}.` : startCycle(starts, livePlan(t));
@@ -452,9 +501,9 @@ export function AddApproval(props: {
       className="grid max-w-[72ch] gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        const p = hold ?? maxOpenProblem(maxOpen) ?? buildsProblem(builds);
-        setProblem(p);
-        if (p) return;
+        const p = (hold ? { text: hold, field: null } : null) ?? maxOpenProblem(maxOpen) ?? buildsProblem(builds);
+        if (p) return showProblem(p, onProblem);
+        onProblem(null);
         props.onApprove({
           size: "small",
           commands: [],
@@ -485,27 +534,24 @@ export function AddApproval(props: {
         onMaxOpen={(maxOpen) => set(() => ({ maxOpen }))}
         onBuilds={(builds) => set(() => ({ builds }))}
       />
-      {problem && (
-        <p role="alert" className="m-0 text-sm text-destructive">
-          {problem}
-        </p>
-      )}
     </form>
   );
 }
 
 // spec.md section 6.20.5: "Open PRs at once" takes a whole number from 1 to MAX_OPEN_CAP.
-function maxOpenProblem(text: string): string | null {
+function maxOpenProblem(text: string): FormProblem | null {
   const n = Number(text);
-  return Number.isInteger(n) && n >= 1 && n <= MAX_OPEN_CAP ? null : `Type a number from 1 to ${MAX_OPEN_CAP} for open PRs at once.`;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_OPEN_CAP
+    ? null
+    : { text: `Type a number from 1 to ${MAX_OPEN_CAP} for open PRs at once.`, field: "plan-max-open" };
 }
 
 // spec.md section 6.20.6: "Parts that build at once" takes a whole number from 1 to BUILDS_AT_ONCE_CAP.
-function buildsProblem(text: string): string | null {
+function buildsProblem(text: string): FormProblem | null {
   const n = Number(text);
   return Number.isInteger(n) && n >= 1 && n <= BUILDS_AT_ONCE_CAP
     ? null
-    : `Type a number from 1 to ${BUILDS_AT_ONCE_CAP} for parts that build at once.`;
+    : { text: `Type a number from 1 to ${BUILDS_AT_ONCE_CAP} for parts that build at once.`, field: "plan-builds" };
 }
 
 const rowBox = "grid gap-1 rounded-md border bg-card px-3 py-2.5";

@@ -41,15 +41,15 @@ import {
 import { type AgentSpec, EXPLORER_AGENT, type McpServerSpec, NAME } from "./claude";
 import type { DiffFile } from "./diffmap";
 import { SKILL_INDEX, SKILL_INDEX_AFTER } from "./skills";
+import { LOGIN } from "./stream";
 
-// login: `claude auth login --help` (CLI 2.1.295) names --claudeai for the subscription.
 // models: the --model aliases that code.claude.com/docs/en/model-config lists for every account. advisors: the --advisor aliases of
 // code.claude.com/docs/en/advisor.md. modelExample: a full model ID.
 export const RUNNER = {
   name: "Claude Code",
   short: "Claude",
   initials: "AI",
-  login: "claude auth login --claudeai",
+  login: LOGIN,
   models: ["opus", "sonnet", "haiku"],
   advisors: ["fable", "opus"],
   modelExample: "claude-opus-5-6",

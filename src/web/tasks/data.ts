@@ -446,8 +446,11 @@ export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
       return read(await tasks.parts[":part"].skip.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
     case "restart":
       return read(await tasks.parts[":part"].restart.$post({ param: { ...param, part: String(a.part) }, json: { version } }));
-    case "close":
-      return read(await tasks.close.$post({ param, json: { version } }));
+    // machine.ts: implementing takes STOP and no CLOSE. When Close fails after the Stop, the task shows as stopped, with the error.
+    case "close": {
+      const at = t.state === "implementing" ? (await send(t, { kind: "stop" })).version : version;
+      return read(await tasks.close.$post({ param, json: { version: at } }));
+    }
     case "reopen":
       return read(await tasks.reopen.$post({ param, json: { version } }));
     case "limit":

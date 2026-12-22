@@ -6,6 +6,7 @@
 // row per task with "<KEY> <title> · <repo>" and the status in the meta line.
 import { CircleAlert, Menu, Plus } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -13,10 +14,11 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
+import { type MetaDto, type ProfileDto, TASK_KEY, type TaskCreateInput, type TaskIssueDto, type TaskRowDto } from "../../shared/dto";
 import { subtasksCutText, subtasksFirst, subtasksKept, taskNoteOver, taskProfileId } from "../../shared/task";
 import { useMeta } from "../meta";
 import { RunnerNote } from "../review/RunnerNote";
+import { trackerOf } from "../review/tasks";
 import { useMinute } from "../shell/ListPane";
 import { ago, type ProjectRepos } from "../shell/model";
 import { askText, boxId, FilePicker, NoAttachments, usePolicy } from "./Attachments";
@@ -52,6 +54,8 @@ export function TaskList(props: {
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
   onCreate: (input: TaskCreateInput) => Promise<void>;
+  // Opens the setting of the tracker.
+  onTracker: () => void;
   onMenu: () => void;
   onFocus: () => void;
 }) {
@@ -93,6 +97,7 @@ export function TaskList(props: {
           runner={props.runner}
           profiles={props.profiles}
           onCreate={props.onCreate}
+          onTracker={props.onTracker}
         />
       </header>
       <div>{props.banner}</div>
@@ -142,6 +147,24 @@ export function TaskList(props: {
 
 // spec.md section 6.17: two steps. "Read the task" reads the summary and the attachments of the key (one tracker read on the click).
 // Then the boxes pick the files that the runner gets, and "Build this task" creates the task. A new key goes back to the first step.
+// The server reads the task from the tracker, so the Build form names a missing setup before the user fills it in.
+export function TrackerNote({ meta, onSettings }: { meta: MetaDto | undefined; onSettings: () => void }) {
+  const tracker = meta ? trackerOf(meta) : null;
+  if (!tracker || tracker.configured) return null;
+  return (
+    <Alert data-tracker-note>
+      <CircleAlert aria-hidden />
+      <AlertTitle>{tracker.name} is not set up</AlertTitle>
+      <AlertDescription>
+        <p className="m-0">The app reads the task from {tracker.name}, so nothing can start yet.</p>
+        <Button type="button" size="sm" variant="outline" onClick={onSettings}>
+          Set up {tracker.name}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function NewTask(props: {
   repos: ProjectRepos[];
   // The tasks: their repositories are choices too, with or without a stored PR.
@@ -150,6 +173,7 @@ function NewTask(props: {
   runner: string;
   profiles: ProfileDto[];
   onCreate: (input: TaskCreateInput) => Promise<void>;
+  onTracker: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const meta = useMeta().data;
@@ -298,6 +322,7 @@ function NewTask(props: {
       }}
     >
       <RunnerNote meta={meta} what="Task steps" />
+      <TrackerNote meta={meta} onSettings={props.onTracker} />
       <div className="grid gap-1 text-sm">
         <label htmlFor="new-task-key" className="text-ink-2">
           {props.tracker} key

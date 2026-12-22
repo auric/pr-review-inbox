@@ -94,12 +94,15 @@ test("A10: a wrong login stops the review before it starts, the button says why,
   await control("claude", { stream: "tree", login: "console" });
   await connect(page);
   await startReview(page);
-  await expect(runLine(page)).toContainText("Failed. authMethod is console. Review needs the claude.ai login.", {
-    timeout: RUN_MS,
-  });
+  await expect(runLine(page)).toContainText(
+    'Failed. authMethod is console. Review needs the claude.ai login. Run "claude auth login --claudeai" to sign in.',
+    {
+      timeout: RUN_MS,
+    },
+  );
   await expect(page.locator("#review-note")).toContainText("Review needs the subscription login");
   await expect(page.locator("#review-btn")).toHaveAccessibleDescription(
-    /Review needs the subscription login ?\. authMethod is console\. .* Run: claude auth login --claudeai$/,
+    /Review needs the subscription login ?\. authMethod is console\. Review needs the claude\.ai login\. Run "claude auth login --claudeai" to sign in\.$/,
   );
   await expect(drafts(page)).toHaveCount(0);
 

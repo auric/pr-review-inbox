@@ -49,6 +49,7 @@ import {
   branchNote,
   checkLine,
   choiceOf,
+  closeConfirm,
   commentsLine,
   currentPart,
   defaultFocus,
@@ -452,11 +453,15 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
           tracker: "Tracker",
           onMove: none,
           onHold: none,
+          problem: { text: "Pick at least one test command.", field: "plan-cmd-add" },
+          onProblem: none,
           onRunLog: none,
         }),
       ),
     );
     expect(html).toContain(`<form id="${PLAN_FORM}"`);
+    // ux-audit-2026-12-22.md finding 8: the problem of the approval shows at its field too, one time.
+    expect(html.split("Pick at least one test command.")).toHaveLength(2);
   });
 
   test("implementing, running: the step sentence names Claude and your change, with Hold", () => {
@@ -4607,6 +4612,51 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     expect(labels(at(withC({ groups: finals(1) })))).not.toContain("Post 1 reply");
     const step = instruct({ state: "running", endedAt: null });
     expect(labels(at({ ...withC({ groups: finals(1) }), canInstruct: false, steps: [step] }))).toEqual(["Stop"]);
+  });
+
+  test("ux-audit-2026-12-22.md finding 10: each task that builds nothing now offers Close the task, once and last", () => {
+    const o = { runner: R, forge: "Bitbucket", tracker: "Tracker", now: NOW };
+    const ends = (t: TaskDto, focus: number | null = null) => {
+      const v = shownView(t, focus, o).view;
+      return [v.primary, ...v.more].flatMap((a) => (a?.kind === "stop" || a?.kind === "close" ? [a.kind] : []));
+    };
+    const built = building({ parts: [part({ state: "self_reviewed", head: "b".repeat(40) })] });
+    expect(ends(built)).toEqual(["close"]);
+    expect(shownView(built, null, o).view.more.at(-1)?.label).toBe("Close the task");
+    // A part of a parts plan names the whole task in the label.
+    const parts = subTask([p12(), p14({ state: "pr_open", remotePr: 114, prState: "OPEN" })]);
+    for (const p of parts.parts) expect(ends({ ...parts, state: "ready" }, p.id)).toEqual(["close"]);
+    // The server refuses Close while a step runs, and the view of a running step has Stop.
+    expect(ends({ ...built, working: true })).toEqual(["stop"]);
+    expect(ends({ ...parts, working: true }, parts.parts[1]?.id)).toEqual([]);
+    expect(ends(building({ blocked: { kind: "red", step: null, text: "Needs you: the tests fail." } }))).toEqual(["stop"]);
+    expect(ends(task({ state: "interview" }))).toEqual(["stop"]);
+  });
+
+  test("ux-audit-2026-12-22.md finding 10: the confirm of Close says what stays, and a merged task closes at once", () => {
+    const o = { runner: R, forge: "Bitbucket" };
+    const [head, old] = ["b".repeat(40), "a".repeat(40)];
+    const keeps = "The app ends its work on this task. It deletes no branch, PR, or worktree.";
+    const back = "“Reopen the task” brings it back. Claude then starts a new session.";
+    const text = (...parts: TaskPartDto[]) => closeConfirm(building({ parts }), o)?.text;
+    const p = part({ branch: "task/ABC-12", state: "self_reviewed", head, pushed: null });
+    expect(closeConfirm(building({ parts: [p] }), o)).toMatchObject({ title: "Close ABC-12?", confirm: "Close the task" });
+    const local = "The work on task/ABC-12 is not on the server. It stays on this computer.";
+    expect(text(p)).toBe(`${keeps} ${local} ${back}`);
+    const open = { ...p, state: "pr_open" as const, remotePr: 101, prState: "OPEN" };
+    expect(text({ ...open, pushed: head })).toBe(`${keeps} PR #101 stays open on Bitbucket. ${back}`);
+    expect(text({ ...open, pushed: old })).toBe(`${keeps} PR #101 stays open on Bitbucket. ${local} ${back}`);
+    const two = { ...p, id: 8, ord: 2, branch: "task/ABC-12-2", remotePr: 102, state: "pr_open" as const, prState: "OPEN", pushed: head };
+    expect(text({ ...open, pushed: head }, two)).toContain("PRs #101 and #102 stay open on Bitbucket.");
+    // A declined PR is not open. Its unpushed commits are still named.
+    expect(text({ ...open, state: "declined", prState: "DECLINED", pushed: old })).toBe(`${keeps} ${local} ${back}`);
+    // A PR that the app did not create has no local work, and a planned part has no branch.
+    expect(text({ ...open, adopted: true, pushed: null }, part({ id: 9, state: "planned" }))).toBe(
+      `${keeps} PR #101 stays open on Bitbucket. ${back}`,
+    );
+    expect(closeConfirm(building({ state: "done" }), o)).toBeNull();
+    const merged = part({ state: "merged", remotePr: 101, prState: "MERGED" });
+    expect(closeConfirm(building({ state: "ready", parts: [merged] }), o)).toBeNull();
   });
 
   test("a stopped comment run never refills the Tell box, and its note names no box", () => {

@@ -5,6 +5,7 @@
 // list: the line is only its text form. No shell parses it, so no backslash escape exists, and a Windows path keeps its backslashes.
 // Spaces split the arguments. Double or single quotes keep spaces and the other quote. Quoted parts next to text join one argument.
 import {
+  byKind,
   COMMAND_KINDS,
   COMMAND_TIMEOUT_MAX_SEC,
   type CommandKind,
@@ -81,6 +82,10 @@ export function draftProblem(d: CommandDraft, running: readonly CommandDraft[] =
   return commandTimeout(d.minutes) === null ? LIMIT_PROBLEM : null;
 }
 
+// The field of the row that draftProblem names, as the end of its ID in CommandsEditor.tsx.
+export const problemField = (d: CommandDraft, problem: string) =>
+  problem === LIMIT_PROBLEM ? "timeout" : d.name.trim() && "error" in splitArgv(d.line) ? "line" : "name";
+
 // The problem of a row of an editor. picked: the rows that run on the plan screen. Absent: every row runs. A row that does not run
 // clashes with no name.
 export function rowProblem(d: CommandDraft, drafts: readonly CommandDraft[], picked?: ReadonlySet<string>): string | null {
@@ -126,6 +131,31 @@ export function freeId(drafts: readonly { id: string }[], prefix: string): strin
   return `${prefix}${n}`;
 }
 
+// The unsaved rows of the editor after the list of the task changed from base to now, such as after "Save the choices". A field that
+// changed in the list wins, because the user approved that change. Every other edit stays. A new row whose ID the server took gets
+// another ID.
+export function rebaseDrafts(base: readonly TaskCommand[], now: readonly TaskCommand[], mine: readonly CommandDraft[]): CommandDraft[] {
+  const old = new Map(base.map((c) => [c.id, toDraft(c)]));
+  const list = now.map(toDraft);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (same(mine, base.map(toDraft))) return list;
+  const next = new Map(list.map((d) => [d.id, d]));
+  const out: CommandDraft[] = [];
+  for (const d of mine) {
+    const [b, n] = [old.get(d.id), next.get(d.id)];
+    if (!b) out.push(n ? { ...d, id: freeId([...list, ...mine, ...out], "cmd") } : d);
+    else if (n)
+      out.push({
+        ...d,
+        ...(n.name !== b.name && { name: n.name }),
+        ...(n.kind !== b.kind && { kind: n.kind }),
+        ...(n.line !== b.line && { line: n.line }),
+        ...(n.minutes !== b.minutes && { minutes: n.minutes }),
+      });
+  }
+  return byKind([...out, ...list.filter((n) => !same(n, old.get(n.id)) && !(old.has(n.id) && mine.some((d) => d.id === n.id)))]);
+}
+
 export const KINDS = COMMAND_KINDS;
 export const KIND_TEXT: Record<CommandKind, string> = { setup: "Setup", build: "Build", test: "Test", lint: "Lint" };
 
@@ -135,6 +165,7 @@ export const findIdleText = (runner: string) =>
 export const findRunningText = (runner: string) => `${runner} looks for the commands.`;
 export const findLastText = (last: { state: "ok" | "failed" | "cancelled"; text: string }) =>
   last.state === "failed" ? `The search failed: ${last.text}` : last.text;
+export const foundText = (runner: string, n: number) => `${runner} proposes ${n === 1 ? "a command change" : `${n} command changes`}.`;
 export const removalText = (p: { name: string; argv: readonly string[] }) => `Remove “${p.name}”: ${joinArgv(p.argv)}`;
 export const untickedText = (name: string) => `“${name}” does not run for this task. It stays in the list for new tasks.`;
 // The notes of the plan screen rows: the commands that the runner did not use, and each saved row that is not ticked.

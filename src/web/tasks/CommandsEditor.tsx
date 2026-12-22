@@ -106,6 +106,7 @@ export function CommandsEditor(props: {
                 <div className="flex flex-wrap items-center gap-2">
                   {props.picked && (
                     <input
+                      id={`${id}-run`}
                       type="checkbox"
                       aria-label={`Run ${label}: ${"argv" in r ? joinArgv(r.argv) : d.line}`}
                       checked={props.picked.has(d.id)}
@@ -264,7 +265,14 @@ export function CommandsEditor(props: {
         and lint {CHECK_MIN}. A command stops at its time limit.
       </p>
       <div>
-        <Button type="button" variant="outline" size="sm" disabled={drafts.length >= MAX_TASK_COMMANDS} onClick={add}>
+        <Button
+          id={`${idPrefix}-add`}
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={drafts.length >= MAX_TASK_COMMANDS}
+          onClick={add}
+        >
           <Plus data-icon="inline-start" />
           Add a command
         </Button>

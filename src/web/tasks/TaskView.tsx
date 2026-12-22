@@ -57,6 +57,7 @@ import {
   type Action,
   type ActionKind,
   type CommentPicks,
+  closeConfirm,
   codeParts,
   commentPr,
   commentsLine,
@@ -113,7 +114,7 @@ import {
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
 import { OwnPoints } from "./OwnPoints";
-import { AddApproval, AskAgain, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
+import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
 import { SortLine } from "./SortLine";
@@ -122,7 +123,7 @@ import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
 import { TaskNote } from "./TaskNote";
 import { TellClaude } from "./TellClaude";
-import { TimeLimitDialog } from "./TimeLimitDialog";
+import { FindLine, TimeLimitDialog } from "./TimeLimitDialog";
 
 // The shell keys of the Task view (keys.ts): j and k move over the steps and parts, Enter runs the primary action, Esc closes the run log.
 const LIMIT_FORM = "task-limit-form";
@@ -229,6 +230,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const [moving, setMoving] = useState<{ key: string; status: string | null } | null>(null);
   const [asking, setAsking] = useState(false);
   const [hold, setHold] = useState<string | null>(null);
+  // Why "Approve the plan" did not send.
+  const [planProblem, setPlanProblem] = useState<FormProblem | null>(null);
   // spec.md section 6.20.10: the part whose move failed after a good push. Its next move click is "Try again" (the target change only).
   const [retry, setRetry] = useState<number | null>(null);
   const qc = useQueryClient();
@@ -274,8 +277,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const [prOpen, setPrOpen] = useState(false);
   const [prError, setPrError] = useState<string | null>(null);
   const [limitOpen, setLimitOpen] = useState(false);
-  // The commands dialog: late is "Change the time limit", all is "Commands of this task".
-  const [timeOpen, setTimeOpen] = useState<"late" | "all" | null>(null);
+  // The commands dialog: late is "Change the time limit", all is "Commands of this task", and line is the same one from FindLine.
+  const [timeOpen, setTimeOpen] = useState<"late" | "all" | "line" | null>(null);
   // The part of the open "Let <runner> fix the build" dialog.
   const [ciPart, setCiPart] = useState<number | null>(null);
   const [limit, setLimit] = useState("");
@@ -312,8 +315,16 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     });
   };
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus({ preventScroll: false }));
-  // spec.md section 6.35: Close sends at once, so its toast offers Undo (AC-UX6 allows no confirm here). A task whose PRs merged gets no
-  // toast, because it cannot open again. Undo reads the task from the cache at click time, because the toast outlives the view.
+  const readPlan = () => {
+    setTab("spec");
+    requestAnimationFrame(() => {
+      const el = document.getElementById("task-tab-spec");
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView({ block: "start" });
+    });
+  };
+  // spec.md section 6.35: the toast of Close offers Undo. A task whose PRs merged gets no toast, because it cannot open again.
+  // Undo reads the task from the cache at click time, because the toast outlives the view.
   const closed = (dto: TaskDto) => {
     if (dto.closedFrom === null) return;
     const shown = toast.add({
@@ -505,7 +516,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
     // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
     const direct = sendOf(kind, kind === "rerun" && t.blocked ? null : (target?.id ?? null));
-    if (direct) return send(direct, direct.kind === "close" ? closed : undefined);
+    if (direct?.kind === "close") {
+      const c = closeConfirm(t, { runner, forge: meta.forge.name });
+      const go = () => send(direct, closed);
+      return c ? setConfirm({ ...c, run: go }) : go();
+    }
+    if (direct) return send(direct);
     switch (kind) {
       case "ask-again":
         setAsking(true);
@@ -754,7 +770,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         type="submit"
         form={PLAN_FORM}
         disabled={busy || hold !== null}
-        aria-describedby={hold !== null ? "plan-hold" : undefined}
+        aria-describedby={hold !== null ? "plan-hold" : planProblem ? "plan-problem" : undefined}
       >
         {a.label}
       </Button>
@@ -873,6 +889,15 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               }}
             />
           ))}
+          {timeOpen !== "all" && timeOpen !== "line" && (
+            <FindLine
+              task={t}
+              runner={runner}
+              onRunLog={openLog}
+              onShow={() => setTimeOpen("line")}
+              onStop={() => document.getElementById("task-status")?.focus({ preventScroll: true })}
+            />
+          )}
           {view.screen === "pr" && (
             <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
           )}
@@ -928,6 +953,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                 {view.second.label}
               </Button>
             )}
+            {/* The plan text stands below the whole approval form. */}
+            {primary?.kind === "approve" && tabs.includes("spec") && (
+              <Button variant="outline" onClick={readPlan}>
+                Read the plan
+              </Button>
+            )}
             {view.more.length > 0 && (
               <DropdownMenu modal={false}>
                 <Hint label="More actions">
@@ -973,6 +1004,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               </DropdownMenu>
             )}
           </div>
+        )}
+        {view.screen === "plan" && planProblem && (
+          <p id="plan-problem" role="alert" className="m-0 text-sm text-destructive">
+            {planProblem.text}
+          </p>
         )}
         <StepStrip steps={stripSteps(t)} />
         <details data-task-setup className="group/setup">
@@ -1085,6 +1121,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         tracker={trackerName}
         onMove={setMoving}
         onHold={setHold}
+        problem={planProblem}
+        onProblem={setPlanProblem}
         onRunLog={openLog}
       />
 
@@ -1191,7 +1229,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         />
       )}
       <ConfirmDialog confirm={confirm} busy={busy} onClose={() => setConfirm(null)} />
-      {(timeOpen === "all" || (timeOpen === "late" && late)) && (
+      {timeOpen && (timeOpen !== "late" || late) && (
         <TimeLimitDialog
           task={t}
           late={timeOpen === "late" ? late : null}
@@ -1203,6 +1241,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             openLog(r);
           }}
           onClose={() => setTimeOpen(null)}
+          {...(timeOpen === "line" && { finalFocus: () => document.getElementById("task-status") })}
         />
       )}
       {ciPart !== null && (
@@ -1252,6 +1291,9 @@ export function Content(props: {
   tracker: string;
   onMove: (issue: { key: string; status: string | null }) => void;
   onHold: (reason: string | null) => void;
+  // PlanTab.tsx FormProblem: why the approval did not send.
+  problem: FormProblem | null;
+  onProblem: (p: FormProblem | null) => void;
   onRunLog: (run: number) => void;
 }) {
   const { t, runner, screen, busy, part } = props;
@@ -1357,6 +1399,8 @@ export function Content(props: {
           tracker={props.tracker}
           onApprove={(input) => props.onSend({ kind: "plan", input })}
           onHold={props.onHold}
+          problem={props.problem}
+          onProblem={props.onProblem}
         />
       );
     // An approved plan on this screen waits for its second approval (spec-pr-path.md section 4.8).
@@ -1386,6 +1430,8 @@ export function Content(props: {
             tracker={props.tracker}
             onMove={props.onMove}
             onHold={props.onHold}
+            problem={props.problem}
+            onProblem={props.onProblem}
             limit={limit}
           />
         </fieldset>

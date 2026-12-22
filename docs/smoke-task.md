@@ -46,7 +46,7 @@ This test checks "Build a Jira task" (review v2 part 6) against a real Bitbucket
     - The title is "`<KEY1>`: `<summary>`". The description has the goal, "Acceptance:", "Tests:", and "The plan: specs/`<KEY1>`/plan.md". It starts with 🤖 when Settings, Posts, has "Mark Claude-drafted comments with 🤖" on.
     - The commits are "`<KEY1>`: Add the plan", "`<KEY1>` P1: Add the failing tests of part 1", and "`<KEY1>` T1.1: `<task title>`", and a fix commit for each fix that changed files, all with your name and email.
     - `<TARGET>` has no new commit. No other branch is new.
-15. In the Task view, open "More actions" and click "Close the task". Expect "Closed. The branches and PRs stay as they are." and no main button. Expect the row "Closed" in the group "Done". Check Bitbucket: the branch and the pull request still exist.
+15. In the Task view, open "More actions" and click "Close the task". Expect a question that names the PR that stays open. Click "Close the task". Expect "Closed. The branches and PRs stay as they are." and no main button. Expect the row "Closed" in the group "Done". Check Bitbucket: the branch and the pull request still exist.
 
 ## B. Branch prefixes, base branch, and an existing branch (Gate UBR)
 

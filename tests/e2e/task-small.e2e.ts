@@ -183,6 +183,12 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByLabel("Access token")).toBeHidden();
   await control("state", { task: true });
+  // ux-audit-2026-12-22.md finding 20: the Build form names the missing Jira setup before the first field, and its button opens it.
+  await page.getByRole("button", { name: /^Tasks: / }).click();
+  await page.getByRole("button", { name: "Build a Jira task" }).click();
+  await expect(page.locator("[data-tracker-note]")).toContainText("Jira is not set up");
+  await page.getByRole("button", { name: "Set up Jira" }).click();
+  await expect(page.locator("#tracker-url")).toBeFocused();
   // Setup that the user does once: Jira, the clone with the git identity of the commits, and a low line limit for this test.
   expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
   const prs = (await api(page, "GET", "/api/prs")).json as { id: number; prId: number }[];
@@ -215,6 +221,8 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Send answers");
+  // Finding 14: a task that needs the user counts in the tab title.
+  await expect(page).toHaveTitle(/^\(\d+\) PR Review Inbox$/);
   const form = page.getByRole("form", { name: "Questions" });
   await expect(form.getByRole("radio", { name: /Keep it/ })).toBeChecked();
   await expect(form.getByText("Recommended", { exact: true })).toBeVisible();
@@ -347,6 +355,16 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   expect(Object.keys(before.heads).filter((b) => b.startsWith("task/"))).toEqual([]);
   expect(before.creates).toEqual([]);
 
+  // ux-audit-2026-12-22.md finding 10: a finished task can close before its PR. The confirm says that its work is not on the server.
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Close the task" }).click();
+  const closing = page.getByRole("dialog", { name: `Close ${JIRA_ISSUE}?` });
+  await expect(closing).toContainText(/ is not on the server\. It stays on this computer\./);
+  await closing.getByRole("button", { name: "Cancel" }).click();
+  await expect(closing).toBeHidden();
+  await expect(primary(page)).toHaveText("Push and open the PR…");
+  await expect(page.locator("body")).not.toBeFocused();
+
   // The Log tab holds the checks with their output, and the Diff tab the change.
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.getByRole("tabpanel").getByText("bun test").first()).toBeVisible();
@@ -414,7 +432,10 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   const close = async () => {
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Close the task" }).click();
+    await expect(closing).toContainText(/ PR #\d+ stays open on Bitbucket\. /);
+    await closing.getByRole("button", { name: "Close the task" }).click();
     await expect(status(page)).toHaveText("Closed. The branches and PRs stay as they are.");
+    await expect(primary(page)).toBeFocused();
   };
   await close();
   await expect(page.getByText(`${JIRA_ISSUE} closed`)).toBeVisible();

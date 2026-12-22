@@ -63,6 +63,9 @@ export function repoTree(prs: PrRow[]): ProjectRepos[] {
 
 export const unreadTotal = (prs: PrRow[]) => prs.reduce((n, p) => n + p.unread, 0);
 
+// The number is what waits for the user: the unread messages and the tasks that need the user.
+export const pageTitle = (unread: number, tasks: number) => `${unread + tasks ? `(${unread + tasks}) ` : ""}PR Review Inbox`;
+
 // The filter text also matches task IDs.
 export function matches(p: PrRow, q: string): boolean {
   const needle = q.trim().toLowerCase();

@@ -4,7 +4,7 @@ Each entry gives a problem, its cause, and what to do.
 
 ## "Review needs the subscription login"
 
-Cause: `claude auth status` does not report the claude.ai login. The run stops with "authMethod is ... Review needs the claude.ai login."
+Cause: `claude auth status` does not report the claude.ai login. The run stops with "authMethod is ... Review needs the claude.ai login." and the command to run.
 
 To fix it:
 

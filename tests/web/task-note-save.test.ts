@@ -68,3 +68,28 @@ test("a refusal without a new version is not sent again, and the tries have a li
   await expect(save()).rejects.toThrow(CHANGED);
   expect(busy.filter((c) => c.startsWith("put"))).toHaveLength(3);
 });
+
+test("ux-audit-2026-12-22.md finding 10: Close stops a task that builds first, and sends its new version", async () => {
+  const at = (state: string, stopped: { status: number; body: unknown }) => {
+    const calls: [string, unknown][] = [];
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(url), "http://127.0.0.1").pathname;
+      calls.push([path, JSON.parse(String(init?.body))]);
+      return path.endsWith("/stop") ? Response.json(stopped.body, { status: stopped.status }) : Response.json({ id: 1, state: "done" });
+    }) as typeof fetch;
+    return { calls, close: () => send({ ...seen, state } as TaskDto, { kind: "close" }) };
+  };
+  const built = at("implementing", { status: 200, body: { id: 1, version: 5, state: "stopped" } });
+  expect((await built.close()).state).toBe("done");
+  expect(built.calls).toEqual([
+    ["/api/tasks/1/stop", { version: 3 }],
+    ["/api/tasks/1/close", { version: 5 }],
+  ]);
+  const ready = at("ready", { status: 500, body: {} });
+  await ready.close();
+  expect(ready.calls).toEqual([["/api/tasks/1/close", { version: 3 }]]);
+  // A refused Stop closes nothing.
+  const refused = at("implementing", { status: 409, body: { error: CHANGED } });
+  await expect(refused.close()).rejects.toThrow(CHANGED);
+  expect(refused.calls).toHaveLength(1);
+});

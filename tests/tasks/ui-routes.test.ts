@@ -351,6 +351,25 @@ describe("close (spec.md section 6.12)", () => {
     SLOW,
   );
 
+  // ux-audit-2026-12-22.md finding 10: the web sends Stop and then Close for a finished task in implementing.
+  test(
+    "Stop and Close of a finished task keep its commits: after Reopen and Continue, its PR opens with the same head",
+    async () => {
+      const s = await setup();
+      const part = (await s.build()).parts[0] as TaskDto["parts"][number];
+      expect([part.state, part.pushed]).toEqual(["self_reviewed", null]);
+      expect((await s.post("/stop")).body.state).toBe("stopped");
+      const closed = await s.post("/close");
+      expect([closed.status, closed.body.state, closed.body.closedFrom]).toEqual([200, "done", "stopped"]);
+      expect((await s.post("/reopen")).body.state).toBe("stopped");
+      const again = (await s.build()).parts[0] as TaskDto["parts"][number];
+      expect([again.state, again.head]).toEqual(["self_reviewed", part.head]);
+      expect((await s.post(`/parts/${part.id}/pr`, { reviewers: [] })).body.state).toBe("ready");
+      expect(await s.remoteHead(part.branch)).toBe(part.head as string);
+    },
+    SLOW,
+  );
+
   test(
     "AC-B474: Reopen of a closed ready task syncs its part PR: a PR that merged while the task was closed ends the task as done",
     async () => {
