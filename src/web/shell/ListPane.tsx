@@ -343,6 +343,8 @@ const Row = memo(function Row({
   const task = p.tasks[0];
   const incomplete = incompleteText(p.checkpoint, forge);
   const { verb } = restoreWords(p);
+  // The N of "Check N drafts" on the pull request. The Archive view leaves it out.
+  const toCheck = onRestore ? 0 : p.toCheck;
   // The Archive view has its Restore button at the same place.
   const commits = onRestore ? null : rereviewText(p);
   // The chip and the Restore button sit over the end of the last line.
@@ -394,8 +396,19 @@ const Row = memo(function Row({
               </span>
             </HintTrigger>
           )}
+          {toCheck > 0 && (
+            <HintTrigger
+              hints={hints}
+              label={`${plural(toCheck, "draft")} ${toCheck === 1 ? "waits" : "wait"} for your decision: findings, questions, or reply drafts.`}
+            >
+              <span data-to-check className="shrink-0 font-semibold whitespace-nowrap text-foreground">
+                {plural(toCheck, "draft")} to check
+              </span>
+            </HintTrigger>
+          )}
           {/* docs/plans/thread-outcome.md section 11: a count only. Groups, views, and sort ignore it. The count never truncates, so a
-              row of 416 px or less drops "reply" from the visible words, and a row of 320 px or less shows the count only. */}
+              row of 416 px or less drops "reply" from the visible words, and a row of 320 px or less shows the count only. Beside "N drafts to
+              check" the words have no room. */}
           {p.staleDrafts > 0 && (
             <HintTrigger
               hints={hints}
@@ -405,8 +418,11 @@ const Row = memo(function Row({
                 <History aria-hidden className="size-[15px] shrink-0" />
                 <span>
                   {p.staleDrafts}
-                  <span className="@max-[26rem]/row:sr-only"> reply</span>
-                  <span className="@max-[20rem]/row:sr-only"> {p.staleDrafts === 1 ? "draft" : "drafts"} out of date</span>
+                  <span className={toCheck > 0 ? "sr-only" : "@max-[26rem]/row:sr-only"}> reply</span>
+                  <span className={toCheck > 0 ? "sr-only" : "@max-[20rem]/row:sr-only"}>
+                    {" "}
+                    {p.staleDrafts === 1 ? "draft" : "drafts"} out of date
+                  </span>
                 </span>
               </span>
             </HintTrigger>

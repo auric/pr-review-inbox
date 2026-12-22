@@ -656,6 +656,8 @@ describe("discuss runs", () => {
       });
       expect((await h.turns(id)).at(-1)?.applied).toEqual({ draft: draft.id });
       expect(h.fake.requests.filter((q) => !q.startsWith("GET "))).toEqual([]);
+      // The cancelled turn gives no event, and the finished one gives one.
+      expect(h.db.query("SELECT kind, ref FROM event").all()).toEqual([{ kind: "run_finished", ref: String(r.body.id) }]);
       expect(h.db.query("SELECT COUNT(*) AS n FROM post").get()).toEqual({ n: 1 });
 
       // thread-outcome section 8: a draft that the user accepted gets a revision instead.

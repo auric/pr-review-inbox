@@ -44,7 +44,7 @@ import {
 } from "./lib/route";
 import { useLive } from "./live";
 import { useMeta } from "./meta";
-import { useClaims } from "./notify";
+import { useClaims, useWatched } from "./notify";
 import { type DetailApi, type DetailAt, type DetailPatch, PrDetail } from "./pr/PrDetail";
 import { useReadyToPost } from "./publish/data";
 import { readyLine } from "./publish/model";
@@ -90,6 +90,7 @@ import {
 } from "./shell/model";
 import { Sidebar, useNow } from "./shell/Sidebar";
 import { Splitter } from "./shell/Splitter";
+import { useNotifyOffer } from "./shell/useNotifyOffer";
 import { Calm } from "./states";
 import { createTask, useTasks } from "./tasks/data";
 import type { TaskAt } from "./tasks/model";
@@ -484,6 +485,8 @@ function Shell({ stale }: { stale: boolean }) {
     setAt((a) => ({ key, thread: null, file: to, close: null, scroll: null, n: (a?.n ?? 0) + 1 }));
   };
 
+  useWatched(current && detailShown && !showSettings && !tasksView ? current.id : null);
+  const offer = useNotifyOffer(s, runs);
   // A notification click opens its PR in a view that holds it, or its task. A digest opens Needs you.
   useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, ({ pr: id, task: taskId, review, judge }) => {
     if (taskId !== undefined) return openTask(taskId);
@@ -759,6 +762,12 @@ function Shell({ stale }: { stale: boolean }) {
   // Every product name comes from meta. It is one local request, sent together with the others.
   if (!meta.data) return null;
 
+  const banner = (
+    <>
+      <Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />
+      {offer}
+    </>
+  );
   return (
     <div
       className="rl-app"
@@ -819,7 +828,7 @@ function Shell({ stale }: { stale: boolean }) {
               tracker={trackerOf(meta.data)?.name ?? "issue"}
               runner={meta.data.runner.short}
               profiles={meta.data.profiles}
-              banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />}
+              banner={banner}
               onSelect={openTask}
               onOpen={openTask}
               onCreate={onCreateTask}
@@ -858,7 +867,7 @@ function Shell({ stale }: { stale: boolean }) {
             candidate={candidate}
             following={follow.isPending}
             followError={follow.error && !isStale(follow.error) ? follow.error.message : null}
-            banner={<Banner stale={stale} status={status.data} now={now} forge={forge} onSettings={() => openSettings("connection")} />}
+            banner={banner}
             filterRef={filterRef}
             elsewhere={!rows.length && !repo ? otherMatch(all, view, query) : null}
             onElsewhere={(v) => {

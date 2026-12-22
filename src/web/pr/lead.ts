@@ -5,7 +5,7 @@
 export type Lead = "check" | "post" | "none" | "apply" | "judge" | "rereview" | "review";
 
 export type LeadInput = {
-  // The drafts, questions, and reply drafts that wait for a decision (review/model.ts undecided).
+  // The drafts, questions, and reply drafts that wait for a decision (shared/outcome.ts undecided).
   open: number;
   // The posts of the post plan. An accepted draft that cannot post is not one of them.
   posts: number;

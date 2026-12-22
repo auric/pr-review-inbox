@@ -32,6 +32,7 @@ import { liveTaskPart } from "../tasks/task-pr";
 import { rowDto, type TaskRow, taskRow } from "../tasks/tasks";
 import { BUILD_COLUMNS, type RawBuild, toBuild } from "./builds";
 import { openDrafts, staleCount } from "./stale";
+import { openItems, openReplies } from "./to-check";
 
 const CLAIMED_TTL_MS = 30 * 86_400_000;
 const UNREAD = "c.pr = p.id AND p.followed = 1 AND c.tombstoned_at IS NULL AND (c.ack_version IS NULL OR c.ack_version < c.version)";
@@ -73,6 +74,12 @@ type Scope = ReturnType<typeof scoped>;
 // "any": the detail opens a PR of either list.
 const SCOPE = { listed: scoped(LISTED), archived: scoped(ARCHIVED), any: scoped("1") };
 
+// ClaimedRun.made. A revision of your draft is stored as discarded, so the reply count reads no status.
+const MADE = `CASE r.kind
+  WHEN 'reply' THEN (SELECT COUNT(*) FROM review_item i WHERE i.run = r.id AND i.kind = 'reply' AND (trim(i.body) <> ''
+    OR json_extract(i.payload_json, '$.resolve') OR json_extract(i.payload_json, '$.resolveTick')))
+  WHEN 'fix' THEN (SELECT COUNT(DISTINCT IIF(e.item IS NULL, 't' || e.thread, 'i' || e.item)) FROM fix_edit e WHERE e.run = r.id) END`;
+
 const SQL = {
   comments: `SELECT comment_id, version, parent_id, root_id, author_slug, author_name, author_login, text, anchor_json, thread_resolved, created_at, updated_at,
       ack_version, tombstoned_at, severity, task_state, excerpt_json, thread_resolver_json, thread_resolved_at, orphaned_at
@@ -104,7 +111,7 @@ const SQL = {
       (SELECT pr_id FROM pull_request WHERE id = event.pr) AS pr_id, (SELECT title FROM pull_request WHERE id = event.pr) AS title,
       (SELECT event.kind IN ('run_finished', 'run_failed') OR (followed = 1 AND archived_at IS NULL) FROM pull_request WHERE id = event.pr) AS shown,
       IIF(event.kind IN ('run_finished', 'run_failed'), (SELECT json_object('kind', r.kind, 'rereview', r.since_head IS NOT NULL, 'status', r.status,
-        'findings', ${OPEN_FINDINGS}, 'error', r.error_text, 'chain', json_extract(r.judge_json, '$.chain')) FROM review_run r WHERE r.id = CAST(event.ref AS INTEGER)), NULL) AS run_json`,
+        'findings', ${OPEN_FINDINGS}, 'error', r.error_text, 'chain', json_extract(r.judge_json, '$.chain'), 'made', ${MADE}) FROM review_run r WHERE r.id = CAST(event.ref AS INTEGER)), NULL) AS run_json`,
   // What a finished Judge comments chain leaves for the user. An accepted reply, a reply that the chain drafted and the user posted, and
   // a resolved thread need no decision. last: the newest step.
   judgeWaits: `SELECT l.status, l.error_text AS error, (SELECT COUNT(DISTINCT e.thread) FROM fix_edit e WHERE e.run = $fix) AS fixes,
@@ -249,7 +256,9 @@ function taskLineOf(db: Database, pr: number, me: string | null, byTask: Map<num
   return { task: live.task, key: live.key, part: p.kind === "spec" ? null : p.ord, ...s };
 }
 
-const toRow = (r: RawRow, t: Turns, tasks: PrTask[], staleDrafts: number, taskLine: PrRow["taskLine"]): PrRow => ({
+type Counts = Pick<PrRow, "staleDrafts" | "toCheck">;
+
+const toRow = (r: RawRow, t: Turns, tasks: PrTask[], counts: Counts, taskLine: PrRow["taskLine"]): PrRow => ({
   id: r.id,
   project: r.project,
   repo: r.repo,
@@ -277,7 +286,7 @@ const toRow = (r: RawRow, t: Turns, tasks: PrTask[], staleDrafts: number, taskLi
   unread: r.unread,
   group: groupOf(r, t),
   yourTurn: t.yourTurn,
-  staleDrafts,
+  ...counts,
   cause: t.cause,
   waitSince: t.waitSince,
   seenAt: r.seen_at,
@@ -310,16 +319,19 @@ function selectRows(db: Database, me: string, sql: Scope, id: number | null): Pr
   }
   const tasks = Map.groupBy(db.query(sql.tasks).all({ id }) as (PrTask & { pr: number })[], (t) => t.pr);
   const drafts = openDrafts(db, id);
+  const items = openItems(db, id);
   const byTask = new Map<number, TaskLineStatus>();
-  return (db.query(sql.rows).all({ id }) as RawRow[]).map((r) =>
-    toRow(
+  return (db.query(sql.rows).all({ id }) as RawRow[]).map((r) => {
+    const replies = drafts.get(r.id) ?? [];
+    const threads = byThread(msgs.get(r.id) ?? []);
+    return toRow(
       r,
       turnsOf(msgs.get(r.id) ?? [], me, r.my_role === "AUTHOR"),
       (tasks.get(r.id) ?? []).map(({ key, source, url }) => ({ key, source, url })),
-      staleCount(drafts.get(r.id) ?? [], msgs.get(r.id) ?? []),
+      { staleDrafts: staleCount(replies, threads), toCheck: (items.get(r.id) ?? 0) + openReplies(replies, threads) },
       taskLineOf(db, r.id, me, byTask),
-    ),
-  );
+    );
+  });
 }
 
 export function listPrs(db: Database, me: string): PrRow[] {
@@ -463,12 +475,12 @@ export function followKey(db: Database, key: { project: string; repo: string; pr
   return followState(db, id) as FollowState;
 }
 
-type RawRun = Omit<ClaimedRun, "rereview"> & { rereview: number; chain: JudgeChainDto | null };
+type RawRun = Omit<ClaimedRun, "rereview" | "made"> & { rereview: number; chain: JudgeChainDto | null; made: number | null };
 
 // ref: the ID of the run. chain: the record of a Judge comments chain. Its last step gives the reason of an early end.
-function runOf(db: Database, ref: number, { chain, ...r }: RawRun): ClaimedRun {
+function runOf(db: Database, ref: number, { chain, made, ...r }: RawRun): ClaimedRun {
   const run = { ...r, rereview: r.rereview === 1 };
-  if (!chain) return run;
+  if (!chain) return made === null ? run : { ...run, made };
   const last = db.query(SQL.judgeWaits).get({
     root: ref,
     last: chain.runs.fix ?? chain.runs.second ?? ref,

@@ -25,13 +25,15 @@ const SQL = {
     FROM comment WHERE pr = $pr`,
 };
 
-// The current open reply draft of each thread that would post (text or a resolve tick), by PR.
+// The current open reply draft of each thread, by PR.
 export function openDrafts(db: Database, pr: number | null): Map<number, OpenDraft[]> {
   const current = new Map<string, OpenDraft>();
   for (const r of db.query(SQL.open).all({ pr }) as OpenDraft[]) current.set(`${r.pr}:${r.thread}`, r);
-  const posts = (d: OpenDraft) => d.body.trim() !== "" || (JSON.parse(d.payload_json) as ReplyPayload).resolveTick === true;
-  return Map.groupBy([...current.values()].filter(posts), (d) => d.pr);
+  return Map.groupBy(current.values(), (d) => d.pr);
 }
+
+// Text or a resolve tick. Only such a draft can be stale.
+const posts = (d: OpenDraft) => d.body.trim() !== "" || (JSON.parse(d.payload_json) as ReplyPayload).resolveTick === true;
 
 // msgs: the messages of the draft's thread. orphanedAt and prHead null: code changed never counts here.
 function stale<T extends TurnMsg>(d: OpenDraft, msgs: T[]) {
@@ -42,10 +44,9 @@ function stale<T extends TurnMsg>(d: OpenDraft, msgs: T[]) {
   return { newest, root, reasons: staleReasons({ body: d.body, payload }, thread, null) };
 }
 
-// PrRow.staleDrafts. msgs: every message of the PR.
-export function staleCount(drafts: OpenDraft[], msgs: TurnMsg[]): number {
-  const threads = byThread(msgs);
-  return drafts.filter((d) => stale(d, threads.get(d.thread as number) ?? []).reasons.length > 0).length;
+// PrRow.staleDrafts. threads: the messages of the PR by thread.
+export function staleCount(drafts: OpenDraft[], threads: Map<number, TurnMsg[]>): number {
+  return drafts.filter((d) => posts(d) && stale(d, threads.get(d.thread as number) ?? []).reasons.length > 0).length;
 }
 
 // The stale drafts of a PR by `<item>:<reason>`. The value is the draft_stale ref, or null when the draft must not notify:
@@ -69,6 +70,7 @@ export function staleKeys(db: Database, pr: number, me: string): Map<string, str
   const threads = byThread(msgs);
   const out = new Map<string, string | null>();
   for (const d of openDrafts(db, pr).get(pr) ?? []) {
+    if (!posts(d)) continue;
     const { newest, root, reasons } = stale(d, threads.get(d.thread as number) ?? []);
     for (const reason of reasons) {
       const own =

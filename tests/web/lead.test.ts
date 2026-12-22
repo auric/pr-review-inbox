@@ -4,8 +4,9 @@
 // docs/plans/ui-polish-design.md section 3: the one main button of the PR header. One case for each row of the state table.
 import { describe, expect, test } from "bun:test";
 import type { ReviewItemDto, RunSummary } from "../../src/shared/dto";
+import { undecided } from "../../src/shared/outcome";
 import { type Lead, type LeadInput, leadAttrs, leadOf } from "../../src/web/pr/lead";
-import { draftGroups, undecided } from "../../src/web/review/model";
+import { draftGroups } from "../../src/web/review/model";
 
 console.log(`lead.test.ts imported from ${Bun.resolveSync("../../src/web/pr/lead", import.meta.dir)}`);
 

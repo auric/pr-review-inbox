@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ClaimedEvent, ClaimedRun, ClaimedTaskEvent } from "../../src/shared/dto";
-import { planNotes, runText } from "../../src/web/notify";
+import { OFFER_AFTER_MS, offerIn, planNotes, runText, unwatched, watching } from "../../src/web/notify";
 
 let n = 0;
 const ev = (pr: number, o: Partial<ClaimedEvent> = {}): ClaimedEvent => ({
@@ -118,6 +118,54 @@ describe("planNotes", () => {
     );
     expect(text("run_failed", { status: "failed", error: "x".repeat(100) })).toBe(`review failed (${"x".repeat(79)}…)`);
     expect(text("run_failed", null)).toBe("run failed");
+  });
+
+  // docs/plans/ux-audit-2026-12-22.md finding 14.
+  test("runText names the reply, fix, ask, talk, and description runs", () => {
+    const text = (kind: ClaimedRun["kind"], made?: number, o: Partial<ClaimedRun> = {}) =>
+      runText(ev(1, { kind: "run_finished", run: { kind, rereview: false, status: "completed", findings: 0, error: null, made, ...o } }));
+    expect(text("reply", 2)).toBe("2 reply drafts ready");
+    expect(text("reply", 0)).toBe("no reply needed");
+    expect(text("fix", 1)).toBe("1 fix ready");
+    expect(text("fix", 0)).toBe("no fix proposed");
+    expect(text("ask")).toBe("answer ready");
+    expect(text("discuss")).toBe("answer in your talk ready");
+    expect(text("describe")).toBe("description ready");
+    expect(text("reply", 1, { status: "incomplete", error: "Turn limit." })).toBe("1 reply draft ready, stopped early (Turn limit.)");
+    expect(text("ask", undefined, { status: "failed", error: "The usage limit is reached." })).toBe(
+      "answer failed (The usage limit is reached.)",
+    );
+    expect(text("fix", 0, { status: "failed" })).toBe("fix failed");
+  });
+
+  test("the end of a run whose PR the user looks at gives no note; the other events of that PR stay", () => {
+    const run = { kind: "ask", rereview: false, status: "completed", findings: 0, error: null } as const;
+    const events = [ev(1, { kind: "run_finished", run }), ev(1), ev(2, { kind: "run_failed", run })];
+    expect(unwatched(events, new Set([1])).map((e) => [(e as ClaimedEvent).pr, e.kind])).toEqual([
+      [1, "comment_new"],
+      [2, "run_failed"],
+    ]);
+    expect(unwatched(events, new Set())).toEqual(events);
+  });
+
+  test("a tab watches its PR only while it is visible and its window has the focus", () => {
+    const tab = (visibilityState: DocumentVisibilityState, focus: boolean) => watching({ visibilityState, hasFocus: () => focus });
+    expect([tab("visible", true), tab("visible", false), tab("hidden", false)]).toEqual([true, false, false]);
+  });
+
+  test("the offer: once, on a run that works for a minute, only while notifications are off and can still be asked", () => {
+    const off = { enabled: false, permission: "default", answered: false, oldest: 0 } as const;
+    expect(offerIn(off, OFFER_AFTER_MS)).toBe(0);
+    expect(offerIn(off, OFFER_AFTER_MS - 5)).toBe(5);
+    expect(offerIn({ ...off, permission: "granted" }, OFFER_AFTER_MS)).toBe(0);
+    for (const o of [
+      { enabled: true },
+      { answered: true },
+      { oldest: null },
+      { permission: "denied" },
+      { permission: "unsupported" },
+    ] as const)
+      expect(offerIn({ ...off, ...o }, OFFER_AFTER_MS)).toBeNull();
   });
 
   // docs/plans/judge-panel.md WP5.

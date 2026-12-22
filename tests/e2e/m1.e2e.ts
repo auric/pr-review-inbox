@@ -274,21 +274,25 @@ test("a review run end notifies with its result; a failed run says why; a click 
   await row(page, TITLE.a).click();
   await expect(detailTitle(page)).toHaveText(TITLE.a);
 
+  // A page that the user looks at gives no notification for its PR (run-notify.e2e.ts), so each run ends while another PR shows.
   await review();
-  await expect(runRow).toHaveAttribute("data-run-state", "done", { timeout: 60_000 });
+  await park(page);
+  await expect.poll(async () => (await runNotes()).length, { timeout: 60_000 }).toBe(1);
+  await row(page, TITLE.a).click();
+  await expect(runRow).toHaveAttribute("data-run-state", "done");
   const found = /(\d+) findings?/.exec((await page.locator("#runline").textContent()) ?? "")?.[1];
   const word = found === "1" ? "finding" : "findings";
   await expect.poll(runNotes).toEqual([{ title: TITLE.a, body: `${KEY}: review done, ${found} ${word}`, tag: KEY }]);
 
   await control("claude", { stream: "limit" });
   await review();
-  await expect(page.locator("#runline")).toContainText("Usage limit reached", { timeout: 60_000 });
-  await expect.poll(async () => (await runNotes()).length).toBe(2);
+  await park(page);
+  await expect.poll(async () => (await runNotes()).length, { timeout: 60_000 }).toBe(2);
   expect((await runNotes())[1]?.body).toMatch(/^PROJ1\/sample-repo-2 #1001: review failed \(.+\)$/);
 
-  await park(page);
   await page.evaluate(() => (window as unknown as Win).__notes.at(-1)?.click());
   await expect(detailTitle(page)).toHaveText(TITLE.a);
+  await expect(page.locator("#runline")).toContainText("Usage limit reached");
 });
 
 // docs/plans/judge-panel.md WP5. PR 1004: two reviewer comments (judge.e2e.ts).
@@ -334,12 +338,12 @@ test("a Judge comments chain notifies once at its end; a click opens the panel o
   const panel = page.getByRole("dialog", { name: "Judge comments" });
   await page.locator("#fix-btn").click();
   await panel.getByRole("button", { name: "Judge 2 comments" }).click();
+  await park(page);
   const judged = async () => (await notes(page)).filter((n) => n.body?.includes("comments judged"));
   await expect
     .poll(judged, { timeout: 60_000 })
     .toEqual([{ title: OWN, body: `${KEY}: comments judged, 1 fix is ready, 1 needs your decision`, tag: KEY }]);
 
-  await park(page);
   await expect(panel).toBeHidden();
   await page.evaluate(() => (window as unknown as Win).__notes.findLast((n) => n.body?.includes("comments judged"))?.click());
   await expect(detailTitle(page)).toHaveText(OWN);

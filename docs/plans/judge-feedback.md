@@ -173,4 +173,4 @@ Conflicts with WP2: jobs.ts (`launch` :3309 and the insert), dto.ts (`RunDto` :7
 
 Unverified: tree equality under `core.autocrlf` and clean filters (`undoStaged` compares the same way, fix-routes.ts:576-579); the UI entry of "Fix these too"; whether screen 1 lets the user tick a row that a commit fixed (model.ts:102 sets the default only); the quality of follow-up runs; how an e2e test holds a run open.
 
-Skipped: a follow-up through "Your session", feedback per edit, file attachments, a copy for fix commits made before FB2 (they get the refusal text of 4.3), and a WP5 notification at the end of a follow-up.
+Skipped: a follow-up through "Your session", feedback per edit, file attachments, a copy for fix commits made before FB2 (they get the refusal text of 4.3), and a WP5 notification at the end of a follow-up (built on 2026-12-22, ux-audit-2026-12-22.md finding 14).

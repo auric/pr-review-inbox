@@ -268,6 +268,9 @@ const posts = (it: ReviewItemDto) => {
   const p = replyOf(it);
   return it.body.trim() !== "" || !!p.resolve || !!p.resolveTick;
 };
+// A draft that waits for a decision, for "Check N drafts" and key 2 (docs/plans/ui-polish-design.md section 3). A "No reply needed" card
+// has no Accept and no Discard, so it does not wait.
+export const undecided = (it: ReviewItemDto) => it.status === "new" && (it.kind !== "reply" || posts(it));
 
 // P8: a session accept asks for a fix, also without a reply. On the own PR, a valid or partly valid judgement asks for one too.
 export function asksFix(it: ReviewItemDto, author: boolean): boolean {
@@ -296,7 +299,7 @@ function fromDraft(it: ReviewItemDto, nofix: FixWhy | null, author: boolean): Ba
   if (asksFix(it, author)) return { kind: "to-fix", label: "To fix" };
   if (p.judgement === "settled") return SETTLED;
   if (p.judgement === "unsettled" || p.judgement === "followup") return FOLLOWUP;
-  if (it.body.trim()) return { kind: "answered", label: "Answered" };
+  if (it.body.trim()) return { kind: "answered", label: "Reply drafted" };
   return p.resolve || p.resolveTick ? SETTLED : { kind: "settled", label: "No reply needed" };
 }
 

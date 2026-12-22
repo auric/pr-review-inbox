@@ -79,8 +79,8 @@ test("Draft replies: three your-turn threads get inline drafts, one needs no rep
   await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await expect(runRow(page, "reply")).toContainText("2 reply drafts, 1 thread needs no reply");
   // docs/plans/thread-outcome.md: each thread with an AI card gets one outcome line. A reviewer answers the point, so a valid
-  // judgement reads Answered. Every your-turn thread has a current draft now, so the button counts none.
-  await expect(thread(page, 1000101).locator("[data-outcome]")).toHaveText("Outcome: Answered");
+  // judgement reads Reply drafted. Every your-turn thread has a current draft now, so the button counts none.
+  await expect(thread(page, 1000101).locator("[data-outcome]")).toHaveText("Outcome: Reply drafted");
   await expect(thread(page, 1000103).locator("[data-outcome]")).toHaveText("Outcome: No reply needed");
   await expect(card(page, 1000101).locator("[data-origin]")).toHaveText("from the reply run");
   await expect(btn).toHaveAccessibleName("Draft replies");
@@ -550,7 +550,7 @@ test("the outcome line follows the reply and the fix; a Not valid reply next to 
   for (const id of [LOCK, LOOP]) await openThread(page, id);
   const lockLine = thread(page, LOCK).locator("[data-outcome]");
   // On my own PR a valid point is To fix. A not valid point is answered.
-  await expect(lockLine).toHaveText("Outcome: Answered");
+  await expect(lockLine).toHaveText("Outcome: Reply drafted");
   await expect(thread(page, LOOP).locator("[data-outcome]")).toHaveText("Outcome: To fix");
   await expect(thread(page, LOCK).locator("[data-conflict]")).toHaveCount(0);
 
@@ -588,7 +588,7 @@ test("the outcome line follows the reply and the fix; a Not valid reply next to 
   await expect(box).not.toBeChecked();
   await expect(note).toHaveCount(0);
   await expect(page.locator("[data-fixbar]")).toHaveCount(0);
-  await expect(lockLine).toHaveText("Outcome: Answered");
+  await expect(lockLine).toHaveText("Outcome: Reply drafted");
   await expect(page.locator(`#fx-${LOCK}`)).toBeFocused();
   await expect(page.locator("p[role='status'].sr-only")).toContainText("Unticked 1 edit. Apply leaves it out.");
 

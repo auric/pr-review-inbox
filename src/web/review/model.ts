@@ -1198,11 +1198,6 @@ export function aiReplyDraft(it: ReviewItemDto | undefined, newest: number): Rev
   return card.it.status === "new" || card.it.status === "accepted" ? card.it : null;
 }
 
-// A draft that waits for a decision, for "Check N drafts" and key 2 (docs/plans/ui-polish-design.md section 3). A "No reply needed" card
-// has no Accept and no Discard, so it does not wait.
-export const undecided = (it: ReviewItemDto) =>
-  it.status === "new" && (it.kind !== "reply" || replyCard(it, null, false)?.kind === "draft");
-
 // The Draft replies button (plan pr-view-v4 2.2). turns: the turn of each thread of the PR. your: the threads where it is your turn.
 // need: the count on the button, the threads whose outcome needs a reply (outcome.ts needsReply). The run takes only these threads.
 // why: the popover text when a click starts no run, null when it starts one. D12: the server refuses more than MAX_REPLY_THREADS

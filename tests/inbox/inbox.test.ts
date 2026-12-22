@@ -797,6 +797,88 @@ describe("PrRow.staleDrafts (thread-outcome.md section 11)", () => {
   });
 });
 
+// The page counts from the DTOs of three routes (useReview.tsx open). The row counts in SQL. Both must give one number.
+describe("PrRow.toCheck: the count of Check N drafts", () => {
+  test("it counts the open drafts of the Drafts list, the open questions, and the open reply drafts, without the folds", async () => {
+    const h = await setup();
+    const p = h.pr();
+    const run = (kind: string, o: { status?: string; volume?: string } = {}) =>
+      (
+        h.db
+          .query(`INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, summary_json)
+          VALUES ($p, $kind, 'general', '', $key, 'a', 'b', $status, 1, $summary) RETURNING id`)
+          .get({
+            p,
+            kind,
+            key: crypto.randomUUID(),
+            status: o.status ?? "completed",
+            summary: o.volume ? JSON.stringify({ volume: o.volume }) : null,
+          }) as { id: number }
+      ).id;
+    const item = (run: number, kind: string, payload: object, o: { status?: string; body?: string; thread?: number } = {}) =>
+      (
+        h.db
+          .query(`INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, $kind, $payload, $body, $status, $thread)
+          RETURNING id`)
+          .get({
+            run,
+            kind,
+            payload: JSON.stringify(payload),
+            body: o.body ?? "B",
+            status: o.status ?? "new",
+            thread: o.thread ?? null,
+          }) as { id: number }
+      ).id;
+    const row = async () => (await h.row(p))?.toCheck;
+    expect(await row()).toBe(0);
+
+    // An older review never counts, and a failed newer one does not hide the result.
+    item(run("review", { volume: "balanced" }), "finding", { severity: "blocker" });
+    const review = run("review", { volume: "balanced" });
+    run("review", { status: "failed" });
+    const first = item(review, "finding", { severity: "major" });
+    item(review, "finding", { severity: "minor" });
+    item(review, "question", { text: "?" });
+    // Not in the Drafts list: a fold, a refuted finding, unchanged code, a waiting new text, and handled drafts.
+    item(review, "finding", { severity: "nit" });
+    item(review, "finding", { severity: "major", discardedBy: "verify", verify: { verdict: "refuted" } });
+    item(review, "finding", { severity: "major", preexisting: true });
+    item(review, "finding", { severity: "major", revises: first });
+    item(review, "finding", { severity: "major" }, { status: "accepted" });
+    item(review, "question", { text: "?" }, { status: "discarded" });
+    expect(await row()).toBe(3);
+
+    // A later Ask, a talk, and a fix leave the count. The drafts that the user made from Explain and Ask join it, also as a nit.
+    run("fix");
+    const explain = run("explain");
+    item(explain, "question", { text: "?" });
+    item(explain, "finding", { severity: "nit", fromExplain: 0 });
+    const ask = run("ask");
+    item(ask, "finding", { severity: "nit", fromAsk: ask });
+    item(ask, "finding", { severity: "major" });
+    expect(await row()).toBe(6);
+
+    const reply = run("reply");
+    for (const t of [10, 20, 30, 40]) h.comment(p, t);
+    h.db.query("UPDATE comment SET thread_resolved = 1 WHERE pr = $p AND comment_id = 40").run({ p });
+    const draft = (thread: number, payload: object, body = "Thanks.", status = "new") =>
+      item(reply, "reply", { thread, replyTo: thread, ...payload }, { thread, body, status });
+    draft(10, {});
+    draft(20, { resolve: true }, "");
+    // "No reply needed" has no Accept. A resolved thread settles its proposal. A thread that is not on the page has no card.
+    draft(30, { action: "none" }, "");
+    draft(40, { origin: "resolve", recheck: { verdict: "outdated" }, resolve: true }, "");
+    draft(99, {});
+    expect(await row()).toBe(8);
+    expect((await h.json<PrDetail>(`/api/prs/${p}`)).body.pr.toCheck).toBe(8);
+
+    h.db.query("UPDATE review_item SET status = 'accepted' WHERE status = 'new' AND id <> $first").run({ first });
+    expect(await row()).toBe(1);
+    h.db.query("UPDATE review_item SET status = 'discarded' WHERE id = $first").run({ first });
+    expect(await row()).toBe(0);
+  });
+});
+
 describe("PrRow.rereview (web/review/model.ts rereviewState)", () => {
   test("it shows when the newest review run ended with a result and the source head moved since", async () => {
     const h = await setup();

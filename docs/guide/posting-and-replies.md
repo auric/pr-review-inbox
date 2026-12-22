@@ -106,7 +106,7 @@ When you post your own reply in a thread with a Claude draft, the ticked box "Al
 
 Each thread with a draft or a fix shows one outcome line on top:
 
-- Answered, To fix, Fix proposed, Fixed in X, Partly fixed in X, Already done, Won't fix, Needs your decision, Resolve proposed, or Settled.
+- Reply drafted, To fix, Fix proposed, Fixed in X, Partly fixed in X, Already done, Won't fix, Needs your decision, Resolve proposed, or Settled.
 
 Marks on the line:
 

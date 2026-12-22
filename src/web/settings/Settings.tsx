@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { CHECK_CHOICES, type PrRow, type SettingsDto } from "../../shared/dto";
 import type { SettingsSection } from "../lib/route";
 import { useForge, useMeta } from "../meta";
-import { notifyPermission } from "../notify";
+import { answerOffer, notifyPermission } from "../notify";
 import { useRunSlots } from "../review/data";
 import { RunnerNote } from "../review/RunnerNote";
 import { trackerOf } from "../review/tasks";
@@ -491,6 +491,7 @@ function Notifications({ settings }: { settings: SettingsDto }) {
   const on = settings.notifications && permission === "granted";
 
   async function toggle() {
+    answerOffer();
     let next = !on;
     if (next && permission !== "granted") {
       const p = permission === "default" ? await Notification.requestPermission() : permission;

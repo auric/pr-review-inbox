@@ -122,7 +122,7 @@ describe("AC-P2", () => {
     comment(111, ME, 3, { root: 110 }); // Waiting on them
     comment(120, ALEX, 4, { resolved: true }); // Resolved
     comment(130, ALEX, 5);
-    draft(130, 130); // Answered
+    draft(130, 130); // Reply drafted
     comment(140, ALEX, 6);
     draft(140, 140, { judgement: "valid" }); // To fix
     comment(150, ME, 7);
@@ -192,15 +192,15 @@ describe("AC-P2", () => {
       100: "Open",
       110: "Waiting on them",
       120: "Resolved",
-      130: "Answered",
+      130: "Reply drafted",
       140: "To fix",
       150: "Settled",
       160: "Won't fix: out of scope",
       170: "Fixed in ccccccc; Waiting for push",
-      180: "Answered; Out of date",
+      180: "Reply drafted; Out of date",
       190: "Already done",
       200: "Fix proposed",
-      210: "Answered; Revision waiting",
+      210: "Reply drafted; Revision waiting",
     });
   });
 });

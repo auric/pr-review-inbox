@@ -59,7 +59,7 @@ The batch buttons:
 - The bottom bar follows the same choices: "Apply N edits" leaves out the edits of a comment on Push back, on Reply only, without a choice, or out of date.
 - The bottom bar shows no Apply while the panel is open, because the panel has its own. Edits of findings and of your session also wait. Close the panel (Esc), and "Apply N edits" comes back.
 - Your choices stay when you switch to another pull request or reload the page. A new message from another person in a thread clears the choice of that thread.
-- "Accept K replies" accepts the reply drafts of the Push back and Reply only rows. They go to Ready to post.
+- "Accept K replies" accepts the reply drafts of the Push back and Reply only rows, and the "Fixed in" replies of your fix commits. They go to Ready to post. A "Fixed in" reply still posts only after you push its commit.
 
 Nothing posts from the panel. A reply posts only when you confirm the post, as every draft.
 
@@ -127,7 +127,7 @@ The fix card shows each message and its answer. A row of the panel shows the new
 - After a reload, "Send again" and "Change it anyway" send your text without the pasted output.
 - Sometimes the app has no exact copy of a commit that you did not push. Then it asks you to push the commit or undo it first.
 - The button does not show on a resolved thread, or on a row that is out of date.
-- A message about a fix gives no notification at its end.
+- A message about a fix gives a [notification](getting-started.md#notifications) at its end, as a fix does.
 
 ![A thread with its outcome line, the reply draft, and the fix card](../screenshots/fix-thread.webp)
 

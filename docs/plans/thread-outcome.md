@@ -36,7 +36,7 @@ Already landed: 0fe5659 keeps drafts that the user edited or accepted on AI runs
 | Outcome | Source |
 |---|---|
 | Open | No draft, no fix note, thread unresolved. |
-| Answered | A reply draft with a body, origin review, reply, or session, not a fix. |
+| Reply drafted | An open reply draft with a body that the app did not send yet, origin review, reply, or session, not a fix. |
 | To fix | Judgement valid or partly, or a session accept, and no fix run yet. |
 | Fix proposed | The newest fix note has fixed true and free edits. |
 | Fixed in X | A "Fixed in" draft. The commit holds every edit of the thread. The body keeps any answer and adds "Fixed in X: <what>". |
@@ -55,6 +55,8 @@ Markers on the outcome line:
 - Resolved since the draft: threadOpen true, and the thread is resolved now.
 - Waiting for push: the "Fixed in" commit is not on the PR yet.
 - Revision waiting: a revision of the open draft waits for Use revision or Keep mine (section 8).
+
+Words (user decision, 2026-12-22, ux-audit-2026-12-22.md finding 17): this outcome read "Answered" before, but the other person did not get the text yet. Only the label changed. The kind in the code stays "answered", and no badge, filter, or count reads it. After the post, the thread is Waiting on them. The State line of context/pr-context.md takes the new words too.
 
 ## 4. Writer priority
 

@@ -203,6 +203,11 @@ test("one click judges both reviewer comments and proposes the valid fix; Accept
   expect(git(path, ["rev-parse", "HEAD^"])).toBe(before);
   expect(git(path, ["diff", "--name-only", "HEAD^", "HEAD"])).toBe("src/cache/flush.ts");
   expect(git(path, ["status", "--porcelain"])).toBe("");
+  // ux-audit-2026-12-22.md finding 18: the "Fixed in" reply joins the batch button. Undo takes it away again.
+  await page.locator("#fix-btn").click();
+  await expect(row(page, LOCK)).toContainText("Fixed in");
+  await expect(sheet(page).getByRole("button", { name: "Accept 1 reply" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const card = page.locator(`#t-${LOCK} [data-fix]`);
   await card.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await cloneState(path)).head, { timeout: COMMIT_MS }).toBe(before);

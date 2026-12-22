@@ -58,6 +58,7 @@ const row = (o: Partial<PrRow>): PrRow => ({
   group: "quiet",
   yourTurn: 0,
   staleDrafts: 0,
+  toCheck: 0,
   cause: null,
   waitSince: null,
   seenAt: null,

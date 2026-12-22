@@ -8,7 +8,16 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CommentDto, DiscussTurnDto, FixDto, FixEditDto, JudgeChainDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
+import type {
+  CommentDto,
+  DiscussTurnDto,
+  FixCommitDto,
+  FixDto,
+  FixEditDto,
+  JudgeChainDto,
+  ReviewItemDto,
+  RunDto,
+} from "../../src/shared/dto";
 import type { FixNote, ReplyPayload } from "../../src/shared/review";
 import type { RunEvent } from "../../src/shared/run-log";
 import {
@@ -298,6 +307,59 @@ describe("the batch buttons", () => {
     const accepted = reply(14, { judgement: "question" }, { status: "accepted" });
     const rows = judgeRows({ threads, replies: [...replies.filter((r) => r.id !== 1014), accepted], fixes: undefined, chain: null }).rows;
     expect(judgeBatch(rows, new Map()).accept.map((d) => d.id)).toEqual([1011]);
+  });
+
+  // docs/plans/ux-audit-2026-12-22.md finding 18. fix-routes.ts: the "Fixed in" draft takes the place of the draft with the verdict.
+  describe("a fix commit", () => {
+    const commit = (edits: number[]) =>
+      ({ id: 5, state: "committed", mode: "clone", commit: "c".repeat(40), short: "ccccccc", edits }) as unknown as FixCommitDto;
+    const fixedIn = (thread: number, o: Partial<ReviewItemDto> = {}) =>
+      reply(
+        thread,
+        { judgement: null, origin: "fix", fix: { id: 5, commit: "c".repeat(40) } },
+        { run: 50, body: "Fixed in ccccccc.", ...o },
+      );
+    const at = (o: { edits?: FixEditDto[]; done?: number[]; drafts?: ReviewItemDto[] } = {}) =>
+      judgeRows({
+        threads,
+        replies: [fixedIn(10), fixedIn(12), fixedIn(15), ...replies.filter((r) => [1011, 1013].includes(r.id)), ...(o.drafts ?? [])].filter(
+          (r, i, all) => all.findLastIndex((x) => x.id === r.id) === i,
+        ),
+        fixes: [
+          fixRun(50, {
+            threads: [note(10), note(12), note(15)],
+            edits: o.edits ?? [edit(1, 10), edit(2, 12), edit(3, 15)],
+            commits: [commit(o.done ?? [1, 2, 3])],
+          }),
+        ],
+        chain: null,
+      }).rows;
+    const accepts = (rows: ReturnType<typeof at>) =>
+      judgeBatch(rows, new Map())
+        .accept.map((d) => d.id)
+        .sort();
+
+    test("keeps its rows on the screen, and Accept takes the Fixed in replies with the others", () => {
+      const rows = at();
+      expect(rows.find((r) => r.thread === 10)).toMatchObject({ outcome: "Fixed in ccccccc", choice: "fix", item: { state: "fixed" } });
+      expect(accepts(rows)).toEqual([1010, 1011, 1012, 1015]);
+      expect(verdictsText(judgeBatch(rows, new Map()), rows, new Map())).toContain("4 replies to accept");
+    });
+
+    test("an accepted or posted Fixed in reply keeps its row and leaves the count", () => {
+      const rows = at({ drafts: [fixedIn(10, { status: "accepted" }), fixedIn(12, { status: "posted" })] });
+      expect(rows.map((r) => r.thread)).toEqual(expect.arrayContaining([10, 12]));
+      expect(accepts(rows)).toEqual([1011, 1015]);
+    });
+
+    test("edits that no commit holds, a new message, and a draft of your own keep the row out", () => {
+      expect(accepts(at({ edits: [edit(1, 10), edit(2, 12), edit(3, 15), edit(4, 10)] }))).toEqual([1011, 1012, 1015]);
+      expect(accepts(at({ drafts: [reply(12, { fix: { id: 5, commit: "c".repeat(40) }, replyTo: 1 }, { run: 50 })] }))).toEqual([
+        1010, 1011, 1015,
+      ]);
+      // The "Fixed in" text waits as a revision of the edited draft, so you choose the text first.
+      expect(accepts(at({ drafts: [reply(15, { judgement: null }, { edited: true, revised: fixedIn(15) })] }))).toEqual([1010, 1011, 1012]);
+    });
   });
 });
 

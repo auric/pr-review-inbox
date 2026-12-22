@@ -112,20 +112,26 @@ Changes save by themselves. The connection forms have a Save button, because Sav
 - The app tracks each discussion per message: new comments, edits, replies, and deletions. Read state survives restarts.
 - A message counts as read when at least half of it stays on screen for about 1 second, or when you leave the pull request while it is on screen. A message that you only scroll past stays unread.
 - To mark a pull request unread, press `u` or use "Mark unread" in its More actions menu. Its newest message shows as new again. A pull request that is open when you mark it stays unread until you open it again.
+- A row says how many drafts wait for your decision, such as "36 drafts to check". The number is the one of "Check N drafts" in the pull request: new findings, questions, and reply drafts. Findings under More and Pre-existing do not count.
 - A row shows the task key once, above the title. Point at the title to read it in full.
 - My PRs lists the pull requests that you wrote.
 
 ### Notifications
 
+Notifications are off at first. When a run takes over a minute, the list offers once to turn them on. "No thanks" ends the offer for good. You can always change the switch in Settings, Inbox updates.
+
 The app notifies you once in these cases:
 
 - Someone replies to you or pushes new commits.
-- A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A run that you cancel gives no notification. A click on the notification of a finished review opens its findings.
+- A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A click on the notification of a finished review opens its findings.
+- Draft replies, a fix, an answer to your question, an answer in a talk, or a description is ready, or its run failed. On the pull request of a Jira task, the task tells you when the comments are sorted.
 - A Judge comments run ends with all its steps. You get one notification for the whole run, such as "comments judged, 3 fixes are ready, 2 need your decision". When you cancel the run, you get none. A click opens the panel on the verdicts.
 - The build of your own pull request fails or passes.
 - A Jira task needs you, for example for a question, red tests, a failed build, or comments on its pull request. The same reason notifies you once.
 - A task part is ready for its pull request.
 - The next app start stops a task that the app left in the middle of a step, for example after a crash.
+
+A run that you cancel gives no notification. A run gives none either while you look at its pull request: the tab is visible, and its window has the focus. When you work in another window, you get the notification.
 
 A click opens the pull request or the task.
 

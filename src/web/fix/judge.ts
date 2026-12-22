@@ -231,7 +231,7 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
     reason: judging ? null : (fromNote ? note?.reason : p?.reason) || null,
     proof,
     at,
-    choice: verdict === null && !declined && !told ? null : chosen,
+    choice: verdict === null && !declined && !fixed && !told ? null : chosen,
     stale: markers.includes("stale"),
     code: markers.includes("code"),
     draft: draft ?? null,
@@ -269,9 +269,9 @@ export function judgeRows(i: Input): { rows: JudgeRow[]; need: number[]; again: 
     const r = rowOf(t, drafts.get(t.id), i);
     if (needsVerdict(r)) need.push(t.id);
     if (judgeable(r)) again.push(t.id);
-    // The decline draft replaces the draft with the verdict, so a declined row stays by its Push back choice.
+    // The "Fixed in" draft and the decline draft replace the draft with the verdict, so a done row stays without a verdict.
     // A row with a conversation stays too: the new edits can replace a note without a verdict word.
-    if (r.verdict !== null || r.declined || r.judging || r.notJudged !== null || r.turns.length || OWN_STATES.includes(r.item.state))
+    if (r.verdict !== null || r.done || r.judging || r.notJudged !== null || r.turns.length || OWN_STATES.includes(r.item.state))
       rows.push(r);
   }
   return { rows, need, again };
@@ -310,8 +310,9 @@ export const tellAll = (rows: JudgeRow[]) =>
 
 // The batch buttons of the Verdicts screen. A row that is out of date, judging, reworking, or waits for your word on a new verdict joins none.
 // propose: Fix rows without a proposal. anyway: one of them refuses a fix, so the run is "Fix anyway" for all of them.
-// apply: Fix rows with free edits, also when the reply is accepted already or a commit holds a part of the fix. accept: the open drafts of Push back and Reply only rows. A push-back on a valid comment joins
-// only after "Don't fix" made its "Won't fix" draft.
+// apply: Fix rows with free edits, also when the reply is accepted already or a commit holds a part of the fix. accept: the open drafts of
+// Push back and Reply only rows, and the "Fixed in" drafts. A push-back on a valid comment joins only after "Don't fix" made its "Won't fix"
+// draft. An accepted "Fixed in" draft still posts only after the push (outbox.ts fixCheck).
 export type Batch = { propose: number[]; anyway: boolean; apply: number[]; accept: ReviewItemDto[] };
 export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice | null>): Batch {
   const out: Batch = { propose: [], anyway: false, apply: [], accept: [] };
@@ -327,7 +328,8 @@ export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice |
         // Fix on a refused verdict is "Fix anyway" for all such rows in one run (section 3, Overrides).
         out.propose.push(r.thread);
         out.anyway = true;
-      }
+      } else if (at.state === "fixed" && r.draft?.status === "new" && !r.draft.revised && (r.draft.payload as ReplyPayload).fix)
+        out.accept.push(r.draft);
     } else if (!needsReason(r, c) && r.draft?.status === "new" && rowNext(at, { kind: "accept" })) out.accept.push(r.draft);
   }
   return out;

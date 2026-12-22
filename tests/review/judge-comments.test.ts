@@ -596,6 +596,93 @@ describe("the notification of the chain end", () => {
   );
 });
 
+// docs/plans/ux-audit-2026-12-22.md finding 14.
+describe("the notification of a run end outside a chain", () => {
+  const FIX_301 = {
+    summary: "One fix.",
+    threads: [{ thread: 301, fixed: true, reason: "Raise the limit.", proof: null }],
+    edits: [{ thread: 301, path: "src/judge.ts", old: "export const limit = 10;\n", new: "export const limit = 20;\n" }],
+    coverage: NO_COVERAGE,
+  };
+  const none = { ...reply(201, { judgement: null }), action: "none", body: "" };
+
+  test(
+    "Draft replies, Fix, Ask, and Write description give one event each; the claim counts the drafts to check and the fixed comments",
+    async () => {
+      const h = await setup();
+      h.scenario({ replies: replies([reply(101, { judgement: "invalid" }), none]), fix: FIX_301 });
+      const starts: [string, unknown][] = [
+        ["reply-run", { threads: [101, 201] }],
+        ["fix-run", { threads: [301] }],
+        ["ask", { question: "Why 10?" }],
+        ["describe", {}],
+      ];
+      for (const [path, body] of starts) {
+        expect((await h.json(`/api/prs/${h.own}/${path}`, { body })).status).toBe(202);
+        await h.review.wait();
+      }
+      const got = await h.claim();
+      expect(got.map((e) => [e.kind, e.run?.kind, e.run?.status, e.run?.made])).toEqual([
+        ["run_finished", "reply", "completed", 1],
+        ["run_finished", "fix", "completed", 1],
+        ["run_finished", "ask", "completed", undefined],
+        ["run_finished", "describe", "completed", undefined],
+      ]);
+      expect(await h.claim()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "a run that the user cancels gives no event; a failed one gives run_failed",
+    async () => {
+      const h = await setup();
+      h.scenario({ hang: true });
+      const r = await h.json<RunDto>(`/api/prs/${h.own}/ask`, { body: { question: "Why 10?" } });
+      expect(await waitFor(() => h.runCalls().length === 1)).toBe(true);
+      expect((await h.json(`/api/runs/${r.body.id}/cancel`, { method: "POST" })).status).toBe(202);
+      await h.review.wait();
+      expect(h.events()).toEqual([]);
+
+      h.scenario({ seq: { describe: [{ fixture: h.limited, exitCode: 1 }] } });
+      const again = await h.json<RunDto>(`/api/prs/${h.own}/describe`, { body: {} });
+      await h.review.wait();
+      expect(h.events()).toEqual([{ kind: "run_failed", ref: String(again.body.id) }]);
+    },
+    SLOW,
+  );
+
+  test(
+    "Draft replies on the PR of a live task gives no event of its own, because the task tells of the sorted comments; a failed run does",
+    async () => {
+      const h = await setup();
+      const { id: task } = h.db
+        .query(
+          `INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, created_at, updated_at)
+          VALUES ('PROJ', 'repo', 'ABC-1', 'T', 'implementing', 'small', 'main', 'plans/ABC-1/', 1, 1) RETURNING id`,
+        )
+        .get() as { id: number };
+      h.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, state, adopted, created_at, updated_at)
+          VALUES ($task, 1, 'part', 'T', 'feature', 'main', $pr, 'pr_open', 0, 1, 1)`,
+        )
+        .run({ task, pr: h.own });
+      h.scenario({ replies: replies([reply(101, { judgement: "invalid" })]) });
+      expect((await h.json(`/api/prs/${h.own}/reply-run`, { body: { threads: [101] } })).status).toBe(202);
+      await h.review.wait();
+      expect((await h.drafts()).length).toBe(1);
+      expect(h.events()).toEqual([]);
+
+      h.scenario({ seq: { reply: [{ fixture: h.limited, exitCode: 1 }] } });
+      const r = await h.json<RunDto>(`/api/prs/${h.own}/reply-run`, { body: { threads: [201] } });
+      await h.review.wait();
+      expect(h.events()).toEqual([{ kind: "run_failed", ref: String(r.body.id) }]);
+    },
+    SLOW,
+  );
+});
+
 describe("the hidden switch judge-proof", () => {
   test(
     "on: the new words, the proof check, and the independence lines; the run records the variant; a context cite never proves",

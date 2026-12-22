@@ -376,8 +376,8 @@ const MAIN_ENTRY = join(import.meta.dir, "..", "main.ts");
 // The skills folder of an implement run, from its cwd. writeContext (src/server/tasks/implement.ts) writes context/ again before each step.
 const IMPLEMENT_SKILLS = "context/skills";
 type UserStdio = Extract<UserMcpEntry, { type: "stdio" }>;
-// The notification of a review, re-review, or explain run end, or of a Judge comments chain end with the judge run as ref. One tab claims
-// it (src/web/notify.ts). A cancelled run or chain gives none.
+// The notification of a run end of NOTED, or of a Judge comments chain end with the judge run as ref. One tab claims it
+// (src/web/notify.ts). A cancelled run or chain gives none.
 const RUN_NOTE = "INSERT INTO event (pr, kind, ref, created_at) VALUES ($pr, $kind, $ref, $now) ON CONFLICT DO NOTHING";
 // docs/plans/judge-comments.md section 5: the copy of the chain record on the summary of its judge run. A failed judge run has no summary
 // and no copy. src/web/fix/judge.ts reads the copy until judge-panel.md WP3.
@@ -403,8 +403,15 @@ function notJudgedReason(step: JudgeStep, event: ChainEvent, e: Ending): string 
   return `${who} failed (${e.kind ?? "process"}).`;
 }
 const RELATED_OF = "SELECT related_json FROM review_run WHERE id = $id";
-const runNoted = (j: { kind: RunKind; cancelled?: boolean }, e: Ending) =>
-  (j.kind === "review" || j.kind === "explain") && e.status !== "cancelled" && !j.cancelled;
+const NOTED: ReadonlySet<RunKind> = new Set(["review", "explain", "reply", "fix", "ask", "discuss", "describe"]);
+// A chain step gives none: advance tells of the chain. A reply run on the PR of a live task gives none when it ends with a result: the task
+// tells of its sorted comments (src/server/tasks/notify.ts).
+const runNoted = (j: Job, e: Ending) =>
+  NOTED.has(j.kind) &&
+  !j.chain &&
+  e.status !== "cancelled" &&
+  !j.cancelled &&
+  !(j.kind === "reply" && e.result && liveTaskPart(j.db, j.pr));
 // The stdin lines of an implement run about the git MCP server and the trust of every MCP tool result.
 export const IMPLEMENT_MCP_LINES = [
   `The ${GIT_SERVER} MCP tools read the git history of the main repository. HEAD is the commit before this step. BASE is the base commit of the task. They do not show the changes of this step.`,
@@ -1045,7 +1052,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
   }
 
   // One transaction for the run, its log, and its items. Returns false when restart recovery ended the run first.
-  function end(j: Job, e: Ending): boolean {
+  function end(j: Job, e: Ending, noted: boolean): boolean {
     const o = e.outcome;
     const rk = j.recheck;
     // docs/plans/review-v2/recheck-findings.md section 6.10: the usage of the re-check phase joins every ending.
@@ -1086,7 +1093,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       });
       // Restart recovery can end the row first. Then no item goes in.
       if (!done.changes) return false;
-      if (runNoted(j, e))
+      if (noted)
         j.db
           .query(RUN_NOTE)
           .run({ pr: j.pr, kind: e.status === "completed" ? "run_finished" : "run_failed", ref: String(j.id), now: now() });
@@ -2679,8 +2686,9 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     active.delete(j);
     let ended = false;
     try {
-      ended = end(j, e);
-      if (ended && runNoted(j, e)) live.broadcast("events", { count: 1 });
+      const noted = runNoted(j, e);
+      ended = end(j, e, noted);
+      if (ended && noted) live.broadcast("events", { count: 1 });
     } catch (e2) {
       // The settings changed and closed this database. The next open marks the run failed.
       log(`Could not end review run ${j.id}: ${(e2 as Error).message}`);

@@ -47,16 +47,32 @@ function judgeText(r: ClaimedRun, why: string): string {
     .join(", ");
 }
 
+// The other run kinds: what a run made, and its name in a failure.
+const MADE: Record<Exclude<ClaimedRun["kind"], "review" | "judge">, { name: string; ready: (n: number) => string }> = {
+  explain: { name: "explanation", ready: () => "explanation ready" },
+  reply: { name: "reply drafts", ready: (n) => (n ? `${plural(n, "reply draft")} ready` : "no reply needed") },
+  fix: { name: "fix", ready: (n) => (n ? `${plural(n, "fix", "fixes")} ready` : "no fix proposed") },
+  ask: { name: "answer", ready: () => "answer ready" },
+  discuss: { name: "answer in your talk", ready: () => "answer in your talk ready" },
+  describe: { name: "description", ready: () => "description ready" },
+};
+
 // The result of one run in plain words. A run row that is gone gives a short text.
 export function runText(e: ClaimedEvent): string {
   const r = e.run;
   if (!r) return e.kind === "run_finished" ? "run done" : "run failed";
-  const name = r.kind === "explain" ? "explanation" : r.rereview ? "re-review" : "review";
-  const found = r.findings ? plural(r.findings, "finding") : "no findings";
   const why = r.error ? ` (${reason(r.error)})` : "";
   if (r.kind === "judge") return judgeText(r, why);
-  if (r.status === "completed") return r.kind === "explain" ? "explanation ready" : `${name} done, ${found}`;
-  if (r.status === "incomplete") return r.kind === "explain" ? `explanation incomplete${why}` : `${name} incomplete, ${found}${why}`;
+  if (r.kind !== "review") {
+    const { name, ready } = MADE[r.kind];
+    if (r.status === "completed") return ready(r.made ?? 0);
+    if (r.status === "incomplete") return r.made ? `${ready(r.made)}, stopped early${why}` : `${name} incomplete${why}`;
+    return `${name} failed${why}`;
+  }
+  const name = r.rereview ? "re-review" : "review";
+  const found = r.findings ? plural(r.findings, "finding") : "no findings";
+  if (r.status === "completed") return `${name} done, ${found}`;
+  if (r.status === "incomplete") return `${name} incomplete, ${found}${why}`;
   return `${name} failed${why}`;
 }
 
@@ -103,6 +119,76 @@ export function planNotes(claimed: Claimed[], first: boolean): Note[] {
 export const notifyPermission = (): NotificationPermission | "unsupported" =>
   typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 
+// docs/plans/ux-audit-2026-12-22.md finding 14: a run that works for this time is long, so the app offers notifications once.
+export const OFFER_AFTER_MS = 60_000;
+export const OFFER_KEY = "rl:notify-offer";
+
+export function offerAnswered(): boolean {
+  try {
+    return localStorage.getItem(OFFER_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function answerOffer() {
+  try {
+    localStorage.setItem(OFFER_KEY, "answered");
+  } catch {}
+}
+
+// The time until the offer shows, or null for no offer. oldest: the start of the oldest running run.
+export function offerIn(
+  o: { enabled: boolean; permission: ReturnType<typeof notifyPermission>; answered: boolean; oldest: number | null },
+  now: number,
+): number | null {
+  if (o.enabled || o.answered || o.oldest === null || o.permission === "denied" || o.permission === "unsupported") return null;
+  return Math.max(0, o.oldest + OFFER_AFTER_MS - now);
+}
+
+// A visible page on a second screen has no focus while the user works elsewhere. The focus in an iframe of the page counts.
+export const watching = (d: Pick<Document, "visibilityState" | "hasFocus">) => d.visibilityState === "visible" && d.hasFocus();
+
+// Another tab can claim the event, so the tab that the user looks at holds a shared Web Lock for the PR that it shows.
+const WATCH = "rl-watch-";
+
+export function useWatched(pr: number | null) {
+  useEffect(() => {
+    if (pr === null || !navigator.locks) return;
+    let release: (() => void) | null = null;
+    const sync = () => {
+      const on = watching(document);
+      if (on === !!release) return;
+      release?.();
+      release = null;
+      if (!on) return;
+      const held = new Promise<void>((done) => {
+        release = done;
+      });
+      navigator.locks.request(WATCH + pr, { mode: "shared" }, () => held).catch(() => {});
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    addEventListener("focus", sync);
+    addEventListener("blur", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      removeEventListener("focus", sync);
+      removeEventListener("blur", sync);
+      release?.();
+    };
+  }, [pr]);
+}
+
+async function watchedPrs(): Promise<Set<number>> {
+  const held = (await navigator.locks?.query().catch(() => null))?.held ?? [];
+  return new Set(held.flatMap((l) => (l.name?.startsWith(WATCH) ? [Number(l.name.slice(WATCH.length))] : [])));
+}
+
+// The user sees the end of a run on the page of its PR, so that event gives no note.
+export const unwatched = (claimed: Claimed[], watched: ReadonlySet<number>): Claimed[] =>
+  claimed.filter((e) => "task" in e || !isRun(e.kind) || !watched.has(e.pr));
+
 // Claims once on load and on each `events` message, also with notifications off, so no backlog floods later.
 // ready: the settings are loaded and hold a base URL. An unconfigured server refuses the claim, and the next claim would count as the first.
 export function useClaims(claim: () => Promise<Claimed[]>, ready: boolean, enabled: boolean, onOpen: (note: Note) => void) {
@@ -114,7 +200,7 @@ export function useClaims(claim: () => Promise<Claimed[]>, ready: boolean, enabl
     const run = async () => {
       let events: Claimed[];
       try {
-        events = await latest.current.claim();
+        events = unwatched(await latest.current.claim(), await watchedPrs());
       } catch {
         return;
       }

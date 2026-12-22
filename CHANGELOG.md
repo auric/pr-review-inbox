@@ -3,6 +3,11 @@
 ## Unreleased
 
 - Review profiles: "Show low-confidence findings" is now on by default. At the "Balanced" volume, a low-confidence finding above nit shows in Drafts at minor, not in the fold "More". The shipped Review profile gets it also when you changed other fields, and each new profile has it. Your own profiles keep their setting. Older versions did not record that you turned it off again, so turn it off once more if you do not want it.
+- Inbox: a row says how many drafts wait for your decision, such as "36 drafts to check". The number is the one of "Check N drafts" in the pull request, and it goes away when you handled all drafts.
+- Judge comments: "Accept N replies" now accepts the "Fixed in" replies too. A reply whose commit is not on the pull request still waits for the push.
+- Notifications: the end of Draft replies, Fix, Ask, a talk about a finding, and Write description now notifies you too. You get none for a run that you cancel, or while you look at its pull request.
+- Notifications: on your first run that takes over a minute, the list offers to turn notifications on. "No thanks" ends the offer for good.
+- Threads: a thread with a reply that you did not post yet says "Reply drafted" and not "Answered".
 - Judge comments: "Ask Claude about this" under each judged comment opens a talk about its verdict, with Log and Cancel. When Claude proposes a new verdict, you see the old and the new verdict and reply, and you pick "Use this verdict" or "Keep mine".
 - Build a Jira task: on the pull request of a task, one click on "Judge comments" now opens the task at the right part and starts the sort of the comments. When the task cannot sort now, the button is "Comments in the task · N", and it only opens the task.
 - Build a Jira task: when comments wait and you cannot sort them yet, a line under the status now says how many wait and what comes first. It also names comments that arrive after a sort, and comments on another part.

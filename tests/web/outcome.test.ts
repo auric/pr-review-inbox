@@ -121,13 +121,13 @@ describe("outcome", () => {
     expect(of({ newest: null }).needsReply).toBe(false);
   });
 
-  test("a reply draft states Answered, To fix, Settled, Follow-up asked, or No reply needed", () => {
-    expect(line({ draft: reply() })).toBe("Answered");
-    expect(line({ draft: reply({ judgement: "invalid" }) })).toBe("Answered");
+  test("a reply draft states Reply drafted, To fix, Settled, Follow-up asked, or No reply needed", () => {
+    expect(line({ draft: reply() })).toBe("Reply drafted");
+    expect(line({ draft: reply({ judgement: "invalid" }) })).toBe("Reply drafted");
     expect(line({ draft: reply({ judgement: "valid" }) })).toBe("To fix");
     expect(line({ draft: reply({ judgement: "partly" }) })).toBe("To fix");
     // Only the own PR can fix: a reviewer answers the point.
-    expect(line({ draft: reply({ judgement: "valid" }), author: false })).toBe("Answered");
+    expect(line({ draft: reply({ judgement: "valid" }), author: false })).toBe("Reply drafted");
     expect(line({ draft: reply({ judgement: "settled" }) })).toBe("Settled");
     expect(line({ draft: reply({ judgement: "unsettled" }) })).toBe("Follow-up asked");
     expect(line({ draft: reply({ judgement: "followup" }) })).toBe("Follow-up asked");
@@ -378,7 +378,7 @@ describe("writer priority", () => {
           [2, false],
         ]),
       }),
-    ).toBe("Answered");
+    ).toBe("Reply drafted");
     expect(line({ draft, fixes: [proposal], ticks: new Map([[1, false]]) })).toBe("Fix proposed");
     // Without a draft the proposal stays the outcome.
     expect(
@@ -396,7 +396,7 @@ describe("writer priority", () => {
     expect(line({ turn: "resolved", fixes: [proposal] })).toBe("Resolved");
     expect(line({ draft: reply({}, { status: "discarded" }), turn: "resolved", fixes: [proposal] })).toBe("Resolved");
     expect(line({ draft: reply(), turn: "resolved", fixes: [proposal] })).toBe("Fix proposed");
-    expect(line({ draft: reply({ threadOpen: true }), turn: "resolved" })).toBe("Answered");
+    expect(line({ draft: reply({ threadOpen: true }), turn: "resolved" })).toBe("Reply drafted");
   });
 });
 
@@ -433,7 +433,7 @@ describe("the reply count of Draft replies", () => {
     expect(of({ draft: reply({}, { status: "accepted", revised: rev }), newest: NEWEST + 1 }).markers).toEqual(["stale", "revision"]);
     expect(of({ draft: reply({}, { status: "accepted", revised: rev }) }).markers).toEqual(["revision"]);
     expect(of({ draft: reply({}, { status: "accepted" }) }).markers).toEqual([]);
-    expect(line({ draft: reply({}, { status: "accepted", revised: rev }) })).toBe("Answered");
+    expect(line({ draft: reply({}, { status: "accepted", revised: rev }) })).toBe("Reply drafted");
   });
 });
 
