@@ -48,7 +48,12 @@ const item = (p: Partial<ReplyPayload> = {}, o: Partial<ReviewItemDto> = {}): Re
   edited: false,
   ...o,
 });
-const ctx = { meta: { runner: { name: "Claude Code", short: "Claude" } }, author: false, triage: {} } as unknown as ReplyCtx;
+const ctx = {
+  meta: { runner: { name: "Claude Code", short: "Claude" } },
+  author: false,
+  triage: {},
+  hints: createHints(),
+} as unknown as ReplyCtx;
 const html = (it: ReviewItemDto) =>
   renderToStaticMarkup(
     <ReplyDraftCard
@@ -91,6 +96,24 @@ test("a proposal that you accepted, ticked, or edited keeps the old controls; Ke
   const kept = html(item({ discardedBy: "user" }, { status: "discarded" }));
   expect(words(kept)).toContain("You kept this thread open");
   expect(buttons(kept)).toEqual(["Restore"]);
+});
+
+// docs/plans/review-v2/verdict-talk.md section 3: the words of a waiting verdict from a talk.
+test("a waiting verdict of a talk says Use this verdict, and another revision says Use revision", () => {
+  const plain = { resolve: undefined, resolveTick: undefined, recheck: undefined };
+  const rev = (p: Partial<ReplyPayload>) => item({ ...plain, revises: 7, ...p }, { id: 8, body: "It is right." });
+  const card = (r: ReviewItemDto) => html(item({ ...plain, origin: "user" }, { body: "It is wrong.", status: "accepted", revised: r }));
+  const talk = card(rev({ origin: "discuss", judgement: "valid" }));
+  expect(buttons(talk).slice(-2)).toEqual(["Use this verdict", "Keep mine"]);
+  expect(words(talk)).toContain("Claude proposes the verdict Valid");
+  expect(words(talk)).toContain("Use this verdict changes the verdict and makes the new text your draft, not accepted.");
+  expect(words(talk)).not.toContain("Use revision");
+  // The reply of a talk about a posted finding has no verdict.
+  for (const p of [{ origin: "discuss" }, { origin: "fix", judgement: "valid" }] as Partial<ReplyPayload>[]) {
+    const other = card(rev(p));
+    expect(buttons(other).slice(-2)).toEqual(["Use revision", "Keep mine"]);
+    expect(words(other)).toContain("Claude revised your reply");
+  }
 });
 
 test("the excerpt says that its code is old when the re-check found the code gone, also on an anchor that reads as current", () => {

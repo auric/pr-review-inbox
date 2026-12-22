@@ -19,10 +19,12 @@ if (stub) delete g.document;
 console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
 
 type Thread = PartCommentsDto["groups"][number]["threads"][number];
-const draftOf = (body: string) => ({ body, status: "new" }) as ReviewItemDto;
+const draftOf = (body: string, o: object = {}) => ({ id: 9, revision: 0, body, status: "new", payload: {}, ...o }) as ReviewItemDto;
 const OLD: Thread = {
   thread: 101,
+  last: 101,
   state: "choose",
+  post: null,
   back: null,
   backReason: null,
   objection: null,
@@ -41,19 +43,30 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   project: "PROJ",
   repo,
   prId: 7,
+  head: null,
   sort: null,
-  accepted: 0,
   fresh: [],
   groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
 const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}) =>
   renderToStaticMarkup(
-    <CommentGroups of={c} named={named} runner="Claude" picks={picks} onPick={() => {}} onDraft={() => {}} disabled={false} />,
+    <CommentGroups
+      of={c}
+      named={named}
+      runner="Claude"
+      picks={picks}
+      onPick={() => {}}
+      onDraft={() => {}}
+      onAct={async () => {}}
+      disabled={false}
+    />,
   );
+const buttonsOf = (o: Partial<Thread>, picks: CommentPicks = {}) =>
+  [...markup(of(5, "app", o), false, picks).matchAll(/<button.*?<\/button>/gs)].map((m) => m[0].replace(/<[^>]*>/g, ""));
 // The text of the row without its tags.
 const text = (o: Partial<Thread>) =>
   markup(of(5, "app", o), false)
-    .replace(/^.*<li data-thread="101"/s, "<li")
+    .replace(/^.*<li id="comment-row-5-101"/s, "<li")
     .replace(/<[^>]+>/g, "|")
     .replace(/\|+/g, "|");
 
@@ -102,19 +115,23 @@ describe("the sorted PR comments of a task part", () => {
   });
 
   test("an old reply without the fields shows its place, its word, and its text only", () => {
-    expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|Reply draft:|A reply.|");
-    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|Reply draft:|A reply.|");
-    expect(text({})).toBe("|src/a.ts:3|Reply draft:|A reply.|");
+    expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|Reply draft:|A reply.|Edit|Discard|");
+    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|Reply draft:|A reply.|Edit|Discard|");
+    expect(text({})).toBe("|src/a.ts:3|Reply draft:|A reply.|Edit|Discard|");
   });
 
-  // The user picks Fix, Push back, or Reply only for the comment, so the comment comes before the draft. Its text is no markup.
+  // The user picks Fix or Reply for the comment, so the comment comes before the draft. Its text is no markup.
   test("the author and the comment come first, and the draft of the run has its label", () => {
     const comment = { author: "Alex Smith", text: "Rename <b>it</b>." };
-    expect(text({ comment, verdict: "valid" })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|");
-    expect(text({ comment, draft: draftOf("") })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|");
+    expect(text({ comment, verdict: "valid" })).toBe(
+      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|Edit|Discard|",
+    );
+    expect(text({ comment, draft: draftOf("") })).toBe(
+      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Reply draft:|No reply text.|Edit|Discard|",
+    );
   });
 
-  test("a thread that came back says why, and a final reply is no group", () => {
+  test("a thread that came back says why", () => {
     const comment = { author: "Alex Smith", text: "Rename it." };
     expect(text({ comment, state: "again" })).toContain("|Rename it.|Alex Smith wrote again after this draft.|");
     expect(text({ back: "no-change" })).toContain("|The last run changed no file.|");
@@ -130,7 +147,66 @@ describe("the sorted PR comments of a task part", () => {
       expect(html).toContain("A reply.");
     }
     expect(markup(of(5, "app", { back: "stopped" }), false)).toContain('aria-pressed="true"');
-    for (const state of ["ready", "claude"] as const) expect(text({ state })).not.toContain("A reply.");
+  });
+
+  // task-comments.md section 3.1: what the user can do with each row without the PR view.
+  test("each state has its own controls", () => {
+    expect(buttonsOf({ judgement: "valid" })).toEqual(["Fix", "Reply", "Edit", "Discard"]);
+    expect(buttonsOf({ state: "again" })).toEqual(["Fix", "Reply", "Edit", "Discard"]);
+    expect(buttonsOf({ state: "ready" })).toEqual(["Edit", "Discard"]);
+    expect(text({ state: "ready" })).toBe("|src/a.ts:3|Final reply:|A reply.|Edit|Discard|");
+    expect(text({ state: "ready", draft: draftOf("A reply.", { payload: { resolveTick: true } }) })).toContain(
+      "|A reply.|Resolves the thread after the post.|",
+    );
+    expect(text({ state: "ready", draft: draftOf("", { payload: { resolveTick: true } }) })).toContain(
+      "|Resolves the thread without a reply.|",
+    );
+    expect(text({ state: "claude" })).toBe("|src/a.ts:3|The reply comes with the commit.|");
+    const gone = (discardedBy: string) =>
+      ({ state: "none", draft: draftOf("A reply.", { status: "discarded", payload: { discardedBy } }) }) as const;
+    expect(text(gone("user"))).toBe("|src/a.ts:3|You discarded the reply.|Restore|");
+    expect(text(gone("ai"))).toBe("|src/a.ts:3|Claude found that no reply is needed.|Restore|");
+  });
+
+  test("a post on its way and a failed post show the text that posts, and only a failed one can go back to the draft", () => {
+    const post = { id: 4, body: "Posted text.", error: "HTTP 500", unknown: false };
+    expect(text({ state: "posting", post: { ...post, error: null } })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|The reply is on its way.|",
+    );
+    expect(text({ state: "failed", post })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|This reply did not go out: HTTP 500|Back to the draft|",
+    );
+    // A second draft could post twice, so an unknown post only goes on through its check.
+    expect(text({ state: "failed", post: { ...post, unknown: true } })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|The app does not know if this reply went out. The next post checks that first.|",
+    );
+  });
+
+  test("a post that cannot go again says why, and a failed resolve says that the reply went out", () => {
+    const post = { id: 4, body: "Posted text.", error: "HTTP 500.", unknown: false };
+    expect(text({ state: "late", post })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|This reply did not go out: HTTP 500. The thread has a newer message, so the reply cannot post.|Back to the draft|",
+    );
+    expect(text({ state: "late", post: { ...post, unknown: true } })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|The app does not know if this reply went out. “Back to the draft” checks that first.|Back to the draft|",
+    );
+    expect(text({ state: "unresolved", post })).toBe(
+      "|src/a.ts:3|Final reply:|Posted text.|The reply went out. Only the resolve of the thread failed: HTTP 500.|Resolve again|",
+    );
+    expect(text({ state: "unresolved", post: { ...post, body: "" } })).toBe(
+      "|src/a.ts:3|The resolve of the thread failed: HTTP 500.|Resolve again|",
+    );
+    // The server moves only a text to the newest message, so an edit would fail.
+    const tick = draftOf("", { payload: { resolveTick: true } });
+    expect(text({ state: "again", draft: tick })).toContain("|No reply text. Discard it, then sort the comment again.|Discard|");
+  });
+
+  test("a waiting revision hides the choice and offers its text", () => {
+    const revised = { ...draftOf("Another reply."), id: 10, payload: { reason: "New proof.", revises: 9 } } as unknown as ReviewItemDto;
+    const draft = { ...draftOf("A reply."), revised };
+    expect(buttonsOf({ state: "decide", draft })).toEqual(["Use revision", "Keep mine"]);
+    const talk = { ...revised, payload: { ...revised.payload, origin: "discuss", judgement: "valid" } } as unknown as ReviewItemDto;
+    expect(buttonsOf({ state: "decide", draft: { ...draft, revised: talk } })).toEqual(["Use this verdict", "Keep mine"]);
   });
 
   // verdict-talk.md section 3: the page says before the send what Fix changes.
@@ -158,8 +234,7 @@ describe("the sorted PR comments of a task part", () => {
       backReason: "Another module needs it.",
       objection: { cite: "src/b.ts:4", quote: "use(name);", found: true },
     } as const;
-    const buttons = (o: Partial<Thread>, picks: CommentPicks = {}) =>
-      [...markup(of(5, "app", { ...back, ...o }), false, picks).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
+    const buttons = (o: Partial<Thread>, picks: CommentPicks = {}) => buttonsOf({ ...back, ...o }, picks);
     const row = text({ ...back, judgement: "invalid" });
     expect(row).toContain("|Claude found a reason against this fix: Another module needs it.|");
     expect(row).toContain("|src/b.ts:4: “use(name);”|");
@@ -167,7 +242,7 @@ describe("the sorted PR comments of a task part", () => {
     expect(row).toContain("|Reply draft:|A reply.|");
     expect(text({ ...back, objection: { ...back.objection, found: false } })).toContain("“use(name);”|Quote not found|");
     expect(text({ ...back, objection: { cite: "", quote: "", found: false } })).toContain("|No place given|Quote not found|");
-    expect(buttons({ judgement: "invalid" })).toEqual(["Fix anyway", "Use the reply"]);
+    expect(buttons({ judgement: "invalid" })).toEqual(["Fix anyway", "Use the reply", "Edit", "Discard"]);
     expect(buttons({ judgement: "valid" })).toEqual(["Fix anyway", "Draft reply"]);
     expect(buttons({ judgement: "invalid", draft: draftOf("") })).toEqual(["Fix anyway", "Draft reply"]);
     expect(text({ ...back, judgement: "valid" })).not.toContain("A reply.");

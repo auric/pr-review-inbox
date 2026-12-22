@@ -68,9 +68,17 @@ export async function taskRepoSet(root: string, fake: FakeBitbucket, project: st
     return merge;
   }
 
+  // The remote of this repository refuses each push from now on. null: both take a push again.
+  async function denyPush(name: "app" | "lib" | null) {
+    for (const [n, r] of Object.entries({ app, lib }))
+      if (n === name) await r.g(["config", "receive.hideRefs", "refs/heads/"]);
+      else await r.g(["config", "--unset-all", "receive.hideRefs"]).catch(() => "");
+  }
+
   // The task branches go, main of each remote is back at its first commit, and the PRs of the fake go.
   async function reset() {
     flags.refuse = false;
+    await denyPush(null);
     for (const f of Object.values(forges)) {
       f.prs.clear();
       f.writes.length = 0;
@@ -82,5 +90,5 @@ export async function taskRepoSet(root: string, fake: FakeBitbucket, project: st
     }
   }
 
-  return { app, lib, forges, remotes, flags, heads, gitlink, mergeLib, reset };
+  return { app, lib, forges, remotes, flags, heads, gitlink, mergeLib, denyPush, reset };
 }

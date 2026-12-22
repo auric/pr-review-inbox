@@ -112,7 +112,7 @@ Yes, start with no choice. This comes from the stored field, without a prompt ch
 - "Already done" keeps its preset, because it is a claim about the code.
 - A basis from your answers keeps its preset.
 
-This rule comes with VT4. VT1 has only the guard.
+This rule is built with UC3 of task-comments.md (`groupChoice` in `src/web/tasks/model.ts`).
 
 If push-backs without a basis still rest on the plan, add this line to `RECORD_REPLY_RULES`: "When the code works both ways and only the plan decides, use 'decision', and set basis to the plan." That is a prompt change. It needs one new case and a new G-BR-P run, about $8. Do not do it now.
 

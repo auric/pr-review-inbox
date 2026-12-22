@@ -76,8 +76,9 @@ export async function setThreadResolved(pr: number, input: ThreadResolveInput): 
 }
 
 // general: the findings of a failed inline post go into the next general comment.
-export const dropPost = async (id: number, general: boolean) =>
-  read<{ items: { id: number; revision: number }[] }>(await api.api.posts[":id"].drop.$post({ ...param(id), json: { general } }));
+// check: the app looks for the comment of an unknown post first, and it refuses when the comment is there.
+export const dropPost = async (id: number, general: boolean, check = false) =>
+  read<{ items: { id: number; revision: number }[] }>(await api.api.posts[":id"].drop.$post({ ...param(id), json: { general, check } }));
 
 // The Ready to post view: the plan of each PR with a review run that has posts or blocked drafts. One local request per PR.
 // shortcut: one plan request per PR with a run; a server count in PrRow replaces it if the list grows.

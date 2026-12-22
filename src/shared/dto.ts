@@ -1004,8 +1004,8 @@ export const itemActionInput = z.discriminatedUnion("action", [
   // discarded. draft: the revision of the user's draft on screen. keep-mine: the revision goes, and the user's draft stays as it is.
   z.object({ action: z.literal("use-revision"), revision: version, draft: version }),
   z.object({ action: z.literal("keep-mine"), revision: version }),
-  // An open reply draft: answer the newest live message of the thread with the same text. No AI run.
-  z.object({ action: z.literal("reply-to-newest"), revision: version }),
+  // An open reply draft: answer the newest live message of the thread with the same text. No AI run. seen: the newest message on screen.
+  z.object({ action: z.literal("reply-to-newest"), revision: version, seen: positiveInt.optional() }),
   // A finding that the user discarded: store payload.discardReason {code}. The item stays discarded.
   z.object({ action: z.literal("reason"), revision: version, code: z.enum(DISCARD_REASONS) }),
   // An open pre-existing finding: remove the mark and accept the finding (spec.md AC-B483). It posts only on the Post click.
@@ -2262,8 +2262,10 @@ export type TaskQuestionDto = {
 
 // docs/plans/review-v2/task-comments.md section 3.1: the state of a listed thread. choose: a sort draft answers the newest message.
 // again: a reviewer wrote after the draft. decide: a revision waits on your draft. claude: a comment run works on it, or its fix waits
-// for the commit. ready: a final reply, which only posts.
-export type CommentState = "choose" | "again" | "decide" | "claude" | "ready";
+// for the commit. ready: a final reply, which only posts. none: you discarded the draft, or the sort found that no reply is needed. posting:
+// the post of the reply is on its way. failed: that post did not go out, or the app does not know. late: a failed post whose thread has a
+// newer message, so it never posts again. unresolved: the post went out, and its resolve of the thread failed.
+export type CommentState = "choose" | "again" | "decide" | "claude" | "ready" | "none" | "posting" | "failed" | "late" | "unresolved";
 // Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work. cannot: Claude could not fix it. objection:
 // Claude found new proof against the fix (section 3.7).
 export type CommentBack = "stopped" | "cannot" | "objection" | "no-change" | "no-answer";
@@ -2275,19 +2277,23 @@ export type PlanSource = "plan" | "answers" | "decision";
 // TaskPartDto.comments: one PR of the part. sort: the newest reply run while it runs, or after it failed while a thread waits. sort.threads: the
 // count of its threads, which are also in fresh.
 // groups: the threads with an open draft. key: stable while the group lives. n: the shown number. backReason: Claude's reason for cannot and
-// objection. plan: the text that Fix goes against. changedAt: the user replaced this text already, else null.
+// objection. plan: the text that Fix goes against. changedAt: the user replaced this text already, else null. last: the newest message of the
+// thread. post: the post of a posting, failed, late, or unresolved reply, with the text that it sends. unknown: it may be on the server. head: the synced source head of the PR. A thread with a failed post can be in fresh too.
 export type PartCommentsDto = {
   pr: number;
   project: string;
   repo: string;
   prId: number;
+  head: string | null;
   sort: { run: number; state: "running" | "failed"; threads: number; startedAt: number; error: string | null } | null;
   groups: {
     key: string;
     n: number;
     threads: {
       thread: number;
+      last: number;
       state: CommentState;
+      post: { id: number; body: string; error: string | null; unknown: boolean } | null;
       back: CommentBack | null;
       backReason: string | null;
       objection: Objection | null;
@@ -2302,7 +2308,6 @@ export type PartCommentsDto = {
       draft: ReviewItemDto;
     }[];
   }[];
-  accepted: number;
   fresh: number[];
 };
 
@@ -2347,8 +2352,7 @@ export type TaskPartDto = {
   instructRun: "live" | "queued" | null;
   // ps6-ps7-plan.md section 4, PS6-B, and build-record.md section 15: the PR comments of each PR of a live task part, submodules deepest
   // first and the main PR last. Before the main PR opens, only the open PRs of the other repositories. null: no such PR. prId: the number on the forge. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
-  // without one. accepted: the accepted reply drafts that can post, some of them only after the push. fresh: the threads that wait for a sort.
-  // The routes set it.
+  // without one. fresh: the threads that wait for a sort. The routes set it.
   comments: PartCommentsDto[] | null;
   // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
   // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the

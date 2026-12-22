@@ -9,8 +9,10 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
+  BlockedDraft,
   BranchCheckDto,
   BranchSearchDto,
+  ItemActionInput,
   PartCommentsDto,
   RepoTaskSettingsDto,
   ReviewItemDto,
@@ -25,6 +27,7 @@ import type {
   TaskDto,
   TaskIssueDto,
   TaskJiraMoveDto,
+  TaskPartDto,
   TaskPlanInput,
   TaskProfileDto,
   TaskPrTextDto,
@@ -35,9 +38,10 @@ import type {
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
 import { api } from "../api";
-import { confirmPosts, fetchPlan } from "../publish/data";
+import { confirmPosts, fetchPlan, retryPost } from "../publish/data";
+import { sendItem } from "../review/data";
 import { ApiError, read } from "../shell/data";
-import { commentPr } from "./model";
+import { partHeads, partRows, postStop, type ReplyPost, replyPlace, replyText } from "./model";
 
 const id$ = (id: number) => ({ id: String(id) });
 
@@ -572,36 +576,119 @@ export const sortComments = async (pr: number, threads: readonly number[]) =>
   read<RunDto>(
     await api.api.prs[":id"]["reply-run"].$post({ ...pr$(pr), json: { threads: threads.slice(0, MAX_REPLY_THREADS), bulk: true } }),
   );
-// The accepted reply drafts of the PR that can post, for the text of the post confirm. The count of the button leaves out the same ones.
-export async function acceptedReplies(pr: number): Promise<ReviewItemDto[]> {
-  const [items, { blocked }] = await Promise.all([
-    api.api.prs[":id"]["reply-drafts"].$get(pr$(pr)).then((r) => read<ReviewItemDto[]>(r)),
-    fetchPlan(pr),
-  ]);
-  const stale = new Set(blocked?.filter((b) => b.reason === "out-of-date" || b.reason === "resolved-since").map((b) => b.item));
-  return items.filter((x) => x.status === "accepted" && !stale.has(x.id));
+// Item actions on one draft in order, each with the revision that the last one left. A refusal throws, and the later ones do not run.
+type StepOf<A> = A extends unknown ? Omit<A, "revision"> : never;
+export async function actOnDraft(it: ReviewItemDto, steps: readonly StepOf<ItemActionInput>[]): Promise<ReviewItemDto> {
+  let now = it;
+  for (const step of steps) {
+    const r = await sendItem(it.id, { ...step, revision: now.revision } as ItemActionInput);
+    if ("conflict" in r) throw new Error(r.conflict.error);
+    now = r.item;
+  }
+  return now;
+}
+// A draft for an older message answers the newest one first. The message must be the one on the page.
+export const toNewest = (x: ReplyPost["x"]) => (x.state === "again" ? [{ action: "reply-to-newest" as const, seen: x.last }] : []);
+
+// Why the post plan leaves an accepted reply out (publish/outbox.ts blockedDrafts).
+function blockedText(b: BlockedDraft | undefined): string {
+  switch (b?.reason) {
+    case "unpushed":
+      return `The server does not show the commit ${b.commit} yet. Post the reply again later.`;
+    case "commit-gone":
+      return `The commit ${b.commit} is not on the branch any more.`;
+    case "out-of-date":
+      return "The comment changed.";
+    case "resolved-since":
+      return "The thread is resolved.";
+    default:
+      return "The reply changed.";
+  }
 }
 
-// The reply posts of each PR, after the push. The push sends every repository, and a failed push throws, so no reply of any PR posts
-// (build-record.md section 15.3). A PR that cannot post does not stop the others. named: the part has several PRs, so each text names
-// its PR. Returns the text of what did not post, or null.
-export async function postReplies(prs: readonly PartCommentsDto[], named: boolean, push: (() => Promise<unknown>) | null) {
-  await push?.();
-  const errors: string[] = [];
-  for (const c of prs)
+// docs/plans/review-v2/task-comments.md section 3.5. The confirm is the acceptance: accept each listed reply with its shown revision, push,
+// then post only the listed replies, each on its own PR. An accept closes the thread for a send of another tab, so the read after it sees
+// every send that came first. A change before the push throws, and nothing is pushed or posted. A failed push throws too (build-record.md
+// section 15.3). After the push, a reply that changed stays, and the others post. The outbox takes one revision once, so a new click never
+// posts a reply twice. task, part, and list: as the confirm showed them. named: the part has several PRs. mark: the setting for the AI
+// mark, for the text of the confirm. Returns the text of what did not post, or null.
+export async function postReplies(o: {
+  task: TaskDto;
+  part: TaskPartDto;
+  list: readonly ReplyPost[];
+  named: boolean;
+  mark: boolean;
+  push: boolean;
+}): Promise<string | null> {
+  const { list } = o;
+  const at = (p: ReplyPost) => replyPlace(p, o.named);
+  const stop = (why: string) => new Error(`${why} Nothing was ${o.push ? "pushed or posted" : "posted"}. Check the replies again.`);
+  const get = async () => {
+    const task = await read<TaskDto>(await api.api.tasks[":id"].$get({ param: id$(o.task.id) }));
+    return { task, part: task.parts.find((x) => x.id === o.part.id) };
+  };
+  const cur = await get();
+  if (o.push && (!cur.part || partHeads(cur.task, cur.part) !== partHeads(o.task, o.part)))
+    throw stop(`The commits of ${o.part.branch} changed.`);
+  for (const p of list) {
+    const why = postStop(p, cur.part, [p.of.head], null);
+    if (why) throw stop(`${at(p)}: ${why}`);
+  }
+  const revisions = new Map<ReplyPost, number>();
+  for (const p of list) {
+    if (p.x.post) continue;
+    const steps = [...toNewest(p.x), ...(p.x.draft.status === "accepted" ? [] : [{ action: "accept" as const }])];
+    const it = await actOnDraft(p.x.draft, steps).catch((e: Error) => {
+      throw stop(`${at(p)}: ${e.message}`);
+    });
+    revisions.set(p, it.revision);
+  }
+  if (o.push)
     try {
-      const posts = (await fetchPlan(c.pr)).posts.filter((x) => x.destination.kind === "reply");
-      if (posts.length)
-        await confirmPosts(
-          c.pr,
-          posts.flatMap((x) => x.items),
-        );
-      else
-        errors.push(
-          `The replies${named ? ` on ${commentPr(c)}` : ""} wait until the server shows the pushed commits. Post them again later.`,
-        );
+      await send(cur.task, { kind: "push", part: o.part.id });
     } catch (e) {
-      errors.push(`${named ? `${commentPr(c)}: ` : ""}${(e as Error).message}`);
+      throw new Error(`${(e as Error).message} No reply was posted.`);
     }
-  return errors.length ? errors.join(" ") : null;
+  const now = (await get()).part;
+  const pushed = (c: PartCommentsDto) =>
+    partRows(o.task, o.part).find((r) => r.project === c.project && r.repo === c.repo)?.head ?? o.part.head;
+  const out: string[] = [];
+  const not: string[] = [];
+  const keep = (p: ReplyPost, why: string) => not.push(`${at(p)}: ${why}`);
+  for (const [pr, all] of Map.groupBy(list, (p) => p.of.pr)) {
+    const ps = all.filter((p) => {
+      const why = postStop(p, now, o.push ? [p.of.head, pushed(p.of)] : [p.of.head], revisions.get(p) ?? null);
+      if (why) keep(p, why);
+      return !why;
+    });
+    for (const p of ps)
+      if (p.x.post)
+        await retryPost(p.x.post.id).then(
+          () => out.push(at(p)),
+          (e: Error) => keep(p, e.message),
+        );
+    const drafts = ps.filter((p) => !p.x.post);
+    if (!drafts.length) continue;
+    let ready: ReplyPost[] = [];
+    try {
+      const plan = await fetchPlan(pr);
+      ready = drafts.filter((p) => {
+        const { id } = p.x.draft;
+        const post = plan.posts.find((x) => x.items.some((i) => i.id === id && i.revision === revisions.get(p)));
+        const same = post?.body === replyText(p, o.mark);
+        if (!same) keep(p, blockedText(plan.blocked?.find((b) => b.item === id)));
+        return same;
+      });
+      if (ready.length)
+        await confirmPosts(
+          pr,
+          ready.map((p) => ({ id: p.x.draft.id, revision: revisions.get(p) as number })),
+        );
+      out.push(...ready.map(at));
+    } catch (e) {
+      for (const p of ready.length ? ready : drafts) keep(p, (e as Error).message);
+    }
+  }
+  if (!not.length) return null;
+  return `${out.length} of ${list.length} replies went out${out.length ? `: ${out.join("; ")}` : ""}. ${not.join(" ")}`;
 }

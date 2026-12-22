@@ -94,6 +94,7 @@ The draft says so. It cannot post, so it shows no Accept and no Edit. The key `a
 - "Reply to the newest as is" answers the newest message with the same text, without a run.
 - On a draft that you edited or accepted, "Draft again" becomes "Revise my reply". The run gets your text, keeps your points and tone, and changes only what the new messages need.
 - The revision shows under your draft as a word diff against your text. "Use revision" makes it the draft, not accepted. "Keep mine" drops it, and your exact text stays.
+- A new verdict from "Ask Claude about this" waits in the same place. Its button is "Use this verdict". It changes the verdict and the draft, and the reply is not accepted yet.
 - Draft replies revises your out-of-date drafts the same way.
 - A fix commit puts its "Fixed in" text under your draft as a revision too.
 

@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The server needs it for the task notifications (src/server/tasks/notify.ts), so it is shared.
-import type { BuildDto, CommentState, PartWait, PartWaitKind, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
+import type { BuildDto, CommentState, PartWait, PartWaitKind, ReviewItemDto, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
 import { plural } from "./outcome";
+import type { ReplyPayload } from "./review";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
 // null: no build work, such as the interview, the plan, a push, or a PR.
@@ -71,17 +72,24 @@ export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "ado
   build: Pick<BuildDto, "state" | "head"> | null;
 };
 
+type ThreadFacts = { state: CommentState; draft: Pick<ReviewItemDto, "body" | "payload"> };
 type SortFacts = {
   sort: { state: "running" | "failed" } | null;
-  accepted: number;
   fresh: readonly number[];
-  groups: readonly { threads: readonly { state: CommentState }[] }[];
+  groups: readonly { threads: readonly ThreadFacts[] }[];
 };
 
 // docs/plans/review-v2/task-comments.md section 3.4: the user decides on this thread. A group holds only such threads, or one other.
 export const takesChoice = (t: { state: CommentState }) => t.state === "choose" || t.state === "again" || t.state === "decide";
 export const openGroups = <G extends SortFacts["groups"][number]>(c: { groups: readonly G[] }): G[] =>
   c.groups.filter((g) => g.threads.some(takesChoice));
+// A comment run works on the thread, or its fix waits for the commit.
+export const atWork = (t: { state: CommentState }) => t.state === "claude";
+// A draft without text and without the resolve tick posts nothing (publish/plan.ts).
+export const hasPost = (t: Pick<ThreadFacts, "draft">) =>
+  t.draft.body.trim() !== "" || (t.draft.payload as ReplyPayload).resolveTick === true;
+// task-comments.md section 3.4: this reply waits only for the post.
+export const toPost = (t: ThreadFacts) => t.state === "failed" || (t.state === "ready" && hasPost(t));
 // task-comments.md section 3.3: a sort runs on one of the PRs. A PR has one reply run at a time.
 export const sortRuns = (comments: readonly SortFacts[]) => comments.some((c) => c.sort?.state === "running");
 // build-record.md section 15.2, state Waiting: the PRs that "Sort the comments" sorts, submodules first.
@@ -89,7 +97,7 @@ export const unsorted = <T extends SortFacts>(comments: readonly T[]): T[] =>
   comments.filter((c) => c.fresh.length > 0 && c.sort?.state !== "running");
 // build-record.md section 15.6: the sums over the PRs of a part. fresh: only of the PRs that wait for a sort.
 export const commentSums = (comments: readonly SortFacts[]) => ({
-  accepted: comments.reduce((n, c) => n + c.accepted, 0),
+  replies: comments.reduce((n, c) => n + c.groups.flatMap((g) => g.threads.filter(toPost)).length, 0),
   groups: comments.reduce((n, c) => n + openGroups(c).length, 0),
   fresh: unsorted(comments).reduce((n, c) => n + c.fresh.length, 0),
 });
@@ -125,7 +133,7 @@ export function partWait(p: PartFacts): PartWait | null {
   if (unpushed(p)) return wait("push");
   const c = commentSums(p.comments ?? []);
   if (c.groups) return wait("sorted", c.groups);
-  if (c.accepted) return wait("replies", c.accepted);
+  if (c.replies) return wait("replies", c.replies);
   if (c.fresh) return wait("comments", c.fresh);
   // Nothing to do until the sort ends.
   if (sortRuns(p.comments ?? [])) return null;

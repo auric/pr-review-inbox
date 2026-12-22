@@ -230,6 +230,7 @@ export function triage(db: Database, id: number, input: ItemActionInput, at = Da
       const msgs = db.query(SQL.thread).all({ pr: row.pr, root: row.thread }) as TurnMsg[];
       const last = newestLive(msgs);
       if (!last) return conflict("The thread has no live message.");
+      if (input.seen !== undefined && input.seen !== last.id) return conflict("New messages arrived in the thread. Read them first.");
       if (last.id === reply.replyTo) return conflict("The draft answers the newest message already.");
       // A draft written while the thread was resolved keeps reopen-first (threadOpen false). A thread resolved after the draft
       // keeps the draft out of the post until the user reopens it (outbox.ts blockedDrafts).

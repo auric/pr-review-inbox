@@ -243,7 +243,7 @@ export type ReplyResult =
   | { status: 409; error: string }
   | { status: 409; conflict: ReplyConflict };
 export type RetryResult = { status: 200 | 202; post: PostDto } | { status: 404 | 409 | 502; error: string };
-export type DropResult = { status: 200; items: Ref[] } | { status: 400 | 404 | 409; error: string };
+export type DropResult = { status: 200; items: Ref[] } | { status: 400 | 404 | 409 | 502; error: string };
 export type HeadCheck = { warning: string | null } | { status: 409 | 502; error: string };
 export type ResolveRetry = { status: 202; post: PostDto } | { status: 404 | 409; error: string };
 export type ThreadResolveResult =
@@ -460,6 +460,15 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
     return "confirmed";
   }
 
+  // The row of an unknown post after a new check. null: the check could not run.
+  async function checked(db: Database, r: PostRow): Promise<{ row: PostRow | null } | null> {
+    checking.add(r.id);
+    notify(r.pr);
+    const found = await check(db, r.id).finally(() => checking.delete(r.id));
+    notify(r.pr);
+    return found === "unclear" ? null : { row: row(db, r.id) };
+  }
+
   // Runs after the comment step. Each end leaves the pending state, so the drain loop cannot repeat a row.
   async function resolveStep(db: Database, r: PostRow) {
     const end = (state: "done" | "failed", text: string | null) => {
@@ -659,18 +668,20 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
       let r = row(db, id);
       if (!r) return { status: 404, error: "Post not found." };
       if (r.state === "unknown") {
-        checking.add(id);
-        notify(r.pr);
-        const found = await check(db, id).finally(() => checking.delete(id));
-        if (found === "unclear") return { status: 502, error: "Could not check the comments on Bitbucket. Try again, or drop the post." };
-        r = row(db, id);
+        const now = await checked(db, r);
+        if (!now) return { status: 502, error: "Could not check the comments on Bitbucket. Try again, or drop the post." };
+        r = now.row;
         if (!r) return { status: 404, error: "Post not found." };
-        if (r.state === "confirmed") {
-          notify(r.pr);
-          return { status: 200, post: toDto(r) };
-        }
+        if (r.state === "confirmed") return { status: 200, post: toDto(r) };
       }
       if (r.state !== "unknown" && r.state !== "failed") return { status: 409, error: "Only an unknown or failed post can post again." };
+      // task-comments.md section 3.2: a draft of a run answers the newest message only. This runs after the check, because a reply that
+      // arrived is the newest message itself. A manual reply may answer an older message.
+      if (r.kind === "reply" && r.run !== null) {
+        const dest = JSON.parse(r.destination_json) as Extract<PostDestination, { kind: "reply" }>;
+        if (!replyCurrent(db, r.pr, dest.parentId))
+          return { status: 409, error: "The thread has newer messages. Drop this post, then answer the newest message." };
+      }
       // D14: a reply post checks its parent, never the heads. A reply post of a review run too.
       if (r.run !== null && r.kind !== "reply") {
         const heads = await headCheck(db, r.pr, [r.run]);
@@ -722,9 +733,16 @@ export function createOutbox(opts: { settings: Settings; live: Live; now?: () =>
 
     // The user gives up an unknown or failed post. Its items return to accepted with a new revision.
     // general: the findings of a failed inline post go into the general comment of the next plan.
-    drop(db: Database, id: number, general: boolean): DropResult {
-      const r = row(db, id);
+    // first: an unknown post needs a check that finds no reply, because a new draft of a reply that went out posts twice.
+    async drop(db: Database, id: number, general: boolean, first = false): Promise<DropResult> {
+      let r = row(db, id);
+      if (first && r?.state === "unknown") {
+        const now = await checked(db, r);
+        if (!now) return { status: 502, error: "Could not check the comments on Bitbucket. Try again." };
+        r = now.row;
+      }
       if (!r) return { status: 404, error: "Post not found." };
+      if (first && r.state === "confirmed") return { status: 409, error: "This reply went out already." };
       if (r.state !== "unknown" && r.state !== "failed") return { status: 409, error: "Only an unknown or failed post can be dropped." };
       if (general && (r.kind !== "inline" || r.state !== "failed"))
         return { status: 400, error: "Only a failed inline post can move to the general comment." };

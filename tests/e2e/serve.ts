@@ -1101,12 +1101,12 @@ r[key("POST", "/__control/task-base")] = async (req) => {
 // ps6-ps7-plan.md section 4 (PS6-C): the reviewer Alex adds these root threads to the newest task PR, which then reports its real source
 // and target heads with their commits, so a pushed "Fixed in" reply can post. The app posts replies there. One sync reads the threads.
 // Answers the comment POST bodies of that PR so far. A body without threads changes nothing. repo: the newest PR of PROJ1/app or PROJ1/lib
-// instead (build-record.md BR5).
+// instead (build-record.md BR5). fail: the next comment POST of that PR gets this status.
 const taskPosts = new Map<string, ReturnType<typeof S.commentPosts>>();
 // The routes that a PR of PROJ1/app or PROJ1/lib gets here. The next PR of the same number has none of them.
 const multiRoutes: string[] = [];
 r[key("POST", "/__control/task-pr-comments")] = async (req) => {
-  const c = (await req.json()) as { threads?: { id: number; text: string }[]; repo?: "app" | "lib" };
+  const c = (await req.json()) as { threads?: { id: number; text: string }[]; repo?: "app" | "lib"; fail?: number };
   const { repo } = c;
   const forge = repo ? multi.forges[repo] : taskRepo;
   const run = repo ? (args: string[]) => multi[repo].g(args) : remoteGit;
@@ -1151,6 +1151,15 @@ r[key("POST", "/__control/task-pr-comments")] = async (req) => {
     pr.updatedDate++;
     await app.sync.syncNow();
   }
+  if (c.fail && pr) {
+    const { fail } = c;
+    const at = key("POST", `${forge.path}/pull-requests/${pr.id}/comments`);
+    const send = r[at] as Reply;
+    r[at] = () => {
+      r[at] = send;
+      return { status: fail, body: { errors: [{ message: "Synthetic failure." }] } };
+    };
+  }
   return ok({ bodies: taskPosts.get(repo ?? "")?.bodies ?? [] });
 };
 // spec.md section 6.16.8 (WP-MR3): the task of PROJ1/app and PROJ1/lib. clone: the user's clone of PROJ1/app, so the task commits carry
@@ -1158,7 +1167,14 @@ r[key("POST", "/__control/task-pr-comments")] = async (req) => {
 // merges, and one sync reads it. Answers the branches of both remotes, the gitlink of lib on branch, the merge commit, the PR creates of
 // both in request order, and the PRs of the fake.
 r[key("POST", "/__control/task-repos")] = async (req) => {
-  const c = (await req.json()) as { clone?: boolean; refuse?: boolean; merge?: boolean; branch?: string };
+  const c = (await req.json()) as {
+    clone?: boolean;
+    refuse?: boolean;
+    merge?: boolean;
+    branch?: string;
+    denyPush?: "app" | "lib" | null;
+  };
+  if (c.denyPush !== undefined) await multi.denyPush(c.denyPush);
   if (c.clone) {
     mkdirSync(clonesDir, { recursive: true });
     const path = realpathSync.native(mkdtempSync(join(clonesDir, "app-")));

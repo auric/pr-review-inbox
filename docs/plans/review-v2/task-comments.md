@@ -1,6 +1,6 @@
 # One place for the comments of a task PR
 
-Status: designed on 2026-12-22. UC-D, UC1, and UC2 are built. UC3 to UC5 are not started. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
+Status: designed on 2026-12-22. UC-D and UC1 to UC3 are built. UC4 and UC5 are not started. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
 
 This design needs no migration. Only FB2 (section 3.6, built) changes a prompt, the one of the comment run. Line numbers are of commit a1a857a3.
 
@@ -49,10 +49,14 @@ Every state is derived from stored rows at read time. The key of a thread is the
 | Sorting | Fresh, and the running reply run of the PR holds the thread | Counted in the sort line |
 | Choose | An open sort draft answers the newest message | Verdict, reply, Fix or Reply |
 | Wrote again | A colleague wrote after a "Fixed in" or edited draft, or after a comment run got the draft (then Claude read the thread) | The same row, no choice pressed, "Ada wrote again after this draft." |
-| Decide | A revision waits on a draft that you edited | "Use revision" or "Keep mine" |
+| Decide | A revision waits on a draft that you edited, or a verdict of a talk waits | "Use revision" ("Use this verdict" after a talk) or "Keep mine". No choice for the group |
 | With Claude | An open comment step names the thread, or its verdict is "fixed" and `drafted` is false | Hidden while the step runs, then "The reply comes with the commit" |
 | Ready | A "Fixed in", edited, or accepted draft, a used revision, or a resolve proposal answers the newest message | The final reply with Edit and Discard |
-| No reply | You discarded the draft, or the sort found that no reply is needed | One folded line with Restore. It never counts as waiting |
+| No reply | You discarded the draft, or the sort found that no reply is needed. No newer message | One folded line with Restore. It never counts as waiting |
+| Posting | The draft is in the outbox, and its post is pending or sent | The text that posts, and "The reply is on its way." |
+| Failed | The post is failed or unknown | The text, the error, and "Back to the draft" after a failure. It counts in K. An unknown post says that the next post checks first |
+| Late | The post is failed, and a colleague wrote again. Or the post is unknown, and the thread has a newer message of anyone | The text, the reason, and "Back to the draft". It never counts in K. For an unknown post, the button checks the server first |
+| Not resolved | The reply went out, or the draft only had the resolve tick, and the resolve failed | "The reply went out. Only the resolve of the thread failed: <reason>" and "Resolve again". It never counts in K |
 | Gone | The thread is posted, resolved, or deleted, or you answered it yourself | Nothing |
 
 The preset choice in Choose:
@@ -61,7 +65,10 @@ The preset choice in Choose:
 |---|---|
 | Valid, partly valid | Fix |
 | Not valid, already done, or out of scope, with the quote found; question | Reply |
-| Needs your decision, or quote not found | None (question 3) |
+| Needs your decision, or quote not found (of the proof or the basis) | None (question 3) |
+| Not valid or out of scope, and the basis is the plan | None (verdict-talk.md section 3) |
+| A reply without text and without the resolve tick | None |
+| Wrote again, or Decide | None. In Decide the choice is hidden |
 | Returned from a stopped or failed send | Fix, because you sent it as Fix |
 | Returned because Claude could not fix it, changed no file, or gave no verdict | None, with one line that says so |
 
@@ -79,10 +86,29 @@ The preset choice in Choose:
 | Choose | Switch Fix or Reply | Choose | The main button follows |
 | Choose | Edit, then Save | Ready | Your text. The row moves to Reply |
 | Choose, Ready | Discard | No reply | The folded line with Restore |
+| Choose, Wrote again, Ready | Edit, discard, or restore, and another tab changed the draft (409) | From the rows | The error under the status, and the list with the new text. The editor keeps your text |
+| Wrote again | Edit, then Save | Ready | The draft moves to the newest message first. A newer message than the one on the page gives 409 |
 | No reply | Restore | Choose or Ready | The row |
 | Choose (Fix) | Send | With Claude | "Claude works on the PR comments" |
 | Choose (Fix) | Send from an old page (409) | Choose | The list refreshes with the server text |
-| Choose (Reply), Ready | Post succeeds | Gone | The row leaves |
+| Choose (Reply), Wrote again (Reply), Ready | The confirm finds a change: draft, comment, PR head, or commits of the part | The same | "<place>: <reason> Nothing was pushed or posted. Check the replies again." The list shows the new state |
+| Choose (Reply), Wrote again (Reply) | The confirm accepts the draft | Ready | A send of another tab gets 409 from now on |
+| Ready | The push fails | Ready | "<error> No reply was posted." The same button tries again |
+| Ready | The reply changes during the push | From the rows | "2 of 3 replies went out: <places>. <place>: <reason>" |
+| Ready | The outbox takes the post | Posting | "The reply is on its way." |
+| Posting | The server confirms it | Gone | The row leaves |
+| Posting | The server refuses it, or gives no clear answer | Failed | The reason in the row, and "Post 1 reply" |
+| Failed | Post | Posting, or Gone | The retry of the outbox. After no clear answer it looks for the reply first, so nothing posts twice |
+| Failed (refused) | Back to the draft | Ready | The final reply with Edit and Discard |
+| Failed | A colleague writes | Late and Fresh | "This reply did not go out: <reason> The thread has a newer message, so the reply cannot post.", and "Sort 1 new comment" |
+| Failed (refused) | You answer the thread yourself | Gone | The row leaves |
+| Failed (unknown) | The thread gets a newer message of yours. It can be this reply | Late | "The app does not know if this reply went out." The check finds the reply, or the draft comes back |
+| Failed | Post from an old page, after a newer message (409) | From the rows | "The thread has newer messages. Drop this post, then answer the newest message." The PR view gets the same refusal. An unknown post is checked first, so a reply that arrived is confirmed |
+| Late, Failed | Back to the draft, and the post is unknown by now | Gone, the same, or as below | The server has the reply: "This reply went out already." The check cannot run: an error, and nothing changes |
+| Late | Back to the draft | Wrote again. Gone when you answered | The draft with Edit and Discard, or nothing |
+| Posting | The reply goes out, and its resolve fails | Not resolved | The reason and "Resolve again" |
+| Not resolved | Resolve again | Gone, or Not resolved | The app sends only the resolve, never the text |
+| Not resolved | A colleague writes | Fresh | "Sort 1 new comment" |
 | Choose, never sent | A colleague writes | Fresh | The thread leaves its group. The other threads stay |
 | Choose, returned from a run | A colleague writes | Wrote again | No paid sort. The rows cannot tell if the message came during the run |
 | Ready | A colleague writes | Wrote again | No paid sort, and the commit hash stays in the text |
@@ -101,6 +127,7 @@ The preset choice in Choose:
 | With Claude | A colleague writes | Wrote again after the run | The line with the name |
 | With Claude | You had edited the draft | Decide | The revision |
 | Decide | Use revision, or Keep mine | Ready | The chosen text |
+| Decide | Use this verdict | Choose | The new verdict with its preset |
 | Any | Resolved, deleted, or you reply by hand | Gone | The row leaves. A running step still ends |
 | Any | The submodule PR merges or is declined | Gone | Its heading leaves |
 | Any | Reload | The same | Choices come back from sessionStorage, edit text from localStorage |
@@ -123,7 +150,7 @@ A part with a submodule PR and a main PR has one sort per PR. One can run while 
 
 ### 3.4 The main button of the part
 
-The first match counts. K is the number of Ready drafts plus Choose or Wrote again drafts with the choice Reply.
+The first match counts. K is the number of replies that the confirm lists: Ready and Failed rows, and Choose or Wrote again rows with the choice Reply. A row without text and without the resolve tick does not count. A Wrote again row needs a text: with only the tick it has no Edit, and it says "No reply text. Discard it, then sort the comment again.".
 
 | Condition | Main button | Beside it (outline) or in More |
 |---|---|---|
@@ -136,19 +163,24 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
 | Only a sort runs | None | Log and Stop in the line |
 | Only rows without a choice | None. "1 comment needs your decision." | Sort N new comments |
 
-`partWait` on the server does not know the choices. Its order becomes push, sorted, replies, comments. "Sorted" counts the groups in Choose, Wrote again, and Decide. UC1: when no group is Fix and an accepted reply can post, the main button is "Post K replies".
+`partWait` on the server does not know the choices. Its order becomes push, sorted, replies, comments. "Sorted" counts the groups in Choose, Wrote again, and Decide. "Replies" counts the Ready and Failed rows that can post.
 
 ### 3.5 Push and post
 
 | Step | Failure | Result |
 |---|---|---|
-| 1. The confirm lists the texts and any thread that it resolves | Cancel | Nothing changes |
-| 2. Accept each listed draft with its shown revision. "Wrote again" first moves to the newest message | 409, another tab changed it | Stop. Nothing is pushed. The list refreshes |
-| 3. Push, submodules first | A push fails | Nothing posts on any PR. The same button tries again |
-| 4. Read the post plan and confirm only the listed items | The server does not show the commit yet | Other replies post. "Post 1 reply" stays, and the text names the commit |
-| 4. The same | A colleague wrote, or resolved the thread | That reply does not post, and the text gives that reason |
-| 4. The same | One PR fails | The other PR posts. The text names the failed one |
-| Any | Reload after step 2 or 3 | The drafts stay Ready. The same button goes on |
+| 1. The confirm lists each reply with its PR, author, and place, the exact text with the AI mark, and any thread that it resolves | Cancel | Nothing changes |
+| 2. Read the task again and compare it with the confirm: draft, comment, newest message, PR head, and the commits of the part | A difference | Stop. Nothing is accepted, pushed, or posted. The list refreshes |
+| 3. Accept each listed draft with its shown revision. "Wrote again" first moves to the newest message, if that is the message on the page | 409, another tab changed it | Stop. Nothing is pushed or posted. The drafts accepted so far stay Ready |
+| 4. Push, submodules first | A push fails | Nothing posts on any PR. The same button tries again |
+| 5. Read the task again. Each reply must still be Ready with the accepted revision, and the PR head must be the shown or the pushed one | A run, a reviewer, or another tab changed it | That reply does not post, and the text gives the reason. The others post |
+| 6. Read the post plan of each PR and confirm only the listed items whose text is the text of the confirm | The server does not show the commit yet | Other replies post. "Post 1 reply" stays, and the text names the commit |
+| 6. The same | A colleague wrote, or resolved the thread | That reply does not post, and the text gives that reason |
+| 6. The same | One PR fails | The other PR posts. The text names the replies of the failed one |
+| 7. The outbox posts each reply | The server refuses one, or gives no clear answer | The others post. The row is Failed and shows why |
+| Any | Reload after step 3 or 4 | The drafts stay Ready. The same button goes on |
+
+Why accept comes before the push: an accepted draft takes no Fix. So a send from another tab either comes first, and step 5 sees it, or it gets 409. The PR view can accept, edit, and post too until UC4. Both places change one draft row with one revision, so the second click gets 409 or finds the reply posted.
 
 ### 3.6 Fix wins over the plan and older answers (FB2)
 
@@ -193,7 +225,7 @@ User question of 2026-12-22: "maybe i was wrong, and claude understood better re
 - **`PartCommentsDto`** loses `turn`, `sorted`, and `drafts`, and in UC3 `accepted`. No reader of `turn` was left. `fresh` becomes a list of thread IDs. New fields:
   - `sort: {run, state, threads, startedAt, error} | null`. `threads` is the count from the key of the run
   - `TaskDto.sorts`: the newest 20 reply runs on the PRs of the task, for the Log tab
-  - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`. A thread in Ready or With Claude stands alone after the groups. A thread in No reply is not in the list. UC3 adds it with Restore
+  - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`. A thread in Ready or With Claude stands alone after the groups. A thread in No reply, Posting, or Failed is in the list too. `last` is the newest message, and `post` is the post of the outbox. `head` of the PR and `last` are for the check of the confirm
 - **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`. A thread that takes no choice gives 409. The "Fixed in" drafts of the run answer that message when a colleague wrote later, so they cannot post under the new one.
 - **More than 25 fresh threads:** the sort takes the first 25, as the Judge panel does. Today the route refuses.
 
@@ -239,16 +271,23 @@ Run them in this order, one at a time. UC1 to UC3 share `model.ts` and `TaskView
 | **UC5** Guide | `implementer` | Section 8, changelog, screenshots | `bun run screenshots`, image check | None |
 
 What UC1 leaves for later packages:
-- The three choices stay. "No choice" of section 3.1 is Reply only until UC3.
 - `fresh` holds the threads of a running sort too, so the page can keep its sort line. `sort.threads` gives their count.
-- `accepted` counts a reply whose commit is not on the server yet, because "Push and post" sends it. It also counts a "Fixed in" reply of a commit that left its branch, because that check needs git.
 
 What UC2 decided:
 - While only a sort runs, the part has no wait: the row in the lists says "Working on the PR", and the status says "Nothing to do while Claude sorts the comments.". A failed build or a "Needs work" shows again after the sort.
 - A Stop brings the last wait back and gives no notification. The new groups give one.
 - The Log button uses `GET /api/runs/:id`, because the task route refuses a run of a PR. Live events of the run refresh it.
 - The Log tab lists each sort as "Sort of 3 comments", with its result and "Run log".
-- The sort of new comments stands beside "Send N groups" and "Post N replies". Before a push, the comments still wait for the push. The rows of section 3.4 with "Sort N new comments" beside the push come with UC3.
+- The sort of new comments stands beside "Send N groups" and "Post N replies". Since UC3 it stands beside the push too.
+
+What UC3 decided:
+- No new route. The page accepts, pushes, and confirms through the routes of the PR view (`postReplies` in `src/web/tasks/data.ts`). `reply-to-newest` takes the optional field `seen`, the newest message on the page.
+- The choices are in sessionStorage per task (`comment-picks.ts`), not in `src/web/fix/picks.ts`, because a choice belongs to a group. The key of a group is its sort run and its thread IDs. It also gets the step that gave the group back, and the newest message when a colleague wrote again. So an old choice does not press again, also when one thread of a group comes back later than the others.
+- The AI mark moved to `src/shared/mark.ts`, so the confirm shows the text with it.
+- "Go to the PR" is only in More. The Judge panel keeps its three choices.
+- A blocked part shows the comments too when it offers "Post K replies".
+- The resolve tick shows in the row and in the confirm, but it changes only on the PR. UC4 must keep that control or move it.
+- A "Fixed in" reply of a commit that left its branch still counts in K, because that check needs git. The post names the commit, and Discard ends it.
 
 UC1 starts with these failing tests:
 - A "Draft reply" run keeps the other groups.

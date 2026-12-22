@@ -174,18 +174,20 @@ export function createPublishRoutes(opts: { review: ReviewJobs; settings: Settin
       postParam,
       validator("json", (v, c) => {
         // An empty body drops the post. general: true moves the findings of a failed inline post to the general comment.
-        const general = (v as { general?: unknown } | null)?.general;
-        return general === undefined || typeof general === "boolean"
-          ? { general: general === true }
+        // check: true drops an unknown post only after a check that finds no comment.
+        const { general, check } = (v ?? {}) as { general?: unknown; check?: unknown };
+        return [general, check].every((x) => x === undefined || typeof x === "boolean")
+          ? { general: general === true, check: check === true }
           : c.json<ApiError>({ error: "Invalid drop." }, 400);
       }),
-      (c) => {
+      async (c) => {
         const db = outbox.open();
         if (!db) return c.json(unconfigured, 409);
-        const r = outbox.drop(db, c.req.valid("param").id, c.req.valid("json").general);
+        const { general, check } = c.req.valid("json");
+        const r = await outbox.drop(db, c.req.valid("param").id, general, check);
         if (r.status === 200) return c.json({ items: r.items }, 200);
         if (r.status === 404) return c.json({ error: r.error }, 404);
-        return r.status === 409 ? c.json({ error: r.error }, 409) : c.json({ error: r.error }, 400);
+        return c.json({ error: r.error }, r.status);
       },
     );
 }

@@ -473,7 +473,7 @@ describe("Fix wins over the plan and older answers (task-comments.md section 3.6
       expect(at(101)?.threads[0]).toMatchObject({ state: "ready", back: null });
       // The key of a group that came back is new, so the Fix that the page still holds does not press again.
       const step = instructRows(s)[0]?.id;
-      expect(at(102)?.key).toBe(`${h.run}:2:${step}`);
+      expect(at(102)?.key).toBe(`${h.run}:t102:${step}`);
       expect(h.dto()?.fresh).toEqual([]);
       expect(buildRecord(s.db, h.part).text).toContain("- Verdict: could not fix\n");
       // The user can press Fix again.
@@ -1101,17 +1101,19 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         project: "PROJ",
         repo: "repo",
         prId: 7,
+        head: expect.any(String),
         sort: null,
-        accepted: 0,
         // Each draft of the sort answers the newest message of its thread.
         fresh: [],
         groups: SORT.map((t) => ({
-          key: `${h.run}:${t.group}`,
+          key: `${h.run}:t${t.thread}`,
           n: t.group,
           threads: [
             {
               thread: t.thread,
+              last: t.thread,
               state: "choose",
+              post: null,
               back: null,
               backReason: null,
               objection: null,
@@ -1325,9 +1327,9 @@ describe("the threads after a comment run (task-comments.md UC1)", () => {
       const review = later(h, "review", 101);
       const run = later(h, "reply", 102, 1);
       expect(h.dto()?.groups.map((g) => [g.key, g.n, g.threads[0]?.thread])).toEqual([
-        [`${h.run}:3`, 3, 103],
+        [`${h.run}:t103`, 3, 103],
         [`${review}:t101`, 4, 101],
-        [`${run}:1`, 5, 102],
+        [`${run}:t102`, 5, 102],
       ]);
       expect(h.send([101, 102, 103]).status).toBe(202);
       await h.s.loop.idle(h.s.task);

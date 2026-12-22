@@ -48,6 +48,7 @@ import {
   branchesError,
   branchNote,
   checkLine,
+  choiceOf,
   commentsLine,
   currentPart,
   defaultFocus,
@@ -101,6 +102,7 @@ import {
   repairAnswer,
   repairsOf,
   replies,
+  replyPosts,
   repoChoices,
   repoMatches,
   repoName,
@@ -118,6 +120,7 @@ import {
   sessionRows,
   sessionRuns,
   sessionTitle,
+  shownView,
   showRepos,
   sortOffered,
   stageBadge,
@@ -2363,9 +2366,15 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       project: "PROJ",
       repo,
       prId: pr,
+      head: null,
       sort: null,
-      groups: [],
-      accepted: 1,
+      groups: [
+        {
+          key: `${pr}:t9`,
+          n: 1,
+          threads: [{ thread: 9, state: "ready", draft: { body: "Fixed.", payload: {} } }],
+        },
+      ] as unknown as PartCommentsDto["groups"],
       fresh: [],
     });
     const several = { ...pushed, comments: [on(4, "lib"), on(5, "app")] };
@@ -3974,7 +3983,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   const row = (thread: number, judgement: Thread["judgement"], o: Partial<Thread> = {}): Thread => ({
     thread,
     judgement,
+    last: thread,
     state: "choose",
+    post: null,
     back: null,
     backReason: null,
     objection: null,
@@ -3985,9 +3996,13 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     at: null,
     basis: null,
     plan: null,
-    draft: { status: "new", body: "A reply." } as Thread["draft"],
+    draft: { id: thread, revision: 0, status: "new", body: "A reply.", payload: {} } as Thread["draft"],
     ...o,
   });
+  const noText = { status: "new", body: " ", payload: {} } as Thread["draft"];
+  // Final replies: "Fixed in", edited, or accepted drafts.
+  const finals = (n: number, from = 300) =>
+    Array.from({ length: n }, (_, i) => ({ key: `9:t${from + i}`, n: 10 + i, threads: [row(from + i, null, { state: "ready" })] }));
   // The groups of the sort run 9, or of another run.
   const groups = [
     { key: "9:1", n: 1, threads: [row(101, "valid")] },
@@ -4001,9 +4016,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     project: "PROJ",
     repo: "app",
     prId: 7,
+    head: "a".repeat(40),
     sort: null,
     groups: [],
-    accepted: 0,
     fresh: [],
     ...c,
   });
@@ -4045,55 +4060,120 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   test("Comments sorted: the counts by choice, and Send N groups sends only the Fix groups", () => {
     const t = withC({ groups });
     expect(shape(view(t))).toEqual({
-      status: "1 group to fix, 1 to push back, 1 to answer.",
+      status: "1 group to fix, 2 to answer.",
       primary: "Send 1 group to Claude",
-      more: ["Go to the PR", "Close the task"],
+      more: ["Post 2 replies", "Go to the PR", "Close the task"],
       screen: "pr",
     });
-    expect(groups.map(groupChoice)).toEqual(["fix", "pushback", "reply"]);
+    expect(groups.map(groupChoice)).toEqual(["fix", "reply", "reply"]);
     expect(fixThreads(sortedPr(groups))).toEqual([{ pr: 5, threads: [101] }]);
     // The user picks Fix for group 2: the count and the threads follow.
     const picks = { "9:2": "fix" as const };
     expect(taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }).primary?.label).toBe("Send 2 groups to Claude");
     expect(fixThreads(sortedPr(groups), picks)).toEqual([{ pr: 5, threads: [101, 102] }]);
-    // No Fix group: Go to the PR, where the drafts of the sort post.
+    // No Fix group: the drafts of the sort post.
     const none = taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks: { "9:1": "reply" } });
-    expect([none.status, none.primary?.kind]).toEqual(["1 group to push back, 2 to answer.", "go-pr"]);
+    expect([none.status, none.primary]).toEqual(["3 groups to answer.", { kind: "post-replies", label: "Post 3 replies" }]);
   });
 
   // build-record.md section 6: "Needs your decision" stores no judgement, so the valid thread beside it would make the group Fix.
   test("a group with a comment that needs your decision goes to Claude only after the user picks Fix", () => {
     const decision = row(104, null, { verdict: "decision" });
     const mixed = [{ key: "9:1", n: 1, threads: [...(groups[0]?.threads ?? []), decision] }];
-    expect(mixed.map(groupChoice)).toEqual(["reply"]);
+    expect(mixed.map(groupChoice)).toEqual([null]);
     expect(fixThreads(sortedPr(mixed))).toEqual([]);
-    expect(view(withC({ groups: mixed })).primary?.kind).toBe("go-pr");
+    expect(replyPosts(sortedPr(mixed))).toEqual([]);
+    expect(shape(view(withC({ groups: mixed })))).toEqual({
+      status: "2 comments need your decision.",
+      primary: null,
+      more: ["Go to the PR", "Close the task"],
+      screen: "pr",
+    });
     expect(fixThreads(sortedPr(mixed), { "9:1": "fix" })).toEqual([{ pr: 5, threads: [101, 104] }]);
   });
 
   // The user decided it for Judge comments, and the review of BR3 for the groups: Push back needs a quote that the app found.
-  test("a group with an invalid comment starts at Push back only when no quote is missing", () => {
+  test("a group with an invalid comment starts at Reply only when no quote is missing", () => {
     const g = (...t: { judgement: "valid" | "invalid"; proof: "found" | "missing" | null }[]) =>
       groupChoice({
         key: "9:1",
         n: 1,
         threads: t.map((x, i) => row(i, x.judgement, { verdict: x.judgement, proof: x.proof })),
       });
-    expect(g({ judgement: "invalid", proof: "missing" })).toBe("reply");
-    expect(g({ judgement: "invalid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("reply");
-    expect(g({ judgement: "invalid", proof: "found" })).toBe("pushback");
+    expect(g({ judgement: "invalid", proof: "missing" })).toBeNull();
+    expect(g({ judgement: "invalid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBeNull();
+    expect(g({ judgement: "invalid", proof: "found" })).toBe("reply");
     // A reply from before the proof check.
-    expect(g({ judgement: "invalid", proof: null })).toBe("pushback");
+    expect(g({ judgement: "invalid", proof: null })).toBe("reply");
     // The part session judges a valid comment again.
     expect(g({ judgement: "valid", proof: "missing" })).toBe("fix");
     expect(g({ judgement: "valid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("fix");
+  });
+
+  // verdict-talk.md section 3, The first sort, and question 3 of task-comments.md.
+  test("a push-back that rests on the plan, a missing quote, and a draft without text start with no choice", () => {
+    const g = (judgement: Thread["judgement"], o: Partial<Thread>) => groupChoice({ key: "9:1", n: 1, threads: [row(1, judgement, o)] });
+    const basis = (source: "plan" | "answers" | "task", found = true) => ({ source, quote: "Q.", found });
+    for (const verdict of ["invalid", "scope"] as const) {
+      expect(g("invalid", { verdict, proof: "found", basis: basis("plan") })).toBeNull();
+      expect(g("invalid", { verdict, proof: "found", basis: basis("answers") })).toBe("reply");
+    }
+    // "Already done" is a claim about the code.
+    expect(g("invalid", { verdict: "already", proof: "found", basis: basis("plan") })).toBe("reply");
+    expect(g("invalid", { verdict: "invalid", proof: "found", basis: basis("task", false) })).toBeNull();
+    expect(g("question", { verdict: "question", basis: basis("answers", false) })).toBeNull();
+    expect(g("valid", { verdict: "valid", basis: basis("plan", false) })).toBe("fix");
+    // The whole group waits.
+    const plan = row(2, "invalid", { verdict: "invalid", proof: "found", basis: basis("plan") });
+    expect(groupChoice({ key: "9:1", n: 1, threads: [row(1, "valid"), plan] })).toBeNull();
+    expect(g("question", { draft: noText })).toBeNull();
+  });
+
+  // task-comments.md section 3.5: the confirm lists the final replies, the drafts with the choice Reply, and the posts that failed.
+  test("the replies to post follow the choices, and a revision, a sent comment, and an empty draft never join", () => {
+    const post = { id: 4, body: "Old text.", error: "HTTP 500", unknown: false };
+    const list = sortedPr([
+      ...groups,
+      { key: "9:4", n: 4, threads: [row(104, "invalid", { state: "decide" }), row(105, "invalid")] },
+      { key: "9:t106", n: 5, threads: [row(106, "invalid", { state: "claude" })] },
+      { key: "9:t107", n: 6, threads: [row(107, null, { state: "none" })] },
+      { key: "9:t108", n: 7, threads: [row(108, null, { state: "posting", post })] },
+      { key: "9:t109", n: 8, threads: [row(109, null, { state: "failed", post })] },
+      { key: "9:t110", n: 9, threads: [row(110, null, { state: "ready", draft: noText })] },
+      {
+        key: "9:t111",
+        n: 10,
+        threads: [row(111, null, { state: "ready", draft: { ...noText, payload: { resolveTick: true } } as Thread["draft"] })],
+      },
+      ...finals(1),
+    ]);
+    const ids = (picks = {}) => replyPosts(list, picks).map((p) => p.x.thread);
+    expect(ids()).toEqual([102, 103, 109, 111, 300]);
+    // Fix leaves the push-back out, and Reply takes the draft of a Fix group in. A pick never overrides a revision that waits.
+    expect(ids({ "9:2": "fix", "9:1": "reply", "9:4": "reply" })).toEqual([101, 103, 109, 111, 300]);
+    expect(choiceOf(list[0]?.groups[3] as PartCommentsDto["groups"][number], { "9:4": "fix" })).toBeNull();
+  });
+
+  // task-comments.md section 3.2: the server answers a newer message only with a text, and one refusal stops every reply of the confirm.
+  test("a draft without text on a thread with a newer message, an old post, and a failed resolve never join the replies", () => {
+    const tick = { ...noText, payload: { resolveTick: true } } as Thread["draft"];
+    const post = { id: 4, body: "Old text.", error: "HTTP 500", unknown: false };
+    const list = sortedPr([
+      { key: "9:t101", n: 1, threads: [row(101, "invalid", { state: "again", draft: tick })] },
+      { key: "9:t102", n: 2, threads: [row(102, "invalid", { state: "again" })] },
+      { key: "9:t103", n: 3, threads: [row(103, "invalid", { draft: tick })] },
+      { key: "9:t104", n: 4, threads: [row(104, null, { state: "late", post })] },
+      { key: "9:t105", n: 5, threads: [row(105, null, { state: "unresolved", post })] },
+    ]);
+    const picks = { "9:t101": "reply", "9:t102": "reply", "9:t103": "reply" } as const;
+    expect(replyPosts(list, picks).map((p) => p.x.thread)).toEqual([102, 103]);
   });
 
   // task-comments.md section 3.1: the preset of a returned group.
   test("a stopped send keeps Fix. A new message, a revision, or no result of the run waits for the user", () => {
     const g = (...threads: Thread[]) => groupChoice({ key: "9:1", n: 1, threads });
     expect(g(row(101, "question", { back: "stopped" }))).toBe("fix");
-    expect(g(row(101, "valid", { state: "again", back: "stopped" }))).toBe("fix");
+    expect(g(row(101, "valid", { state: "again", back: "stopped" }))).toBeNull();
     for (const back of ["cannot", "no-change", "no-answer"] as const) {
       expect(g(row(101, "valid", { back }))).toBeNull();
       expect(g(row(101, "valid", { back }), row(102, "valid"))).toBeNull();
@@ -4102,25 +4182,25 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     // A group without a choice does not go to Claude, and the status counts it.
     const back = [{ key: "9:1:4", n: 1, threads: [row(101, "valid", { back: "cannot", backReason: "R." })] }, ...groups.slice(1)];
     expect(fixThreads(sortedPr(back))).toEqual([]);
-    expect(view(withC({ groups: back })).status).toBe("1 group to push back, 1 to answer, 1 to decide.");
-    expect(view(withC({ groups: back.slice(0, 1) })).status).toBe("1 group to decide.");
+    expect(view(withC({ groups: back })).status).toBe("2 groups to answer, 1 to decide.");
+    expect(view(withC({ groups: back.slice(0, 1) })).status).toBe("1 comment needs your decision.");
     const again = taskView(withC({ groups: back }), { runner: R, forge: "Bitbucket", now: NOW, picks: { "9:1:4": "fix" } });
     expect(again.primary?.label).toBe("Send 1 group to Claude");
-    for (const state of ["again", "decide"] as const) expect(g(row(101, "valid", { state }))).toBe("reply");
+    for (const state of ["again", "decide"] as const) expect(g(row(101, "valid", { state }))).toBeNull();
   });
 
   // verdict-talk.md section 3, App guard, and task-comments.md section 3.7.
   test("a push-back with a replaced text and a reason against the fix wait for the user, and a reply that agrees is no answer", () => {
     const g = (...threads: Thread[]) => ({ key: "9:1", n: 1, threads });
     const plan = (changedAt: number | null) => ({ source: "plan" as const, changedAt });
-    expect(groupChoice(g(row(102, "invalid", { plan: plan(null) })))).toBe("pushback");
+    expect(groupChoice(g(row(102, "invalid", { plan: plan(null) })))).toBe("reply");
     expect(groupChoice(g(row(102, "invalid", { plan: plan(5) })))).toBeNull();
     expect(groupChoice(g(row(101, "valid"), row(102, "invalid", { plan: plan(5) })))).toBeNull();
     const against = g(row(102, "invalid", { back: "objection", backReason: "R." }));
     expect([groupChoice(against), objected(against), replies(against)]).toEqual([null, true, true]);
     expect(replies(g(row(101, "valid")))).toBe(false);
     expect(replies(g(row(102, "invalid"), row(101, "partly")))).toBe(false);
-    expect(replies(g(row(102, "invalid", { draft: { status: "new", body: " " } as Thread["draft"] })))).toBe(false);
+    expect(replies(g(row(102, "invalid", { draft: noText })))).toBe(false);
   });
 
   // build-record.md section 15.6 (BR5): a part with a submodule PR and a main PR. Both sorts have a group 1.
@@ -4144,11 +4224,11 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(view(two({ fresh: ids(1) }, {})).status).toBe("1 comment on PR #8 of PROJ/lib waits for you.");
     });
 
-    test("reply drafts that wait for a decision keep the way to each PR", () => {
+    test("the final replies post after the push, and the way to each PR stays", () => {
       const ready = [{ key: "9:t101", n: 1, threads: [row(101, "valid", { state: "ready" })] }];
       const v = view(two({ groups: ready }, { groups: ready }, { head: "d".repeat(40) }));
-      expect([v.primary?.kind, ...v.more.map((a) => a.label)]).toEqual([
-        "push",
+      expect([v.primary?.label, ...v.more.map((a) => a.label)]).toEqual([
+        "Push and post 2 replies",
         "Show the diff",
         "Go to PR #8 of PROJ/lib",
         "Go to PR #7 of PROJ/app",
@@ -4159,9 +4239,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     test("a sorted PR can go to Claude while the other one still waits for its sort", () => {
       const v = view(two({ groups: of8 }, { fresh: ids(2) }));
       expect(shape(v)).toEqual({
-        status: "1 group to fix, 1 to push back, 1 to answer. 2 comments on PR #7 of PROJ/app wait for a sort.",
+        status: "1 group to fix, 2 to answer. 2 comments on PR #7 of PROJ/app wait for a sort.",
         primary: "Send 1 group to Claude",
-        more: [...GO, "Close the task"],
+        more: ["Post 2 replies", ...GO, "Close the task"],
         screen: "pr",
       });
       expect(v.second).toEqual({ kind: "sort-comments", label: "Sort 2 new comments" });
@@ -4184,27 +4264,28 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }).primary?.label).toBe("Send 2 groups to Claude");
     });
 
-    test("without a Fix group the primary goes to the PR of the first group", () => {
+    test("without a Fix group the replies of the sort post", () => {
       const v = view(two({}, { groups: groups.slice(1) }));
-      expect([v.primary?.label, v.primary?.pr, v.more.map((a) => a.label)]).toEqual([GO[1], 5, [GO[0] as string, "Close the task"]]);
+      expect([v.primary?.label, v.more.map((a) => a.label)]).toEqual(["Post 2 replies", [...GO, "Close the task"]]);
     });
 
     test("the replies of both PRs count together, and a waiting group can still go", () => {
-      const v = view(two({ accepted: 2, groups: of8 }, { accepted: 1 }, { head: "d".repeat(40) }));
+      const v = view(two({ groups: [...of8.slice(0, 1), ...finals(2)] }, { groups: finals(1) }, { head: "d".repeat(40) }));
       expect(shape(v)).toEqual({
         status: "Your change has new commits that are not on the server yet. 3 replies wait.",
         primary: "Push and post 3 replies",
-        more: ["Send 1 group to Claude", "Show the diff", ...GO, "Close the task"],
+        more: ["Show the diff", ...GO, "Close the task"],
         screen: "pr",
       });
-      const w = view(two({ accepted: 2 }, { accepted: 1 }));
+      expect(v.second).toEqual({ kind: "send-comments", label: "Send 1 group to Claude" });
+      const w = view(two({ groups: finals(2) }, { groups: finals(1) }));
       expect([w.status, w.primary?.label]).toEqual(["3 replies wait.", "Post 3 replies"]);
     });
 
     test("a commit of an added repository only, which moves no main head, still gives Push and post", () => {
       const row = { ...LIB, role: "added" as const, part: 7, state: "pr_open" as const, remotePr: 8, pushed: "a".repeat(40) };
       const at = (head: string) => ({
-        ...two({ accepted: 1 }, {}),
+        ...two({ groups: finals(1) }, {}),
         prs: [
           { ...row, head },
           { ...MAIN, part: 7 },
@@ -4216,7 +4297,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   });
 
   test("Fixed, not pushed with replies: Push and post N replies", () => {
-    const v = view(withC({ accepted: 2 }, { head: "d".repeat(40) }));
+    const v = view(withC({ groups: finals(2) }, { head: "d".repeat(40) }));
     expect(shape(v)).toEqual({
       status: "Your change has new commits that are not on the server yet. 2 replies wait.",
       primary: "Push and post 2 replies",
@@ -4224,12 +4305,16 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       screen: "pr",
     });
     expect(v.primary?.kind).toBe("push-post");
-    // Without accepted replies the row stays Push to <branch>.
+    // Without a reply the row stays Push to <branch>.
     expect(view(withC({}, { head: "d".repeat(40) })).primary?.kind).toBe("push");
+    // The groups and the new comments stand beside the push (task-comments.md section 3.4).
+    const beside = view(withC({ groups, fresh: ids(1) }, { head: "d".repeat(40) }));
+    expect([beside.primary?.label, beside.second?.label]).toEqual(["Push and post 2 replies", "Send 1 group to Claude"]);
+    expect(view(withC({ fresh: ids(1) }, { head: "d".repeat(40) })).second?.label).toBe("Sort 1 new comment");
   });
 
   test("Replies wait: Post N replies, after the sorted row and before the PR comments row", () => {
-    const v = view(withC({ accepted: 1, fresh: ids(2) }));
+    const v = view(withC({ groups: finals(1), fresh: ids(2) }));
     expect(shape(v)).toEqual({
       status: "1 reply waits. 2 new comments wait for a sort.",
       primary: "Post 1 reply",
@@ -4237,27 +4322,31 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       screen: "pr",
     });
     expect(v.second?.label).toBe("Sort 2 new comments");
-    expect(view(withC({ accepted: 1 })).second).toBeUndefined();
+    expect(view(withC({ groups: finals(1) })).second).toBeUndefined();
     expect(v.primary?.kind).toBe("post-replies");
-    // An accepted reply does not hide the send of the groups, and it can still post.
-    expect(shape(view(withC({ accepted: 1, groups })))).toEqual({
-      status: "1 group to fix, 1 to push back, 1 to answer. 1 reply waits.",
+    // A final reply does not hide the send of the groups, and it can still post.
+    expect(shape(view(withC({ groups: [...groups, ...finals(1)] })))).toEqual({
+      status: "1 group to fix, 2 to answer. 1 reply waits.",
       primary: "Send 1 group to Claude",
-      more: ["Post 1 reply", "Go to the PR", "Close the task"],
+      more: ["Post 3 replies", "Go to the PR", "Close the task"],
       screen: "pr",
     });
-    expect(shape(view(withC({ accepted: 2, groups: groups.slice(2) })))).toEqual({
+    expect(shape(view(withC({ groups: [...groups.slice(2), ...finals(2)] })))).toEqual({
       status: "1 group to answer. 2 replies wait.",
-      primary: "Post 2 replies",
+      primary: "Post 3 replies",
       more: ["Go to the PR", "Close the task"],
       screen: "pr",
     });
-    // A thread that Claude works on, or a final reply, is no group.
-    const rest = (["claude", "ready"] as const).map((state, i) => ({ key: `9:t${i}`, n: i + 1, threads: [row(i, "valid", { state })] }));
+    // A thread that Claude works on, a reply on its way, or a discarded draft is no group.
+    const rest = (["claude", "posting", "none"] as const).map((state, i) => ({
+      key: `9:t${i}`,
+      n: i + 1,
+      threads: [row(i, "valid", { state })],
+    }));
     expect(view(withC({ fresh: ids(2), groups: rest })).primary?.kind).toBe("sort-comments");
     const more = view(withC({ fresh: ids(1), groups }));
     expect([more.primary?.kind, more.second?.label]).toEqual(["send-comments", "Sort 1 new comment"]);
-    expect(more.status).toBe("1 group to fix, 1 to push back, 1 to answer. 1 new comment waits for a sort.");
+    expect(more.status).toBe("1 group to fix, 2 to answer. 1 new comment waits for a sort.");
   });
 
   // task-comments.md sections 3.3 and 3.4: the server names the running sort. Its line has Log and Stop, so no button starts a second one.
@@ -4299,7 +4388,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       ids(n).map((id, i) => ({
         key: `9:t${id}`,
         n: i + 1,
-        threads: [row(id, null, { state: "ready", draft: { status, body: "Fixed." } as Thread["draft"] })],
+        threads: [row(id, null, { state: "ready", draft: { status, body: "Fixed.", payload: {} } as Thread["draft"] })],
       }));
     const LINES: [state: string, t: TaskDto, line: string | null][] = [
       [
@@ -4307,11 +4396,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         waits({}, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
         "3 comments on the PR wait for you. You can sort them when this step ends.",
       ],
-      [
-        "one comment",
-        waits({ fresh: ids(1) }, { head: "d".repeat(40) }),
-        "1 comment on the PR waits for you. You can sort it after the push.",
-      ],
+      ["one comment and an unpushed commit", waits({ fresh: ids(1) }, { head: "d".repeat(40) }), null],
       [
         "a reason to act on",
         waits({}, {}, { blocked: red }),
@@ -4328,10 +4413,15 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
         waits({}, { blocked: { kind: "held", step: null, text: "On hold." } }),
         "3 comments on the PR wait for you. Act on the message above first. Then you can sort them.",
       ],
-      ["an unpushed commit", waits({}, { head: "d".repeat(40) }), "3 comments on the PR wait for you. You can sort them after the push."],
+      ["an unpushed commit", waits({}, { head: "d".repeat(40) }), null],
       [
-        "an unpushed commit with accepted replies",
-        waits({ accepted: 1 }, { head: "d".repeat(40) }),
+        "an unpushed commit with groups to send",
+        waits({ groups: groups.slice(0, 1) }, { head: "d".repeat(40) }),
+        "3 comments on the PR wait for you. You can sort them after the push.",
+      ],
+      [
+        "an unpushed commit with groups to send and replies",
+        waits({ groups }, { head: "d".repeat(40) }),
         "3 comments on the PR wait for you. You can sort them after you push and post the replies.",
       ],
       [
@@ -4377,7 +4467,12 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       ["a running sort", waits({ sort: SORT }), null],
       ["a running sort, and an unpushed commit", waits({ sort: SORT }, { head: "d".repeat(40) }), null],
       ["sorted, and no new comment", waits({ fresh: [], groups }), null],
-      ["groups that need no fix beside an accepted reply", waits({ fresh: [], accepted: 1, groups: groups.slice(2) }), null],
+      ["groups that need no fix beside a final reply", waits({ fresh: [], groups: [...groups.slice(2), ...finals(1)] }), null],
+      [
+        "only a comment that needs your decision",
+        waits({ fresh: [], groups: [{ ...groups[0], threads: [row(1, null, { verdict: "decision" })] }] as typeof groups }),
+        null,
+      ],
       [
         "sorted, and the groups cannot go while a step runs",
         waits({ fresh: [], groups }, {}, { canInstruct: false, steps: [instruct({ state: "running", endedAt: null })] }),
@@ -4386,7 +4481,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       [
         "each comment has a draft, and a commit is not pushed",
         waits({ fresh: [], groups: ready(3, "new") }, { head: "d".repeat(40) }),
-        "3 reply drafts on the PR wait for your decision. Go to the PR to check them.",
+        null,
       ],
       ["the PR merged", waits({}, { prState: "MERGED", state: "merged" }), null],
       ["nothing waits", waits({ fresh: [] }), null],
@@ -4398,9 +4493,9 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
 
     test("after a click with nothing to sort: no comment waits, each has a draft, or the app no longer changes the PR", () => {
       expect(single(waits({ fresh: [] }), {}, 5)).toBe("No comment on the PR waits for you.");
-      expect(single(waits({ fresh: [], accepted: 3, groups: ready(3, "accepted") }), {}, 5)).toBe(
-        "Each comment on the PR has a reply draft.",
-      );
+      expect(single(waits({ fresh: [], groups: ready(3, "accepted") }), {}, 5)).toBe("Each comment on the PR has a reply draft.");
+      const gone = [{ key: "9:t1", n: 1, threads: [row(1, null, { state: "none" })] }];
+      expect(single(waits({ fresh: [], groups: gone }), {}, 5)).toBe("No comment on the PR waits for you.");
       expect(single(waits({}, { prState: "MERGED", state: "merged" }), {}, 5)).toBe(
         "The app no longer changes this PR. Answer its comments on the PR.",
       );
@@ -4411,11 +4506,11 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       let sorts = 0;
       for (const [state, t] of LINES)
         for (const fresh of [0, 1, 3].map(ids))
-          for (const accepted of [0, 1])
-            for (const list of [[], groups]) {
+          for (const more of [[], finals(1)])
+            for (const list of [more, [...groups, ...more]]) {
               const mixed = {
                 ...t,
-                parts: t.parts.map((p) => ({ ...p, comments: (p.comments ?? []).map((c) => ({ ...c, fresh, accepted, groups: list })) })),
+                parts: t.parts.map((p) => ({ ...p, comments: (p.comments ?? []).map((c) => ({ ...c, fresh, groups: list })) })),
               };
               const v = view(mixed);
               const offered = [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
@@ -4445,9 +4540,10 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     });
 
     // The button of the PR starts the sort only where the Task view offers it.
-    test("the PR starts the sort in no state of the table, and it does when the PR waits for a sort", () => {
+    test("the PR starts the sort only where the task offers it: beside a push, and when the PR waits for a sort", () => {
       const at = (t: TaskDto, pr = 5) => sortOffered(t, { part: currentPart(t)?.id ?? 0, pr }, SUB_OPTS);
-      for (const [state, t] of LINES) expect([state, at(t), at(t, 4)]).toEqual([state, false, false]);
+      const beside = ["one comment and an unpushed commit", "an unpushed commit"];
+      for (const [state, t] of LINES) expect([state, at(t), at(t, 4)]).toEqual([state, beside.includes(state), false]);
       expect(at(waits())).toBe(true);
       // Another PR of the part waits while this one is sorted: "Sort the comments" would not sort this one.
       const mixed = { ...rows.open, repos: REPOS, prs: [lib(), opened(MAIN, 101)] };
@@ -4498,6 +4594,19 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       more: ["Stop"],
       screen: "build",
     });
+  });
+
+  // task-comments.md section 3.4: a reason or a conflict never stops an earlier answer.
+  test("a blocked part keeps Post N replies in the More menu, and a running step does not", () => {
+    const at = (t: TaskDto) => shownView(t, null, { runner: R, forge: "Bitbucket", tracker: "Tracker", now: NOW }).view;
+    const red = { kind: "red" as const, step: null, text: "Needs you: the tests fail." };
+    const labels = (v: TaskView) => v.more.map((a) => a.label);
+    const blocked = at({ ...withC({ groups: finals(2) }), blocked: red });
+    expect(labels(blocked)).toContain("Post 2 replies");
+    expect(labels(at({ ...withC({ groups: finals(1) }), bases: moved(0, { conflicted: true }) }))).toContain("Post 1 reply");
+    expect(labels(at(withC({ groups: finals(1) })))).not.toContain("Post 1 reply");
+    const step = instruct({ state: "running", endedAt: null });
+    expect(labels(at({ ...withC({ groups: finals(1) }), canInstruct: false, steps: [step] }))).toEqual(["Stop"]);
   });
 
   test("a stopped comment run never refills the Tell box, and its note names no box", () => {

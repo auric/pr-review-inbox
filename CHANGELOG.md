@@ -14,6 +14,7 @@
 - Build a Jira task: a comment that arrives while Claude works on its thread no longer looks answered. The row says who wrote again.
 - Build a Jira task: when you pick "Fix" for a comment, Claude now fixes it, also when the plan or an earlier answer says otherwise. When Claude cannot, no reply is written. The comment comes back with "Claude could not fix this" and the reason, and you choose again.
 - Build a Jira task: your choice Fix wins over the plan and older answers for the whole task. The page says before the send which one the fix goes against. The next runs, Claude's own review, and the next sort then use your choice in place of the old text. When Claude finds new proof against a fix, it changes nothing for that comment and shows you the reason, and you pick "Fix anyway" or "Use the reply".
+- Build a Jira task: you now answer the comments of a pull request in the task itself. Pick Fix or Reply, edit or discard a reply, and click once: "Push and post N replies" shows each text with its pull request, pushes the fix, and posts. When a text or a comment changed meanwhile, nothing goes out, and you see the new state.
 - Build a Jira task: the Task view no longer repeats its status in the small line above it.
 - Inbox: the row of a task pull request now starts with the status, so a narrow list does not cut it. A narrow list shows out-of-date drafts as an icon with a count, so the repository and the number stay readable.
 - Pull request: "Judge comments" and "Comments in the task" show no number when no comment waits.

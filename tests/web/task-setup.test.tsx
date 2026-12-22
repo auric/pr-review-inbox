@@ -143,13 +143,29 @@ const summary = (h: string) => fold(h).slice(0, fold(h).indexOf("</summary>"));
 describe("the Task view shows the status first", () => {
   // build-record.md section 15.8.
   test("comments that wait for the push have one line under the status, and the status names it", () => {
-    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, sort: null, groups: [], accepted: 0, fresh: [1, 2] }];
+    // The group with Fix has the button beside the push, so the new comments keep a line.
+    const draft = { id: 9, revision: 0, body: "B", status: "new", payload: {} };
+    const x = {
+      thread: 3,
+      last: 3,
+      state: "choose",
+      post: null,
+      back: null,
+      comment: null,
+      place: "src/a.ts:3",
+      judgement: "valid",
+      draft,
+    };
+    const group = { key: "1:1", n: 1, threads: [x] };
+    const comments = [{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort: null, groups: [group], fresh: [1, 2] }];
     const open = { ...part, lower: null, state: "pr_open", pr: 5, remotePr: 7, prState: "OPEN", pushed: SUB, comments };
     const h = header(html({ state: "ready", needsBase: null, parts: [open] }));
     expect(h).toContain("2 comments on the PR wait for you. You can sort them after the push.</p>");
     expect(h).toMatch(/<p id="task-status"[^>]* aria-describedby="task-comments-line"/);
+    expect(h).toContain("Send 1 group to Claude</button>");
     // The push went out: the sort is the main button, so the line goes away.
-    const sort = header(html({ state: "ready", needsBase: null, parts: [{ ...open, pushed: HASH }] }));
+    const only = [{ ...comments[0], groups: [] }];
+    const sort = header(html({ state: "ready", needsBase: null, parts: [{ ...open, pushed: HASH, comments: only }] }));
     expect(sort).toContain("Sort the comments</button>");
     expect(sort).not.toContain("task-comments-line");
   });

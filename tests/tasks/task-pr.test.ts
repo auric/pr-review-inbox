@@ -21,7 +21,7 @@ import { RESET_COMMENTS } from "../../src/server/tasks/plan-changes";
 import { type LiveTaskPart, liveCard, liveTaskPart, partComments, storedPlan } from "../../src/server/tasks/task-pr";
 import { threadOutcome, type Verdict } from "../../src/shared/outcome";
 import { type ReplyPayload, replyDraft, replyResult } from "../../src/shared/review";
-import { partWait, unsorted } from "../../src/shared/task-status";
+import { commentSums, partWait, unsorted } from "../../src/shared/task-status";
 
 for (const m of ["tasks/task-pr", "publish/outbox", "inbox/queries", "review/context-files", "review/history"])
   console.log(`task-pr.test.ts imports ${Bun.resolveSync(`../../src/server/${m}`, import.meta.dir)}`);
@@ -410,22 +410,139 @@ describe("the state of each thread (task-comments.md section 3)", () => {
     h.sent(h.first, [101, 102, 103], { result: "done", verdicts: [verdict(101, "cannot"), verdict(102, "pushback")] });
     const step = (h.db.query("SELECT MAX(id) AS id FROM task_step").get() as { id: number }).id;
     expect(h.dto().groups.map((g) => [g.key, g.threads[0]?.back, g.threads[0]?.backReason])).toEqual([
-      [`${h.first}:1:${step}`, "cannot", "R101."],
-      [`${h.first}:2`, null, null],
-      [`${h.first}:3:${step}`, "no-answer", null],
+      [`${h.first}:t101:${step}`, "cannot", "R101."],
+      [`${h.first}:t102`, null, null],
+      [`${h.first}:t103:${step}`, "no-answer", null],
     ]);
     const next = h.run();
     h.draft(next, 101, { judgement: "valid", group: 1 });
-    expect(h.dto().groups.at(-1)).toMatchObject({ key: `${next}:1`, threads: [{ thread: 101, back: null, backReason: null }] });
+    expect(h.dto().groups.at(-1)).toMatchObject({ key: `${next}:t101`, threads: [{ thread: 101, back: null, backReason: null }] });
   });
 
   test("a discarded draft asks for no sort until a reviewer writes", () => {
     const h = sorted();
     for (const id of [101, 102, 103]) h.set(id, "status = 'discarded'");
-    expect(h.dto()).toMatchObject({ groups: [], fresh: [] });
+    // Each one folds with Restore, and it never counts as waiting.
+    expect(h.states()).toEqual([
+      [1, "101 none"],
+      [2, "102 none"],
+      [3, "103 none"],
+    ]);
+    expect(h.dto().fresh).toEqual([]);
+    expect(commentSums([h.dto()])).toEqual({ groups: 0, replies: 0, fresh: 0 });
     expect(unsorted([h.dto()])).toEqual([]);
     h.wrote(201, 101);
     expect(unsorted([h.dto()]).map((c) => c.fresh)).toEqual([[101]]);
+    expect(h.states().flat()).not.toContain("101 none");
+    // Restore gives the row back.
+    h.db.query("UPDATE review_item SET status = 'new' WHERE thread = 102").run();
+    expect(h.states().flat()).toContain("102 choose");
+    h.db.query("UPDATE comment SET thread_resolved = 1 WHERE root_id = 103").run();
+    expect(h.states().flat()).not.toContain("103 none");
+  });
+
+  // task-comments.md section 3.5: the outbox posts after the click, so its rows show what became of each reply.
+  test("a reply shows its post until the server confirms it, and a failed one counts as a reply to post", () => {
+    const h = sorted();
+    const item = h.draft(h.first, 102, {}, "posted");
+    const post = (state: string, error: string | null = null) => {
+      h.db.query("DELETE FROM post").run();
+      h.db
+        .query(
+          `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, last_error, created_at, updated_at)
+          VALUES ($pr, $run, 'reply', 'k', 'Sent text.', '{}', $items, $state, $error, 1, 1)`,
+        )
+        .run({ pr: h.pr, run: h.first, items: JSON.stringify([{ id: item, revision: 1 }]), state, error });
+      const x = h.dto().groups.find((g) => g.threads[0]?.thread === 102)?.threads[0];
+      return x && [x.state, x.post?.body, x.post?.error, x.post?.unknown, commentSums([h.dto()]).replies];
+    };
+    expect(post("pending")).toEqual(["posting", "Sent text.", null, false, 0]);
+    expect(post("sent")).toEqual(["posting", "Sent text.", null, false, 0]);
+    expect(post("failed", "HTTP 500")).toEqual(["failed", "Sent text.", "HTTP 500", false, 1]);
+    expect(post("unknown", "No answer.")).toEqual(["failed", "Sent text.", "No answer.", true, 1]);
+    expect(post("confirmed")).toBeUndefined();
+  });
+
+  // task-comments.md section 3.2: a newer message ends the retry. An unknown post waits for its check in every turn.
+  test("a failed reply leaves when the user answered, and it posts no more when a reviewer wrote again", () => {
+    const list = (state: string, who: string | null) => {
+      const h = sorted();
+      const item = h.draft(h.first, 102, {}, "posted");
+      h.db
+        .query(
+          `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, last_error, created_at, updated_at)
+          VALUES ($pr, $run, 'reply', 'k', 'Sent text.', '{}', $items, $state, 'E', 1, 1)`,
+        )
+        .run({ pr: h.pr, run: h.first, items: JSON.stringify([{ id: item, revision: 1 }]), state });
+      if (who) h.wrote(201, 102, who);
+      const c = h.dto();
+      const x = c.groups.flatMap((g) => g.threads).find((t) => t.thread === 102);
+      return [x?.state ?? null, commentSums([c]).replies, c.fresh];
+    };
+    expect(list("failed", null)).toEqual(["failed", 1, []]);
+    expect(list("failed", "me")).toEqual([null, 0, []]);
+    expect(list("failed", "alex")).toEqual(["late", 0, [102]]);
+    expect(list("unknown", "me")).toEqual(["late", 0, []]);
+    expect(list("unknown", "alex")).toEqual(["late", 0, [102]]);
+    expect(list("pending", "alex")).toEqual(["posting", 0, [102]]);
+  });
+
+  test("a reply that went out stays in the list while its resolve failed, and it never counts as a reply to post", () => {
+    const list = (body: string, resolve: string, who: string | null) => {
+      const h = sorted();
+      const item = h.draft(h.first, 102, { resolveTick: true }, "posted");
+      h.db
+        .query(
+          `INSERT INTO post (pr, run, kind, idem_key, body, destination_json, items_json, state, resolve_root, resolve_state, resolve_error,
+            created_at, updated_at) VALUES ($pr, $run, 'reply', 'k', $body, '{}', $items, 'confirmed', 102, $resolve, 'Refused.', 1, 1)`,
+        )
+        .run({ pr: h.pr, run: h.first, body, items: JSON.stringify([{ id: item, revision: 1 }]), resolve });
+      if (who) h.wrote(201, 102, who);
+      const x = h
+        .dto()
+        .groups.flatMap((g) => g.threads)
+        .find((t) => t.thread === 102);
+      return x && [x.state, x.post?.body, x.post?.error, commentSums([h.dto()]).replies];
+    };
+    expect(list("Sent text.", "failed", null)).toEqual(["unresolved", "Sent text.", "Refused.", 0]);
+    expect(list("Sent text.", "failed", "me")).toEqual(["unresolved", "Sent text.", "Refused.", 0]);
+    expect(list("", "failed", null)).toEqual(["unresolved", "", "Refused.", 0]);
+    expect(list("Sent text.", "done", "me")).toBeUndefined();
+    // The reviewer wrote after the reply, so the thread needs a new answer first.
+    expect(list("Sent text.", "failed", "alex")).toBeUndefined();
+  });
+
+  // The page keeps the choice by the key. Two threads of one send come back with the same step.
+  test("a thread that comes back later gets another key than the thread of its group that came back first", () => {
+    const h = sorted();
+    const next = h.run();
+    for (const id of [101, 102]) h.draft(next, id, { judgement: "valid", group: 1 });
+    const keys = () =>
+      h
+        .dto()
+        .groups.filter((g) => g.threads.some((t) => t.thread < 103 && t.state === "choose"))
+        .map((g) => g.key);
+    expect(keys()).toEqual([`${next}:t101-102`]);
+    h.set(101, "status = 'discarded'");
+    const second = keys();
+    h.db.query("UPDATE review_item SET status = 'new' WHERE thread = 101 AND run = $next").run({ next });
+    h.set(102, "status = 'discarded'");
+    expect([second, keys()]).toEqual([[`${next}:t102`], [`${next}:t101`]]);
+  });
+
+  // A choice of the page goes with the key, and the confirm compares last and head.
+  test("a group with a new message gets a new key, and each thread names its newest message", () => {
+    const h = sorted();
+    h.sent(h.first, [101], { verdicts: [], result: "no_change" });
+    const key = () => h.dto().groups.find((g) => g.threads.some((x) => x.thread === 101));
+    const before = key();
+    h.wrote(201, 101);
+    const after = key();
+    expect([before?.threads[0]?.last, after?.threads[0]?.last]).toEqual([101, 201]);
+    expect(after?.key).toBe(`${before?.key}:m201`);
+    h.wrote(202, 101);
+    expect(key()?.key).toBe(`${before?.key}:m202`);
+    expect(h.dto().head).toBe(S);
   });
 
   test("an accepted draft that is out of date counts as no reply", () => {
@@ -433,23 +550,24 @@ describe("the state of each thread (task-comments.md section 3)", () => {
     h.set(102, "status = 'accepted'");
     h.set(103, "status = 'accepted', body = ''");
     // 103 has no text and no tick, so it posts nothing.
-    expect(h.dto().accepted).toBe(1);
+    const replies = () => commentSums([h.dto()]).replies;
+    expect(replies()).toBe(1);
     expect(h.states()).toEqual([
       [1, "101 choose"],
       [2, "102 ready"],
       [3, "103 ready"],
     ]);
     h.wrote(201, 102);
-    expect(h.dto()).toMatchObject({ accepted: 0, fresh: [] });
+    expect([replies(), h.dto().fresh]).toEqual([0, []]);
     expect(h.states()[1]).toEqual([2, "102 again"]);
     h.db
       .query(
         "UPDATE review_item SET payload_json = json_set(payload_json, '$.replyTo', 201, '$.threadOpen', json('true')) WHERE thread = 102",
       )
       .run();
-    expect(h.dto().accepted).toBe(1);
+    expect(replies()).toBe(1);
     h.db.query("UPDATE comment SET thread_resolved = 1 WHERE root_id = 102").run();
-    expect(h.dto().accepted).toBe(0);
+    expect(replies()).toBe(0);
   });
 
   test("the final drafts, a revision, and a proposal on a thread that waits for a reviewer", () => {
@@ -464,6 +582,9 @@ describe("the state of each thread (task-comments.md section 3)", () => {
       [4, "102 decide"],
       [5, "101 ready"],
     ]);
+    // The user accepted the proposal on the PR, so it posts with the others.
+    h.set(104, "status = 'accepted'");
+    expect(h.states().flat()).toContain("104 ready");
     // A push-back never goes to a sort.
     h.wrote(201, 101);
     expect(h.dto().fresh).toEqual([]);

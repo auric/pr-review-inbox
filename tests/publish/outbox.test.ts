@@ -1350,6 +1350,107 @@ describe("a reply in a resolved thread", () => {
   });
 });
 
+describe("a reply of a run after the thread went on", () => {
+  const NEWER = "The thread has newer messages. Drop this post, then answer the newest message.";
+  // A newer message that the sync stored.
+  const wrote = (s: S, id: number, who: string) =>
+    s.db
+      .query(
+        `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, created_at, updated_at)
+        SELECT pr, $id, 0, $parent, root_id, IIF($who = '', author_slug, $who), author_name, 'Newer.', created_at + $id, $id FROM comment
+        WHERE pr = $pr AND comment_id = $parent`,
+      )
+      .run({ pr: s.pr, id, parent: THEIRS, who });
+  // A reply of a run without a clear answer. The checks cannot read the comments until list() opens them. stored: the reply arrived.
+  const lost = async (stored: boolean) => {
+    const s = await setup();
+    const draft = seedReply(s, THEIRS);
+    await accept(s, draft);
+    s.fake.routes[key("GET", ACTIVITIES_PATH)] = refuse(503);
+    if (stored) s.posts.drop = true;
+    else s.fake.routes[key("POST", `${PR_PATH}/comments`)] = refuse(500);
+    await s.call(`/api/prs/${s.pr}/confirm`, { items: [{ id: draft, revision: 1 }] });
+    await s.settle();
+    const [post] = await s.list();
+    expect(post?.state).toBe("unknown");
+    const list = () => {
+      s.fake.routes[key("GET", ACTIVITIES_PATH)] = () => ok(onePage(s.posts.activities()));
+    };
+    return { s, draft, at: `/api/posts/${post?.id}`, list };
+  };
+
+  // docs/plans/review-v2/task-comments.md section 3.2: an old reply never answers a thread that went on.
+  test("a failed reply of a run never posts again after a newer message, of the user or of a reviewer", async () => {
+    for (const who of ["me", "alex"]) {
+      const s = await setup();
+      const draft = seedReply(s, THEIRS);
+      await accept(s, draft);
+      s.fake.routes[key("POST", `${PR_PATH}/comments`)] = refuse(409);
+      await s.call(`/api/prs/${s.pr}/confirm`, { items: [{ id: draft, revision: 1 }] });
+      await s.settle();
+      const [post] = await s.list();
+      expect(post?.state).toBe("failed");
+      wrote(s, 1000090, who);
+      const n = s.sent();
+      const r = await s.call<{ error: string }>(`/api/posts/${post?.id}/retry`, {});
+      expect([r.status, r.body.error]).toEqual([409, NEWER]);
+      await s.settle();
+      expect([s.sent(), (await s.list())[0]?.state]).toEqual([n, "failed"]);
+      expect((await s.call(`/api/posts/${post?.id}/drop`, {})).status).toBe(200);
+      expect(itemRow(s, draft).status).toBe("accepted");
+    }
+  });
+
+  test("an unknown reply that arrived is confirmed, also when the sync stored it as the newest message", async () => {
+    const { s, at, list } = await lost(true);
+    wrote(s, FIRST_ID, "me");
+    list();
+    const r = await s.call<PostDto>(`${at}/retry`, {});
+    expect([r.status, r.body.state]).toEqual([200, "confirmed"]);
+    expect(s.sent()).toBe(1);
+  });
+
+  test("an unknown reply that did not arrive never posts after a newer message", async () => {
+    const { s, at, list } = await lost(false);
+    wrote(s, 1000090, "alex");
+    list();
+    const n = s.sent();
+    const r = await s.call<{ error: string }>(`${at}/retry`, {});
+    expect([r.status, r.body.error]).toEqual([409, NEWER]);
+    await s.settle();
+    expect([s.sent(), (await s.list())[0]?.state]).toEqual([n, "unknown"]);
+  });
+
+  test("a manual reply still posts again after a newer message", async () => {
+    const s = await setup();
+    const route = key("POST", `${PR_PATH}/comments`);
+    const store = s.fake.routes[route] as Route;
+    s.fake.routes[route] = refuse(409);
+    const { body } = await s.reply();
+    await s.settle();
+    wrote(s, 1000090, "alex");
+    s.fake.routes[route] = store;
+    expect((await s.call(`/api/posts/${body.id}/retry`, {})).status).toBe(202);
+  });
+
+  // The Task view asks for the check, so a page that still shows a failed post never drops a reply that went out.
+  test("a drop with a check drops an unknown post only when the server does not have the reply", async () => {
+    const sent = await lost(true);
+    const unclear = await sent.s.call<{ error: string }>(`${sent.at}/drop`, { check: true });
+    expect([unclear.status, (await sent.s.list())[0]?.state]).toEqual([502, "unknown"]);
+    sent.list();
+    const r = await sent.s.call<{ error: string }>(`${sent.at}/drop`, { check: true });
+    expect([r.status, r.body.error]).toEqual([409, "This reply went out already."]);
+    expect([(await sent.s.list())[0]?.state, itemRow(sent.s, sent.draft).status]).toEqual(["confirmed", "posted"]);
+
+    const gone = await lost(false);
+    gone.list();
+    expect((await gone.s.call(`${gone.at}/drop`, { check: true })).status).toBe(200);
+    expect([await gone.s.list(), itemRow(gone.s, gone.draft).status]).toEqual([[], "accepted"]);
+    expect((await gone.s.call(`${gone.at}/drop`, { check: "yes" })).status).toBe(400);
+  });
+});
+
 // Audit: a pass that throws does not end the sender. A kick during the pass runs the next pass. A new database starts with no checks.
 describe("sender passes", () => {
   test("a drain that throws once still runs the pass that a kick queued, on the new database without old checks", async () => {

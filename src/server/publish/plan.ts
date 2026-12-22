@@ -4,6 +4,7 @@
 // Publish plan (plan v3 WP12). Pure: the exact comments that a confirm posts for the accepted items.
 import type { BlockedDraft, PlannedPost, ReviewItemDto } from "../../shared/dto";
 import { fileUrl } from "../../shared/links";
+import { AI_MARK, marked } from "../../shared/mark";
 import { isMe } from "../../shared/me";
 import { type AnchoredFinding, checkOf, type Finding, type FindingPayload, type Question, type ReplyPayload } from "../../shared/review";
 import { anchorSpan } from "../../shared/types";
@@ -25,10 +26,9 @@ export type PlanInput = {
   blocked?: BlockedDraft[];
 };
 
-export const AI_MARK = "🤖 ";
+export { AI_MARK, marked };
+
 const ROBOT = AI_MARK.trimEnd();
-// A body that already starts with the robot emoji gets no second mark.
-export const marked = (body: string) => (body.startsWith(ROBOT) ? body : AI_MARK + body);
 // A PR description. unmarked removes the old "🤖 text" form and the own-line form.
 export const unmarked = (s: string) => (s.startsWith(ROBOT) ? s.slice(ROBOT.length).trimStart() : s);
 // The mark has its own line, so a leading Markdown heading stays a heading. An existing mark is not doubled.

@@ -42,6 +42,7 @@ import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitl
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { MetaDto, NoteDto, ReviewItemDto } from "../../shared/dto";
+import { fromTalk, replyVerdict, VERDICT } from "../../shared/outcome";
 import { codeGone, type Judgement, type ReplyOrigin, type ReplyPayload } from "../../shared/review";
 import type { Turn } from "../../shared/turn";
 import { askerSide, JUDGEMENT } from "../fix/model";
@@ -696,18 +697,24 @@ export function DiffText({ parts }: { parts: readonly DiffLine[] }) {
 }
 
 // docs/plans/thread-outcome.md: the revision of your draft as a word diff against your text. A revision without text and without a
-// resolve says that no reply is needed.
-function Revision(props: { it: ReviewItemDto; rev: ReviewItemDto; who: string; busy: boolean; ctx: ReplyCtx }) {
+// resolve says that no reply is needed. A waiting verdict of a talk has its own words (docs/plans/review-v2/verdict-talk.md section 3).
+export function Revision(props: { it: ReviewItemDto; rev: ReviewItemDto; who: string; busy: boolean; ctx: Pick<ReplyCtx, "revision"> }) {
   const { it, rev, ctx } = props;
   const id = useId();
   const r = replyOf(rev);
   const none = !rev.body.trim() && !r.resolve;
+  const verdict = fromTalk(r) ? replyVerdict(r) : null;
+  const use = verdict ? "Use this verdict" : "Use revision";
   const parts = none ? [] : wordDiff(it.body.trim(), rev.body.trim());
   return (
     <section aria-labelledby={`${id}-t`} data-revision={rev.id} className="rl-enter rl-indent mt-3 border-l-2 border-pen/60 pl-2.5">
       <p id={`${id}-t`} className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm font-semibold">
         <PenLine aria-hidden className="size-[13px] shrink-0 text-pen" />
-        {none ? `${props.who} finds that no reply is needed now` : `${props.who} revised your reply`}
+        {verdict
+          ? `${props.who} proposes the verdict ${VERDICT[verdict]}`
+          : none
+            ? `${props.who} finds that no reply is needed now`
+            : `${props.who} revised your reply`}
       </p>
       {!none && (
         <p data-diff className="m-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -719,13 +726,15 @@ function Revision(props: { it: ReviewItemDto; rev: ReviewItemDto; who: string; b
       </p>
       <p id={`${id}-d`} className="m-0 mt-1.5 text-xs text-muted-foreground">
         {none
-          ? "Use revision discards your draft. Keep mine drops the revision."
-          : "Struck text leaves your reply, underlined text comes in. Use revision makes it your draft, not accepted. Keep mine drops it."}
+          ? `${use} discards your draft. Keep mine drops the revision.`
+          : verdict
+            ? "Struck text leaves your reply, underlined text comes in. Use this verdict changes the verdict and makes the new text your draft, not accepted. Keep mine drops it."
+            : "Struck text leaves your reply, underlined text comes in. Use revision makes it your draft, not accepted. Keep mine drops it."}
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={() => ctx.revision.take(rev, it)}>
           <Check aria-hidden data-icon="inline-start" />
-          Use revision
+          {use}
         </Button>
         <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={() => ctx.revision.keep(rev)}>
           <Undo2 aria-hidden data-icon="inline-start" />

@@ -20,7 +20,7 @@ const line = (sort: PartCommentsDto["sort"], named = false) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <SortLine
-        of={{ pr: 5, project: "PROJ", repo: "app", prId: 7, sort, groups: [], accepted: 0, fresh: [1] }}
+        of={{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort, groups: [], fresh: [1] }}
         named={named}
         runner="Claude"
         onLog={none}

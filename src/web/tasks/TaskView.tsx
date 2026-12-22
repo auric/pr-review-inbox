@@ -38,9 +38,9 @@ import { Checklist } from "./Checklist";
 import { CiLogDialog } from "./CiLogDialog";
 import { COMMAND_FORM, CommandProposalForm } from "./CommandProposal";
 import { CommentGroups } from "./CommentGroups";
+import { loadTaskPicks, saveTaskPicks } from "./comment-picks";
 import { DiffTab } from "./DiffTab";
 import {
-  acceptedReplies,
   checkTracker,
   postReplies,
   reopenTask,
@@ -67,10 +67,9 @@ import {
   gitNote,
   goneBase,
   keepsFocus,
-  listText,
   NO_MERGE,
   noteEditable,
-  openGroups,
+  offersPost,
   openQuestions,
   overLimit,
   parentHint,
@@ -90,6 +89,10 @@ import {
   questionPart,
   questionSource,
   readyNotes,
+  replyPlace,
+  replyPosts,
+  replyText,
+  resolves,
   rowStatus,
   type SubRow,
   sameWords,
@@ -214,7 +217,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   const fromTracker = t.subtasks !== null;
   const [focusId, setFocusId] = useState<number | null>(at?.part ?? null);
   // The choices in the sorted groups.
-  const [groupPicks, setGroupPicks] = useState<CommentPicks>({});
+  const [groupPicks, setGroupPicks] = useState<CommentPicks>(() => loadTaskPicks(t.id));
+  useEffect(() => saveTaskPicks(t.id, groupPicks), [t.id, groupPicks]);
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
   const { focused, part, view } = shownView(t, focusId, opts);
   // The PR comments of each PR of the part.
@@ -228,7 +232,8 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
   // spec.md section 6.20.10: the part whose move failed after a good push. Its next move click is "Try again" (the target change only).
   const [retry, setRetry] = useState<number | null>(null);
   const qc = useQueryClient();
-  const taskLink = useSettings().data?.taskLink ?? null;
+  const settings = useSettings().data;
+  const taskLink = settings?.taskLink ?? null;
   // spec.md section 6.20.12: the status read when the view opens. The server reads at most once per minute.
   const source = tracker?.id;
   useEffect(() => {
@@ -417,9 +422,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     return partAction(a.kind, r.part);
   };
 
-  // ps6-ps7-plan.md section 1 item 7 and AC-B395: the push goes first, and pushNow waits for one sync. Then only the reply posts of the
-  // plan go out. A reply whose commit the server does not show yet stays blocked and waits.
-  // posting: a sort start or a post is on its way, so no second click can send.
+  // posting: a sort start, a click on a row, or a post is on its way, so no second click can send.
   const [posting, setPosting] = useState(false);
   const manyPrs = comments.length > 1;
   // The PRs that wait for a sort. The server holds the running sorts (PartCommentsDto.sort).
@@ -439,40 +442,57 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     await qc.invalidateQueries({ queryKey: ["task", t.id] });
     setPosting(false);
   };
-  const postAll = async (prs: PartCommentsDto[], push: number | null) => {
+  const refresh = () => qc.invalidateQueries({ queryKey: ["task", t.id] });
+  // A click on a comment row. The focus goes back to the row, or to the status when the row left the list.
+  const actOnRow = async (row: string, work: () => Promise<unknown>) => {
     setErrorText(null);
     setPosting(true);
     try {
-      setErrorText(await postReplies(prs, manyPrs, push === null ? null : () => act.mutateAsync({ kind: "push", part: push })));
+      await work();
     } catch (e) {
       setErrorText((e as Error).message);
+      throw e;
     } finally {
+      await refresh();
       setPosting(false);
-      qc.invalidateQueries({ queryKey: ["task", t.id] });
+      requestAnimationFrame(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body)
+          (document.getElementById(row) ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
+      });
     }
   };
-  const askPost = async (p: TaskPartDto, push: boolean) => {
-    const prs = (p.comments ?? []).filter((c) => c.accepted > 0);
-    if (!prs.length) return;
+  // docs/plans/review-v2/task-comments.md section 3.5: the confirm lists each reply as it posts. data.ts postReplies posts these and no
+  // other text, and it refuses when one of them changed.
+  const askPost = (p: TaskPartDto, push: boolean) => {
+    const list = replyPosts(p.comments ?? [], groupPicks);
+    if (!list.length || !settings) return;
     setErrorText(null);
-    let list: string[];
-    try {
-      list = (
-        await Promise.all(prs.map(async (c) => (await acceptedReplies(c.pr)).map((x) => (manyPrs ? `${commentPr(c)}: ${x.body}` : x.body))))
-      ).flat();
-    } catch (e) {
-      return setErrorText((e as Error).message);
-    }
     const n = `${list.length} ${list.length === 1 ? "reply" : "replies"}`;
-    const to = manyPrs ? listText(prs.map(commentPr)) : p.remotePr === null ? "the PR" : `PR #${p.remotePr}`;
+    const mark = settings.markAi;
     setConfirm({
       title: push ? `Push to ${p.branch} and post ${n}?` : `Post ${n}?`,
       text: push
-        ? `The app pushes the new commits to ${p.branch} first. Then it posts these replies to ${to}. A "Fixed in" reply waits until the server has its commit.`
-        : `The app posts these replies to ${to}.`,
+        ? `The app pushes the new commits to ${p.branch} first. When the push fails, no reply posts.`
+        : "Each reply posts in its thread.",
       confirm: push ? "Push and post" : "Post",
-      list,
-      run: () => void postAll(prs, push ? p.id : null),
+      list: list.map((r) => ({
+        at: replyPlace(r, true),
+        text: replyText(r, mark),
+        note: resolves(r) ? "Resolves the thread after the post." : null,
+      })),
+      run: async () => {
+        setErrorText(null);
+        setPosting(true);
+        try {
+          setErrorText(await postReplies({ task: t, part: p, list, named: manyPrs, mark, push }));
+        } catch (e) {
+          setErrorText((e as Error).message);
+        } finally {
+          await refresh();
+          setPosting(false);
+        }
+      },
     });
   };
 
@@ -607,7 +627,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
         return target?.comments && send({ kind: "comments", part: target.id, prs: fixThreads(target.comments, groupPicks) });
       case "push-post":
       case "post-replies":
-        return target && void askPost(target, kind === "push-post");
+        return target && askPost(target, kind === "push-post");
       case "fix-build":
         setErrorText(null);
         return target && setCiPart(target.id);
@@ -871,11 +891,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
             </p>
           )}
         </div>
-        {view.screen === "pr" &&
+        {(view.screen === "pr" || offersPost(view)) &&
           !view.running &&
           comments.map(
             (c) =>
-              openGroups(c).length > 0 && (
+              c.groups.length > 0 && (
                 <CommentGroups
                   key={c.pr}
                   of={c}
@@ -884,6 +904,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                   picks={groupPicks}
                   disabled={busy}
                   onPick={(key, x) => setGroupPicks((all) => ({ ...all, [key]: x }))}
+                  onAct={actOnRow}
                   onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
                 />
               ),

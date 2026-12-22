@@ -26,8 +26,10 @@ import {
   type TaskRowDto,
   type TaskStepDto,
 } from "../../shared/dto";
+import { marked } from "../../shared/mark";
 import { plural } from "../../shared/outcome";
 import { formatPrTitle } from "../../shared/pr-title";
+import type { ReplyPayload } from "../../shared/review";
 import {
   BUILT_PARTS,
   branchName,
@@ -53,8 +55,10 @@ import {
 } from "../../shared/task";
 import {
   ahead,
+  atWork,
   commentSums,
   failedPrs,
+  hasPost,
   openGroups,
   type PartFacts,
   partWait,
@@ -64,6 +68,8 @@ import {
   type RowPhase,
   rowPhase,
   sortRuns,
+  takesChoice,
+  toPost,
   unsorted,
 } from "../../shared/task-status";
 import { namedBuild } from "../pr/build";
@@ -1098,28 +1104,30 @@ export const timedOutCommand = (t: TaskDto) => {
 
 // ---------- PR comments of a task PR (ps6-ps7-plan.md section 4, part-session.md section 2.14) ----------
 
-// fix: the group goes to the part session. pushback and reply: the draft of the sort stays the answer, and nothing goes to the session.
-export type CommentChoice = "fix" | "pushback" | "reply";
-// The choices by the key of the group. A key starts with the ID of its sort run, so no two PRs share one.
+// fix: the group goes to the part session. reply: its drafts post with the next confirm, and nothing goes to the session.
+export type CommentChoice = "fix" | "reply";
+// The choices by the key of the group. A key starts with the ID of its sort run, so no two PRs share one. sessionStorage keeps them for a
+// reload (TaskView.tsx).
 export type CommentPicks = Readonly<Record<string, CommentChoice>>;
 type SortedGroup = PartCommentsDto["groups"][number];
-// part-session.md section 2.14 step 3: Fix for valid and partly, Push back for invalid, Reply only for a question. A group with mixed
-// judgements takes the first match in that order, so one thread that asks for a change makes the group Fix. A thread that needs the
-// decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice. So does an
-// invalid thread whose quote the app did not find. A reply without a proof field is older than the check and keeps Push back.
-// docs/plans/review-v2/task-comments.md section 3.1: a stopped or failed send keeps Fix, because the user sent the group as Fix. A thread
-// that the run gave back has no choice (null) until the user decides again. So has a push-back with a text that the user replaced
-// (verdict-talk.md section 3, App guard). A thread with a new message or a revision starts at Reply only.
+export type CommentRow = SortedGroup["threads"][number];
+// docs/plans/review-v2/task-comments.md section 3.1: the preset of a group. The first match counts, so one thread that needs the decision of
+// the user makes the whole group wait (null), and one thread that asks for a change makes the group Fix. The user decides on a new message, a
+// waiting revision, a thread that the run gave back, a text that they replaced, and a push-back that rests on the plan (verdict-talk.md
+// section 3). A stopped or failed send keeps Fix, because the user sent the group as Fix. A reply with a quote that the app did not find,
+// or without a text, has no preset. A reply without a proof field is older than the check.
+const onPlan = (x: CommentRow) => x.basis?.source === "plan" && (x.verdict === "invalid" || x.verdict === "scope");
 export function groupChoice(g: SortedGroup): CommentChoice | null {
-  if (g.threads.some((x) => x.back === "stopped")) return "fix";
-  if (g.threads.some((x) => x.back || x.plan?.changedAt)) return null;
-  if (g.threads.some((x) => x.state !== "choose")) return "reply";
-  if (g.threads.some((x) => x.verdict === "decision")) return "reply";
-  const j = new Set(g.threads.map((x) => x.judgement));
-  if (j.has("valid") || j.has("partly")) return "fix";
-  return j.has("invalid") && !g.threads.some((x) => x.judgement === "invalid" && x.proof === "missing") ? "pushback" : "reply";
+  const some = (f: (x: CommentRow) => boolean) => g.threads.some(f);
+  if (some((x) => x.state !== "choose")) return null;
+  if (some((x) => x.back === "stopped")) return "fix";
+  if (some((x) => !!x.back || !!x.plan?.changedAt || x.verdict === "decision" || onPlan(x))) return null;
+  if (some((x) => x.judgement === "valid" || x.judgement === "partly")) return "fix";
+  return some((x) => x.proof === "missing" || x.basis?.found === false || !hasPost(x)) ? null : "reply";
 }
-export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => picks[g.key] ?? groupChoice(g);
+// A revision waits for "Use revision" or "Keep mine", so the group is not sent and not posted.
+const waits = (g: SortedGroup) => g.threads.some((x) => x.state === "decide");
+export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => (waits(g) ? null : (picks[g.key] ?? groupChoice(g)));
 // task-comments.md section 3.7: the run found a reason against the fix of a thread. replies: each draft of the group argues against its
 // comment too, so the user can take it as the answer.
 export const objected = (g: SortedGroup) => g.threads.some((x) => x.back === "objection");
@@ -1131,6 +1139,44 @@ export const fixThreads = (comments: readonly PartCommentsDto[], picks: CommentP
     const groups = openGroups(c).filter((g) => choiceOf(g, picks) === "fix");
     return groups.length ? [{ pr: c.pr, threads: groups.flatMap((g) => g.threads.map((x) => x.thread)) }] : [];
   });
+// task-comments.md section 3.5: a reply that the post confirm lists, as the page shows it. A thread in Fix, at a comment run, or with a waiting
+// revision never joins. The resolve tick alone answers no newer message.
+export type ReplyPost = { of: PartCommentsDto; x: CommentRow };
+export const replyPosts = (comments: readonly PartCommentsDto[], picks: CommentPicks = {}): ReplyPost[] =>
+  comments.flatMap((of) =>
+    of.groups.flatMap((g) => {
+      const reply = g.threads.some(takesChoice) && choiceOf(g, picks) === "reply";
+      return g.threads
+        .filter((x) => toPost(x) || (reply && hasPost(x) && (x.state !== "again" || x.draft.body.trim() !== "")))
+        .map((x) => ({ of, x }));
+    }),
+  );
+export const replyPlace = ({ of, x }: ReplyPost, named: boolean) =>
+  [...(named ? [commentPr(of)] : []), ...(x.comment ? [x.comment.author] : []), x.place].join(", ");
+// The text as it posts (publish/plan.ts buildPlan). A failed post keeps its stored text. "": the post only resolves the thread.
+export const replyText = ({ x }: ReplyPost, mark: boolean) =>
+  x.post ? x.post.body : !x.draft.body.trim() ? "" : mark ? marked(x.draft.body) : x.draft.body;
+export const resolves = ({ x }: ReplyPost) => (x.draft.payload as ReplyPayload).resolveTick === true;
+// The commits of the part and its repositories. The confirm pushes only the commits that it showed.
+export const partHeads = (t: Pick<TaskDto, "prs">, part: TaskPartDto) => [part.head, ...partRows(t, part).map((r) => r.head)].join();
+// Why this reply cannot post any more, or null. now: the part from a new read. heads: the source heads that the PR may have. revision: the
+// draft after its accept, null before it.
+export function postStop(
+  p: ReplyPost,
+  now: TaskPartDto | undefined,
+  heads: readonly (string | null)[],
+  revision: number | null,
+): string | null {
+  const c = now?.comments?.find((x) => x.pr === p.of.pr);
+  const x = c?.groups.flatMap((g) => g.threads).find((y) => y.thread === p.x.thread);
+  if (!c || !x) return "The thread is resolved, answered, or gone.";
+  if (!heads.includes(c.head)) return "The PR has new commits.";
+  if (x.last !== p.x.last || x.comment?.text !== p.x.comment?.text) return "The comment changed.";
+  if (atWork(x)) return "A run works on this comment now.";
+  const same = x.draft.id === p.x.draft.id && x.post?.id === p.x.post?.id && x.draft.revision === (revision ?? p.x.draft.revision);
+  const state = revision === null ? p.x.state : "ready";
+  return same && x.state === state && x.draft.revised?.id === p.x.draft.revised?.id ? null : "The reply changed.";
+}
 export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">) => `PR #${c.prId} of ${prName(c)}`;
 
 // forge: the short name of the code host from meta, for the conflict row (spec.md section 6.18.5). newest: the task_pr ID whose merge
@@ -1483,60 +1529,65 @@ export function taskView(
   if (update && askedStatus && wants === "asked") return wait(askedStatus, update, [goPr, CLOSE], "pr", true);
   // spec.md section 6.18.2, step 7: a commit after the push goes to the server only on the click of "Push to <branch>"
   // (POST /parts/:part/push, pr.ts pushNow).
-  // ps6-ps7-plan.md section 2.1: the PR comments of a task PR. accepted: the reply drafts that the user accepted in the PR view.
+  // task-comments.md section 3.4: the PR comments of a task PR.
   // build-record.md section 15.6: with several PRs, the row counts the comments of each PR and names them.
   const cs = part?.comments ?? [];
   const many = cs.length > 1;
-  const { accepted, fresh: openFresh } = commentSums(cs);
-  const groups = cs.flatMap((c) => openGroups(c).map((g) => ({ pr: c.pr, choice: choiceOf(g, o.picks) })));
+  const { replies: finals, fresh: openFresh } = commentSums(cs);
+  const groups = cs.flatMap((c) => openGroups(c).map((g) => ({ n: g.threads.length, choice: choiceOf(g, o.picks) })));
   const by = (k: CommentChoice | null) => groups.filter((g) => g.choice === k).length;
-  const [fix, back, reply, undecided] = [by("fix"), by("pushback"), by("reply"), by(null)];
-  const sendFix: Action[] = fix ? [{ kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` }] : [];
+  const [fix, reply, undecided] = [by("fix"), by("reply"), by(null)];
+  const sendFix: Action | null = fix ? { kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` } : null;
   const open = unsorted(cs);
   const onPrs = listText(open.map((c) => `${plural(c.fresh.length, "comment")} on ${commentPr(c)}`));
-  // task-comments.md section 3.4: the sort of new comments stands beside the main button of the groups and the replies.
-  const sortNew = open.length ? { second: { kind: "sort-comments", label: `Sort ${plural(openFresh, "new comment")}` } as Action } : {};
+  // The sort of new comments stands beside the main button of the push, the groups, and the replies.
+  const sortNew: Action | null = open.length ? { kind: "sort-comments", label: `Sort ${plural(openFresh, "new comment")}` } : null;
+  const second = (a: Action | null) => (a ? { second: a } : {});
   const toCome = `${many ? onPrs : plural(openFresh, "new comment")} ${openFresh === 1 ? "waits" : "wait"} for a sort.`;
   const goTo = (c: PartCommentsDto): Action => ({ kind: "go-pr", label: `Go to ${commentPr(c)}`, pr: c.pr });
-  const goPrs = many && cs.some((c) => c.accepted || c.groups.length || c.fresh.length) ? cs.map(goTo) : [goPr];
-  const replies = (n: number) => plural(n, "reply", "replies");
-  const waits = (n: number) => `${replies(n)} ${n === 1 ? "waits" : "wait"}.`;
+  const goPrs = many && cs.some((c) => c.groups.length || c.fresh.length) ? cs.map(goTo) : [goPr];
+  const waits = (n: number) => `${plural(n, "reply", "replies")} ${n === 1 ? "waits" : "wait"}.`;
+  const posts = replyPosts(cs, o.picks).length;
   if (part && wants === "push") {
     const who = o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
-    const posts = accepted;
-    return wait(
-      `${who} has new commits that are not on the server yet.${posts ? ` ${waits(posts)}` : ""}`,
-      posts ? { kind: "push-post", label: `Push and post ${replies(posts)}` } : { kind: "push", label: `Push to ${part.branch}` },
-      [...(many ? sendFix : []), { kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
-      "pr",
-      true,
-    );
+    return {
+      ...wait(
+        `${who} has new commits that are not on the server yet.${posts ? ` ${waits(posts)}` : ""}`,
+        posts ? { kind: "push-post", label: `Push and ${postLabel(posts, "post")}` } : { kind: "push", label: `Push to ${part.branch}` },
+        [{ kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
+        "pr",
+        true,
+      ),
+      ...second(sendFix ?? sortNew),
+    };
   }
-  const post: Action = { kind: "post-replies", label: `Post ${replies(accepted)}` };
-  if (wants === "replies")
-    return { ...wait(`${waits(accepted)}${open.length ? ` ${toCome}` : ""}`, post, [...goPrs, CLOSE], "pr", true), ...sortNew };
-  // A sorted run whose drafts all posted or went has no group left, so the row falls through.
-  if (wants === "sorted") {
+  if (wants === "sorted" || wants === "replies") {
+    const post: Action[] = posts ? [{ kind: "post-replies", label: postLabel(posts) }] : [];
     const words = [
       ...(fix ? [`${plural(fix, "group")} to fix`] : []),
-      ...(back ? [`${fix ? back : plural(back, "group")} to push back`] : []),
-      ...(reply ? [`${fix || back ? reply : plural(reply, "group")} to answer`] : []),
-      ...(undecided ? [`${fix || back || reply ? undecided : plural(undecided, "group")} to decide`] : []),
+      ...(reply ? [`${fix ? reply : plural(reply, "group")} to answer`] : []),
+      ...(undecided ? [`${fix || reply ? undecided : plural(undecided, "group")} to decide`] : []),
     ];
-    // part-session.md section 2.17 and ps6-ps7-plan.md section 10 item 4: the drafts of the sort post from the PR view.
-    const first = many ? goPrs[cs.findIndex((c) => c.pr === groups[0]?.pr)] : goPr;
-    const acts = [...sendFix, ...(accepted ? [post] : [])];
-    const main = acts[0] ?? first ?? goPr;
-    const status = [`${words.join(", ")}.`, ...(accepted ? [waits(accepted)] : []), ...(open.length ? [toCome] : [])].join(" ");
+    const left = groups.reduce((n, g) => n + g.n, 0);
+    const status = [
+      ...(!fix && !posts
+        ? [`${plural(left, "comment")} ${left === 1 ? "needs" : "need"} your decision.`]
+        : words.length
+          ? [`${words.join(", ")}.`]
+          : []),
+      ...(finals ? [waits(finals)] : []),
+      ...(open.length ? [toCome] : []),
+    ].join(" ");
+    const [main = null, ...rest] = [...(sendFix ? [sendFix] : []), ...post];
     return {
       ...wait(
         status.replace(/^./, (x) => x.toUpperCase()),
         main,
-        [...acts.slice(1), ...goPrs.filter((a) => a !== main), CLOSE],
+        [...rest, ...goPrs, CLOSE],
         "pr",
         true,
       ),
-      ...sortNew,
+      ...second(sortNew),
     };
   }
   if (wants === "comments") {
@@ -1600,9 +1651,24 @@ export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null }
 export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
   const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
   const part = focused ?? currentPart(t);
-  return { focused, part, view: withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)) };
+  const view = withPosts(part, withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)), o.picks);
+  return { focused, part, view };
 }
 
+const postLabel = (n: number, word = "Post") => `${word} ${plural(n, "reply", "replies")}`;
+export const offersPost = (v: TaskView) => [v.primary, ...v.more].some((a) => a?.kind === "post-replies" || a?.kind === "push-post");
+// task-comments.md section 3.4: a reason or a conflict never stops an earlier answer, so More keeps "Post N replies". A running step does.
+function withPosts(part: TaskPartDto | null, v: TaskView, picks?: CommentPicks): TaskView {
+  const n = v.running || offersPost(v) || !part || closed(part) ? 0 : replyPosts(part.comments ?? [], picks).length;
+  if (!n) return v;
+  const at = v.more.findIndex((a) => a.kind === "stop" || a.kind === "close");
+  const more = [...v.more];
+  more.splice(at < 0 ? more.length : at, 0, { kind: "post-replies", label: postLabel(n) });
+  return { ...v, more };
+}
+const closed = (p: TaskPartDto) => FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
+
+const ACTS_ON_GROUPS: ReadonlySet<ActionKind> = new Set(["send-comments", "post-replies", "push-post", "push"]);
 const offersSort = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
 // The PRs that "Sort the comments" of v sorts. Empty: v does not offer it.
 export const toSort = (part: TaskPartDto | null, v: TaskView): PartCommentsDto[] => (offersSort(v) ? unsorted(part?.comments ?? []) : []);
@@ -1644,9 +1710,7 @@ function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | nul
 // One line under the status while PR comments wait and v does not offer "Sort the comments": what waits, and the next step. v: the view
 // that shows, so the line never contradicts its main button. at: the PR whose button opened the task, else null. null: no line.
 export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, at: number | null = null): string | null {
-  const acts = [v.primary, ...v.more];
   if (offersSort(v)) return null;
-  const closed = (p: TaskPartDto) => FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
   if (part && !closed(part)) {
     const cs = part.comments ?? [];
     const { groups } = commentSums(cs);
@@ -1656,8 +1720,8 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
       const after = commentsAfter(t, part, v);
       return after ? `You can ${what} ${after}.` : `Act on ${status} first. Then you can ${what}.`;
     };
-    // The groups show with their own button. When no group is Fix, they show with "Post N replies" or with the way to the PR.
-    const sorted = groups > 0 && !part.blocked && !t.blocked && ["send-comments", "post-replies", "go-pr"].includes(v.primary?.kind ?? "");
+    // The groups show with their own buttons, so each choice moves the main button.
+    const sorted = !part.blocked && !t.blocked && !v.running && (!v.primary || ACTS_ON_GROUPS.has(v.primary.kind));
     // The line of a running sort names its comments.
     const fresh = unsorted(cs);
     const n = fresh.reduce((sum, c) => sum + c.fresh.length, 0);
@@ -1671,15 +1735,9 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
       return `${on} ${waits} for you. ${can(`sort ${it}`)}`;
     }
     if (groups) {
-      if (sorted || acts.some((a) => a?.kind === "send-comments")) return null;
+      if (sorted) return null;
       return `${plural(groups, "comment group")} ${groups === 1 ? "waits" : "wait"} for you. ${can(`send or answer ${groups === 1 ? "it" : "them"}`)}`;
     }
-    // A run on the comments writes these drafts again, so a running step gets no line.
-    const drafts = cs.flatMap((c) =>
-      c.groups.flatMap((g) => g.threads.filter((x) => x.state === "ready" && x.draft.status === "new")),
-    ).length;
-    if (drafts && !v.running)
-      return `${plural(drafts, "reply draft")} on the PR ${drafts === 1 ? "waits" : "wait"} for your decision. Go to the PR to check ${drafts === 1 ? "it" : "them"}.`;
   }
   const others = t.parts.flatMap((p) => {
     const n = (p.comments ?? []).reduce(
@@ -1701,7 +1759,9 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
   const c = t.parts.flatMap((p) => (closed(p) ? [] : (p.comments ?? []))).find((x) => x.pr === at);
   if (!c) return "The app no longer changes this PR. Answer its comments on the PR.";
   if (sortRuns([c])) return null;
-  return c.groups.length ? "Each comment on the PR has a reply draft." : "No comment on the PR waits for you.";
+  return c.groups.some((g) => g.threads.some((x) => x.state !== "none"))
+    ? "Each comment on the PR has a reply draft."
+    : "No comment on the PR waits for you.";
 }
 
 // The state words of the Tasks row say the same as the status of the Task view: the status starts with them, without "Needs you:".

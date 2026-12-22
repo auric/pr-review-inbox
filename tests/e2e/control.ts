@@ -324,7 +324,7 @@ export async function taskBase(change: TaskBaseChange) {
 
 // spec.md section 6.16.8 (WP-MR3): the task of PROJ1/app with its submodule PROJ1/lib (serve.ts). clone: the user's clone of PROJ1/app.
 // refuse: the next PR create of lib gets HTTP 403. merge: the open PR of lib merges, then one sync. branch: the app branch whose gitlink
-// of lib the answer names.
+// of lib the answer names. denyPush: the remote of this repository refuses each push; null takes that back.
 export type TaskRepos = {
   heads: { app: Record<string, string>; lib: Record<string, string> };
   gitlink: string | null;
@@ -332,7 +332,8 @@ export type TaskRepos = {
   creates: string[];
   prs: Record<"app" | "lib", { id: number; state: string; description: string }[]>;
 };
-export async function taskRepos(change: { clone?: boolean; refuse?: boolean; merge?: boolean; branch?: string } = {}): Promise<TaskRepos> {
+type TaskReposChange = { clone?: boolean; refuse?: boolean; merge?: boolean; branch?: string; denyPush?: "app" | "lib" | null };
+export async function taskRepos(change: TaskReposChange = {}): Promise<TaskRepos> {
   const res = await fetch(`${FAKE_URL}/__control/task-repos`, { method: "POST", headers: auth, body: JSON.stringify(change) });
   if (!res.ok) throw new Error(`control task-repos: ${res.status}`);
   return (await res.json()) as TaskRepos;
@@ -374,12 +375,13 @@ export async function pushClone(pr: number, path: string): Promise<string> {
 }
 
 // ps6-ps7-plan.md section 4 (PS6-C): threads adds root threads of the reviewer to the newest task PR, and one sync reads them. Answers
-// the comment POST bodies of that PR since the last reset. repo: the newest PR of PROJ1/app or PROJ1/lib instead.
-export async function taskPrComments(threads?: { id: number; text: string }[], repo?: "app" | "lib"): Promise<PostBody[]> {
+// the comment POST bodies of that PR since the last reset. repo: the newest PR of PROJ1/app or PROJ1/lib instead. fail: the next comment
+// POST of that PR gets this status and stores nothing.
+export async function taskPrComments(threads?: { id: number; text: string }[], repo?: "app" | "lib", fail?: number): Promise<PostBody[]> {
   const res = await fetch(`${FAKE_URL}/__control/task-pr-comments`, {
     method: "POST",
     headers: { Authorization: `Bearer ${E2E_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ threads, repo }),
+    body: JSON.stringify({ threads, repo, fail }),
   });
   if (!res.ok) throw new Error(`control task-pr-comments: ${res.status}`);
   return ((await res.json()) as { bodies: PostBody[] }).bodies;

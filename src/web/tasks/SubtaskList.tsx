@@ -142,8 +142,9 @@ function RowMore(props: { label: string; item: string; onMove: () => void }) {
 }
 
 // One confirm before a part action that changes the code host. confirm: the label of its primary button.
-// list: lines under the text, such as the replies that a post sends.
-export type Confirm = { title: string; text: string; confirm: string; run: () => void; list?: string[] };
+// list: the replies that a post sends. at: the PR and the thread. text: the text as it posts. note: what else the post does.
+export type ConfirmReply = { at: string; text: string; note: string | null };
+export type Confirm = { title: string; text: string; confirm: string; run: () => void; list?: ConfirmReply[] };
 
 export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; onClose: () => void }) {
   const c = props.confirm;
@@ -155,12 +156,16 @@ export function ConfirmDialog(props: { confirm: Confirm | null; busy: boolean; o
           <DialogDescription>{c?.text}</DialogDescription>
         </DialogHeader>
         {c?.list && c.list.length > 0 && (
-          <ul aria-label="Replies" className="m-0 grid max-h-64 list-none gap-1.5 overflow-auto p-0 text-sm">
+          <ul aria-label="Replies" className="m-0 grid max-h-[50vh] list-none gap-1.5 overflow-auto p-0 text-sm">
             {c.list.map((x, i) => (
-              // The same text can repeat, so the place keys the line.
+              // Two threads can have the same place and text.
               // biome-ignore lint/suspicious/noArrayIndexKey: a static list of one dialog
-              <li key={i} className="rounded-md border bg-card px-2 py-1 whitespace-pre-wrap">
-                {x}
+              <li key={i} className="grid gap-0.5 rounded-md border bg-card px-2 py-1 [overflow-wrap:anywhere]">
+                <span translate="no" className="text-xs font-semibold text-ink-2">
+                  {x.at}
+                </span>
+                {x.text && <span className="whitespace-pre-wrap">{x.text}</span>}
+                {x.note && <span className="text-xs text-muted-foreground">{x.note}</span>}
               </li>
             ))}
           </ul>

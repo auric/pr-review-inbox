@@ -363,8 +363,8 @@ The task list, the count in the sidebar, and the notification say what waits for
 | "Needs you: conflicts with the base branch" | Bitbucket reports conflicts. |
 | "Needs you: update from the base branch" | You picked another base, or Claude asked for the newest base. |
 | "Needs you: push the new commits" | Commits wait for your push. |
-| "Needs you: 2 replies to post" | Accepted replies wait. |
-| "Needs you: 3 comment groups" | The sorted comments wait for your choice. |
+| "Needs you: 2 replies to post" | Final replies wait for your click. |
+| "Needs you: 3 comment groups" | The sorted comments wait for you. |
 | "Needs you: 3 comments" | Comments wait for you. |
 | "Needs you: the PR build failed" | The build of the newest pushed commit failed. |
 | "Needs you: a reviewer asks for changes" | No other reason waits. |
@@ -413,29 +413,35 @@ When colleagues comment on the pull request of a task, the view tells you. An ex
 You can also start on the pull request. Its header button is "Judge comments · N", and N counts the comments that wait for you. One click opens the task at the part of that pull request and starts the same sort. When the task cannot sort now, the button is "Comments in the task · N". It only opens the task. The task shows the sorted groups, or a line that says what comes first.
 
 1. Click "Sort the comments", or "Judge comments" on the pull request. Claude drafts a reply for each thread and puts threads with one cause into one group. While it works, the task shows "Claude sorts 3 comments", the time, "Log", and "Stop". "Log" opens the live log of the run. You can leave the page: the line is there when you come back.
-2. For each group, pick Fix, Push back, or Reply only. The defaults: Fix for a valid comment, Push back for a comment that is not valid, already done, or out of scope, Reply only for a question. When the app did not find the quote that proves such a verdict, the group starts at Reply only. A group with a comment that needs your decision starts at Reply only. Claude fixes it only after you pick Fix.
+2. Check the choice of each group: Fix or Reply. Fix is pressed for a valid comment. Reply is pressed for a question, and for a comment that is not valid, already done, or out of scope. No choice is pressed when a comment needs your decision, when the app did not find a quote, or when only the plan speaks against the comment. Such a group waits until you choose. You can also change the text with Edit, or drop the reply with Discard. Restore brings it back.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
 4. Claude fixes each thread. Your choice Fix wins over the plan and older answers, and over Claude's own verdict. The app runs your commands, commits the fix, and runs its own review, as for "Tell Claude".
-5. Accept or edit the drafts in the pull request as usual.
-6. Click "Push and post 2 replies". One confirm shows the branch and each reply. The app pushes first, then posts the replies.
+5. Read the final replies in the same list, such as "Fixed in <commit>: <what changed>". Edit and Discard still work.
+6. Click "Push and post 2 replies". One confirm shows the branch and each reply with its pull request and its exact text. Click "Push and post": this is your approval of the replies. The app pushes first, then posts them.
 
 ![The sorted comments of a task: the comment of each colleague, Claude's verdict with its quote, the reply draft, and the choice for each group](../screenshots/task-comments.webp)
 
 - Each row shows the author and the text of the comment, then Claude's verdict and its reply draft. "Show all" opens a long text. In a thread with several messages, the row shows the newest one from another person.
 - Each comment shows Claude's verdict, with the same words as [Judge comments](fix-and-consult.md). A line below shows "Quote found at" with the file and line, or the warning "Proof not found".
+- Without a Fix group, steps 3 to 5 drop out, and the button is "Post 2 replies". To answer before the fix is ready, use "Post 2 replies" in the More menu.
+- Only the replies of the confirm post. When a reply, a comment, or the pull request changed after the confirm opened, nothing is pushed or posted. A line says what changed, and the list shows the new state.
+- When one reply does not go out, the others do. Its row says why, and "Post 1 reply" sends only that one. "Back to the draft" lets you change it first. When the thread got a newer message in the meantime, the old reply cannot post any more.
+- When a reply went out but the thread did not resolve, the row says why. "Resolve again" sends only the resolve, never the reply.
+- A reload keeps your choices. Another browser tab has its own choices, but both tabs show the same replies.
+- When you edited a reply and Claude has a newer text, the row shows both. Pick "Use revision" or "Keep mine". After a talk about the verdict, the first button is "Use this verdict".
 - The Log tab lists each sort with its result and "Run log", also after a failure or a Stop.
 - Claude also reads a record of the build: the decisions that it took alone, its earlier verdicts, and its run notes. Such a decision cannot back a push-back. When a comment disagrees with one and both ways work, the comment gets "Needs your decision". The draft names both options.
 - When a verdict rests on the plan, your answers, or the task text, a line shows the source and the quote. "Quote not found" means that the app did not find that quote in the text that Claude got.
 - When a colleague writes again while Claude works on a thread, its row says so: "Alex Smith wrote again after this draft."
 - Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". When Claude's draft argued against the comment, the new reply holds only the fix.
-- When Claude cannot fix a comment, no reply is written, and the other fixes stay. The comment comes back with "Claude could not fix this: <reason>" and no choice. Pick Fix to try again, or Reply only to keep Claude's first draft. A comment also comes back without a choice when the run changed no file or gave no answer for it.
+- When Claude cannot fix a comment, no reply is written, and the other fixes stay. The comment comes back with "Claude could not fix this: <reason>" and no choice. Pick Fix to try again, or Reply to post Claude's first draft. A comment also comes back without a choice when the run changed no file or gave no answer for it.
 - When Claude finds new proof against a fix, in the code or in the task text, it changes nothing for that comment. The comment comes back with "Claude found a reason against this fix: <reason>" and the quoted line. "Quote not found" means that the app did not find the line. Pick "Fix anyway", and Claude makes the fix without a second objection. Or pick "Use the reply" to answer with Claude's first draft. When that draft agrees with the comment, you see "Draft reply" instead. The other fixes stay.
 - When Claude's push-back rests on the plan or on one of your earlier answers, the page says so when you pick Fix: "Fix goes against the plan. Claude gets your choice as a change of the plan." After the send, each run of the task and Claude's own review read your choice first. The Questions tab shows the change with the PR and the thread. The plan files stay as they are.
 - When a later sort still uses the replaced text, no choice is pressed, and the comment shows "You changed this plan text on <date>. Claude used the old text."
 - When Claude cannot make the fix or finds a reason against it, the change of the plan goes away. Fix brings it back.
 - A "Fixed in" reply waits until Bitbucket shows its commit.
 - The comment text never goes into the Tell Claude box, and Stop does not put it there. After a stopped or failed run, the groups come back with Fix, so you can send them again without a new sort.
-- Sometimes you cannot sort the comments yet, for example before a push. A line under the status then says how many comments wait and what comes first. An example is "3 comments on the PR wait for you. You can sort them after the push."
+- Sometimes you cannot sort the comments yet, for example when the build of a part stopped. A line under the status then says how many comments wait and what comes first. An example is "3 comments on the PR wait for you. Act on the message above first. Then you can sort them."
 - When comments arrive after the sort, "Sort 2 new comments" shows beside the main button. A thread with a new comment leaves its group, and the other groups and picks stay.
 - A task can have a pull request in a submodule or in an added repository too. The view then lists the comments of each pull request under its own heading.
   - "Sort the comments" starts one run per pull request. Each run has its own line with "Log" and "Stop". When one of them fails or cannot start, the view names it and says why. You can send the groups of the other one.

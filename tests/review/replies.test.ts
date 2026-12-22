@@ -894,7 +894,10 @@ describe("revisions and reply to the newest", () => {
       h.comment(104, ALEX, 20, { parent: 103, root: 101 });
       const blocked = async () => (await h.json<PostPlanDto>(`/api/prs/${h.pr}/post-plan`)).body.blocked ?? [];
       expect((await blocked()).map((x) => [x.item, x.reason])).toEqual([[a.id, "out-of-date"]]);
-      const moved = await h.act(a.id, { action: "reply-to-newest", revision: 1 });
+      // The page shows an older message than the thread has.
+      const old = await h.act(a.id, { action: "reply-to-newest", revision: 1, seen: 103 });
+      expect([old.status, old.body.error]).toEqual([409, "New messages arrived in the thread. Read them first."]);
+      const moved = await h.act(a.id, { action: "reply-to-newest", revision: 1, seen: 104 });
       expect(moved.status).toBe(200);
       expect(moved.body).toMatchObject({ id: a.id, status: "accepted", body: a.body, edited: false, revision: 2 });
       expect(payload(moved.body).replyTo).toBe(104);

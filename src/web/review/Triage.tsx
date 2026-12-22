@@ -206,7 +206,15 @@ export function ReasonChips({ it, busy, ctx }: { it: ReviewItemDto; busy: boolea
 
 // Saving binds the approval to the new text: an edit always accepts the item (prototype/v3 saveEdit).
 // The unsent text survives Back and a change of PR. Save, Cancel, and each other triage action clear it.
-export function Editor({ it, busy, flush, ctx }: { it: ReviewItemDto; busy: boolean; flush?: boolean; ctx: TriageCtx }) {
+// saveLabel: other words for the save button, where no Accept shows.
+export function Editor(props: {
+  it: ReviewItemDto;
+  busy: boolean;
+  flush?: boolean;
+  saveLabel?: string;
+  ctx: Pick<TriageCtx, "pr" | "edit" | "save" | "quiet">;
+}) {
+  const { it, busy, flush, ctx } = props;
   const ref = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [initial] = useState(() => readEdit(ctx.pr, it.id) ?? it.body);
@@ -256,7 +264,7 @@ export function Editor({ it, busy, flush, ctx }: { it: ReviewItemDto; busy: bool
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Button size="sm" disabled={busy} aria-keyshortcuts="Control+Enter" title="Key: Ctrl+Enter" onClick={save}>
           <Check aria-hidden data-icon="inline-start" />
-          Save and accept
+          {props.saveLabel ?? "Save and accept"}
         </Button>
         <Button size="sm" variant="outline" title="Key: Esc" onClick={cancel}>
           Cancel

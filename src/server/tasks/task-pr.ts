@@ -7,7 +7,6 @@ import type { CommentBack, CommentState, Objection, PartCommentsDto, RunDto, Tas
 import { isMe } from "../../shared/me";
 import { fromTalk, proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
-import { staleReasons } from "../../shared/stale";
 import { type InstructComments, type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
 import { takesChoice } from "../../shared/task-status";
 import { byThread, newestLive, type TurnMsg, threadTurn } from "../../shared/turn";
@@ -153,7 +152,11 @@ const LIST = {
     WHERE r.kind = 'reply' AND (r.pr IN (SELECT pr FROM task_part WHERE task = $task)
       OR r.pr IN (SELECT x.pr FROM task_pr x JOIN task_part t ON t.id = x.part WHERE t.task = $task))
     ORDER BY r.id DESC LIMIT ${MAX_SORTS}`,
-  role: "SELECT my_role FROM pull_request WHERE id = $pr",
+  at: "SELECT my_role, source_head AS head FROM pull_request WHERE id = $pr",
+  // The reply posts that did not end, and the sent ones with a failed resolve. body: the text that went to the outbox, with its AI mark.
+  posts: `SELECT id, state, body, IIF(state = 'confirmed', resolve_error, last_error) AS error, json_extract(items_json, '$[0].id') AS item FROM post
+    WHERE pr = $pr AND kind = 'reply' AND run IS NOT NULL AND (state <> 'confirmed' OR resolve_state = 'failed')
+    ORDER BY id`,
   turns: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr`,
   message: "SELECT author_name AS author, text FROM comment WHERE pr = $pr AND comment_id = $id",
@@ -195,21 +198,25 @@ function ofPlan(o: PlanOf, p: ReplyPayload): Rests | null {
 // comment run that gave it back, else 0. objection: the proof of Claude's reason against the fix. anyway: the user saw such a reason, and
 // nobody wrote since, so the next Fix is final (section 3.7).
 type Back = { back: CommentBack | null; backReason: string | null; objection: Objection | null; by: number };
-type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number; anyway: boolean };
+type Post = { id: number; body: string; error: string | null; unknown: boolean };
+type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number; anyway: boolean; post: Post | null };
 const NOT_BACK: Back = { back: null, backReason: null, objection: null, by: 0 };
 type NumberedGroup = { key: string; n: number; threads: Listed[] };
 type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
 
 // The threads of one PR of a part, from the stored rows only. fresh: your turn, and no draft answers the newest message. An untouched
-// draft of a sort for an older message is no answer, unless Claude got it: then Claude read the thread. accepted: the accepted drafts
-// that can post after the push. commit-gone needs git, so such a draft still counts.
+// draft of a sort for an older message is no answer, unless Claude got it: then Claude read the thread.
 function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string | null) {
-  const author = (db.query(LIST.role).get({ pr }) as { my_role: string } | null)?.my_role === "AUTHOR";
+  const at = db.query(LIST.at).get({ pr }) as { my_role: string; head: string | null } | null;
+  const author = at?.my_role === "AUTHOR";
   const threads = byThread(
     (db.query(LIST.turns).all({ pr }) as Row[]).map((m) => ({ ...m, deleted: m.deleted === 1, threadResolved: m.threadResolved === 1 })),
   );
   const current = currentDrafts(db, pr);
   const revs = revisions(db, pr);
+  const posts = new Map(
+    (db.query(LIST.posts).all({ pr }) as (Omit<Post, "unknown"> & { state: string; item: number })[]).map((x) => [x.item, x]),
+  );
   const payload = (d: ItemRow) => JSON.parse(d.payload_json) as ReplyPayload;
   const fresh: number[] = [];
   const rows: Listed[] = [];
@@ -224,7 +231,22 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
     const runs = sent.filter((r) => r.k.threads.some((t) => t.thread === thread && (t.pr ?? r.k.pr) === pr));
     const claude = runs.some((r) => worksOn(r, pr, thread));
     if (!d || !p || (d.status !== "new" && d.status !== "accepted")) {
+      const post = d && posts.get(d.id);
+      const list = (state: CommentState, x: Post | null) => {
+        if (d && p) rows.push({ thread, d, p, last, state, post: x, anyway: false, ...NOT_BACK });
+      };
+      const unknown = post?.state === "unknown";
+      const state = (): CommentState | null => {
+        if (post?.state === "confirmed") return turn === "your" && !answers ? null : "unresolved";
+        if (post?.state !== "failed" && !unknown) return "posting";
+        if (answers) return "failed";
+        // The thread went on. The newest message can be this reply, so an unknown post waits for its check in every turn.
+        return turn === "your" || unknown ? "late" : null;
+      };
+      const at = post && state();
+      if (at) list(at, { id: post.id, body: post.body, error: post.error, unknown });
       if (turn === "your" && !answers && !claude) fresh.push(thread);
+      else if (turn === "your" && !claude && d?.status === "discarded") list("none", null);
       continue;
     }
     const got = runs.find((r) => d.run <= sentRun(r.k, pr));
@@ -242,29 +264,30 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
       backReason: back === "cannot" || back === "objection" ? (v?.reason ?? null) : null,
       objection: back === "objection" && v ? { cite: v.cite, quote: v.quote ?? "", found: v.citeFound === true } : null,
     };
-    const row = { thread, d, p, last, anyway: runs.some(objected), ...(got && back ? { back, ...from, by: got.id } : NOT_BACK) };
+    const row = {
+      thread,
+      d,
+      p,
+      last,
+      post: null,
+      anyway: runs.some(objected),
+      ...(got && back ? { back, ...from, by: got.id } : NOT_BACK),
+    };
     if (claude) rows.push({ ...row, state: "claude" });
     else if (answers) {
-      // A draft of the app on a thread that waits for a reviewer is no waiting comment.
-      if (turn === "your" || !written) rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
+      // A draft of the app on a thread that waits for a reviewer is no waiting comment, until the user accepts it on the PR.
+      if (turn === "your" || !written || d.status === "accepted") rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
     } else if (turn === "your") {
       if (final || got) rows.push({ ...row, state: "again" });
       else fresh.push(thread);
     }
   }
-  const accepted = [...current.values()].filter((d) => {
-    const p = payload(d);
-    if (d.status !== "accepted" || (!d.body.trim() && !p.resolveTick)) return false;
-    const msgs = threads.get(p.thread) ?? [];
-    const at = { newest: newestLive(msgs)?.id ?? null, resolved: msgs.some((m) => m.threadResolved), orphanedAt: null };
-    return !staleReasons({ body: d.body, payload: p }, at, null).length;
-  }).length;
-  return { threads, revs, fresh, rows, accepted };
+  return { threads, revs, fresh, rows, head: at?.head ?? null };
 }
 
 // The threads that take a choice, by group. The groups of an older run come first and keep their numbers, and the numbers of each later
-// run go on after them. Each other thread stands alone after the groups. A group that came back gets a new key, so the choice that the
-// page kept for the send does not press again.
+// run go on after them. Each other thread stands alone after the groups. A group that came back, that got a new message, or that holds
+// other threads now gets a new key. So the choice that the page kept does not press again.
 function numbered(rows: readonly Listed[]): NumberedGroup[] {
   const out: NumberedGroup[] = [];
   const byRun = [...Map.groupBy(rows.filter(takesChoice), (r) => r.d.run)].sort((a, b) => a[0] - b[0]);
@@ -273,7 +296,8 @@ function numbered(rows: readonly Listed[]): NumberedGroup[] {
     const from = top();
     for (const g of groupsOf(list.map((r) => ({ ...r, group: r.p.group ?? null })))) {
       const by = Math.max(...g.threads.map((t) => t.by));
-      const key = `${run}:${g.threads[0]?.group ?? `t${g.threads[0]?.thread}`}${by ? `:${by}` : ""}`;
+      const wrote = Math.max(0, ...g.threads.filter((t) => t.state === "again").map((t) => t.last));
+      const key = `${run}:t${g.threads.map((t) => t.thread).join("-")}${by ? `:${by}` : ""}${wrote ? `:m${wrote}` : ""}`;
       out.push({ key, n: from + g.n, threads: g.threads });
     }
   }
@@ -325,7 +349,7 @@ export const taskSorts = (db: Database, task: number): TaskSortDto[] =>
 
 function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string | null, plan: PlanOf): PartCommentsDto {
   const { pr, project, repo, prId } = at;
-  const { threads, revs, fresh, rows, accepted } = prThreads(db, sent, pr, me);
+  const { threads, revs, fresh, rows, head } = prThreads(db, sent, pr, me);
   // The newest message of another person, which the user decides on. null: the server deleted them all.
   const comment = (thread: number) => {
     const others = (threads.get(thread) ?? []).filter((m) => !isMe({ slug: m.authorSlug, login: m.authorLogin }, me));
@@ -335,11 +359,13 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
   const groups = numbered(rows).map((g) => ({
     key: g.key,
     n: g.n,
-    threads: g.threads.map(({ thread, d, p, state, back, backReason, objection }) => {
+    threads: g.threads.map(({ thread, last, d, p, state, post, back, backReason, objection }) => {
       const rests = ofPlan(plan, p);
       return {
         thread,
+        last,
         state,
+        post,
         back,
         backReason,
         objection,
@@ -365,7 +391,7 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
   // A failed sort counts until no thread waits for one (task-comments.md section 3.3).
   const state = r?.status === "running" || (r?.status === "failed" && fresh.length) ? r.status : null;
   const sort = r && state && { run: r.run, state, threads: threadCount(r.key), startedAt: r.startedAt, error: r.error };
-  return { pr, project, repo, prId, sort, groups, accepted, fresh };
+  return { pr, project, repo, prId, head, sort, groups, fresh };
 }
 
 // ps6-ps7-plan.md section 3: the refusal of a part route that needs the main PR of a live task part.
