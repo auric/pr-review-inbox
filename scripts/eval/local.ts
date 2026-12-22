@@ -451,7 +451,16 @@ export function select(
   // The variants of the run that found the finding: the run of the first item of its carry chain. A re-review copies a carried finding
   // and does not find it. undefined: the source of a copy is not in the read, so the run is unknown.
   const byId = new Map(items.map((i) => [i.id, i]));
-  const variants = new Map(runs.map((r) => [r.id, (r.version ?? "").split("+").slice(1)]));
+  // catalog.ts REVISED: "blind-spots.2" is the variant blind-spots.
+  const variants = new Map(
+    runs.map((r) => [
+      r.id,
+      (r.version ?? "")
+        .split("+")
+        .slice(1)
+        .map((v) => v.replace(/\.\d+$/, "")),
+    ]),
+  );
   const originOf = (i: (typeof items)[number]): string[] | undefined => {
     let at: (typeof items)[number] | undefined = i;
     while (at?.p.carried) at = byId.get(at.p.carried.from);

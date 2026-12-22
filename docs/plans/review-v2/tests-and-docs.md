@@ -1,6 +1,6 @@
 # Better review of changed tests and documents
 
-Status: designed on 2026-12-22, not built. No paid run is approved.
+Status: designed on 2026-12-22. WP-TD1 is built (user approval of 2026-12-22): the switch stays off by default, and runs record its new text as `blind-spots.2`. WP-TD2 to WP-TD4 are not built. No paid run is approved.
 
 **Decision:** do the prompt repair, but as a rewrite of the existing switch "Blind-spot checks", not a new feature. Make it a default only after a gain check on new cases. It is not the best lever for review quality (last section).
 

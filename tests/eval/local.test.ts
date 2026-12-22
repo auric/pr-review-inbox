@@ -1060,7 +1060,7 @@ function makeCleanDb(dir: string, h: Heads, grown: 0 | 1 | 2 | 3 = 0, x = { side
     // 16: the run at head A has two variants. The re-review at head B has another one. It carries the finding of head A, finds one of
     // its own, and holds a copy whose source is not in the database.
     pr(16, "OPEN", h.b);
-    const found = item(run(16, h.a, h.base, "2.9+blind-spots+twice"), "discarded", 10);
+    const found = item(run(16, h.a, h.base, "2.9+blind-spots.2+twice"), "discarded", 10);
     const later = run(16, h.b, h.base, "2.9+stack");
     item(later, "posted", 10, { carried: { from: found, verdict: "open", reason: "", since: h.a } });
     item(later, "posted", 3);

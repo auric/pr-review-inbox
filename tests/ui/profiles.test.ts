@@ -610,10 +610,10 @@ describe("stack, submodules, twice, and Experimental switches", () => {
   test("the Experimental fold has the seven unproven variants in evidence order with one short help line each; a hidden variant has no switch", () => {
     // experimental-switches.md section 4: measured switches first, then the switches that are not measured.
     expect(EXPERIMENTAL.map(([v]) => v)).toEqual([
-      "blind-spots",
       "what-else",
       "obligations",
       "spec-focus",
+      "blind-spots",
       "architecture",
       "handoff",
       "line-history",
@@ -622,9 +622,12 @@ describe("stack, submodules, twice, and Experimental switches", () => {
     const [, blindLabel, blindHelp] = EXPERIMENTAL.find(([v]) => v === "blind-spots") ?? [];
     expect(blindLabel).toBe("Blind-spot checks");
     expect(blindHelp?.startsWith("A risk that the code proves becomes a finding.")).toBe(true);
-    expect(blindHelp).toContain("It costs more.");
+    expect(blindHelp).toContain(
+      "defects in changed tests and wrong or contradictory statements in changed documents. Most of them are minor.",
+    );
     expect(blindHelp?.endsWith(verdictText("blind-spots"))).toBe(true);
-    expect(verdictText("blind-spots")).toStartWith("Measured on 41 cases: gain not proven yet.");
+    // tests-and-docs.md WP-TD1: the verdict of 2026-12-10 belongs to the first text, so the help does not claim it.
+    expect(verdictText("blind-spots")).toBe("Not measured. No run has measured the gain of the new checks.");
     // settings-redesign.md 3.3 and 3.6: "Show low-confidence findings" sits in the Check step block. Its help keeps its verdict.
     const [unsureVariant, unsureLabel, unsureHelp] = SHOW_UNSURE;
     expect(unsureVariant).toBe("show-unsure");
@@ -669,10 +672,10 @@ describe("stack, submodules, twice, and Experimental switches", () => {
       "submodules:context",
       "twice:more-usage",
       "show-unsure:check",
-      "blind-spots:experimental",
       "what-else:experimental",
       "obligations:experimental",
       "spec-focus:experimental",
+      "blind-spots:experimental",
       "architecture:experimental",
       "handoff:experimental",
       "line-history:experimental",

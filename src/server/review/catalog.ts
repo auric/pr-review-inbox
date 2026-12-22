@@ -260,7 +260,11 @@ export const profileRevision = (p: Profile) =>
     .update(p.waitJira ? "waitjira" : "")
     .digest("hex");
 // docs/plans/review-v3.md WP-V2: a review run records its variants after the prompt version, sorted, such as "2.9+architecture+callers".
-export const promptVersion = (p: Pick<Profile, "variants">) => [REVIEW_PROMPT_VERSION, ...[...p.variants].sort()].join("+");
+// REVISED: a variant whose text changed under its name records its text number, so no stored result of the old text counts for the new
+// one. REVIEW_PROMPT_VERSION stays, because the prompts without the variant did not change. scripts/eval/local.ts strips the number.
+const REVISED: Partial<Record<Variant, string>> = { "blind-spots": "blind-spots.2" };
+export const promptVersion = (p: Pick<Profile, "variants">) =>
+  [REVIEW_PROMPT_VERSION, ...[...p.variants].sort().map((v) => REVISED[v] ?? v)].join("+");
 // docs/plans/review-v2/spec.md section 0 and design.md R8: in mode auto, a smaller change gets no Agent tool.
 export const REVIEWER_MIN_LINES = 1200;
 export const REVIEWER_MIN_FILES = 30;
@@ -778,6 +782,7 @@ export function finderRules(p: FinderProfile, main: boolean, files?: RunFiles): 
     ...preexisting,
     ...PLACE_RULES,
     "In trigger, give a concrete case: the input or state, the path through the code, and the wrong result.",
+    ...(blindSpots(p) ? BLIND_SPOTS_TRIGGER : []),
     ...(main || handoff(p)
       ? ["When you cannot name a trigger, search the code for one. When you still cannot name one, write a question for the author."]
       : []),
@@ -878,27 +883,37 @@ export const SPEC_FOCUS_LINES = [
   "In trigger, name the passages that disagree with path:line.",
 ];
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 7, 8, and 11: the opt-in variant "blind-spots" (P3, P5, P8, P9).
-// The probe of 2026-12-09 dropped P4 and the fragile-assert line. finderRules adds BLIND_SPOTS_RISK after its first line. rl-main and
-// rl-reviewer get BLIND_SPOTS_LINES last among the finder variant lines. Both do-not-flag lists, of the finder and of the check, get
-// BLIND_SPOTS_DO_NOT_FLAG.
+// docs/plans/review-v2/tests-and-docs.md section 2: the second text of the opt-in variant "blind-spots" (the first one:
+// research/blind-spots-2026-12-08.md). finderRules adds BLIND_SPOTS_RISK after its first line and BLIND_SPOTS_TRIGGER after its trigger
+// line. rl-main and rl-reviewer get BLIND_SPOTS_LINES last among the finder variant lines. Both do-not-flag lists, of the finder and of
+// the check, get BLIND_SPOTS_DO_NOT_FLAG. The risk check gets BLIND_SPOTS_RISK_BLOCK. A change of these lines raises REVISED.
 export const blindSpots = (p: Partial<Pick<Profile, "variants">>) => has(p, "blind-spots");
 export const BLIND_SPOTS_RISK =
   "A point that the code, or two texts of the change, prove is a finding, not a risk. A risk is a point that you could not check.";
+export const BLIND_SPOTS_TRIGGER = [
+  "In a test, the wrong result is a hang, leftover state, a false failure, or a false pass.",
+  "In a document, the wrong result is the wrong code or action of a reader who follows the text.",
+];
 // The default item and its replacement.
 export const BLIND_SPOTS_DO_NOT_FLAG: Record<string, string> = {
   "a missing test, unless the Tests check is on":
     "a missing test, unless the Tests check is on. A defect in a changed test is a finding, not a missing test",
 };
 export const BLIND_SPOTS_LINES = [
-  "Review changed test code as code. Look for this defect:",
-  "- A failure path that leaves a thread or process waiting, so the test hangs.",
+  "Review changed test code as code. Look for these defects:",
+  "- A step or an assertion fails, and the test then hangs, skips its cleanup, or hides the error.",
+  "- The test needs a port, path, locale, time zone, or test order that it does not set. Name the supported machine or run order that breaks it.",
+  "- An assertion that cannot fail, or a test that passes without reaching its assertion.",
+  "An assertion that is only weak or narrow is no defect.",
+  "For a defect in a test, set category to test and module to core. Set severity to minor, unless it stops the build or hides a wrong result of the change.",
   "When the change has two or more spec, design, or plan documents, compare the documents with each other.",
   "List each mode, case, and requirement of one document. Check that each other document covers it.",
-  "The change, its tests, or its comments can state a property of a code path. Examples: no allocation, no lock, no blocking call.",
-  "Then open each function that the path calls, also in unchanged files, and check the property there.",
-  "Do this only for a stated property. Do not walk to all callers.",
+  "Also check each document alone for two passages that disagree, and for a rule that it uses but never defines.",
+  "Report an undefined rule only when two readers can build different things from the text.",
+  "Give path:line of both passages, or of the use without a definition. Report it as a finding. Do not ask the author which passage is right.",
+  "For a defect in a document, set category to doc and module to core.",
 ];
+export const BLIND_SPOTS_RISK_BLOCK = "Two changed documents that disagree also confirm it.";
 
 // The finder variant lines after the finder rules. A line keeps its first copy, so a stacked variant adds no line twice.
 const focus = (p: Profile) => [
@@ -1978,6 +1993,7 @@ export const QUESTION_BLOCK_RULES = [
 
 // docs/plans/review-v2/risk-check.md section 4.3: the "## Risk N" blocks of candidates.md. Only a file with risks gets these lines.
 // Each review run checks the finder risks since prompt 2.9 (WP-RC3).
+const FALSE_TEXT_LINE = "The change must also touch that code or make the text false. Such a false text is no comment wording.";
 export const RISK_BLOCK_RULES = [
   'The heading "## Risk N" holds a risk that the finder noted and did not check. N is no finding number.',
   "Give its verdict with candidate N.",
@@ -1995,7 +2011,7 @@ export const RISK_BLOCK_RULES = [
   "For a confirmed requirement risk, say in body whether the change meets the criterion in part or not at all.",
   // The user's answer of 2026-11-17 to question 7 narrows rule 15 of section 4.3.
   "A risk can be about a comment, a TODO, or a doc. Confirm it only when the text states something false about the code at the head.",
-  "The change must also touch that code or make the text false. Such a false text is no comment wording.",
+  FALSE_TEXT_LINE,
   "Wording, style, and grammar stay on the do-not-flag list. A false comment or TODO is a nit. A false doc or guide that users or callers read is minor.",
 ];
 // docs/plans/review-v2/obligations.md section 4.3: the obligation check of rl-verify. rl-verifier never gets these lines.
@@ -2084,7 +2100,12 @@ export function verifyRules(p: FinderProfile & Pick<Profile, "modules">, c: Revi
     ...doNotFlagItems(p),
     "Look for no new problems. A finder already ran.",
     ...(questions ? QUESTION_BLOCK_RULES.map((l) => (risks && l === QUESTION_FINDING_LINE ? QUESTION_RISK_FINDING_LINE : l)) : []),
-    ...(risks ? [...RISK_BLOCK_RULES, ...(questions ? [] : PLACE_RULES)] : []),
+    ...(risks
+      ? [
+          ...RISK_BLOCK_RULES.flatMap((l) => (blindSpots(p) && l === FALSE_TEXT_LINE ? [l, BLIND_SPOTS_RISK_BLOCK] : [l])),
+          ...(questions ? [] : PLACE_RULES),
+        ]
+      : []),
   ];
 }
 

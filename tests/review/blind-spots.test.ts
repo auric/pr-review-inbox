@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// docs/plans/review-v2/research/blind-spots-2026-12-08.md sections 8 and 11: the opt-in variant "blind-spots" (P3, P5, P8, P9).
-// The probe dropped P4 and the fragile-assert line. Pure parts only. The default prompts keep the bytes of 99149c8, so a fresh
+// docs/plans/review-v2/tests-and-docs.md section 2: the second text of the opt-in variant "blind-spots". It keeps P3, P5, and P8 of
+// research/blind-spots-2026-12-08.md. Pure parts only. The default prompts keep the bytes of 99149c8, so a fresh
 // control of the probe is a real control.
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -10,6 +10,8 @@ import {
   BLIND_SPOTS_DO_NOT_FLAG,
   BLIND_SPOTS_LINES,
   BLIND_SPOTS_RISK,
+  BLIND_SPOTS_RISK_BLOCK,
+  BLIND_SPOTS_TRIGGER,
   blindSpots,
   DO_NOT_FLAG,
   mainAgent,
@@ -58,6 +60,9 @@ const FIRST = /^Report every problem that you find/;
 const P4 = "behavior that the pull request text or the task asks for";
 const P5 = "a missing test, unless the Tests check is on";
 const ASSERT = "- An assert that can fail for a cause outside the tested code.";
+// The trigger lines of the finder rules, then the lines after the finder rules.
+const FINDER_RULES = [BLIND_SPOTS_RISK, ...BLIND_SPOTS_TRIGGER];
+const TRIGGER = "In trigger, give a concrete case: the input or state, the path through the code, and the wrong result.";
 const NEW_ITEMS = Object.values(BLIND_SPOTS_DO_NOT_FLAG).map((l) => `- ${l}`);
 // The variant prompt with each replaced item put back.
 const back = (got: string[]) =>
@@ -107,7 +112,7 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
     });
   });
 
-  test("on: rl-main and rl-reviewer get P3 after the first rule, P5 in the list, and P5, P8, P9 before the list", () => {
+  test("on: rl-main and rl-reviewer get P3 after the first rule, the wrong results after the trigger rule, P5 in the list, and the rest before the list", () => {
     for (const p of [general, unchecked])
       for (const c of CONTEXTS)
         for (const build of [(x: Shipped) => mainAgent(x, c), (x: Shipped) => reviewerAgent(x, c)]) {
@@ -115,6 +120,8 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
           const got = lines(build(withV(p, "blind-spots")).prompt);
           const r = got.indexOf(BLIND_SPOTS_RISK);
           expect(got[r - 1]).toMatch(FIRST);
+          const t = got.indexOf(TRIGGER);
+          expect(got.slice(t + 1, t + 1 + BLIND_SPOTS_TRIGGER.length)).toEqual(BLIND_SPOTS_TRIGGER);
           const k = got.indexOf(BLIND_SPOTS_LINES[0] as string);
           expect(got.slice(k, k + BLIND_SPOTS_LINES.length)).toEqual(BLIND_SPOTS_LINES);
           expect(got[k + BLIND_SPOTS_LINES.length]).toMatch(/^Do not report the points below/);
@@ -123,11 +130,11 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
           expect(got).not.toContain(`- ${P5}`);
           expect(got).not.toContain(ASSERT);
           expect(got.some((l) => l.includes(`${P4},`))).toBe(false);
-          onlyAdded(base, got, [BLIND_SPOTS_RISK, ...BLIND_SPOTS_LINES]);
+          onlyAdded(base, got, [...FINDER_RULES, ...BLIND_SPOTS_LINES]);
         }
   });
 
-  test("on: both verify prompts get the P5 item in their do-not-flag list, and nothing else", () => {
+  test("on: both verify prompts get the P5 item in their do-not-flag list, with risks the document line, and nothing else", () => {
     for (const p of [general, unchecked])
       for (const c of CONTEXTS)
         for (const [q, r] of flags)
@@ -141,37 +148,51 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
             for (const l of NEW_ITEMS) expect(got).toContain(l);
             expect(got).toContain(`- ${P4}`);
             expect(got).not.toContain(BLIND_SPOTS_RISK);
-            onlyAdded(base, got, []);
+            onlyAdded(base, got, r ? [BLIND_SPOTS_RISK_BLOCK] : []);
+            if (r)
+              expect(got[got.indexOf(BLIND_SPOTS_RISK_BLOCK) - 1]).toBe(
+                "The change must also touch that code or make the text false. Such a false text is no comment wording.",
+              );
+            else expect(got).not.toContain(BLIND_SPOTS_RISK_BLOCK);
           }
   });
 
-  test("on: the salvage prompt gets P3, and the Improve rules get P3 and P5", () => {
+  test("on: the salvage prompt gets P3 and the trigger lines, and the Improve rules get them and P5", () => {
     for (const p of [general, unchecked]) {
       const got = lines(salvageAgent(withV(p, "blind-spots")).prompt);
-      onlyAdded(lines(salvageAgent(p).prompt), got, [BLIND_SPOTS_RISK]);
+      onlyAdded(lines(salvageAgent(p).prompt), got, FINDER_RULES);
       const rules = sharedRules(withV(p, "blind-spots"));
       for (const l of NEW_ITEMS) expect(rules).toContain(l);
-      onlyAdded(sharedRules(p), rules, [BLIND_SPOTS_RISK]);
+      onlyAdded(sharedRules(p), rules, FINDER_RULES);
     }
   });
 
-  test("on: each of the four rules is in rl-main and rl-reviewer, and P5 is in both verify prompts", () => {
+  test("on: each line of the plan is in rl-main and rl-reviewer, and P5 is in both verify prompts", () => {
     const finder = [
       // P3
       "A point that the code, or two texts of the change, prove is a finding, not a risk. A risk is a point that you could not check.",
       // P5
       "- a missing test, unless the Tests check is on. A defect in a changed test is a finding, not a missing test",
-      "Review changed test code as code. Look for this defect:",
-      "- A failure path that leaves a thread or process waiting, so the test hangs.",
+      "In a test, the wrong result is a hang, leftover state, a false failure, or a false pass.",
+      "In a document, the wrong result is the wrong code or action of a reader who follows the text.",
+      "Review changed test code as code. Look for these defects:",
+      "- A step or an assertion fails, and the test then hangs, skips its cleanup, or hides the error.",
+      "- The test needs a port, path, locale, time zone, or test order that it does not set. Name the supported machine or run order that breaks it.",
+      "- An assertion that cannot fail, or a test that passes without reaching its assertion.",
+      "An assertion that is only weak or narrow is no defect.",
+      "For a defect in a test, set category to test and module to core. Set severity to minor, unless it stops the build or hides a wrong result of the change.",
       // P8
       "When the change has two or more spec, design, or plan documents, compare the documents with each other.",
       "List each mode, case, and requirement of one document. Check that each other document covers it.",
-      // P9
-      "The change, its tests, or its comments can state a property of a code path. Examples: no allocation, no lock, no blocking call.",
-      "Then open each function that the path calls, also in unchanged files, and check the property there.",
-      "Do this only for a stated property. Do not walk to all callers.",
+      "Also check each document alone for two passages that disagree, and for a rule that it uses but never defines.",
+      "Report an undefined rule only when two readers can build different things from the text.",
+      "Give path:line of both passages, or of the use without a definition. Report it as a finding. Do not ask the author which passage is right.",
+      "For a defect in a document, set category to doc and module to core.",
     ];
     const on = withV(general, "blind-spots");
+    // Every variant line is in the list above, and P9 (called functions) is gone.
+    expect([...FINDER_RULES, ...NEW_ITEMS, ...BLIND_SPOTS_LINES].toSorted()).toEqual(finder.toSorted());
+    expect(BLIND_SPOTS_RISK_BLOCK).toBe("Two changed documents that disagree also confirm it.");
     for (const c of CONTEXTS) {
       for (const l of finder) {
         expect(lines(mainAgent(on, c).prompt)).toContain(l);
@@ -184,12 +205,13 @@ describe("variant blind-spots (blind-spots-2026-12-08.md section 8)", () => {
     }
   });
 
-  test("the prompt version gets +blind-spots", () => {
-    expect(promptVersion(withV(general, "blind-spots"))).toBe(`${REVIEW_PROMPT_VERSION}+blind-spots+show-unsure`);
+  test("the prompt version names the second text, and it stays the same without the variant", () => {
+    expect(promptVersion(withV(general, "blind-spots"))).toBe(`${REVIEW_PROMPT_VERSION}+blind-spots.2+show-unsure`);
+    expect(promptVersion(general)).toBe(`${REVIEW_PROMPT_VERSION}+show-unsure`);
   });
 
   test("ASD-STE100: every new line has at most 20 words in a sentence", () => {
-    const all = [BLIND_SPOTS_RISK, ...BLIND_SPOTS_LINES, ...Object.values(BLIND_SPOTS_DO_NOT_FLAG)];
+    const all = [...FINDER_RULES, BLIND_SPOTS_RISK_BLOCK, ...BLIND_SPOTS_LINES, ...Object.values(BLIND_SPOTS_DO_NOT_FLAG)];
     const long = all.flatMap((l) => l.split(/(?<=[.!?:])\s+/)).filter((s) => s.split(/\s+/).length > 20);
     expect(long).toEqual([]);
   });

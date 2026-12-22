@@ -344,13 +344,6 @@ export const SWITCHES: readonly Switch[] = (
       true,
     ],
     [
-      "blind-spots",
-      "Blind-spot checks",
-      "A risk that the code proves becomes a finding. The review also checks changed tests for hangs and compares the documents of a spec PR. It checks the functions behind a stated property. It costs more.",
-      "experimental",
-      true,
-    ],
-    [
       "what-else",
       "What else?",
       "After the review, one more question in the same session asks for missed defects. It checks PR claims, spec contradictions, stated goals, and weak tests. Thorough review turns it off.",
@@ -364,6 +357,13 @@ export const SWITCHES: readonly Switch[] = (
       "Checks changed specs, designs, and plans for contradictions, unsupported claims, and broken goals.",
       "experimental",
       false,
+    ],
+    [
+      "blind-spots",
+      "Blind-spot checks",
+      "A risk that the code proves becomes a finding. The review also names defects in changed tests and wrong or contradictory statements in changed documents. Most of them are minor. It can cost more.",
+      "experimental",
+      true,
     ],
     ["architecture", "Design rules", "Adds rules for design problems.", "experimental", false],
     ["handoff", "Helper handoff", "Helper agents report their open questions and risks to the main run.", "experimental", false],

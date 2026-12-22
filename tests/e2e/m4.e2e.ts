@@ -1019,7 +1019,7 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   await expect(fold).toContainText("No switch here has a proven gain. Each chip shows the measured result.");
   await expect(fold).toContainText("Gain not proven yet.");
   expect(await fold.locator('input[type="checkbox"]').evaluateAll((els) => els.map((e) => e.id))).toEqual(
-    ["blind-spots", "what-else", "obligations", "spec-focus", "architecture", "handoff", "line-history"].map((v) => `profile-0-${v}`),
+    ["what-else", "obligations", "spec-focus", "blind-spots", "architecture", "handoff", "line-history"].map((v) => `profile-0-${v}`),
   );
   const handoff = field(page, "Helper handoff", 1);
   await expect(handoff).not.toBeChecked();
@@ -1028,7 +1028,9 @@ test("Experimental: the fold starts closed, a switch saves its variant at once, 
   );
   // The user decision of 2026-12-10: "Blind-spot checks" is off by default, and its help ends with its recorded verdict.
   await expect(field(page, "Blind-spot checks", 1)).not.toBeChecked();
-  await expect(page.locator("#profile-0-blind-spots-help")).toContainText("It costs more. Measured on 41 cases: gain not proven yet.");
+  await expect(page.locator("#profile-0-blind-spots-help")).toContainText(
+    "It can cost more. Not measured. No run has measured the gain of the new checks.",
+  );
   await handoff.check();
   await saved(page);
   await expect.poll(async () => (await settingsApi(request)).profiles[0]?.variants).toEqual(["handoff", "show-unsure"]);

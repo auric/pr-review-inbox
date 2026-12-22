@@ -817,3 +817,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-22: build-record not measured (eval:measure record)
 
 - build-record: not-measured (2026-12-22). Hidden in comment runs, which no probe measured.
+
+### 2026-12-22: blind-spots not measured (eval:measure record)
+
+- blind-spots: not-measured (2026-12-22). No run has measured the gain of the new checks.
