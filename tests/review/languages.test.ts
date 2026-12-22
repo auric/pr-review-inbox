@@ -6,6 +6,7 @@ import { RETIRED_PROFILES, rubric } from "../../src/server/review/catalog";
 import { parseDiff } from "../../src/server/review/diffmap";
 import {
   CHECKLISTS,
+  CHECKLISTS_2,
   LANGUAGE_INTRO,
   LANGUAGES,
   languageLines,
@@ -14,6 +15,9 @@ import {
   withLanguages,
 } from "../../src/server/review/languages";
 import { DEFAULT_VERIFIER, VOLUMES } from "../../src/shared/dto";
+import { neverHidden } from "../../src/shared/review";
+
+const ALL = [...Object.values(CHECKLISTS), ...Object.values(CHECKLISTS_2)];
 
 const file = (path: string | null, oldPath: string | null = path, binary = false) => ({
   path,
@@ -87,7 +91,7 @@ describe("language map", () => {
 });
 
 describe("checklist text", () => {
-  const items = Object.values(CHECKLISTS).flatMap((l) => l.items as readonly string[]);
+  const items = ALL.flatMap((l) => l.items as readonly string[]);
 
   test("each item has the form <category>: <sentences> [<level>], with no nit", () => {
     expect(items.length).toBeGreaterThan(40);
@@ -95,7 +99,7 @@ describe("checklist text", () => {
       expect(item).toMatch(/^[a-z-]+: .+ \[(blocker|major|minor)\]$/);
       expect(item).not.toMatch(/\bnit\b/);
     }
-    for (const l of Object.values(CHECKLISTS)) {
+    for (const l of ALL) {
       const names = l.items.map((i) => i.slice(0, i.indexOf(":")));
       expect(new Set(names).size).toBe(names.length);
     }
@@ -108,7 +112,7 @@ describe("checklist text", () => {
     // The category before the colon and the level in brackets are tags, not words of the sentence.
     const prose = items.map((i) => i.replace(/^[a-z-]+: /, "").replace(/ \[\w+\]$/, ""));
     const rubrics = VOLUMES.flatMap((volume) => rubric({ volume, verifier: DEFAULT_VERIFIER }));
-    const skips = Object.values(CHECKLISTS).flatMap((l) => l.skip as readonly string[]);
+    const skips = ALL.flatMap((l) => l.skip as readonly string[]);
     const texts = [...prose, ...skips, SKIP_COMMON, ...LANGUAGE_INTRO, ...rubrics, ...over.split("\n")];
     expect(texts.flatMap(longSentences)).toEqual([]);
   });
@@ -123,7 +127,7 @@ describe("agent prompt", () => {
   });
 
   test("each language has a skip list of one to three items", () => {
-    for (const l of Object.values(CHECKLISTS)) {
+    for (const l of ALL) {
       expect(l.skip.length).toBeGreaterThanOrEqual(1);
       expect(l.skip.length).toBeLessThanOrEqual(3);
     }
@@ -150,5 +154,36 @@ describe("agent prompt", () => {
     expect(lines.at(-1)).toBe(SKIP_COMMON);
     for (const other of [["src/a.py"], ["src/a.cpp", "lib/b.c"], ["src/app.ts"]])
       expect(languageLines(langs(...other))).not.toContain("C# list:");
+  });
+
+  // docs/plans/review-v2/language-checks.md WP-LC2: the hidden variant "lists2".
+  test("the lists of lists2 replace the lists of four languages; the Rust list and the common lines stay", () => {
+    expect(Object.keys(CHECKLISTS_2)).toEqual(LANGUAGES);
+    for (const l of LANGUAGES) {
+      const lines = languageLines([l], CHECKLISTS_2);
+      const list = CHECKLISTS_2[l];
+      const title = CHECKLISTS[l].title;
+      const bullets = (a: readonly string[]) => a.map((i) => `- ${i}`);
+      expect(lines).toEqual([
+        ...LANGUAGE_INTRO,
+        `${title} list:`,
+        ...bullets(list.items),
+        `Do not report in ${title}:`,
+        ...bullets(list.skip),
+        SKIP_COMMON,
+      ]);
+      expect(withLanguages(agent, [l], CHECKLISTS_2).prompt).toBe(["P", ...lines].join("\n"));
+      if (l === "rust") expect(lines).toEqual(languageLines([l]));
+      else expect(lines).not.toEqual(languageLines([l]));
+    }
+  });
+
+  test("the check never hides the renamed C# categories of lists2", () => {
+    const names = CHECKLISTS_2.csharp.items.map((i) => i.slice(0, i.indexOf(":")));
+    for (const category of ["resources", "async-tasks"]) {
+      expect(names).toContain(category);
+      expect(neverHidden({ module: "core", category })).toBe(true);
+    }
+    for (const old of ["dispose", "tasks", "async-void"]) expect(names).not.toContain(old);
   });
 });

@@ -1092,6 +1092,7 @@ describe("review v3 prompt switches", () => {
       "handoff",
       "judge-proof",
       "line-history",
+      "lists2",
       "obligations",
       "show-unsure",
       "spec-focus",

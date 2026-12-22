@@ -98,6 +98,20 @@
     "reason": "No eval wave measured it.",
     "probe": "Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs."
   },
+  "lists2": {
+    "state": "not-measured",
+    "class": null,
+    "d": null,
+    "c": null,
+    "j": null,
+    "costKind": null,
+    "cases": null,
+    "repeats": null,
+    "design": false,
+    "recorded": "2026-12-22",
+    "source": null,
+    "reason": "Built hidden; no eval wave measured it yet."
+  },
   "obligations": {
     "state": "inconclusive",
     "class": "replay",

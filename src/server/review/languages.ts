@@ -133,6 +133,97 @@ export const CHECKLISTS = {
 } as const;
 
 export type Language = keyof typeof CHECKLISTS;
+type Checklists = Record<Language, { title: string; items: readonly string[]; skip: readonly string[] }>;
+
+// docs/plans/review-v2/language-checks.md section 3: the reviewed lists of the hidden variant "lists2". A new category name must keep
+// its bug class in review.ts BUG_CLASSES, because the check never hides those classes.
+export const CHECKLISTS_2: Checklists = {
+  cpp: {
+    ...CHECKLISTS.cpp,
+    items: [
+      "lifetime: Check that no reference, pointer, iterator, string_view, span, or capture outlives its object. Check container changes, temporaries, lambdas that run later, and reference parameters of coroutines. [major]",
+      "ownership: Check that each resource has one owner that frees it on every path, also on a throw. A class that owns a resource defines or deletes copy and move. [major]",
+      "exceptions: Check that a throw leaves each object valid. A throw out of a destructor, a noexcept function, or a thread function ends the process. [major]",
+      "ub: Check for out-of-bounds access, null dereference, signed overflow, uninitialized reads, bad casts, and aliasing breaks. A sort or map comparator must return false for equal items. [major]",
+      "integers: Check signed and unsigned mixes, narrowing, and overflow in size or index math. On Windows, long is 32 bits. [major]",
+      "move: Check code that relies on the value of a moved-from object. A moved-from smart pointer is null. Most other standard types hold an unspecified value. [major]",
+      "inheritance: Check for object slicing and a delete through a base without a virtual destructor. A virtual call in a constructor or destructor does not reach the derived class. [major]",
+      "atomics: Relaxed order is correct for a plain counter. An atomic that publishes other data needs a release store and an acquire load. [major]",
+      "locks: The state of a condition wait must change under its mutex, also when it is atomic. Else a wakeup gets lost. Hold no lock across a co_await. [major]",
+      "threads: A std::thread that is joinable at its destructor ends the process. Check that a thread or callback ends before the members that it uses. [major]",
+      "abi: When a header or an exported type changes, Grep its users. Layout, virtual functions, inline code, and default arguments are compiled into each caller. Free memory in the module that allocated it. [major]",
+      "overloads: Check that a new overload, template, or converting constructor takes no existing call by accident. A const char* converts to bool before std::string. [minor]",
+      "windows: Check each handle against its failure value, INVALID_HANDLE_VALUE or NULL. Use its own close function on every path. Read GetLastError at once after the failed call. [major]",
+      "unsafe-calls: The / operator of std::filesystem::path drops the left side when the right side is absolute. Check paths from outside input. [major]",
+    ],
+    skip: [
+      "a raw pointer or reference that owns nothing, as a request for a smart pointer",
+      "a temporary in the header of a range-based for in C++23 or later, which lives until the loop ends",
+      "a missing const, noexcept, override, or [[nodiscard]] that changes no behavior",
+    ],
+  },
+  c: {
+    ...CHECKLISTS.c,
+    items: [
+      "memory: Check that each allocation has a null check and one free on every path. Check for use after free. On failure, p = realloc(p, n) leaks the old block. [major]",
+      "bounds: Check each index and copy length against the buffer size, and size math before malloc for overflow. Check a VLA with a size from outside input. [major]",
+      "strings: Check strcpy, strcat, and sprintf for overflow. strncpy adds no terminator when the source is too long. Check the result of snprintf for truncation. [major]",
+      "conversions: Check signed and unsigned mixes, and integer promotion that changes a result. A negative char is a wrong index and an invalid argument of isalpha. Check for casts that break alignment or aliasing. [major]",
+      "errors: Check each return value where an ignored failure gives a wrong result, also a short read or write. Read errno at once after the failed call. [major]",
+      "races: A signal handler may call only async-signal-safe functions. It may share only volatile sig_atomic_t and lock-free atomic objects. [major]",
+      "format: Check for outside input that the code passes as the format string of printf or a similar function. [blocker]",
+      "macros: Check for a macro that evaluates an argument with side effects twice, or that lacks parentheses that a caller needs. [major]",
+      "padding: Check a whole struct that goes to a file or the network. Its padding can hold old memory, and its layout differs between builds. [major]",
+    ],
+  },
+  python: {
+    ...CHECKLISTS.python,
+    items: [
+      "defaults: Calls share a mutable default argument, and instances share a mutable class attribute. A function made in a loop sees the last value of the loop variable. [major]",
+      "exceptions: Check for a broad except that hides an error and goes on with a wrong result. A bare except also stops CancelledError and KeyboardInterrupt. [major]",
+      "resources: Check that each file, socket, lock, and connection closes on every path. [minor]",
+      "none: Check for a use of None without a check, such as from dict.get, re.match, or a JSON field. [major]",
+      "async-tasks: Check for a blocking call in a coroutine, such as time.sleep, requests, or subprocess.run. Check for a coroutine that nobody awaits, a task with no kept reference, and state that changes across an await. [major]",
+      "iteration: Check for a change to a list, dict, or set during iteration over it. Check for an iterator that code reads twice. zip without strict=True drops the rest of the longer input. [major]",
+      "threads: A read-modify-write step on shared state is not atomic, with or without the GIL. [major]",
+      "processes: Popen.wait with stdout=PIPE can deadlock. From Python 3.14, multiprocessing does not fork by default, so a child does not get changed globals. [major]",
+      "packaging: Check that each new import has a declared dependency. Check version bounds and moved modules that can break users. [major]",
+      "injection: Check outside input in SQL text, a shell=True or os.system command, eval, or exec. Use query parameters and a list of arguments. [blocker]",
+      "deserialization: Check pickle, marshal, shelve, and yaml.load without a safe loader on outside data. joblib.load, pandas.read_pickle, and numpy.load with allow_pickle also run pickle. [blocker]",
+      "unsafe-calls: Check tempfile.mktemp, verify=False, and tar extraction without a filter before Python 3.14. os.path.join drops the base when a later part is absolute. python -O removes an assert that checks input. [major]",
+      "text: Before Python 3.15, open without encoding uses the locale. On Windows this is often not UTF-8. [minor]",
+      "time: Check for a naive datetime in stored, sent, or compared times. datetime.utcnow gives a naive value. [major]",
+      "truth: Check truth tests and or defaults where 0, an empty string, or an empty list is a valid value. [minor]",
+    ],
+  },
+  csharp: {
+    ...CHECKLISTS.csharp,
+    items: [
+      "async-tasks: Check for async void outside event handlers, also an async lambda passed as an Action. No caller can await it, and its exception can end the process. Check for a task that nobody awaits or observes. [major]",
+      "blocking: Check for .Result, .Wait(), or GetAwaiter().GetResult() on a task. The call can deadlock with a synchronization context and starve the thread pool without one. [major]",
+      "cancellation: Check that each received CancellationToken goes to the async calls below it. A catch of Exception also catches the cancel. [minor]",
+      "resources: Check that each IDisposable that the code creates and owns gets a Dispose call on every path. A new HttpClient per request can use up the ports. [major]",
+      "nulls: Check for a possible null that the compiler cannot see: the ! operator, JSON or database values, and code without nullable annotations. [major]",
+      "linq: Check for an IEnumerable that code enumerates twice. Check for a deferred query that runs after its source or captured state changes. [major]",
+      "exceptions: Check for a catch that hides an error and goes on with a wrong result. [major]",
+      "races: GetOrAdd of ConcurrentDictionary can run its factory more than once. A DbContext allows one operation at a time. [major]",
+      "equality: Check for a mutable hash key. A record compares a list or array member by reference. [major]",
+      "strings: StartsWith, EndsWith, IndexOf, and Compare on strings use the current culture by default. Keys, paths, and protocol text need StringComparison.Ordinal. Stored numbers and dates need the invariant culture. [major]",
+      "time: Check for DateTime.Now in stored, sent, or compared times. Use DateTime.UtcNow or DateTimeOffset, and check DateTimeKind on parse. [major]",
+      "structs: A method call that changes a struct in a property, a readonly field, or a foreach variable changes a copy. [major]",
+      "queries: Check IQueryable and EF Core code for a query in a loop (N+1). Check for ToList or AsEnumerable before a filter, which loads the whole table. [major]",
+      "scopes: A singleton must not hold a scoped service, such as a DbContext. [major]",
+      "events: Check that each += on a long-lived publisher has a -= when the subscriber ends. Else the handler keeps the subscriber alive. [major]",
+      "unsafe-calls: Path.Combine drops the base when a later part is rooted. Check paths from outside input. [major]",
+      "unity: In Unity code, check for ?., ??, or is null on a UnityEngine.Object. They skip the destroyed-object check of ==. [major]",
+    ],
+    skip: [
+      "a missing ConfigureAwait(false) in application code, or in a library that does not use it",
+      "a missing sealed, readonly, or static modifier that changes no behavior",
+    ],
+  },
+  rust: CHECKLISTS.rust,
+};
 export const LANGUAGES = Object.keys(CHECKLISTS) as Language[];
 
 // GCC "Options Controlling the Kind of Output" names .c, .h, and the C++ suffixes. .ipp, .inl, .tpp: included template code.
@@ -170,20 +261,20 @@ export const LANGUAGE_INTRO = [
 export const SKIP_COMMON =
   "In each language, do not report linter or analyzer warnings, formatting, generated files, or speed-ups without a shown hot path.";
 
-export function languageLines(langs: Language[]): string[] {
+export function languageLines(langs: Language[], lists: Checklists = CHECKLISTS): string[] {
   if (!langs.length) return [];
   return [
     ...LANGUAGE_INTRO,
     ...langs.flatMap((l) => [
-      `${CHECKLISTS[l].title} list:`,
-      ...CHECKLISTS[l].items.map((i) => `- ${i}`),
-      `Do not report in ${CHECKLISTS[l].title}:`,
-      ...CHECKLISTS[l].skip.map((i) => `- ${i}`),
+      `${lists[l].title} list:`,
+      ...lists[l].items.map((i) => `- ${i}`),
+      `Do not report in ${lists[l].title}:`,
+      ...lists[l].skip.map((i) => `- ${i}`),
     ]),
     SKIP_COMMON,
   ];
 }
 
 // Adds the checklists to the prompt of an agent.
-export const withLanguages = (a: AgentSpec, langs: Language[]): AgentSpec =>
-  langs.length ? { ...a, prompt: [a.prompt, ...languageLines(langs)].join("\n") } : a;
+export const withLanguages = (a: AgentSpec, langs: Language[], lists?: Checklists): AgentSpec =>
+  langs.length ? { ...a, prompt: [a.prompt, ...languageLines(langs, lists)].join("\n") } : a;

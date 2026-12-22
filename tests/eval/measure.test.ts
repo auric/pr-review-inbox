@@ -330,6 +330,8 @@ describe("arms and classes (measurement.md B1)", () => {
     expect(classOf(["show-unsure"])).toBe("rescore");
     expect(classOf(["architecture", "handoff"])).toBe("arms");
     expect(classOf([])).toBe("arms");
+    expect(parseArm("lists2@all", 1)).toMatchObject({ name: "lists2@all", variants: ["lists2"], subset: { kind: "all" } });
+    expect(classOf(["lists2"])).toBe("arms");
     expect(() => classOf(["what-else", "architecture"])).toThrow("Refused: the variants what-else, architecture have different classes");
     expect(() => parseArm("what-else+obligations@all", 1)).toThrow("different classes (addon, replay)");
   });

@@ -38,7 +38,7 @@ import { cwdName } from "../../src/server/review/claude";
 import { CONNECTOR_PREFIX } from "../../src/server/review/connectors";
 import { git, gitEnv } from "../../src/server/review/git";
 import { createReviewJobs, JIRA_TASK_WAIT_MS, JIRA_WAIT_MS } from "../../src/server/review/jobs";
-import { LANGUAGE_INTRO, SKIP_COMMON } from "../../src/server/review/languages";
+import { CHECKLISTS_2, LANGUAGE_INTRO, languageLines, SKIP_COMMON } from "../../src/server/review/languages";
 import { SUBMODULE_LABEL } from "../../src/server/review/submodules";
 import { type BranchRemote, fetchInto, type GitRemote, UNTRUSTED } from "../../src/server/review/workspace";
 import { createSecrets } from "../../src/server/secrets";
@@ -1967,6 +1967,19 @@ describe("language checks", () => {
       ).toBe(200);
       const off = await hungAgents(h, h.start);
       for (const name of ["rl-main", "rl-reviewer"]) expect(off.agents[name]?.prompt).not.toContain(INTRO);
+
+      // The hidden variant "lists2" swaps the list block of both agents and changes no other byte.
+      expect(
+        (await h.json("/api/settings", { method: "PUT", body: { baseUrl: h.fake.url, profiles: [{ ...general, variants: ["lists2"] }] } }))
+          .status,
+      ).toBe(200);
+      const lists2 = await hungAgents(h, h.start);
+      const block = (lists?: typeof CHECKLISTS_2) => `\n${languageLines(["cpp", "python", "rust"], lists).join("\n")}`;
+      for (const name of ["rl-main", "rl-reviewer"]) {
+        expect(review[name]?.prompt).toContain(block());
+        expect(lists2.agents[name]?.prompt).toContain(block(CHECKLISTS_2));
+        expect(lists2.agents[name]?.prompt.replace(block(CHECKLISTS_2), "")).toBe(off.agents[name]?.prompt as string);
+      }
     },
     SLOW,
   );

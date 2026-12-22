@@ -1046,6 +1046,8 @@ export const AGENT_PARAMS_RULE = "Never pass model or effort on an Agent call. E
 // (finderRules), the rl-git lines after the context block, and HANDOFF_REVIEWER at the end. rl-main gets HANDOFF_DELEGATE after the
 // delegation lines. The default prompts keep their bytes.
 export const handoff = (p: Partial<Pick<Profile, "variants">>) => has(p, "handoff");
+// docs/plans/review-v2/language-checks.md WP-LC2: the hidden variant "lists2". jobs.ts gives CHECKLISTS_2 to rl-main and rl-reviewer.
+export const lists2 = (p: Partial<Pick<Profile, "variants">>) => has(p, "lists2");
 export const HANDOFF_REVIEWER = [
   "Report a point without a trigger as a question, with what you checked.",
   "Also report risks: each risk that you noted and did not check, in one line.",

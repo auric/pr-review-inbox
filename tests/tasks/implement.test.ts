@@ -49,6 +49,7 @@ import {
   writeTaskNote,
 } from "../../src/server/review/instructions";
 import { createReviewJobs, IMPLEMENT_MCP_LINES, type ImplementRunStart } from "../../src/server/review/jobs";
+import { CHECKLISTS_2, languageLines } from "../../src/server/review/languages";
 import { CRITIC_TASK } from "../../src/server/review/prompt";
 import { LOOP_NOTE, LOOP_TEXT } from "../../src/server/review/stream";
 import { createSecrets } from "../../src/server/secrets";
@@ -2310,7 +2311,10 @@ describe("part sessions in the jobs", () => {
     async () => {
       const s = await setup();
       writeFileSync(join(s.wt.repo, "src", "app.ts"), "src/app.ts\nconst added = 1;\nconst more = 2;\n");
-      const head = (await commitStep(s.wt, "K-1: Add lines", { name: "Ada Example", email: "ada@example.invalid" }, [])) as string;
+      writeFileSync(join(s.wt.repo, "check.py"), "print(1)\n");
+      const head = (await commitStep(s.wt, "K-1: Add lines", { name: "Ada Example", email: "ada@example.invalid" }, [
+        "check.py",
+      ])) as string;
       const finding = (line: number, lineEnd: number, anchorText: string) => ({
         path: "src/app.ts",
         side: "new",
@@ -2349,6 +2353,8 @@ describe("part sessions in the jobs", () => {
         maxTurns: 30,
         reviewer: { ...base.reviewer, mode: "always" as const },
         verifier: { ...base.verifier, mode: "on" as const },
+        languageChecks: true,
+        variants: ["lists2" as const],
       };
       const review = async (critic: boolean) => {
         const before = s.runCalls().length;
@@ -2399,6 +2405,9 @@ describe("part sessions in the jobs", () => {
       expect(r.calls.length).toBe(2);
       expect(r.calls[0]?.stdin).not.toContain(CRITIC_TASK);
       expect(Object.keys(r.calls[0]?.agents ?? {})).toContain("rl-reviewer");
+      // The own review of a part follows the variant "lists2" in both agents.
+      const python = languageLines(["python"], CHECKLISTS_2).join("\n");
+      for (const name of ["rl-main", "rl-reviewer"]) expect(r.calls[0]?.agents?.[name]?.prompt).toContain(python);
       expect(r.items.map((x) => [x.kind, x.line])).toEqual([
         ["finding", 2],
         ["finding", 1],

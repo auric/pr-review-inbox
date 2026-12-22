@@ -126,6 +126,7 @@ import {
   judgeProof,
   type ListTools,
   lineHistory,
+  lists2,
   type McpUse,
   MIN_EDIT_TURNS,
   mainAgent,
@@ -268,7 +269,7 @@ import {
   usageOf,
   verdictRun,
 } from "./judge";
-import { languagesOf, withLanguages } from "./languages";
+import { CHECKLISTS, CHECKLISTS_2, languagesOf, withLanguages } from "./languages";
 import { notedBackground, notedRun } from "./noted-prs";
 import { liveThreads, type NotedPr, notedPrs, proposalContext, proposeNotes, storeProposals, suggestionsByItem, within } from "./notes";
 import { loadPrContext } from "./pr-context";
@@ -1603,6 +1604,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
     const { folders, always } = skills;
     // Review and re-review runs only. Explain gives no findings.
     const langs = j.kind === "review" && profile.languageChecks && !profile.explain ? languagesOf(changed) : [];
+    const lists = lists2(profile) ? CHECKLISTS_2 : CHECKLISTS;
     if (langs.length) log(`Review run ${j.id} language checks: ${langs.join(", ")}.`);
     // docs/plans/review-v2/design.md R8: the app gives the Agent tool by the size of the change, not the model.
     const delegate = j.kind === "review" ? delegation(profile, changed) : null;
@@ -1769,7 +1771,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           prompt,
           ...(followUp !== undefined && { followUp }),
           main: withDelegation(
-            withMcp(withSkills(withLanguages(main, langs), folders, always), a.used, finder || explain, keys),
+            withMcp(withSkills(withLanguages(main, langs, lists), folders, always), a.used, finder || explain, keys),
             delegate,
             handoff(profile),
           ),
@@ -1787,7 +1789,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 [REVIEWER]: withInstructions(
                   withInstructions(
                     withMcp(
-                      withSkills(withLanguages(reviewer, langs), folders, always),
+                      withSkills(withLanguages(reviewer, langs, lists), folders, always),
                       a.used,
                       finder && (handoff(profile) ? "files" : true),
                       keys,
@@ -3030,6 +3032,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       return { ...e, raw: `${tools.unmarked}\n\n${e.raw}` };
     }
     const langs = profile.languageChecks ? languagesOf(changed) : [];
+    const lists = lists2(profile) ? CHECKLISTS_2 : CHECKLISTS;
     const delegate = t.critic ? null : delegation(profile, changed);
     log(
       `Task run ${j.id}: ${t.critic ? "critic" : "own review"} of task ${t.task}, ${t.base.slice(0, 12)}..${t.head.slice(0, 12)}, ${changed.length} changed files, rl-reviewer ${delegate ? `on (${delegate})` : "off"}.`,
@@ -3059,7 +3062,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
         schema: reviewJsonSchema(false),
         main: withDelegation(
           withMcp(
-            withSkills(withLanguages(mainAgent(profile, context), langs), folders, always, true),
+            withSkills(withLanguages(mainAgent(profile, context), langs, lists), folders, always, true),
             tools.used,
             "task",
             lineHistory(profile),
@@ -3075,7 +3078,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
           ? {
               [REVIEWER]: withInstructions(
                 withMcp(
-                  withSkills(withLanguages(reviewerAgent(profile, context), langs), folders, always, true),
+                  withSkills(withLanguages(reviewerAgent(profile, context), langs, lists), folders, always, true),
                   tools.used,
                   "task",
                   lineHistory(profile),
