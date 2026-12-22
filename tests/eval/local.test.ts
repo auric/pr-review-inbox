@@ -1522,7 +1522,7 @@ describe("eval --set local with the fake CLI", () => {
       for (const gone of ["Deleted root.", "Edited later.", "After the head.", "Moe Mine", "Your own reply."])
         expect(prContext).not.toContain(gone);
       expect(prContext).toContain(`inline comment on ${PATH} line 13`);
-      expect(prContext).toContain("Messages: 3, by reviewer-1, reviewer-2, and eval-author");
+      expect(prContext).toContain("Messages: 3, by reviewer-1, reviewer-2, and author");
       expect(prContext).toContain("The PR owner says it is fine.");
       expect(prContext).toContain(`${"x".repeat(299)}…`);
       for (const name of REAL) expect(prContext).not.toContain(name);
@@ -1614,9 +1614,9 @@ describe("eval --set local with the fake CLI", () => {
         if (!call) throw new Error("No finder call.");
         return { stdout: r.stdout, file: join(out, file as string), stdin: call.stdin, agents: JSON.stringify(call.agents) };
       };
-      // The pins come from run.ts before --notes existed.
+      // The pins come from run.ts before --notes existed, with the names of naming 2 (cases.ts caseNames) in the stdin.
       const PIN = {
-        stdin: "62a88c89a1ed43efaaa179dec1ba361e366af2ef5ebce919ec28260ef71772d3",
+        stdin: "2a4cb9c2a43326034b92627e0fdc41318cec224e70f1fbc73eb4823cc38d7073",
         agents: "26d79267f825fb89532da6ad8ec4e9904c58973676171b4efe9b7490949f20a0",
       };
       const off = await go("off", OUT, []);
