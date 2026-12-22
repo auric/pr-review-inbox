@@ -66,6 +66,8 @@ export type DetailApi = {
   cause(): void;
   // Opens the first finding or question of the newest review, after the drafts load. Without one it does what cause does.
   findings(): void;
+  // Opens the Verdicts screen of Judge comments (docs/plans/judge-panel.md WP5). Its rows fill when the data loads.
+  verdicts(): void;
   step(d: 1 | -1): void;
   toggle(): void;
   nextNew(d: 1 | -1): void;
@@ -665,6 +667,11 @@ export function PrDetail({
     },
     ask: () => openAsk(),
     ...review.api,
+    verdicts() {
+      wantCause.current = false;
+      wantFindings.current = false;
+      review.api.verdicts();
+    },
     fix(list) {
       if (list) return review.api.fix(undefined, true);
       const at = document.activeElement;

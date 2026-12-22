@@ -15,7 +15,7 @@ import { INDEPENDENCE_LINES, SHIPPED_PROFILES } from "../../src/server/review/ca
 import { createReviewJobs, replySalvageLine } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import type { ApiError, FixDto, JudgeChainDto, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
+import type { ApiError, ClaimedEvent, FixDto, JudgeChainDto, ReviewItemDto, RunDetail, RunDto } from "../../src/shared/dto";
 import { defaultChoice, proofState, replyVerdict } from "../../src/shared/outcome";
 import { fixJsonSchema, REVIEW_PROMPT_VERSION, type ReplyPayload, replyJsonSchema } from "../../src/shared/review";
 import { FAKE_TOKEN, FAKE_USER } from "../support/fake-bitbucket";
@@ -161,7 +161,11 @@ async function setup() {
   // The judge_json column of a run row, parsed.
   const stored = (id: number) =>
     JSON.parse((db.query("SELECT judge_json FROM review_run WHERE id = $id").get({ id }) as { judge_json: string }).judge_json);
+  const events = () => db.query("SELECT kind, ref FROM event ORDER BY id").all();
+  const claim = async () => (await json<ClaimedEvent[]>("/api/notifications/claim", { method: "POST" })).body;
   return {
+    events,
+    claim,
     db,
     own,
     pr,
@@ -490,6 +494,103 @@ describe("the run chain (design section 5)", () => {
       expect((await h.judge([999])).status).toBe(400);
       expect((await h.judge(Array.from({ length: 26 }, (_, i) => i + 1))).status).toBe(400);
       expect(h.runCalls()).toEqual([]);
+    },
+    SLOW,
+  );
+});
+
+// docs/plans/judge-panel.md WP5.
+describe("the notification of the chain end", () => {
+  const FIX_101 = {
+    summary: "One fix.",
+    threads: [{ thread: 101, fixed: true, reason: "Raise the limit.", proof: null }],
+    edits: [{ thread: 101, path: "src/judge.ts", old: "export const limit = 10;\n", new: "export const limit = 20;\n" }],
+    coverage: NO_COVERAGE,
+  };
+
+  test(
+    "judge, second pass, and fix give one event at the chain end; the claim counts what waits, holds no comment text, and does not repeat after a restart",
+    async () => {
+      const h = await setup();
+      h.scenario({
+        seq: {
+          reply: [
+            { replies: replies([reply(101, { judgement: "valid" }), reply(201, { judgement: "invalid" })]) },
+            { replies: replies([]) },
+          ],
+          fix: [{ fix: FIX_101 }],
+        },
+      });
+      const r = await h.judge([101, 201, 301]);
+      await h.review.wait();
+      expect(h.kinds()).toEqual(["reply", "reply", "fix"]);
+      expect(h.events()).toEqual([{ kind: "run_finished", ref: String(r.body.id) }]);
+      // An app restart before the claim adds no event. Two tabs that claim at the same time get it once.
+      h.restarted();
+      const [a, b] = await Promise.all([h.claim(), h.claim()]);
+      const got = [...a, ...b];
+      expect(got.map((e) => [e.pr, e.run])).toEqual([
+        [h.own, { kind: "judge", rereview: false, status: "completed", findings: 0, error: null, judge: { fixes: 1, decide: 2 } }],
+      ]);
+      expect(JSON.stringify(got)).not.toMatch(/COMMENT-CANARY|Answer for|The code shows it/);
+      h.restarted();
+      expect(await h.claim()).toEqual([]);
+    },
+    SLOW,
+  );
+
+  test(
+    "no event while a step runs; a failed fix step gives one event with its reason, and an accepted reply needs no decision",
+    async () => {
+      const h = await setup();
+      h.scenario({
+        seq: {
+          reply: [{ replies: replies([reply(101, { judgement: "valid" }), reply(201, { judgement: "invalid" })]) }],
+          fix: [{ hang: true }],
+        },
+      });
+      const r = await h.judge([101, 201]);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      expect(h.events()).toEqual([]);
+      const fixRun = (await h.chain(r.body.id)).runs.fix as number;
+      expect((await h.json(`/api/runs/${fixRun}/cancel`, { method: "POST" })).status).toBe(202);
+      await h.review.wait();
+      // The user cancelled this chain.
+      expect(h.events()).toEqual([]);
+
+      h.scenario({
+        seq: {
+          reply: [{ replies: replies([reply(101, { judgement: "valid" }), reply(201, { judgement: "invalid" })]) }],
+          fix: [{ fixture: h.limited, exitCode: 1 }],
+        },
+      });
+      const again = await h.judge([101, 201]);
+      await h.review.wait();
+      expect(h.events()).toEqual([{ kind: "run_failed", ref: String(again.body.id) }]);
+      h.db.query("UPDATE review_item SET status = 'accepted' WHERE run = $run AND thread = 201").run({ run: again.body.id });
+      const [e] = await h.claim();
+      expect(e?.run).toMatchObject({ kind: "judge", status: "incomplete", judge: { fixes: 0, decide: 1 } });
+      expect(e?.run?.error).toContain("limit");
+    },
+    SLOW,
+  );
+
+  test(
+    "a judge step at the usage limit gives one failed event; a restart in a step gives none",
+    async () => {
+      const h = await setup();
+      h.scenario({ seq: { reply: [{ fixture: h.limited, exitCode: 1 }] } });
+      const r = await h.judge([101, 201]);
+      await h.review.wait();
+      expect(h.events()).toEqual([{ kind: "run_failed", ref: String(r.body.id) }]);
+      expect((await h.claim())[0]?.run).toMatchObject({ kind: "judge", status: "failed", judge: { fixes: 0, decide: 2 } });
+
+      h.scenario({ seq: { reply: [{ hang: true }] } });
+      await h.judge([101]);
+      expect(await waitFor(() => h.runCalls().length === 2)).toBe(true);
+      h.restarted();
+      await h.review.stop();
+      expect(await h.claim()).toEqual([]);
     },
     SLOW,
   );

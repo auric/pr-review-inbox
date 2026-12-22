@@ -472,7 +472,7 @@ function Shell({ stale }: { stale: boolean }) {
   };
 
   // A notification click opens its PR in a view that holds it, or its task. A digest opens Needs you.
-  useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, (id, taskId, review) => {
+  useClaims(claimEvents, !!s?.baseUrl, !!s?.notifications, ({ pr: id, task: taskId, review, judge }) => {
     if (taskId !== undefined) return openTask(taskId);
     const pr = id === null ? undefined : all.find((p) => p.id === id);
     const v = pr ? ((Object.keys(VIEWS) as View[]).find((x) => VIEWS[x](pr)) ?? "following") : "needs";
@@ -480,7 +480,11 @@ function Shell({ stale }: { stale: boolean }) {
     setRepo(null);
     setQuery("");
     opened.current = !!pr;
-    if (pr) go({ selected: pr.id, settings: locked, focus: "detail", mobile: "detail" }, review ? "open-findings" : "open-cause");
+    if (pr)
+      go(
+        { selected: pr.id, settings: locked, focus: "detail", mobile: "detail" },
+        judge ? "open-verdicts" : review ? "open-findings" : "open-cause",
+      );
     else go({ settings: locked, focus: "list", mobile: "list" }, "focus-list");
   });
 
@@ -559,10 +563,11 @@ function Shell({ stale }: { stale: boolean }) {
       if (!detailRef.current?.contains(document.activeElement)) detailRef.current?.focus({ preventScroll: true });
       const api = detailApi.current;
       if (effect === "overview") detailRef.current?.querySelector("[data-scroll]")?.scrollTo({ top: 0 });
-      else if (effect === "open-cause" || effect === "open-findings") {
+      else if (effect === "open-cause" || effect === "open-findings" || effect === "open-verdicts") {
         // A row open shows the PR itself, also when its Explain page shows.
         if (explainOn) setDetail((d) => ({ ...d, explain: false }));
         if (effect === "open-findings") api?.findings();
+        else if (effect === "open-verdicts") api?.verdicts();
         else api?.cause();
       } else if (effect === "explain") explainTo(true);
       else if (effect === "explain-back") explainTo(false);

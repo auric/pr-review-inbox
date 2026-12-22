@@ -359,7 +359,8 @@ const MAIN_ENTRY = join(import.meta.dir, "..", "main.ts");
 // The skills folder of an implement run, from its cwd. writeContext (src/server/tasks/implement.ts) writes context/ again before each step.
 const IMPLEMENT_SKILLS = "context/skills";
 type UserStdio = Extract<UserMcpEntry, { type: "stdio" }>;
-// The notification of a review, re-review, or explain run end. One tab claims it (src/web/notify.ts). A cancelled run gives none.
+// The notification of a review, re-review, or explain run end, or of a Judge comments chain end with the judge run as ref. One tab claims
+// it (src/web/notify.ts). A cancelled run or chain gives none.
 const RUN_NOTE = "INSERT INTO event (pr, kind, ref, created_at) VALUES ($pr, $kind, $ref, $now) ON CONFLICT DO NOTHING";
 // docs/plans/judge-comments.md section 5: the copy of the chain record on the summary of its judge run. A failed judge run has no summary
 // and no copy. src/web/fix/judge.ts reads the copy until judge-panel.md WP3.
@@ -2701,7 +2702,14 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
       move = chainStep(c.state, "refused", ctx()) ?? { state: "done", effect: "end" };
       c.state = move.state;
     }
-    storeChain(j.db, c);
+    // docs/plans/judge-panel.md WP5: one event per chain, in the transaction that stores its end. The steps give none (runNoted).
+    const noted = c.state === "done" && event !== "cancel" && event !== "restart";
+    const ok = !c.stopped && (event === "result" || event === "partial");
+    j.db.transaction(() => {
+      storeChain(j.db, c);
+      if (noted) j.db.query(RUN_NOTE).run({ pr: c.pr, kind: ok ? "run_finished" : "run_failed", ref: String(c.root), now: now() });
+    })();
+    if (noted) live.broadcast("events", { count: 1 });
     notify(c.root, c.pr);
   }
 

@@ -15,6 +15,7 @@ import type {
   ExcerptLine,
   FollowState,
   Group,
+  JudgeChainDto,
   PrDetail,
   PrRow,
   PrTask,
@@ -103,7 +104,16 @@ const SQL = {
       (SELECT pr_id FROM pull_request WHERE id = event.pr) AS pr_id, (SELECT title FROM pull_request WHERE id = event.pr) AS title,
       (SELECT event.kind IN ('run_finished', 'run_failed') OR (followed = 1 AND archived_at IS NULL) FROM pull_request WHERE id = event.pr) AS shown,
       IIF(event.kind IN ('run_finished', 'run_failed'), (SELECT json_object('kind', r.kind, 'rereview', r.since_head IS NOT NULL, 'status', r.status,
-        'findings', ${OPEN_FINDINGS}, 'error', r.error_text) FROM review_run r WHERE r.id = CAST(event.ref AS INTEGER)), NULL) AS run_json`,
+        'findings', ${OPEN_FINDINGS}, 'error', r.error_text, 'chain', json_extract(r.judge_json, '$.chain')) FROM review_run r WHERE r.id = CAST(event.ref AS INTEGER)), NULL) AS run_json`,
+  // What a finished Judge comments chain leaves for the user. An accepted reply, a reply that the chain drafted and the user posted, and
+  // a resolved thread need no decision. last: the newest step.
+  judgeWaits: `SELECT l.status, l.error_text AS error, (SELECT COUNT(DISTINCT e.thread) FROM fix_edit e WHERE e.run = $fix) AS fixes,
+      (SELECT COUNT(*) FROM json_each($threads) t
+        WHERE NOT EXISTS (SELECT 1 FROM fix_edit e WHERE e.run = $fix AND e.thread = t.value)
+          AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.pr = r.pr AND c.comment_id = t.value AND c.thread_resolved = 1)
+          AND NOT EXISTS (SELECT 1 FROM review_item i JOIN review_run ir ON ir.id = i.run WHERE ir.pr = r.pr AND i.kind = 'reply'
+            AND i.thread = t.value AND (i.status = 'accepted' OR (i.status = 'posted' AND i.run >= $root)))) AS decide
+    FROM review_run r LEFT JOIN review_run l ON l.id = $last WHERE r.id = $root`,
   cleanup: "DELETE FROM event WHERE claimed_at IS NOT NULL AND claimed_at < $cutoff",
   // part_ready and spec_approved dedupe by their row, so their claimed rows stay until the task closes. After a restart, the newest
   // needs_you row gives the last wait (tasks/notify.ts), so it also stays until the task closes.
@@ -453,7 +463,23 @@ export function followKey(db: Database, key: { project: string; repo: string; pr
   return followState(db, id) as FollowState;
 }
 
-const runOf = (r: Omit<ClaimedRun, "rereview"> & { rereview: number }): ClaimedRun => ({ ...r, rereview: r.rereview === 1 });
+type RawRun = Omit<ClaimedRun, "rereview"> & { rereview: number; chain: JudgeChainDto | null };
+
+// ref: the ID of the run. chain: the record of a Judge comments chain. Its last step gives the reason of an early end.
+function runOf(db: Database, ref: number, { chain, ...r }: RawRun): ClaimedRun {
+  const run = { ...r, rereview: r.rereview === 1 };
+  if (!chain) return run;
+  const last = db.query(SQL.judgeWaits).get({
+    root: ref,
+    last: chain.runs.fix ?? chain.runs.second ?? ref,
+    fix: chain.runs.fix,
+    threads: JSON.stringify(chain.threads),
+  }) as { status: string | null; error: string | null; fixes: number; decide: number };
+  const none = chain.notJudged.length === chain.threads.length;
+  const error = chain.stopped ?? (last.status === "failed" ? last.error : null) ?? (none ? (chain.notJudged[0]?.reason ?? null) : null);
+  const status = none ? "failed" : error ? "incomplete" : "completed";
+  return { ...run, kind: "judge", status, error, judge: { fixes: last.fixes, decide: last.decide } };
+}
 
 export function claimEvents(db: Database, now: number): ClaimedEvent[] {
   type Raw = Omit<ClaimedEvent, "createdAt" | "digest" | "prId" | "run"> & {
@@ -468,7 +494,8 @@ export function claimEvents(db: Database, now: number): ClaimedEvent[] {
     .filter((e) => e.shown === 1)
     .map(({ created_at, digest, pr_id, shown: _, run_json, ...e }) => {
       const out: ClaimedEvent = { ...e, createdAt: created_at, digest: digest === 1, prId: pr_id };
-      if (e.kind === "run_finished" || e.kind === "run_failed") out.run = run_json === null ? null : runOf(JSON.parse(run_json));
+      if (e.kind === "run_finished" || e.kind === "run_failed")
+        out.run = run_json === null ? null : runOf(db, Number(e.ref), JSON.parse(run_json));
       return out;
     })
     .sort((a, b) => a.id - b.id);

@@ -101,6 +101,8 @@ export type FixUi = {
   openFinding: (id: number, key?: boolean) => void;
   // Opens screen 1 with exactly these targets ticked: the accepts of a session answer (session-consult.md part C).
   openWith: (targets: FixTarget[]) => void;
+  // Opens the Verdicts screen, also when other comments need a verdict.
+  openVerdicts: () => void;
   // Copies the runner prompt of the thread. Call it in the click handler. Resolves to the next step, or null.
   copyPrompt: (thread: number) => Promise<PromptCopy | null>;
   // The choice of the user per free edit ID. Without a choice, selection() ticks the edits of the newest run.
@@ -362,6 +364,10 @@ export function useFix(
   const openWith = (targets: FixTarget[]) => {
     if (!enter()) return;
     showSheet(targets.map(cardKey), false);
+  };
+
+  const openVerdicts = () => {
+    if (enter()) showSheet([], false, "verdicts");
   };
 
   // Step 1 of the chain, or a session run with the ticked items. The sheet stays open on the Verdicts screen for an app run.
@@ -994,6 +1000,7 @@ export function useFix(
     open,
     openFinding,
     openWith,
+    openVerdicts,
     copyPrompt,
     ticks,
     tick: setMany,

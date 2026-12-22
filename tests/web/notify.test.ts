@@ -120,6 +120,34 @@ describe("planNotes", () => {
     expect(text("run_failed", null)).toBe("run failed");
   });
 
+  // docs/plans/judge-panel.md WP5.
+  test("the note of a Judge comments chain says what waits, and only a note of chains opens the panel", () => {
+    const chain = (fixes: number, decide: number, o: Partial<ClaimedRun> = {}) =>
+      ev(1, {
+        kind: "run_finished",
+        run: { kind: "judge", rereview: false, status: "completed", findings: 0, error: null, judge: { fixes, decide }, ...o },
+      });
+    const text = (...a: Parameters<typeof chain>) => runText(chain(...a));
+    expect(text(3, 2)).toBe("comments judged, 3 fixes are ready, 2 need your decision");
+    expect(text(1, 0)).toBe("comments judged, 1 fix is ready");
+    expect(text(0, 1)).toBe("comments judged, 1 needs your decision");
+    expect(text(0, 0)).toBe("comments judged");
+    expect(text(0, 2, { status: "incomplete", error: "The usage limit is reached." })).toBe(
+      "comments judged, 2 need your decision, stopped early (The usage limit is reached.)",
+    );
+    expect(text(0, 2, { status: "failed", error: "The usage limit is reached." })).toBe("judging failed (The usage limit is reached.)");
+    expect(planNotes([chain(3, 2)], false)).toEqual([
+      {
+        title: "Change 1",
+        body: "PROJ1/repo-1 #10: comments judged, 3 fixes are ready, 2 need your decision",
+        tag: "PROJ1/repo-1 #10",
+        pr: 1,
+        judge: true,
+      },
+    ]);
+    expect(planNotes([chain(3, 2), ev(1)], false)[0]?.judge).toBeUndefined();
+  });
+
   test("a task event gives its own note that opens the task; a digest counts it", () => {
     const task: ClaimedTaskEvent = {
       id: 1,

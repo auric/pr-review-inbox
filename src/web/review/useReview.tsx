@@ -59,6 +59,8 @@ export type ReviewApi = {
   fix(thread?: number | null, key?: boolean): void;
   // Key f on a finding draft: Judge comments with only that finding ticked.
   fixFinding(id: number, key?: boolean): void;
+  // Judge comments on its Verdicts screen.
+  verdicts(): void;
   // Plan r2 UI-DIFF: opens a draft and focuses it, for "Go to draft" in the diff.
   openDraft(id: number): void;
   // Key t (docs/plans/review-v2/spec.md sections 2.1 and 2.20): the talk about the focused finding or question, or about the posted
@@ -448,6 +450,7 @@ export function useReview(
     draftReply: (thread) => st.draftReplies([thread]),
     fix: (thread, key) => fix.open(thread, key),
     fixFinding: (id, key) => fix.openFinding(id, key),
+    verdicts: fix.openVerdicts,
     openDraft,
     discuss() {
       const at = document.activeElement;

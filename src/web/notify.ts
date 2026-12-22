@@ -3,15 +3,16 @@
 
 // Notification claim flow (plan G7). The server claim gives each event to one tab only.
 import { useEffect, useRef } from "react";
-import type { Claimed, ClaimedEvent, ClaimedTaskEvent } from "../shared/dto";
+import type { Claimed, ClaimedEvent, ClaimedRun, ClaimedTaskEvent } from "../shared/dto";
 import { plural } from "../shared/outcome";
 import { liveEvents } from "./live";
 import { opensFindings } from "./review/model";
 import { prKey } from "./shell/model";
 
 // pr null: a digest, or a task note with task set. A digest click opens Needs you, a task note click opens its task.
-// review: each event of the note is a finished review, so a click opens the findings.
-export type Note = { title: string; body: string; tag: string; pr: number | null; task?: number; review?: true };
+// review: each event of the note is a finished review, so a click opens the findings. judge: each event is the end of a Judge comments
+// chain, so a click opens the panel.
+export type Note = { title: string; body: string; tag: string; pr: number | null; task?: number; review?: true; judge?: true };
 
 type CountKind = Exclude<ClaimedEvent["kind"], RunKind>;
 type RunKind = "run_finished" | "run_failed";
@@ -32,6 +33,20 @@ const reason = (text: string) => {
   return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1)}…` : line;
 };
 
+// docs/plans/judge-panel.md WP5: what the end of a Judge comments chain leaves for the user.
+function judgeText(r: ClaimedRun, why: string): string {
+  if (r.status === "failed") return `judging failed${why}`;
+  const { fixes, decide } = r.judge ?? { fixes: 0, decide: 0 };
+  return [
+    "comments judged",
+    fixes && `${plural(fixes, "fix is", "fixes are")} ready`,
+    decide && `${plural(decide, "needs", "need")} your decision`,
+    r.status === "incomplete" && `stopped early${why}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 // The result of one run in plain words. A run row that is gone gives a short text.
 export function runText(e: ClaimedEvent): string {
   const r = e.run;
@@ -39,6 +54,7 @@ export function runText(e: ClaimedEvent): string {
   const name = r.kind === "explain" ? "explanation" : r.rereview ? "re-review" : "review";
   const found = r.findings ? plural(r.findings, "finding") : "no findings";
   const why = r.error ? ` (${reason(r.error)})` : "";
+  if (r.kind === "judge") return judgeText(r, why);
   if (r.status === "completed") return r.kind === "explain" ? "explanation ready" : `${name} done, ${found}`;
   if (r.status === "incomplete") return r.kind === "explain" ? `explanation incomplete${why}` : `${name} incomplete, ${found}${why}`;
   return `${name} failed${why}`;
@@ -78,7 +94,8 @@ export function planNotes(claimed: Claimed[], first: boolean): Note[] {
       else counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
     const body = [...runs, ...[...counts].map(([kind, n]) => KIND_TEXT[kind](n))].join(", ");
     const review = list.every((e) => opensFindings(e.run)) && { review: true as const };
-    return { title: head.title ?? prKey(head), body: `${prKey(head)}: ${body}`, tag: prKey(head), pr, ...review };
+    const judge = list.every((e) => e.run?.kind === "judge") && { judge: true as const };
+    return { title: head.title ?? prKey(head), body: `${prKey(head)}: ${body}`, tag: prKey(head), pr, ...review, ...judge };
   });
   return [...prNotes, ...tasks.map(taskNote)];
 }
@@ -88,12 +105,7 @@ export const notifyPermission = (): NotificationPermission | "unsupported" =>
 
 // Claims once on load and on each `events` message, also with notifications off, so no backlog floods later.
 // ready: the settings are loaded and hold a base URL. An unconfigured server refuses the claim, and the next claim would count as the first.
-export function useClaims(
-  claim: () => Promise<Claimed[]>,
-  ready: boolean,
-  enabled: boolean,
-  onOpen: (pr: number | null, task?: number, review?: boolean) => void,
-) {
+export function useClaims(claim: () => Promise<Claimed[]>, ready: boolean, enabled: boolean, onOpen: (note: Note) => void) {
   const latest = useRef({ claim, enabled, onOpen });
   latest.current = { claim, enabled, onOpen };
   const first = useRef(true);
@@ -113,7 +125,7 @@ export function useClaims(
         const n = new Notification(note.title, { body: note.body, tag: note.tag });
         n.onclick = () => {
           window.focus();
-          latest.current.onOpen(note.pr, note.task, note.review);
+          latest.current.onOpen(note);
           n.close();
         };
       }

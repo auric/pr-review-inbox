@@ -617,8 +617,17 @@ export type ClaimedEvent = {
   run?: ClaimedRun | null;
 };
 
-// rereview: the run has a base run. findings: the open findings, as RunDto counts them.
-export type ClaimedRun = { kind: "review" | "explain"; rereview: boolean; status: RunStatus; findings: number; error: string | null };
+// rereview: the run has a base run. findings: the open findings, as RunDto counts them. kind judge: the end of a Judge comments chain
+// (docs/plans/judge-panel.md WP5). Its status is failed without a verdict, and incomplete when the last step gave no result.
+// judge.fixes: the comments with proposed edits. judge.decide: the other comments that still wait for the user.
+export type ClaimedRun = {
+  kind: "review" | "explain" | "judge";
+  rereview: boolean;
+  status: RunStatus;
+  findings: number;
+  error: string | null;
+  judge?: { fixes: number; decide: number };
+};
 
 // A task event (spec.md section 6.13). text: the status of the task list at claim time for a wait, else the sentence of the event.
 export type ClaimedTaskEvent = {

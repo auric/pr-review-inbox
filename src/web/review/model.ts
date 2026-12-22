@@ -1259,7 +1259,7 @@ export function latestByPr(runs: RunDto[]): Map<number, RunDto> {
 }
 
 // A finished review opens at its findings. Each other run opens the thread that needs you.
-export const opensFindings = (r: Pick<RunDto, "kind" | "status"> | null | undefined) =>
+export const opensFindings = (r: { kind: RunDto["kind"] | "judge"; status: RunDto["status"] } | null | undefined) =>
   r?.kind === "review" && (r.status === "completed" || r.status === "incomplete");
 
 // prototype/v3 grouped() for the runs view: one flat list, the running review first, then the newest run.

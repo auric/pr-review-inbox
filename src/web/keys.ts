@@ -50,6 +50,7 @@ export type Effect =
   | "focus-list"
   | "open-cause"
   | "open-findings"
+  | "open-verdicts"
   | "thread-next"
   | "thread-prev"
   | "thread-toggle"

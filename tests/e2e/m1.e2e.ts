@@ -291,6 +291,62 @@ test("a review run end notifies with its result; a failed run says why; a click 
   await expect(detailTitle(page)).toHaveText(TITLE.a);
 });
 
+// docs/plans/judge-panel.md WP5. PR 1004: two reviewer comments (judge.e2e.ts).
+test("a Judge comments chain notifies once at its end; a click opens the panel on the verdicts", async ({ page }) => {
+  const OWN = "Release the write lock after each entry";
+  const KEY = "PROJ1/sample-repo-4 #1004";
+  const [LOCK, LOOP] = [5000001, 5000002];
+  const coverage = { read: ["src/cache/flush.ts"], skipped: [], unavailable: [], notChecked: [] };
+  const verdict = (thread: number, judgement: string) => ({
+    thread,
+    action: "reply",
+    body: `Checked thread ${thread}.`,
+    reason: "The code shows it.",
+    evidenceStatus: "code",
+    resolve: false,
+    resolveEvidence: "",
+    cites: [],
+    group: null,
+    judgement,
+    proof: null,
+  });
+  await connect(page);
+  await control("state", { author: true });
+  await row(page, OWN).first().click();
+  await expect(detailTitle(page)).toHaveText(OWN);
+  await control("claude", {
+    stream: "tree",
+    replies: { summary: "Judged.", replies: [verdict(LOCK, "valid"), verdict(LOOP, "invalid")], coverage, notes: [] },
+    fix: {
+      summary: "One fix.",
+      threads: [{ thread: LOCK, fixed: true, reason: "Release the lock in a `finally` block.", proof: null }],
+      edits: [
+        {
+          thread: LOCK,
+          path: "src/cache/flush.ts",
+          old: "    write(entry);\n    lock.release();\n",
+          new: "    try {\n      write(entry);\n    } finally {\n      lock.release();\n    }\n",
+        },
+      ],
+      coverage,
+    },
+  });
+  const panel = page.getByRole("dialog", { name: "Judge comments" });
+  await page.locator("#fix-btn").click();
+  await panel.getByRole("button", { name: "Judge 2 comments" }).click();
+  const judged = async () => (await notes(page)).filter((n) => n.body?.includes("comments judged"));
+  await expect
+    .poll(judged, { timeout: 60_000 })
+    .toEqual([{ title: OWN, body: `${KEY}: comments judged, 1 fix is ready, 1 needs your decision`, tag: KEY }]);
+
+  await park(page);
+  await expect(panel).toBeHidden();
+  await page.evaluate(() => (window as unknown as Win).__notes.findLast((n) => n.body?.includes("comments judged"))?.click());
+  await expect(detailTitle(page)).toHaveText(OWN);
+  await expect(panel.locator(`[data-judge-row='${LOCK}']`)).toContainText("Fix proposed");
+  expect(await judged()).toHaveLength(1);
+});
+
 test("three pages share one live stream; a change reaches every page; the stream moves when its page closes", async ({ page, context }) => {
   const streams: string[] = [];
   context.on("request", (r) => {
