@@ -6,11 +6,12 @@
 // ['task-settings', project, repo],
 // ['branches', project, repo, filter], ['task-profile', project, repo], ['task-repos', access], ['task-repos', access, q].
 // live.ts refetches ['tasks'] and ['task', id] with the keys under it when SSE `changed` names the task.
-import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
   BranchCheckDto,
   BranchSearchDto,
+  PartCommentsDto,
   RepoTaskSettingsDto,
   ReviewItemDto,
   RunDetail,
@@ -33,7 +34,9 @@ import type {
 } from "../../shared/dto";
 import { REPO_LIST_MAX, type TaskCommand, type TaskDoc, type TaskSize } from "../../shared/task";
 import { api } from "../api";
+import { confirmPosts, fetchPlan } from "../publish/data";
 import { ApiError, read } from "../shell/data";
+import { commentPr } from "./model";
 
 const id$ = (id: number) => ({ id: String(id) });
 
@@ -376,7 +379,7 @@ export type TaskAction =
   | { kind: "start"; part: number }
   | { kind: "tracker-read"; source: TrackerId }
   // ps6-ps7-plan.md section 3: the threads of the Fix groups of the sorted PR comments.
-  | { kind: "comments"; part: number; threads: number[] }
+  | { kind: "comments"; part: number; prs: { pr: number; threads: number[] }[] }
   // ps6-ps7-plan.md section 3: the pasted end of the log of the failed build.
   | { kind: "ci"; part: number; log: string };
 
@@ -505,9 +508,7 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
     case "tracker-read":
       return read(await tasks[`${a.source}-read`].$post({ param, json: { version } }));
     case "comments":
-      return read(
-        await tasks.parts[":part"].comments.$post({ param: { ...param, part: String(a.part) }, json: { version, threads: a.threads } }),
-      );
+      return read(await tasks.parts[":part"].comments.$post({ param: { ...param, part: String(a.part) }, json: { version, prs: a.prs } }));
     case "ci":
       return read(await tasks.parts[":part"].ci.$post({ param: { ...param, part: String(a.part) }, json: { version, log: a.log } }));
   }
@@ -549,17 +550,43 @@ export async function reopenTask(qc: QueryClient, t: TaskDto): Promise<TaskDto> 
 const pr$ = (pr: number) => ({ param: { id: String(pr) } });
 // "Sort the comments": the reply run of the PR for every thread where it is your turn (POST /api/prs/:id/reply-run).
 export const sortComments = async (pr: number) => read<RunDto>(await api.api.prs[":id"]["reply-run"].$post({ ...pr$(pr), json: {} }));
-// The sort run that this page started. live.ts refetches ['runs', 'pr', pr] at each run event of the PR.
-export function useSortRun(s: { pr: number; run: number } | null): RunDto | null {
-  const q = useQuery({
-    queryKey: ["runs", "pr", s?.pr ?? 0],
-    queryFn: async () => read<RunDto[]>(await api.api.prs[":id"].runs.$get(pr$(s?.pr ?? 0))),
-    enabled: s !== null,
+// The sort runs that this page started, one per PR. null: the run list is not loaded. live.ts refetches ['runs', 'pr', pr] at each run
+// event of the PR.
+export function useSortRuns(sorts: readonly { pr: number; run: number }[]): (RunDto | null)[] {
+  const all = useQueries({
+    queries: sorts.map((s) => ({
+      queryKey: ["runs", "pr", s.pr],
+      queryFn: async () => read<RunDto[]>(await api.api.prs[":id"].runs.$get(pr$(s.pr))),
+    })),
   });
-  return q.data?.find((r) => r.id === s?.run) ?? null;
+  return sorts.map((s, i) => all[i]?.data?.find((r) => r.id === s.run) ?? null);
 }
 // The accepted reply drafts of the PR, for the text of the post confirm.
 export async function acceptedReplies(pr: number): Promise<ReviewItemDto[]> {
   const items = await read<ReviewItemDto[]>(await api.api.prs[":id"]["reply-drafts"].$get(pr$(pr)));
   return items.filter((x) => x.status === "accepted");
+}
+
+// The reply posts of each PR, after the push. The push sends every repository, and a failed push throws, so no reply of any PR posts
+// (build-record.md section 15.3). A PR that cannot post does not stop the others. named: the part has several PRs, so each text names
+// its PR. Returns the text of what did not post, or null.
+export async function postReplies(prs: readonly PartCommentsDto[], named: boolean, push: (() => Promise<unknown>) | null) {
+  await push?.();
+  const errors: string[] = [];
+  for (const c of prs)
+    try {
+      const posts = (await fetchPlan(c.pr)).posts.filter((x) => x.destination.kind === "reply");
+      if (posts.length)
+        await confirmPosts(
+          c.pr,
+          posts.flatMap((x) => x.items),
+        );
+      else
+        errors.push(
+          `The replies${named ? ` on ${commentPr(c)}` : ""} wait until the server shows the pushed commits. Post them again later.`,
+        );
+    } catch (e) {
+      errors.push(`${named ? `${commentPr(c)}: ` : ""}${(e as Error).message}`);
+    }
+  return errors.length ? errors.join(" ") : null;
 }

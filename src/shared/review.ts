@@ -636,13 +636,14 @@ export type ReplyOrigin = (typeof replyOrigins)[number];
 // proof: the proof of the verdict of a reply run, with the app check. null: the run gave no proof. Absent: another writer, or a reply
 // run before 2026-12-20 without the variant "judge-proof".
 // basis: the plan, answer, or task text of the verdict, with the app check. null: the run gave none. Absent: a run without the build record.
+// fix.pr: the PR that must show the commit, when it is another PR of the task part (build-record.md section 15.4). Absent: the own PR.
 export type QuoteCheck = { found: boolean; messages: number[] };
 export type ReplyPayload = Omit<ReplyDraft, "judgement" | "resolve" | "resolveEvidence" | "cites" | "group"> & {
   cites?: number[];
   judgement?: Judgement | null;
   group?: number | null;
   replyTo: number;
-  fix?: { id: number | null; commit: string; replaced?: number[] };
+  fix?: { id: number | null; commit: string; pr?: number; replaced?: number[] };
   resolve?: boolean;
   resolveEvidence?: string;
   resolveTick?: boolean;

@@ -2075,15 +2075,23 @@ export const taskInstructionsInput = z.object({
   part: positiveInt.optional(),
   text: z.string().trim().min(1).max(MAX_INSTRUCTION),
 });
-// POST /api/tasks/:id/parts/:part/comments (docs/plans/review-v2/ps6-ps7-plan.md section 3): the threads of the newest sorted run that
-// go to Claude.
+// POST /api/tasks/:id/parts/:part/comments (docs/plans/review-v2/ps6-ps7-plan.md section 3): the threads that go to Claude, from the
+// newest sorted run of each PR of the part. Two PRs can hold the same thread ID (build-record.md section 15.1).
 export const taskCommentsInput = z.object({
   version,
-  threads: z
-    .array(positiveInt)
+  prs: z
+    .array(
+      z.object({
+        pr: positiveInt,
+        threads: z
+          .array(positiveInt)
+          .min(1)
+          .max(MAX_REPLY_THREADS)
+          .refine((t) => new Set(t).size === t.length, { message: "Give each thread once." }),
+      }),
+    )
     .min(1)
-    .max(MAX_REPLY_THREADS)
-    .refine((t) => new Set(t).size === t.length, { message: "Give each thread once." }),
+    .refine((p) => new Set(p.map((x) => x.pr)).size === p.length, { message: "Give each PR once." }),
 });
 export type TaskCommentsInput = z.infer<typeof taskCommentsInput>;
 // POST /api/tasks/:id/parts/:part/ci (ps6-ps7-plan.md section 3): the end of the log of the failed build, as the user pasted it.
@@ -2214,6 +2222,33 @@ export type TaskQuestionDto = {
   answeredAt: number | null;
 };
 
+// TaskPartDto.comments: one PR of the part.
+export type PartCommentsDto = {
+  pr: number;
+  project: string;
+  repo: string;
+  prId: number;
+  turn: number;
+  sorted: {
+    run: number;
+    groups: {
+      n: number;
+      threads: {
+        thread: number;
+        place: string;
+        judgement: Judgement | null;
+        verdict: Verdict | null;
+        proof: ProofState;
+        at: string | null;
+        basis: Basis | null;
+        body: string;
+        item: number;
+      }[];
+    }[];
+  } | null;
+  accepted: number;
+};
+
 // pushed: the lease of the next push. prState and waiting: the synced PR row of pr (OPEN, MERGED, DECLINED), and the names of its
 // reviewers who have not approved yet. null and [] before the first sync of the PR.
 export type TaskPartDto = {
@@ -2253,31 +2288,12 @@ export type TaskPartDto = {
   // live: into the stdin of the session run of the part now. queued: as the waiting message that the next run of the part reads. null:
   // no session run of the part takes a send now; canInstruct then decides.
   instructRun: "live" | "queued" | null;
-  // ps6-ps7-plan.md section 4, PS6-B: the PR comments of the main PR of a live task part, null otherwise. turn: the threads that wait
+  // ps6-ps7-plan.md section 4, PS6-B, and build-record.md section 15: the PR comments of each PR of a live task part, submodules deepest
+  // first and the main PR last. null: the part has no live main PR. prId: the number on the forge. turn: the threads that wait
   // for your reply. sorted: the newest reply run that no comment run sent yet, by group (tasks/task-pr.ts groupsOf); item: the reply
   // draft. verdict, proof: outcome.ts replyVerdict and proofState of the draft. at: "path:line" of a found proof, else null. basis: null
   // without one. accepted: the accepted reply drafts that wait to post. The routes set it.
-  comments: {
-    turn: number;
-    sorted: {
-      run: number;
-      groups: {
-        n: number;
-        threads: {
-          thread: number;
-          place: string;
-          judgement: Judgement | null;
-          verdict: Verdict | null;
-          proof: ProofState;
-          at: string | null;
-          basis: Basis | null;
-          body: string;
-          item: number;
-        }[];
-      }[];
-    } | null;
-    accepted: number;
-  } | null;
+  comments: PartCommentsDto[] | null;
   // ps6-ps7-plan.md section 5, PS7a: the newest ci follow-up of the part (instruct purpose ci), null without one. step: its row. head: the
   // pushed commit whose build failed. cause, quote: Claude's result, null before the run ended or when Claude gave no cause. found: the
   // log holds the quote. changed: true when the run committed its change, false when it changed no file, null otherwise (waiting,

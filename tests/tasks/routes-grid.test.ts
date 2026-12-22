@@ -100,7 +100,7 @@ const ROUTES: Route[] = [
   { name: "undo", method: "POST", pattern: "parts/:part/update/undo", body: {} },
   { name: "fix", method: "POST", pattern: "parts/:part/fix", body: {} },
   // ps6-ps7-plan.md section 3: no seeded part has a PR of the app, so each state answers 409.
-  { name: "comments", method: "POST", pattern: "parts/:part/comments", body: { threads: [101] } },
+  { name: "comments", method: "POST", pattern: "parts/:part/comments", body: { prs: [{ pr: 1, threads: [101] }] } },
   { name: "ci", method: "POST", pattern: "parts/:part/ci", body: { log: "Build failed." } },
   { name: "base", method: "PUT", pattern: "base", body: { branch: "main" } },
   { name: "file", method: "PUT", pattern: "files/:att", body: { include: true }, versioned: false },

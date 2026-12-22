@@ -3971,6 +3971,12 @@ The design file holds the facts, the gaps G1 to G8, the options, and the work pa
 14. AC-B512. The task note is in the "# Project instructions" section of reply, Ask, and finding talk runs on the main PR of a live part. Review runs and submodule PRs do not get it.
 15. AC-B513. `TaskPartDto.comments` gives each sorted thread its verdict word, its proof state, the place of a found proof, and its basis (tests/tasks/comments.test.ts).
 16. AC-B514. The Task view shows the verdict word, the proof state with its place, and the basis with its quote for each sorted comment (tests/web/comment-groups.test.tsx). A group with a "decision" thread starts at Reply only, so "Send" takes it only after the user picks Fix (tests/web/tasks-model.test.ts).
+17. AC-B515. `TaskPartDto.comments` lists each open PR of a live part, submodules deepest first and the main PR last. The Task view shows the sorted comments of each PR under its own heading, and each heading and group ID is unique. A task from before BR5 needs no migration (tests/tasks/comments-prs.test.ts).
+18. AC-B516. "Send K groups" starts one comment run with the threads of each PR that has a Fix group. comments.md names the PR of each thread and the folder of its files. Two PRs with the same thread ID stay apart. With one PR in the part, the prompt and the files do not change.
+19. AC-B517. "Fixed in" names the commit of the repository of the PR of the thread: the submodule commit for a submodule PR, and the pin commit for the main PR. Without a commit in that repository, it names the commit and the repository that has it, and the reply waits for the PR of that repository.
+20. AC-B518. "Push and post K replies" pushes the submodule first, then posts the replies of each PR on that PR. After a failed push, no reply posts (tests/web/post-replies.test.ts).
+21. AC-B519. "Sort the comments" starts one run per PR that waits. A PR whose sort failed or did not start shows its name and the reason. A sorted PR can go to Claude in the meantime (tests/web/tasks-model.test.ts).
+22. AC-B520. A group with a "Not valid" comment whose quote the app did not find starts at Reply only. A reply without a proof field keeps Push back, and a group with a valid comment keeps Fix.
 
 ## 7. UX rules check
 

@@ -31,9 +31,10 @@ const SQL = {
     AND kind IN ('tests', 'implement', 'fix', 'instruct', 'resolve', 'spec_change') ORDER BY id DESC`,
   // A task run has no PR, so this lookup has no pr filter.
   raw: "SELECT raw_output FROM review_run WHERE id = $id",
-  prs: `SELECT id, pr_id FROM pull_request WHERE id IN (SELECT pr FROM task_part WHERE id = $part UNION SELECT pr FROM task_pr WHERE part = $part)
+  prs: `SELECT id FROM pull_request WHERE id IN (SELECT pr FROM task_part WHERE id = $part UNION SELECT pr FROM task_pr WHERE part = $part)
     ORDER BY id`,
-  prId: "SELECT pr_id FROM pull_request WHERE id = $id",
+  prId: `SELECT pr_id, project, repo, EXISTS (SELECT 1 FROM task_part WHERE id = $part AND pr = $id) AS main
+    FROM pull_request WHERE id = $id`,
   // The reply drafts of the reply runs of one PR, newest first per thread. Any status counts: a push-back supersedes the sort draft.
   sorts: `SELECT i.thread, i.payload_json FROM review_item i JOIN review_run r ON r.id = i.run
     WHERE r.pr = $pr AND r.kind = 'reply' AND i.kind = 'reply' AND i.thread IS NOT NULL ORDER BY i.thread, i.id DESC`,
@@ -78,7 +79,11 @@ type Step = { id: number; kind: string; run: number | null; detail_json: string 
 
 function verdicts(db: Database, part: number, steps: Step[]): string[][] {
   const blocks: string[][] = [];
-  const prId = (id: number) => (db.query(SQL.prId).get({ id }) as { pr_id: number } | null)?.pr_id ?? id;
+  // Two PRs of a part can have the same number, so each PR other than the main one also has its repository.
+  const prName = (id: number) => {
+    const r = db.query(SQL.prId).get({ id, part }) as { pr_id: number; project: string; repo: string; main: number } | null;
+    return `PR #${r?.pr_id ?? id}${r && !r.main ? ` of ${r.project}/${r.repo}` : ""}`;
+  };
   for (const s of steps) {
     const k: InstructComments | null =
       s.kind === "instruct" ? (stepDetail.parse(JSON.parse(s.detail_json)).instruct?.comments ?? null) : null;
@@ -100,7 +105,7 @@ function verdicts(db: Database, part: number, steps: Step[]): string[][] {
               ? "the app found the path"
               : "the app did not find the path";
       blocks.push([
-        `### Comment run of step ${s.id}, PR #${prId(k.pr)}, thread ${v.thread}`,
+        `### Comment run of step ${s.id}, ${prName(v.pr ?? k.pr)}, thread ${v.thread}`,
         "",
         `- Verdict: ${v.verdict === "fixed" ? "fixed" : "pushed back"}`,
         ...(why ? [`- Why: ${oneLine(why)}`] : []),
@@ -113,7 +118,7 @@ function verdicts(db: Database, part: number, steps: Step[]): string[][] {
     }
   }
   // Section 14 C: the sort verdicts of each PR of the part, with the verdict word and the proof state.
-  for (const pr of db.query(SQL.prs).all({ part }) as { id: number; pr_id: number }[]) {
+  for (const pr of db.query(SQL.prs).all({ part }) as { id: number }[]) {
     const seen = new Set<number>();
     const lines: string[] = [];
     for (const r of db.query(SQL.sorts).all({ pr: pr.id }) as { thread: number; payload_json: string }[]) {
@@ -131,7 +136,7 @@ function verdicts(db: Database, part: number, steps: Step[]): string[][] {
             : "No proof recorded.";
       lines.push(`- Thread ${r.thread}: ${VERDICT[verdict]}. ${text}`);
     }
-    if (lines.length) blocks.push([`### Sort of PR #${pr.pr_id}`, "", ...lines, ""]);
+    if (lines.length) blocks.push([`### Sort of ${prName(pr.id)}`, "", ...lines, ""]);
   }
   return blocks;
 }

@@ -1294,7 +1294,9 @@ export function endStep(db: Database, id: number, state: StepState, detail: Part
 // ---------- The commit of a task ----------
 
 export type CommitResult =
-  | { status: "committed"; commit: string; step: number }
+  // commit: the head of the main repository. commits: the new commit of each changed repository by task_repo.id, deepest first; null is
+  // the main repository, which stands last.
+  | { status: "committed"; commit: string; step: number; commits: { repo: number | null; commit: string }[] }
   | { status: "empty" }
   | { status: "refused"; problems: PathProblem[] };
 
@@ -1512,7 +1514,8 @@ export async function commitTask(i: {
       });
     return id;
   })();
-  return { status: "committed", commit, step };
+  const commits = [...subs.map((s) => ({ repo: s.tree.row.id, commit: s.commit })), ...(made ? [{ repo: null, commit: made }] : [])];
+  return { status: "committed", commit, step, commits };
 }
 
 // spec.md section 6.16.9: task_pr holds a changed repository other than the main one. The head moves with each commit.

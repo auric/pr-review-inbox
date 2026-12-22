@@ -185,9 +185,10 @@ export const WHY: Record<FixWhy, string> = {
 };
 
 // The "Fixed in" reply posts only when the PR commits hold its commit (outbox.ts fixCheck). Returns the short hash to wait for.
+// A commit on another PR (fix.pr) gives null: the page has only the commits of its own PR, and the server still blocks the post.
 export function fixWaiting(p: ReplyPayload, commits: CommitDto[] | undefined, fixes: FixDto[] | undefined): string | null {
   const fix = p.fix;
-  if (!fix || commits?.some((c) => c.hash === fix.commit)) return null;
+  if (!fix || fix.pr !== undefined || commits?.some((c) => c.hash === fix.commit)) return null;
   const row = fixes?.flatMap((f) => f.commits).find((c) => c.id === fix.id);
   return row?.short ?? shortHash(fix.commit);
 }

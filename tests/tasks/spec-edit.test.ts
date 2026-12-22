@@ -296,7 +296,7 @@ describe("a plan edit of the spec part (spec-pr-path.md section 4.5)", () => {
         seq: { "implement:comments": [{ writes: [file(BRIEF, edit)], implement: FIXED_101 }] },
       });
       const { pr, pushed } = await openWithThread(s, spec.id);
-      expect((await s.post(`/parts/${spec.id}/comments`, { threads: [101] })).status).toBe(202);
+      expect((await s.post(`/parts/${spec.id}/comments`, { prs: [{ pr, threads: [101] }] })).status).toBe(202);
       const after = await s.settle();
       const head = partOf(after, 0).head as string;
       expect(after.blocked).toBeNull();
@@ -325,7 +325,7 @@ describe("a plan edit of the spec part (spec-pr-path.md section 4.5)", () => {
         },
       });
       const { pr, pushed } = await openWithThread(s, spec.id);
-      expect((await s.post(`/parts/${spec.id}/comments`, { threads: [101] })).status).toBe(202);
+      expect((await s.post(`/parts/${spec.id}/comments`, { prs: [{ pr, threads: [101] }] })).status).toBe(202);
       await s.settle();
       expect(blockedOf(s)?.text).toBe(PLAN_PARTS);
       expect((await s.post("/instructions", { part: spec.id, text: MESSAGE })).status).toBe(202);

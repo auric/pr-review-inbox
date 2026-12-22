@@ -5,7 +5,7 @@
 // Task view. One element tree per case.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { TaskPartDto } from "../../src/shared/dto";
+import type { PartCommentsDto } from "../../src/shared/dto";
 import { VERDICT, VERDICTS } from "../../src/shared/outcome";
 
 // src/web/api.ts reads the session token of the page at import.
@@ -17,7 +17,7 @@ if (stub) delete g.document;
 
 console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
 
-type Thread = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>["groups"][number]["threads"][number];
+type Thread = NonNullable<PartCommentsDto["sorted"]>["groups"][number]["threads"][number];
 const OLD: Thread = {
   thread: 101,
   place: "src/a.ts:3",
@@ -29,11 +29,20 @@ const OLD: Thread = {
   body: "A reply.",
   item: 1,
 };
+const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto => ({
+  pr,
+  project: "PROJ",
+  repo,
+  prId: 7,
+  turn: 0,
+  accepted: 0,
+  sorted: { run: pr * 10, groups: [{ n: 1, threads: [{ ...OLD, ...o }] }] },
+});
+const markup = (c: PartCommentsDto, named: boolean) =>
+  renderToStaticMarkup(<CommentGroups of={c} named={named} picks={{}} onPick={() => {}} disabled={false} />);
 // The text of the row without its tags.
 const text = (o: Partial<Thread>) =>
-  renderToStaticMarkup(
-    <CommentGroups sorted={{ run: 9, groups: [{ n: 1, threads: [{ ...OLD, ...o }] }] }} picks={{}} onPick={() => {}} disabled={false} />,
-  )
+  markup(of(5, "app", o), false)
     .replace(/^.*<li data-thread="101"/s, "<li")
     .replace(/<[^>]+>/g, "|")
     .replace(/\|+/g, "|");
@@ -65,6 +74,21 @@ describe("the sorted PR comments of a task part", () => {
     expect(line("task", true)).toContain(`|Based on the task text: “${quote}”|`);
     expect(line("plan", true)).not.toContain("Quote not found");
     expect(line("task", false)).toContain(`|Based on the task text: “${quote}”|Quote not found|`);
+  });
+
+  // build-record.md section 15 (BR5): the two PRs of a part can have the same number, group number, and thread ID.
+  test("the groups of two PRs have their own headings and no ID twice", () => {
+    const html = markup(of(5, "lib"), true) + markup(of(6, "app"), true);
+    expect([...html.matchAll(/<h3[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual([
+      "Sorted comments of PR #7 of PROJ/lib",
+      "Sorted comments of PR #7 of PROJ/app",
+    ]);
+    const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1] as string);
+    expect(ids.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const [, id] of html.matchAll(/aria-labelledby="([^"]+)"/g)) expect(ids).toContain(id as string);
+    // One PR keeps the short heading.
+    expect(markup(of(5, "app"), false)).toContain(">Sorted PR comments</h3>");
   });
 
   test("an old reply without the fields shows its place, its word, and its text only", () => {

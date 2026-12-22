@@ -12,6 +12,7 @@ import type {
   AttachmentMeta,
   BranchCheckDto,
   BuildDto,
+  PartCommentsDto,
   SubtaskDto,
   TaskDto,
   TaskPartDto,
@@ -124,6 +125,7 @@ import {
   tellBox,
   ticks,
   timedOutCommand,
+  unsorted,
   verdictText,
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
@@ -3827,10 +3829,21 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       threads: [{ ...checks, thread: 103, place: "General comment", judgement: "question" as const, body: "It runs once.", item: 3 }],
     },
   ];
-  const withC = (c: Partial<NonNullable<TaskPartDto["comments"]>>, o: Partial<TaskPartDto> = {}) => ({
-    ...rows.open,
-    parts: [part({ ...PR_PART, ...o, comments: { turn: 0, sorted: null, accepted: 0, ...c } })],
+  const onPr = (c: Partial<PartCommentsDto> = {}): PartCommentsDto => ({
+    pr: 5,
+    project: "PROJ",
+    repo: "app",
+    prId: 7,
+    turn: 0,
+    sorted: null,
+    accepted: 0,
+    ...c,
   });
+  const withC = (c: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => ({
+    ...rows.open,
+    parts: [part({ ...PR_PART, ...o, comments: [onPr(c)] })],
+  });
+  const sortedPr = (g: NonNullable<PartCommentsDto["sorted"]>["groups"]) => [onPr({ sorted: { run: 9, groups: g } })];
   const comments = (
     o: Parameters<typeof instruct>[0] & { verdicts?: { thread: number; verdict: "fixed" | "pushback"; reason: string }[] },
   ) =>
@@ -3870,13 +3883,13 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       screen: "pr",
     });
     expect(groups.map(groupChoice)).toEqual(["fix", "pushback", "reply"]);
-    expect(fixThreads(groups)).toEqual([101]);
+    expect(fixThreads(sortedPr(groups))).toEqual([{ pr: 5, threads: [101] }]);
     // The user picks Fix for group 2: the count and the threads follow.
-    const picks = { 2: "fix" as const };
+    const picks = { 9: { 2: "fix" as const } };
     expect(taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }).primary?.label).toBe("Send 2 groups to Claude");
-    expect(fixThreads(groups, picks)).toEqual([101, 102]);
+    expect(fixThreads(sortedPr(groups), picks)).toEqual([{ pr: 5, threads: [101, 102] }]);
     // No Fix group: Go to the PR, where the drafts of the sort post.
-    const none = taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks: { 1: "reply" } });
+    const none = taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks: { 9: { 1: "reply" } } });
     expect([none.status, none.primary?.kind]).toEqual(["1 group to push back, 2 to answer.", "go-pr"]);
   });
 
@@ -3893,9 +3906,105 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     };
     const mixed = [{ n: 1, threads: [...(groups[0]?.threads ?? []), decision] }];
     expect(mixed.map(groupChoice)).toEqual(["reply"]);
-    expect(fixThreads(mixed)).toEqual([]);
+    expect(fixThreads(sortedPr(mixed))).toEqual([]);
     expect(view(withC({ turn: 2, sorted: { run: 9, groups: mixed } })).primary?.kind).toBe("go-pr");
-    expect(fixThreads(mixed, { 1: "fix" })).toEqual([101, 104]);
+    expect(fixThreads(sortedPr(mixed), { 9: { 1: "fix" } })).toEqual([{ pr: 5, threads: [101, 104] }]);
+  });
+
+  // The user decided it for Judge comments, and the review of BR3 for the groups: Push back needs a quote that the app found.
+  test("a group with an invalid comment starts at Push back only when no quote is missing", () => {
+    const g = (...t: { judgement: "valid" | "invalid"; proof: "found" | "missing" | null }[]) =>
+      groupChoice({
+        n: 1,
+        threads: t.map((x, i) => ({ ...checks, ...x, verdict: x.judgement, thread: i, place: "src/a.ts:3", body: "x", item: i })),
+      });
+    expect(g({ judgement: "invalid", proof: "missing" })).toBe("reply");
+    expect(g({ judgement: "invalid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("reply");
+    expect(g({ judgement: "invalid", proof: "found" })).toBe("pushback");
+    // A reply from before the proof check.
+    expect(g({ judgement: "invalid", proof: null })).toBe("pushback");
+    // The part session judges a valid comment again.
+    expect(g({ judgement: "valid", proof: "missing" })).toBe("fix");
+    expect(g({ judgement: "valid", proof: "found" }, { judgement: "invalid", proof: "missing" })).toBe("fix");
+  });
+
+  // build-record.md section 15.6 (BR5): a part with a submodule PR and a main PR. Both sorts have a group 1.
+  describe("two PRs", () => {
+    const lib = (c: Partial<PartCommentsDto> = {}) => onPr({ pr: 4, repo: "lib", prId: 8, ...c });
+    const two = (l: Partial<PartCommentsDto>, m: Partial<PartCommentsDto>, o: Partial<TaskPartDto> = {}) => ({
+      ...rows.open,
+      parts: [part({ ...PR_PART, ...o, comments: [lib(l), onPr(m)] })],
+    });
+    const GO = ["Go to PR #8 of PROJ/lib", "Go to PR #7 of PROJ/app"];
+
+    test("comments that wait name each PR, and Go to PR opens the PR of its label", () => {
+      const v = view(two({ turn: 2 }, { turn: 1 }));
+      expect(shape(v)).toEqual({
+        status: "2 comments on PR #8 of PROJ/lib and 1 comment on PR #7 of PROJ/app wait for you.",
+        primary: "Sort the comments",
+        more: [...GO, "Close the task"],
+        screen: "pr",
+      });
+      expect(v.more.map((a) => a.pr)).toEqual([4, 5, undefined]);
+      expect(view(two({ turn: 1 }, {})).status).toBe("1 comment on PR #8 of PROJ/lib waits for you.");
+    });
+
+    test("a sorted PR can go to Claude while the other one still waits for its sort", () => {
+      const v = view(two({ turn: 3, sorted: { run: 8, groups } }, { turn: 2 }));
+      expect(shape(v)).toEqual({
+        status: "1 group to fix, 1 to push back, 1 to answer. 2 comments on PR #7 of PROJ/app wait for a sort.",
+        primary: "Send 1 group to Claude",
+        more: ["Sort the comments", ...GO, "Close the task"],
+        screen: "pr",
+      });
+      expect(unsorted(two({ turn: 3, sorted: { run: 8, groups } }, { turn: 2 }).parts[0]?.comments ?? []).map((c) => c.pr)).toEqual([5]);
+    });
+
+    test("Send takes the Fix groups of both PRs, and a pick counts only for its own sort", () => {
+      const t = two({ sorted: { run: 8, groups } }, { sorted: { run: 9, groups } });
+      const list = t.parts[0]?.comments ?? [];
+      expect(view(t).primary?.label).toBe("Send 2 groups to Claude");
+      expect(fixThreads(list)).toEqual([
+        { pr: 4, threads: [101] },
+        { pr: 5, threads: [101] },
+      ]);
+      const picks = { 8: { 1: "reply" as const, 2: "fix" as const } };
+      expect(fixThreads(list, picks)).toEqual([
+        { pr: 4, threads: [102] },
+        { pr: 5, threads: [101] },
+      ]);
+      expect(taskView(t, { runner: R, forge: "Bitbucket", now: NOW, picks }).primary?.label).toBe("Send 2 groups to Claude");
+    });
+
+    test("without a Fix group the primary goes to the PR of the first group", () => {
+      const v = view(two({}, { sorted: { run: 9, groups: groups.slice(1) } }));
+      expect([v.primary?.label, v.primary?.pr, v.more.map((a) => a.label)]).toEqual([GO[1], 5, [GO[0] as string, "Close the task"]]);
+    });
+
+    test("the replies of both PRs count together, and a waiting group can still go", () => {
+      const v = view(two({ accepted: 2, sorted: { run: 8, groups } }, { accepted: 1 }, { head: "d".repeat(40) }));
+      expect(shape(v)).toEqual({
+        status: "Your change has new commits that are not on the server yet. 3 replies wait.",
+        primary: "Push and post 3 replies",
+        more: ["Send 1 group to Claude", "Show the diff", ...GO, "Close the task"],
+        screen: "pr",
+      });
+      const w = view(two({ accepted: 2 }, { accepted: 1 }));
+      expect([w.status, w.primary?.label]).toEqual(["3 replies wait.", "Post 3 replies"]);
+    });
+
+    test("a commit of an added repository only, which moves no main head, still gives Push and post", () => {
+      const row = { ...LIB, role: "added" as const, part: 7, state: "pr_open" as const, remotePr: 8, pushed: "a".repeat(40) };
+      const at = (head: string) => ({
+        ...two({ accepted: 1 }, {}),
+        prs: [
+          { ...row, head },
+          { ...MAIN, part: 7 },
+        ],
+      });
+      expect(view(at("d".repeat(40))).primary?.kind).toBe("push-post");
+      expect(view(at("a".repeat(40))).primary?.kind).toBe("post-replies");
+    });
   });
 
   test("Fixed, not pushed with replies: Push and post N replies", () => {

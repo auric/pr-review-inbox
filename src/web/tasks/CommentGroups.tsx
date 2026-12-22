@@ -5,14 +5,12 @@
 // with one choice. Fix groups go to the part session with "Send N groups". Push back and Reply only keep the draft of the sort, which
 // the user accepts and posts from the PR view. Each comment shows its verdict word, proof state, and basis (build-record.md section 6).
 import { CircleAlert } from "lucide-react";
-import type { TaskPartDto } from "../../shared/dto";
+import type { PartCommentsDto } from "../../shared/dto";
 import type { Basis, BasisSource } from "../../shared/review";
 import { ChoiceToggle } from "../components/ChoiceToggle";
 import { JudgedBadge, ProofLine } from "../fix/Judged";
 import { JudgementChip } from "../review/ReplyDraft";
-import { type CommentChoice, type CommentPicks, choiceOf } from "./model";
-
-type Sorted = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>;
+import { type CommentChoice, type CommentPicks, choiceOf, commentPr } from "./model";
 
 const BASIS: Record<BasisSource, string> = { plan: "the plan", answers: "your answers", task: "the task text" };
 
@@ -30,20 +28,24 @@ function BasisLine({ b }: { b: Basis }) {
   );
 }
 
+// The groups of one PR of the part. named: the part has several PRs, so the heading names this one.
 export function CommentGroups(props: {
-  sorted: Sorted;
+  of: PartCommentsDto;
+  named: boolean;
   picks: CommentPicks;
   onPick: (group: number, choice: CommentChoice) => void;
   disabled: boolean;
 }) {
+  const { pr, sorted } = props.of;
+  const title = `comment-groups-title-${pr}`;
   return (
-    <section aria-labelledby="comment-groups-title" className="grid gap-2" data-comment-groups>
-      <h3 id="comment-groups-title" className="m-0 text-sm font-semibold">
-        Sorted PR comments
+    <section aria-labelledby={title} className="grid gap-2" data-comment-groups={pr}>
+      <h3 id={title} className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">
+        {props.named ? `Sorted comments of ${commentPr(props.of)}` : "Sorted PR comments"}
       </h3>
       <ol className="m-0 grid list-none gap-2 p-0">
-        {props.sorted.groups.map((g) => {
-          const label = `comment-group-${g.n}`;
+        {sorted?.groups.map((g) => {
+          const label = `comment-group-${pr}-${g.n}`;
           return (
             <li key={g.n} data-group={g.n} className="grid gap-2 rounded-md border bg-card px-3 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">

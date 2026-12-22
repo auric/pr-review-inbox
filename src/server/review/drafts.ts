@@ -154,7 +154,7 @@ const WRITE = {
 };
 
 // One writer draft of one thread, such as "Fixed in X: <what>". run: the run that owns the draft. line: the text after the kept answer.
-// fix.id: the fix_commit row, null for a task commit. resolveEvidence: the proof of a resolve proposal, null for no proposal.
+// fix.id: the fix_commit row, null for a task commit. fix.pr: as in ReplyPayload. resolveEvidence: the proof of a resolve proposal, null for no proposal.
 export type ThreadDraft = {
   pr: number;
   run: number;
@@ -162,7 +162,7 @@ export type ThreadDraft = {
   line: string;
   reason: string;
   origin: ReplyOrigin;
-  fix?: { id: number | null; commit: string };
+  fix?: { id: number | null; commit: string; pr?: number };
   resolveEvidence: string | null;
 };
 

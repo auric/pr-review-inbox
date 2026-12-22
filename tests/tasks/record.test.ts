@@ -171,7 +171,7 @@ describe("context/build-record.md (build-record.md sections 4 and 14)", () => {
     const text = main?.text ?? "";
     expect(text).toContain("### Sort of PR #7\n\n- Thread 101: Valid. Quote found at src/a.ts:3.\n");
     expect(text).toContain(
-      "### Sort of PR #3\n\n- Thread 201: Already done. Proof not found.\n- Thread 202: Question. No proof recorded.\n",
+      "### Sort of PR #3 of PROJ/sub\n\n- Thread 201: Already done. Proof not found.\n- Thread 202: Question. No proof recorded.\n",
     );
     // Section 14 D: a closed task gets no record.
     h.db.query("UPDATE task SET state = 'done' WHERE id = $id").run({ id: h.task });

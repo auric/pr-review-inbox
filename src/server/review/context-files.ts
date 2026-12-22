@@ -1250,17 +1250,20 @@ export const COMMENTS_BYTES = 48 * 1024;
 
 // context/comments.md of a comment run of a task part: the picked threads with every live message, by group. The run writer puts the
 // UNTRUSTED banner before the text. The cut drops the threads after the first thread that does not fit. threads: the IDs in the file.
-export function commentsFile(groups: { n: number; threads: PrContextThread[] }[]): ContextFile & { threads: number[]; left: number } {
-  const all = groups.flatMap((g) => g.threads.map((t) => ({ g: g.n, t })));
+export function commentsFile(
+  groups: { n: number; threads: PrContextThread[]; pr?: string }[],
+): ContextFile & { threads: number[]; left: number } {
+  const all = groups.flatMap((g) => g.threads.map((t) => ({ g, t })));
   const LEFT = (n: number) => `${n} more threads left out.`;
   const room = COMMENTS_BYTES - size(UNTRUSTED) - size(LEFT(all.length)) - 2;
   const out: string[] = [];
   const kept: number[] = [];
   let used = 0;
-  let group: number | null = null;
+  let group: (typeof groups)[number] | null = null;
   for (const { g, t } of all) {
     const lines = focusLines(t, new Set(t.msgs.map((m) => m.id))).join("\n");
-    const text = g === group ? lines : `## Group ${g}\n\n${lines}`;
+    const head = g.pr !== undefined && g.pr !== group?.pr ? `${g.pr}\n\n` : "";
+    const text = g === group ? lines : `${head}## Group ${g.n}\n\n${lines}`;
     if (used + size(text) + 2 > room) break;
     out.push(text);
     used += size(text) + 2;

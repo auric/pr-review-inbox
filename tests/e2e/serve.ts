@@ -654,8 +654,8 @@ const inClone = (path: string, args: string[]) => git(["-C", path, ...args], { e
 const STATUS: Record<string, string> = { A: "ADD", M: "MODIFY", D: "DELETE", T: "MODIFY" };
 
 // The PR commits and changes as Bitbucket lists them: the commits of head that are not on the target head.
-async function forgeMeta(head: string, target: string) {
-  const log = await remoteGit(["log", "-z", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%B", head, `^${target}`]);
+async function forgeMeta(head: string, target: string, run = remoteGit) {
+  const log = await run(["log", "-z", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1f%B", head, `^${target}`]);
   const commits = log
     .split("\0")
     .filter(Boolean)
@@ -676,8 +676,8 @@ async function forgeMeta(head: string, target: string) {
           .map((p) => ({ id: p, displayId: p.slice(0, 11) })),
       };
     });
-  const base = (await remoteGit(["merge-base", target, head])).trim();
-  const names = (await remoteGit(["diff", "--name-status", "-z", "--no-renames", base, head])).split("\0").filter(Boolean);
+  const base = (await run(["merge-base", target, head])).trim();
+  const names = (await run(["diff", "--name-status", "-z", "--no-renames", base, head])).split("\0").filter(Boolean);
   const changes: unknown[] = [];
   for (let i = 0; i + 1 < names.length; i += 2)
     changes.push({ path: { toString: names[i + 1] }, type: STATUS[names[i]?.[0] ?? ""] ?? "MODIFY", nodeType: "FILE" });
@@ -811,6 +811,12 @@ function boot() {
     listTools: stubListTools,
     // A task PR fetches its own branches. Every other PR keeps the fixture refs.
     gitRemote: async (ref: PrRef) => {
+      const own =
+        ref.project === "PROJ1" && (ref.repo === "app" || ref.repo === "lib") ? multi.forges[ref.repo].prs.get(ref.id) : undefined;
+      if (own) {
+        const { url } = await repoRemote(ref.project, ref.repo);
+        return { url, sourceUrl: url, sourceRef: own.fromRef.id, targetRef: own.toRef.id, fetchConfig: [] };
+      }
       const t = ref.repo === "sample-repo-2" ? taskRepo.prs.get(ref.id) : undefined;
       const r = await remote.gitRemote();
       return t ? { ...r, sourceRef: t.fromRef.id, targetRef: t.toRef.id } : r;
@@ -870,7 +876,8 @@ r[key("POST", "/__control/reset")] = async () => {
   for (const p of [postsA, postsB, postsC, postsD]) p.reset();
   for (const x of reviewed) x.pr.reviewers = S.clone(x.reviewers);
   Object.assign(dText, D_TEXT);
-  taskPosts = null;
+  taskPosts.clear();
+  for (const k of multiRoutes.splice(0)) delete r[k];
   // The task PRs and the task branches of the last test go. The other branches and the PR refs stay.
   taskRepo.prs.clear();
   taskRepo.writes.length = 0;
@@ -1092,23 +1099,30 @@ r[key("POST", "/__control/task-base")] = async (req) => {
 };
 // ps6-ps7-plan.md section 4 (PS6-C): the reviewer Alex adds these root threads to the newest task PR, which then reports its real source
 // and target heads with their commits, so a pushed "Fixed in" reply can post. The app posts replies there. One sync reads the threads.
-// Answers the comment POST bodies of that PR so far. An empty body changes nothing.
-let taskPosts: ReturnType<typeof S.commentPosts> | null = null;
+// Answers the comment POST bodies of that PR so far. A body without threads changes nothing. repo: the newest PR of PROJ1/app or PROJ1/lib
+// instead (build-record.md BR5).
+const taskPosts = new Map<string, ReturnType<typeof S.commentPosts>>();
+// The routes that a PR of PROJ1/app or PROJ1/lib gets here. The next PR of the same number has none of them.
+const multiRoutes: string[] = [];
 r[key("POST", "/__control/task-pr-comments")] = async (req) => {
-  const c = (await req.json()) as { threads?: { id: number; text: string }[] };
-  const pr = [...taskRepo.prs.values()].at(-1);
+  const c = (await req.json()) as { threads?: { id: number; text: string }[]; repo?: "app" | "lib" };
+  const { repo } = c;
+  const forge = repo ? multi.forges[repo] : taskRepo;
+  const run = repo ? (args: string[]) => multi[repo].g(args) : remoteGit;
+  const pr = [...forge.prs.values()].at(-1);
   if (c.threads && pr) {
-    const path = `${taskRepo.path}/pull-requests/${pr.id}`;
+    const path = `${forge.path}/pull-requests/${pr.id}`;
     const roots = c.threads.map(({ id, text }, i): S.Activity => {
       const root = S.clone(S.findComment(base(), ROOT));
       Object.assign(root, { id, version: 0, text, author: alex, comments: [], createdDate: T0 + i, updatedDate: T0 + i });
       return { id: 60000000 + i, action: "COMMENTED", commentAction: "ADDED", comment: root };
     });
     const posts = S.commentPosts(path, () => roots, me, 4_400_001);
-    taskPosts = posts;
+    taskPosts.set(repo ?? "", posts);
+    if (repo) multiRoutes.push(...["commits", "changes"].map((x) => key("GET", `${path}/${x}`)), ...Object.keys(posts.routes));
     const live = async () => {
-      const head = (await remoteGit(["rev-parse", pr.fromRef.id])).trim();
-      const target = (await remoteGit(["rev-parse", pr.toRef.id])).trim();
+      const head = (await run(["rev-parse", pr.fromRef.id])).trim();
+      const target = (await run(["rev-parse", pr.toRef.id])).trim();
       if (head !== pr.fromRef.latestCommit) {
         pr.version++;
         pr.updatedDate++;
@@ -1125,18 +1139,18 @@ r[key("POST", "/__control/task-pr-comments")] = async (req) => {
       [key("GET", `${path}/activities`)]: () => ok(S.onePage(posts.activities())),
       [key("GET", `${path}/commits`)]: async () => {
         const { head, target } = await live();
-        return ok(S.onePage((await forgeMeta(head, target)).commits));
+        return ok(S.onePage((await forgeMeta(head, target, run)).commits));
       },
       [key("GET", `${path}/changes`)]: async () => {
         const { head, target } = await live();
-        return ok(S.onePage((await forgeMeta(head, target)).changes));
+        return ok(S.onePage((await forgeMeta(head, target, run)).changes));
       },
     });
     pr.version++;
     pr.updatedDate++;
     await app.sync.syncNow();
   }
-  return ok({ bodies: taskPosts?.bodies ?? [] });
+  return ok({ bodies: taskPosts.get(repo ?? "")?.bodies ?? [] });
 };
 // spec.md section 6.16.8 (WP-MR3): the task of PROJ1/app and PROJ1/lib. clone: the user's clone of PROJ1/app, so the task commits carry
 // its identity, never the identity of the user's git config. refuse: the next PR create of lib gets HTTP 403. merge: the open PR of lib

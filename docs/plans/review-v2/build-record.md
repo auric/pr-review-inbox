@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR3 are built (section 8). Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D, BR1 to BR3, and BR5 are built (section 8). Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -122,6 +122,7 @@ Built on 2026-12-21:
 - BR2: reply runs on each PR of a live part get answers.md and the plan. A submodule PR, or a main PR without a plan file at the head, takes the stored plan with its head line, else the card (`storedPlan` in task-pr.ts). answers.md stands before the plan files, and the task note goes to reply, Ask, and finding talk runs on the main PR. `partComments` gives the verdict word, the proof state with its place, and the basis. These changes are live. Behind the hidden variant `build-record`: the file, the lines `RECORD_REPLY_RULES`, and the `basis` field with its check against the task.md text that the app wrote.
 - BR2 gives the record to reply runs only, as section 14 A says. Review, Ask, and finding talk runs get no record, because section 5 has no lines for them.
 - BR3 (2026-12-22): CommentGroups.tsx shows the verdict word, the proof line, and the basis line. The first two are shared with the Verdicts screen (src/web/fix/Judged.tsx). A comment without a verdict keeps the judgement chip of the PR view. A group with one "Needs your decision" thread starts at Reply only, also when another thread of the group is valid (`groupChoice`). Section 7 left this mixed case open.
+- BR5 (2026-12-22): the comments of each PR of a part (section 15). `TaskPartDto.comments` is a list with one entry per PR (`partPrs` in task-pr.ts), and the comments route takes the threads of each PR. No migration: an older stored comment run has no `more`, no `pr`, and no `shown`. A group with a "Not valid" comment whose quote the app did not find starts at Reply only, as in Judge comments.
 
 BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR seed exists in tests/review/fix.test.ts:1171 and tests/tasks/task-pr.test.ts:117.
 
@@ -204,3 +205,91 @@ New failing-first tests:
 - BR5, tests/tasks/: "the Task view lists the comments of the submodule PR under its own heading"; "Send K groups gives the comment run the threads of both PRs, each with its PR"; e2e in tests/e2e/task-comments.e2e.ts with a submodule PR.
 
 Unverified: whether the branch of a submodule PR names the Jira key; whether adopted parts run build steps; how many old runs keep their raw output in a real database.
+
+## 15. BR5: the comment flow per PR and per part (2026-12-22)
+
+No new stored state and no migration. The task, part, and phase machines do not change. Each state below is derived from stored rows at read time. "New" marks what BR5 changes. With one PR in the part, each row reads as before BR5.
+
+### 15.1 The PRs of a part
+
+- The list is each `task_pr` row of the part with an open PR, submodules deepest first, then the main PR. The pushes use the same order.
+- A merged, declined, or missing submodule PR leaves the list. A new commit cannot reach it.
+- The main PR stays the condition. While the part has no main PR, the row "N of M PRs are open" comes first, and the list is empty.
+- The key of a thread is the PR and the thread ID. Two PRs can hold the same thread ID.
+
+### 15.2 States of one PR
+
+| State | Derived from |
+|---|---|
+| Quiet | No thread waits for the user, no sorted run waits, and no accepted reply waits. |
+| Waiting | At least one thread waits for the user, and no unsent sorted run has a group. |
+| Sorting | A reply run of this PR runs. |
+| Sorted | The newest ended reply run has open drafts, and no comment run of the part names that run. |
+| Sent | An open comment run of the part names the sorted run of this PR. |
+| Judged | The comment run stored a verdict for each thread, and `drafted` is false. |
+| Drafted | `drafted` is true. The drafts are "Fixed in", a push-back, or the kept answer of the sort. |
+| Accepted | At least one reply draft of this PR is accepted. |
+| Posted | The outbox posted the reply. |
+
+### 15.3 Transitions of one PR
+
+| From | Event | Guard | To | Sender | Change |
+|---|---|---|---|---|---|
+| Quiet | A reviewer comments | none | Waiting | sync | New: also for a submodule PR |
+| Waiting | Sort the comments | A slot is free | Sorting | `POST /prs/:id/reply-run` | New: one run per waiting PR (15.5) |
+| Waiting | Sort the comments | No slot is free, or the PR has a run | Waiting | The route answers 409 | New: the page names the PR that did not start |
+| Sorting | The run ends | It has drafts | Sorted | review jobs | None |
+| Sorting | The run ends | It has no draft | Waiting | review jobs | None |
+| Sorting | The run fails or is cancelled | none | Waiting | review jobs | New: the page names the PR |
+| Sorted | Send K groups | This PR has a Fix group | Sent | `POST /tasks/:id/parts/:part/comments` | New: one comment run takes the threads of each such PR |
+| Sorted | Send K groups | This PR has no Fix group | Sorted | none | New |
+| Sorted | A newer sort ends | none | Sorted | review jobs | None |
+| Sent | The run reaches its turn cap | firstCut | Sent | loop, `requeue` | None |
+| Sent | The run ends with verdicts | none | Judged | loop, `judgeComments` | New: a verdict goes to the PR of its thread |
+| Sent | Stop, or the run fails | none | Waiting | loop, `endFollow` | None. The drafts of the sort stay |
+| Judged | A thread is pushed back | none | Drafted | loop, at the run end | None |
+| Judged | The run changed no file | none | Drafted | loop, `followRun` | None. A "fixed" verdict writes no draft |
+| Judged | Checks green, one commit | none | Drafted | loop, `draftFixes` | New: "Fixed in" names the commit of the repository of this PR (15.4) |
+| Judged | Red checks | none | Judged | loop | None. The commit after Continue writes the drafts |
+| Judged | Stop or a reset removes the work | none | Drafted | loop, `closeComments` | None. No "Fixed in" draft |
+| Drafted | The user accepts a draft | none | Accepted | PR view | None |
+| Accepted | Push and post | Each push succeeds, and the PR holds the commit | Posted | The page, then the outbox | New: the replies of each PR go to that PR |
+| Accepted | Push and post | A push fails | Accepted | The push route answers 409 or 502 | New: nothing posts, also not for the other PR |
+| Accepted | Push and post | The forge does not show the commit yet | Accepted | outbox, `fixCheck` | New: per PR. "N replies wait" offers "Post N replies" |
+| Accepted | Post N replies | The PR holds the commit | Posted | outbox | New: per PR |
+| Any | The submodule PR merges or declines | none | Not listed | sync | New |
+
+### 15.4 The commit of a fix
+
+- One comment run gives one commit per changed repository, submodules first. The main repository then gets the pin commit.
+- `commitTask` returns the commit of each repository. "Fixed in" names the commit of the repository of the thread's PR.
+- A thread on the main PR that needs a change in the submodule names the pin commit. The main PR shows that commit.
+- A thread on a PR whose repository got no commit names the commit of the other repository, "Fixed in <short> of PROJ/app". `fix.pr` then holds the PR that must show the commit.
+- `fixCheck` reads the commits of `fix.pr`, else of the PR of the thread. So a reply never posts before the right PR holds its commit.
+
+### 15.5 One sort per PR
+
+- "Sort the comments" starts one reply run per waiting PR, in the order of 15.1. The runs do not depend on each other.
+- A user start never waits for a slot (design.md B12). A PR whose start got 409 stays Waiting, and the page shows its name and the reason.
+- A PR that is Sorted can be sent while another PR sorts or failed. The primary button is then "Send K groups", and "Sort the comments" moves to More.
+
+### 15.6 The row of the part
+
+The order does not change. The first match wins.
+
+| Order | Row | Condition | Primary | Change |
+|---|---|---|---|---|
+| 1 | A step runs | An open step of the part | none, Stop in More | None |
+| 2 | A PR row failed, pointer, base, conflict | As before | As before | None |
+| 3 | New commits | The head of any PR of the part is not on the server | Push and post N replies, or Push | New: also a repository that is no submodule. More has "Send K groups" with several PRs |
+| 4 | N replies wait | Any PR is Accepted | Post N replies | New: the sum of each PR. More has "Send K groups" with several PRs |
+| 5 | Sorted | Any PR is Sorted | Send K groups, else Go to the PR of the first group | New: the counts of each PR, and the PRs that still wait |
+| 6 | N comments wait | Any PR is Waiting | Sort the comments | New: the sum of each PR |
+| 7 | Build, review | As before | As before | None |
+
+### 15.7 comments.md and equal thread IDs
+
+- With several PRs, comments.md has one heading per PR: its number, its repository, and the folder of its files in ./repo. The groups stand under it.
+- A part with one PR keeps its file and its prompt byte for byte. The prompt lines do not change with several PRs either.
+- Two threads of one run with the same ID: the second one gets a free number in comments.md. The step row keeps the number in `shown`, and the app maps the verdict back to the PR and the thread.
+- The result of a comment run names one request about a PR text (`descriptionAsk`) and no PR. So each PR of the run gets its "Description may be out of date" chip.

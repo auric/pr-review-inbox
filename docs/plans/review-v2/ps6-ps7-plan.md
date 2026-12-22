@@ -30,7 +30,7 @@ Two Jenkins facts are open: is the build status URL that Bitbucket stores a URL 
 7. Push, then post: `pushNow` awaits one sync cycle, at most `SYNC_WAIT_MS = 60 s`. The Task view then calls `POST /prs/:id/confirm` with the chosen replies. If the forge still lags, a derived wait "N replies wait" offers "Post N replies".
 8. A sorted run is sent when an instruct row of the part has `instruct.comments.run` equal to that run.
 9. `MAX_REPLY_THREADS = 25` caps one sort. The "PR comments" row stays while more threads wait.
-10. Parts with several repositories: PS6 and PS7 cover the main PR (`task_part.pr`) only. The Fix refusal covers `task_part.pr` and `task_pr.pr`. The red-build tick shows only for a part with one PR row.
+10. Parts with several repositories: PS6 and PS7 cover the main PR (`task_part.pr`) only. Since BR5, PS6 covers each PR of the part (build-record.md section 15). The Fix refusal covers `task_part.pr` and `task_pr.pr`. The red-build tick shows only for a part with one PR row.
 11. Task link: a live task PR is the PR of a `task_part` or `task_pr` row whose part is not adopted and whose task is not done or failed. The PR detail DTO gets `task: {id, key, part} | null`. Fix start and the Apply of an older fix run answer 409 on a live task PR. An adopted part keeps Fix.
 12. Plan source for PR runs: a PR run reads the plan files from its snapshot at the PR source head and answers.md from `stepAnswers`, capped at `PLAN_CONTEXT_BYTES = 60 KB`.
 13. Drop the pushback 6.23.8 "decision" line for the PR Fix agent, because Fix refuses task PRs. Keep only the reply lines.

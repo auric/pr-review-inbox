@@ -15,6 +15,7 @@ import {
   fileOnly,
   listedKind,
   listedOnly,
+  type PartCommentsDto,
   RUN_TEXT_BYTES,
   type SubtaskDto,
   type TaskDto,
@@ -149,8 +150,9 @@ export type ActionKind =
   // ps6-ps7-plan.md section 5, PS7a-B: fix-build opens the paste dialog of a failed build. go-build opens the build page in the browser.
   | "fix-build"
   | "go-build";
-// part: the task_part ID of an action that acts on one part. Absent: the part that the view shows.
-export type Action = { kind: ActionKind; label: string; part?: number };
+// part: the task_part ID of an action that acts on one part. Absent: the part that the view shows. pr: the pull request that "Go to
+// PR" opens, of a part with several PRs (PartCommentsDto.pr).
+export type Action = { kind: ActionKind; label: string; part?: number; pr?: number };
 
 // The request of an action that sends at once. part: the part of the action. null: the action opens a form, a dialog, or a tab first,
 // or it needs a part (TaskView.tsx run).
@@ -1071,19 +1073,29 @@ export const timedOutCommand = (t: TaskDto) => {
 // fix: the group goes to the part session. pushback and reply: the draft of the sort stays the answer, and nothing goes to the session.
 export type CommentChoice = "fix" | "pushback" | "reply";
 export type CommentPicks = Readonly<Record<number, CommentChoice>>;
-type SortedGroup = NonNullable<NonNullable<TaskPartDto["comments"]>["sorted"]>["groups"][number];
+// The choices by the ID of the sort run, because each PR of a part has its own groups 1, 2, and so on.
+export type RunPicks = Readonly<Record<number, CommentPicks>>;
+type SortedGroup = NonNullable<PartCommentsDto["sorted"]>["groups"][number];
 // part-session.md section 2.14 step 3: Fix for valid and partly, Push back for invalid, Reply only for a question. A group with mixed
 // judgements takes the first match in that order, so one thread that asks for a change makes the group Fix. A thread that needs the
-// decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice.
+// decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice. So does an
+// invalid thread whose quote the app did not find. A reply without a proof field is older than the check and keeps Push back.
 export function groupChoice(g: SortedGroup): CommentChoice {
   if (g.threads.some((x) => x.verdict === "decision")) return "reply";
   const j = new Set(g.threads.map((x) => x.judgement));
-  return j.has("valid") || j.has("partly") ? "fix" : j.has("invalid") ? "pushback" : "reply";
+  if (j.has("valid") || j.has("partly")) return "fix";
+  return j.has("invalid") && !g.threads.some((x) => x.judgement === "invalid" && x.proof === "missing") ? "pushback" : "reply";
 }
 export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => picks[g.n] ?? groupChoice(g);
-// The threads of the Fix groups, for POST /tasks/:id/parts/:part/comments.
-export const fixThreads = (groups: readonly SortedGroup[], picks: CommentPicks = {}) =>
-  groups.filter((g) => choiceOf(g, picks) === "fix").flatMap((g) => g.threads.map((x) => x.thread));
+// The threads of the Fix groups of each PR, for POST /tasks/:id/parts/:part/comments.
+export const fixThreads = (comments: readonly PartCommentsDto[], picks: RunPicks = {}) =>
+  comments.flatMap(({ pr, sorted }) => {
+    const groups = sorted?.groups.filter((g) => choiceOf(g, picks[sorted.run]) === "fix") ?? [];
+    return groups.length ? [{ pr, threads: groups.flatMap((g) => g.threads.map((x) => x.thread)) }] : [];
+  });
+// build-record.md section 15.2, state Waiting: the PRs that "Sort the comments" sorts, submodules first.
+export const unsorted = (comments: readonly PartCommentsDto[]) => comments.filter((c) => c.turn > 0 && !c.sorted?.groups.length);
+export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">) => `PR #${c.prId} of ${prName(c)}`;
 
 // forge: the short name of the code host from meta, for the conflict row (spec.md section 6.18.5). newest: the task_pr ID whose merge
 // commit the forge did not name, after the user saw that 409; the pointer button then points at the newest base commit.
@@ -1092,7 +1104,7 @@ export const fixThreads = (groups: readonly SortedGroup[], picks: CommentPicks =
 // part: the part of a narrow view (subtaskView) that codeParts leaves out, the spec part. Its PR reads no build (spec-pr-path.md Q7).
 export function taskView(
   t: TaskDto,
-  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: CommentPicks; part?: TaskPartDto },
+  o: { runner: string; forge: string; now: number; newest?: number | null; name?: string; picks?: RunPicks; part?: TaskPartDto },
 ): TaskView {
   const R = o.runner;
   const run = runningStep(t);
@@ -1428,49 +1440,68 @@ export function taskView(
   // spec.md section 6.18.2, step 7: a commit after the push goes to the server only on the click of "Push to <branch>"
   // (POST /parts/:part/push, pr.ts pushNow).
   // ps6-ps7-plan.md section 2.1: the PR comments of a task PR. accepted: the reply drafts that the user accepted in the PR view.
-  const c = part?.comments ?? null;
+  // build-record.md section 15.6: with several PRs, the row counts the comments of each PR and names them.
+  const cs = part?.comments ?? [];
+  const many = cs.length > 1;
+  const accepted = cs.reduce((n, c) => n + c.accepted, 0);
+  const groups = cs.flatMap(({ pr, sorted }) =>
+    (sorted?.groups ?? []).map((g) => ({ pr, choice: choiceOf(g, o.picks?.[sorted?.run ?? 0]) })),
+  );
+  const by = (k: CommentChoice) => groups.filter((g) => g.choice === k).length;
+  const [fix, back, reply] = [by("fix"), by("pushback"), by("reply")];
+  const sendFix: Action[] = fix ? [{ kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` }] : [];
+  const open = unsorted(cs);
+  const onPrs = listText(open.map((c) => `${plural(c.turn, "comment")} on ${commentPr(c)}`));
+  const openTurn = open.reduce((n, c) => n + c.turn, 0);
+  const sort: Action = { kind: "sort-comments", label: "Sort the comments" };
+  const goTo = (c: PartCommentsDto): Action => ({ kind: "go-pr", label: `Go to ${commentPr(c)}`, pr: c.pr });
+  const goPrs = many && (accepted || groups.length || openTurn) ? cs.map(goTo) : [goPr];
   const replies = (n: number) => plural(n, "reply", "replies");
   const waits = (n: number) => `${replies(n)} ${n === 1 ? "waits" : "wait"}.`;
-  if (part?.pushed && part.head && part.head !== part.pushed) {
+  // A commit of an added repository moves no head of the main repository, so each row with a PR counts.
+  const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
+  const subAhead = rows.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined");
+  if (part && (ahead(part) || (rows.length > 1 && subAhead))) {
     const who = o.part && o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
-    const posts = c?.accepted ?? 0;
+    const posts = accepted;
     return wait(
       `${who} has new commits that are not on the server yet.${posts ? ` ${waits(posts)}` : ""}`,
       posts ? { kind: "push-post", label: `Push and post ${replies(posts)}` } : { kind: "push", label: `Push to ${part.branch}` },
-      [{ kind: "show-diff", label: "Show the diff" }, goPr, ...(update ? [update] : []), CLOSE],
+      [...(many ? sendFix : []), { kind: "show-diff", label: "Show the diff" }, ...goPrs, ...(update ? [update] : []), CLOSE],
       "pr",
       true,
     );
   }
-  if (c?.accepted)
-    return wait(waits(c.accepted), { kind: "post-replies", label: `Post ${replies(c.accepted)}` }, [goPr, CLOSE], "pr", true);
+  if (accepted) {
+    const post: Action = { kind: "post-replies", label: `Post ${replies(accepted)}` };
+    return wait(waits(accepted), post, [...(many ? sendFix : []), ...goPrs, CLOSE], "pr", true);
+  }
   // A sorted run whose drafts all posted or went has no group left, so the row falls through.
-  if (c?.sorted?.groups.length) {
-    const by = (k: CommentChoice) => c.sorted?.groups.filter((g) => choiceOf(g, o.picks) === k).length ?? 0;
-    const [fix, back, reply] = [by("fix"), by("pushback"), by("reply")];
+  if (groups.length) {
     const words = [
       ...(fix ? [`${plural(fix, "group")} to fix`] : []),
       ...(back ? [`${fix ? back : plural(back, "group")} to push back`] : []),
       ...(reply ? [`${fix || back ? reply : plural(reply, "group")} to answer`] : []),
     ];
     // part-session.md section 2.17 and ps6-ps7-plan.md section 10 item 4: the drafts of the sort post from the PR view.
+    const first = many ? goPrs[cs.findIndex((c) => c.pr === groups[0]?.pr)] : goPr;
+    const rest = goPrs.filter((a) => fix || a !== first);
     return wait(
-      `${words.join(", ")}.`.replace(/^./, (x) => x.toUpperCase()),
-      fix ? { kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` } : goPr,
-      fix ? [goPr, CLOSE] : [CLOSE],
+      `${words.join(", ")}.${open.length ? ` ${onPrs} ${openTurn === 1 ? "waits" : "wait"} for a sort.` : ""}`.replace(/^./, (x) =>
+        x.toUpperCase(),
+      ),
+      sendFix[0] ?? first ?? goPr,
+      [...(open.length ? [sort] : []), ...rest, CLOSE],
       "pr",
       true,
     );
   }
-  if (c?.turn) {
+  if (openTurn) {
     const on = prs.length > 1 ? ` of part ${part?.ord}` : "";
-    return wait(
-      `${plural(c.turn, "comment")} on the PR${on} wait for you.`,
-      { kind: "sort-comments", label: "Sort the comments" },
-      [goPr, CLOSE],
-      "pr",
-      true,
-    );
+    const status = many
+      ? `${onPrs} ${openTurn === 1 ? "waits" : "wait"} for you.`
+      : `${plural(openTurn, "comment")} on the PR${on} wait for you.`;
+    return wait(status, sort, [...goPrs, CLOSE], "pr", true);
   }
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
   const build = prBuild(t);
@@ -1792,7 +1823,7 @@ export function goneBase(t: Pick<TaskDto, "blocked" | "repos" | "project" | "rep
 // ---------- Sub-tasks: one PR per sub-task (spec.md section 6.20) ----------
 
 // tracker: the tracker name from meta. forge: the code host name from meta. UI code names no product.
-export type SubOpts = { runner: string; forge: string; tracker: string; now: number; newest?: number | null; picks?: CommentPicks };
+export type SubOpts = { runner: string; forge: string; tracker: string; now: number; newest?: number | null; picks?: RunPicks };
 
 const FINAL = new Set<TaskPartDto["state"]>(["merged", "abandoned"]);
 const WITH_PR = new Set<TaskPartDto["state"]>(["pr_open", "changes_requested", "approved"]);

@@ -141,7 +141,7 @@ import { changedList, checkChanges, decide, type FileState, PROPOSALS_DROPPED, S
 import { buildRecord } from "./record";
 import { saveMainRepo, sourceOf, type TaskRepoRow, taskRepos, type UpdateRepo, updateRepos } from "./repos";
 import { allowAsks, hostsOf, mergeAllow, originsOf, type StepShell } from "./shell";
-import { groupsOf, liveTaskPart, NO_TASK_PR, sortedRun } from "./task-pr";
+import { groupsOf, liveTaskPart, NO_TASK_PR, partPrs, sortedRun } from "./task-pr";
 import {
   advance,
   advancePart,
@@ -858,6 +858,8 @@ const Q = {
     ORDER BY id`,
   prHeads: "SELECT id, project, repo, pr_id, my_role, source_head FROM pull_request WHERE id = $id",
   partPr: "SELECT pr FROM task_part WHERE id = $id",
+  // build-record.md section 15.4: the PR of a changed repository of a part. The main repository has its PR in task_part.pr.
+  repoPr: "SELECT pr FROM task_pr WHERE part = $part AND task_repo = $repo",
   stepPart: "SELECT part FROM task_step WHERE id = $id",
   lastStep: "SELECT MAX(id) AS id FROM task_step WHERE part = $part",
   lines: "UPDATE task_part SET lines = $lines, files = $files, updated_at = $now WHERE id = $id",
@@ -2180,7 +2182,7 @@ export function createLoop(opts: LoopOptions) {
       now,
     });
     if (r.status === "refused") block(c, { kind: "denied_path", cause: "commit", step: null, text: deniedText(r.problems) });
-    if (r.status === "committed") draftFixes(c, r.commit);
+    if (r.status === "committed") draftFixes(c, r.commits);
     changed(c.id);
     const step = r.status === "committed" ? r.step : null;
     // ps5-plan.md D5: the ticks of the commit body.
@@ -2194,8 +2196,9 @@ export function createLoop(opts: LoopOptions) {
 
   // AC-B392: the first commit after a comment run writes "Fixed in <short>: <reason>" for each thread that Claude fixed. After red checks
   // that is the commit after Continue. The reply run that sorted the comments owns the drafts. fix.commit is the full hash, because the
-  // outbox matches pr_commit.hash.
-  function draftFixes(c: Ctx, commit: string) {
+  // outbox matches pr_commit.hash. build-record.md section 15.4: a draft names the commit of the repository of its PR. commits: as in
+  // CommitResult.
+  function draftFixes(c: Ctx, commits: { repo: number | null; commit: string }[]) {
     const rows = c.db.query(Q.undrafted).all({ part: c.part.id }) as { id: number }[];
     if (!rows.length) return;
     const me = settings.config()?.userSlug ?? null;
@@ -2204,22 +2207,58 @@ export function createLoop(opts: LoopOptions) {
         const info = stepDetailOf(c.db, id).instruct;
         const k = info?.comments;
         if (!info || !k?.verdicts || k.drafted) continue;
-        const drafts = currentDrafts(c.db, k.pr);
-        for (const v of k.verdicts)
-          if (v.verdict === "fixed")
-            writeThreadDraft(c.db, drafts, me, {
-              pr: k.pr,
-              run: k.run,
-              thread: v.thread,
-              line: `Fixed in ${shortHash(commit)}: ${v.reason}`,
-              reason: "The task committed the fix.",
-              origin: "fix",
-              fix: { id: null, commit },
-              resolveEvidence: null,
-            });
+        for (const { pr, run } of runsOf(k)) {
+          const drafts = currentDrafts(c.db, pr);
+          const fix = fixOf(c, commits, pr);
+          for (const v of k.verdicts)
+            if (fix && v.verdict === "fixed" && (v.pr ?? k.pr) === pr)
+              writeThreadDraft(c.db, drafts, me, {
+                pr,
+                run,
+                thread: v.thread,
+                line: `Fixed in ${shortHash(fix.commit)}${fix.of}: ${v.reason}`,
+                reason: "The task committed the fix.",
+                origin: "fix",
+                fix: { id: null, commit: fix.commit, ...(fix.pr === undefined ? {} : { pr: fix.pr }) },
+                resolveEvidence: null,
+              });
+        }
         patchStep(c.db, id, { instruct: { ...info, comments: { ...k, drafted: true } } });
       }
     })();
+  }
+
+  // The sorted runs of a comment run, one per PR (build-record.md section 15).
+  const runsOf = (k: InstructComments) => [{ pr: k.pr, run: k.run }, ...(k.more ?? [])];
+
+  type PrRow = { id: number; project: string; repo: string; pr_id: number };
+  const prRowOf = (db: Database, id: number) => db.query(Q.prHeads).get({ id }) as (PrRow & Parameters<typeof contextThreads>[1]) | null;
+
+  // The PR of a repository of the part. repo: as in CommitResult.commits.
+  const prOf = (c: Ctx, repo: number | null) =>
+    (
+      (repo === null ? c.db.query(Q.partPr).get({ id: c.part.id }) : c.db.query(Q.repoPr).get({ part: c.part.id, repo })) as {
+        pr: number | null;
+      } | null
+    )?.pr ?? null;
+  const repoIn = (t: RepoTree) => (t.row.role === "main" ? null : t.row.id);
+  // The worktree of the repository of a PR of the part.
+  const treeOf = (c: Ctx, pr: number) => c.trees.find((t) => prOf(c, repoIn(t)) === pr);
+
+  // build-record.md section 15.4: the commit that a "Fixed in" draft on a PR names. Without a commit in the repository of the PR, it is
+  // the commit of another repository, main first, and pr is the PR that must show it. of: its repository for the text.
+  function fixOf(
+    c: Ctx,
+    commits: { repo: number | null; commit: string }[],
+    pr: number,
+  ): { commit: string; of: string; pr?: number } | null {
+    const own = commits.find((x) => prOf(c, x.repo) === pr);
+    if (own) return { commit: own.commit, of: "" };
+    const other = commits.at(-1);
+    if (!other) return null;
+    const at = c.trees.find((t) => repoIn(t) === other.repo)?.row;
+    const holder = prOf(c, other.repo);
+    return { commit: other.commit, of: at ? ` of ${at.project}/${at.repo}` : "", ...(holder ? { pr: holder } : {}) };
   }
 
   // AC-B392: a reset of the uncommitted work removed the fixes of each comment run of the part that waits for its commit, so no later
@@ -2237,60 +2276,96 @@ export function createLoop(opts: LoopOptions) {
     })();
   }
 
-  // context/comments.md of a comment run: the sent threads as they are now, by group. A thread with no live message is left out.
+  // context/comments.md of a comment run: the sent threads as they are now, by group. A thread with no live message is left out. With
+  // several PRs in the part, a heading names the PR of the groups and the folder of its files (build-record.md section 15.7).
   function commentsOf(c: Ctx, k: InstructComments): ContextFile {
-    const pr = c.db.query(Q.prHeads).get({ id: k.pr }) as Parameters<typeof contextThreads>[1] | null;
-    const now = new Map((pr ? contextThreads(c.db, pr, settings.config()?.userSlug ?? null, dataDir) : []).map((t) => [t.id, t]));
-    const groups = groupsOf(k.threads).map((g) => ({ n: g.n, threads: g.threads.flatMap((t) => now.get(t.thread) ?? []) }));
+    const me = settings.config()?.userSlug ?? null;
+    const named = runsOf(k).length > 1 || partPrs(c.db, c.part.id).length > 1;
+    const groups = runsOf(k).flatMap((r) => {
+      const pr = prRowOf(c.db, r.pr);
+      if (!pr) return [];
+      const now = new Map(contextThreads(c.db, pr, me, dataDir).map((t) => [t.id, t]));
+      const head = named
+        ? { pr: `# PR #${pr.pr_id} in ${pr.project}/${pr.repo}\n\nThe files of this PR are in ${folderOf(c, r.pr)}.` }
+        : {};
+      return groupsOf(k.threads.filter((t) => (t.pr ?? k.pr) === r.pr)).map((g) => ({
+        n: g.n,
+        threads: g.threads.flatMap((t) => {
+          const x = now.get(t.thread);
+          return x ? [t.shown === undefined ? x : { ...x, id: t.shown }] : [];
+        }),
+        ...head,
+      }));
+    });
     return commentsFile(groups.filter((g) => g.threads.length > 0));
   }
+
+  // The folder of the repository of a PR as a run sees it. RepoTree.full starts at the main repository root.
+  const folderOf = (c: Ctx, pr: number) => {
+    const full = treeOf(c, pr)?.full ?? "";
+    return full.startsWith("../") ? `./${full.slice(3)}` : full ? `./repo/${full}` : "./repo";
+  };
 
   // AC-B390 and AC-B391: one verdict per sent thread, kept in the run row. A push-back writes Claude's reason as the draft at once.
   // build-record.md section 5: the verdict keeps why and cite with the path check, and the draft reason names the cite.
   function judgeComments(c: Ctx, r: { step: number; result: ImplementResult }, k: InstructComments) {
-    const sent = new Set(k.threads.map((t) => t.thread));
+    // build-record.md section 15.7: Claude answers with the number of comments.md. A thread of another PR has its PR in the note.
+    const sent = new Map(k.threads.map((t) => [t.shown ?? t.thread, t]));
+    const name = (t: InstructComments["threads"][number]) => {
+      const pr = t.pr === undefined ? null : prRowOf(c.db, t.pr);
+      return `thread ${t.thread}${pr ? ` of PR #${pr.pr_id} in ${pr.project}/${pr.repo}` : ""}`;
+    };
+    const seen = new Set<number>();
     const verdicts: NonNullable<InstructComments["verdicts"]> = [];
     const notes: string[] = [];
-    for (const p of r.result.points)
-      if (!sent.has(p.id)) notes.push(`Claude gave a verdict for thread ${p.id}, which the run did not send. The app dropped it.`);
-      else if (verdicts.some((v) => v.thread === p.id)) notes.push(`Claude gave thread ${p.id} a second verdict. The app kept the first.`);
-      else
+    for (const p of r.result.points) {
+      const t = sent.get(p.id);
+      if (!t) notes.push(`Claude gave a verdict for thread ${p.id}, which the run did not send. The app dropped it.`);
+      else if (seen.has(p.id)) notes.push(`Claude gave ${name(t)} a second verdict. The app kept the first.`);
+      else {
+        seen.add(p.id);
         verdicts.push({
-          thread: p.id,
+          thread: t.thread,
+          ...(t.pr === undefined ? {} : { pr: t.pr }),
           verdict: p.verdict,
           reason: p.reason.trim(),
           why: p.why,
           cite: p.cite.trim(),
-          citeFound: citeFound(c, p.cite),
+          citeFound: citeFound(c, p.cite, treeOf(c, t.pr ?? k.pr)?.full),
         });
-    for (const t of k.threads) if (!verdicts.some((v) => v.thread === t.thread)) notes.push(`No verdict for thread ${t.thread}.`);
+      }
+    }
+    for (const [shown, t] of sent) if (!seen.has(shown)) notes.push(`No verdict for ${name(t)}.`);
     const me = settings.config()?.userSlug ?? null;
     c.db.transaction(() => {
       const d = stepDetailOf(c.db, r.step);
       const info = d.instruct as InstructDetail;
       patchStep(c.db, r.step, { instruct: { ...info, comments: { ...k, verdicts } }, notes: [...d.notes, ...notes] });
       const ask = r.result.descriptionAsk.trim();
-      if (ask) storeDescriptionAsk(c.db, k.pr, ask);
-      const drafts = currentDrafts(c.db, k.pr);
-      for (const v of verdicts)
-        if (v.verdict === "pushback")
-          writeThreadDraft(c.db, drafts, me, {
-            pr: k.pr,
-            run: k.run,
-            thread: v.thread,
-            line: v.reason,
-            reason: `Claude pushed back on the comment. ${
-              !v.cite
-                ? "Claude gave no cite."
-                : v.citeFound
-                  ? `Cite: ${oneLine(v.cite)}.`
-                  : `The app did not find the cite ${oneLine(v.cite)}.`
-            }`,
-            origin: "nofix",
-            resolveEvidence: null,
-          });
+      for (const { pr, run } of runsOf(k)) {
+        // The answer of the run names no PR, so each PR of the run gets the request.
+        if (ask) storeDescriptionAsk(c.db, pr, ask);
+        const drafts = currentDrafts(c.db, pr);
+        for (const v of verdicts)
+          if (v.verdict === "pushback" && (v.pr ?? k.pr) === pr)
+            writeThreadDraft(c.db, drafts, me, {
+              pr,
+              run,
+              thread: v.thread,
+              line: v.reason,
+              reason: `Claude pushed back on the comment. ${
+                !v.cite
+                  ? "Claude gave no cite."
+                  : v.citeFound
+                    ? `Cite: ${oneLine(v.cite)}.`
+                    : `The app did not find the cite ${oneLine(v.cite)}.`
+              }`,
+              origin: "nofix",
+              resolveEvidence: null,
+            });
+      }
     })();
-    if (r.result.descriptionAsk.trim()) live.broadcast("changed", { prs: [k.pr] });
+    if (r.result.descriptionAsk.trim()) live.broadcast("changed", { prs: runsOf(k).map((x) => x.pr) });
   }
 
   // AC-B401 and AC-B404: Claude's cause of the red build, kept in the run row. The quote counts only when ci-log.md holds it.
@@ -2821,12 +2896,15 @@ export function createLoop(opts: LoopOptions) {
 
   // pushback.md section 6.23.4 item 4: the path before ":" or "#" of a cite is a file of the part worktree, a plan file, or answers.md.
   // A cite is model output, so a path outside the worktree never counts. The run works in the part folder, so a cite can start with
-  // repo/ (implement.ts). A repository can also hold its own repo/ folder, so the path as written counts too.
-  function citeFound(c: Ctx, cite: string): boolean {
+  // repo/ (implement.ts). A repository can also hold its own repo/ folder, so the path as written counts too. root: the folder of the
+  // repository of the comment, as in RepoTree.full. An added repository is at repos/ of the part folder, beside repo/.
+  function citeFound(c: Ctx, cite: string, root = ""): boolean {
     const path = (cite.trim().split(/[:#]/)[0] ?? "").replace(/^\.\//, "");
     if (path === "answers.md" || levelDocs(docsLevel(c.docs)).some((n) => path === `spec/${n}.md`)) return true;
-    return [path, path.replace(/^repo[\\/]/, "")].some(
-      (p) => p !== "" && !isAbsolute(p) && !p.split(/[\\/]/).includes("..") && existsSync(onDisk(c.wt, p)),
+    if (path === "" || isAbsolute(path) || path.split(/[\\/]/).includes("..")) return false;
+    const short = path.replace(/^repo[\\/]/, "");
+    return [path, short, ...(root ? [`${root}/${path}`] : []), ...(root.startsWith("../") ? [`../${path}`] : [])].some(
+      (p) => p !== "" && existsSync(onDisk(c.wt, p)),
     );
   }
 
@@ -5381,27 +5459,39 @@ export function createLoop(opts: LoopOptions) {
       return { status: 202, task: dto(db, id) };
     },
 
-    // POST /api/tasks/:id/parts/:part/comments (ps6-ps7-plan.md section 3, AC-B388): the picked threads of the newest sorted run go to
-    // the part session as one waiting instruct row with purpose comments, as a send of "Tell Claude" does. The comment text never goes
-    // to the stdin of a running run, so a working driver refuses.
+    // POST /api/tasks/:id/parts/:part/comments (ps6-ps7-plan.md section 3, AC-B388): the picked threads of the newest sorted run of each
+    // PR go to the part session as one waiting instruct row with purpose comments, as a send of "Tell Claude" does. The comment text
+    // never goes to the stdin of a running run, so a working driver refuses.
     comments(db: Database, id: number, partId: number, input: TaskCommentsInput): TaskResult {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
-      const pr = (db.query(Q.partPr).get({ id: partId }) as { pr: number | null } | null)?.pr ?? null;
-      const live = pr === null ? null : liveTaskPart(db, pr);
-      if (pr === null || !live?.main || live.part !== partId) return conflict(db, id, NO_TASK_PR);
+      const prs = partPrs(db, partId);
+      if (!prs.length) return conflict(db, id, NO_TASK_PR);
       const target = instructTarget(db, t, partId);
       if ("error" in target) return conflict(db, id, target.error);
       if (drivers.has(id)) return conflict(db, id, WORKING);
-      const sorted = sortedRun(db, partId, pr);
-      if (!sorted) return conflict(db, id, "Sort the comments first.");
-      const by = new Map(sorted.threads.map((x) => [x.thread, x]));
-      const missing = input.threads.find((x) => !by.has(x));
-      if (missing !== undefined) return { status: 400, error: `Thread ${missing} is not in the newest sorted run.` };
-      const threads = input.threads.map((thread) => {
-        const p = (by.get(thread) as NonNullable<ReturnType<typeof by.get>>).payload;
-        return { thread, replyTo: p.replyTo, group: p.group ?? null };
-      });
+      const runs: { pr: number; run: number }[] = [];
+      const threads: InstructComments["threads"] = [];
+      // build-record.md section 15.7: a free number for a thread whose ID another PR of the run has too.
+      const shown = new Set<number>();
+      let free = Math.max(...input.prs.flatMap((x) => x.threads));
+      for (const x of input.prs) {
+        const at = prs.find((p) => p.pr === x.pr);
+        if (!at) return conflict(db, id, "A picked PR is no longer an open PR of this part. Load the page again.");
+        const sorted = sortedRun(db, partId, x.pr);
+        if (!sorted) return conflict(db, id, "Sort the comments first.");
+        const by = new Map(sorted.threads.map((s) => [s.thread, s.payload]));
+        runs.push({ pr: x.pr, run: sorted.run });
+        for (const thread of x.threads) {
+          const p = by.get(thread);
+          if (!p) return { status: 400, error: `Thread ${thread} is not in the newest sorted run.` };
+          const other = runs.length > 1 ? { pr: x.pr } : {};
+          const twin = shown.has(thread) ? { shown: ++free } : {};
+          shown.add(thread);
+          threads.push({ thread, replyTo: p.replyTo, group: p.group ?? null, ...other, ...twin });
+        }
+      }
+      const [first, ...more] = runs as [(typeof runs)[number], ...typeof runs];
       db.transaction(() => {
         const n = (db.query(Q.sends).get({ task: id, kind: "instruct" }) as { n: number }).n + 1;
         const r = insertStep(db, { task: id, part: partId, kind: "instruct", item: `C${n}`, state: "waiting" }, now());
@@ -5413,7 +5503,7 @@ export function createLoop(opts: LoopOptions) {
             result: null,
             committed: false,
             purpose: "comments",
-            comments: { pr, run: sorted.run, threads, verdicts: null, drafted: false },
+            comments: { ...first, ...(more.length ? { more } : {}), threads, verdicts: null, drafted: false },
           },
         });
         setBlocked(db, { task: id, version: t.version }, null, now());

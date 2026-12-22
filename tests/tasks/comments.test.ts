@@ -118,12 +118,13 @@ async function prTask(o: Setup = {}) {
       .query("INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, $body, 'new', $thread)")
       .run({ run, p: JSON.stringify(payload), body: t.body, thread: t.thread });
   }
-  const send = (threads: number[], version = s.t().version) => s.loop.comments(s.db, s.task, p.id, { version, threads });
+  const send = (threads: number[], version = s.t().version) => s.loop.comments(s.db, s.task, p.id, { version, prs: [{ pr, threads }] });
   const draft = (thread: number) => {
     const r = currentDrafts(s.db, pr).get(thread);
     return r ? { body: r.body, payload: JSON.parse(r.payload_json) as ReplyPayload } : null;
   };
-  const dto = () => partComments(s.db, { id: p.id, pr }, "u");
+  // The part has one PR, so the list has one entry.
+  const dto = () => partComments(s.db, { id: p.id }, "u")?.[0] ?? null;
   return { s, pr, run, part: p.id, send, draft, dto };
 }
 
@@ -520,6 +521,10 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
       const { s } = h;
       // AC-B387: the sorted run by group, and the threads that wait for the reply.
       expect(h.dto()).toEqual({
+        pr: h.pr,
+        project: "PROJ",
+        repo: "repo",
+        prId: 7,
         turn: 3,
         accepted: 0,
         sorted: {
@@ -542,14 +547,19 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
           })),
         },
       });
-      expect(partComments(s.db, { id: h.part, pr: null }, "u")).toBeNull();
+      s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: h.part });
+      expect(partComments(s.db, { id: h.part }, "u")).toBeNull();
+      s.db.query("UPDATE task_part SET pr = $pr WHERE id = $id").run({ id: h.part, pr: h.pr });
       // The routes fill TaskPartDto.comments, and the input schema refuses a thread twice.
       const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
       const call = (method: string, path: string, body?: unknown) =>
         app.request(`${ORIGIN}${path}`, { method, headers: HEADERS, ...(body !== undefined && { body: JSON.stringify(body) }) });
       const got = (await (await call("GET", `/api/tasks/${s.task}`)).json()) as TaskDto;
-      expect(got.parts[0]?.comments).toEqual(h.dto());
-      const twice = await call("POST", `/api/tasks/${s.task}/parts/${h.part}/comments`, { version: s.t().version, threads: [101, 101] });
+      expect(got.parts[0]?.comments).toEqual(partComments(s.db, { id: h.part }, "u"));
+      const twice = await call("POST", `/api/tasks/${s.task}/parts/${h.part}/comments`, {
+        version: s.t().version,
+        prs: [{ pr: h.pr, threads: [101, 101] }],
+      });
       expect([twice.status, ((await twice.json()) as { error: string }).error]).toEqual([400, "Give each thread once."]);
       const conflict = (r: ReturnType<typeof h.send>) => [r.status, (r as { error: string }).error];
       expect(conflict(h.send([101], s.t().version - 1))[0]).toBe(409);
@@ -635,11 +645,15 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
     expect(groupsOf([t(1, null)])).toEqual([{ n: 1, threads: [t(1, null)] }]);
   });
 
-  test("taskCommentsInput takes 1 to 25 thread IDs, each once", () => {
-    expect(taskCommentsInput.safeParse({ version: 1, threads: [1, 2] }).success).toBe(true);
-    expect(taskCommentsInput.safeParse({ version: 1, threads: [] }).success).toBe(false);
-    expect(taskCommentsInput.safeParse({ version: 1, threads: [1, 1] }).success).toBe(false);
-    expect(taskCommentsInput.safeParse({ version: 1, threads: Array.from({ length: 26 }, (_, i) => i + 1) }).success).toBe(false);
+  test("taskCommentsInput takes 1 to 25 thread IDs of each PR, each once, and two PRs can name the same ID", () => {
+    const ok = (...prs: { pr: number; threads: number[] }[]) => taskCommentsInput.safeParse({ version: 1, prs }).success;
+    expect(ok({ pr: 5, threads: [1, 2] })).toBe(true);
+    expect(ok({ pr: 5, threads: [1, 2] }, { pr: 6, threads: [1] })).toBe(true);
+    expect(ok()).toBe(false);
+    expect(ok({ pr: 5, threads: [] })).toBe(false);
+    expect(ok({ pr: 5, threads: [1, 1] })).toBe(false);
+    expect(ok({ pr: 5, threads: [1] }, { pr: 5, threads: [2] })).toBe(false);
+    expect(ok({ pr: 5, threads: Array.from({ length: 26 }, (_, i) => i + 1) })).toBe(false);
   });
 });
 

@@ -5,6 +5,8 @@
 // and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups with verdict and proof. A first send stops,
 // and the Tell box stays empty. A second sort and send: Claude fixes one thread and pushes back on the other. The PR view shows the
 // "Fixed in" draft and the push-back draft. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
+// The second test (build-record.md BR5) has a submodule PR and a main PR: one sort per PR, one send, and each reply names the commit of
+// its own PR.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
@@ -15,11 +17,13 @@ import {
   E2E_JIRA_TOKEN,
   E2E_TOKEN,
   FAKE_URL,
+  JIRA_ISSUE,
   JIRA_URL,
   makeClone,
   openApp,
   taskPrComments,
   taskRemote,
+  taskRepos,
 } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -252,10 +256,11 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await control("claude", { ...CLAUDE, seq: { ...CLAUDE.seq, "implement:comments": [WELL, WELL] } });
   const pushed = (await taskRemote()).heads[branch];
   await primary(page).click();
-  await expect(status(page)).toHaveText("1 group to fix, 1 to push back.", { timeout: 120_000 });
+  // The sort gave no quote for "Not valid", so the group starts at Reply only.
+  await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
   await expect(groups(page).nth(1).locator("[data-verdict]")).toHaveText("Not valid");
   await expect(groups(page).nth(1)).toContainText("Proof not found");
-  await expect(groups(page).nth(1).getByRole("button", { name: "Push back" })).toHaveAttribute("aria-pressed", "true");
+  await expect(groups(page).nth(1).getByRole("button", { name: "Reply only" })).toHaveAttribute("aria-pressed", "true");
   await groups(page).nth(1).getByRole("button", { name: "Fix", exact: true }).click();
   await primary(page).click();
   await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
@@ -291,5 +296,166 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   expect(bodies.map((b) => b.parent?.id).sort()).toEqual([RENAME, KEEP].sort());
   expect(bodies.find((b) => b.parent?.id === RENAME)?.text).toMatch(/Fixed in [0-9a-f]{7,}: /);
   expect((await taskRemote()).heads[branch]).not.toBe(pushed);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+// ---------- A submodule PR and a main PR (docs/plans/review-v2/build-record.md section 15, BR5) ----------
+
+const LIB_SPEC = {
+  ...SPEC,
+  title: "Set the lib value",
+  estimate: { parts: 1, lines: 6, files: 2, modules: ["lib"], db: false, api: false, unknowns: [] },
+  map: [{ path: "lib/lib.c", line: 1, symbol: "lib", kind: "change", what: "The lib value." }],
+  change: "Set the lib value to 2.",
+  parts: [
+    {
+      n: 1,
+      kind: "part",
+      title: "Lib value",
+      goal: "lib.c sets the value 2.",
+      lines: 6,
+      acceptance: [{ id: "A1", text: "lib.c sets the value 2." }],
+      tests: [{ test: "tests/lib.test.ts", proves: ["A1"] }],
+      tasks: [{ id: "T1", title: "Set the lib value", files: ["lib/lib.c"], run: ["tests/lib.test.ts"], done: "The lib test passes." }],
+    },
+  ],
+};
+const LIB_TEST = `import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+test("lib sets the value 2", () => expect(readFileSync("lib/lib.c", "utf8")).toContain("lib = 2"));
+`;
+// Both PRs hold a comment with the same ID.
+const SAME = 6000003;
+const LIB_ASK = "Say in a comment what the value means.";
+const APP_ASK = "Take the lib that explains its value.";
+const oneReply = (body: string) => ({
+  summary: "One reply.",
+  replies: [
+    { thread: SAME, action: "reply", body, reason: "The comment asks for a change.", evidenceStatus: "code", judgement: "valid", group: 1 },
+  ],
+  coverage: NO_COVERAGE,
+});
+const LIB_CLAUDE = {
+  stream: "task",
+  spec: LIB_SPEC,
+  review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
+  // The two sorts can run at the same time, so the comment text selects the result.
+  match: [
+    { when: LIB_ASK, seq: { reply: [{ replies: oneReply("Agreed, I add the comment.") }] } },
+    { when: APP_ASK, seq: { reply: [{ replies: oneReply("Agreed, I move the pin.") }] } },
+  ],
+  seq: {
+    "implement:build": [
+      {
+        writes: [
+          { path: "repo/tests/lib.test.ts", text: LIB_TEST },
+          { path: "repo/lib/lib.c", text: "int lib = 2;\n" },
+        ],
+        ticks: { path: "*", ids: ["*"] },
+      },
+    ],
+    // comments.md gives the comment of the second PR the next free number.
+    "implement:comments": [
+      {
+        writes: [{ path: "repo/lib/lib.c", text: "int lib = 2; /* two locks */\n" }],
+        implement: {
+          ...POINTS,
+          points: [
+            { id: SAME, verdict: "fixed", reason: "The value has a comment.", why: null, cite: "" },
+            { id: SAME + 1, verdict: "fixed", reason: "The pin has the comment.", why: null, cite: "" },
+          ],
+        },
+      },
+    ],
+  },
+} satisfies ClaudeScenario;
+
+test("a task with a submodule PR: the comments of both PRs sort, go to Claude once, and post with the commit of their own PR", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  const LIB = "PR #101 of PROJ1/lib";
+  const MAIN = "PR #101 of PROJ1/app";
+  await control("claude", LIB_CLAUDE);
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
+  await taskRepos({ clone: true });
+
+  // 1. Build the task and open both PRs.
+  const created = await api(page, "POST", "/api/tasks", { project: "PROJ1", repo: "app", key: JIRA_ISSUE });
+  expect(created.status).toBe(201);
+  const taskPath = `/tasks/${(created.json as { id: number }).id}`;
+  await openApp(page, taskPath);
+  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
+  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await expect(status(page)).toHaveText(/^The plan is ready: small, /, { timeout: 60_000 });
+  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await primary(page).click();
+  await expect(status(page)).toHaveText(/^Your change in 2 repositories is ready(: [^.]+)?\.$/, { timeout: 180_000 });
+  await primary(page).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator('[data-pr-text="done"]')).toHaveCount(2, { timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Push and open 2 PRs" }).click();
+  await expect(dialog).toBeHidden({ timeout: 60_000 });
+  await expect(status(page)).toHaveText(/^All 2 PRs are open\./);
+  const opened = (await taskRepos()).heads;
+  const branch = Object.keys(opened.lib).find((b) => b !== "main") as string;
+
+  // 2. AC-B515: the reviewer comments on both PRs, and the row names each PR.
+  await taskPrComments([{ id: SAME, text: LIB_ASK }], "lib");
+  await taskPrComments([{ id: SAME, text: APP_ASK }], "app");
+  await expect(status(page)).toHaveText(`1 comment on ${LIB} and 1 comment on ${MAIN} wait for you.`, { timeout: 60_000 });
+
+  // 3. One click sorts both PRs. Each PR has its own heading, the submodule first.
+  await primary(page).click();
+  await expect(status(page)).toHaveText("2 groups to fix.", { timeout: 120_000 });
+  await expect(page.locator("[data-comment-groups]").getByRole("heading", { level: 3 })).toHaveText([
+    `Sorted comments of ${LIB}`,
+    `Sorted comments of ${MAIN}`,
+  ]);
+  await expect(groups(page).first()).toContainText("Agreed, I add the comment.");
+  await expect(groups(page).nth(1)).toContainText("Agreed, I move the pin.");
+
+  // 4. AC-B516: one send fixes both comments. Nothing leaves the machine.
+  await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
+  await primary(page).click();
+  await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet.", { timeout: 180_000 });
+  expect((await taskRepos()).heads).toEqual(opened);
+
+  // 5. AC-B517: the draft of each PR. Accept both.
+  for (const [name, reason] of [
+    [LIB, "The value has a comment\\."],
+    [MAIN, "The pin has the comment\\."],
+  ] as const) {
+    await openApp(page, taskPath);
+    await expect(status(page)).toHaveText(/^Your change has new commits/, { timeout: 30_000 });
+    await more(page, `Go to ${name}`);
+    await openThread(page, SAME);
+    await expect(card(page, SAME)).toContainText(new RegExp(`Fixed in [0-9a-f]{7,}: ${reason}`), { timeout: 30_000 });
+    await card(page, SAME).getByRole("button", { name: "Accept" }).click();
+    await expect(card(page, SAME)).toContainText("Accepted");
+  }
+
+  // 6. AC-B518: one confirm pushes both repositories, then posts each reply on its own PR.
+  await openApp(page, taskPath);
+  await expect(status(page)).toHaveText("Your change has new commits that are not on the server yet. 2 replies wait.", { timeout: 30_000 });
+  await primary(page).click();
+  const confirm = page.getByRole("dialog", { name: `Push to ${branch} and post 2 replies?` });
+  await expect(confirm.getByRole("list", { name: "Replies" }).getByRole("listitem")).toContainText([`${LIB}: `, `${MAIN}: `]);
+  await confirm.getByRole("button", { name: "Push and post" }).click();
+  await expect.poll(async () => (await taskPrComments(undefined, "lib")).length, { timeout: 60_000 }).toBe(1);
+  await expect.poll(async () => (await taskPrComments(undefined, "app")).length, { timeout: 60_000 }).toBe(1);
+  const pushed = (await taskRepos()).heads;
+  for (const repo of ["lib", "app"] as const) {
+    const [body] = await taskPrComments(undefined, repo);
+    expect(body?.parent?.id).toBe(SAME);
+    const short = /Fixed in ([0-9a-f]{7,}): /.exec(body?.text ?? "")?.[1] as string;
+    expect(pushed[repo][branch]?.startsWith(short)).toBe(true);
+    expect(pushed[repo][branch]).not.toBe(opened[repo][branch]);
+  }
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

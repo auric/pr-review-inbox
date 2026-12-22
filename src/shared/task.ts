@@ -891,14 +891,26 @@ export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 // verdicts: Claude's verdict per thread, null before the run ended. drafted: the run wrote its "Fixed in" drafts, or never will.
 // why, cite: as in implementResult.points. citeFound: the path check of loop.ts citeFound; null in a row from before 2026-12-21, which
 // kept no why and no cite (docs/plans/review-v2/build-record.md section 14).
+// build-record.md section 15: more holds the sorted runs of the other PRs of the part in the same send. pr of a thread or a verdict:
+// its PR; absent, the pr of the run. shown: the number of the thread in comments.md, when another PR of the run has the same thread ID.
 export const instructComments = z.object({
   pr: z.number().int(),
   run: z.number().int(),
-  threads: z.array(z.object({ thread: z.number().int(), replyTo: z.number().int(), group: z.number().int().nullable() })),
+  more: z.array(z.object({ pr: z.number().int(), run: z.number().int() })).optional(),
+  threads: z.array(
+    z.object({
+      thread: z.number().int(),
+      replyTo: z.number().int(),
+      group: z.number().int().nullable(),
+      pr: z.number().int().optional(),
+      shown: z.number().int().optional(),
+    }),
+  ),
   verdicts: z
     .array(
       z.object({
         thread: z.number().int(),
+        pr: z.number().int().optional(),
         verdict: z.enum(["fixed", "pushback"]),
         reason: z.string(),
         why: z.enum(PUSHBACK_WHYS).nullable().default(null),

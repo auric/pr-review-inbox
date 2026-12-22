@@ -3,7 +3,7 @@
 
 // The task part of a PR (docs/plans/review-v2/ps6-ps7-plan.md section 1 item 11).
 import type { Database } from "bun:sqlite";
-import type { TaskPartDto } from "../../shared/dto";
+import type { PartCommentsDto, TaskPartDto } from "../../shared/dto";
 import { proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
 import { type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
@@ -99,10 +99,29 @@ export const taskPrText = (key: string) => `This PR belongs to task ${key}. Fix 
 
 // ---------- PR comments of a task part (docs/plans/review-v2/ps6-ps7-plan.md section 4, PS6-B) ----------
 
+// build-record.md section 15.1: a PR of a part whose comments the Task view handles. pr: the pull_request row. prId: its number on the
+// forge.
+export type PartPr = { pr: number; project: string; repo: string; prId: number };
+
+const PART_PRS = `SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId
+  FROM task_pr x JOIN pull_request r ON r.id = x.pr JOIN task_repo t ON t.id = x.task_repo
+  WHERE x.part = $part AND r.state = 'OPEN' AND x.state NOT IN ('merged', 'declined') ORDER BY t.depth DESC, t.id`;
+
+// The open PRs of the other repositories of a part, submodules deepest first, then its main PR. []: the part has no live main PR.
+export function partPrs(db: Database, part: number): PartPr[] {
+  const main = db
+    .query("SELECT r.id AS pr, r.project, r.repo, r.pr_id AS prId FROM task_part p JOIN pull_request r ON r.id = p.pr WHERE p.id = $part")
+    .get({ part }) as PartPr | null;
+  const live = main && liveTaskPart(db, main.pr);
+  if (!main || !live?.main || live.part !== part) return [];
+  return [...(db.query(PART_PRS).all({ part }) as PartPr[]).filter((r) => liveTaskPart(db, r.pr)?.part === part), main];
+}
+
 // Item 8: the newest reply run of the PR. An instruct row of the part whose comments name that run sent it.
 const SORT = {
   newest: `SELECT id FROM review_run WHERE pr = $pr AND kind = 'reply' AND status IN ('completed', 'incomplete') ORDER BY id DESC LIMIT 1`,
-  sent: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'instruct' AND json_extract(detail_json, '$.instruct.comments.run') = $run`,
+  sent: `SELECT 1 FROM task_step WHERE part = $part AND kind = 'instruct' AND (json_extract(detail_json, '$.instruct.comments.run') = $run
+    OR EXISTS (SELECT 1 FROM json_each(detail_json, '$.instruct.comments.more') m WHERE json_extract(m.value, '$.run') = $run))`,
   items: `SELECT id, thread, body, payload_json FROM review_item
     WHERE run = $run AND kind = 'reply' AND status IN ('new', 'accepted') AND thread IS NOT NULL ORDER BY thread, id`,
   role: "SELECT my_role FROM pull_request WHERE id = $pr",
@@ -125,7 +144,7 @@ export function groupsOf<T extends { group: number | null }>(threads: readonly T
 // A thread of the sorted run: its open reply draft of that run. One draft per thread: the newest.
 export type SortedThread = { thread: number; item: number; body: string; payload: ReplyPayload };
 
-// The sorted run of the main PR of a part that no comment run sent yet, with its open drafts. null: none.
+// The sorted run of a PR of a part that no comment run sent yet, with its open drafts. null: none.
 export function sortedRun(db: Database, part: number, pr: number): { run: number; threads: SortedThread[] } | null {
   const r = db.query(SORT.newest).get({ pr }) as { id: number } | null;
   if (!r || db.query(SORT.sent).get({ part, run: r.id })) return null;
@@ -137,11 +156,13 @@ export function sortedRun(db: Database, part: number, pr: number): { run: number
 }
 
 // TaskPartDto.comments of one part. me: the user slug of the settings.
-export function partComments(db: Database, part: { id: number; pr: number | null }, me: string | null): TaskPartDto["comments"] {
-  if (part.pr === null) return null;
-  const pr = part.pr;
-  const live = liveTaskPart(db, pr);
-  if (!live?.main || live.part !== part.id) return null;
+export function partComments(db: Database, part: { id: number }, me: string | null): TaskPartDto["comments"] {
+  const prs = partPrs(db, part.id);
+  return prs.length ? prs.map((p) => prComments(db, part.id, p, me)) : null;
+}
+
+function prComments(db: Database, part: number, at: PartPr, me: string | null): PartCommentsDto {
+  const { pr, project, repo, prId } = at;
   const author = (db.query(SORT.role).get({ pr }) as { my_role: string } | null)?.my_role === "AUTHOR";
   type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
   const rows = (db.query(SORT.turns).all({ pr }) as Row[]).map((m) => ({
@@ -151,7 +172,7 @@ export function partComments(db: Database, part: { id: number; pr: number | null
   }));
   const turn = [...byThread(rows).values()].filter((t) => threadTurn(t, me, author) === "your").length;
   const accepted = [...currentDrafts(db, pr).values()].filter((d) => d.status === "accepted").length;
-  const s = sortedRun(db, part.id, pr);
+  const s = sortedRun(db, part, pr);
   const sorted = s && {
     run: s.run,
     groups: groupsOf(s.threads.map((t) => ({ ...t, group: t.payload.group ?? null }))).map((g) => ({
@@ -175,7 +196,7 @@ export function partComments(db: Database, part: { id: number; pr: number | null
       }),
     })),
   };
-  return { turn, sorted, accepted };
+  return { pr, project, repo, prId, turn, sorted, accepted };
 }
 
 // ps6-ps7-plan.md section 3: the refusal of a part route that needs the main PR of a live task part.
