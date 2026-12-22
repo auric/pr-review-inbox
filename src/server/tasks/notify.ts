@@ -2,16 +2,22 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Task notifications (docs/plans/review-v2/spec.md section 6.13): needs_you for a new wait or a stop by the restart recovery, part_ready
-// for each part head that waits for its PR, and spec_approved for each head of the spec part that colleagues approved. One tab claims each
+// for each part head that waits for its PR, needs_you for a new part wait (section 6.25.7), and spec_approved for each head of the spec part that colleagues approved. One tab claims each
 // event, as src/web/notify.ts.
 import type { Database } from "bun:sqlite";
-import type { ClaimedTaskEvent } from "../../shared/dto";
+import type { ClaimedTaskEvent, PartWaitKind, TaskRowDto } from "../../shared/dto";
 import { type PartKind, RUN_CANCELLED, type TaskEventKind } from "../../shared/task";
 import { rowStatus } from "../../shared/task-status";
-import { RESTART_REF, rowDto, type TaskRow, taskRow } from "./tasks";
+import { baseCheckOf, partsPlan, RESTART_REF, rowDto, type TaskRow, taskRow } from "./tasks";
 
 const SQL = {
-  last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' ORDER BY id DESC LIMIT 1",
+  last: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref NOT LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
+  lastPr: "SELECT ref FROM task_event WHERE task = $task AND kind = 'needs_you' AND ref LIKE 'pr|%' ORDER BY id DESC LIMIT 1",
+  // The parts that hold a reason or a step that waits or runs, so partWait gives them no wait.
+  busy: `SELECT p.id FROM task_part p WHERE p.task = $task AND (p.blocked_json IS NOT NULL
+    OR EXISTS (SELECT 1 FROM task_step s WHERE s.part = p.id AND s.state IN ('waiting', 'running')))`,
+  linked: `SELECT p.task FROM task_part p JOIN json_each($prs) j ON j.value = p.pr
+    UNION SELECT p.task FROM task_pr x JOIN json_each($prs) j ON j.value = x.pr JOIN task_part p ON p.id = x.part`,
   insert: "INSERT INTO task_event (task, kind, ref, created_at) VALUES ($task, $kind, $ref, $now) ON CONFLICT DO NOTHING",
   // One statement, so two concurrent claims never return the same event.
   claim: "UPDATE task_event SET claimed_at = $now WHERE claimed_at IS NULL RETURNING id, task, kind, ref, created_at",
@@ -41,19 +47,51 @@ const readyRef = (p: Ready) => `${p.id}@${p.head ?? ""}`;
 // The spec part of a task that colleagues approved, with the head of its PR, the ref of spec_approved.
 const approvedSpec = (db: Database, id: number) => db.query(SQL.spec).get({ task: id }) as { head: string | null } | null;
 
-// The wait of each task at its last check, per database. null: the task did not wait.
-const seen = new WeakMap<Database, Map<number, string | null>>();
+// The wait of each task at its last check, per database. null: the task did not wait. prs: the part waits of the task by their keys.
+const seen = new WeakMap<Database, { waits: Map<number, string | null>; prs: Map<number, string[]> }>();
 
-// The wait of the task, or null. A Stop of the user or a cancelled run is no wait to notify. A part that waits for its PR gives
-// part_ready instead.
+const lastRef = (db: Database, sql: string, task: number) => {
+  const last = db.query(sql).get({ task }) as { ref: string } | null;
+  return last && last.ref.slice(0, last.ref.lastIndexOf("@"));
+};
+
+const PR = "pr|";
+// The base check of this app run finds these waits (tasks.ts lowerHowOf, baseCheckOf).
+const CHECKED: ReadonlySet<string> = new Set<PartWaitKind>(["lower", "asked"]);
+
+// spec.md section 6.25.7: the part waits that the row status names, without those that part_ready tells of. No count is in a key.
+function prWaits(row: TaskRowDto): { keys: string[]; text: string } | null {
+  if (row.closedAt !== null || row.blocked !== null || (row.state !== "implementing" && row.state !== "ready")) return null;
+  if (row.progress.planReady) return null;
+  const waits = row.progress.waits.filter((w) => w.kind !== "open-pr");
+  return {
+    keys: waits.map((w) => `${w.part}:${w.kind}${w.head ? `:${w.head}` : ""}`).sort(),
+    text: waits.length ? rowStatus({ ...row, progress: { ...row.progress, waits } }).text : "",
+  };
+}
+
+// The keys of the part waits after this check, with the last keys of each part that this check cannot judge.
+function prKeys(db: Database, id: number, keys: string[], last: string[]): string[] {
+  const part = (k: string) => Number(k.slice(0, k.indexOf(":")));
+  const open = new Set((db.query(SQL.busy).all({ task: id }) as { id: number }[]).map((p) => p.id));
+  // After a restart, the base check did not run yet.
+  if (!baseCheckOf(db, id)) for (const k of last) if (CHECKED.has(k.split(":")[1] as string)) open.add(part(k));
+  return [...last.filter((k) => open.has(part(k))), ...keys.filter((k) => !open.has(part(k)))].sort();
+}
+
+// The tasks of the parts with one of these PRs.
+export const linkedTasks = (db: Database, prs: number[]): number[] =>
+  (db.query(SQL.linked).all({ prs: JSON.stringify(prs) }) as { task: number }[]).map((r) => r.task);
+
+// The wait of the task that is no part wait, or null. A Stop of the user or a cancelled run is no wait to notify.
 function waitOf(db: Database, id: number): { wait: string; text: string } | null {
   const t = taskRow(db, id);
   if (!t) return null;
-  const row = rowDto(db, t);
+  const row = rowDto(db, t, null);
   const s = rowStatus(row);
   if (!s.needsYou || row.closedAt !== null) return null;
   if (row.state === "stopped" && (row.blocked === null || row.blocked.text === RUN_CANCELLED)) return null;
-  if (row.state === "implementing" && row.blocked === null && row.progress.ready) return null;
+  if (row.progress.waits.length && prWaits(row)) return null;
   // spec.md section 6.25.7: the steps of the reasons that wait in part rows. A wait without them keeps the old form.
   const queued = (db.query(SQL.waits).all({ task: id }) as { step: number | null }[]).map((r) => r.step ?? "");
   const wait = `${row.state}|${s.text}|${row.blocked?.step ?? ""}|${row.progress.part}${queued.length ? `|${queued.join(",")}` : ""}`;
@@ -80,9 +118,16 @@ const insert = (db: Database, task: number, kind: TaskEventKind, ref: string, no
 // Adds a needs_you event for each task of ids that starts a new wait, a part_ready event for each new head of a part that waits for its
 // PR, and one spec_approved event for each head of the spec PR. true: an event went in, so the caller broadcasts "events".
 // The ref of needs_you: the wait, "@", and the time. An equal wait after the task moved on gets a new row.
-export function noteTaskWaits(db: Database, ids: Iterable<number>, now: number): boolean {
-  const m = seen.get(db) ?? new Map<number, string | null>();
-  seen.set(db, m);
+// prs: the user slug and the tasks that the loop works on. Without them, the check notes no part wait.
+export function noteTaskWaits(
+  db: Database,
+  ids: Iterable<number>,
+  now: number,
+  prs?: { me: string | null; on?: (task: number) => boolean },
+): boolean {
+  const s = seen.get(db) ?? { waits: new Map(), prs: new Map() };
+  seen.set(db, s);
+  const m = s.waits;
   let added = false;
   for (const id of ids) {
     const t = taskRow(db, id);
@@ -91,11 +136,16 @@ export function noteTaskWaits(db: Database, ids: Iterable<number>, now: number):
       const spec = approvedSpec(db, id);
       if (spec && insert(db, id, "spec_approved", spec.head ?? "", now)) added = true;
     }
-    if (!m.has(id)) {
-      // After a restart, the newest event gives the last wait, so a wait that goes on does not notify again.
-      const last = db.query(SQL.last).get({ task: id }) as { ref: string } | null;
-      m.set(id, last ? last.ref.slice(0, last.ref.lastIndexOf("@")) : null);
+    // The loop works on the part of a task without a parts plan also between two steps.
+    const pr = t && prs && (partsPlan(t) || !prs.on?.(id)) ? prWaits(rowDto(db, t, prs.me)) : null;
+    if (pr) {
+      const last = s.prs.get(id) ?? lastRef(db, SQL.lastPr, id)?.slice(PR.length).split(",") ?? [];
+      const keys = prKeys(db, id, pr.keys, last);
+      s.prs.set(id, keys);
+      if (keys.some((k) => !last.includes(k)) && insert(db, id, "needs_you", `${PR}${keys.join(",")}@${now}`, now)) added = true;
     }
+    // After a restart, the newest event gives the last wait, so a wait that goes on does not notify again.
+    if (!m.has(id)) m.set(id, lastRef(db, SQL.last, id));
     const w = waitOf(db, id)?.wait ?? null;
     const last = m.get(id) ?? null;
     if (w === last) continue;
@@ -111,24 +161,25 @@ export function noteTaskWaits(db: Database, ids: Iterable<number>, now: number):
 type EventRow = { id: number; task: number; kind: TaskEventKind; ref: string; created_at: number };
 
 // The text of an event that still holds at claim time, or null.
-function eventText(db: Database, t: TaskRow, r: EventRow): string | null {
+function eventText(db: Database, t: TaskRow, r: EventRow, me: string | null): string | null {
   if (t.closed_at !== null) return null;
   if (r.kind === "spec_approved") return approvedSpec(db, t.id) ? specApprovedText(t.key) : null;
   if (r.kind === "part_ready") {
     const p = (db.query(SQL.ready).all({ task: t.id }) as Ready[]).find((x) => readyRef(x) === r.ref);
-    return p ? readyText(t.key, p, rowDto(db, t).progress.parts) : null;
+    return p ? readyText(t.key, p, rowDto(db, t, me).progress.parts) : null;
   }
   if (r.ref.startsWith(`${RESTART_REF}@`)) return t.state === "stopped" ? RESTART_TEXT : null;
+  if (r.ref.startsWith(PR)) return prWaits(rowDto(db, t, me))?.text || null;
   return waitOf(db, t.id)?.text ?? null;
 }
 
 // An event whose fact no longer holds at claim time, or of a removed task, stays claimed and gives no notification.
-export function claimTaskEvents(db: Database, now: number): ClaimedTaskEvent[] {
+export function claimTaskEvents(db: Database, now: number, me: string | null): ClaimedTaskEvent[] {
   const rows = db.query(SQL.claim).all({ now }) as EventRow[];
   const out: ClaimedTaskEvent[] = [];
   for (const r of rows.sort((a, b) => a.id - b.id)) {
     const t = taskRow(db, r.task);
-    const text = t && eventText(db, t, r);
+    const text = t && eventText(db, t, r, me);
     if (t && text) out.push({ id: r.id, task: r.task, kind: r.kind, createdAt: r.created_at, key: t.key, title: t.title, text });
   }
   return out;

@@ -28,6 +28,11 @@ describe("live event keys", () => {
     expect(await stale(changedFilters({ prs: [1] }))).toEqual(['["prs"]', '["pr",1]', '["brief",1]']);
   });
 
+  test("a PR event refetches the task list, because its rows show the comments and the build of the PR", () => {
+    expect(changedFilters({ prs: [1] }).filter((f) => f.queryKey?.[0] === "tasks")).toHaveLength(1);
+    expect(changedFilters({ prs: [1], tasks: [2] }).filter((f) => f.queryKey?.[0] === "tasks")).toHaveLength(1);
+  });
+
   test("a PR event refetches a diff index that asks for the code", async () => {
     expect(await stale(changedFilters({ prs: [1] }), { fetch: true })).toContain('["pr",1,"diff"]');
   });

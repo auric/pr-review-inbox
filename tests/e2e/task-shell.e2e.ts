@@ -234,6 +234,12 @@ test("Commands Claude may run: the warnings, the plan picks, an allow request wi
   await expect(plan.getByRole("textbox", { name: "Reason for bun run gen *" })).toHaveValue(SPEC.testing.allow[0]?.reason as string);
   await expect(plan.locator("[data-allow-row='node scripts/seed.js']")).toContainText("This pattern lets Claude run any code.");
   await plan.getByRole("checkbox", { name: "Allow node scripts/seed.js" }).uncheck();
+  // spec.md section 6.12: the unticked pattern stays unticked after a look at another view.
+  await page.locator("#nav-archive").click();
+  await expect(plan).toHaveCount(0);
+  await page.locator("#nav-tasks").click();
+  await expect(plan.getByRole("checkbox", { name: "Allow bun run gen *" })).toBeChecked();
+  await expect(plan.getByRole("checkbox", { name: "Allow node scripts/seed.js" })).not.toBeChecked();
   await taskPrefix(page);
   await page.getByRole("checkbox", { name: "I understand" }).check();
   // The approval shows the first-use warning. Cancel sends nothing and gives the focus back to the primary button.
@@ -512,8 +518,11 @@ test("a repair run proposes a command change; Approve saves it, and the gate run
   await expect(status(page)).toHaveText(`${redBefore} Claude found no fix.`, { timeout: 180_000 });
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator("[data-task-item]", { hasText: "Find a fix" })).toHaveCount(1);
-  await expect(primary(page)).toHaveText("Let Claude find a fix");
-  await primary(page).click();
+  // A repair run ended, so Continue names the fix run, and the next repair run starts from More.
+  await expect(primary(page)).toHaveText("Continue: fix the checks");
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: a check is red");
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Let Claude find a fix" }).click();
   await expect(status(page)).toHaveText("Needs you: Claude proposes a command change.", { timeout: 180_000 });
   const form = page.getByRole("form", { name: /proposes a command change\.$/ });
   await expect(form.locator('[data-argv="added"]')).toHaveText(["added: --bail"]);

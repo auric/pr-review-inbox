@@ -79,7 +79,7 @@ Limits on the plan screen:
 | Open PRs at once | 1 to 20 | How many pull requests of the task can be open. Claude proposes a number with its reason. |
 | Parts that build at once | 1 to 3, default 2 | How many sub-tasks Claude builds at the same time. 1 builds one sub-task after the other. |
 
-"Ask Claude again" in More writes the plan again with your text. The approval pushes nothing.
+"Ask Claude again" beside "Approve the plan" writes the plan again with your text. The approval pushes nothing.
 
 ![The plan screen of a task with sub-tasks: a done sub-task, and three sub-tasks with their start, the reason of Claude, and the branch](../screenshots/task-subtasks-plan.webp)
 

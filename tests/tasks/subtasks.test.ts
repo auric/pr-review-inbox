@@ -669,4 +669,30 @@ describe('"Ask Claude again" (spec.md sections 6.20.4 and 6.20.12)', () => {
     },
     SLOW,
   );
+
+  test(
+    "plan-again takes the plan of each size, also an old approved plan that waits for a spec PR",
+    async () => {
+      const h = await setup();
+      const c = await h.create({ subtasks: false });
+      let t = await h.settle(c.body.id);
+      for (const [size, approved] of [
+        ["small", false],
+        ["medium", false],
+        ["large", false],
+        ["large", true],
+      ] as const) {
+        h.db
+          .query("UPDATE task SET size = $size, docs_json = json_set(docs_json, '$.approved', json($approved)) WHERE id = $id")
+          .run({ id: t.id, size, approved: String(approved) });
+        const r = await h.json<TaskDto & ApiError>(`/api/tasks/${t.id}/plan-again`, {
+          body: { version: t.version, text: `Again ${size}.` },
+        });
+        expect([size, approved, r.status, r.body.docs]).toEqual([size, approved, 202, null]);
+        t = await h.settle(t.id);
+        expect([t.state, t.plan?.approved]).toEqual(["spec_draft", false]);
+      }
+    },
+    SLOW,
+  );
 });

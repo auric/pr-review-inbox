@@ -1190,7 +1190,8 @@ export function createLoop(opts: LoopOptions) {
   const changed = (id: number) => {
     live.broadcast("changed", { tasks: [id] });
     const db = settings.db();
-    if (db && noteTaskWaits(db, [id], now())) live.broadcast("events", { count: 1 });
+    if (db && noteTaskWaits(db, [id], now(), { me: settings.config()?.userSlug ?? null, on: (t) => drivers.has(t) }))
+      live.broadcast("events", { count: 1 });
     if (db) rearm(db, id);
   };
   const dto = (db: Database, id: number) => taskDto(db, taskRow(db, id) as TaskRow);

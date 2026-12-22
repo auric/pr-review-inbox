@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // The server needs it for the task notifications (src/server/tasks/notify.ts), so it is shared.
-import type { TaskRowDto, TaskStepDto } from "./dto";
+import type { BuildDto, PartCommentsDto, PartWait, PartWaitKind, TaskPartDto, TaskPrDto, TaskRowDto, TaskStepDto } from "./dto";
+import { plural } from "./outcome";
 
 // ps5-plan.md D4: what the open step row of a part does. The DTO has no stored value for it, so it follows from the step kind and item.
 // null: no build work, such as the interview, the plan, a push, or a PR.
@@ -54,6 +55,103 @@ export function phaseRow<T extends Pick<TaskStepDto, "kind" | "state" | "part">>
   return rows.find((s) => s.kind !== "update") ?? rows[0] ?? null;
 }
 
+// ---------- The wait of a part with a PR (spec.md section 6.12, the part wait table) ----------
+
+// The facts of one part. The Task view takes them from TaskPartDto, and the server from its rows (tasks.ts partWaits).
+export type PartFacts = Pick<TaskPartDto, "id" | "ord" | "kind" | "state" | "adopted" | "head" | "pushed" | "prState" | "bases"> & {
+  // The part holds a reason, or a step of it waits or runs.
+  busy: boolean;
+  // The lower part merged, and a base check told how.
+  lower: boolean;
+  // The PR rows of the part (TaskDto.prs).
+  prs: readonly Pick<TaskPrDto, "id" | "role" | "state" | "remotePr" | "pointer" | "head" | "pushed">[];
+  // Claude asked for the newest base (TaskDto.needsBase).
+  asked: boolean;
+  comments: readonly SortFacts[] | null;
+  build: Pick<BuildDto, "state" | "head"> | null;
+};
+
+type SortFacts = Pick<PartCommentsDto, "turn" | "accepted"> & { sorted: { groups: readonly unknown[] } | null };
+
+// build-record.md section 15.2, state Waiting: the PRs that "Sort the comments" sorts, submodules first.
+export const unsorted = <T extends SortFacts>(comments: readonly T[]): T[] =>
+  comments.filter((c) => c.turn > 0 && !c.sorted?.groups.length);
+// build-record.md section 15.6: the sums over the PRs of a part. turn: only of the PRs that wait for a sort.
+export const commentSums = (comments: readonly SortFacts[]) => ({
+  accepted: comments.reduce((n, c) => n + c.accepted, 0),
+  groups: comments.reduce((n, c) => n + (c.sorted?.groups.length ?? 0), 0),
+  turn: unsorted(comments).reduce((n, c) => n + c.turn, 0),
+});
+
+// The PR rows that did not open, and the merged submodule PR whose parent still points at the task branch commit. One row is no list.
+export const failedPrs = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T[] =>
+  rows.length > 1 ? rows.filter((r) => r.state === "failed" && r.remotePr === null) : [];
+export const pointerRow = <T extends PartFacts["prs"][number]>(rows: readonly T[]): T | null =>
+  rows.length > 1
+    ? (rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null)
+    : null;
+
+export const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
+// A commit of an added repository moves no head of the main repository, so each row with a live PR counts.
+const unpushed = (p: Pick<PartFacts, "head" | "pushed" | "prs">) =>
+  ahead(p) || (p.prs.length > 1 && p.prs.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined"));
+
+// The first match of the table. The Task view shows its main button from the same result, so the row never contradicts it.
+export function partWait(p: PartFacts): PartWait | null {
+  const wait = (kind: PartWaitKind, n: number | null = null, head: string | null = null): PartWait => ({ part: p.id, kind, n, head });
+  if (p.busy || p.state === "planned" || p.state === "implementing" || p.state === "merged" || p.state === "abandoned") return null;
+  if (p.state === "declined" || p.prState === "DECLINED") return wait(p.kind === "spec" ? "spec-declined" : "declined");
+  if (p.adopted || p.prState === "MERGED") return null;
+  if (p.lower) return wait("lower");
+  const failed = failedPrs(p.prs);
+  if (failed.length) return wait("open-failed", failed.length);
+  if (pointerRow(p.prs)) return wait("pointer");
+  if (p.bases.some((b) => b.changed)) return wait("base");
+  if (p.state === "self_reviewed") return wait("open-pr");
+  // The server reports the old conflict until the push of the update, so the push comes first.
+  if (p.bases.some((b) => b.conflicted) && !unpushed(p)) return wait("conflicts");
+  if (p.asked && p.bases.some((b) => b.newCommits > 0)) return wait("asked");
+  if (unpushed(p)) return wait("push");
+  const c = commentSums(p.comments ?? []);
+  if (c.accepted) return wait("replies", c.accepted);
+  if (c.groups) return wait("sorted", c.groups);
+  if (c.turn) return wait("comments", c.turn);
+  if (p.kind !== "spec" && p.build?.state === "failed") return wait("build", null, p.build.head);
+  if (p.state === "changes_requested") return wait("changes");
+  return null;
+}
+
+// The waits of the parts in the order of the default focus: a part that is ready for its PR click, a part whose lower part merged, then
+// the part order.
+export function partWaits(parts: readonly PartFacts[]): PartWait[] {
+  const rank = (p: PartFacts, w: PartWait) => (w.kind === "lower" ? 1 : p.state === "self_reviewed" ? 0 : 2);
+  return parts
+    .flatMap((p) => {
+      const w = partWait(p);
+      return w ? [{ w, rank: rank(p, w), ord: p.ord }] : [];
+    })
+    .sort((a, b) => a.rank - b.rank || a.ord - b.ord)
+    .map((x) => x.w);
+}
+
+const PART_NEEDS: Record<PartWaitKind, (n: number) => string> = {
+  declined: () => "the PR was declined",
+  "spec-declined": () => "the spec PR is declined",
+  lower: () => "move a part to its new base",
+  "open-failed": (n) => (n === 1 ? "a PR did not open" : `${n} PRs did not open`),
+  pointer: () => "point at the merged submodule",
+  base: () => "update from the base branch",
+  "open-pr": () => "push and open the PR",
+  conflicts: () => "conflicts with the base branch",
+  asked: () => "update from the base branch",
+  push: () => "push the new commits",
+  replies: (n) => `${plural(n, "reply", "replies")} to post`,
+  sorted: (n) => plural(n, "comment group"),
+  comments: (n) => plural(n, "comment"),
+  build: () => "the PR build failed",
+  changes: () => "a reviewer asks for changes",
+};
+
 // spec.md section 6.12, Inbox: the status in the meta line of a Tasks row.
 const NEEDS: Record<NonNullable<TaskRowDto["blocked"]>["kind"], string> = {
   question: "Needs you: a question",
@@ -87,6 +185,7 @@ function buildingText(p: TaskRowDto["progress"]): string {
 // part-session.md section 9.4: a "<kind>/<cause>" key with its own status. Other causes take the status of their kind.
 const CAUSE_NEEDS: Partial<Record<string, string>> = {
   "error/restart": "Needs you: the app restarted",
+  "question/red_before": "Needs you: a check is red",
   "red/check_env": "Needs you: a check cannot run on this computer",
   "red/check_time": "Needs you: a check reached its time limit",
   // spec-pr-path.md SP-4.
@@ -109,6 +208,10 @@ export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
       needsYou: r.blocked.kind !== "slot" && !armed,
     };
   }
+  if (p.planReady && r.state !== "spec_draft") return { text: "Needs you: approve the changed plan", needsYou: true };
+  const [first, ...rest] = p.waits;
+  if (first)
+    return { text: `Needs you: ${PART_NEEDS[first.kind](first.n ?? 0)}${rest.length ? `, and ${rest.length} more` : ""}`, needsYou: true };
   // ps5-plan.md D6: held lives in the part rows only.
   if (p.held > 0) return { text: "On hold", needsYou: false };
   if (r.state === "interview") return { text: "Reading the task", needsYou: false };
@@ -116,17 +219,15 @@ export function rowStatus(r: TaskRowDto): { text: string; needsYou: boolean } {
   if (r.state === "spec_draft")
     return p.planReady ? { text: "Needs you: approve the plan", needsYou: true } : { text: "Writing the plan", needsYou: false };
   if (r.state === "implementing") {
-    if (p.ready) return { text: "Needs you: push and open the PR", needsYou: true };
     // spec-pr-path.md section 3.3: the code parts wait for the spec PR. "Start without approval" starts one before.
     if (!p.building.length) {
       if (p.spec === "planned" || p.spec === "implementing") return { text: "Working on the plan", needsYou: false };
       if (p.spec === "pr_open" || p.spec === "changes_requested") return { text: "Waiting for a review of the plan", needsYou: false };
-      if (p.spec === "declined") return { text: "Needs you: the spec PR is declined", needsYou: true };
     }
     return { text: buildingText(p), needsYou: false };
   }
   // task-builder-v2.md section 11.1: a merged task ends only when its checklist is done or waived.
   if (r.state === "ready" && p.merged && p.checklist > 0) return { text: "Needs you: finish your checklist", needsYou: true };
-  if (r.state === "ready") return { text: p.merged ? "Merged" : "Waiting for review", needsYou: false };
+  if (r.state === "ready") return { text: p.merged ? "Merged" : p.working ? "Working on the PR" : "Waiting for review", needsYou: false };
   return { text: "Waiting for colleagues", needsYou: false };
 }

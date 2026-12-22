@@ -194,6 +194,7 @@ test("a red build of a task PR: paste the log, a cause outside the code changes 
   await setBuilds(pushed, [{ key: "app", state: "FAILED", name: "app build", url: BUILD_URL }]);
   await control("state", {});
   await expect(status(page)).toHaveText("The build of your PR failed: app build.", { timeout: 60_000 });
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: the PR build failed");
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText(/^Let \S+ fix the build$/);
 

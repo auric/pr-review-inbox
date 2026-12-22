@@ -2403,8 +2403,29 @@ export type TaskStepDto = {
   endedAt: number | null;
 };
 
+// The wait of one part (spec.md section 6.12, the part wait table; shared/task-status.ts partWait).
+export type PartWaitKind =
+  | "declined"
+  | "spec-declined"
+  | "lower"
+  | "open-failed"
+  | "pointer"
+  | "base"
+  | "open-pr"
+  | "conflicts"
+  | "asked"
+  | "push"
+  | "replies"
+  | "sorted"
+  | "comments"
+  | "build"
+  | "changes";
+// part: the task_part ID. n: the count of open-failed, replies, sorted, and comments. head: the commit of a failed build.
+export type PartWait = { part: number; kind: PartWaitKind; n: number | null; head: string | null };
+
 // GET /api/tasks. A row of the Tasks view. progress: the facts of the status line (spec.md section 6.12, Inbox). part: the ordinal of
-// the first code part that did not merge, 0 before the build. ready: that part or the spec part waits for its PR. merged: every PR of the
+// the first code part that did not merge, 0 before the build. waits: the parts that wait for the
+// user, first the one that the Task view shows. working: a step of a part waits or runs. merged: every PR of the
 // task merged. building: the ordinals of the code parts in their build, in order. Several parts can build at the same time (spec.md
 // section 6.20.6). checklist: the open steps outside Claude (task-builder-v2.md section 5.2). spec: the state of the spec part
 // (spec-pr-path.md section 3.3), null without one.
@@ -2431,7 +2452,8 @@ export type TaskRowDto = {
     checking: boolean;
     part: number;
     parts: number;
-    ready: boolean;
+    waits: PartWait[];
+    working: boolean;
     merged: boolean;
     building: number[];
     held: number;

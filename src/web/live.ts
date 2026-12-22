@@ -21,8 +21,11 @@ export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: 
   if (tasks.length) out.push({ queryKey: ["tasks"] }, ...tasks.map((id) => ({ queryKey: ["task", id] })));
   // A task run event is a log update, so it leaves the PR list as it is.
   if (tasks.length && !prs.length && !runs.length) out.push({ queryKey: ["prs"] });
-  // TaskPartDto.comments reads the reply runs and drafts of a task PR, and their events name only the PR.
-  if (prs.length) out.push({ queryKey: ["task"], predicate: (q) => q.queryKey.length === 2 });
+  // TaskPartDto.comments and TaskRowDto.progress.waits read the reply runs, drafts, and builds of a task PR. Their events name only the PR.
+  if (prs.length) {
+    out.push({ queryKey: ["task"], predicate: (q) => q.queryKey.length === 2 });
+    if (!tasks.length) out.push({ queryKey: ["tasks"] });
+  }
   for (const id of prs)
     out.push(
       {

@@ -102,6 +102,7 @@ import {
   taskProfileId,
   taskSettings,
 } from "../../shared/task";
+import { type PartFacts, partWaits } from "../../shared/task-status";
 import { NoCloneLink } from "../bitbucket/errors";
 import type { ForgeProvider } from "../bitbucket/provider";
 import { JiraRefusedError } from "../context/jira";
@@ -109,7 +110,7 @@ import { FAILED as JIRA_FAILED, LIST_CHANGED } from "../context/routes";
 import { ContextError, type ContextSource, type JiraTransition } from "../context/source";
 import { readLinked, writeFetch } from "../context/task-fetch";
 import { type TaskFileOptions, taskFileContext, taskIssue } from "../context/task-file";
-import { buildOf } from "../inbox/builds";
+import { BUILD_COLUMNS, buildOf, type RawBuild, toBuild } from "../inbox/builds";
 import { followKey } from "../inbox/queries";
 import type { Live } from "../live";
 import { log } from "../log";
@@ -206,6 +207,7 @@ import {
   subtaskDtos,
   subtaskRows,
 } from "./subtasks";
+import { partComments } from "./task-pr";
 import { firstFree, pathBlock, remoteBranches } from "./worktree";
 
 type TaskSizeInput = z.infer<typeof taskSizeInput>;
@@ -652,9 +654,19 @@ const Q = {
   ciRow: `SELECT id, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
     AND json_extract(detail_json, '$.instruct.purpose') = 'ci' ORDER BY id DESC LIMIT 1`,
   lowerPr: "SELECT state, source_head FROM pull_request WHERE id = $id",
-  codeParts: `SELECT p.ord, p.state, pr.state AS pr_state FROM task_part p LEFT JOIN pull_request pr ON pr.id = p.pr
-    WHERE p.task = $id AND p.kind <> 'spec' ORDER BY p.ord`,
-  specPart: "SELECT state FROM task_part WHERE task = $id AND kind = 'spec'",
+  // The parts of the listed tasks (rowDtos). One pass over the open steps serves every part, because task_step has no index by part.
+  rowParts: `SELECT p.*, pr.state AS pr_state, pr.source_head, ${BUILD_COLUMNS},
+      EXISTS (SELECT 1 FROM comment c WHERE c.pr = p.pr)
+        OR EXISTS (SELECT 1 FROM task_pr x JOIN comment c ON c.pr = x.pr WHERE x.part = p.id) AS talks,
+      EXISTS (SELECT 1 FROM task_pr x WHERE x.part = p.id) AS multi,
+      EXISTS (SELECT 1 FROM task_repo r WHERE r.task = p.task AND r.base_changed = 1) AS picked,
+      EXISTS (SELECT 1 FROM pr_merge_result m WHERE m.pr = p.pr AND m.merge_result IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM task_pr x JOIN pr_merge_result m ON m.pr = x.pr WHERE x.part = p.id AND m.merge_result IS NOT NULL) AS clash,
+      p.id IN (SELECT part FROM task_step WHERE state IN ('waiting', 'running') AND part IS NOT NULL) AS working
+    FROM task_part p LEFT JOIN pull_request pr ON pr.id = p.pr LEFT JOIN pr_build pb ON pb.pr = p.pr
+    WHERE p.task IN (SELECT value FROM json_each($ids)) ORDER BY p.task, p.ord`,
+  rowChecklist: `SELECT task, COUNT(*) AS n FROM task_external WHERE state = 'open' AND task IN (SELECT value FROM json_each($ids))
+    GROUP BY task`,
   questions: "SELECT * FROM task_question WHERE task = $id ORDER BY round, ord, id",
   // cut_json can hold a large snapshot while a step runs, and no view needs it.
   steps: `SELECT id, part, ord, kind, run, state, attempt, item, detail_json, started_at, ended_at FROM task_step WHERE task = $id
@@ -1006,7 +1018,6 @@ const WAIT = {
   set: "UPDATE task_part SET blocked_json = $b WHERE id = $id AND task = $task AND blocked_json IS NULL",
   count: `SELECT COUNT(*) AS n FROM task_part WHERE task = $task AND blocked_json IS NOT NULL
     AND json_extract(blocked_json, '$.kind') IS NOT 'held'`,
-  held: "SELECT COUNT(*) AS n FROM task_part WHERE task = $task AND json_extract(blocked_json, '$.kind') = 'held'",
   stepPart: "SELECT part FROM task_step WHERE id = $id",
   // ps4-plan.md section 2.7: arm or disarm the first reason and each waiting row of kind usage.
   armTask: `UPDATE task SET blocked_json = iif(json_extract(blocked_json, '$.kind') = 'usage', json_set(blocked_json, '$.armed',
@@ -1259,42 +1270,107 @@ export function commandFindOf(
   };
 }
 
-export const rowDto = (db: Database, t: TaskRow): TaskRowDto => {
-  const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
-  const code = db.query(Q.codeParts).all({ id: t.id }) as { ord: number; state: PartState; pr_state: string | null }[];
-  const merged = (p: (typeof code)[number]) => p.state === "merged" || p.pr_state === "MERGED";
-  const open = code.find((p) => !merged(p) && p.state !== "abandoned");
-  const docs = docsOf(t);
-  const checking = t.state === "spec_draft" && checkWaits(docs?.check);
-  const spec = (db.query(Q.specPart).get({ id: t.id }) as { state: PartState } | null)?.state ?? null;
-  return {
-    progress: {
-      planReady: t.state === "spec_draft" && docs !== null && !docs.approved && !checking,
-      checking,
-      part: open?.ord ?? 0,
-      parts: code.length,
-      ready: open?.state === "self_reviewed" || spec === "self_reviewed",
-      merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
-      building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
-      held: (db.query(WAIT.held).get({ task: t.id }) as { n: number }).n,
-      checklist: externalDtos(db, t.id).filter((x) => x.state === "open").length,
-      spec,
-    },
-    id: t.id,
-    project: t.project,
-    repo: t.repo,
-    key: t.key,
-    title: t.title,
-    state: t.state,
-    size: t.size,
-    blocked: b?.success ? b.data : null,
-    queued: waitingOf(db, t.id),
-    version: t.version,
-    updatedAt: t.updated_at,
-    closedAt: t.closed_at,
-    closedFrom: t.closed_from,
+// A part row with its PR facts. talks: a PR of the part has a comment. multi: the part has a task_pr row. picked: a base of the task
+// changed. clash: a PR of the part has a stored merge result. working: a step of the part waits or runs.
+type RowPart = PartRow &
+  RawBuild & {
+    task: number;
+    pr_state: string | null;
+    source_head: string | null;
+    talks: number;
+    multi: number;
+    picked: number;
+    clash: number;
+    working: number;
   };
-};
+
+// The facts of the part waits (spec.md section 6.12). me: the user slug. The query says which facts a part can have, so only such a part
+// reads its comments, bases, and PR rows. on: the loop works on the task now, also between two steps.
+function waitFacts(db: Database, t: TaskRow, all: RowPart[], me: string | null, on: boolean): PartFacts[] {
+  if (t.closed_at !== null || (t.state !== "implementing" && t.state !== "ready")) return [];
+  const many = partsPlan(t);
+  const code = all.filter((p) => p.kind !== "spec");
+  // Without a parts plan, the task has the wait of the part that its view shows (web model.ts currentPart).
+  const current = code.find((p) => p.state !== "merged" && p.state !== "abandoned" && p.state !== "declined");
+  const last = code.at(-1);
+  const one = last?.pr_state === "DECLINED" ? last : current;
+  const list = many ? all : one ? [one] : [];
+  const moves = baseCheckOf(db, t.id)?.moves ?? [];
+  return list.map((p): PartFacts => {
+    const built = BUILT_PARTS.has(p.state);
+    const shown = many ? p : (last as RowPart);
+    const moved = moves.some((m) => m.part === p.id && m.newCommits > 0);
+    return {
+      id: p.id,
+      ord: p.ord,
+      kind: p.kind,
+      state: p.state,
+      adopted: p.adopted === 1,
+      head: p.head,
+      pushed: p.pushed,
+      prState: p.pr_state,
+      bases: built && (p.picked || p.clash || moved) ? partBases(db, t, p) : [],
+      busy: p.blocked_json !== null || p.working === 1 || (on && !many),
+      lower: many && built && lowerHowOf(db, p.id) !== null && lowerOf(db, t, p, all) !== null,
+      prs: p.multi ? prRows(db, t, p) : [],
+      asked: moved && needsBaseOf(stepDtos(db, t.id)) !== null,
+      comments: built && p.talks ? partComments(db, p, me) : null,
+      build: toBuild(shown, shown.source_head),
+    };
+  });
+}
+
+// The rows of the Tasks view. One query reads the parts of every task. on: the loop works on a task now.
+export function rowDtos(
+  db: Database,
+  list: readonly TaskRow[],
+  me: string | null,
+  on: (task: number) => boolean = () => false,
+): TaskRowDto[] {
+  const ids = { ids: JSON.stringify(list.map((t) => t.id)) };
+  const parts = Map.groupBy(db.query(Q.rowParts).all(ids) as RowPart[], (p) => p.task);
+  const open = new Map((db.query(Q.rowChecklist).all(ids) as { task: number; n: number }[]).map((r) => [r.task, r.n]));
+  return list.map((t) => {
+    const all = parts.get(t.id) ?? [];
+    const b = t.blocked_json === null ? null : taskBlocked.safeParse(JSON.parse(t.blocked_json));
+    const code = all.filter((p) => p.kind !== "spec");
+    const merged = (p: RowPart) => p.state === "merged" || p.pr_state === "MERGED";
+    const docs = docsOf(t);
+    const checking = t.state === "spec_draft" && checkWaits(docs?.check);
+    const builds = t.state === "implementing" || t.state === "ready";
+    const reasons = all.map((p) => parseBlocked(p.blocked_json)?.kind).filter((k) => k !== undefined);
+    return {
+      progress: {
+        planReady: t.state === "spec_draft" ? docs !== null && !checking : builds && addingOf(docs) !== null,
+        checking,
+        part: code.find((p) => !merged(p) && p.state !== "abandoned")?.ord ?? 0,
+        parts: code.length,
+        waits: partWaits(waitFacts(db, t, all, me, on(t.id))),
+        working: all.some((p) => p.working === 1) || on(t.id),
+        merged: code.length > 0 && code.every((p) => merged(p) || p.state === "abandoned"),
+        building: code.filter((p) => p.state === "implementing").map((p) => p.ord),
+        held: reasons.filter((k) => k === "held").length,
+        checklist: open.get(t.id) ?? 0,
+        spec: all.find((p) => p.kind === "spec")?.state ?? null,
+      },
+      id: t.id,
+      project: t.project,
+      repo: t.repo,
+      key: t.key,
+      title: t.title,
+      state: t.state,
+      size: t.size,
+      blocked: b?.success ? b.data : null,
+      queued: reasons.filter((k) => k !== "held").length,
+      version: t.version,
+      updatedAt: t.updated_at,
+      closedAt: t.closed_at,
+      closedFrom: t.closed_from,
+    };
+  });
+}
+export const rowDto = (db: Database, t: TaskRow, me: string | null, on?: (task: number) => boolean) =>
+  rowDtos(db, [t], me, on)[0] as TaskRowDto;
 
 // The commands of the plan screen in run order (task-builder-v2.md section 6.2): by kind, the saved ones of the repository before the
 // new proposals. A proposal with the argv of a saved command is the same command, so it shows once. unused: a saved command that the plan
@@ -1871,6 +1947,22 @@ const questionDto = (db: Database, q: FullQuestionRow): TaskQuestionDto => ({
   answeredAt: q.answered_at,
 });
 
+// The newest steps of a task, newest first.
+const stepDtos = (db: Database, task: number) =>
+  (db.query(Q.steps).all({ id: task }) as StepRow[]).map((s) => ({
+    id: s.id,
+    part: s.part,
+    ord: s.ord,
+    kind: s.kind,
+    run: s.run,
+    state: s.state,
+    attempt: s.attempt,
+    item: s.item,
+    detail: (({ made: _, madeNew: __, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
+    startedAt: s.started_at,
+    endedAt: s.ended_at,
+  }));
+
 export function taskDto(db: Database, t: TaskRow): TaskDto {
   const partRows = db.query(Q.parts).all({ id: t.id }) as PartRow[];
   const asks = db.query(Q.questions).all({ id: t.id }) as FullQuestionRow[];
@@ -1917,19 +2009,7 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
     };
   });
   const docs = docsOf(t);
-  const steps = (db.query(Q.steps).all({ id: t.id }) as StepRow[]).map((s) => ({
-    id: s.id,
-    part: s.part,
-    ord: s.ord,
-    kind: s.kind,
-    run: s.run,
-    state: s.state,
-    attempt: s.attempt,
-    item: s.item,
-    detail: (({ made: _, madeNew: __, ...d }) => d)(stepDetail.parse(JSON.parse(s.detail_json))),
-    startedAt: s.started_at,
-    endedAt: s.ended_at,
-  }));
+  const steps = stepDtos(db, t.id);
   const current = currentPart(db, t);
   const repo = repoSettings(db, t.project, t.repo);
   const commands = taskCommands(db, t.id);
@@ -1939,7 +2019,8 @@ export function taskDto(db: Database, t: TaskRow): TaskDto {
   // fix-setup-checks.md section 7: the command changes of the repair row of the reason command, each with its stale check now.
   const proposals = b?.kind === "command" && b.step ? (steps.find((s) => s.id === b.step)?.detail.proposals ?? []) : [];
   return {
-    ...rowDto(db, t),
+    // The routes set progress again with the user slug and the loop, as they set the comments of the parts.
+    ...rowDto(db, t, null),
     originPr: t.origin_pr,
     profile: t.profile,
     workflow: pinOf(t.workflow_json)?.name ?? null,
@@ -3878,8 +3959,8 @@ export function createTaskService(opts: TaskServiceOptions) {
       const t = taskRow(db, id);
       return t && taskDto(db, t);
     },
-    list(db: Database, state: "open" | "all"): TaskRowDto[] {
-      return (db.query(Q.list).all({ all: state === "all" ? 1 : 0 }) as TaskRow[]).map((t) => rowDto(db, t));
+    list(db: Database, state: "open" | "all", me: string | null, on: (task: number) => boolean): TaskRowDto[] {
+      return rowDtos(db, db.query(Q.list).all({ all: state === "all" ? 1 : 0 }) as TaskRow[], me, on);
     },
   };
 }

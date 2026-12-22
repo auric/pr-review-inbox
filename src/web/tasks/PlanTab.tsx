@@ -8,7 +8,7 @@
 // PlanParts is the Plan tab: the contracts and risks, the plan check, and the app checks (section 6.22.9), then the parts with their state
 // in plain words, the tasks with check marks, and the lines against the limit.
 import { Check, Circle, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,10 +34,10 @@ import type { PrRef } from "../lib/route";
 import { STALE_LABEL, staleWhy } from "../pr/describe";
 import { useSettings } from "../shell/data";
 import { AllowEditor, type ShellAsk, ShellDialog, useShellNames } from "./AllowEditor";
-import { type AllowDraft, allowDraftProblem, planAllow, planModeText, toAllowDraft } from "./allow";
+import { allowDraftProblem, planAllow, planModeText } from "./allow";
 import { BaseField, BranchSection } from "./BranchSection";
 import { CommandsEditor } from "./CommandsEditor";
-import { type CommandDraft, draftProblem, draftsToCommands, planNotes, splitArgv, toDraft } from "./commands";
+import { type CommandDraft, draftProblem, draftsToCommands, planNotes, splitArgv } from "./commands";
 import { useBranchCheck } from "./data";
 import { loadTaskDraft, saveTaskDraft } from "./drafts";
 import {
@@ -78,6 +78,7 @@ import {
   startLabel,
   trackedKeys,
 } from "./model";
+import { keepPlanForm, loadPlanForm, type PlanForm } from "./plan-form";
 
 export const PLAN_FORM = "task-plan";
 type PlanReview = (typeof PLAN_REVIEWS)[number];
@@ -113,6 +114,21 @@ const sameCommand = (a: TaskCommand, b: TaskCommand) =>
 // The branch picks per task. A base change writes the plan again, and this screen comes back with the picks.
 const branchPicks = new Map<number, BranchPick>();
 
+// The form of the approval, kept while the user looks at another task or PR (plan-form.ts). set merges its change into the newest form,
+// so two changes in one event both stay.
+function usePlanForm(t: TaskDto): [PlanForm, (change: (f: PlanForm) => Partial<PlanForm>) => void] {
+  const [form, setForm] = useState(() => loadPlanForm(t));
+  const newest = useRef(form);
+  return [
+    form,
+    (change) => {
+      newest.current = { ...newest.current, ...change(newest.current) };
+      keepPlanForm(t, newest.current);
+      setForm(newest.current);
+    },
+  ];
+}
+
 export function PlanApproval(props: {
   t: TaskDto;
   runner: string;
@@ -138,25 +154,14 @@ export function PlanApproval(props: {
   const others = otherChecksLine(t);
   const several = showRepos(t);
   const sub = t.subtasks !== null;
-  const [starts, setStarts] = useState<StartPick[]>(() => firstStarts(t));
-  const [track, setTrack] = useState<Record<string, number>>({});
-  const [maxOpen, setMaxOpen] = useState(String(plan?.maxOpen?.value ?? 3));
-  const [builds, setBuilds] = useState(String(t.settings.buildsAtOnce ?? BUILDS_AT_ONCE_DEFAULT));
+  const [form, set] = usePlanForm(t);
+  const { starts, track, maxOpen, builds, picked, drafts, allowPicked, allowDrafts, warned, review } = form;
   const pickless = (t.subtasks ?? []).find((x) => x.category !== "done" && openPrs(x).length > 1 && track[x.key] === undefined);
   const hold = sub ? (pickless ? `Pick the PR that the app tracks for ${pickless.key}.` : startCycle(starts, livePlan(t))) : null;
   const onHold = props.onHold;
   useEffect(() => onHold?.(hold), [hold, onHold]);
-  // task-builder-v2.md section 6.1: a saved command that the plan does not keep starts unticked.
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(plan?.commands.filter((c) => !c.unused).map((c) => c.id) ?? []));
-  const [drafts, setDrafts] = useState<CommandDraft[]>(() => plan?.commands.map(toDraft) ?? []);
-  // spec.md section 6.21.3: the proposals start ticked, as the commands do. A saved pattern stays in the list.
-  const [allowPicked, setAllowPicked] = useState<ReadonlySet<string>>(() => new Set(plan?.allow.map((a) => a.id) ?? []));
-  const [allowDrafts, setAllowDrafts] = useState<AllowDraft[]>(() => plan?.allow.map(toAllowDraft) ?? []);
   const [ask, setAsk] = useState<ShellAsk | null>(null);
-  const [warned, setWarned] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // spec-pr-path.md section 2: the stored pick, else the self review.
-  const [review, setReview] = useState<PlanReview>(t.settings.planReview ?? "self");
   const settings = useSettings();
   const prefixes = settings.data?.taskBranchPrefixes;
   // null: no pick yet, so the first chip.
@@ -170,13 +175,12 @@ export function PlanApproval(props: {
   const check = useBranchCheck(t.id, prefix !== null && prefixProblem(prefix) === null ? prefix : null);
   if (!plan) return null;
   const size = t.size ?? plan.proposed;
-  const toggle = (id: string, on: boolean) =>
-    setPicked((s) => {
-      const n = new Set(s);
-      if (on) n.add(id);
-      else n.delete(id);
-      return n;
-    });
+  const ticked = (s: ReadonlySet<string>, id: string, on: boolean) => {
+    const n = new Set(s);
+    if (on) n.add(id);
+    else n.delete(id);
+    return n;
+  };
   const picks = drafts.filter((c) => picked.has(c.id));
   const saved = new Set(plan.commands.filter((c) => c.saved).map((c) => c.id));
   const local = new Map(plan.commands.map((c) => [c.id, { argv0: c.argv[0] as string, local: c.local }]));
@@ -184,13 +188,6 @@ export function PlanApproval(props: {
   // find-commands.md section 2.7: each saved row that is not ticked stays in the defaults only.
   const notes = planNotes(drafts, picked, saved, unused, runner);
   const allowSaved = new Set(plan.allow.filter((a) => a.saved).map((a) => a.id));
-  const togglePattern = (id: string, on: boolean) =>
-    setAllowPicked((s) => {
-      const n = new Set(s);
-      if (on) n.add(id);
-      else n.delete(id);
-      return n;
-    });
   return (
     <form
       id={PLAN_FORM}
@@ -252,10 +249,10 @@ export function PlanApproval(props: {
           maxOpen={maxOpen}
           builds={builds}
           hold={hold}
-          onStarts={setStarts}
-          onTrack={(key, pr) => setTrack((x) => ({ ...x, [key]: pr }))}
-          onMaxOpen={setMaxOpen}
-          onBuilds={setBuilds}
+          onStarts={(starts) => set(() => ({ starts }))}
+          onTrack={(key, pr) => set((f) => ({ track: { ...f.track, [key]: pr } }))}
+          onMaxOpen={(maxOpen) => set(() => ({ maxOpen }))}
+          onBuilds={(builds) => set(() => ({ builds }))}
           onMove={props.onMove}
         />
       )}
@@ -314,7 +311,7 @@ export function PlanApproval(props: {
                   checked={review === value}
                   disabled={props.busy}
                   className="m-0 mt-[3px] size-4 accent-foreground"
-                  onChange={() => setReview(value)}
+                  onChange={() => set(() => ({ review: value }))}
                 />
                 <span className="text-sm">{text}</span>
               </label>
@@ -360,9 +357,9 @@ export function PlanApproval(props: {
         <CommandsEditor
           idPrefix="plan-cmd"
           drafts={drafts}
-          onChange={(next) => setDrafts(next)}
+          onChange={(next) => set(() => ({ drafts: next }))}
           picked={picked}
-          onPick={toggle}
+          onPick={(id, on) => set((f) => ({ picked: ticked(f.picked, id, on) }))}
           saved={saved}
           local={local}
           notes={notes}
@@ -386,9 +383,9 @@ export function PlanApproval(props: {
         <AllowEditor
           idPrefix="plan-allow"
           drafts={allowDrafts}
-          onChange={(next) => setAllowDrafts(next)}
+          onChange={(next) => set(() => ({ allowDrafts: next }))}
           picked={allowPicked}
-          onPick={togglePattern}
+          onPick={(id, on) => set((f) => ({ allowPicked: ticked(f.allowPicked, id, on) }))}
           saved={allowSaved}
           newPrefix="new-u"
         />
@@ -410,7 +407,7 @@ export function PlanApproval(props: {
                 type="checkbox"
                 checked={warned}
                 className="m-0 size-4 accent-foreground"
-                onChange={(e) => setWarned(e.target.checked)}
+                onChange={(e) => set(() => ({ warned: e.target.checked }))}
               />
               I understand
             </label>
@@ -437,10 +434,7 @@ export function AddApproval(props: {
   onHold?: (reason: string | null) => void;
 }) {
   const { t } = props;
-  const [starts, setStarts] = useState<StartPick[]>(() => firstStarts(t));
-  const [track, setTrack] = useState<Record<string, number>>({});
-  const [maxOpen, setMaxOpen] = useState(String(t.settings.maxOpen ?? t.plan?.maxOpen?.value ?? 3));
-  const [builds, setBuilds] = useState(String(t.settings.buildsAtOnce ?? BUILDS_AT_ONCE_DEFAULT));
+  const [{ starts, track, maxOpen, builds }, set] = usePlanForm(t);
   const [problem, setProblem] = useState<string | null>(null);
   const keys = new Set((t.subtasks ?? []).filter((s) => s.added !== null && s.removed === null && !s.parts.length).map((s) => s.key));
   const pickless = (t.subtasks ?? []).find((x) => keys.has(x.key) && openPrs(x).length > 1 && track[x.key] === undefined);
@@ -486,10 +480,10 @@ export function AddApproval(props: {
         hold={hold}
         only={keys}
         outside={outside}
-        onStarts={setStarts}
-        onTrack={(key, pr) => setTrack((x) => ({ ...x, [key]: pr }))}
-        onMaxOpen={setMaxOpen}
-        onBuilds={setBuilds}
+        onStarts={(starts) => set(() => ({ starts }))}
+        onTrack={(key, pr) => set((f) => ({ track: { ...f.track, [key]: pr } }))}
+        onMaxOpen={(maxOpen) => set(() => ({ maxOpen }))}
+        onBuilds={(builds) => set(() => ({ builds }))}
       />
       {problem && (
         <p role="alert" className="m-0 text-sm text-destructive">

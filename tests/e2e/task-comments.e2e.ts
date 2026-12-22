@@ -221,6 +221,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   // 2. The reviewer adds two threads. The row offers "Sort the comments" (AC-B398).
   await taskPrComments(THREADS);
   await expect(status(page)).toHaveText("2 comments on the PR wait for you.", { timeout: 60_000 });
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comments");
   await expect(primary(page)).toHaveCount(1);
   await expect(primary(page)).toHaveText("Sort the comments");
 
@@ -228,6 +229,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   // decision. Each comment shows its verdict word and the state of its proof.
   await primary(page).click();
   await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(groups(page)).toHaveCount(2);
   await expect(groups(page).first()).toContainText("Agreed, I change the title.");
   await expect(groups(page).first().locator("[data-verdict]")).toHaveText("Valid");
@@ -410,10 +412,12 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await taskPrComments([{ id: SAME, text: LIB_ASK }], "lib");
   await taskPrComments([{ id: SAME, text: APP_ASK }], "app");
   await expect(status(page)).toHaveText(`1 comment on ${LIB} and 1 comment on ${MAIN} wait for you.`, { timeout: 60_000 });
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comments");
 
   // 3. One click sorts both PRs. Each PR has its own heading, the submodule first.
   await primary(page).click();
   await expect(status(page)).toHaveText("2 groups to fix.", { timeout: 120_000 });
+  await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(page.locator("[data-comment-groups]").getByRole("heading", { level: 3 })).toHaveText([
     `Sorted comments of ${LIB}`,
     `Sorted comments of ${MAIN}`,

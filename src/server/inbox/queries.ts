@@ -234,13 +234,13 @@ const toCheckpoint = (k: RawCheckpoint): CheckpointDto => ({
 type TaskLineStatus = Pick<NonNullable<PrRow["taskLine"]>, "status" | "needsYou" | "parts">;
 
 // PrRow.taskLine. byTask: the status of each task, so one list reads each task once.
-function taskLineOf(db: Database, pr: number, byTask: Map<number, TaskLineStatus>): PrRow["taskLine"] {
+function taskLineOf(db: Database, pr: number, me: string | null, byTask: Map<number, TaskLineStatus>): PrRow["taskLine"] {
   const live = liveTaskPart(db, pr);
   if (!live) return null;
   let s = byTask.get(live.task);
   if (!s) {
     // liveTaskPart joins the task row, so it exists.
-    const row = rowDto(db, taskRow(db, live.task) as TaskRow);
+    const row = rowDto(db, taskRow(db, live.task) as TaskRow, me);
     const st = rowStatus(row);
     s = { status: st.text, needsYou: st.needsYou, parts: row.progress.parts };
     byTask.set(live.task, s);
@@ -317,7 +317,7 @@ function selectRows(db: Database, me: string, sql: Scope, id: number | null): Pr
       turnsOf(msgs.get(r.id) ?? [], me, r.my_role === "AUTHOR"),
       (tasks.get(r.id) ?? []).map(({ key, source, url }) => ({ key, source, url })),
       staleCount(drafts.get(r.id) ?? [], msgs.get(r.id) ?? []),
-      taskLineOf(db, r.id, byTask),
+      taskLineOf(db, r.id, me, byTask),
     ),
   );
 }

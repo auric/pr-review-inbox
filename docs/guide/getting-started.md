@@ -119,7 +119,7 @@ The app notifies you once in these cases:
 - A review, a re-review, or an Explain run ends. The notification names the pull request and the result, such as "review done, 3 findings" or "review failed (the reason)". A run that you cancel gives no notification. A click on the notification of a finished review opens its findings.
 - A Judge comments run ends with all its steps. You get one notification for the whole run, such as "comments judged, 3 fixes are ready, 2 need your decision". When you cancel the run, you get none. A click opens the panel on the verdicts.
 - The build of your own pull request fails or passes.
-- A Jira task needs you, for example for a question or red tests.
+- A Jira task needs you, for example for a question, red tests, a failed build, or comments on its pull request. The same reason notifies you once.
 - A task part is ready for its pull request.
 - The next app start stops a task that the app left in the middle of a step, for example after a crash.
 

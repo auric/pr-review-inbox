@@ -248,7 +248,7 @@ Results (2026-12-05, Windows 11, git 2.56.0.windows.1, Bun 1.4.4): items 1 to 8 
 
 - A button on `red/setup`, `red/setup_time`, `red/check_env`, `red/check_time`, `red/checks`, and `question/red_before`. It is the resume option `repair` with the part. There is no auto start (decision Q3).
 - The route refuses with 409 while a driver works, when the reason has no check step, and at the cap. The cap is REPAIR_MAX = 3 repair rows per part after the restart mark, counted from the rows. At the cap, the button hides and the text says "Change the commands in Settings, Commands."
-- `question/red_before`: "Let Claude find a fix" becomes the main button. Continue moves to More and keeps its behavior. The reason text drops "Continue lets Claude try to fix it."
+- `question/red_before`: "Let Claude find a fix" becomes the main button. Continue moves to More and keeps its behavior. After a repair run of the part ended, "Continue: fix the checks" is the main button, and "Let Claude find a fix" moves to More (UX audit of 2026-12-22, finding 9). The reason text drops "Continue lets Claude try to fix it."
 
 ### 5.4 Proposal checks (app code, before the reason)
 
@@ -422,7 +422,7 @@ As built: machine.ts proposalMachine, with the events APPROVE (guard same), DISC
 
 ## 7. UI
 
-- Reason row (model.ts:1058-1081): "Let Claude find a fix" goes in More for `red/setup`, `red/setup_time`, `red/check_env`, and `red/checks`. It is the main button for `question/red_before`. It hides at the cap.
+- Reason row (model.ts:1058-1081): "Let Claude find a fix" goes in More for `red/setup`, `red/setup_time`, `red/check_env`, and `red/checks`. It is the main button for `question/red_before` until a repair run of the part ended (section 5.3). It hides at the cap.
 - Proposal panel (new CommandProposal.tsx, modeled on AllowAsk.tsx):
   - One row per proposal: the command name and kind; "Old" and "New" argv in monospace with removed items struck through and added items marked; the time limit old and new; the "Sets NAME=value" lines; "Claude says: <why>"; and "This changes the command for every task of <repo>."
   - Approve and Discard per row, with no default. "Continue" stays disabled until every row has a choice.

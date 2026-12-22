@@ -64,6 +64,7 @@ import {
   fixThreads,
   gitNote,
   goneBase,
+  keepsFocus,
   listText,
   NO_MERGE,
   noteEditable,
@@ -107,6 +108,7 @@ import {
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
 import { OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
+import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
 import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
@@ -121,6 +123,7 @@ const LIMIT_FORM = "task-limit-form";
 export type TaskApi = { step: (d: 1 | -1) => void; primary: () => void; layer: (target: EventTarget | null) => Layer; close: () => void };
 
 type Tab = "questions" | "attachments" | "spec" | "plan" | "log" | "diff";
+const OPEN_DIALOG = '[data-slot="dialog-content"]:not([data-closed])';
 // The base picker of "Pick a base branch" (spec.md section 6.16.7).
 const PICK_BASE = "task-pick-base";
 // The form of Questions.tsx. The header primary "Send answers" submits it.
@@ -272,6 +275,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         // task-commands.md R8: the commands that "Also save it for new tasks" kept in the task only.
         const note = (dto as TaskDto & { defaultsNote?: string }).defaultsNote;
         if (note) toast.add({ title: "Saved for this task.", description: note });
+        if (a.kind === "plan") dropPlanForm(t.id);
         if (a.kind === "commands" && a.defaults) qc.invalidateQueries({ queryKey: ["task-settings", t.project, t.repo] });
         after?.(dto);
       },
@@ -459,7 +463,10 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   };
 
   const run = (kind: ActionKind, target = part, pr?: number) => {
-    if (subs && target && ["start-now", "wait-merge", "drop", "push", "move", "push-move", "tell", "tracker-move"].includes(kind))
+    if (
+      target &&
+      (kind === "tell" || (subs && ["start-now", "wait-merge", "drop", "push", "move", "push-move", "tracker-move"].includes(kind)))
+    )
       return partAction(kind, target);
     // The actions that send at once, such as Continue, its options, Hold, and Push (model.ts sendOf).
     // A red check reason has its own "Run the checks again", which sends no part (task-commands.md section 3.5).
@@ -649,9 +656,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
     focusAfter.current = mark;
     const a = document.activeElement;
     const inside = !a || a === document.body || !!root.current?.contains(a);
-    // A user who types in the Tell box keeps the focus there.
-    const typing = !!a?.closest("[data-tell]");
-    if (inside && !typing && !prOpen)
+    if (inside && !keepsFocus(a) && !document.querySelector(OPEN_DIALOG) && !prOpen)
       (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
   }, [mark, prOpen, focusId]);
 
@@ -870,6 +875,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
         {(primary || view.more.length > 0) && (
           <div className="flex flex-wrap items-center gap-2">
             {primary && button(primary)}
+            {view.second && (
+              <Button variant="outline" disabled={busy} onClick={() => view.second && run(view.second.kind)}>
+                {view.second.label}
+              </Button>
+            )}
             {view.more.length > 0 && (
               <DropdownMenu modal={false}>
                 <Hint label="More actions">
@@ -1035,7 +1045,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
             <SpecDocs
               t={t}
               editing={editing}
-              editable={t.state === "spec_draft" && !!t.plan && !t.plan.approved && !view.running}
+              editable={t.state === "spec_draft" && !!t.plan && !view.running}
               busy={busy}
               error={editing ? errorText : null}
               onEdit={setEditing}
@@ -1139,7 +1149,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
 });
 
 // The content of the current step (spec.md section 6.12: "then the content of the current step").
-function Content(props: {
+export function Content(props: {
   t: TaskDto;
   runner: string;
   screen: ReturnType<typeof taskView>["screen"];
@@ -1258,6 +1268,7 @@ function Content(props: {
     if (t.plan?.adding)
       return (
         <AddApproval
+          key={planFormKey(t)}
           t={t}
           runner={runner}
           tracker={props.tracker}
@@ -1265,7 +1276,8 @@ function Content(props: {
           onHold={props.onHold}
         />
       );
-    if (!t.plan || t.plan.approved) return null;
+    // An approved plan on this screen waits for its second approval (spec-pr-path.md section 4.8).
+    if (!t.plan) return null;
     // spec.md section 6.1: only the line rule sets large, and a new limit can lift it.
     const limit =
       t.plan.minimum !== "large" ? null : props.limitOpen ? (
@@ -1280,7 +1292,7 @@ function Content(props: {
         {/* A disabled fieldset disables every control of the plan form inside it. */}
         <fieldset disabled={props.running} className="m-0 min-w-0 border-0 p-0">
           <PlanApproval
-            key={[...t.plan.commands.map((c) => c.id), ...t.plan.allow.map((a) => `${a.id}=${a.pattern}`)].join(",")}
+            key={planFormKey(t)}
             t={t}
             runner={runner}
             busy={busy}

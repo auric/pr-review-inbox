@@ -4,6 +4,7 @@
 // docs/plans/review-v2/spec.md sections 6.12 and 7.1 (WP-B5, AC-UX1, AC-UX3, AC-UX9): one test per state row of the Task view table for
 // small tasks, the status line of a Tasks row, and the plain-word helpers. WP-MR3 adds the rows of several repositories (section 6.16).
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { noMergeText } from "../../src/server/tasks/pointer";
@@ -48,6 +49,7 @@ import {
   branchNote,
   checkLine,
   defaultFocus,
+  defaultTask,
   elapsed,
   type FileChoice,
   fileChoiceState,
@@ -60,6 +62,7 @@ import {
   goneBase,
   groupChoice,
   inTask,
+  keepsFocus,
   listText,
   logRows,
   NO_MERGE,
@@ -133,6 +136,14 @@ import {
 } from "../../src/web/tasks/model";
 import { answersOf, changedPicks, QuestionsForm } from "../../src/web/tasks/Questions";
 import { TellClaude } from "../../src/web/tasks/TellClaude";
+
+// src/web/api.ts reads the session token when it loads, so the Task view loads under this stub. The test files share one global object.
+const g = globalThis as { document?: unknown };
+const stub = g.document === undefined;
+if (stub) g.document = { querySelector: () => null };
+const { Content } = await import("../../src/web/tasks/TaskView");
+const { PLAN_FORM } = await import("../../src/web/tasks/PlanTab");
+if (stub) delete g.document;
 
 console.log(`tasks-model.test.ts imported from ${Bun.resolveSync("../../src/web/tasks/model", import.meta.dir)}`);
 
@@ -230,7 +241,8 @@ function task(o: Partial<TaskDto> = {}): TaskDto {
       checking: false,
       part: 0,
       parts: 0,
-      ready: false,
+      waits: [],
+      working: false,
       merged: false,
       building: [],
       held: 0,
@@ -362,6 +374,23 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
     });
   });
 
+  test("Ask Claude again stands beside Approve the plan for each size, for an old approved plan, and for a task with sub-tasks", () => {
+    const again = { kind: "ask-again" as const, label: "Ask Claude again" };
+    const at = (o: Partial<TaskDto>) =>
+      task({ state: "spec_draft", size: "small", plan: PLAN, estimate: ESTIMATE, docs: { plan: "# Plan", version: 1 }, ...o });
+    for (const size of ["small", "medium", "large"] as const) {
+      expect([size, view(at({ size })).second]).toEqual([size, again]);
+      // The plan waits for a spec PR (spec-pr-path.md section 4.8).
+      expect([size, view(at({ size, plan: { ...PLAN, approved: true } })).second]).toEqual([size, again]);
+    }
+    const sub = subtaskView(at({ subtasks: [] }), null, SUB_OPTS);
+    expect([sub.primary?.kind, sub.second]).toEqual(["approve", again]);
+    // The server refuses while no plan is ready, while the plan check waits, and after the approval.
+    expect(view(at({ plan: null })).second).toBeUndefined();
+    expect(view(at({ plan: { ...PLAN, check: { state: "pending" } as never } })).second).toBeUndefined();
+    expect(view(building()).second).toBeUndefined();
+  });
+
   test("spec.md section 6.1: a minimum of large hides Change size; a lower minimum shows it", () => {
     const t = task({
       state: "spec_draft",
@@ -385,6 +414,37 @@ describe("the Task view table (spec.md section 6.12, small rows)", () => {
       expect(v.status).not.toContain("cannot open");
       expect(v.needsYou).toBe(true);
     }
+  });
+
+  test("spec-pr-path.md section 4.8: the plan screen of that old plan has the form that Approve the plan sends", () => {
+    const t = task({ state: "spec_draft", size: "large", plan: { ...PLAN, approved: true }, estimate: ESTIMATE });
+    const none = () => {};
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(Content, {
+          t,
+          runner: R,
+          screen: view(t).screen,
+          running: false,
+          busy: false,
+          limitOpen: false,
+          limit: "",
+          onLimit: none,
+          onSend: none,
+          onBase: async () => {},
+          onRun: none,
+          onPr: none,
+          part: null,
+          tracker: "Tracker",
+          onMove: none,
+          onHold: none,
+          onRunLog: none,
+        }),
+      ),
+    );
+    expect(html).toContain(`<form id="${PLAN_FORM}"`);
   });
 
   test("implementing, running: the step sentence names Claude and your change, with Hold", () => {
@@ -1502,7 +1562,8 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     checking: false,
     part: 0,
     parts: 0,
-    ready: false,
+    waits: [],
+    working: false,
     merged: false,
     building: [],
     held: 0,
@@ -1513,6 +1574,9 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
 
   test("one meta line per state", () => {
     expect(rowStatus(row({ state: "interview" }))).toEqual({ text: "Reading the task", needsYou: false });
+    expect(rowStatus(row({ state: "implementing", blocked: { kind: "question", cause: "red_before", step: 1, text: "x" } })).text).toBe(
+      "Needs you: a check is red",
+    );
     expect(rowStatus(row({ state: "interview", blocked: { kind: "question", step: 1, text: "x" } })).text).toBe(
       "Needs you: answer the questions",
     );
@@ -1525,9 +1589,14 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
       "Building part 1 of 4",
     );
     expect(rowStatus(row({ state: "implementing" })).text).toBe("Building");
-    expect(rowStatus(row({ state: "implementing", progress: progress({ part: 1, parts: 1, ready: true }) })).text).toBe(
-      "Needs you: push and open the PR",
-    );
+    expect(
+      rowStatus(
+        row({
+          state: "implementing",
+          progress: progress({ part: 1, parts: 1, waits: [{ part: 1, kind: "open-pr", n: null, head: null }] }),
+        }),
+      ).text,
+    ).toBe("Needs you: push and open the PR");
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "red", step: 1, text: "x" } })).text).toBe("Needs you: tests stay red");
     expect(rowStatus(row({ state: "implementing", blocked: { kind: "slot", step: 1, text: "x" } }))).toEqual({
       text: "Waiting for a free run slot",
@@ -1543,6 +1612,29 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     expect(rowStatus(row({ state: "ready", progress: progress({ merged: false, checklist: 2 }) })).text).toBe("Waiting for review");
     expect(rowStatus(row({ state: "stopped" })).text).toBe("Stopped");
     expect(rowStatus(row({ state: "done", closedAt: NOW })).text).toBe("Closed");
+  });
+
+  test("the default task stays on screen when another task moves to the top, and the next default applies after it closes", () => {
+    const list = (...ids: number[]) => ids.map((id) => row({ id, state: "ready" }));
+    expect(defaultTask(list(2, 1), null)).toBe(2);
+    expect(defaultTask(list(1, 2), 2)).toBe(2);
+    expect(defaultTask([...list(1, 3), row({ id: 2, state: "done", closedAt: NOW })], 2)).toBe(1);
+    expect(defaultTask(list(3, 1), 2)).toBe(3);
+    expect(defaultTask([row({ id: 2, state: "done", closedAt: NOW })], null)).toBe(2);
+    expect(defaultTask([], 2)).toBeNull();
+  });
+
+  test("keepsFocus: a field, a dialog, and the run log keep the focus; a button of the view and the page do not", () => {
+    // closest() of an element whose own selector and ancestors match these selectors.
+    const at = (...matches: string[]) => ({
+      closest: (list: string) => (list.split(", ").some((s) => matches.includes(s)) ? ({} as Element) : null),
+    });
+    const field = '[contenteditable]:not([contenteditable="false"])';
+    for (const s of ["input", "textarea", "select", field, '[role="dialog"]', "dialog", "#run-log", "[data-tell]"])
+      expect([s, keepsFocus(at(s))]).toEqual([s, true]);
+    expect(keepsFocus(at("button"))).toBe(false);
+    expect(keepsFocus(at("body"))).toBe(false);
+    expect(keepsFocus(null)).toBe(false);
   });
 
   test("AC-B241: the row names every part in its build, not only the first open part", () => {
@@ -2256,6 +2348,14 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       "ABC-13 (2 of 2) has new commits that are not on the server yet.",
       { kind: "push", label: "Push to feature/ABC-13-flush" },
     ]);
+    // build-record.md section 15.6: with several PRs, the replies of each PR go with the push.
+    const on = (pr: number, repo: string) => ({ pr, project: "PROJ", repo, prId: pr, turn: 0, sorted: null, accepted: 1 });
+    const several = { ...pushed, comments: [on(4, "lib"), on(5, "app")] };
+    const post = subtaskView(subTask([p12(), several]), several, SUB_OPTS);
+    expect([post.status, post.primary?.label]).toEqual([
+      "ABC-13 (2 of 2) has new commits that are not on the server yet. 2 replies wait.",
+      "Push and post 2 replies",
+    ]);
     const tracked = subtaskView(subTask([p12(), pushed]), p12(), SUB_OPTS);
     expect([tracked.status, tracked.primary?.kind]).toEqual(["ABC-12 (1 of 2): In review outside the app: PR #41.", "go-pr"]);
     const waits = p14({ start: "stack", after: 12, wait: "Waits for a review of ABC-12." });
@@ -2397,7 +2497,7 @@ describe("the plan of a task with sub-tasks (spec.md sections 6.20.1 and 6.20.5)
     ];
     const t = subTask([], { state: "spec_draft", plan: { ...PLAN, starts }, estimate: { ...ESTIMATE, lines: 600 } });
     expect(subPlanSentence(t)).toBe("The plan is ready: 4 sub-tasks, 2 to build, about 600 changed lines.");
-    expect(subtaskView(t, null, SUB_OPTS).more.map((a) => a.kind)).toEqual(["edit-plan", "ask-again", "tracker-read", "stop"]);
+    expect(subtaskView(t, null, SUB_OPTS).more.map((a) => a.kind)).toEqual(["edit-plan", "tracker-read", "stop"]);
     expect(subtaskCount("ABC-10", t.subtasks ?? [])).toBe("ABC-10 has 4 sub-tasks: 2 open, 1 in progress, 1 done.");
   });
 
@@ -3320,12 +3420,47 @@ describe("ps5-plan.md section 3 and AC-B367: the primary of each REASON_EXITS ke
       repairsOf({ steps: [repairRow(12), repairRow(11, {}, true), repairRow(10, { state: "cancelled", run: null }), repairRow(9)] }, 7),
     ).toBe(2);
     const capped = at([repairRow(12), repairRow(11), repairRow(10)]);
-    expect(capped.primary).toEqual({ kind: "resume", label: "Continue" });
+    expect(capped.primary).toEqual({ kind: "resume", label: "Continue: fix the checks" });
     expect(all(capped).some((a) => a?.kind === "repair")).toBe(false);
     expect(capped.detail).toBe(REPAIR_CAP_LINE);
     const mark = step({ id: 13, kind: "commit", part: 7, item: "restart" });
     expect(at([mark, repairRow(12), repairRow(11), repairRow(10)]).primary).toEqual(fix);
-    expect(at([repairRow(12), repairRow(11), repairRow(10, {}, true)]).primary).toEqual(fix);
+    expect(all(at([repairRow(12), repairRow(11), repairRow(10, {}, true)])).filter((a) => a?.kind === "repair")).toEqual([fix]);
+  });
+
+  test("red_before after a repair run: Continue names the fix run, and Let Claude find a fix moves to More; other reasons keep their buttons", () => {
+    const repairRow = (o: Partial<TaskStepDto> = {}) =>
+      step({
+        id: 12,
+        kind: "fix",
+        part: 7,
+        item: "repair",
+        state: "ok",
+        run: 12,
+        detail: stepDetail.parse({ repair: { from: "question/red_before", step: 4, before: { kind: "question", step: 4, text: "x" } } }),
+        ...o,
+      });
+    const at = (row: TaskStepDto | null, b: Partial<NonNullable<TaskDto["blocked"]>> = {}) =>
+      view(
+        building({
+          blocked: { kind: "question", cause: "red_before", step: 4, text: "Needs you: red before.", ...b } as TaskDto["blocked"],
+          steps: [...(row ? [row] : []), step({ id: 4, kind: "check", part: 7, item: "checks", state: "failed" })],
+        }),
+      );
+    const kinds = (v: TaskView): unknown[] => [v.primary?.label, v.more.map((a) => a.kind)];
+    const first = ["Let Claude find a fix", ["resume", "rerun", "see-why", "stop"]];
+    const after = ["Continue: fix the checks", ["repair", "rerun", "see-why", "stop"]];
+    expect(kinds(at(null))).toEqual(first);
+    expect(kinds(at(repairRow()))).toEqual(after);
+    expect(kinds(at(repairRow({ state: "failed" })))).toEqual(after);
+    // A stop cancelled the waiting row before its run, and a repair run of another part does not count.
+    expect(kinds(at(repairRow({ state: "cancelled", run: null })))).toEqual(first);
+    expect(kinds(at(repairRow({ part: 8 })))).toEqual(first);
+    expect(at(repairRow(), { kind: "red", cause: "checks" }).primary?.label).toBe("Continue");
+    // The proposal of a repair run waits for Approve under its own reason, so its screen stays. seeded("command") covers its button.
+    const proposal = at(repairRow(), { kind: "command", cause: undefined });
+    expect(proposal.more.map((a) => a.kind)).toEqual(seeded("command").more.map((a) => a.kind));
+    expect(proposal.primary?.label).not.toBe("Continue: fix the checks");
   });
 
   test("the Log tab titles a repair row Find a fix, with the cause, the quote, Claude's summary, and the put-back note", () => {
@@ -4128,8 +4263,8 @@ describe("AC-B405: the red-build rows of a task PR", () => {
       screen: "pr",
     });
     expect([v.primary?.kind, v.primary?.part, v.more[0]?.kind, v.needsYou]).toEqual(["fix-build", 7, "go-build", true]);
-    // An adopted part has no PR of the app (the server refuses it), so Go to the build leads.
-    expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the build", more: ["Go to the PR", "Close the task"] });
+    // spec.md section 6.12, part wait c: a PR outside the app waits for its author, not for the user.
+    expect(shape(view(red({ adopted: true })))).toMatchObject({ primary: "Go to the PR", more: ["Close the task"] });
     // New commits that are not on the server come first: the build is of the old head.
     expect(view(red({ head: "d".repeat(40) })).primary?.kind).toBe("push");
     // After a push and before the sync reads the new PR head, the build is of an older commit, which the server refuses.
@@ -4634,7 +4769,8 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
           checking: false,
           part: 0,
           parts: 1,
-          ready: false,
+          waits: [],
+          working: false,
           merged: false,
           building: [],
           held: 0,
@@ -4646,8 +4782,14 @@ describe("the spec part of a spec PR (spec-pr-path.md sections 3.3 and 4.3)", ()
     };
     expect(row("implementing")).toEqual({ text: "Working on the plan", needsYou: false });
     expect(row("pr_open")).toEqual({ text: "Waiting for a review of the plan", needsYou: false });
-    expect(row("declined")).toEqual({ text: "Needs you: the spec PR is declined", needsYou: true });
-    expect(row("self_reviewed", { ready: true })).toEqual({ text: "Needs you: push and open the PR", needsYou: true });
+    expect(row("declined", { waits: [{ part: 1, kind: "spec-declined", n: null, head: null }] })).toEqual({
+      text: "Needs you: the spec PR is declined",
+      needsYou: true,
+    });
+    expect(row("self_reviewed", { waits: [{ part: 1, kind: "open-pr", n: null, head: null }] })).toEqual({
+      text: "Needs you: push and open the PR",
+      needsYou: true,
+    });
     // A code part that started without approval builds.
     expect(row("pr_open", { building: [1] }).text).not.toBe("Waiting for a review of the plan");
     // spec-pr-path.md SP-4: the target changed the parts of the plan.

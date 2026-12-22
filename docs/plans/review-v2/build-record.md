@@ -293,6 +293,8 @@ No new stored state and no migration. The task, part, and phase machines do not 
 
 ### 15.6 The row of the part
 
+Changed on 2026-12-22: the push row now comes before the conflict row, because the server reports the old conflict until the push. The order in spec.md section 6.12 wins.
+
 The order does not change. The first match wins.
 
 | Order | Row | Condition | Primary | Change |

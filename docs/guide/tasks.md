@@ -127,7 +127,9 @@ See [Time limits](tasks-reference.md#commands-that-the-app-runs) for the default
 
 The plan screen also lists the [commands Claude may run](tasks-reference.md#commands-claude-may-run) that the plan proposes.
 
-Edit changes a plan file before the approval. Then approve the plan.
+Edit changes a plan file before the approval. "Ask Claude again" beside "Approve the plan" takes your text, and Claude writes the plan again. Then approve the plan.
+
+The screen keeps your edits, ticks, and typed values while you look at another task or pull request. A new plan of Claude, a page reload, and the approval start it again. A command pattern that you untick does not come back ticked while the plan stays the same.
 
 ### The plan check
 
@@ -269,7 +271,7 @@ Claude can decline to fix a point of its own review. It gives a reason and a pro
 
 ### Let Claude find a fix
 
-When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. It is in More of a failed setup or failed checks. When the failing checks also failed on the part base, it is the main button.
+When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. It is in More of a failed setup or failed checks. When the failing checks also failed on the part base, it is the main button until its run ended. Then the main button is "Continue: fix the checks", which lets Claude change the code.
 
 - Claude reads the output and may run the failing command.
 - It changes no file, because it has no Edit or Write tool.
@@ -278,7 +280,7 @@ When setup or a check fails, "Let Claude find a fix" asks Claude for the cause. 
 - The Log tab shows the run as "Find a fix", with the cause, the quote, and what Claude says.
 - A part gets three of these runs after its last start. Then the button goes, and the task says "Change the commands in More, Commands of this task."
 
-![Let Claude find a fix as the main button, and a Find a fix row with its cause in the Log tab](../screenshots/task-repair.webp)
+![Continue: fix the checks as the main button after a search, and the Find a fix row with its cause in the Log tab](../screenshots/task-repair.webp)
 
 ### Command changes that Claude proposes
 
@@ -341,6 +343,27 @@ In My PRs, the row of a task pull request names the task, the part, and the task
 ![My PRs with the pull request of a task part: the row names the task, the part, and the task status](../screenshots/task-pr-row.webp)
 
 ## After the pull request opened
+
+The task list, the count in the sidebar, and the notification say what waits for you. The task view shows the button for it. The first match counts:
+
+| Row | Meaning |
+|---|---|
+| "Needs you: the PR was declined" | A colleague declined the pull request. |
+| "Needs you: move a part to its new base" | The part below merged. |
+| "Needs you: a PR did not open" | One pull request of several repositories failed. |
+| "Needs you: point at the merged submodule" | A submodule pull request merged. |
+| "Needs you: conflicts with the base branch" | Bitbucket reports conflicts. |
+| "Needs you: update from the base branch" | You picked another base, or Claude asked for the newest base. |
+| "Needs you: push the new commits" | Commits wait for your push. |
+| "Needs you: 2 replies to post" | Accepted replies wait. |
+| "Needs you: 3 comment groups" | The sorted comments wait for your choice. |
+| "Needs you: 3 comments" | Comments wait for you. |
+| "Needs you: the PR build failed" | The build of the newest pushed commit failed. |
+| "Needs you: a reviewer asks for changes" | No other reason waits. |
+| "Working on the PR" | Claude or the app works. |
+| "Waiting for review" | A colleague acts next. |
+
+With several pull requests, the row names the first one that waits, and then "and 1 more". This also works while Claude builds another part.
 
 A commit after the pull request opened stays local until you click "Push to <branch>" or "Push and post N replies". Such commits come from "Tell Claude", the PR comments, or an update.
 

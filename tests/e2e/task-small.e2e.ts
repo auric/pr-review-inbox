@@ -251,6 +251,16 @@ test("a small task: the Build form, questions, plan with the branch and the warn
   await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 3 changed lines.", { timeout: 60_000 });
   await expect(page.locator('[aria-current="step"]')).toHaveText("Plan");
   await expect(primary(page)).toHaveText("Approve the plan");
+  // "Ask Claude again" stands beside it for each size. Cancel closes its form, and the typed text stays for the next open.
+  const again = page.getByRole("button", { name: /^Ask \S+ again$/ });
+  await again.click();
+  await expect(page.locator("#plan-again")).toBeFocused();
+  await page.locator("#plan-again").fill("Use one test file.");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await again.click();
+  await expect(page.locator("#plan-again")).toHaveValue("Use one test file.");
+  await page.locator("#plan-again").fill("");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("radio", { name: /^Small: one PR/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /bun test/ })).toBeChecked();
   await expect(page.getByText("Before the first build in this repository")).toBeVisible();

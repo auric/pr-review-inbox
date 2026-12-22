@@ -59,6 +59,7 @@ import {
   taskResumeInput,
 } from "../../src/shared/dto";
 import { type RunLimits, TASK_NOTE_MAX_BYTES } from "../../src/shared/task";
+import { rowStatus } from "../../src/shared/task-status";
 import { FAKE_TOKEN, FAKE_USER, key, repoWrites, startFakeBitbucket } from "../support/fake-bitbucket";
 import { echoSpec, type FakeScenario, readRecords } from "../support/fake-claude";
 import { attachmentPath, ISSUE_KEY, JIRA_TOKEN, pngOf, startFakeJira } from "../support/fake-jira";
@@ -1256,6 +1257,7 @@ describe("plan (spec.md sections 6.1 and 6.4, AC-B4)", () => {
         .run({ id: t.id });
       const old = await h.get(t.id);
       expect([old.state, old.plan?.approved]).toEqual(["spec_draft", true]);
+      expect(rowStatus(old).text).toBe("Needs you: approve the plan");
       const r = await h.json<TaskConflict>(`/api/tasks/${t.id}/limit`, { body: { version: old.version, lineBudget: 1000 } });
       expect([r.status, r.body.error]).toEqual([409, "The plan is not approved yet."]);
     },
@@ -2243,7 +2245,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
     const c3: B = { kind: "spec_change", step: h.step(p3), text: "Needs you: Claude proposes a change to the spec." };
     expect(holdBlocked(h.db, h.t(), c3)).toBe(true);
     expect([h.first(), ...h.rows()]).toEqual([q1, null, q2, c3]);
-    expect(rowDto(h.db, h.t()).queued).toBe(2);
+    expect(rowDto(h.db, h.t(), null).queued).toBe(2);
     expect(taskDto(h.db, h.t()).parts.map((p) => p.blocked)).toEqual([null, q2, c3]);
 
     // A clear moves the first waiting reason up, by part order.
@@ -2255,7 +2257,7 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
     // setSettings moves the next reason up too.
     setSettings(h.db, h.ref(), { keepOnePr: true }, 6);
     expect([h.first(), ...h.rows()]).toEqual([c3, null, null, null]);
-    expect(rowDto(h.db, h.t()).queued).toBe(0);
+    expect(rowDto(h.db, h.t(), null).queued).toBe(0);
 
     // Stop removes every waiting reason. The stopped task keeps its first reason as before.
     expect(holdBlocked(h.db, h.t(), q2)).toBe(true);
@@ -2265,8 +2267,8 @@ describe("reasons of parts that build at the same time (spec.md section 6.25)", 
 
   test("AC-B241: the task row lists every code part in its build", () => {
     const h = light();
-    expect(rowDto(h.db, h.t()).progress).toMatchObject({ part: 1, parts: 3, building: [1, 2, 3] });
+    expect(rowDto(h.db, h.t(), null).progress).toMatchObject({ part: 1, parts: 3, building: [1, 2, 3] });
     h.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: h.parts[0] });
-    expect(rowDto(h.db, h.t()).progress).toMatchObject({ part: 1, parts: 3, building: [2, 3] });
+    expect(rowDto(h.db, h.t(), null).progress).toMatchObject({ part: 1, parts: 3, building: [2, 3] });
   });
 });

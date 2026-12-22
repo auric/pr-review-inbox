@@ -217,7 +217,7 @@ export function createInboxRoutes(opts: { settings: Settings; sync: SyncEngine; 
       if (!s) return c.json(unconfigured, 409);
       const events = claimEvents(s.db, now());
       if (events.length) live.broadcast("changed", { prs: [...new Set(events.map((e) => e.pr))] });
-      const claimed: Claimed[] = [...events, ...claimTaskEvents(s.db, now())];
+      const claimed: Claimed[] = [...events, ...claimTaskEvents(s.db, now(), s.me)];
       return c.json(claimed, 200);
     });
 }

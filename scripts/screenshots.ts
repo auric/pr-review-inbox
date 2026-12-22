@@ -433,17 +433,18 @@ async function shots(browser: Browser) {
     .click();
   const repair = page.locator("[data-primary]", { hasText: "Let Claude find a fix" });
   await repair.waitFor({ timeout: 3 * RUN_MS });
-  // The repair run names a code cause with a quote of the test output (scripts/demo.ts "implement:repair"). The reason comes back, and
-  // the Log tab shows the Find a fix row with the cause.
+  // The repair run names a code cause with a quote of the test output (scripts/demo.ts "implement:repair"). The reason comes back, the
+  // main button is "Continue: fix the checks", and the Log tab shows the Find a fix row with the cause.
   await repair.click();
   await page.locator("[data-task-item]", { hasText: "Find a fix" }).waitFor({ timeout: 3 * RUN_MS });
-  await repair.waitFor({ timeout: 3 * RUN_MS });
+  await page.locator("[data-primary]", { hasText: "Continue: fix the checks" }).waitFor({ timeout: 3 * RUN_MS });
   await toTop(page.locator("[data-task]"));
   await rest();
   await save(page, "task-repair");
   // fix-setup-checks.md section 7: the second search proposes a change of the test command (scripts/demo.ts "implement:repair"). The
   // panel shows the old and the new argument list. The change stays open, so Settings > Commands below keeps the approved command.
-  await repair.click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Let Claude find a fix" }).click();
   await page.locator("#task-commands").waitFor({ timeout: 3 * RUN_MS });
   await toTop(page.locator("[data-task]"));
   await rest();

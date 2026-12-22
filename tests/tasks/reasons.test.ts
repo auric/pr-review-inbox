@@ -318,10 +318,10 @@ describe("held in the Tasks row (ps5-plan.md D6)", () => {
   test("progress.held counts the held part rows, and the row shows On hold", async () => {
     const s = await setup();
     const part = partRow(s, "implementing");
-    expect(rowDto(s.db, s.t()).progress.held).toBe(0);
+    expect(rowDto(s.db, s.t(), null).progress.held).toBe(0);
     const held: TaskBlocked = { kind: "held", step: null, part, text: "Part 1 is on hold." };
     s.db.query("UPDATE task_part SET blocked_json = $b WHERE id = $id").run({ id: part, b: JSON.stringify(held) });
-    const row = rowDto(s.db, s.t());
+    const row = rowDto(s.db, s.t(), null);
     expect([row.progress.held, row.queued, rowStatus(row)]).toEqual([1, 0, { text: "On hold", needsYou: false }]);
   });
 });

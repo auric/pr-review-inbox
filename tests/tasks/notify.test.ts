@@ -114,13 +114,13 @@ describe("noteTaskWaits", () => {
     // A new reason of part 1 behind it adds one event.
     wait(p1, { kind: "red", step: 7, text: "Needs you: the tests of part 1 stay red." });
     expect(noteTaskWaits(again, [h.id], 16)).toBe(true);
-    expect(claimTaskEvents(again, 17).at(-1)?.text).toBe("Needs you: a change to the plan, and 1 more");
+    expect(claimTaskEvents(again, 17, null).at(-1)?.text).toBe("Needs you: a change to the plan, and 1 more");
     // AC-B337: a held part row is no waiting reason. It adds no event and no "more".
     wait(p2, { kind: "held", step: null, text: "Needs you: part 2 is on hold." });
     expect(noteTaskWaits(again, [h.id], 18)).toBe(false);
     wait(p3, { kind: "red", step: 8, text: "Needs you: the tests of part 3 stay red." });
     expect(noteTaskWaits(again, [h.id], 19)).toBe(true);
-    expect(claimTaskEvents(again, 20).at(-1)?.text).toBe("Needs you: a change to the plan, and 2 more");
+    expect(claimTaskEvents(again, 20, null).at(-1)?.text).toBe("Needs you: a change to the plan, and 2 more");
   });
 
   test("AC-B242: each part that waits for its PR adds one part_ready event per head, and no needs_you event", () => {
@@ -170,7 +170,7 @@ describe("noteTaskWaits", () => {
     h.db
       .query("UPDATE task_part SET blocked_json = $b WHERE id = $id")
       .run({ id: p1, b: JSON.stringify({ kind: "red", step: 4, text: "Needs you: the tests of part 1 stay red." }) });
-    expect(claimTaskEvents(h.db, 11).filter((e) => e.kind === "part_ready")).toEqual([]);
+    expect(claimTaskEvents(h.db, 11, null).filter((e) => e.kind === "part_ready")).toEqual([]);
   });
 
   test("a part of a task that does not build adds no part_ready event", () => {
@@ -182,7 +182,7 @@ describe("noteTaskWaits", () => {
     h.set("implementing", null);
     noteTaskWaits(h.db, [h.id], 11);
     h.set("stopped", null);
-    expect(claimTaskEvents(h.db, 12)).toEqual([]);
+    expect(claimTaskEvents(h.db, 12, null)).toEqual([]);
   });
 
   // spec-pr-path.md sections 4.2 and 4.4 (AC-SP5, AC-SP8): the spec part gives one ready event per head and one spec_approved event per
@@ -194,7 +194,7 @@ describe("noteTaskWaits", () => {
     expect(noteTaskWaits(h.db, [h.id], 10)).toBe(true);
     expect(noteTaskWaits(h.db, [h.id], 11)).toBe(false);
     expect([h.count("part_ready"), h.count(), h.count("spec_approved")]).toEqual([1, 0, 0]);
-    expect(claimTaskEvents(h.db, 12).map((e) => [e.kind, e.text])).toEqual([["part_ready", specReadyText("ABC-1")]]);
+    expect(claimTaskEvents(h.db, 12, null).map((e) => [e.kind, e.text])).toEqual([["part_ready", specReadyText("ABC-1")]]);
   });
 
   test("AC-B243, AC-SP8: a spec part that enters approved adds one spec_approved event per head; it gives no text after a merge", () => {
@@ -205,12 +205,12 @@ describe("noteTaskWaits", () => {
     h.db.query("UPDATE task_part SET state = 'approved' WHERE id = $id").run({ id: spec });
     expect(noteTaskWaits(h.db, [h.id], 11)).toBe(true);
     expect(noteTaskWaits(h.db, [h.id], 12)).toBe(false);
-    expect(claimTaskEvents(h.db, 13).map((e) => [e.kind, e.text])).toEqual([["spec_approved", specApprovedText("ABC-1")]]);
+    expect(claimTaskEvents(h.db, 13, null).map((e) => [e.kind, e.text])).toEqual([["spec_approved", specApprovedText("ABC-1")]]);
     // A new head of the approved spec PR notifies again. A merge before the claim drops the text.
     h.db.query("UPDATE task_part SET head = 'bbb' WHERE id = $id").run({ id: spec });
     expect(noteTaskWaits(h.db, [h.id], 14)).toBe(true);
     h.db.query("UPDATE task_part SET state = 'merged' WHERE id = $id").run({ id: spec });
-    expect(claimTaskEvents(h.db, 15)).toEqual([]);
+    expect(claimTaskEvents(h.db, 15, null)).toEqual([]);
     expect(h.count("spec_approved")).toBe(2);
   });
 });
@@ -229,7 +229,7 @@ describe("the restart recovery (AC-B244)", () => {
     const again = openDb(h.path);
     dbs.push(again);
     expect(noteTaskWaits(again, [h.id], 52)).toBe(false);
-    expect(claimTaskEvents(again, 53)).toEqual([
+    expect(claimTaskEvents(again, 53, null)).toEqual([
       { id: expect.any(Number), task: h.id, kind: "needs_you", createdAt: 50, key: "ABC-1", title: "Add a flag", text: RESTART_TEXT },
     ]);
   });
@@ -257,7 +257,7 @@ describe("the restart recovery (AC-B244)", () => {
       .run({ task: h.id });
     recoverTasks(h.db, 50);
     h.set("interview", null);
-    expect(claimTaskEvents(h.db, 51)).toEqual([]);
+    expect(claimTaskEvents(h.db, 51, null)).toEqual([]);
   });
 
   test("a task that builds gets no restart note; the restart reason of its part gives one needs_you event", () => {
@@ -270,7 +270,7 @@ describe("the restart recovery (AC-B244)", () => {
     expect(h.count()).toBe(0);
     expect(noteTaskWaits(h.db, [h.id], 51)).toBe(true);
     expect(noteTaskWaits(h.db, [h.id], 52)).toBe(false);
-    expect(claimTaskEvents(h.db, 53).map((e) => [e.kind, e.text])).toEqual([["needs_you", "Needs you: the app restarted"]]);
+    expect(claimTaskEvents(h.db, 53, null).map((e) => [e.kind, e.text])).toEqual([["needs_you", "Needs you: the app restarted"]]);
   });
 });
 
@@ -279,7 +279,7 @@ describe("claimTaskEvents", () => {
     const h = setup();
     h.set("implementing", { kind: "red", step: 4, text: "The tests stay red." });
     noteTaskWaits(h.db, [h.id], 10);
-    expect(claimTaskEvents(h.db, 20)).toEqual([
+    expect(claimTaskEvents(h.db, 20, null)).toEqual([
       {
         id: expect.any(Number),
         task: h.id,
@@ -290,11 +290,11 @@ describe("claimTaskEvents", () => {
         text: "Needs you: tests stay red",
       },
     ]);
-    expect(claimTaskEvents(h.db, 21)).toEqual([]);
+    expect(claimTaskEvents(h.db, 21, null)).toEqual([]);
     h.set("implementing", { kind: "push", step: 5, text: "The push failed." });
     noteTaskWaits(h.db, [h.id], 22);
     h.set("implementing", null);
-    expect(claimTaskEvents(h.db, 23)).toEqual([]);
+    expect(claimTaskEvents(h.db, 23, null)).toEqual([]);
     expect(h.db.query("SELECT COUNT(*) AS n FROM task_event WHERE claimed_at IS NULL").get()).toEqual({ n: 0 });
   });
 
@@ -303,7 +303,7 @@ describe("claimTaskEvents", () => {
     const p1 = h.part(1, "self_reviewed", "aaa");
     h.part(2);
     noteTaskWaits(h.db, [h.id], 10);
-    expect(claimTaskEvents(h.db, 11)).toEqual([
+    expect(claimTaskEvents(h.db, 11, null)).toEqual([
       {
         id: expect.any(Number),
         task: h.id,
@@ -317,7 +317,7 @@ describe("claimTaskEvents", () => {
     h.db.query("UPDATE task_part SET head = 'bbb' WHERE id = $id").run({ id: p1 });
     noteTaskWaits(h.db, [h.id], 12);
     h.db.query("UPDATE task_part SET state = 'pr_open' WHERE id = $id").run({ id: p1 });
-    expect(claimTaskEvents(h.db, 13)).toEqual([]);
+    expect(claimTaskEvents(h.db, 13, null)).toEqual([]);
   });
 
   // part-session.md section 9.4: the reason that recoverTasks writes reaches the notification with the Tasks row status.
@@ -325,7 +325,7 @@ describe("claimTaskEvents", () => {
     const h = setup();
     h.set("implementing", { kind: "error", cause: "restart", step: 4, text: RESTART_REASON(1) });
     noteTaskWaits(h.db, [h.id], 10);
-    expect(claimTaskEvents(h.db, 20).map((e) => e.text)).toEqual(["Needs you: the app restarted"]);
+    expect(claimTaskEvents(h.db, 20, null).map((e) => e.text)).toEqual(["Needs you: the app restarted"]);
   });
 });
 
@@ -340,7 +340,7 @@ describe("cleanupEvents", () => {
     h.set("implementing", null);
     h.part(0, "approved", "ccc", "spec");
     noteTaskWaits(h.db, [h.id], 11);
-    claimTaskEvents(h.db, 12);
+    claimTaskEvents(h.db, 12, null);
     cleanupEvents(h.db, 12 + 31 * day);
     expect([h.count(), h.count("part_ready"), h.count("spec_approved")]).toEqual([1, 1, 1]);
     expect(noteTaskWaits(h.db, [h.id], 13 + 31 * day)).toBe(false);
@@ -356,7 +356,7 @@ describe("cleanupEvents", () => {
     noteTaskWaits(h.db, [h.id], 10);
     h.set("implementing", { kind: "question", step: 7, text: "Which flag name?" });
     noteTaskWaits(h.db, [h.id], 11);
-    claimTaskEvents(h.db, 12);
+    claimTaskEvents(h.db, 12, null);
     cleanupEvents(h.db, 12 + 31 * day);
     expect(h.count()).toBe(1);
     const again = openDb(h.path);

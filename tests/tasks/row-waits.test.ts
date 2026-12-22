@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Ihor Lifanov
+
+// The tables of docs/plans/review-v2/spec.md section 6.12: the row status of the server and the main button of the Task view come from
+// the same part waits. Each case writes the stored rows, then reads the list row and the view. A temp database, no forge, no CLI.
+import type { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "../../src/server/storage/db";
+import { claimTaskEvents, noteTaskWaits } from "../../src/server/tasks/notify";
+import { partComments } from "../../src/server/tasks/task-pr";
+import { rowDto, rowDtos, setBaseMoves, setLowerHow, type TaskRow, taskDto, taskRow } from "../../src/server/tasks/tasks";
+import type { TaskDto } from "../../src/shared/dto";
+import type { PartKind, PartState, TaskState } from "../../src/shared/task";
+import { rowStatus } from "../../src/shared/task-status";
+import { partsPlan, subtaskView, taskView } from "../../src/web/tasks/model";
+
+for (const m of ["server/tasks/tasks", "shared/task-status", "web/tasks/model"])
+  console.log(`row-waits.test.ts imported from ${Bun.resolveSync(`../../src/${m}`, import.meta.dir)}`);
+
+const ME = "me";
+const [HEAD, NEW, BASE] = ["a", "d", "b"].map((x) => x.repeat(40)) as [string, string, string];
+const OPTS = { runner: "Claude", forge: "Forge", tracker: "Tracker", now: 10 };
+
+const dirs: string[] = [];
+const dbs: Database[] = [];
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+type Facts = {
+  // Messages of a reviewer, one per thread.
+  comments?: number;
+  // Accepted reply drafts, and threads of the newest sort that no run sent.
+  accepted?: number;
+  sorted?: number;
+  build?: "failed" | "passed";
+  conflicted?: boolean;
+  unpushed?: boolean;
+  running?: boolean;
+  declined?: boolean;
+};
+type PartSpec = { state: PartState; kind?: PartKind; after?: number; adopted?: boolean; pr?: Facts | null };
+
+// parts: the parts by ord, from 1; the spec part takes ord 0. plan: "parts" builds one PR per part (a large plan with its own approval).
+function setup(state: TaskState, plan: "one" | "parts", list: PartSpec[]) {
+  const dir = mkdtempSync(join(tmpdir(), "rl-row-waits-"));
+  dirs.push(dir);
+  const path = join(dir, "db.sqlite");
+  const db = openDb(path);
+  dbs.push(db);
+  const one = <T = { id: number }>(sql: string, o: Record<string, string | number | null> = {}) => db.query(sql).get(o) as T;
+  const { id } = one(
+    `INSERT INTO task (project, repo, key, title, state, size, target_branch, base_commit, spec_dir, settings_json, created_at, updated_at)
+      VALUES ('PROJ', 'repo', 'ABC-1', 'Add a flag', $state, $size, 'main', $base, 'specs/ABC-1/', $settings, 1, 1) RETURNING id`,
+    {
+      state,
+      size: plan === "parts" ? "large" : "small",
+      base: BASE,
+      settings: JSON.stringify(plan === "parts" ? { planReview: list.some((p) => p.kind === "spec") ? "spec-pr" : "self" } : {}),
+    },
+  );
+  const main = one(
+    `INSERT INTO task_repo (task, role, project, repo, depth, access, base_branch, base_commit, created_at)
+      VALUES ($id, 'main', 'PROJ', 'repo', 0, 'edit', 'main', $base, 1) RETURNING id`,
+    { id, base: BASE },
+  ).id;
+  let n = 0;
+  const pr = (state = "OPEN") =>
+    one(
+      `INSERT INTO pull_request (project, repo, pr_id, title, author_slug, author_name, my_role, state, source_head, target_head,
+        source_branch, target_branch, updated_date, on_dashboard, followed)
+      VALUES ('PROJ', 'repo', $n, 'T', 'me', 'Me', 'AUTHOR', $state, $head, $base, 'b', 'main', 1, 1, 1) RETURNING id`,
+      { n: ++n, state, head: HEAD, base: BASE },
+    ).id;
+  const facts = (part: number, pr: number, f: Facts) => {
+    const threads = Math.max(f.comments ?? 0, f.accepted ?? 0, f.sorted ?? 0);
+    const mine = (i: number) => i > (f.comments ?? 0);
+    for (let i = 1; i <= threads; i++) {
+      const add = (cid: number, root: number, who: string) =>
+        db
+          .query(
+            `INSERT INTO comment (pr, comment_id, version, root_id, author_slug, text, created_at, updated_at)
+              VALUES ($pr, $cid, 0, $root, $who, 'x', $cid, $cid)`,
+          )
+          .run({ pr, cid, root, who });
+      add(100 + i, 100 + i, "ann");
+      if (mine(i)) add(200 + i, 100 + i, ME);
+    }
+    for (const [status, count] of [
+      ["accepted", f.accepted ?? 0],
+      ["new", f.sorted ?? 0],
+    ] as const) {
+      if (!count) continue;
+      const run = one(
+        `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+          VALUES ($pr, 'reply', 'general', '', $key, $h, $b, 'completed', 1, 1) RETURNING id`,
+        { pr, key: `k${pr}${status}`, h: HEAD, b: BASE },
+      ).id;
+      for (let i = 1; i <= count; i++)
+        db.query(
+          "INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'Agreed.', $status, $t)",
+        ).run({ run, status, t: 100 + i, p: JSON.stringify({ thread: 100 + i, judgement: "valid", group: i }) });
+    }
+    if (f.build) {
+      const failed = f.build === "failed" ? 1 : 0;
+      const stats = { successful: 1 - failed, inProgress: 0, failed, cancelled: 0, unknown: 0 };
+      db.query("INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $h, $s, '[]', 1)").run({
+        pr,
+        h: HEAD,
+        s: JSON.stringify(stats),
+      });
+    }
+    if (f.conflicted)
+      db.query("INSERT INTO pr_merge_result (pr, merge_result) VALUES ($pr, $m)").run({
+        pr,
+        m: JSON.stringify({ outcome: "CONFLICTED", current: true }),
+      });
+    if (f.running)
+      db.query(
+        `INSERT INTO task_step (task, part, ord, kind, state, started_at)
+          VALUES ($id, $part, (SELECT COALESCE(MAX(ord), 0) + 1 FROM task_step WHERE task = $id), 'instruct', 'running', 1)`,
+      ).run({ id, part });
+  };
+  const ids: number[] = [];
+  const prs: (number | null)[] = [];
+  const branches: string[] = [];
+  let ord = 0;
+  for (const p of list) {
+    const o = p.kind === "spec" ? 0 : ++ord;
+    const f = p.pr === undefined ? null : p.pr;
+    const link = f ? pr(f.declined ? "DECLINED" : "OPEN") : null;
+    const branch = `feature/ABC-1-${o}`;
+    const lower = p.after === undefined ? null : p.after;
+    const { id: part } = one(
+      `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, base_commit, state, head, pushed, pr, remote_pr, adopted, after_part,
+          start_mode, created_at, updated_at)
+        VALUES ($id, $o, $kind, 'Part', $branch, $target, $base, $state, $head, $pushed, $pr, $remote, $adopted, $after, $start, 1, 1) RETURNING id`,
+      {
+        id,
+        o,
+        kind: p.kind ?? (plan === "parts" ? "part" : "single"),
+        branch,
+        target: lower === null ? "main" : (branches[lower] as string),
+        base: BASE,
+        state: p.state,
+        head: p.state === "planned" ? null : f?.unpushed ? NEW : HEAD,
+        pushed: link === null ? null : HEAD,
+        pr: link,
+        remote: link === null ? null : n,
+        adopted: p.adopted ? 1 : 0,
+        after: lower === null ? null : (ids[lower] as number),
+        start: lower === null ? "base" : "stack",
+      },
+    );
+    ids.push(part);
+    prs.push(link);
+    branches.push(branch);
+    if (f && link !== null) facts(part, link, f);
+  }
+  const row = () => taskRow(db, id) as TaskRow;
+  // The Task view as the routes send it: the comments of each part need the user slug.
+  const look = () => {
+    const t = row();
+    const r = rowDto(db, t, ME);
+    const d: TaskDto = {
+      ...taskDto(db, t),
+      progress: r.progress,
+      parts: taskDto(db, t).parts.map((p) => ({ ...p, comments: partComments(db, p, ME) })),
+    };
+    const v = partsPlan(d) ? subtaskView(d, null, OPTS) : taskView(d, OPTS);
+    const s = rowStatus(r);
+    // The rule of the table for every state: the row and the view name the same actor, and the header reads the same row.
+    expect([s.text, v.needsYou]).toEqual([s.text, s.needsYou]);
+    expect(rowStatus(d)).toEqual(s);
+    return [s.text, s.needsYou, v.primary?.kind ?? null];
+  };
+  // The submodule PROJ/lib with an open PR in the first part. unpushed: its commits are not on the server.
+  const lib = (f: Facts) => {
+    const part = ids[0] as number;
+    const repo = one(
+      `INSERT INTO task_repo (task, role, project, repo, parent, path, depth, access, base_branch, base_commit, created_at)
+        VALUES ($id, 'submodule', 'PROJ', 'lib', $main, 'lib', 1, 'edit', 'main', $b, 1) RETURNING id`,
+      { id, main, b: BASE },
+    ).id;
+    const link = pr();
+    db.query("UPDATE pull_request SET repo = 'lib' WHERE id = $link").run({ link });
+    db.query(
+      `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, pushed, state, pr, remote_pr)
+        VALUES ($part, $repo, 'b', 'main', $b, $h, $pushed, 'pr_open', $link, $n)`,
+    ).run({ part, repo, b: BASE, h: f.unpushed ? NEW : HEAD, pushed: HEAD, link, n });
+    facts(part, link, f);
+    return link;
+  };
+  return { db, path, id, main, ids, prs, pr, one, row, look, lib };
+}
+
+const open = (pr: Facts, o: Partial<PartSpec> = {}): PartSpec => ({ state: "pr_open", pr, ...o });
+
+describe("a task with one PR (spec.md section 6.12, the part wait table)", () => {
+  const cases: [string, PartSpec, [string, boolean, string | null]][] = [
+    ["nothing waits", open({}), ["Waiting for review", false, "go-pr"]],
+    ["the build passed", open({ build: "passed" }), ["Waiting for review", false, "go-pr"]],
+    ["b: declined", { state: "declined", pr: { declined: true } }, ["Needs you: the PR was declined", true, "close"]],
+    ["i: conflicts", open({ conflicted: true }), ["Needs you: conflicts with the base branch", true, "update"]],
+    ["i, k: conflicts after a local update", open({ conflicted: true, unpushed: true }), ["Needs you: push the new commits", true, "push"]],
+    ["k: commits not pushed", open({ unpushed: true, comments: 2 }), ["Needs you: push the new commits", true, "push"]],
+    ["k: with replies", open({ unpushed: true, accepted: 1 }), ["Needs you: push the new commits", true, "push-post"]],
+    ["l: replies", open({ accepted: 2, comments: 3 }), ["Needs you: 2 replies to post", true, "post-replies"]],
+    ["l: one reply", open({ accepted: 1 }), ["Needs you: 1 reply to post", true, "post-replies"]],
+    ["m: sorted", open({ sorted: 2, comments: 2 }), ["Needs you: 2 comment groups", true, "send-comments"]],
+    ["n: comments", open({ comments: 3, build: "failed" }), ["Needs you: 3 comments", true, "sort-comments"]],
+    ["n: one comment", open({ comments: 1 }), ["Needs you: 1 comment", true, "sort-comments"]],
+    ["o: build", open({ build: "failed" }), ["Needs you: the PR build failed", true, "fix-build"]],
+    ["o: build in an approved PR", open({ build: "failed" }, { state: "approved" }), ["Needs you: the PR build failed", true, "fix-build"]],
+    ["p: changes", open({}, { state: "changes_requested" }), ["Needs you: a reviewer asks for changes", true, "tell"]],
+    ["p: comments first", open({ comments: 1 }, { state: "changes_requested" }), ["Needs you: 1 comment", true, "sort-comments"]],
+    ["a: a step runs", open({ running: true, unpushed: true, comments: 2 }), ["Working on the PR", false, null]],
+  ];
+  test.each(cases)("%s", (_, p, want) => {
+    expect(setup("ready", "one", [p]).look()).toEqual(want);
+  });
+
+  test("h: built, no PR yet; g: another base branch comes first", () => {
+    const h = setup("implementing", "one", [{ state: "self_reviewed", pr: null }]);
+    expect(h.look()).toEqual(["Needs you: push and open the PR", true, "open-pr"]);
+    h.db.query("UPDATE task_repo SET base_changed = 1 WHERE id = $id").run({ id: h.main });
+    expect(h.look()).toEqual(["Needs you: update from the base branch", true, "update"]);
+  });
+
+  test("j: Claude asked for the newest base, and the base has new commits; without the question the row waits for the review", () => {
+    const h = setup("ready", "one", [open({})]);
+    setBaseMoves(h.db, h.id, [{ part: h.ids[0] as number, taskRepo: h.main, newCommits: 2 }], 1);
+    expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
+    h.db
+      .query("INSERT INTO task_step (task, part, ord, kind, state, detail_json, started_at) VALUES ($id, $p, 1, 'instruct', 'ok', $d, 1)")
+      .run({ id: h.id, p: h.ids[0] as number, d: JSON.stringify({ needsBase: { reason: "The parser is only on main." } }) });
+    expect(h.look()).toEqual(["Needs you: update from the base branch", true, "update"]);
+  });
+
+  test("e, f: a PR of a submodule that did not open, then its merge", () => {
+    const h = setup("ready", "one", [open({ comments: 1 })]);
+    const part = h.ids[0] as number;
+    const lib = h.one(
+      `INSERT INTO task_repo (task, role, project, repo, parent, path, depth, access, base_branch, base_commit, created_at)
+        VALUES ($id, 'submodule', 'PROJ', 'lib', $main, 'lib', 1, 'edit', 'main', $b, 1) RETURNING id`,
+      { id: h.id, main: h.main, b: BASE },
+    ).id;
+    const add = (repo: number, state: string, remote: number | null) =>
+      h.db
+        .query(
+          `INSERT INTO task_pr (part, task_repo, branch, base_branch, base_commit, head, state, remote_pr, pointer_state)
+            VALUES ($part, $repo, 'b', 'main', $b, $h, $state, $remote, $ptr)`,
+        )
+        .run({ part, repo, b: BASE, h: HEAD, state, remote, ptr: repo === lib ? "task_branch" : null });
+    add(lib, "failed", null);
+    // The main repository has its row beside the submodule rows (repos.ts prRows).
+    expect(h.look()).toEqual(["Needs you: a PR did not open", true, "retry-prs"]);
+    h.db.query("UPDATE task_pr SET state = 'merged', remote_pr = 9 WHERE part = $part").run({ part });
+    expect(h.look()).toEqual(["Needs you: point at the merged submodule", true, "pointer"]);
+  });
+});
+
+describe("a part with a submodule PR and a main PR (build-record.md section 15.6)", () => {
+  const cases: [string, Facts, Facts, [string, boolean, string | null]][] = [
+    ["nothing waits", {}, {}, ["Waiting for review", false, "go-pr"]],
+    ["n: comments only on the submodule PR", { comments: 2 }, {}, ["Needs you: 2 comments", true, "sort-comments"]],
+    ["n: comments on both: the sum", { comments: 2 }, { comments: 1 }, ["Needs you: 3 comments", true, "sort-comments"]],
+    ["l: replies on one, comments on the other", { accepted: 1 }, { comments: 2 }, ["Needs you: 1 reply to post", true, "post-replies"]],
+    ["l: replies on both: the sum", { accepted: 1 }, { accepted: 2 }, ["Needs you: 3 replies to post", true, "post-replies"]],
+    ["m: groups on one, comments on the other", { comments: 4 }, { sorted: 2 }, ["Needs you: 2 comment groups", true, "send-comments"]],
+    ["m: groups on both: the sum", { sorted: 1 }, { sorted: 2 }, ["Needs you: 3 comment groups", true, "send-comments"]],
+    ["k: commits only in the submodule", { unpushed: true }, { comments: 1 }, ["Needs you: push the new commits", true, "push"]],
+    ["k: with replies", { unpushed: true }, { accepted: 1 }, ["Needs you: push the new commits", true, "push-post"]],
+  ];
+  test.each(cases)("%s", (_, lib, main, want) => {
+    for (const plan of ["one", "parts"] as const) {
+      const h = setup("ready", plan, [open(main)]);
+      h.lib(lib);
+      expect(h.look()).toEqual(want);
+    }
+  });
+
+  test("k: a merged submodule PR takes no push, and its comments do not count", () => {
+    const h = setup("ready", "one", [open({})]);
+    h.lib({ unpushed: true, comments: 1 });
+    h.db.query("UPDATE task_pr SET state = 'merged', pointer_state = 'merged_commit'").run();
+    expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
+  });
+});
+
+describe("a task with several PRs (spec.md section 6.12, Several parts)", () => {
+  test("part 1 waits with comments while part 2 builds", () => {
+    const h = setup("implementing", "parts", [open({ comments: 3 }), { state: "implementing" }]);
+    expect(h.look()).toEqual(["Needs you: 3 comments", true, "sort-comments"]);
+  });
+
+  test("part 1 waits for a review while part 2 builds", () => {
+    const h = setup("implementing", "parts", [open({}), { state: "implementing" }]);
+    expect(h.look()).toEqual(["Building part 2 of 2", false, null]);
+  });
+
+  test("two parts wait: the first one and 1 more", () => {
+    const h = setup("ready", "parts", [open({ build: "failed" }), { state: "declined", pr: { declined: true } }]);
+    expect(h.look()).toEqual(["Needs you: the PR build failed, and 1 more", true, "fix-build"]);
+  });
+
+  test("a part ready for its PR click comes before an earlier part with comments", () => {
+    const h = setup("implementing", "parts", [open({ comments: 1 }), { state: "self_reviewed" }]);
+    expect(h.look()).toEqual(["Needs you: push and open the PR, and 1 more", true, "open-pr"]);
+  });
+
+  test("Claude works on part 1 and part 2 waits for a review; then part 2 gets a comment", () => {
+    const h = setup("ready", "parts", [open({ running: true, comments: 2 }), open({})]);
+    expect(h.look().slice(0, 2)).toEqual(["Working on the PR", false]);
+    const busy = setup("ready", "parts", [open({ running: true, comments: 2 }), open({ comments: 1 })]);
+    expect(busy.look()).toEqual(["Needs you: 1 comment", true, "sort-comments"]);
+  });
+
+  test("d: the lower part merged; before the base check told how, no part waits", () => {
+    const h = setup("ready", "parts", [{ state: "merged", pr: {} }, open({ comments: 1 }, { after: 0 })]);
+    h.db.query("UPDATE pull_request SET state = 'MERGED' WHERE id = $id").run({ id: h.prs[0] as number });
+    expect(h.look()).toEqual(["Needs you: 1 comment", true, "sort-comments"]);
+    setLowerHow(h.db, h.ids[1] as number, "merge");
+    expect(h.look()).toEqual(["Needs you: move a part to its new base", true, "move"]);
+  });
+
+  test("a part on hold beside a part with comments: the comments wait, and the held part alone waits for no one", () => {
+    const hold = (h: ReturnType<typeof setup>) =>
+      h.db
+        .query("UPDATE task_part SET blocked_json = $b WHERE id = $id")
+        .run({ id: h.ids[1] as number, b: JSON.stringify({ kind: "held", step: null, text: "On hold." }) });
+    const h = setup("implementing", "parts", [open({ comments: 1 }), { state: "implementing" }]);
+    hold(h);
+    expect(h.look()).toEqual(["Needs you: 1 comment", true, "sort-comments"]);
+    const alone = setup("implementing", "parts", [open({}), { state: "implementing" }]);
+    hold(alone);
+    expect(alone.look()).toEqual(["On hold", false, "continue-part"]);
+  });
+
+  test("a PR outside the app never waits for the user, but its decline does", () => {
+    const h = setup("ready", "parts", [open({ comments: 2, build: "failed" }, { adopted: true })]);
+    expect(h.look()).toEqual(["Waiting for review", false, "go-pr"]);
+    const d = setup("ready", "parts", [{ state: "declined", adopted: true, pr: { declined: true } }, open({})]);
+    expect(d.look()).toEqual(["Needs you: the PR was declined", true, null]);
+  });
+
+  test("the spec part: its comments and its decline wait; its build does not", () => {
+    const spec = (pr: Facts, state: PartState = "pr_open") =>
+      setup("implementing", "parts", [
+        { state, kind: "spec", pr },
+        { state: "planned", after: 0 },
+      ]);
+    expect(spec({ build: "failed" }).look()).toEqual(["Waiting for a review of the plan", false, "go-pr"]);
+    expect(spec({ comments: 1 }).look()).toEqual(["Needs you: 1 comment", true, "sort-comments"]);
+    expect(spec({}, "changes_requested").look()).toEqual(["Needs you: a reviewer asks for changes", true, "tell"]);
+    expect(spec({ declined: true }, "declined").look()).toEqual(["Needs you: the spec PR is declined", true, "drop"]);
+  });
+
+  test("a task that builds its sub-tasks: the same waits", () => {
+    const h = setup("implementing", "parts", [open({ build: "failed" }), { state: "implementing" }]);
+    h.db.query("UPDATE task SET subtasks = 1, size = 'small', settings_json = '{}' WHERE id = $id").run({ id: h.id });
+    for (const [i, category] of ["indeterminate", "new"].entries()) {
+      const key = `ABC-${i + 2}`;
+      h.db.query("UPDATE task_part SET keys_json = $k WHERE id = $id").run({ k: JSON.stringify([key]), id: h.ids[i] as number });
+      h.db
+        .query("INSERT INTO task_subtask (task, key, ord, summary, category, read_at) VALUES ($id, $key, $i, 'S', $category, 1)")
+        .run({ id: h.id, key, i, category });
+    }
+    expect(h.look()).toEqual(["Needs you: the PR build failed", true, "fix-build"]);
+  });
+});
+
+describe("the list query", () => {
+  test("five tasks take no more queries than one, when no part has comments or several repositories", () => {
+    const h = setup("ready", "one", [open({ build: "failed" })]);
+    const rows = [h.row()];
+    for (let i = 2; i <= 5; i++) {
+      const { id } = h.one(
+        `INSERT INTO task (project, repo, key, title, state, target_branch, spec_dir, created_at, updated_at)
+          VALUES ('PROJ', 'repo', 'ABC-1' || $i, 'T', 'ready', 'main', 's', 1, 1) RETURNING id`,
+        { i },
+      );
+      h.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, state, head, pushed, pr, remote_pr, created_at, updated_at)
+            VALUES ($id, 1, 'single', 'Part', 'x' || $i, 'main', 'pr_open', $h, $h, $pr, $i, 1, 1)`,
+        )
+        .run({ id, i, h: HEAD, pr: h.pr() });
+      rows.push(taskRow(h.db, id) as TaskRow);
+    }
+    const query = h.db.query.bind(h.db);
+    const count = (list: TaskRow[]) => {
+      let n = 0;
+      h.db.query = ((sql: string) => {
+        n++;
+        return query(sql);
+      }) as typeof h.db.query;
+      const out = rowDtos(h.db, list, ME);
+      h.db.query = query as typeof h.db.query;
+      return { n, texts: out.map((r) => rowStatus(r).text) };
+    };
+    const one = count(rows.slice(0, 1));
+    const five = count(rows);
+    expect(one.texts).toEqual(["Needs you: the PR build failed"]);
+    expect(five.texts).toEqual(["Needs you: the PR build failed", ...Array(4).fill("Waiting for review")]);
+    expect(five.n).toBe(one.n);
+  });
+});
+
+describe("the notification of a part wait (spec.md section 6.25.7)", () => {
+  const note = (h: { db: Database; id: number }, now: number, db = h.db) => noteTaskWaits(db, [h.id], now, { me: ME });
+  const texts = (db: Database, now: number) => claimTaskEvents(db, now, ME).map((e) => e.text);
+  const again = (path: string) => {
+    const db = openDb(path);
+    dbs.push(db);
+    return db;
+  };
+  const comment = (db: Database, pr: number, id: number) =>
+    db
+      .query(
+        "INSERT INTO comment (pr, comment_id, version, root_id, author_slug, text, created_at, updated_at) VALUES ($pr, $id, 0, $id, 'ann', 'x', $id, $id)",
+      )
+      .run({ pr, id });
+
+  test("one event per change of the reason: more comments give none, a failed build after them gives one", () => {
+    const h = setup("ready", "one", [open({})]);
+    const pr = h.prs[0] as number;
+    expect(note(h, 10)).toBe(false);
+    comment(h.db, pr, 101);
+    expect(note(h, 11)).toBe(true);
+    expect(texts(h.db, 12)).toEqual(["Needs you: 1 comment"]);
+    comment(h.db, pr, 102);
+    expect(note(h, 13)).toBe(false);
+    h.db.query("DELETE FROM comment").run();
+    h.db.query("INSERT INTO pr_build (pr, head, stats_json, builds_json, read_at) VALUES ($pr, $h, $s, '[]', 1)").run({
+      pr,
+      h: HEAD,
+      s: JSON.stringify({ successful: 0, inProgress: 0, failed: 1, cancelled: 0, unknown: 0 }),
+    });
+    expect(note(h, 14)).toBe(true);
+    expect(texts(h.db, 15)).toEqual(["Needs you: the PR build failed"]);
+    expect(note(h, 16)).toBe(false);
+  });
+
+  test("a comment on the submodule PR gives one event; more comments on either PR give none", () => {
+    const h = setup("ready", "one", [open({})]);
+    const lib = h.lib({});
+    expect(note(h, 10)).toBe(false);
+    comment(h.db, lib, 101);
+    expect(note(h, 11)).toBe(true);
+    expect(texts(h.db, 12)).toEqual(["Needs you: 1 comment"]);
+    comment(h.db, lib, 102);
+    comment(h.db, h.prs[0] as number, 101);
+    expect(note(h, 13)).toBe(false);
+    expect(note(h, 14, again(h.path))).toBe(false);
+  });
+
+  test("a failed build of a new head gives one more event", () => {
+    const h = setup("ready", "one", [open({ build: "failed" })]);
+    expect(note(h, 10)).toBe(true);
+    h.db.query("UPDATE pr_build SET head = $h").run({ h: NEW });
+    h.db.query("UPDATE pull_request SET source_head = $h").run({ h: NEW });
+    expect(note(h, 11)).toBe(true);
+    expect(note(h, 12)).toBe(false);
+  });
+
+  test("after a restart, the same state gives no event, also when one of two waits went before", () => {
+    const h = setup("ready", "parts", [open({ comments: 1 }), open({ build: "failed" })]);
+    expect(note(h, 10)).toBe(true);
+    expect(note(h, 11, again(h.path))).toBe(false);
+    h.db.query("DELETE FROM comment").run();
+    expect(note(h, 12)).toBe(false);
+    expect(note(h, 13, again(h.path))).toBe(false);
+  });
+
+  test("a wait that needs a base check gives no second event when the check runs again after a restart", () => {
+    const h = setup("ready", "parts", [{ state: "merged", pr: {} }, open({}, { after: 0 })]);
+    setLowerHow(h.db, h.ids[1] as number, "merge");
+    setBaseMoves(h.db, h.id, [], 1);
+    expect(note(h, 10)).toBe(true);
+    const db = again(h.path);
+    expect(note(h, 11, db)).toBe(false);
+    setLowerHow(db, h.ids[1] as number, "merge");
+    setBaseMoves(db, h.id, [], 2);
+    expect(note(h, 12, db)).toBe(false);
+  });
+
+  test("without the PR facts of the caller, a part wait gives no event and keeps the last one", () => {
+    const h = setup("ready", "one", [open({ comments: 1 })]);
+    expect(noteTaskWaits(h.db, [h.id], 10)).toBe(false);
+    expect(note(h, 11)).toBe(true);
+    expect(noteTaskWaits(h.db, [h.id], 12)).toBe(false);
+    expect(note(h, 13)).toBe(false);
+  });
+
+  test("a part ready for its PR gives part_ready only; a comment on part 1 beside it gives its own text", () => {
+    const h = setup("implementing", "parts", [open({}), { state: "self_reviewed" }]);
+    expect(note(h, 10)).toBe(true);
+    expect(texts(h.db, 11)).toEqual(["Part 2 of 2 is ready for its PR."]);
+    comment(h.db, h.prs[0] as number, 101);
+    expect(note(h, 12)).toBe(true);
+    expect(texts(h.db, 13)).toEqual(["Needs you: 1 comment"]);
+  });
+
+  test("a wait that ended before the claim gives no notification", () => {
+    const h = setup("ready", "one", [open({ comments: 1 })]);
+    expect(note(h, 10)).toBe(true);
+    h.db.query("DELETE FROM comment").run();
+    expect(texts(h.db, 11)).toEqual([]);
+  });
+});

@@ -168,8 +168,8 @@ describe("the spec part build (spec-pr-path.md section 4.2)", () => {
         }
         expect([s.claudeRuns(), s.commandRuns(), s.w.writes.length]).toEqual([0, 0, 0]);
         // The app notes the wait when the part changes. A second note adds nothing.
-        expect(noteTaskWaits(s.db, [s.task], Date.now())).toBe(false);
-        expect(claimTaskEvents(s.db, Date.now()).map((e) => [e.kind, e.text])).toEqual([["part_ready", specReadyText(KEY)]]);
+        expect(noteTaskWaits(s.db, [s.task], Date.now(), { me: null })).toBe(false);
+        expect(claimTaskEvents(s.db, Date.now(), null).map((e) => [e.kind, e.text])).toEqual([["part_ready", specReadyText(KEY)]]);
       },
       SLOW,
     );
@@ -182,7 +182,11 @@ describe("the spec part build (spec-pr-path.md section 4.2)", () => {
       const built = await s.settle();
       expect([built.blocked, partOf(built, 0).state, partOf(built, 1).state]).toEqual([null, "self_reviewed", "planned"]);
       // The Tasks row: the ready spec part needs the PR click, and the count leaves it out (SP-3).
-      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow).progress).toMatchObject({ spec: "self_reviewed", ready: true, parts: 3 });
+      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow, null).progress).toMatchObject({
+        spec: "self_reviewed",
+        waits: [{ kind: "open-pr" }],
+        parts: 3,
+      });
     },
     SLOW,
   );
@@ -209,7 +213,7 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       expect(specPr?.description).toContain(`${PLAN}: this PR · ${KEY} (1 of 3): next, builds on this PR`);
       expect(specPr?.description).toContain(`Please keep this branch until ${KEY} (1 of 3) moves to the new target.`);
       expect(s.w.writes).toHaveLength(1);
-      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow).progress).toMatchObject({ spec: "pr_open", ready: false });
+      expect(rowDto(s.db, taskRow(s.db, s.task) as TaskRow, null).progress).toMatchObject({ spec: "pr_open", waits: [] });
       const pushed = partOf(opened.body, 0).pushed as string;
       expect(pushed).toBe(spec.head as string);
       // A PR run of the spec PR reads the plan files of the task (task-pr.ts liveTaskPart).
@@ -287,8 +291,8 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
       const opened = await s.post(`/parts/${spec.id}/pr`, { reviewers: [] });
       const pr = partOf(opened.body, 0).pr as number;
       const pushed = partOf(opened.body, 0).pushed as string;
-      noteTaskWaits(s.db, [s.task], Date.now());
-      claimTaskEvents(s.db, Date.now());
+      noteTaskWaits(s.db, [s.task], Date.now(), { me: null });
+      claimTaskEvents(s.db, Date.now(), null);
 
       await s.sync1(pr, pushed, {
         reviewers: [
@@ -313,10 +317,10 @@ describe("the spec PR and the start of code part 1 (spec-pr-path.md sections 4.3
         base_commit: string;
       };
       expect([partOf(after, 1).baseBranch, base1.base_commit]).toEqual([SPEC_BRANCH, pushed]);
-      noteTaskWaits(s.db, [s.task], Date.now());
-      noteTaskWaits(s.db, [s.task], Date.now());
+      noteTaskWaits(s.db, [s.task], Date.now(), { me: null });
+      noteTaskWaits(s.db, [s.task], Date.now(), { me: null });
       expect(
-        claimTaskEvents(s.db, Date.now())
+        claimTaskEvents(s.db, Date.now(), null)
           .filter((e) => e.kind === "spec_approved")
           .map((e) => e.text),
       ).toEqual([specApprovedText(KEY)]);

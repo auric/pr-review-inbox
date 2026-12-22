@@ -76,12 +76,23 @@ import { decideFound, type FinderDeps, startFind } from "./find-commands";
 import { lowerUnread, startable, syncParts } from "./gates";
 import { outFile } from "./implement";
 import { createLoop } from "./loop";
+import { linkedTasks, noteTaskWaits } from "./notify";
 import { createPrOpener, partDiff } from "./pr";
 import { type PrTextResult, prTextOf, startPrText } from "./pr-text";
 import { taskRepos } from "./repos";
 import { hostsOf, originsOf } from "./shell";
 import { partComments } from "./task-pr";
-import { createTaskService, findKey, preselectProfile, repoSettings, saveRepoSettings, type TaskResult, taskDto, taskRow } from "./tasks";
+import {
+  createTaskService,
+  findKey,
+  preselectProfile,
+  repoSettings,
+  rowDto,
+  saveRepoSettings,
+  type TaskResult,
+  taskDto,
+  taskRow,
+} from "./tasks";
 
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
 const FINDER_ROW = "SELECT 1 FROM task_step WHERE id = $step AND task = $id AND kind = 'spec' AND item = 'commands'";
@@ -178,12 +189,15 @@ export function createTaskRoutes(opts: {
   });
   review.onStop(() => prs.shutdown());
   const finder: FinderDeps = { review, settings: opts.settings, live: opts.live, working: loop.running };
+  const slug = () => opts.settings.config()?.userSlug ?? null;
   // TaskDto.working comes from the loop, which only this layer knows. The Tell Claude box waits while the loop works, except for a send
-  // to a session run of the part (TaskPartDto.instructRun, ps4-plan.md WP-7). TaskPartDto.comments needs the user slug of the settings.
+  // to a session run of the part (TaskPartDto.instructRun, ps4-plan.md WP-7). TaskPartDto.comments and TaskRowDto.progress need the user
+  // slug of the settings.
   const live = (t: TaskDto): TaskDto => {
     const working = loop.running(t.id);
     const db = openDb();
-    const me = opts.settings.config()?.userSlug ?? null;
+    const me = slug();
+    const row = db && taskRow(db, t.id);
     const parts = db
       ? t.parts.map((p) => ({
           ...p,
@@ -193,6 +207,7 @@ export function createTaskRoutes(opts: {
       : t.parts;
     return {
       ...t,
+      ...(row && { progress: rowDto(db, row, me, loop.running).progress }),
       parts,
       working,
       canInstruct: t.canInstruct && !working,
@@ -226,6 +241,7 @@ export function createTaskRoutes(opts: {
     if (!db) return;
     const moved = syncParts(db, prs);
     if (moved.length) opts.live.broadcast("changed", { tasks: moved });
+    if (noteTaskWaits(db, linkedTasks(db, prs), Date.now(), { me: slug(), on: loop.running })) opts.live.broadcast("events", { count: 1 });
     for (const id of moved) {
       kick(db, id);
       checkLower(db, id);
@@ -278,7 +294,7 @@ export function createTaskRoutes(opts: {
         }),
         (c) => {
           const db = openDb();
-          return c.json(db ? tasks.list(db, c.req.valid("query").state) : [], 200);
+          return c.json(db ? tasks.list(db, c.req.valid("query").state, slug(), loop.running) : [], 200);
         },
       )
       // spec.md section 6.2: the profile that the Build form preselects for a repository. It comes before /tasks/:id.

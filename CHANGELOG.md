@@ -29,6 +29,14 @@
 - Build a Jira task: Claude now always reads your answers in runs on a task PR. Before, a very long plan could push them out.
 - Build a Jira task: the "Note for Claude" of a task now also goes to Draft replies, Ask, and the talk about a finding on the main PR of a part.
 - Build a Jira task: when Claude pushes back on a PR comment in the part session, its reply replaces the earlier draft of "Sort the comments", so the reply no longer agrees and refuses at once. The draft reason names Claude's cite, or says that the app did not find it.
+- Build a Jira task: after the pull request opened, the task list, the count, and the notification say what waits for you, for example "Needs you: the PR build failed" or "Needs you: 3 comments". Before, the row said "Waiting for review". You get one notification for each new reason.
+- Build a Jira task: "Ask Claude again" now stands beside "Approve the plan" for each plan size. Before, only a task with sub-tasks had it.
+- Build a Jira task: the plan screen keeps your edits, ticks, and typed values while you look at another task or pull request. A command pattern that you unticked stays unticked.
+- Build a Jira task: after "Let Claude find a fix" ran for a check that was red before the task, the main button is "Continue: fix the checks".
+- Build a Jira task: when a reviewer asks for changes, the main button of a task with one pull request is "Tell Claude".
+- Build a Jira task: an older approved plan that waits for a spec PR shows its approval form again. Before, "Approve the plan" did nothing for it.
+- Tasks: another task that moves to the top of the list no longer replaces the task on screen.
+- Tasks: a change of the task no longer takes the focus out of a field, a dialog, or the run log.
 - Runs and profiles on Opus 5.6, Sonnet 5.6, and Fable 5.2 now show their default effort.
 - Fix it: each fix run now reads the fix commits that you did not push yet, so a second batch of fixes builds on the first. When the app has no exact copy of such a commit, it asks you to push the commit or undo it first.
 - Fix it: a second fix of the same thread is a new commit on top of the first. The reply draft says "Fixed in X and Y", and Undo of Y goes back to X.

@@ -51,7 +51,19 @@ import {
   type TaskDoc,
   type TaskSize,
 } from "../../shared/task";
-import { phaseRow, type RowPhase, rowPhase } from "../../shared/task-status";
+import {
+  ahead,
+  commentSums,
+  failedPrs,
+  type PartFacts,
+  partWait,
+  partWaits,
+  phaseRow,
+  pointerRow,
+  type RowPhase,
+  rowPhase,
+  unsorted,
+} from "../../shared/task-status";
 import { namedBuild } from "../pr/build";
 import { attachmentRows, sizeText } from "../review/tasks";
 import type { TaskAction } from "./data";
@@ -195,6 +207,8 @@ export type TaskView = {
   // One line per repository whose base moved or whose PR has conflicts, when the update changes several (spec.md section 6.18.5).
   lines: string[];
   primary: Action | null;
+  // A visible button beside the primary: "ask-again" of a plan that waits for the approval.
+  second?: Action;
   more: Action[];
   screen: Screen;
   // The user must act. The Tasks row and the page title say so.
@@ -1093,8 +1107,6 @@ export const fixThreads = (comments: readonly PartCommentsDto[], picks: RunPicks
     const groups = sorted?.groups.filter((g) => choiceOf(g, picks[sorted.run]) === "fix") ?? [];
     return groups.length ? [{ pr, threads: groups.flatMap((g) => g.threads.map((x) => x.thread)) }] : [];
   });
-// build-record.md section 15.2, state Waiting: the PRs that "Sort the comments" sorts, submodules first.
-export const unsorted = (comments: readonly PartCommentsDto[]) => comments.filter((c) => c.turn > 0 && !c.sorted?.groups.length);
 export const commentPr = (c: Pick<PartCommentsDto, "project" | "repo" | "prId">) => `PR #${c.prId} of ${prName(c)}`;
 
 // forge: the short name of the code host from meta, for the conflict row (spec.md section 6.18.5). newest: the task_pr ID whose merge
@@ -1184,6 +1196,8 @@ export function taskView(
       ...base,
       status: planSentence(t),
       primary: { kind: "approve", label: "Approve the plan" },
+      // The server takes it exactly in this state (tasks.ts planAgain), for each size.
+      second: { kind: "ask-again", label: `Ask ${R} again` },
       // spec.md section 6.1: a minimum of large leaves one size, and a task with sub-tasks shows no size.
       more: [
         { kind: "edit-plan", label: "Edit" },
@@ -1242,7 +1256,8 @@ export function taskView(
     // fix-setup-checks.md section 5.3: the repair button on a failed setup or check with its step. At REPAIR_MAX it hides, and the
     // detail line says what to do. The server refuses the same cases with 409.
     const repairable = REPAIR_KEYS.has(reasonKey(b)) && b.step !== null && !!owner;
-    const capped = repairable && repairsOf(t, owner.id) >= REPAIR_MAX;
+    const repairs = repairable ? repairsOf(t, owner.id) : 0;
+    const capped = repairs >= REPAIR_MAX;
     const fix: Action[] = repairable && !capped ? [{ kind: "repair", label: `Let ${R} find a fix`, part: owner.id }] : [];
     // CHECK_STOPS: "Run the checks again" with no fix run. check_env and check_time have it as their resume.
     const rerun: Action[] = CHECK_STOP_KEYS.has(reasonKey(b)) && b.step !== null ? [{ kind: "rerun", label: "Run the checks again" }] : [];
@@ -1282,7 +1297,10 @@ export function taskView(
         // check-fix.md: a question of the app, such as a fix step that changed no file, names its step. pushback.md: each push-back
         // question has its point.
         const open = openQuestions(t, "loop");
-        // fix-setup-checks.md section 5.3: on red_before, the repair button is the main button, and Continue moves to More.
+        // fix-setup-checks.md section 5.3: on red_before, the repair button is the main button, and Continue moves to More. The repair run
+        // changes no file, so after it ended, Continue starts the fix run and is the main button.
+        if (!open.length && b.cause === "red_before" && repairs)
+          return blocked({ ...go, label: "Continue: fix the checks" }, [...fix, ...rerun, ...again, ...why, STOP, ...leave]);
         if (!open.length && fix[0]) return blocked(fix[0], [go, ...rerun, ...again, ...why, STOP, ...leave]);
         if (!open.length) return blocked(go, [...rerun, ...again, ...why, STOP, ...leave]);
         // pushback.md AC-B114: the primary of a push-back stop sends the form. A missing choice shows its error line in the form.
@@ -1332,8 +1350,10 @@ export function taskView(
   // spec.md section 6.16.8: the PR rows of a part that changes several repositories. A failed row comes first, then the pointer of a
   // merged submodule.
   const rows = partRows(t, part);
+  // The wait of the part decides the row below, and the Tasks row reads the same wait (shared/task-status.ts partWait).
+  const wants = part && partWait({ ...partFacts(t, part, prBuild(t)), bases: t.bases })?.kind;
   if (rows.length > 1) {
-    const failed = rows.filter((r) => r.state === "failed" && r.remotePr === null);
+    const failed = failedPrs(rows);
     const opened = rows.filter((r) => r.remotePr !== null).length;
     const first = failed[0];
     if (first) {
@@ -1426,7 +1446,7 @@ export function taskView(
 
   const of = prs.length > 1 && last ? ` of part ${last.ord}` : "";
   if (update && pickedStatus) return wait(pickedStatus, update, [goPr, CLOSE], "pr", true);
-  if (update && conflicted.length) {
+  if (update && wants === "conflicts") {
     const pr = prs.length > 1 && last ? `the PR for part ${last.ord}` : "your PR";
     return wait(
       `${o.forge} reports conflicts between ${pr} and ${baseLabel(conflicted.map((x) => x.branch))}.`,
@@ -1436,14 +1456,14 @@ export function taskView(
       true,
     );
   }
-  if (update && askedStatus) return wait(askedStatus, update, [goPr, CLOSE], "pr", true);
+  if (update && askedStatus && wants === "asked") return wait(askedStatus, update, [goPr, CLOSE], "pr", true);
   // spec.md section 6.18.2, step 7: a commit after the push goes to the server only on the click of "Push to <branch>"
   // (POST /parts/:part/push, pr.ts pushNow).
   // ps6-ps7-plan.md section 2.1: the PR comments of a task PR. accepted: the reply drafts that the user accepted in the PR view.
   // build-record.md section 15.6: with several PRs, the row counts the comments of each PR and names them.
   const cs = part?.comments ?? [];
   const many = cs.length > 1;
-  const accepted = cs.reduce((n, c) => n + c.accepted, 0);
+  const { accepted, turn: openTurn } = commentSums(cs);
   const groups = cs.flatMap(({ pr, sorted }) =>
     (sorted?.groups ?? []).map((g) => ({ pr, choice: choiceOf(g, o.picks?.[sorted?.run ?? 0]) })),
   );
@@ -1452,17 +1472,13 @@ export function taskView(
   const sendFix: Action[] = fix ? [{ kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` }] : [];
   const open = unsorted(cs);
   const onPrs = listText(open.map((c) => `${plural(c.turn, "comment")} on ${commentPr(c)}`));
-  const openTurn = open.reduce((n, c) => n + c.turn, 0);
   const sort: Action = { kind: "sort-comments", label: "Sort the comments" };
   const goTo = (c: PartCommentsDto): Action => ({ kind: "go-pr", label: `Go to ${commentPr(c)}`, pr: c.pr });
   const goPrs = many && (accepted || groups.length || openTurn) ? cs.map(goTo) : [goPr];
   const replies = (n: number) => plural(n, "reply", "replies");
   const waits = (n: number) => `${replies(n)} ${n === 1 ? "waits" : "wait"}.`;
-  // A commit of an added repository moves no head of the main repository, so each row with a PR counts.
-  const ahead = (r: Pick<TaskPrDto, "head" | "pushed">) => !!r.pushed && !!r.head && r.head !== r.pushed;
-  const subAhead = rows.some((r) => ahead(r) && r.remotePr !== null && r.state !== "merged" && r.state !== "declined");
-  if (part && (ahead(part) || (rows.length > 1 && subAhead))) {
-    const who = o.part && o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
+  if (part && wants === "push") {
+    const who = o.name ? o.name : prs.length > 1 ? `Part ${part.ord}` : "Your change";
     const posts = accepted;
     return wait(
       `${who} has new commits that are not on the server yet.${posts ? ` ${waits(posts)}` : ""}`,
@@ -1472,12 +1488,12 @@ export function taskView(
       true,
     );
   }
-  if (accepted) {
+  if (wants === "replies") {
     const post: Action = { kind: "post-replies", label: `Post ${replies(accepted)}` };
     return wait(waits(accepted), post, [...(many ? sendFix : []), ...goPrs, CLOSE], "pr", true);
   }
   // A sorted run whose drafts all posted or went has no group left, so the row falls through.
-  if (groups.length) {
+  if (wants === "sorted") {
     const words = [
       ...(fix ? [`${plural(fix, "group")} to fix`] : []),
       ...(back ? [`${fix ? back : plural(back, "group")} to push back`] : []),
@@ -1496,7 +1512,7 @@ export function taskView(
       true,
     );
   }
-  if (openTurn) {
+  if (wants === "comments") {
     const on = prs.length > 1 ? ` of part ${part?.ord}` : "";
     const status = many
       ? `${onPrs} ${openTurn === 1 ? "waits" : "wait"} for you.`
@@ -1505,7 +1521,7 @@ export function taskView(
   }
   // docs/plans/ci-builds.md, Layer A: the build of the newest PR.
   const build = prBuild(t);
-  if (build?.state === "failed") {
+  if (build && wants === "build") {
     const failed = namedBuild(build);
     const owner = prs.at(-1);
     // ps6-ps7-plan.md section 5, PS7a-B: the runner reads the pasted end of the log (POST /parts/:part/ci). The server refuses an adopted
@@ -1530,6 +1546,14 @@ export function taskView(
     }
     return row(`The build of your PR failed${failed ? `: ${failed.name}` : ""}.`, [...fix, ...go, ...tail]);
   }
+  if (part && wants === "changes")
+    return wait(
+      `${changesText(part)} Tell ${R} what to change.`,
+      { kind: "tell", label: `Tell ${R}` },
+      [goPr, ...(update ? [update] : []), CLOSE],
+      "pr",
+      true,
+    );
   const allOpen = rows.length > 1 && rows.every((r) => r.state === "pr_open");
   const waiting = `${allOpen ? `All ${rows.length} PRs are open. ` : ""}Waiting for ${waitingFor(last?.waiting ?? [])}${of}.`;
   const ci = build?.state === "running" ? " The build runs." : build?.state === "passed" ? " The build passed." : "";
@@ -1551,9 +1575,20 @@ export function listText(names: string[]): string {
 export const partRows = (t: Pick<TaskDto, "prs">, part: Pick<TaskPartDto, "id"> | null): TaskPrDto[] =>
   part ? t.prs.filter((r) => r.part === part.id) : [];
 
-// The merged submodule PR whose parent still points at the task branch commit, first in the row order.
-export const pointerRow = (rows: TaskPrDto[]): TaskPrDto | null =>
-  rows.find((r) => r.id !== null && r.role === "submodule" && r.state === "merged" && r.pointer === "task_branch") ?? null;
+export { pointerRow, unsorted };
+
+// The one reviewer who did not approve is the one who asks. With several, the DTO does not say who.
+const changesText = (p: Pick<TaskPartDto, "waiting">) => `${p.waiting.length === 1 ? p.waiting[0] : "A reviewer"} asks for changes.`;
+
+// The facts of a part for its wait. build: the build that the view of the part shows.
+const partFacts = (t: TaskDto, p: TaskPartDto, build: BuildDto | null): PartFacts => ({
+  ...p,
+  busy: p.blocked !== null || partStep(t, p.id) !== null,
+  lower: p.lower !== null,
+  prs: partRows(t, p),
+  asked: t.needsBase !== null,
+  build,
+});
 
 // A part of the 409 sentence of the pointer route when the forge names no merge commit (pointer.ts noMergeText). The same button then
 // sends newest. UI code names no product, so the forge name stays out.
@@ -1866,7 +1901,6 @@ const lowerPart = (t: Pick<TaskDto, "parts">, p: Pick<TaskPartDto, "after">) =>
 // Each sub-task of the part is done in the tracker.
 const doneInTracker = (t: Pick<TaskDto, "subtasks">, p: Pick<TaskPartDto, "keys">) =>
   p.keys.length > 0 && p.keys.every((k) => subOf(t, k)?.category === "done");
-const newCommits = (p: Pick<TaskPartDto, "pushed" | "head" | "adopted">) => !p.adopted && !!p.pushed && !!p.head && p.head !== p.pushed;
 
 // The part of a reason: the part that the reason names, else the part of its step.
 export function blockedPart(t: Pick<TaskDto, "blocked" | "steps">): number | null {
@@ -1896,18 +1930,19 @@ export function questionPart(
   return p ? partLabel(t, p) : null;
 }
 
-// spec.md section 6.20.13, the default focus, first match: the part of the reason; a part ready for its PR click; a part whose lower part
-// merged; a part with a moved base, conflicts, or commits not on the server; the part that the runner builds; the first part that waits
-// for a review. Then the first part that is not merged or dropped, then the first part. The spec part (ord 0) comes first
+// spec.md section 6.20.13, the default focus, first match: the part of the reason; the part of the first wait, which the Tasks row names
+// too; a part whose lower part merged or whose base moved; the part that the runner builds; the first part that waits for a review. Then
+// the first part that is not merged or dropped, then the first part. The spec part (ord 0) comes first
 // (spec-pr-path.md section 4.3).
 export function defaultFocus(t: TaskDto): TaskPartDto | null {
   const parts = t.parts;
   const b = blockedPart(t);
+  const wait = partWaits(parts.map((p) => partFacts(t, p, p.build)))[0];
   const tests: ((p: TaskPartDto) => boolean)[] = [
     (p) => p.id === b,
-    (p) => p.state === "self_reviewed" && p.lower === null,
+    (p) => p.id === wait?.part,
     (p) => p.lower !== null && !FINAL.has(p.state),
-    (p) => movedBases(p).length > 0 || newCommits(p),
+    (p) => movedBases(p).length > 0,
     (p) => p.state === "implementing",
     (p) => p.state === "pr_open" || p.state === "changes_requested",
     (p) => !FINAL.has(p.state),
@@ -2008,8 +2043,8 @@ function partRow(t: TaskDto, p: TaskPartDto, o: SubOpts): Pick<SubRow, "text" | 
       if (p.adopted) return { text: `In review outside the app: PR #${p.remotePr}.`, actor: who ?? "Reviewers", action: goPr };
       return { text: who ? `In review by ${who}.` : "In review.", actor: who ?? "Reviewers", action: goPr };
     case "changes_requested":
-      if (p.adopted) return { text: `${who ?? "A reviewer"} asks for changes.`, actor: "The PR author", action: goPr };
-      return { text: `${who ?? "A reviewer"} asks for changes.`, actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
+      if (p.adopted) return { text: changesText(p), actor: "The PR author", action: goPr };
+      return { text: changesText(p), actor: "You", action: { kind: "tell", label: `Tell ${R}` } };
     case "approved":
       return { text: "Approved. Waits for the merge.", actor: "The merger", action: goPr };
     case "merged":
@@ -2129,7 +2164,7 @@ export function lowerAction(t: TaskDto, p: TaskPartDto): { status: string; actio
   const base = t.targetBranch;
   if (lower.how !== "merge" && p.bases.some((b) => b.newCommits > 0))
     return { status: `${lower.key} merged. Update ${name} from ${base} first.`, action: { kind: "update", label: `Update from ${base}` } };
-  if (p.remotePr !== null && newCommits(p))
+  if (p.remotePr !== null && ahead(p))
     return {
       status: `${name} is up to date with ${base}. Push it and move its PR to ${base}.`,
       action: { kind: "push-move", label: `Push and move to ${base}` },
@@ -2189,7 +2224,7 @@ export function subtaskView(t: TaskDto, focus: TaskPartDto | null, o: SubOpts): 
     return {
       ...v,
       status: subPlanSentence(t),
-      more: [{ kind: "edit-plan", label: "Edit" }, { kind: "ask-again", label: `Ask ${o.runner} again` }, read, STOP],
+      more: [{ kind: "edit-plan", label: "Edit" }, read, STOP],
     };
   }
   // ps4-plan.md section 2.6: a held part keeps its On hold row in a stopped task too.
@@ -2371,7 +2406,9 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
     };
   if (p.adopted) return { ...base, status: `${name}: ${partRow(t, p, o).text}`, primary: goPr, more: extra, screen: "pr" };
   // spec.md section 6.20.10: commits after the push go to the server only on this click.
-  if (newCommits(p))
+  const wants = partWait(partFacts(t, p, p.build))?.kind;
+  // With several PRs, taskView adds the replies and the groups of each PR (build-record.md section 15.6).
+  if (wants === "push" && (p.comments?.length ?? 0) < 2)
     return {
       ...base,
       status: `${name} has new commits that are not on the server yet.`,
@@ -2380,7 +2417,7 @@ function partView(t: TaskDto, p: TaskPartDto, o: SubOpts, read: Action): TaskVie
       screen: "pr",
       needsYou: true,
     };
-  if (p.state === "changes_requested")
+  if (wants === "changes")
     return {
       ...base,
       status: `${name}: ${partRow(t, p, o).text} Tell ${o.runner} what to change.`,
@@ -2472,3 +2509,15 @@ export function taskGroups(rows: TaskRowDto[]): { id: "open" | "done"; label: st
     ...(done.length ? [{ id: "done" as const, label: "Done", rows: done }] : []),
   ];
 }
+
+// The task that the Tasks view shows without a pick of the user. kept: the last one. It stays until it closes or leaves the list, so
+// another task that moves to the top never replaces the task on screen.
+export function defaultTask(rows: TaskRowDto[], kept: number | null): number | null {
+  const first = taskGroups(rows)[0]?.rows ?? [];
+  return first.some((r) => r.id === kept) ? kept : (first[0]?.id ?? null);
+}
+
+// The focus stays on a control that takes text or a pick, in a dialog, in the run log, and in the Tell box (spec.md section 7.1).
+const KEEPS_FOCUS =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], dialog, #run-log, [data-tell]';
+export const keepsFocus = (at: Pick<Element, "closest"> | null) => !!at?.closest(KEEPS_FOCUS);

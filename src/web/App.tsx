@@ -92,7 +92,7 @@ import { Sidebar, useNow } from "./shell/Sidebar";
 import { Splitter } from "./shell/Splitter";
 import { Calm } from "./states";
 import { createTask, useTasks } from "./tasks/data";
-import { rowStatus, taskGroups } from "./tasks/model";
+import { defaultTask, rowStatus, taskGroups } from "./tasks/model";
 import type { TaskApi } from "./tasks/TaskView";
 
 // Views that the first page does not show load on demand. The shell preloads them after its first render, so a key press finds them.
@@ -269,7 +269,13 @@ function Shell({ stale }: { stale: boolean }) {
   const tasksView = view === "tasks";
   const taskIds = useMemo(() => taskGroups(taskRows ?? []).flatMap((g) => g.rows.map((r) => r.id)), [taskRows]);
   // The first task is the default, as the first row of a PR list is.
-  const shownTask = tasksView ? (task ?? taskIds[0] ?? null) : null;
+  const [firstTask, setFirstTask] = useState<number | null>(null);
+  const nextFirst = defaultTask(taskRows ?? [], firstTask);
+  const shownTask = tasksView ? (task ?? nextFirst) : null;
+  // The default task becomes the stored one while it is on screen, so it follows the task and not the first place.
+  useEffect(() => {
+    if (shownTask !== null && task === null) setFirstTask(shownTask);
+  }, [shownTask, task]);
   const latest = useMemo(() => latestByPr(runs ?? []), [runs]);
   const running = runs?.some((r) => r.status === "running") ?? false;
   // Accepted items sit in review runs, so only PRs with a run can have a post plan.
