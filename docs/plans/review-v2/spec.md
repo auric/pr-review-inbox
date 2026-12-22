@@ -2460,7 +2460,7 @@ Constants: MAX_INSTRUCTION = 4,000 characters (MAX_QUESTION), RESOLVE_STOPS = 10
 - A resumed run of a part session gets the note section again, because its prompt has no project instructions. "Your instructions" of a message run stay the last section.
 - The own review keeps the "Project rules" module off when only the note exists. The rl-reviewer and the verify phase get the same section as the finder.
 - A note that names a skill, such as "Read the ponytail skill first.", needs no other change: each step already gets all skills with INDEX.md (section 6.19.2).
-- "Task setup" in the Task view shows "Note for Claude: <note>". The closed line of the fold says "has a note". A note over 160 characters or with more than one line starts folded. "Edit the note" (or "Add a note for Claude") opens a text box with "Save the note" and Cancel while the task is not done or failed.
+- "Task setup" in the Task view shows "Note for Claude: <note>". The closed line of the fold says "has a note". A note over 160 characters or with more than one line starts folded. "Edit the note" (or "Add a note for Claude") opens a text box with "Save the note" and Cancel while the task is not done or failed. A save that meets a new task version goes again, at most two times, while the server still has the note that the user saw. A note that another page changed stays, and the save shows the 409 text.
 
 ### 6.20 Sub-tasks: one branch and one PR per sub-task (design.md B28 to B33, section 10.8, user decisions of 2026-10-29)
 

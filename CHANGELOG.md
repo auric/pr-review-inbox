@@ -24,6 +24,7 @@
 - Language checks now cover Rust. A review of .rs files gets a Rust checklist, such as unsafe code, C and C++ calls, panics, integer overflow, async tasks, and locks.
 - Language checks: corrected the advice on C++ atomics, Windows handles in C++, and C# struct copies.
 - Build a Jira task: the Task view now shows the status and the main button first. The profile, the workflow, the allowed commands, "Repository settings", and the note for Claude are in the closed line "Task setup". The line says when the task has a note. A task that may run more than the allowlist still shows its warning above the status.
+- Build a Jira task: "Save the note" no longer says "The task changed on another page" when only a step of the task started or ended.
 - Build a Jira task: the commit in "Your change" is now a short link that opens the Diff tab.
 - Build a Jira task: the Task view now lists, sorts, and sends the comments of every pull request of a task, also of a submodule pull request. Each "Fixed in" reply names the commit of its own repository and goes to its own pull request. After a failed push, the app posts no reply.
 - Build a Jira task: a group of PR comments with "Not valid" or "Already done" starts at Reply only when the app did not find the quote that proves it.

@@ -386,7 +386,24 @@ export type TaskAction =
 // The title without the key prefix and the description without the app lines (spec.md section 6.12).
 export type PrOwnText = { title?: string; description: string };
 
-async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
+// Each step of a task moves its version, and the page reads the new one a moment later. So a refused save goes again with the new
+// version, but only while the server still has the note that the user saw.
+async function saveNote(t: TaskDto, note: string): Promise<TaskDto> {
+  const { ":id": tasks } = api.api.tasks;
+  const param = id$(t.id);
+  let { version } = t;
+  for (let left = 2; ; left--)
+    try {
+      return await read<TaskDto>(await tasks.note.$put({ param, json: { version, note } }));
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 409 || !left) throw e;
+      const now = await read<TaskDto>(await tasks.$get({ param }));
+      if (now.version === version || now.note !== t.note) throw e;
+      version = now.version;
+    }
+}
+
+export async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
   const param = id$(t.id);
   const version = t.version;
   const tasks = api.api.tasks[":id"];
@@ -431,7 +448,7 @@ async function send(t: TaskDto, a: TaskAction): Promise<TaskDto> {
     case "limit":
       return read(await tasks.limit.$post({ param, json: { version, lineBudget: a.lineBudget } }));
     case "note":
-      return read(await tasks.note.$put({ param, json: { version, note: a.note } }));
+      return saveNote(t, a.note);
     case "change":
       return read(
         await tasks["spec-change"][":step"].$post({ param: { ...param, step: String(a.step) }, json: { version, accept: a.accept } }),

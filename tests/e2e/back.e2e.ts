@@ -161,6 +161,9 @@ test("Settings sections and Edit <profile> push entries; Back walks the sections
 // docs/plans/ui-polish-design.md section 7: the menu covers the list. The list keeps its selection and its scroll position behind it.
 test("the menu of Settings takes the place of the list, keeps typed text, and gives the list back as it was", async ({ page }) => {
   await connect(page);
+  // Needs you has one row, so its list cannot scroll. Following has three, and PR 1001 is the first.
+  await page.locator("#nav-following").click();
+  for (const title of [B, C]) await expect(row(page, title)).toBeVisible();
   await row(page, A).click();
   await expect(h1(page)).toHaveText(A);
   const list = page.locator(".rl-list");
@@ -168,9 +171,8 @@ test("the menu of Settings takes the place of the list, keeps typed text, and gi
   const top = () => rows.evaluate((e) => e.scrollTop);
   // The selected row is out of view, so a scroll to it would change the position.
   await page.setViewportSize({ width: 1280, height: 260 });
-  await row(page, A).evaluate((r) => {
-    const box = r.closest("#rows");
-    if (box) box.scrollTop = r.getBoundingClientRect().top - box.getBoundingClientRect().top > box.scrollHeight / 2 ? 0 : box.scrollHeight;
+  await rows.evaluate((e) => {
+    e.scrollTop = e.scrollHeight;
   });
   await expect(row(page, A)).not.toBeInViewport();
   const before = await top();
