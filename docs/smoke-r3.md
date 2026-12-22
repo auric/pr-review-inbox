@@ -1,6 +1,6 @@
 # Release 3 manual smoke test: Fix it, Jira Markdown, and Jira attachments
 
-This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md).
+This test checks the Release 3 features against a real Bitbucket Server, a real Jira server, your own git clone, and the real `claude` CLI. The user runs it. The automated suites use fixtures, the fake CLI, the fake Bitbucket, the fake Jira, and temp clones only. The results fill the "Release 3 (not run)" rows in integration-check.md: U21 to U29, B11, B12, B15, and B16. Part I checks the prompt features that came after Release 3. Part L checks thread resolve and fills U62 to U67. Part M checks answered questions, out-of-date reply drafts, revisions, the session steps, and MCP redirects. Part P checks Judge comments (docs/plans/judge-comments.md). Part Q checks the Judge comments panel and "Tell Claude…" (docs/plans/judge-panel.md, docs/plans/judge-feedback.md).
 
 ## Rules
 
@@ -11,7 +11,7 @@ This test checks the Release 3 features against a real Bitbucket Server, a real 
 - Use a new, empty data folder. Never use the data folder of your daily instance.
 - The app never pushes. Each push in this test is your own `git push`.
 - Do not copy tokens, host names, code, comment text, issue text, or file names into files, issues, or chat. Record payload shapes (key names and types), counts, and tag names only.
-- Expect about thirty-five runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, six in part O, and six in part P. A session run loads the full history of the session, so it can cost more than a review.
+- Expect about fifty runs on your Claude subscription quota: eight in the gate, two in part A, one in part B, one interactive session in part D, one in part E, one in part F, one in part I, two in part J, in part K one interactive session and two session runs, two in part L, ten in part M, six in part O, six in part P, and about seven in part Q. A session run loads the full history of the session, so it can cost more than a review.
 - Part I sends your project instructions to Claude. Turn on the global CLAUDE.md only when it holds nothing that the approval does not cover.
 - In this document, `<BITBUCKET_URL>` is the base URL of the Bitbucket server, `<JIRA_URL>` is the base URL of the Jira server, `<TEST_PR_URL>` is the URL of the test pull request, `<KEY>` is a Jira issue key that the test pull request names, and `<CLONE>` is the absolute path of your test clone.
 
@@ -309,6 +309,26 @@ Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part 
 13. Open a pull request where you are a reviewer. Expect no "Judge comments" button. If a live task pull request exists, open it and expect its Task view with "Sort the comments". [ ] pass [ ] fail
 14. Delete T10 to T14 in Bitbucket by hand. Discard the remaining drafts. [ ] pass [ ] fail
 
+## Q. The Judge comments panel and "Tell Claude…"
+
+Part Q checks docs/plans/judge-panel.md and docs/plans/judge-feedback.md. Run it only after part P passes. "(real CLI)" marks a step that runs `claude`. Use a window of 1900 px or wider, the default profile, and a clean `<CLONE>` on the source branch. Allow notifications in the browser.
+
+1. Ask the second user to write two comments. T15 and T16 each ask for one small, correct change. Click "Check now". [ ] pass [ ] fail
+2. Press F. Expect a panel at the right edge and no dark layer over the page. Expect the page narrower beside it. Scroll the page and open a thread. Expect both to work. [ ] pass [ ] fail
+3. Click "Judge K comments". Expect the panel to stay open with the steps "Judge" and "Propose fixes", the tool calls, the time, Log, and Cancel. (real CLI) [ ] pass [ ] fail
+4. Click Log during the run. Expect the run log with new calls. Press Esc two times. Expect the log to close first, then the panel. [ ] pass [ ] fail
+5. Expect the same progress line in the bottom bar. Reload the page. Expect the line again with the same run. Switch to another browser tab until the run ends. [ ] pass [ ] fail
+6. Expect exactly one notification for the whole run, with the count of ready fixes. Click it. Expect the panel on the verdicts of the test pull request. [ ] pass [ ] fail
+7. Apply the fixes of T15 and T16 and commit in your clone. Do not push. Record the commit as X. Expect both rows "Fixed in X". [ ] pass [ ] fail
+8. Click "Tell Claude…" on the fix card of T15. Type a claim that is wrong, for example "This change does not compile." Press Esc, then open the field again. Expect your text. [ ] pass [ ] fail
+9. Press Ctrl+Enter. Expect "Reworking…" on the card and no change in the clone. Wait for the end. Expect "Claude kept its fix" with evidence and "Change it anyway". Record another result. (real CLI) [ ] pass [ ] fail
+10. Click "Tell Claude…" on the T15 row of the panel. Ask for one small change to the fix. Open "Paste output" and paste a few lines of build output without private data. Click "Tell Claude". Expect "Follow-up proposed" and your message with "pasted output". (real CLI) [ ] pass [ ] fail
+11. Click "Apply 1 fix…" and commit. Run `git -C <CLONE> log -3 --oneline`. Expect a new commit Y on top of X. Expect the T15 row "Fixed in X and Y" and a reply draft with both hashes. Expect Undo only at Y on the fix card. [ ] pass [ ] fail
+12. Click Undo on the fix card of T15. Expect the clone at X, and "Follow-up proposed" on the card. Expect Undo at X again. [ ] pass [ ] fail
+13. Click "Something does not work…" in the panel. Expect the button "Tell Claude about K fixes", with K at least 2. Send a short message, then click Cancel. Expect "No answer: you cancelled it." on the rows of T15 and T16, and "Fixed in X" unchanged. Click "Send again" on one row. Expect one run for all of them. (real CLI) [ ] pass [ ] fail
+14. Zero-post check. Open the test pull request in Bitbucket and reload. Expect no new reply, comment, task, or resolve from you since step 1. [ ] pass [ ] fail
+15. Undo commit X, or run `git -C <CLONE> reset --keep HEAD~1`. Delete T15 and T16 in Bitbucket by hand. Discard the remaining drafts. [ ] pass [ ] fail
+
 ## H. Record
 
 - The build commit from the startup line.
@@ -318,6 +338,7 @@ Part P checks docs/plans/judge-comments.md after WP-CE3. Run it only after part 
 - For each fix run: the proposed edits and the skipped edits. This gives the rate of dropped edits.
 - From part J: the reason that the fix run gave for T9 in step 4.
 - From part P: the verdict of each row T10 to T14, the count of found and missing proofs from step 12, and the Bitbucket check of step 9. Record no text.
+- From part Q: the time of each run step of step 3. Record the result of step 9 and the notification count of step 6. Record no text.
 - From part K: the item count and the size of the copy, the count of entries per verdict, and the count of skipped rows. From steps 14 to 17: the count of listed sessions, the size and the token estimate of the picked session, the token count of the session run (hint of its time), and the count of new transcripts. Record no text and no path.
 - From part L: the gate lines of steps 2 and 4. Update U62 to U67 in integration-check.md.
 - From part N: the result of each step and the `src` path form of step 4. Update U75 to U81 in integration-check.md.

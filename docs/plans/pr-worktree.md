@@ -1,6 +1,6 @@
 # Apply into the worktree of the PR (design, 2026-12-21)
 
-Status: approved on 2026-12-21. User answers: no per-PR override (WT3 is not built); exact branch only (a detached worktree or another local branch name does not count). Build WT1 and WT2 after WP-R1. The user asked on 2026-12-21: "we need to provide the worktree per PR, because now it uses the only location, while we have main worktree and working in different worktrees while implementing functionality". Run WT1 and WT2 before FB2 of docs/plans/judge-feedback.md.
+Status: approved on 2026-12-21. User answers: no per-PR override (WT3 is not built); exact branch only (a detached worktree or another local branch name does not count). WT1 and WT2 are built. The user asked on 2026-12-21: "we need to provide the worktree per PR, because now it uses the only location, while we have main worktree and working in different worktrees while implementing functionality".
 
 ## 1. Answer
 

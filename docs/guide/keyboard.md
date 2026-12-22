@@ -26,12 +26,16 @@ Press `?` in the app for the full list of keys.
 | `Ctrl+Enter` | Start the review from the brief, or send the question or the message |
 | `a` `e` `d` | Accept, edit, or discard the current draft |
 | `p` | Post the accepted items |
-| `f` `F` | Your pull request: `f` opens Judge comments with the current thread or finding ticked. `F` opens it with the default ticks. |
+| `f` `F` | Your pull request: `f` opens Judge comments with the current thread or finding ticked. `F` opens it with the default ticks. While a judge run works, or when nothing is ticked by default, `F` shows the verdicts. |
 | `x` | Resolve the current thread, or reopen it when it is resolved |
 | `j` `k`, `Enter` | In a task: move over the steps and parts, or press the main button |
 
 More keys:
 
+- In the Judge comments panel, `Ctrl+Enter` runs the filled button. On the Verdicts screen, `↑` `↓` move to the same control of the next row.
+- While the focus is in the panel, the letter keys do not act on the pull request. Click the page to use them again.
+- `Esc` closes an open text field of the panel first and keeps its text. Then it closes the run log, then the panel.
+- In a "Tell Claude…" field, `Ctrl+Enter` sends the message.
 - On the large view of an Explain diagram, `+` `-` `0` `1` change the zoom.
 - After "Close the task", `F6` reaches the message with "Undo".
 

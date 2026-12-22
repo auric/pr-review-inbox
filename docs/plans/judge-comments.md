@@ -42,6 +42,8 @@ B wins on one fact: a result exists only as the structured output at the run end
 
 ## 3. Flow and screens (B)
 
+docs/plans/judge-panel.md changed this flow: the sheet is a side panel without a backdrop, with a progress line, Log, Cancel, and one notification at the end. For the panel, its progress, and its flow states, judge-panel.md wins.
+
 - Entry: on an own PR, the header button "Judge comments · N" replaces "Fix · N". N counts open reviewer threads with no current verdict or an out-of-date one (outcome.ts:344). Key F opens the sheet. "Draft replies N" and the thread "Fix" button stay.
 - Screen 1, "Judge comments": the Fix list rows in groups: "Reviewer comments" (ticked), "Your own threads", "Findings" (both unticked, as today).
 - Screen 1 footer: "Judge with" has two options, "PR Review Inbox run · <profile>" and "Your session · <title>". The second shows only with the session opt-in on.
@@ -76,6 +78,8 @@ B wins on one fact: a result exists only as the structured output at the run end
 - New commits: the run key holds both heads, so "Judge again" is a new run. Rows get "Code changed". Apply checks the clone (src/server/review/fix-routes.ts:465).
 
 ## 5. State machines
+
+The flow table in judge-panel.md section 4 adds the panel states, and the tables below stay valid.
 
 Run chain. Each step is a normal run row with the statuses running, completed, incomplete, failed, and cancelled (dto.ts:2093).
 

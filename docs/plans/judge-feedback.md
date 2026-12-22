@@ -1,6 +1,6 @@
 # Tell Claude what is wrong with a fix (design, 2026-12-21)
 
-Status: approved on 2026-12-21 (Fable design). FB-D, FB1, FB2, and FB3 are built. FB4 is open. The per-PR worktree is docs/plans/pr-worktree.md. The user reported: "after judging comments and implementing fixes there is no way to give the claude feedback, about something is not working". This plan extends docs/plans/judge-panel.md.
+Status: approved on 2026-12-21 (Fable design). FB-D and FB1 to FB4 are built. The screenshots of FB4 and smoke-r3.md part Q are open. The per-PR worktree is docs/plans/pr-worktree.md. The user reported: "after judging comments and implementing fixes there is no way to give the claude feedback, about something is not working". This plan extends docs/plans/judge-panel.md.
 
 ## 1. Answer
 

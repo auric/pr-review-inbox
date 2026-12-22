@@ -1,6 +1,6 @@
 # Judge panel: the Judge comments sheet without a modal dialog (design, 2026-12-20)
 
-Status: approved on 2026-12-20 (Fable design). Build order: WP1, WP2, WP3, WP5, WP4. WP1 to WP3 and WP5 are built. WP6 waits for measured chain times. The user reported: the "fix all" dialog blocks the whole interface while the bugs are checked, it has no log, and the fix proposal step shows nothing while it works.
+Status: approved on 2026-12-20 (Fable design). Build order: WP1, WP2, WP3, WP5, WP4. WP1 to WP5 are built. The screenshots of WP4 are open. WP6 waits for measured chain times. The user reported: the "fix all" dialog blocks the whole interface while the bugs are checked, it has no log, and the fix proposal step shows nothing while it works.
 
 ## 1. Answer
 

@@ -6,23 +6,35 @@ This page covers three ways to work with Claude on a pull request: Judge comment
 
 On your own pull request, "Judge comments · N" in the header checks the reviewer comments against the code. N counts the reviewer comments without a current verdict. It is the [main button](reviews.md#the-main-button) when no draft waits for you. Claude never runs in your clone. Each run is read-only.
 
-1. Press `F`, or click "Judge comments". The sheet lists the groups "Reviewer comments", "Your own threads", and "Findings".
+1. Press `F`, or click "Judge comments". A side panel opens and lists the groups "Reviewer comments", "Your own threads", and "Findings".
 2. Check the ticks. Reviewer comments without a current verdict start ticked. One run judges at most 25 comments, so the rows after 25 start unticked.
 3. Keep "Then propose fixes for the valid comments" on, and click "Judge K comments".
-4. A read-only run judges each ticked comment. Then a second run proposes edits for the Valid and Partly valid comments.
+4. A read-only run judges each ticked comment. Then a second run proposes edits for the Valid and Partly valid comments. The panel stays open and shows [the progress](#the-panel-and-the-progress).
 5. On the Verdicts screen, pick Fix, Push back, or Reply only for each row. Then use the batch buttons.
 6. Push the commit yourself. Before the push, Undo removes the commit and brings back the reply draft that it replaced.
 
-![The Judge comments sheet with three reviewer comments ticked](../screenshots/judge-comments.webp)
+![The Judge comments panel with three reviewer comments ticked](../screenshots/judge-comments.webp)
 
 On the first screen:
 
 - A comment with a current verdict starts unticked, and its verdict waits on the Verdicts screen. When you tick it, it goes to a fix run without a new verdict.
 - Your own threads and findings need no verdict. "Propose fixes for M" sends them to a fix run.
-- "Judge with" picks the app run with its profile. With the session switch on, it also offers your session (see [Ask the session from the app](#ask-the-session-from-the-app)).
+- "Judge with" picks the app run with its profile. With the session switch on, it also offers your session (see [Ask the session from the app](#ask-the-session-from-the-app)). For your session, the panel closes and the session dialog shows the progress.
 - "Verdicts (N)" opens the Verdicts screen without a new run.
 
-The thread button "Fix" (key `f`) opens the same sheet with only that thread ticked. On a finding draft, `f` ticks only that finding.
+The thread button "Fix" (key `f`) opens the same panel with only that thread ticked. On a finding draft, `f` ticks only that finding.
+
+### The panel and the progress
+
+The page gets narrower beside the panel and stays live. You can read the diff, write replies, and accept drafts while the run works. In a small window, the panel covers the pull request.
+
+- The progress line shows the steps, the count of tool calls, the time, and the call that runs now.
+- Log opens the run log. Cancel stops the run, and the app keeps the verdicts that it has.
+- You can close the panel at any time. The run goes on, and the bottom bar shows the same progress line with Log and Cancel.
+- The progress comes back after a reload or a switch to another pull request.
+- When verdicts wait for you, the bottom bar counts them. "Show verdicts" opens them.
+- When a run stops or fails, the panel shows the reason. "Judge again" goes back to the first screen with the comments that still need a verdict.
+- At the end of the whole run, you get one [notification](getting-started.md#notifications). A click opens the verdicts.
 
 ### The Verdicts screen
 
@@ -42,14 +54,14 @@ The choices:
 
 The batch buttons:
 
-- "Propose fixes for K" starts one fix run for the Fix rows without edits.
-- "Apply K fixes…" opens the Apply dialog. It commits the edits of the Fix rows into your clone in one commit.
+- "Propose fixes for K" starts one fix run for the Fix rows without edits. The panel closes, and the bottom bar shows the run with its Log.
+- "Apply K fixes…" opens the Apply dialog. It commits the edits of the Fix rows into your clone. One commit holds the edits of one fix run, so edits of two runs need two commits.
 - The bottom bar follows the same choices: "Apply N edits" leaves out the edits of a comment on Push back, on Reply only, without a choice, or out of date.
-- The bottom bar shows no Apply while the sheet is open, because the sheet has its own. Edits of findings and of your session also wait. Close the sheet (Esc), and "Apply N edits" comes back.
+- The bottom bar shows no Apply while the panel is open, because the panel has its own. Edits of findings and of your session also wait. Close the panel (Esc), and "Apply N edits" comes back.
 - Your choices stay when you switch to another pull request or reload the page. A new message from another person in a thread clears the choice of that thread.
 - "Accept K replies" accepts the reply drafts of the Push back and Reply only rows. They go to Ready to post.
 
-Nothing posts from the sheet. A reply posts only when you confirm the post, as every draft.
+Nothing posts from the panel. A reply posts only when you confirm the post, as every draft.
 
 Other row states:
 
@@ -70,7 +82,7 @@ The clone folder:
 - When a git worktree of that clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows its folder and "A worktree of <clone>." Open folder opens it.
 - Two worktrees with the source branch block Apply. Keep the branch in one worktree.
 
-On the pull request of a Jira task, Judge comments opens the Task view, because the task owns the branch. On a pull request of another author, the sheet does not open.
+On the pull request of a Jira task, Judge comments opens the Task view, because the task owns the branch. On a pull request of another author, the panel does not open.
 
 ### When the run gives no fix
 
@@ -80,6 +92,32 @@ The card says why: Already done, Not valid, Out of scope, Unclear, or Needs your
 - A decision or a risk card offers "Fix anyway". It asks the run for edits despite the note.
 - "Don't fix…" asks for your reason, drafts a "Won't fix" reply, and folds the proposal until you Undo it.
 - Judge comments shows the outcome of each row.
+
+### Tell Claude what does not work
+
+Use "Tell Claude…" when a fix is wrong, or when the build or a test fails after you applied it. The button is in these places:
+
+- On the fix card under a thread or a finding: for proposed edits, a fix commit, or a comment without a fix.
+- On a row of the Verdicts screen: for a proposed fix, a fix commit, or a result without a fix.
+- Above the rows, as "Something does not work…". It sends one message about all proposed and committed fixes.
+
+Write what does not work. "Paste output" takes build or test output, and the app sends its last 32 KB. Ctrl+Enter sends the message. Esc closes the field and keeps the text.
+
+A new read-only run gets your message, the pasted output, and the earlier results. It also reads the fix commits that you did not push yet. The rows read "Reworking…" until it ends. Claude checks your message against the code, and each point gets one of these results:
+
+- New edits for a proposed fix replace the earlier edits.
+- New edits for a fix commit show "Follow-up proposed". Apply puts them in a second commit on top, and the row reads "Fixed in X and Y".
+- "Claude kept its fix" shows the evidence. "Change it anyway" sends the same message and asks for the change despite that evidence.
+- Without a fix, the card says why. A fix commit stays as it is.
+- "No answer" shows the reason, and the earlier result stays. "Send again" sends the same message once more.
+
+The fix card shows each message and its answer. A row of the panel shows the newest one, and its details show all.
+
+- With two commits, Undo removes the newest one only. Its edits then wait again as "Follow-up proposed".
+- After a reload, "Send again" and "Change it anyway" send your text without the pasted output.
+- Sometimes the app has no exact copy of a commit that you did not push. Then it asks you to push the commit or undo it first.
+- The button does not show on a resolved thread, or on a row that is out of date.
+- A message about a fix gives no notification at its end.
 
 ![A thread with its outcome line, the reply draft, and the fix card](../screenshots/fix-thread.webp)
 
