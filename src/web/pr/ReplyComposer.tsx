@@ -211,10 +211,11 @@ export function ReplyComposer({
 
   if (!open) {
     return (
-      <div className="mt-3.5 flex max-w-[72ch] items-center gap-2">
+      // In a narrow page the buttons of the thread go to the next line.
+      <div className="mt-3.5 flex max-w-[72ch] flex-wrap items-center gap-2">
         <button
           type="button"
-          className="flex min-w-0 flex-1 cursor-text items-center gap-2 rounded-lg border bg-pane px-2.5 py-1.5 text-left text-sm text-muted-foreground hover:border-rule-strong"
+          className="flex min-w-0 flex-1 basis-36 cursor-text items-center gap-2 rounded-lg border bg-pane px-2.5 py-1.5 text-left text-sm text-muted-foreground hover:border-rule-strong"
           onClick={() => {
             setOpen(true);
             focusNext.current = `rc-ta-${t.id}`;

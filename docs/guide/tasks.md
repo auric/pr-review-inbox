@@ -177,7 +177,7 @@ A part that changed no test file gets the note "Claude added or changed no test 
 
 The task view always says in one sentence who must act, with one main button.
 
-![The change is ready and checked by Claude, with Push and open the PR, the build progress, the decisions Claude made with their reasons and Change, the Outside Claude checklist, and the Log tab](../screenshots/task-build.webp)
+![The change is ready and checked by Claude: the status with Push and open the PR, the step strip, the closed Task setup, the Tell Claude box, the change with its commit, the decisions Claude made with their reasons and Change, and the Outside Claude checklist](../screenshots/task-build.webp)
 
 ### Points of the own review
 

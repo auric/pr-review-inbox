@@ -194,7 +194,7 @@ async function shots(browser: Browser) {
   await runRow(page, "review")
     .getByRole("button", { name: /^Risks: / })
     .click();
-  await toTop(page.locator("#runline"), 64);
+  await toTop(page.locator("#runline"), 50);
   await save(page, "review");
   // Closed again, so the hero shows the drafts under the summary.
   await how.click();
@@ -203,7 +203,7 @@ async function shots(browser: Browser) {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // The rows of the fold fade in (.rl-enter).
   await page.waitForTimeout(400);
-  await toTop(page.locator("#s-drafts"), 64);
+  await toTop(page.locator("#s-drafts"), 16);
   await save(page, "drafts");
   await page.setViewportSize(SHEET);
   await page.keyboard.press("3");
@@ -245,7 +245,7 @@ async function shots(browser: Browser) {
   await chips.getByRole("button", { name: "Not a bug" }).click();
   await chips.locator("[aria-pressed='true']").waitFor();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await toTop(page.locator("#s-drafts"), 64);
+  await toTop(page.locator("#s-drafts"), 16);
   await save(page, "discard-reason");
 
   // Judge comments on my own PR: a review, then F opens the sheet with the three reviewer comments ticked. The hidden switch
@@ -268,6 +268,9 @@ async function shots(browser: Browser) {
   await sheet.locator("[data-judge-row='2020']").getByText("Quote found at").waitFor();
   await sheet.locator("[data-judge-row='2020']").getByRole("button", { name: "Details" }).click();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // The pointer moves away from the main button of the sheet, so the button does not show its hover color.
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(400);
   await save(page, "judge-verdicts");
   await sheet.locator("[data-judge-row='2020'] [data-nav='head']").focus();
   await page.keyboard.press("Escape");
@@ -280,6 +283,8 @@ async function shots(browser: Browser) {
   await page.locator("#t-2000 [data-fix] [data-edit]").waitFor();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await toTop(page.locator("#t-2000"), 64);
+  // The compact title and the buttons of the bottom bar show after the resize and the scroll.
+  await page.waitForTimeout(400);
   await save(page, "fix-thread");
 
   // Write description on my own PR: the proposal form under the description.
@@ -302,10 +307,12 @@ async function shots(browser: Browser) {
   await history.getByRole("button", { name: "Show changes" }).click();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await toTop(history, 120);
+  // The word diff fades in.
+  await page.waitForTimeout(400);
   await save(page, "thread-history");
   // PR notes (scripts/demo.ts): the Notes block with a kept note and a suggestion, and the draft card that cites another thread.
   await page.locator(`#s-notes [data-note-ref]`).waitFor();
-  await toTop(page.locator("#s-notes"), 64);
+  await toTop(page.locator("#s-notes"), 16);
   await save(page, "notes");
   const card = page.locator("#t-1000003 [data-reply-draft]");
   await card.locator("[data-note-suggestion]").waitFor();

@@ -2,7 +2,7 @@
 
 A profile sets how a run works: the prompt, the checks, the volume, the model, the effort, the advisor, the reviewer agents, the check step, the skills, and the MCP servers. Open Settings, Review profiles.
 
-![Settings, Review profiles: the open Review profile with its badges, its status line, the kind, and the prompt](../screenshots/settings-profiles.webp)
+![Settings, Review profiles: the menu of the sections in the middle pane, and the open Review profile with its badges, its status line, the kind, and the prompt](../screenshots/settings-profiles.webp)
 
 ## Shipped profiles
 
