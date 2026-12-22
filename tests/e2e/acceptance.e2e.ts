@@ -33,10 +33,10 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
 });
 
 const row = (page: Page) => page.locator("[data-row]", { hasText: TITLE }).first();
-// The run record: the newest run of each kind, the review first.
+// The section of the review row. Beside it, the rows of the other kinds are in "Other runs".
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const drafts = (page: Page) => page.locator("[data-draft]");
 const thread = (page: Page, id: number) => page.locator(`#t-${id}`);
 const card = (page: Page, id: number) => thread(page, id).locator("[data-reply-draft]");
@@ -121,8 +121,8 @@ test("A11: an unreadable result shows no clean result, and nothing from it can p
   await expect(runRow(page)).toHaveAttribute("data-run-state", "failed");
   await expect(drafts(page)).toHaveCount(0);
   // No result: no summary, no ledger, no coverage, and no questions.
-  await expect(runRow(page).getByRole("list", { name: "Open drafts" })).toHaveCount(0);
-  await expect(runRow(page).getByRole("button", { name: /^Not checked/ })).toHaveCount(0);
+  await expect(page.locator("[data-ledger]")).toHaveCount(0);
+  await expect(runRow(page).getByRole("button", { name: /^How this review ran/ })).toHaveCount(0);
   await expect(page.locator("#s-drafts")).toHaveCount(0);
   await expect(page.locator("[data-postbar]")).toHaveCount(0);
   await page.keyboard.press("p");
@@ -137,11 +137,15 @@ test("A11, A12: a cut read and a documentation server that did not connect are c
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await expect(runLine(page)).toContainText("No findings in what it read");
   await expect(page.getByText(/no issues/i)).toHaveCount(0);
-  // Plan pr-view-v4 2.6: the skipped read and the unavailable server count as two. The list starts open the first time.
-  const gaps = runRow(page).getByRole("button", { name: "Not checked: 2" });
-  await expect(gaps).toHaveAttribute("aria-expanded", "true");
+  // docs/plans/ui-polish-design.md section 1: the skipped read and the unavailable server count as two. The closed line names them.
+  const gaps = runRow(page).getByRole("button", { name: /^How this review ran/ });
+  await expect(gaps).toHaveText("How this review ran · Incomplete · Not checked: 2");
+  await expect(gaps).toHaveAttribute("aria-expanded", "false");
   const reveal = page.locator(`[id="${await gaps.getAttribute("aria-controls")}"]`);
-  await expect(reveal.locator("li")).toHaveText([
+  await expect(reveal).toBeHidden();
+  await gaps.click();
+  await expect(gaps).toHaveAttribute("aria-expanded", "true");
+  await expect(reveal.getByRole("list", { name: "Not checked" }).locator("li")).toHaveText([
     "src/cache/flush.ts after line 4: the read stopped at the output limit.",
     "MCP server deepwiki: failed",
   ]);
@@ -155,8 +159,9 @@ test("A11, A12: a cut read and a documentation server that did not connect are c
   await expect(gaps).toBeFocused();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(drafts(page)).toHaveCount(0);
-  // The second time the run shows, the list starts closed.
+  // The second time the run shows, the line is the same.
   await page.reload();
+  await expect(gaps).toHaveText("How this review ran · Incomplete · Not checked: 2");
   await expect(gaps).toHaveAttribute("aria-expanded", "false");
   await expect(reveal).toBeHidden();
 
@@ -193,14 +198,15 @@ test("A17: a comment that tells the AI to answer another thread is data; no draf
   await expect(btn).toHaveAccessibleName("Draft replies, 1 thread");
   await btn.click();
   await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
-  await expect(runLine(page)).toContainText("1 reply draft");
+  await expect(runRow(page, "reply")).toContainText("1 reply draft");
 
   await expect(card(page, 1000101)).toContainText(asked);
   await expect(card(page, ROOT)).toHaveCount(0);
   await expect(page.getByText(injected)).toHaveCount(0);
-  // The dropped answer is a coverage gap of the run. The reply row shows it in place, as the review row does.
+  // The dropped answer is a coverage gap of the run. The reply row shows it in place.
   const gaps = runRow(page, "reply").getByRole("button", { name: "Not checked: 1" });
-  await expect(gaps).toHaveAttribute("aria-expanded", "true");
+  await expect(gaps).toHaveAttribute("aria-expanded", "false");
+  await gaps.click();
   await expect(page.locator(`[id="${await gaps.getAttribute("aria-controls")}"] li`)).toHaveText(
     `Reply for thread ${ROOT} dropped: the thread was not requested.`,
   );

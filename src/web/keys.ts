@@ -231,7 +231,7 @@ export const HELP_KEYS: { group: string; keys: { keys: string[]; second?: string
       { keys: ["g"], second: ["d"], text: "Show the current inline thread or draft on its line in the diff" },
       {
         keys: ["1", "2", "3"],
-        text: "Go to the top with the description and the review record, go to the drafts and then the reply drafts, open the run log",
+        text: "Go to the top, go to the drafts and then the reply drafts, open the run log",
       },
       { keys: ["?"], text: "Show or hide this list" },
     ],

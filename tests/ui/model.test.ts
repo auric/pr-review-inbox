@@ -23,6 +23,7 @@ import {
   repoTree,
   rereviewText,
   restoreWords,
+  rowTitle,
   statusInfo,
   taskHint,
   unfollowText,
@@ -233,6 +234,42 @@ describe("task ID on a row", () => {
   test("the filter matches task IDs", () => {
     const prs = [row({ id: 1, tasks: [{ key: "ABC-10145", source: "title", url: null }] }), row({ id: 2 })];
     expect(filterRows(prs, "following", null, "abc-1014").map((p) => p.id)).toEqual([1]);
+  });
+});
+
+describe("the title of a row (docs/plans/ui-polish-design.md section 4)", () => {
+  const abc = { key: "ABC-1", source: "title" as const, url: null };
+  const of = (title: string, o: Partial<PrRow> = {}) => rowTitle(row({ title, tasks: [abc], ...o }));
+  const line = { task: 3, key: "ABC-1", part: 2, parts: 3, status: "Waiting for review", needsYou: false };
+
+  test("the key of line 1 leaves the title", () => {
+    for (const t of ["[ABC-1] Fix the export", "ABC-1: Fix the export", "ABC-1 Fix the export", "ABC-1 - Fix the export"])
+      expect(of(t)).toBe("Fix the export");
+    expect(of("[ABC-1] Fix a[0] and b]")).toBe("Fix a[0] and b]");
+    expect(of("ABC-1 (part 2 of 3): Fix the export", { taskLine: line })).toBe("Fix the export");
+  });
+
+  test("the full title stays when the key is not all that goes", () => {
+    for (const t of [
+      "[ABC-1, ABC-2] Fix",
+      "[ABC-1 ABC-2] Fix",
+      "ABC-1, ABC-2: Fix",
+      "ABC-1/ABC-2: Fix",
+      // Nothing remains.
+      "ABC-1",
+      "[ABC-1]",
+      // Another key.
+      "ABC-12: Fix",
+      "XYZ-1: Fix",
+      // Line 1 shows no part and no "plan" here.
+      "ABC-1 (part 2 of 3): Fix",
+      "ABC-1 (plan): Fix",
+    ])
+      expect(of(t)).toBe(t);
+    expect(of("ABC-1 (plan): Fix", { taskLine: { ...line, part: null } })).toBe("ABC-1 (plan): Fix");
+    expect(of("ABC-1: Fix", { tasks: [] })).toBe("ABC-1: Fix");
+    // Line 1 shows the key of the task line, not the first task ID.
+    expect(of("ABC-1: Fix", { taskLine: { ...line, key: "ABC-9" } })).toBe("ABC-1: Fix");
   });
 });
 

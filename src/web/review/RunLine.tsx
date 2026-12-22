@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Run record (plan pr-view-v4 2.6, prototype/pr-view-v4 reviewRecord): the newest run of each kind in one block with an ink rule.
-// The review comes first: its result, the summary, a ledger of the open drafts, and what it read and did not check.
-// Every other kind is one line. Each row opens "Not checked" and "Details" in place. Only Log opens the run log.
+// The review has its own section above the Drafts: its result, the summary, and the closed line "How this review ran" with what it read
+// and did not check (docs/plans/ui-polish-design.md section 1). Every other kind is one line in "Other runs". Only Log opens the run log.
 // Failed, usage-limit, and cancelled runs are one line each. A re-review names its range (plan r2 UI-RR).
 import { Braces, Check, ChevronRight, CircleAlert, CircleStop, LoaderCircle, ScrollText, TriangleAlert, Undo2 } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
@@ -24,9 +24,9 @@ import {
   clockDur,
   draftTitle,
   hiddenParts,
+  howLine,
   instructionsText,
   KIND_LABEL,
-  type LedgerPart,
   limitText,
   lineText,
   notChecked,
@@ -39,7 +39,6 @@ import {
   runCopy,
   runningText,
   runsText,
-  SEVERITY,
   secondLookText,
   setupText,
   shortHash,
@@ -100,35 +99,6 @@ export function RunStatus({ state, full, quiet, children }: { state: string; ful
         {children}
       </span>
     </span>
-  );
-}
-
-// The open drafts of the newest review run as severity counts (ledgerParts). Each part goes to its first draft.
-const goTo = (key: LedgerPart["key"]) =>
-  key === "fold"
-    ? "Open the fold and go to its first draft"
-    : key === "questions"
-      ? "Go to the first question"
-      : key === "resolve" || key === "withdraw"
-        ? `Go to the first re-check proposal to ${key}`
-        : `Go to the first ${SEVERITY[key].toLowerCase()} draft`;
-export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (draft: number, key: LedgerPart["key"]) => void }) {
-  if (!parts.length) return null;
-  const btn = "rl-hit group inline-flex cursor-pointer items-baseline gap-1.5 rounded";
-  const big = "text-[18px] leading-none font-bold tracking-[-0.01em] text-foreground";
-  const word = "text-ink-2 underline-offset-3 group-hover:underline";
-  return (
-    <ul aria-label="Open drafts" className="m-0 flex list-none flex-wrap items-center gap-x-[18px] gap-y-1.5 p-0 text-sm">
-      {parts.map((p) => (
-        <li key={p.key}>
-          <Hint label={goTo(p.key)}>
-            <button type="button" data-ledger={p.key} className={btn} onClick={() => onDraft(p.first, p.key)}>
-              <span className={big}>{p.n}</span> <span className={word}>{p.word}</span>
-            </button>
-          </Hint>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -196,7 +166,8 @@ export function Refuted({
   );
 }
 
-// stale: staleText of the run. ledger: the open drafts of the newest review run. refuted: its refuted and duplicate findings.
+// stale: staleText of the run. ledger: the live re-check proposals, which no Drafts row shows. refuted: the refuted and duplicate
+// findings of the newest review run. null: none.
 // risks: the RiskEntries of a run with finderRisks. context: the task text that the run read.
 export type KindRun = {
   run: RunDto;
@@ -227,51 +198,38 @@ type RowProps = {
   onSettings: OpenSettings;
 };
 
-export function RunRecord({ rows, ...props }: RowProps & { rows: KindRun[] }) {
+// part: "review" is the review row, "rest" the rows of the other kinds, newest first. Without a review row, "review" holds every row and
+// "rest" is empty.
+export function RunRecord({ rows, part, ...props }: RowProps & { rows: KindRun[]; part: "review" | "rest" }) {
   const steady = useSettled(rows[0]?.run.pr);
-  if (!rows.length) return null;
   const newest = rows[0]?.run.id;
-  // The review leads. The other kinds keep their order, newest first.
-  const shown = [...rows.filter((r) => r.run.kind === "review"), ...rows.filter((r) => r.run.kind !== "review")];
-  const title = shown[0]?.run.kind === "review" ? "Review" : rows.length > 1 ? "Last runs" : "Last run";
-  const repeats = repeatedGaps(shown.map(({ run, state }) => (state.kind === "done" ? run.summary : null)));
+  const reviews = rows.filter((r) => r.run.kind === "review");
+  const others = rows.filter((r) => r.run.kind !== "review");
+  // A repeat reads the rows of both parts in screen order.
+  const all = [...reviews, ...others];
+  const repeats = repeatedGaps(all.map(({ run, state }) => (state.kind === "done" ? run.summary : null)));
+  const rest = part === "rest";
+  const shown = reviews.length ? (rest ? others : reviews) : rest ? [] : others;
+  if (!shown.length) return null;
+  const head = rest ? "h-runs" : "h-review";
+  const title = rest ? "Other runs" : reviews.length ? "Review" : rows.length > 1 ? "Last runs" : "Last run";
   return (
-    <section id="s-review" aria-labelledby="h-review" className="max-w-[86ch] scroll-mt-3 pt-6">
-      <h2 id="h-review" className="m-0 mb-2 text-[15px] font-bold tracking-[-0.005em]">
+    <section id={rest ? "s-runs" : "s-review"} aria-labelledby={head} className="max-w-[86ch] scroll-mt-3 pt-6">
+      <h2 id={head} className="m-0 mb-2 text-[15px] font-bold tracking-[-0.005em]">
         {title}
       </h2>
       <ul
-        id="runline"
+        id={rest ? "runs" : "runline"}
         aria-label="Newest run of each kind, and every running ask or talk"
         data-mounting={!steady || undefined}
         className="m-0 grid list-none gap-4 border-l-[3px] border-foreground py-1 pl-3.5 text-sm text-ink-2"
       >
-        {shown.map((row, i) => (
-          <RunRow key={row.run.id} row={row} first={row.run.id === newest} repeat={repeats[i] === true} {...props} />
+        {shown.map((row) => (
+          <RunRow key={row.run.id} row={row} first={row.run.id === newest} repeat={repeats[all.indexOf(row)] === true} {...props} />
         ))}
       </ul>
     </section>
   );
-}
-
-// "Not checked" starts open the first time a run with gaps shows (plan pr-view-v4 2.6). The store keeps the runs that showed it.
-// The key adds the start time, because a new data folder starts the run IDs again.
-const SEEN = "rl:gaps-seen";
-const decided = new Map<string, boolean>();
-function firstShow(key: string): boolean {
-  const known = decided.get(key);
-  if (known !== undefined) return known;
-  let first = true;
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(SEEN) ?? "[]");
-    const seen = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
-    first = !seen.includes(key);
-    if (first) localStorage.setItem(SEEN, JSON.stringify([...seen, key].slice(-200)));
-  } catch {
-    // Without the store, each page load counts as the first one.
-  }
-  decided.set(key, first);
-  return first;
 }
 
 function Disc({
@@ -294,7 +252,7 @@ function Disc({
       aria-controls={controls}
       onClick={onClick}
       className={cn(
-        "rl-hit inline-flex cursor-pointer items-center gap-1 rounded text-sm underline-offset-3 hover:underline",
+        "rl-hit inline-flex cursor-pointer items-center gap-1 rounded text-left text-sm underline-offset-3 hover:underline",
         warn ? "font-semibold text-warn" : "font-medium text-foreground",
       )}
     >
@@ -312,10 +270,26 @@ function Reveal({ id, on, children }: { id: string; on: boolean; children: React
   );
 }
 
+// One closed part inside "How this review ran": its button and its block.
+function Part({ part, label, children }: { part: { on: boolean; id: string; flip: () => void }; label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid gap-1.5">
+      <div>
+        <Disc on={part.on} controls={part.id} onClick={part.flip}>
+          {label}
+        </Disc>
+      </div>
+      <Reveal id={part.id} on={part.on}>
+        {children}
+      </Reveal>
+    </div>
+  );
+}
+
 const revealItem = "grid grid-cols-[16px_minmax(0,1fr)] gap-2 [overflow-wrap:anywhere]";
 
 // first: the newest run. Only it can run, so only its state is a live region. Key 3 opens its log.
-// repeat: a row above lists each gap of this run, so its "Not checked" is not amber and starts closed.
+// repeat: a row above lists each gap of this run, so its "Not checked" is not amber.
 function RunRow({
   row,
   first,
@@ -335,16 +309,17 @@ function RunRow({
   const { run, state: s } = row;
   const review = run.kind === "review";
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const part = (name: string, start = false) => {
+  const part = (name: string) => {
     const key = `${run.id}:${name}`;
-    const on = open.get(key) ?? start;
+    const on = open.get(key) ?? false;
     return { on, id: `rv-${run.id}-${name}`, flip: () => setOpen((m) => new Map(m).set(key, !on)) };
   };
   const sum = s.kind === "done" ? run.summary : null;
   const nc = sum ? notChecked(sum.coverage) : null;
   const dropped = sum?.dropped.length ?? 0;
   const warn = !!nc && nc.n > 0 && !repeat;
-  const gaps = part("nc", warn && firstShow(`${run.id}:${run.startedAt}`));
+  const gaps = part("nc");
+  const how = part("how");
   const setup = part("setup");
   const read = part("read");
   const risk = part("risk");
@@ -368,7 +343,8 @@ function RunRow({
       <time dateTime={new Date(at).toISOString()}>{agoLong(at, now)}</time>
     </Hint>
   );
-  const ncButton = nc && (nc.n > 0 || nc.design || dropped > 0) && (
+  const hasGaps = !!nc && (nc.n > 0 || !!nc.design || dropped > 0);
+  const ncButton = nc && hasGaps && (
     <Disc on={gaps.on} controls={gaps.id} warn={warn} onClick={gaps.flip}>
       {warn && <TriangleAlert aria-hidden className={icon} />}
       {nc.label}
@@ -464,6 +440,33 @@ function RunRow({
   // A run before prompt 2.9 has no finderRisks and keeps the old list.
   const riskLabel = risksLabel(sum);
   const files = sum?.coverage.read ?? [];
+  const warnings = review && sum ? howLine(run, repeat) : [];
+  const gapList = nc && (
+    <>
+      {nc.lines.length > 0 && (
+        <ul aria-label="Not checked" className={revealList}>
+          {nc.lines.map((x, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two gaps can have the same words.
+            <li key={i} className={revealItem}>
+              <TriangleAlert aria-hidden className={cn(icon, "mt-0.5 text-warn")} />
+              <span>
+                <Inline text={x} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {dropped > 0 && (
+        <div>
+          <Dropped run={run} meta={meta} />
+        </div>
+      )}
+      <p className="m-0 text-xs text-muted-foreground">
+        {repeat ? "A run above has the same gaps. " : ""}
+        {nc.design && <LimitText text={`${nc.design} `} profile={run.profile} onOpen={onSettings} />}The Log shows each step.
+      </p>
+    </>
+  );
   return (
     <li data-run-kind={run.kind} data-run-id={run.id} data-run-state={s.kind} className="grid gap-2.5">
       <div className="flex items-baseline gap-x-3">
@@ -585,104 +588,88 @@ function RunRow({
             </span>
           </p>
           {row.ledger}
-          {row.refuted}
-          {answered && (
-            <div className="grid gap-1.5" data-answered>
+          {(row.refuted || hasGaps || answered || files.length > 0 || risks.length > 0 || riskLabel || warnings.length > 0) && (
+            <div className="grid gap-1.5" data-run-how>
               <div>
-                <Disc on={qa.on} controls={qa.id} onClick={qa.flip}>
-                  {answered.label}
+                <Disc on={how.on} controls={how.id} onClick={how.flip}>
+                  <span className="min-w-0">
+                    <Dotted
+                      parts={[
+                        "How this review ran",
+                        ...warnings.map((w) => (
+                          <span key={w.text} className={w.warn ? "font-semibold text-warn" : undefined}>
+                            {w === warnings.find((x) => x.warn) && (
+                              <TriangleAlert aria-hidden className={cn(icon, "mr-1 inline align-[-2px]")} />
+                            )}
+                            {w.text}
+                          </span>
+                        )),
+                      ]}
+                    />
+                  </span>
                 </Disc>
               </div>
-              <Reveal id={qa.id} on={qa.on}>
-                <ul aria-label="Questions that the check answered" className={revealList}>
-                  {answered.items.map((q, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: two questions can have the same words.
-                    <li key={i} data-answered-item className="grid gap-1 border-b border-rule pb-2 last:border-b-0 last:pb-0">
-                      <p className="m-0 text-sm [overflow-wrap:anywhere]">
-                        <Inline text={q.text} />
-                      </p>
-                      <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                        <span className="font-semibold">Answer:</span> <Inline text={q.answer} />
-                      </p>
-                    </li>
-                  ))}
-                </ul>
+              <Reveal id={how.id} on={how.on}>
+                {hasGaps && gapList}
+                {row.refuted}
+                {riskLabel ? (
+                  <Part part={risk} label={riskLabel}>
+                    {row.risks}
+                  </Part>
+                ) : (
+                  risks.length > 0 && (
+                    <Part part={risk} label={`Risk areas: ${risks.length}`}>
+                      <ul className="m-0 list-disc pl-[18px]">
+                        {risks.map((r) => (
+                          <li key={r}>
+                            <Inline text={r} />
+                          </li>
+                        ))}
+                      </ul>
+                    </Part>
+                  )
+                )}
+                {answered && (
+                  <div data-answered>
+                    <Part part={qa} label={answered.label}>
+                      <ul aria-label="Questions that the check answered" className={revealList}>
+                        {answered.items.map((q, i) => (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: two questions can have the same words.
+                          <li key={i} data-answered-item className="grid gap-1 border-b border-rule pb-2 last:border-b-0 last:pb-0">
+                            <p className="m-0 text-sm [overflow-wrap:anywhere]">
+                              <Inline text={q.text} />
+                            </p>
+                            <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                              <span className="font-semibold">Answer:</span> <Inline text={q.answer} />
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </Part>
+                  </div>
+                )}
+                {files.length > 0 && (
+                  <Part part={read} label={`Read ${plural(files.length, "file")}`}>
+                    <ul className={revealList}>
+                      {files.map((f) => (
+                        <li key={f} className={revealItem}>
+                          <Check aria-hidden className={cn(icon, "mt-0.5 text-muted-foreground")} />
+                          <span>
+                            <Inline text={f} />
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Part>
+                )}
               </Reveal>
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-[18px] gap-y-1">
-            {files.length > 0 && (
-              <Disc on={read.on} controls={read.id} onClick={read.flip}>
-                Read {plural(files.length, "file")}
-              </Disc>
-            )}
-            {ncButton}
-            {riskLabel ? (
-              <Disc on={risk.on} controls={risk.id} onClick={risk.flip}>
-                {riskLabel}
-              </Disc>
-            ) : (
-              risks.length > 0 && (
-                <Disc on={risk.on} controls={risk.id} onClick={risk.flip}>
-                  Risk areas: {risks.length}
-                </Disc>
-              )
-            )}
-          </div>
-          <Reveal id={read.id} on={read.on}>
-            <ul className={revealList}>
-              {files.map((f) => (
-                <li key={f} className={revealItem}>
-                  <Check aria-hidden className={cn(icon, "mt-0.5 text-muted-foreground")} />
-                  <span>
-                    <Inline text={f} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Reveal>
         </>
       )}
-      {nc && (
+      {!review && nc && (
         <Reveal id={gaps.id} on={gaps.on}>
-          {nc.lines.length > 0 && (
-            <ul className={revealList}>
-              {nc.lines.map((x, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: two gaps can have the same words.
-                <li key={i} className={revealItem}>
-                  <TriangleAlert aria-hidden className={cn(icon, "mt-0.5 text-warn")} />
-                  <span>
-                    <Inline text={x} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {dropped > 0 && (
-            <div>
-              <Dropped run={run} meta={meta} />
-            </div>
-          )}
-          <p className="m-0 text-xs text-muted-foreground">
-            {repeat ? "A run above has the same gaps. " : ""}
-            {nc.design && <LimitText text={`${nc.design} `} profile={run.profile} onOpen={onSettings} />}The Log shows each step.
-          </p>
-        </Reveal>
-      )}
-      {review && riskLabel && (
-        <Reveal id={risk.id} on={risk.on}>
-          {row.risks}
-        </Reveal>
-      )}
-      {review && !riskLabel && risks.length > 0 && (
-        <Reveal id={risk.id} on={risk.on}>
-          <ul className="m-0 list-disc pl-[18px]">
-            {risks.map((r) => (
-              <li key={r}>
-                <Inline text={r} />
-              </li>
-            ))}
-          </ul>
+          {gapList}
         </Reveal>
       )}
       <Reveal id={setup.id} on={setup.on}>

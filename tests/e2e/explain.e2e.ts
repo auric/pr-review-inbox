@@ -200,7 +200,7 @@ test("w opens the Explain page; its links open the diff, diagrams show as images
   await expect(q.locator("[data-from-explain]")).toHaveText("From Explain");
   await expect(q).toBeFocused();
   // The run record has the Explain row, which opens the page again.
-  await expect(page.locator("#runline [data-run-kind='explain']")).toContainText("Explained the change, 1 question");
+  await expect(page.locator("[data-run-kind='explain']")).toContainText("Explained the change, 1 question");
 
   // Back walks to the page. Esc on it returns to the PR at its scroll position, with the focus on Explain this PR.
   await page.goBack();

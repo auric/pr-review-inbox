@@ -126,7 +126,7 @@ test("flush releases the lock in a finally block", () => {
 `;
 
 const row = (page: Page, title: string) => page.locator("[data-row]", { hasText: title }).first();
-const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind: string) => page.locator(`[data-run-kind='${kind}']`);
 
 // Waits until the run that start() makes shows as done. The demo seeds done runs, so a match on the kind and state alone can find an older run.
 async function runDone(page: Page, kind: string, path: string, start: () => Promise<unknown>) {
@@ -136,7 +136,7 @@ async function runDone(page: Page, kind: string, path: string, start: () => Prom
   ]);
   if (!res.ok()) throw new Error(`POST ${path} failed with ${res.status()}: ${await res.text()}`);
   const { id } = (await res.json()) as { id: number };
-  await page.locator(`#runline [data-run-kind='${kind}'][data-run-id='${id}'][data-run-state='done']`).waitFor({ timeout: RUN_MS });
+  await page.locator(`[data-run-kind='${kind}'][data-run-id='${id}'][data-run-state='done']`).waitFor({ timeout: RUN_MS });
 }
 
 // Turns the hidden switch judge-proof of the Review profile on or off through the settings API. It has no control in the editor
@@ -184,10 +184,9 @@ async function shots(browser: Browser) {
     await page.getByLabel("Your note").fill("Check the lock order in evict(). Callers hold the cache lock today.");
     await save(page, "brief");
   });
-  // The review record: the plain-word ledger, the refuted points with their reasons, the risk list, and the "Not checked" list. The list starts
-  // open when the run has gaps.
-  const gaps = runRow(page, "review").getByRole("button", { name: /^Not checked/ });
-  if ((await gaps.getAttribute("aria-expanded")) !== "true") await gaps.click();
+  // The open line "How this review ran": the "Not checked" list, the refuted points with their reasons, and the risk list.
+  const how = runRow(page, "review").getByRole("button", { name: /^How this review ran/ });
+  await how.click();
   await runRow(page, "review")
     .getByRole("button", { name: /refuted by the check/ })
     .click();
@@ -197,7 +196,9 @@ async function shots(browser: Browser) {
     .click();
   await toTop(page.locator("#runline"), 64);
   await save(page, "review");
-  // The Drafts list with its check chips and the open "More" fold.
+  // Closed again, so the hero shows the drafts under the summary.
+  await how.click();
+  // The Drafts list with its counts, its check chips, and the open "More" fold.
   await page.getByRole("button", { name: /^More \(/ }).click();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // The rows of the fold fade in (.rl-enter).

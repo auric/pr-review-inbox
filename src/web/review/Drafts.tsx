@@ -14,6 +14,7 @@ import type { MetaDto, ReviewItemDto, RunDto } from "../../shared/dto";
 import type { AnchoredFinding, QuestionPayload } from "../../shared/review";
 import { Text } from "../pr/Thread";
 import { mdSnippet, snippet } from "../pr/threads";
+import { Hint } from "../shell/Hint";
 import { FindingRevision, TalkLink } from "./Discuss";
 import { withdrawnNote } from "./discuss-model";
 import { Inline } from "./Inline";
@@ -56,6 +57,7 @@ export function AiAvatar({ meta }: { meta: MetaDto }) {
   );
 }
 
+const WEIGHT = { major: "font-semibold text-major", minor: "font-medium text-ink-2", nit: "font-normal text-muted-foreground" } as const;
 export function Severity({ s }: { s: AnchoredFinding["severity"] }) {
   // Hue rule: the error hue marks only errors and Blocker findings.
   return s === "blocker" ? (
@@ -64,7 +66,7 @@ export function Severity({ s }: { s: AnchoredFinding["severity"] }) {
       {SEVERITY[s]}
     </span>
   ) : (
-    <span className="shrink-0 font-semibold whitespace-nowrap text-ink-2">{SEVERITY[s]}</span>
+    <span className={cn("shrink-0 whitespace-nowrap", WEIGHT[s])}>{SEVERITY[s]}</span>
   );
 }
 
@@ -81,16 +83,16 @@ function Lines({ lines }: { lines: ReturnType<typeof draftExcerpt> }) {
 }
 
 // The check chip (docs/plans/review-v2/spec.md section 1.1). The words carry the state, so the hue is only a hint.
-// why: "Not checked: <reason>" (notCheckedText) as the tooltip.
+// A checked finding is the normal case and shows no chip. why: "Not checked: <reason>" (notCheckedText) as the tooltip.
 export function CheckChip({ label, why }: { label: string; why?: string | null }) {
+  if (label === CHECK_LABEL.checked) return null;
   return (
     <Badge
-      variant={label === CHECK_LABEL.checked ? "quiet" : label === CHECK_LABEL.unsure ? "warn" : "outline"}
+      variant={label === CHECK_LABEL.unsure ? "warn" : "outline"}
       className="h-auto rounded-sm px-1.5 py-0 text-[11px] font-semibold"
       data-check={label}
       title={why ?? undefined}
     >
-      {label === CHECK_LABEL.checked && <Check aria-hidden />}
       {label}
     </Badge>
   );
@@ -522,6 +524,35 @@ function Fold(props: {
   );
 }
 
+const goTo = (key: LedgerPart["key"]) =>
+  key === "fold"
+    ? "Open the fold and go to its first draft"
+    : key === "questions"
+      ? "Go to the first question"
+      : key === "resolve" || key === "withdraw"
+        ? `Go to the first re-check proposal to ${key}`
+        : `Go to the first ${SEVERITY[key].toLowerCase()} draft`;
+
+// Counts in one line. Each count goes to its first draft.
+export function Ledger({ parts, onDraft }: { parts: LedgerPart[]; onDraft: (id: number) => void }) {
+  return (
+    <Dotted
+      parts={parts.map((p) => (
+        <Hint key={p.key} label={goTo(p.key)}>
+          <button
+            type="button"
+            data-ledger={p.key}
+            className="rl-hit cursor-pointer rounded underline-offset-3 hover:underline"
+            onClick={() => onDraft(p.first)}
+          >
+            {ledgerText(p)}
+          </button>
+        </Hint>
+      ))}
+    />
+  );
+}
+
 // groups: the findings of the newest review run by display group (docs/plans/review-v2/spec.md section 1.4). questions: its questions.
 // The main findings come first, then the fold, then the Pre-existing fold (docs/plans/review-v3.md WP-V6), then the questions (plan
 // pr-view-v4 2.7: the findings, then the questions). A closed fold renders no rows, so j and k skip them. ledger: the open drafts in
@@ -530,6 +561,7 @@ export function Drafts({
   groups,
   questions,
   ledger,
+  onDraft,
   foldOpen,
   onFold,
   preOpen,
@@ -543,6 +575,7 @@ export function Drafts({
   groups: DraftGroups;
   questions: ReviewItemDto[];
   ledger: LedgerPart[];
+  onDraft: (id: number) => void;
   foldOpen: boolean;
   onFold: () => void;
   preOpen: boolean;
@@ -556,6 +589,9 @@ export function Drafts({
   const fold = groups.foldName ? groups.fold : [];
   const pre = groups.preexisting;
   if (!groups.main.length && !fold.length && !pre.length && !questions.length) return null;
+  // The rows of a run from before review v2 have no chip, as checked rows have none. Drafts from Explain and Ask show their own chip.
+  const noCheck =
+    !groups.checked && [...groups.main, ...fold, ...pre].some((it) => it.run !== ctx.explainRun && it.payload.fromAsk === undefined);
   const row = (it: ReviewItemDto) => {
     const mode = modeOf(triage, it.id);
     return (
@@ -581,9 +617,10 @@ export function Drafts({
         </h2>
         {ledger.length > 0 && (
           <p className="m-0 text-sm font-medium text-ink-2" data-drafts-ledger>
-            <Dotted parts={ledger.map(ledgerText)} />
+            <Ledger parts={ledger} onDraft={onDraft} />
           </p>
         )}
+        {noCheck && <p className="m-0 text-xs text-muted-foreground">This run had no check.</p>}
         <p className="m-0 text-xs text-muted-foreground">Only you see drafts until you post them.</p>
       </div>
       <div className="border-t">

@@ -33,24 +33,26 @@ A review has two steps. The run line says "Finding problems…" and then "Checki
   - An answered question drops.
   - A question whose answer shows a defect becomes a finding.
   - Only a question for the author stays.
-- The review record then has a line such as "2 questions answered by the check". It opens each question and the answer of the check.
+- "How this review ran" under the summary then has a line such as "2 questions answered by the check". It opens each question and the answer of the check.
 
 Before these steps, a review also re-checks your posted findings and reads the answers to your questions. See [Posting and replies](posting-and-replies.md#answers-to-your-questions).
 
 ## Read the results
 
+The drafts come right under the summary of the review. The closed line "How this review ran" between them tells what the review read, refuted, and did not check. The line itself names an incomplete run, the number of gaps, and the dropped findings, for example "How this review ran · Incomplete · Not checked: 2". Click it for the details. Replies, Ask, and other runs show below the drafts under "Other runs".
+
 Each draft shows:
 
 - Its title, its code, and its severity.
-- A check chip: "Checked", "Low confidence", or "Not checked". Point at "Not checked" to see why. The open draft shows the reason too.
+- A chip when the check did not confirm it: "Low confidence", "Not checked", or "Refuted". Point at "Not checked" to see why. The open draft shows the reason too. A draft without a chip passed the check. For an old review without a check step, the Drafts header says "This run had no check."
 - The case that triggers it ("When:").
 - The reason of the check and its evidence.
 
 The Drafts list shows bugs first: security, concurrency, resource handling, and behavior changes, in that order. The other findings follow. Inside each of these groups, the blockers come first, then major, minor, and nit. The order never hides a finding.
 
-The Drafts header and the review record count the open drafts with the card words, for example "1 blocker · 2 minors · 4 more". The volume of the run decides what waits in the fold "More". A run keeps its view after a volume change.
+The Drafts header counts the open drafts with the card words, for example "1 blocker · 2 minors · 4 more". Click a count to go to its first draft. The volume of the run decides what waits in the fold "More". A run keeps its view after a volume change.
 
-![A review with its plain-word count, the refuted points, the risk list, and the Not checked list](../screenshots/review.webp)
+![A review with its summary and the open line How this review ran: the Not checked list, the refuted points, and the risk list](../screenshots/review.webp)
 
 ### Pre-existing problems
 
@@ -58,7 +60,7 @@ A blocker or major problem in unchanged code that the change touches waits in th
 
 ### Refuted points
 
-The review record lists the points that the check refuted or found twice, with the reason of the check and Restore. A restored point goes back into the Drafts list and says "You restored it".
+"How this review ran" lists the points that the check refuted or found twice, with the reason of the check and Restore. A restored point goes back into the Drafts list and says "You restored it".
 
 A refuted point about security, concurrency, resource handling, or a behavior change never leaves the Drafts list. It shows last, with the chip "Refuted" and the reason of the check. At "Only what matters" and "Balanced" it waits in the fold. At "Show everything" it is in the main list.
 
@@ -67,12 +69,12 @@ A refuted point about security, concurrency, resource handling, or a behavior ch
 The review lists what it did not check, so a gap never looks like a pass.
 
 - When the check does not finish, the record says how many findings are not checked.
-- The record lists what was not checked and why a finding was dropped.
+- "How this review ran" names the number of gaps and dropped findings also while it is closed. Click it to see what was not checked and why a finding was dropped.
 - When a full review did not open every changed file, "Details" on its run line shows "Coverage: N changed files that no agent read." It lists up to 20 paths, and each path opens its file in Files. A longer list says how many paths it leaves out. A run from before this list shows only the count. A binary file does not count. A re-review shows no count. The count costs no Claude usage.
 
 ### Risks
 
-The check step also takes each risk that the reviewer notes. The toggle "Risks: 1 found, 1 cleared, 1 same as a finding, 1 open" opens one entry per risk:
+The check step also takes each risk that the reviewer notes. In "How this review ran", the toggle "Risks: 1 found, 1 cleared, 1 same as a finding, 1 open" opens one entry per risk:
 
 - A cleared risk shows the reason.
 - A risk that makes the same point as a finding names that finding.
@@ -95,7 +97,7 @@ A risk never posts by itself. Reviews from before the risk check keep the list "
 | `d` | Discard |
 | `p` | Post the accepted drafts |
 
-![The Drafts list with check chips, accept, edit, and discard, and the More fold](../screenshots/drafts.webp)
+![The Drafts list with its counts, check chips, accept, edit, and discard, and the More fold](../screenshots/drafts.webp)
 
 After you discard a finding, its card offers optional reasons: Not a bug, Not worth fixing, Duplicate, Intended, and Wrong place. One click saves the reason. The reasons leave on your next triage action.
 

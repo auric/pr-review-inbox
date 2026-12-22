@@ -75,7 +75,7 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
   ],
 });
 
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const blocker = (page: Page) => page.locator("[data-draft]").filter({ hasText: LOCK });
 // The one live region of the detail.
 const status = (page: Page) => page.locator("p[role='status'].sr-only");

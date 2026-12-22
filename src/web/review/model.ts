@@ -341,7 +341,23 @@ export function repeatedGaps(summaries: (RunSummary | null | undefined)[]): bool
   });
 }
 
-// The open questions of a run in screen order, for the ledger of the review record. Discarded and posted ones do not count.
+// docs/plans/ui-polish-design.md section 1: the warning parts of the closed line "How this review ran". What they name stays visible
+// while the line is closed. repeat: a row above lists each gap, so the gap part is no warning.
+export function howLine(run: RunDto, repeat: boolean): { text: string; warn: boolean }[] {
+  const gaps = run.summary ? notChecked(run.summary.coverage) : null;
+  const dropped = run.summary?.dropped.length ?? 0;
+  return [
+    ...(run.status === "incomplete" ? [{ text: "Incomplete", warn: true }] : []),
+    ...(gaps?.n ? [{ text: gaps.label, warn: !repeat }] : []),
+    ...(dropped ? [{ text: `${plural(dropped, "finding")} dropped`, warn: true }] : []),
+  ];
+}
+
+// The first sections of the detail. reviewed: a review run exists, so its record and its drafts lead.
+export const sectionOrder = (reviewed: boolean) =>
+  reviewed ? (["run", "drafts", "runs", "about", "notes"] as const) : (["about", "notes", "run", "runs", "drafts"] as const);
+
+// The open questions of a run in screen order, for the counts of the Drafts head. Discarded and posted ones do not count.
 export function questionJump(items: ReviewItemDto[]): { n: number; first: number } | null {
   const qs = items.filter((i) => i.kind === "question" && i.status !== "posted" && i.status !== "discarded");
   return qs[0] ? { n: qs.length, first: qs[0].id } : null;

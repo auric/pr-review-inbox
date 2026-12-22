@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // PR detail (plan v3 WP5, r2 UI-ASK, r2 UI-DIFF, pr-view-v4 section 2): header, status strip, and the panel slot (the brief or Ask),
-// then one column of the run record, Description, Notes, Drafts, Threads, Files, and Commits. The run record goes after the Description
-// until a review exists (decision D3). Notes: docs/plans/review-v2/spec.md section 2.7. The Explain page (spec.md section 3.1)
-// replaces the view and keeps the PR mounted, so Back finds the PR as it was.
+// then one column of the review, Drafts, Other runs, Description, Notes, Threads, Files, and Commits. Until a review exists, the
+// Description and the Notes lead (review/model.ts sectionOrder). Notes: docs/plans/review-v2/spec.md section 2.7. The Explain page
+// (spec.md section 3.1) replaces the view and keeps the PR mounted, so Back finds the PR as it was.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  Fragment,
   lazy,
   type Ref,
   Suspense,
@@ -36,6 +37,7 @@ import { setThreadResolved } from "../publish/data";
 import { PostsGroup, useOutbox } from "../publish/Outbox";
 import { usePostBar } from "../publish/PostBar";
 import type { OpenSettings } from "../review/LimitText";
+import { sectionOrder } from "../review/model";
 import { type Focus, useReview } from "../review/useReview";
 import { ApiError, sendSeen, usePr } from "../shell/data";
 import { createHints, SharedHint } from "../shell/Hint";
@@ -774,11 +776,18 @@ export function PrDetail({
           {archived(pr) && <ArchiveNotice pr={pr} now={now} onRestore={() => onRestore(pr)} />}
           {data ? (
             <>
-              {review.reviewed && review.run}
-              <Description detail={data} me={me} describe={meta && { runner: meta.runner.short, forge: meta.forge.name, announce }} />
-              <Notes pr={row.id} own={pr} threads={threads} jump={jump} announce={announce} focusAfter={focusAfter} />
-              {!review.reviewed && review.run}
-              {review.drafts}
+              {/* The keys move the sections, so an open editor in one keeps its text when the first review starts. */}
+              {sectionOrder(review.reviewed).map((k) => (
+                <Fragment key={k}>
+                  {k === "about" ? (
+                    <Description detail={data} me={me} describe={meta && { runner: meta.runner.short, forge: meta.forge.name, announce }} />
+                  ) : k === "notes" ? (
+                    <Notes pr={row.id} own={pr} threads={threads} jump={jump} announce={announce} focusAfter={focusAfter} />
+                  ) : (
+                    review[k]
+                  )}
+                </Fragment>
+              ))}
               <Threads
                 threads={threads}
                 needMe={needMe}

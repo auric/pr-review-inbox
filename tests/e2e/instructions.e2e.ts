@@ -104,7 +104,7 @@ test("Settings: set the clone folder from the row, tick a clone file, see the pr
   await control("claude", { stream: "tree" });
   await expect(page.locator("#replies-btn")).toHaveAccessibleName(/^Draft replies, \d+ threads?$/);
   await page.locator("#replies-btn").click();
-  const reply = page.locator("#runline [data-run-kind='reply']");
+  const reply = page.locator("[data-run-kind='reply']");
   await expect(reply).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const inputs = reply.locator("[data-run-instructions]");
   await expect(inputs).toContainText("CLAUDE.md, CLAUDE.local.md, your text");
@@ -157,7 +157,7 @@ test("Settings: the global switch adds the global file to every preview and to t
   await control("claude", { stream: "tree" });
   await expect(page.locator("#replies-btn")).toHaveAccessibleName(/^Draft replies, \d+ threads?$/);
   await page.locator("#replies-btn").click();
-  const reply = page.locator("#runline [data-run-kind='reply']");
+  const reply = page.locator("[data-run-kind='reply']");
   await expect(reply).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const inputs = reply.locator("[data-run-instructions]");
   await expect(inputs).toContainText("global CLAUDE.md, global rules/locks.md");

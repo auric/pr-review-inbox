@@ -10,7 +10,7 @@ Repository: https://github.com/auric/pr-review-inbox
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/inbox-dark.webp">
-  <img alt="PR Review Inbox: the inbox, a pull request, and its AI review with a plain-word count, the refuted points, and a Not checked list" src="docs/screenshots/inbox-light.webp">
+  <img alt="PR Review Inbox: the inbox, a pull request, and its AI review with the drafts under the summary" src="docs/screenshots/inbox-light.webp">
 </picture>
 
 The name says what the app does: one inbox for the pull requests that you review or wrote. Each round of the review loop stays in one place. Its earlier names were Review Loop and Kierto.
@@ -26,7 +26,7 @@ The name says what the app does: one inbox for the pull requests that you review
 - **Write description, Approve, Needs work.** Claude writes the title and the description of your own pull request. They go to Bitbucket only when you click. As a reviewer, you approve or mark "Needs work" from the header. See [Posting and replies](docs/guide/posting-and-replies.md#write-the-description-of-your-pull-request).
 - **Build a Jira task.** Claude asks a few questions and writes a short plan. Then it builds the code with tests in a copy that the app owns. It handles sub-tasks, submodules, and stacked part pull requests. The pull request opens only when you click. See [Build a Jira task](docs/guide/tasks.md).
 
-![A review with its plain-word count, the refuted points, the risk list, and the Not checked list](docs/screenshots/review.webp)
+![A review with its summary and the open line How this review ran: the Not checked list, the refuted points, and the risk list](docs/screenshots/review.webp)
 
 ![The review brief with the checks and the volume](docs/screenshots/brief.webp)
 

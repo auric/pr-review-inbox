@@ -47,6 +47,8 @@ const VERIFY = {
 
 const runLine = (page: Page) => page.locator("#runline");
 const runRow = (page: Page) => page.locator("#runline [data-run-kind='review']");
+// The closed line of the review with the refuted points, the risks, and the answered questions (docs/plans/ui-polish-design.md section 1).
+const how = (page: Page) => runRow(page).getByRole("button", { name: /^How this review ran/ });
 const drafts = (page: Page) => page.locator("[data-draft]");
 const brief = (page: Page) => page.locator("#brief");
 
@@ -138,10 +140,12 @@ test("a two-phase run: the phase line, the ledger, the fold, the check chip, the
 
   // Balanced: the confirmed blocker shows. The unsure nit waits in the fold. The refuted minor stays in the run record.
   await expect(page.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 more · 1 question");
-  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 blocker", "1 more", "1 question"]);
+  await expect(page.locator("[data-ledger]")).toHaveText(["1 blocker", "1 more", "1 question"]);
   await expect(drafts(page)).toHaveCount(1);
   const blocker = drafts(page).first();
-  await expect(blocker.locator("[data-check]")).toHaveText("Checked");
+  // A checked finding is the normal case: it has no chip, and its name says it.
+  await expect(blocker.locator("[data-check]")).toHaveCount(0);
+  await expect(blocker).toHaveAccessibleName(/ Checked\.$/);
   await expect(blocker).toContainText("When: Two writers flush at once.");
   await expect(blocker.locator("[data-check-reason]")).toHaveText(
     "Check: write() reads the batch between two entries without the lock. (src/cache/flush.ts:4)",
@@ -149,7 +153,9 @@ test("a two-phase run: the phase line, the ledger, the fold, the check chip, the
   const fold = page.getByRole("button", { name: "More (1)" });
   await expect(fold).toHaveAttribute("aria-expanded", "false");
 
-  // The run record: one line for the refuted point. It opens the reason and Restore.
+  // How this review ran: one line for the refuted point. It opens the reason and Restore.
+  await expect(how(page)).toHaveAttribute("aria-expanded", "false");
+  await how(page).click();
   const refuted = runRow(page).getByRole("button", { name: "1 refuted by the check" });
   await expect(refuted).toHaveAttribute("aria-expanded", "false");
   await refuted.click();
@@ -234,6 +240,8 @@ test("a refuted concurrency finding goes to the fold, last, with the Refuted chi
   await expect(low.locator("[data-check-reason]")).toHaveText(
     "Check: One lock guards the whole loop at the head commit. (src/cache/flush.ts:2)",
   );
+  await how(page).click();
+  await expect(how(page)).toHaveAttribute("aria-expanded", "true");
   await expect(runRow(page).getByRole("button", { name: /refuted by the check/ })).toHaveCount(0);
 
   // The answered question is no draft. The run record folds it into one line. Enter opens the question and the answer.
@@ -278,6 +286,7 @@ test("a check that does not finish: the run line says how many findings are not 
   await start(page);
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const failed = runRow(page).locator("[data-check-failed]");
+  await expect(failed).toBeVisible();
   await expect(failed).toContainText("The check did not finish: 3 findings are not checked.");
   // The fake CLI gives the second check the same bad result.
   await expect(failed).toContainText("A second check gave verdicts for 0 of 3 findings.");

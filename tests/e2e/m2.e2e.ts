@@ -35,7 +35,7 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
 const row = (page: Page) => page.locator("[data-row]", { hasText: TITLE }).first();
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const runLog = (page: Page) => page.getByRole("dialog", { name: "Review run log" });
 
 async function connect(page: Page) {
@@ -99,12 +99,13 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
 
   await expect(runRow(page)).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await expect(runLine(page)).toContainText("3 findings, 1 question");
-  // Plan pr-view-v4 2.7: one Drafts section between the Description and the threads. It holds the findings, then the question.
+  // docs/plans/ui-polish-design.md section 1: the Drafts come right after the review, before the Description. They hold the findings, then
+  // the question.
   // docs/plans/review-v2/spec.md section 1.4: the Balanced volume keeps the nit in the closed More fold between them.
   // Only the first untriaged row starts open. The ledger names the open drafts in plain words. The status strip counts all four.
   const section = page.locator("#s-drafts");
   const heads = section.locator("[data-row-head]");
-  await expect(page.locator("#s-overview ~ #s-drafts ~ #s-threads")).toHaveCount(1);
+  await expect(page.locator("#s-review + #s-drafts ~ #s-overview ~ #s-threads")).toHaveCount(1);
   await expect(section.locator("h2")).toHaveText("Drafts");
   await expect(section.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 minor · 1 more · 1 question");
   await expect(page.getByRole("navigation", { name: "Pull request summary" }).getByRole("button", { name: "4 drafts" })).toBeVisible();
@@ -115,9 +116,11 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(heads.nth(3)).toContainText("QuestionMust flush() stay atomic for readers?");
   for (const [i, open] of [true, false, false, false].entries()) await expect(heads.nth(i)).toHaveAttribute("aria-expanded", String(open));
   await expect(page.locator("#s-threads [data-draft], #s-threads [data-draft-question]")).toHaveCount(0);
-  // One button per part of the ledger. Each one goes to its first draft. The fold part opens the fold first.
-  await expect(runLine(page).locator("[data-ledger]")).toHaveText(["1 blocker", "1 minor", "1 more", "1 question"]);
-  await runLine(page).getByRole("button", { name: "1 more" }).click();
+  // One button per part of the ledger, only in the Drafts head. Each one goes to its first draft. The fold part opens the fold first.
+  const ledger = section.locator("[data-drafts-ledger]");
+  await expect(page.locator("[data-ledger]")).toHaveCount(4);
+  await expect(ledger.locator("[data-ledger]")).toHaveText(["1 blocker", "1 minor", "1 more", "1 question"]);
+  await ledger.getByRole("button", { name: "1 more" }).click();
   await expect(page.getByRole("article", { name: /^Draft from Claude\. Nit\. README\.md:1\./ })).toBeFocused();
   await expect(heads.nth(2)).toHaveAttribute("aria-expanded", "true");
   // Details opens in place with the inputs of the run.
@@ -133,11 +136,13 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(heads.nth(1)).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("Moved from line 6: the quoted code is on line 5.")).toBeVisible();
   await expect(page.getByText("Outside the diff. Posts as a general comment with a link to README.md:1.")).toBeVisible();
-  // The record holds the summary. Nothing was skipped, so "Not checked: 0" starts closed and holds the dropped finding.
+  // The record holds the summary. Nothing was skipped, so the closed line names only the dropped finding.
   await expect(runRow(page)).toContainText("The lock moves into the loop. A reader can see a partly flushed batch.");
-  const gaps = runRow(page).getByRole("button", { name: "Not checked: 0" });
-  await expect(gaps).toHaveAttribute("aria-expanded", "false");
-  await gaps.click();
+  const how = runRow(page).getByRole("button", { name: /^How this review ran/ });
+  await expect(how).toHaveText("How this review ran · 1 finding dropped");
+  await expect(how).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("1 finding dropped: its code reference did not match the snapshot.")).toBeHidden();
+  await how.click();
   await expect(page.getByText("1 finding dropped: its code reference did not match the snapshot.")).toBeVisible();
   await expect(runRow(page)).toContainText("Also not done, by design: Tests did not run, because the review has read-only tools.");
   // risk-check.md section 4.8: each review run since prompt 2.9 checks its risks. The echo check gives no risk verdict.
@@ -145,7 +150,7 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   await expect(runRow(page).getByText("Readers of the cache during a flush.")).toBeVisible();
   await expect(runRow(page).locator("[data-risk-entry='open']")).toHaveCount(2);
   // The ledger counts the question too. It opens the question row after the findings.
-  await runLine(page).getByRole("button", { name: "1 question" }).click();
+  await ledger.getByRole("button", { name: "1 question" }).click();
   await expect(page.locator("[data-draft-question]")).toBeFocused();
   await expect(heads.last()).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("The description does not say if a reader may see a partial batch.")).toBeVisible();

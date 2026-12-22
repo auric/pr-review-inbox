@@ -87,7 +87,7 @@ const thread = (page: Page, id: number) => page.locator(`#t-${id}`);
 const draft = (page: Page, id: number) => thread(page, id).locator("[data-reply-draft]");
 const fixCard = (page: Page, id: number) => thread(page, id).locator("[data-fix]");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ (comments?|findings?)$/ });
 // The Judge comments sheet (docs/plans/judge-comments.md), which grew from the Fix list.
 const fixList = (page: Page) => page.getByRole("dialog", { name: "Judge comments", exact: true });
@@ -233,7 +233,8 @@ test("the Verdicts screen picks Fix for the valid threads; the edits show, one i
   await expect(list).toBeHidden();
   await expect(page.locator("#fix-btn")).toBeFocused();
   await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
-  // The fix run takes the first row. The reply row keeps its result, and its Log opens its log.
+  // Without a review, one section holds every row, and the fix run takes the first one. The reply row keeps its result, and its Log
+  // opens its log.
   await expect(page.locator("#runline > li").first()).toHaveAttribute("data-run-kind", "fix");
   const replies = runRow(page, "reply");
   await expect(replies).toContainText("2 reply drafts");
@@ -727,7 +728,7 @@ test("judged comments: F opens the Verdicts screen; the choices change the batch
   await expect(list.getByRole("button", { name: /^Propose fixes for/ })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
-  await page.locator("#runline").getByRole("button", { name: "Cancel" }).click();
+  await runRow(page, "fix").getByRole("button", { name: "Cancel" }).click();
   await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
   expect(await writes()).toEqual([]);
 });
@@ -880,7 +881,7 @@ test("one run takes threads and findings: f on a finding ticks only it; F ticks 
   await expect(fixCard(page, LOCK)).toContainText("Claude is proposing a fix…");
   await expect.poll(runStdin, { timeout: RUN_MS }).toContain(`\nFix threads: ${LOCK} (comment ${LOCK}), ${LOOP} (comment ${LOOP})\n`);
   expect(await runStdin()).toContain(`\nFix findings: ${id}\n`);
-  await page.locator("#runline").getByRole("button", { name: "Cancel" }).click();
+  await runRow(page, "fix").getByRole("button", { name: "Cancel" }).click();
   await expect(runRow(page, "fix")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
   expect(await writes()).toEqual([]);
 });

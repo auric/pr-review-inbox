@@ -41,9 +41,8 @@ const row = (page: Page) => page.locator("[data-row]", { hasText: TITLE }).first
 const drafts = (page: Page) => page.locator("[data-draft]");
 const thread = (page: Page, id: number) => page.locator(`#t-${id}`);
 const card = (page: Page, id: number) => thread(page, id).locator("[data-reply-draft]");
-const runline = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 // The accessible name counts the threads where it is your turn (plan pr-view-v4 2.2).
 const repliesButton = (page: Page) => page.locator("#replies-btn");
 const confirmBox = (page: Page) => page.getByRole("dialog", { name: /^Post .* to PROJ1\/sample-repo-2 #1001\?$/ });
@@ -78,7 +77,7 @@ test("Draft replies: three your-turn threads get inline drafts, one needs no rep
   await expect(btn).toHaveAccessibleName("Draft replies, 3 threads");
   await btn.click();
   await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
-  await expect(runline(page)).toContainText("2 reply drafts, 1 thread needs no reply");
+  await expect(runRow(page, "reply")).toContainText("2 reply drafts, 1 thread needs no reply");
   // docs/plans/thread-outcome.md: each thread with an AI card gets one outcome line. A reviewer answers the point, so a valid
   // judgement reads Answered. Every your-turn thread has a current draft now, so the button counts none.
   await expect(thread(page, 1000101).locator("[data-outcome]")).toHaveText("Outcome: Answered");
@@ -249,8 +248,8 @@ test("focus: a sync that puts a draft out of date moves the focus from Accept to
   await expect(card(page, ROOT)).toBeFocused();
 
   // A cancel brings the out-of-date draft back under the same ID.
-  await expect(runline(page)).toContainText("Drafting replies…", { timeout: RUN_MS });
-  await runline(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "reply")).toContainText("Drafting replies…", { timeout: RUN_MS });
+  await runRow(page, "reply").getByRole("button", { name: "Cancel" }).click();
   await expect(card(page, ROOT)).toContainText("New messages since this draft.", { timeout: RUN_MS });
   await expect(card(page, ROOT)).toHaveAttribute("id", id);
   await expect(card(page, ROOT)).not.toHaveAttribute("role", "status");
@@ -348,8 +347,8 @@ test("cancel stops a reply run: the pending card goes, and no draft appears", as
   // The pending line takes the place of Draft reply, so it takes the focus too.
   await expect(card(page, 1000101)).toHaveAttribute("role", "status");
   await expect(card(page, 1000101)).toBeFocused();
-  await expect(runline(page)).toContainText("Drafting replies…", { timeout: RUN_MS });
-  await runline(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(runRow(page, "reply")).toContainText("Drafting replies…", { timeout: RUN_MS });
+  await runRow(page, "reply").getByRole("button", { name: "Cancel" }).click();
   await expect(runRow(page, "reply")).toContainText(/Cancelled after \d+ tool calls?/, { timeout: RUN_MS });
   await expect(card(page, 1000101)).toHaveCount(0);
   await expect(thread(page, 1000101).getByRole("button", { name: "Draft reply" })).toBeVisible();

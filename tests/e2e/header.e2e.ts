@@ -326,15 +326,15 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   await expect(pop).toHaveCount(0);
   await expect(replies).toBeFocused();
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(A);
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveCount(0);
+  await expect(page.locator("[data-run-kind='reply']")).toHaveCount(0);
 
   // A your-turn thread gives the count, and a click starts the run with the brief profile.
   await control("state", { turns: 2 });
   await expect(replies).toHaveAccessibleName("Draft replies, 2 threads");
   await expect(replies).toHaveText(/^Draft replies\s*2$/, { useInnerText: true });
   await replies.click();
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
-  await expect(page.locator("#runline [data-run-kind='reply']")).toContainText("Review profile");
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(page.locator("[data-run-kind='reply']")).toContainText("Review profile");
 
   // docs/plans/thread-outcome.md: both threads have a draft now, so no thread still needs a reply and the count goes.
   await expect(replies).toHaveAccessibleName("Draft replies");

@@ -26,6 +26,7 @@
   --color-turn: var(--turn);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
+  --color-major: var(--major);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -66,7 +67,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* prototype/v3/index.html:7-54. Hue rule: --turn marks only "your turn", --destructive (prototype --err) marks only errors, --pen marks links and focus. The primary action is an ink fill. */
+/* prototype/v3/index.html:7-54. Hue rule: --turn marks only "your turn", --destructive (prototype --err) marks only errors, --pen marks links and focus. --major marks only Major findings. The primary action is an ink fill. */
 :root {
   --frame: #dadee3;
   --pane-2: #edeff2;
@@ -85,6 +86,7 @@
   --destructive: #b31b28;
   --ok: #21763c;
   --warn: #975700;
+  --major: #75308a;
   --fs: 14px;
   --fs-s: 12.75px;
   --fs-xs: 11.75px;
@@ -120,6 +122,7 @@
   --destructive: #f97f80;
   --ok: #72cf8e;
   --warn: #f9aa60;
+  --major: #d3a6ea;
   --add: #152e1c;
   --del: #3d1d1d;
   --hit: #31373f;

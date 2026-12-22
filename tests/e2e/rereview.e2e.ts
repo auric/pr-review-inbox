@@ -34,7 +34,7 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
 
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const drafts = (page: Page) => page.locator("[data-draft]");
 const rereviewButton = (page: Page) => page.getByRole("button", { name: /^Review changes since [0-9a-f]{7}$/ });
 

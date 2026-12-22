@@ -54,7 +54,7 @@ test("More opens the thread history; the lines refresh live and link the run log
   await connect(page);
   await control("state", { turns: 1 });
   await page.locator("#replies-btn").click();
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await openThread(page);
   await expect(card(page)).toContainText("Reply draft to Alex Smith");
 
@@ -113,7 +113,7 @@ test("a posted draft: the message line names the PR Review Inbox draft, and the 
   await connect(page);
   await control("state", { turns: 1 });
   await page.locator("#replies-btn").click();
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   await openThread(page);
   await card(page).getByRole("button", { name: "Accept" }).click();
   await expect(card(page)).toContainText("Accepted");

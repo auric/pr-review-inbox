@@ -287,7 +287,7 @@ test("connect Jira, fetch a task, show a fetch error, fetch again, remove, and d
 const RUN_MS = 60_000;
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 // The task row next to the run buttons while the brief is closed, and the one of the Ask section.
 const runChips = (page: Page) => page.locator("[data-task-chips='tk-runs']");
 const askChips = (page: Page) => page.locator("[data-task-chips='tk-ask']");

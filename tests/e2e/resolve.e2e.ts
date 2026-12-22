@@ -88,8 +88,8 @@ test("Draft replies proposes resolve; untick keeps a thread open; the post repli
   await connect(page);
   await control("claude", { stream: "tree", replies: REPLIES });
   await page.locator("#replies-btn").click();
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
-  await expect(page.locator("#runline")).toContainText("1 reply draft, 2 threads to resolve");
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(page.locator("[data-run-kind='reply']")).toContainText("1 reply draft, 2 threads to resolve");
 
   // A resolve without a reply: the proof and the tick on my own thread.
   const only = card(page, ONLY);
@@ -141,7 +141,7 @@ test("thread outcome: a thread that another person resolved after the draft keep
   await connect(page);
   await control("claude", { stream: "tree", replies: REPLIES });
   await page.locator("#replies-btn").click();
-  await expect(page.locator("#runline [data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  await expect(page.locator("[data-run-kind='reply']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
   const both = card(page, BOTH);
   const only = card(page, ONLY);
   await expect(tick(both)).toBeChecked();

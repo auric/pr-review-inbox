@@ -49,7 +49,7 @@ const row = (page: Page) => page.locator("[data-row]", { hasText: TITLE }).first
 const reviewButton = (page: Page) => page.locator("#review-btn");
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 const runLog = (page: Page) => page.getByRole("dialog", { name: "Review run log" });
 const field = (page: Page, label: string, n: number) => page.getByLabel(`${label} of profile ${n}`, { exact: true });
 const status = (page: Page) => page.locator("#profiles-status");

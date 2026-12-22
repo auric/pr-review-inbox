@@ -45,7 +45,7 @@ const test = base.extend<{ seen: { urls: string[]; logs: string[] } }>({
 
 const runLine = (page: Page) => page.locator("#runline");
 // The row of the newest run of one kind. data-run-state: running, done, failed, limit, or cancelled.
-const runRow = (page: Page, kind = "review") => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind = "review") => page.locator(`[data-run-kind='${kind}']`);
 // Its label is "Your question", "Follow up", or "New question" (docs/plans/review-v2/spec.md section 2.14).
 const box = (page: Page) => page.locator("#ask-q");
 const answers = (page: Page) => page.locator("[data-ask]");
@@ -177,7 +177,7 @@ test("a busy pull request keeps the typed question, also after a reload, and a r
   await runLine(page).getByRole("button", { name: "Cancel" }).click();
   await expect(runRow(page)).toContainText(/Cancelled after \d+ tool calls?/, { timeout: RUN_MS });
   await box(page).press("Control+Enter");
-  await expect(runLine(page)).toContainText("Answering…", { timeout: RUN_MS });
+  await expect(runRow(page, "ask")).toContainText("Answering…", { timeout: RUN_MS });
   const a = answers(page).first();
   await expect(a.getByRole("status")).toContainText("Answering…");
   // While Ask is open, the strip does not repeat it. A closed slot leaves "Answering…" in the strip, and it opens Ask again.
@@ -378,7 +378,7 @@ test("after Cancel, Ask is ready in the render where the run row shows the end, 
   const sent = asked(page);
   await box(page).press("Control+Enter");
   expect((await sent).postDataJSON()).toEqual({ question: QUESTION });
-  await expect(runLine(page)).toContainText("Answering…", { timeout: RUN_MS });
+  await expect(runRow(page, "ask")).toContainText("Answering…", { timeout: RUN_MS });
 
   await release(page);
   const a = answers(page).first();

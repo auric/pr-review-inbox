@@ -1,6 +1,6 @@
 # UI polish, December 2026: design
 
-Status: design for the seven changes of docs/plans/ui-polish-2026-12.md. The code facts come from commit 3c31da6a. Line numbers move when the UX audit fixes land, so find each place by its symbol. No build, test, demo, or browser ran for this design. Each width in pixels below is an estimate and is marked "unverified".
+Status: design for the seven changes of docs/plans/ui-polish-2026-12.md. UP1 and UP3 (sections 1, 2, and 4) are built. The code facts come from commit 3c31da6a. Line numbers move when the UX audit fixes land, so find each place by its symbol. No build, test, demo, or browser ran for this design. Each width in pixels below is an estimate and is marked "unverified".
 
 ## 0. Claims of the plan against the code
 
@@ -36,7 +36,7 @@ Two approved changes contradict an earlier decision. The approval of 2026-12-22 
 
 - With a finished review: ArchiveNotice, Review, Drafts, Other runs, Description, Notes, Threads, Files, Commits.
 - Without a finished review: ArchiveNotice, Description, Notes, the runs, Drafts, Threads, Files, Commits. This is today's order.
-- `review.reviewed` (useReview.tsx, `latest !== null`) selects the order, as today. A later review that runs or fails does not change the order.
+- `review.reviewed` (useReview.tsx, `latest !== null`) selects the order, as today. It is true from the start of the first review, also while that review runs. A later review that runs or fails does not change the order.
 - "Other runs" is a second `RunRecord` section with the rows of the other kinds. It exists only beside a review row. Without a review row, one section keeps its title "Last run" or "Last runs".
 - Section IDs: the first section keeps `s-review`, `h-review`, and `#runline`. The second section gets `s-runs`, `h-runs`, and `#runs`, with the h2 "Other runs" and the same list label.
 - `#runline-log` stays on the Log button of the newest run, in either section. Key 3 needs no change.
@@ -264,7 +264,8 @@ A merge conflict between two rows cannot occur, because the rule has one order a
 
 - Present: `Row` in ListPane.tsx shows the task key or `taskLineText` in line 1, and the full `p.title` in line 2.
 - New: line 2 shows `rowTitle(p)`, a pure function in src/web/shell/model.ts. It calls `stripTitleKey(p.title, [key])` of src/shared/pr-title.ts with the key that line 1 shows: `p.taskLine?.key ?? p.tasks[0]?.key`.
-- It returns the full title when line 1 shows no key, when nothing remains, or when the rest starts with a comma. "[ABC-1, ABC-2] Fix" therefore stays complete.
+- It returns the full title when line 1 shows no key, when nothing remains, or when the key was one of several. "[ABC-1, ABC-2] Fix" therefore stays complete.
+- It also returns the full title when "(part 2 of 3)" or "(plan)" would go and line 1 does not show the part.
 - Example: "[ABC-10145] Handle the timeout" shows as "Handle the timeout".
 - The `title` attribute, the h1 of the PR, the filter, and the sort keep the full title. The accessible name of the row keeps the key, because line 1 is part of the row.
 - No color, key, focus, or width change. The one-pane list uses the same row.

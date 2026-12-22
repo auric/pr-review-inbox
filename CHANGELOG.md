@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reviews: the drafts now come right under the summary of the review. The closed line "How this review ran" holds what the review did not check, the refuted points, the risks, and the read files. The closed line still names an incomplete run, the number of gaps, and the dropped findings.
+- Reviews: the counts by severity now show in one place, the Drafts header. A click on a count goes to its first draft. The runs of the other kinds moved below the drafts, under "Other runs".
+- Drafts: Major has its own color, and Minor and Nit are quieter. A finding shows a check chip only when the check did not confirm it. For an old review without a check step, the Drafts header says so.
+- Inbox: a row no longer repeats the task key in the title when the line above shows it.
 - Judge comments: the bottom bar now applies only the edits of comments whose choice is Fix, as the panel does. Before, it also took the edits of comments on Push back or Reply only.
 - Judge comments: your choices (Fix, Push back, Reply only) now stay after a switch to another pull request and after a reload.
 - Unread marks: a message that shows only for a moment, for example while the page loads, now stays unread.

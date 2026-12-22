@@ -429,7 +429,7 @@ test("Ask your session: off hides it; on lists the branch session with its cost,
   await expect(page.locator(`#t-${LOCK} [data-reply-draft]`)).toContainText(`Echo: the session rejects T${LOCK}.`);
 
   // The run row keeps the answer. It names the session, not a profile.
-  const run = page.locator("#runline [data-run-kind='session']");
+  const run = page.locator("[data-run-kind='session']");
   await expect(run).toHaveAttribute("data-run-state", "done");
   await expect(run).toContainText("Session done");
   await expect(run).toContainText("4 answers");
@@ -517,7 +517,7 @@ test("Ask your session to propose fixes: the mode and its cost, the preview, App
   await answer.getByRole("button", { name: "Close" }).first().click();
 
   // The fix cards say that the edits come from your session. The bar names them too.
-  const run = page.locator("#runline [data-run-kind='session']");
+  const run = page.locator("[data-run-kind='session']");
   await expect(run).toContainText("3 answers, 2 edits");
   const bar = page.locator("[data-fixbar]");
   await expect(bar).toHaveText(/^Fix from your session: 2 edits proposed/);
@@ -576,12 +576,12 @@ test("Ask your session: the copy dialog links to it; Cancel ends a running run; 
   await box.getByRole("button", { name: "Ask the session" }).click();
   await expect(box.locator("#session-state")).toHaveText("Your session is answering…");
   // The run takes the only slot. Its row shows it too.
-  await expect(page.locator("#runline [data-run-kind='session']")).toHaveAttribute("data-run-state", "running");
+  await expect(page.locator("[data-run-kind='session']")).toHaveAttribute("data-run-state", "running");
   await box.getByRole("button", { name: "Cancel the run" }).click();
   await expect(box.getByText("The session run was cancelled.")).toBeVisible({ timeout: RUN_MS });
   await box.getByRole("button", { name: "Ask again" }).click();
   await expect(box.locator(`[data-session='${SESSION_ID}']`)).toBeVisible();
   await box.getByRole("button", { name: "Cancel" }).click();
   await expect(box).toBeHidden();
-  await expect(page.locator("#runline [data-run-kind='session']")).toHaveAttribute("data-run-state", "cancelled");
+  await expect(page.locator("[data-run-kind='session']")).toHaveAttribute("data-run-state", "cancelled");
 });

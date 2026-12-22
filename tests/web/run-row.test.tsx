@@ -34,7 +34,7 @@ describe("the row of an Ask run", () => {
     const r = run(o);
     const props = { meta: { runner: { name: "Claude" } }, now: 3, onAsk: () => {} } as unknown as ComponentProps<typeof RunRecord>;
     const row = { run: r, state: runLine(r, undefined, []), stale: null, ledger: null, refuted: null, risks: null, context: "" };
-    return renderToStaticMarkup(<RunRecord {...props} rows={[row]} answered={new Set(answered)} />);
+    return renderToStaticMarkup(<RunRecord {...props} part="review" rows={[row]} answered={new Set(answered)} />);
   };
 
   test("a finished Ask with an answer offers Show the answer; a running one and one without an answer do not", () => {

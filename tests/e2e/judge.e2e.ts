@@ -88,7 +88,7 @@ const sheet = (page: Page) => page.getByRole("dialog", { name: "Judge comments" 
 const row = (page: Page, id: number) => sheet(page).locator(`[data-judge-row='${id}']`);
 const pick = (page: Page, list: string) => sheet(page).getByRole("list", { name: list }).getByRole("checkbox");
 const pressed = (page: Page, id: number) => row(page, id).locator("[aria-pressed='true']");
-const runRow = (page: Page, kind: string) => page.locator(`#runline [data-run-kind='${kind}']`);
+const runRow = (page: Page, kind: string) => page.locator(`[data-run-kind='${kind}']`);
 const applyDialog = (page: Page) => page.getByRole("dialog", { name: /^Apply \d+ edits? from \d+ comments?$/ });
 const scrollBox = (page: Page) => page.locator("section[aria-label='Details'] [data-scroll]").first();
 const edge = (l: Locator, side: "left" | "right") => l.evaluate((e, s) => e.getBoundingClientRect()[s], side);
@@ -342,7 +342,7 @@ test("the panel leaves the page live: a shell key works in the page while the ju
   await expect(box).toBeHidden();
   await expect(page.locator(`#th-${LOOP}`)).toBeFocused();
 
-  await page.locator("#runline").getByRole("button", { name: "Cancel" }).click();
+  await runRow(page, "reply").getByRole("button", { name: "Cancel" }).click();
   await expect(runRow(page, "reply")).toHaveAttribute("data-run-state", "cancelled", { timeout: RUN_MS });
 
   // The close button gives the focus back to the opener.

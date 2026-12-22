@@ -3,10 +3,11 @@
 
 // The rows of the run record (plan r2 R14): the newest run of each kind with its state, its stale note, its ledger, and its task text.
 import type { CommitDto, FixDto, MetaDto, ReviewItemDto, RunDetail, RunDto, RunKind } from "../../shared/dto";
+import { Ledger } from "./Drafts";
 import { useRun } from "./data";
 import { type DraftGroups, ledgerParts, proposalLedger, questionJump, riskEntries, runLine, staleText } from "./model";
 import { RiskEntries } from "./RiskEntries";
-import { Ledger, Refuted } from "./RunLine";
+import { Refuted } from "./RunLine";
 import { useTaskContext } from "./TaskChips";
 import { contextLines, trackerOf } from "./tasks";
 
@@ -56,9 +57,8 @@ export function useRunRecord(
   };
   const qJump = questionJump(o.items);
   const ledger = ledgerParts(o.groups, qJump);
-  // The Drafts head shows only ledger. The run line adds the proposals, which show under their threads.
-  const runLedger = [...ledger, ...proposalLedger(o.proposals)];
-  const go = (id: number, key: string) => (key === "resolve" || key === "withdraw" ? o.openReply(id) : o.openDraft(id));
+  // The Drafts head shows ledger. The review row shows only the proposals, which wait under their threads.
+  const proposals = proposalLedger(o.proposals);
   const rows = kinds.map((r) => {
     const d = details.find((x) => x?.run.id === r.id);
     const shown = d ? { ...d.run, stale: r.stale } : r;
@@ -68,8 +68,13 @@ export function useRunRecord(
       state: runLine(shown, d, meta.profiles, o.fixes?.find((f) => f.run.id === r.id)?.edits.length),
       stale: staleText(shown, o.commits),
       // The ledger and the refuted list follow the drafts of latestReview. The record shows them only for a done run.
-      ledger: review ? <Ledger parts={runLedger} onDraft={go} /> : null,
-      refuted: review ? <Refuted hidden={o.groups.hidden} busy={o.busy} onRestore={o.restore} /> : null,
+      ledger:
+        review && proposals.length ? (
+          <p className="m-0 font-medium">
+            <Ledger parts={proposals} onDraft={o.openReply} />
+          </p>
+        ) : null,
+      refuted: review && o.groups.hidden.length ? <Refuted hidden={o.groups.hidden} busy={o.busy} onRestore={o.restore} /> : null,
       // postable-risks.md section 4.3: o.items holds every item of latestReview, posted ones too.
       risks: review ? <RiskEntries entries={riskEntries(shown.summary, o.items, r.id)} onDraft={o.openDraft} /> : null,
       context: taskText(shown),

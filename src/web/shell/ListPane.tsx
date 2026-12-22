@@ -34,7 +34,19 @@ import { BUILD_WORD, buildHint } from "../pr/build";
 import type { ReadyLine } from "../publish/model";
 import { runWhy } from "../review/model";
 import { createHints, Hint, type Hints, HintTrigger, SharedHint } from "./Hint";
-import { ago, archiveWhy, incompleteText, type ListGroup, prKey, rereviewText, restoreWords, taskHint, taskLineText, why } from "./model";
+import {
+  ago,
+  archiveWhy,
+  incompleteText,
+  type ListGroup,
+  prKey,
+  rereviewText,
+  restoreWords,
+  rowTitle,
+  taskHint,
+  taskLineText,
+  why,
+} from "./model";
 
 // prototype/v3 kbd: an outlined mono key.
 const kbd = "border border-rule-strong bg-transparent font-mono text-[11px] text-ink-2";
@@ -429,7 +441,7 @@ const Row = memo(function Row({
           <span className="min-w-0 truncate text-muted-foreground italic">Loading details…</span>
         ) : (
           <span title={p.title} className="min-w-0 truncate font-semibold">
-            {p.title}
+            {rowTitle(p)}
           </span>
         )}
         {ready ? (

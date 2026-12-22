@@ -5,6 +5,7 @@
 
 import type { CheckpointDto, CheckpointReason, Group, PrRow, PrTask, SyncStatus, TaskSource } from "../../shared/dto";
 import { plural } from "../../shared/outcome";
+import { stripTitleKey } from "../../shared/pr-title";
 import { parsePrUrl } from "../../shared/pr-url";
 import type { PrRef } from "../../shared/types";
 import { GROUPS, VIEW_LABEL, VIEWS, type View } from "../../shared/views";
@@ -236,6 +237,15 @@ export const taskHint = (t: Pick<PrTask, "key" | "source">) => `Task ${t.key}, f
 export function taskLineText(l: NonNullable<PrRow["taskLine"]>): string {
   const status = l.status.charAt(0).toLowerCase() + l.status.slice(1);
   return `Task ${l.key}${l.part === null ? "" : `: part ${l.part} of ${l.parts}`} · ${status}`;
+}
+
+// The title in a list row without the task key that line 1 of the row shows. The full title stays when nothing remains, when the key
+// was one of several, and when a "(part 2 of 3)" or "(plan)" would go that line 1 does not show.
+export function rowTitle(p: Pick<PrRow, "title" | "tasks" | "taskLine">): string {
+  const title = p.title ?? "";
+  const rest = stripTitleKey(title, [p.taskLine?.key ?? p.tasks[0]?.key ?? ""]);
+  const part = title.slice(0, title.length - rest.length).includes("(") && !p.taskLine?.part;
+  return !rest || part || /^(?:[,;/&+]|[^[]*\])/.test(rest) ? title : rest;
 }
 
 // A filter text that is a PR URL on the configured origin. The server checks the origin again.

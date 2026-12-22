@@ -37,7 +37,7 @@ A draft with the chip "Not checked" did not get through the check step. Point at
 
 When the check does not finish, a second check starts by itself. It checks only the findings without a verdict, not the risks or the questions. The review record says how many findings it checked, and Details shows its time as "Checking again".
 
-The review record also lists what the review did not check and why. "Details" on the run line shows the changed files that no agent read. See [What the review did not check](reviews.md#what-the-review-did-not-check).
+"How this review ran" under the summary also lists what the review did not check and why. "Details" on the run line shows the changed files that no agent read. See [What the review did not check](reviews.md#what-the-review-did-not-check).
 
 ## "Resolve after posting" is not ticked
 

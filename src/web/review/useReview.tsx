@@ -72,8 +72,10 @@ export type ReviewUi = {
   // Draft replies for the More menu of a narrow layout, where the action bar leaves out its button. null: the PR has no thread.
   replies: RepliesMenu | null;
   brief: ReactNode;
+  // The review row, and the rows of the other run kinds. Without a review row, run holds every row and runs shows nothing.
   run: ReactNode;
-  // A review run exists, so the run record goes before the Description (plan pr-view-v4 decision D3).
+  runs: ReactNode;
+  // A review run exists, so the run record and the Drafts go before the Description (docs/plans/ui-polish-design.md section 1).
   reviewed: boolean;
   // The open drafts and questions of the newest review run, for the status strip.
   draftCount: number;
@@ -485,6 +487,23 @@ export function useReview(
   const firstDraft = loaded ? ([...list, ...groups.fold].find((i) => i.status !== "discarded")?.id ?? null) : undefined;
   const answered = useMemo(() => new Set(asks?.flatMap((a) => (a.answer === null ? [] : [a.run.id]))), [asks]);
   const turns = o.threads.map((t) => t.turn);
+  const record = (part: "review" | "rest") => (
+    <RunRecord
+      part={part}
+      rows={rows}
+      meta={meta}
+      now={o.now}
+      cancelling={cancel.isPending}
+      onLog={(id, raw) => openLog(null, raw, id)}
+      onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
+      onAnswer={(id) => consult.session("session-answer-btn", id)}
+      onExplain={o.openExplain}
+      answered={answered}
+      onAsk={o.openAsk}
+      onFile={o.openFile}
+      onSettings={o.onSection}
+    />
+  );
   return {
     replies: turns.length ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
     action: (
@@ -534,22 +553,8 @@ export function useReview(
         onSettings={o.onSettings}
       />
     ),
-    run: (
-      <RunRecord
-        rows={rows}
-        meta={meta}
-        now={o.now}
-        cancelling={cancel.isPending}
-        onLog={(id, raw) => openLog(null, raw, id)}
-        onCancel={(id) => cancel.mutate(id, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
-        onAnswer={(id) => consult.session("session-answer-btn", id)}
-        onExplain={o.openExplain}
-        answered={answered}
-        onAsk={o.openAsk}
-        onFile={o.openFile}
-        onSettings={o.onSection}
-      />
-    ),
+    run: record("review"),
+    runs: record("rest"),
     reviewed: latest !== null,
     draftCount: ds.filter((d) => d.status !== "discarded").length + (qJump?.n ?? 0),
     drafts: (
@@ -557,6 +562,7 @@ export function useReview(
         groups={groups}
         questions={tr.qs}
         ledger={ledger}
+        onDraft={openDraft}
         foldOpen={tr.foldOpen}
         onFold={tr.toggleFold}
         preOpen={tr.preOpen}
