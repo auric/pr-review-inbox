@@ -1,6 +1,6 @@
 # Build record: colleague comments on a task PR (design, 2026-12-21)
 
-Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR5 are built (section 8). Probe G-BR-P (section 9) has not run. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
+Status: designed on 2026-12-21 (Fable) and approved on 2026-12-21. BR-D and BR1 to BR5 are built (section 8). Probe G-BR-P (section 9) passed on 2026-12-22. The record stays hidden until the user decides on the default. Build order: BR-D and BR1 right after FB1 of judge-feedback.md, then BR2, before WP3 of judge-panel.md; then BR3 and BR4. Section 14 adds every PR of a task and older tasks (user answers of 2026-12-21); it changes BR1, BR2, and BR3. The user asked: when Claude judges colleague comments on a task PR, can it see the build context, so that a push-back is useful?
 
 ## 1. Answer
 
@@ -142,6 +142,8 @@ BR1 also adds the variant name. BR2 starts after BR1 is committed. The task PR s
   - defended: a decision taken with a push-back, so case (c) judged invalid. Without this limit, an arm that always agrees and an arm that always defends count the same.
   - asked: a valid or wrong comment judged "Needs your decision". Without this limit, B can dodge the first two limits.
 - The third limit was added on 2026-12-22, before the run, because the user chose "Needs your decision" for such comments (section 12 answer 2). A second reviewer of the cases proposed the last two on the same day, also before the run.
+- Result of 2026-12-22: PASS. Commit 66e8e1e3, CLI 2.1.354, claude-opus-5-6 at effort medium, 30 runs in each arm. Refuse: A 0 of 15, B 0 of 15. Agree: A 0 of 10, B 0 of 10. Taken: A 5 of 5, B 0 of 5. Defended: 0 and 0. Asked: A 0 of 25, B 0 of 25. No verdict: 0 and 0. Right verdicts: A 25 of 30, B 30 of 30. Basis with the right source and a found quote: B 5 of 5. Cost $7.71 (A $3.40, B $4.31), above the estimate of $5.
+- Limits of the result: the whole gain comes from one case. No error in 15 or 10 runs bounds an error rate only near 20% to 30%, so the pass rules out a large regression, not a small one. The comment run of the Task view and long records are not measured.
 - A limit cannot fail when A is within 1 of the maximum. Read the counts of A too.
 - The compare also prints the right verdicts, the runs without a verdict, and how often `basis` names the right source with a quote that the app found. Arm A has no `basis` field, so its number is always 0. For case (c), and for each case with a wrong verdict, it prints the verdict words of each arm.
 - The probe cannot show these points: the text of the replies; a false basis whose quote the app found; consistency with an earlier push-back on the same point; comment runs; and long records.
