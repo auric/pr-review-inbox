@@ -107,5 +107,8 @@ Built on 2026-12-22 from 588 mined lines. 210 of them had the blind check, and 1
 - The largest PR group holds 5% of the mined bugs, and the largest repository 28%.
 - Mined cases by language: Python 67, C++ 21, Groovy 10, Rust 8, YAML 8, others 5.
 - The mined changes have about the size of the old ones: median 503 changed lines against 610. So one repeat of the 119 cases costs about as much per case as the baseline does.
-- The set stays unfrozen until the user's audit: at least 34 of 40 random bugs must be valid.
+- Audit of 2026-12-22: the user gave the audit to Claude. Opus 5.6 auditors at xhigh effort tried to disprove each of the 40 random bugs, and a second round at max effort decided the doubtful ones. 34 of 40 are valid, which is the limit. The auditors accepted 0 of 10 hidden bugs that had failed the blind check.
+- One repository gave 4 of the 6 rejected bugs, so its other 23 counted bugs got the same audit: 18 are valid. All 11 rejected bugs are now neutral.
+- The frozen set has 110 mined cases with 144 counted bugs in 98 PR groups, and 136 of them are holdout bugs. Fingerprint 5e30ce4d196d. The table above shows the set before the audit.
+- Limit: the same model family found, checked, and audited the bugs. About 90 bugs of the other repositories had no audit. In the sample, 30 of 32 bugs of these repositories were valid.
 - Next check (section 5): one control run on about 40 small mined cases must find 20 to 80% of the bugs. A full control on all mined cases starts only after that and after the user's go.
