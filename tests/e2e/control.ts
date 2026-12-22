@@ -375,9 +375,13 @@ export async function pushClone(pr: number, path: string): Promise<string> {
 }
 
 // ps6-ps7-plan.md section 4 (PS6-C): threads adds root threads of the reviewer to the newest task PR, and one sync reads them. Answers
-// the comment POST bodies of that PR since the last reset. repo: the newest PR of PROJ1/app or PROJ1/lib instead. fail: the next comment
+// the comment POST bodies of that PR since the last reset. reply: a second message of the reviewer in the thread. repo: the newest PR of PROJ1/app or PROJ1/lib instead. fail: the next comment
 // POST of that PR gets this status and stores nothing.
-export async function taskPrComments(threads?: { id: number; text: string }[], repo?: "app" | "lib", fail?: number): Promise<PostBody[]> {
+export async function taskPrComments(
+  threads?: { id: number; text: string; reply?: { id: number; text: string } }[],
+  repo?: "app" | "lib",
+  fail?: number,
+): Promise<PostBody[]> {
   const res = await fetch(`${FAKE_URL}/__control/task-pr-comments`, {
     method: "POST",
     headers: { Authorization: `Bearer ${E2E_TOKEN}`, "Content-Type": "application/json" },

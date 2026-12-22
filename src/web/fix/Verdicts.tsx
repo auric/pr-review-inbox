@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/toast";
 import type { ReviewItemDto } from "../../shared/dto";
 import { type Choice, MARKER, plural, rowNext } from "../../shared/outcome";
 import { ChoiceToggle } from "../components/ChoiceToggle";
-import { FindingRevision, Talk, type TalkCtx, TalkLink } from "../review/Discuss";
+import { FindingRevision, Talk, type TalkCtx, TalkLink, talkKeyDown } from "../review/Discuss";
 import { useCancelRun, useRun } from "../review/data";
 import { agentCount, toolCalls } from "../review/model";
 import { Elapsed, Joined } from "../review/RunLine";
@@ -187,6 +187,7 @@ export function VerdictRow({
         <div className="flex flex-wrap items-center gap-1.5 pl-8">
           {acts.talk && ask && r.draft && (
             <TalkLink
+              pr={acts.talk.ctx.pr}
               it={r.draft}
               open={acts.talk.open.has(r.thread)}
               runner={acts.talk.ctx.meta.runner.short}
@@ -258,14 +259,7 @@ export function VerdictRow({
 
 // Up and Down move to the same control of the next or the previous row (section 3, Keys). t opens the talk of the row, as on a finding.
 function moveRows(e: KeyboardEvent<HTMLUListElement>) {
-  if (e.key === "t" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest("textarea, input")) {
-    const link = (e.target as HTMLElement).closest("li[data-judge-row]")?.querySelector<HTMLElement>("[id^='talk-link-']");
-    if (!link) return;
-    e.preventDefault();
-    // An open talk keeps its place: the focus goes to its box.
-    const box = link.getAttribute("aria-expanded") === "true" && document.getElementById(`${link.getAttribute("aria-controls")}-box`);
-    return box ? box.focus() : link.click();
-  }
+  if (talkKeyDown(e, "li[data-judge-row]")) return;
   if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.defaultPrevented) return;
   const at = e.target as HTMLElement;
   if (at.closest("textarea, input")) return;

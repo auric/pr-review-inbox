@@ -2282,7 +2282,9 @@ export type PlanSource = "plan" | "answers" | "decision";
 // count of its threads, which are also in fresh.
 // groups: the threads with an open draft. key: stable while the group lives. n: the shown number. backReason: Claude's reason for cannot and
 // objection. plan: the text that Fix goes against. changedAt: the user replaced this text already, else null. last: the newest message of the
-// thread. post: the post of a posting, failed, late, or unresolved reply, with the text that it sends. unknown: it may be on the server. head: the synced source head of the PR. A thread with a failed post can be in fresh too.
+// thread. change: the plan change of the user that a comment of this thread caused, while it counts (verdict-talk.md section 4.2). quote: the
+// replaced text, "" for a decision. undo: DELETE /api/tasks/:id/plan-changes/:change takes it while the part and the task are open and no
+// run works. talks: the running turns of the talks about verdicts, also of a thread that groups does not list. post: the post of a posting, failed, late, or unresolved reply, with the text that it sends. unknown: it may be on the server. head: the synced source head of the PR. A thread with a failed post can be in fresh too.
 export type PartCommentsDto = {
   pr: number;
   project: string;
@@ -2290,6 +2292,7 @@ export type PartCommentsDto = {
   prId: number;
   head: string | null;
   sort: { run: number; state: "running" | "failed"; threads: number; startedAt: number; error: string | null } | null;
+  talks: { run: number; thread: number; place: string; startedAt: number }[];
   groups: {
     key: string;
     n: number;
@@ -2309,6 +2312,7 @@ export type PartCommentsDto = {
       at: string | null;
       basis: Basis | null;
       plan: { source: PlanSource; changedAt: number | null } | null;
+      change: { id: number; source: PlanSource; quote: string; now: string; undo: boolean } | null;
       draft: ReviewItemDto;
     }[];
   }[];

@@ -595,6 +595,11 @@ const planOf = (h: Task, thread: number) =>
     .dto()
     ?.groups.flatMap((g) => g.threads)
     .find((t) => t.thread === thread)?.plan;
+const changeOf = (h: Task, thread: number) =>
+  h
+    .dto()
+    ?.groups.flatMap((g) => g.threads)
+    .find((t) => t.thread === thread)?.change;
 const callsOf = (h: Task, mode: string) => h.s.runCalls().filter((c) => h.s.modeOf(c) === mode);
 const fixed = (id: number) => ({ writes: [MORE], implement: result([{ id, verdict: "fixed", reason: "Renamed the flag." }]) });
 const cannot = (id: number) => ({ implement: result([{ id, verdict: "cannot", reason: "A generated file holds the name." }]) });
@@ -638,6 +643,15 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
         },
       ] as never);
       expect(planChanges(s.db, s.task)).toMatchObject([{ source: "answers", quote: ANSWER, ask, item: "C1", talk: false }]);
+      // VT4: the row says what replaces the old text. Claude has the change, so it has no Undo.
+      expect(changeOf(h, 102)).toEqual({
+        id: planChanges(s.db, s.task)[0]?.id as number,
+        source: "answers",
+        quote: ANSWER,
+        now: "The PR comment wins over this text. After its fix, the code of part 1 shows what applies.",
+        undo: false,
+      });
+      expect(changeOf(h, 101)).toBeNull();
       const call = callsOf(h, "comments")[0] as Call;
       const file = call.context["answers.md"] as string;
       expect(file.indexOf("## Changes of the user")).toBeLessThan(file.indexOf("Rename feature?"));
@@ -784,10 +798,12 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
       expect(take(item).status).toBe(409);
       const [change] = planChanges(s.db, s.task);
       expect(change).toMatchObject({ source: "answers", quote: ANSWER, ask, now: NOW, item: null, talk: true });
+      expect(changeOf(h, 102)).toEqual({ id: change?.id as number, source: "answers", quote: ANSWER, now: NOW, undo: true });
       expect(stepAnswers(s.db, s.task)?.text).toContain(`- What applies now:\n\n`);
       expect(stepAnswers(s.db, s.task)?.text).toContain(NOW);
       expect((await call("DELETE", `/${change?.id}`, { version: s.t().version })).status).toBe(200);
       expect(planChanges(s.db, s.task)).toEqual([]);
+      expect(changeOf(h, 102)).toBeNull();
       expect(s.loop.undoPlanChange(s.db, s.task, change?.id as number, { version: s.t().version }).status).toBe(409);
       // Once more, and the send of the thread takes it.
       const cur = s.db.query("SELECT id, revision FROM review_item WHERE thread = 102 AND status = 'new'").get() as typeof draft;
@@ -796,6 +812,7 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
       expect(h.send([102]).status).toBe(202);
       await s.loop.idle(s.task);
       expect(planChanges(s.db, s.task)).toMatchObject([{ now: NOW, item: "C1" }]);
+      expect(changeOf(h, 102)).toMatchObject({ now: NOW, undo: false });
       const id = planChanges(s.db, s.task)[0]?.id as number;
       expect(s.loop.undoPlanChange(s.db, s.task, id, { version: s.t().version }).status).toBe(409);
       expect(planChanges(s.db, s.task)).toHaveLength(1);
@@ -1103,6 +1120,7 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
         prId: 7,
         head: expect.any(String),
         sort: null,
+        talks: [],
         // Each draft of the sort answers the newest message of its thread.
         fresh: [],
         groups: SORT.map((t) => ({
@@ -1125,6 +1143,7 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
               at: null,
               basis: null,
               plan: null,
+              change: null,
               draft: expect.objectContaining({ body: t.body, run: h.run, status: "new", revision: 0 }),
             },
           ],

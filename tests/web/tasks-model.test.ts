@@ -1649,6 +1649,8 @@ describe("the Tasks row status (spec.md section 6.12, Inbox; AC-UX9)", () => {
     const field = '[contenteditable]:not([contenteditable="false"])';
     for (const s of ["input", "textarea", "select", field, '[role="dialog"]', "dialog", "#run-log", "[data-tell]"])
       expect([s, keepsFocus(at(s))]).toEqual([s, true]);
+    // verdict-talk.md section 4.1: the end of a talk changes the primary button, and the user stays in the row.
+    expect(keepsFocus(at("[data-thread]"))).toBe(true);
     expect(keepsFocus(at("button"))).toBe(false);
     expect(keepsFocus(at("body"))).toBe(false);
     expect(keepsFocus(null)).toBe(false);
@@ -2373,6 +2375,7 @@ describe("the focused sub-task and its one primary button (spec.md sections 6.20
       prId: pr,
       head: null,
       sort: null,
+      talks: [],
       groups: [
         {
           key: `${pr}:t9`,
@@ -4001,6 +4004,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     at: null,
     basis: null,
     plan: null,
+    change: null,
     draft: { id: thread, revision: 0, status: "new", body: "A reply.", payload: {} } as Thread["draft"],
     ...o,
   });
@@ -4023,6 +4027,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     prId: 7,
     head: "a".repeat(40),
     sort: null,
+    talks: [],
     groups: [],
     fresh: [],
     ...c,
@@ -4095,6 +4100,17 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       screen: "pr",
     });
     expect(fixThreads(sortedPr(mixed), { "9:1": "fix" })).toEqual([{ pr: 5, threads: [101, 104] }]);
+  });
+
+  // verdict-talk.md section 4.2, the short way: Undo before the send takes Fix back, also when Fix is the preset.
+  test("a cleared choice stays cleared and goes nowhere", () => {
+    const g = { key: "9:1", n: 1, threads: [row(1, "valid")] };
+    expect(choiceOf(g)).toBe("fix");
+    expect(choiceOf(g, { "9:1": null })).toBeNull();
+    const c = [{ pr: 5, groups: [g], fresh: [] }] as unknown as PartCommentsDto[];
+    expect(fixThreads(c)).toHaveLength(1);
+    expect(fixThreads(c, { "9:1": null })).toEqual([]);
+    expect(replyPosts(c, { "9:1": null })).toEqual([]);
   });
 
   // The user decided it for Judge comments, and the review of BR3 for the groups: Push back needs a quote that the app found.

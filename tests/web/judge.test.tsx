@@ -632,7 +632,7 @@ describe("Ask Claude about a verdict", () => {
   });
   const html = (r: ReturnType<typeof rowAt>, turns: DiscussTurnDto[], open = false) => {
     const qc = new QueryClient();
-    qc.setQueryData(talkKey(7, "t11"), turns);
+    qc.setQueryData(talkKey(7, "t7-11"), turns);
     const nothing = () => {};
     const ctx = {
       ...{

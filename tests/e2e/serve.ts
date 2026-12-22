@@ -1106,16 +1106,29 @@ const taskPosts = new Map<string, ReturnType<typeof S.commentPosts>>();
 // The routes that a PR of PROJ1/app or PROJ1/lib gets here. The next PR of the same number has none of them.
 const multiRoutes: string[] = [];
 r[key("POST", "/__control/task-pr-comments")] = async (req) => {
-  const c = (await req.json()) as { threads?: { id: number; text: string }[]; repo?: "app" | "lib"; fail?: number };
+  const c = (await req.json()) as {
+    threads?: { id: number; text: string; reply?: { id: number; text: string } }[];
+    repo?: "app" | "lib";
+    fail?: number;
+  };
   const { repo } = c;
   const forge = repo ? multi.forges[repo] : taskRepo;
   const run = repo ? (args: string[]) => multi[repo].g(args) : remoteGit;
   const pr = [...forge.prs.values()].at(-1);
   if (c.threads && pr) {
     const path = `${forge.path}/pull-requests/${pr.id}`;
-    const roots = c.threads.map(({ id, text }, i): S.Activity => {
-      const root = S.clone(S.findComment(base(), ROOT));
-      Object.assign(root, { id, version: 0, text, author: alex, comments: [], createdDate: T0 + i, updatedDate: T0 + i });
+    const roots = c.threads.map(({ id, text, reply }, i): S.Activity => {
+      const at = (o: { id: number; text: string }, ms: number): S.RawComment => ({
+        ...S.clone(S.findComment(base(), ROOT)),
+        ...o,
+        version: 0,
+        author: alex,
+        comments: [],
+        createdDate: ms,
+        updatedDate: ms,
+      });
+      const root = at({ id, text }, T0 + i);
+      if (reply) root.comments = [at(reply, T0 + 1000 + i)];
       return { id: 60000000 + i, action: "COMMENTED", commentAction: "ADDED", comment: root };
     });
     const posts = S.commentPosts(path, () => roots, me, 4_400_001);

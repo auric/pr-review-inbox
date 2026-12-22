@@ -41,6 +41,7 @@ const on = (pr: number, repo: string, threads: Row[]): PartCommentsDto => ({
   prId: pr + 100,
   head: `old${pr}`,
   sort: null,
+  talks: [],
   groups: threads.map((x) => ({ key: `1:t${x.thread}`, n: x.thread, threads: [x] })),
   fresh: [],
 });

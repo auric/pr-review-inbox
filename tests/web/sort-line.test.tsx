@@ -12,7 +12,7 @@ const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { LogTab } = await import("../../src/web/tasks/LogTab");
-const { SortLine } = await import("../../src/web/tasks/SortLine");
+const { SortLine, TalkLine } = await import("../../src/web/tasks/SortLine");
 if (stub) delete g.document;
 
 const none = () => {};
@@ -20,7 +20,7 @@ const line = (sort: PartCommentsDto["sort"], named = false) =>
   renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <SortLine
-        of={{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort, groups: [], fresh: [1] }}
+        of={{ pr: 5, project: "PROJ", repo: "app", prId: 7, head: null, sort, talks: [], groups: [], fresh: [1] }}
         named={named}
         runner="Claude"
         onLog={none}
@@ -40,6 +40,18 @@ test("a running sort has its time outside the live region, Log, and Stop; two PR
     'aria-label="Stop, sort of PR #7 of PROJ/app"',
   ]);
   expect(line(null)).toBe("");
+});
+
+// verdict-talk.md section 4.1: a talk whose row does not show keeps its log and its Stop.
+test("a running talk without its row has its place, its time, Log, and Stop", () => {
+  const talk = { run: 4, thread: 9, place: "src/a.ts:3", startedAt: Date.now() - 42_000 };
+  const h = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <TalkLine talk={talk} runner="Claude" onLog={none} onStop={none} />
+    </QueryClientProvider>,
+  );
+  expect(h.replace(/<[^>]+>/g, "|")).toMatch(/\|Claude answers your message about the comment at src\/a\.ts:3\|.*4\ds\|+Log\|+Stop/);
+  expect(h).toContain('aria-label="Stop, talk about src/a.ts:3"');
 });
 
 test("a failed sort says why and keeps its Log", () => {

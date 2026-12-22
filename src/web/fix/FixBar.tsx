@@ -23,6 +23,7 @@ import type { ThreadModel } from "../pr/threads";
 import { planKey } from "../publish/data";
 import type { TalkCtx } from "../review/Discuss";
 import { replyKey, sendItem, usePrRuns } from "../review/data";
+import { threadTalk } from "../review/discuss-model";
 import { lineText, plural, replyOf, shortHash } from "../review/model";
 import { sizeText } from "../review/tasks";
 import type { Focus } from "../review/useReview";
@@ -844,7 +845,7 @@ export function useFix(
     const { cite, onBrief } = o.talk.ctx;
     return {
       ...o.talk.ctx,
-      onBrief: () => (leave(), onBrief()),
+      onBrief: onBrief && (() => (leave(), onBrief())),
       cite: { ...cite, go: (t) => (leave(), cite.go(t)) },
     };
   }, [o.talk.ctx]);
@@ -860,7 +861,8 @@ export function useFix(
           if (!out.delete(t)) out.add(t);
           return out;
         });
-        focusAfter({ id: closes ? `talk-link-t${t}` : `talk-t${t}-box`, block: "nearest", flash: false });
+        const name = threadTalk(pr.id, t);
+        focusAfter({ id: closes ? `talk-link-${name}` : `talk-${name}-box`, block: "nearest", flash: false });
       },
       onTake: (r: JudgeRow, rev: ReviewItemDto) => r.draft && o.talk.take(rev, r.draft, `jr-${r.thread}-head`),
       onKeep: (r: JudgeRow, rev: ReviewItemDto) => o.talk.keep(rev, `jr-${r.thread}-head`),

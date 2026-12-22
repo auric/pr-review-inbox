@@ -1030,7 +1030,7 @@ Acceptance criteria (Ask and talk usability):
 
 ### 2.22 Talk about a verdict (user decisions of 2026-12-22)
 
-The design is verdict-talk.md. The server part (VT2) is built. No screen uses it yet.
+The design is verdict-talk.md. The server part (VT2), the talk in Judge comments (VT3), and the talk in the Task view (VT4) are built.
 
 - POST and GET /api/items/:id/discuss also take the reply draft of a sorted comment. Its turns belong to the PR and the thread, because a new draft gets a new ID. Talks on several threads run at once, with one turn per thread. The cap of 100 messages counts per thread.
 - A run reads context/verdict.md: the full thread, the verdict, its proof, its basis, its reason, and the reply draft. It also gets discussion.md, and on a PR of a task part, the plan in task.md and build-record.md. The agent has its own lines (catalog.ts verdictAgent). The prompts and files of all other runs keep their bytes.

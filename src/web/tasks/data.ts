@@ -590,6 +590,22 @@ export async function actOnDraft(it: ReviewItemDto, steps: readonly StepOf<ItemA
   }
   return now;
 }
+// verdict-talk.md section 4.2: "Change the plan and fix" takes the waiting verdict rev of draft it with its plan change. Undo drops the change
+// and keeps the verdict. Each one rejects with the 409 sentence.
+export const takePlanChange = async (t: Pick<TaskDto, "id" | "version">, it: ReviewItemDto, rev: ReviewItemDto) =>
+  read<TaskDto>(
+    await api.api.tasks[":id"]["plan-changes"].$post({
+      param: id$(t.id),
+      json: { version: t.version, item: rev.id, revision: rev.revision, draft: it.revision },
+    }),
+  );
+export const undoPlanChange = async (t: Pick<TaskDto, "id" | "version">, change: number) =>
+  read<TaskDto>(
+    await api.api.tasks[":id"]["plan-changes"][":ask"].$delete({
+      param: { id: String(t.id), ask: String(change) },
+      json: { version: t.version },
+    }),
+  );
 // A draft for an older message answers the newest one first. The message must be the one on the page.
 export const toNewest = (x: ReplyPost["x"]) => (x.state === "again" ? [{ action: "reply-to-newest" as const, seen: x.last }] : []);
 

@@ -6,8 +6,10 @@
 // Each row shows the comment of the reviewer first, then the verdict word, the proof state, and the basis (build-record.md section 6), and
 // then the reply draft with Edit and Discard. A thread that came back says why (task-comments.md section 3.1). A group with a reason
 // against its fix has the choices Fix anyway and Use the reply (section 3.7). The final, discarded, and failed replies follow the groups.
+// RowTalk.tsx adds the talk about the verdict and the plan change (verdict-talk.md).
 import { CircleAlert, Pencil, RotateCw, Undo2, X } from "lucide-react";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import type { PartCommentsDto } from "../../shared/dto";
 import type { BasisSource, ReplyPayload } from "../../shared/review";
@@ -19,7 +21,8 @@ import { dropPost, retryResolve } from "../publish/data";
 import { JudgementChip, Revision } from "../review/ReplyDraft";
 import { Editor, storedEdit, writeEdit } from "../review/Triage";
 import { actOnDraft, toNewest } from "./data";
-import { type CommentChoice, type CommentPicks, choiceOf, commentPr, objected, type CommentRow as Row, replies } from "./model";
+import { type CommentChoice, type CommentPicks, choiceOf, commentPr, objected, onPlan, type CommentRow as Row, replies } from "./model";
+import { hasTalk, PlanChangeLine, RowTalk, type RowTalks, useTalkCtx, waitingVerdict } from "./RowTalk";
 
 const BASIS: Record<BasisSource, string> = { plan: "the plan", answers: "your answers", task: "the task text" };
 
@@ -44,37 +47,43 @@ function QuoteLine({ text, found }: { text: string; found: boolean }) {
   );
 }
 
-// verdict-talk.md section 3: what Fix changes in the plan. null: Fix goes against nothing.
-function planLine(x: Row, fix: boolean, runner: string): string | null {
-  if (!x.plan) return null;
-  const { source, changedAt } = x.plan;
-  if (changedAt !== null)
-    return source === "answers"
-      ? `You changed this answer on ${day(changedAt)}. ${runner} used the old one.`
-      : `You changed this plan text on ${day(changedAt)}. ${runner} used the old text.`;
-  if (!fix) return null;
+// verdict-talk.md section 3: the draft rests on a text that the user replaced. null: it does not.
+function oldText(x: Row, runner: string): string | null {
+  if (!x.plan || x.plan.changedAt === null) return null;
+  const on = day(x.plan.changedAt);
+  return x.plan.source === "answers"
+    ? `You changed this answer on ${on}. ${runner} used the old one.`
+    : `You changed this plan text on ${on}. ${runner} used the old text.`;
+}
+
+// What Fix changes in the plan with the send. null: Fix goes against nothing.
+function fixText(x: Row, runner: string): string | null {
+  if (!x.plan || x.plan.changedAt !== null) return null;
+  const { source } = x.plan;
   if (source === "plan") return `Fix goes against the plan. ${runner} gets your choice as a change of the plan.`;
   if (source === "answers") return `Fix goes against your earlier answer. ${runner} gets your choice as a change of that answer.`;
   return `${runner} left this point to you. It gets your choice as a decision for the whole task.`;
 }
 
-function notesOf(x: Row, fix: boolean, runner: string): string[] {
-  const plan = planLine(x, fix, runner);
+function notesOf(x: Row, open: boolean, runner: string): string[] {
+  const old = oldText(x, runner);
   return [
     ...(x.back === "cannot" ? [x.backReason ? `${runner} could not fix this: ${x.backReason}` : `${runner} could not fix this.`] : []),
     ...(x.back === "objection" ? [`${runner} found a reason against this fix: ${x.backReason}`] : []),
     ...(x.back === "no-change" ? ["The last run changed no file."] : []),
     ...(x.back === "no-answer" ? ["The last run gave no answer for this comment."] : []),
     ...(x.state === "again" ? [`${x.comment?.author ?? "A reviewer"} wrote again after this draft.`] : []),
-    ...(plan ? [plan] : []),
+    ...(old ? [old] : []),
+    ...(open && !old && onPlan(x) ? ["This push-back rests on the plan. Check it before you choose."] : []),
   ];
 }
 
 // The ID of a row, for the focus after an action.
 export const rowId = (pr: number, thread: number) => `comment-row-${pr}-${thread}`;
 
-// work: the requests of one click. row: the element that keeps the focus after it. It rejects with the refusal of the server.
-type OnAct = (row: string, work: () => Promise<unknown>) => Promise<void>;
+// work: the requests of one click. row: the element that keeps the focus after it. It rejects with the refusal of the server. inRow: the
+// refusal shows in the row, not under the status.
+export type OnAct = (row: string, work: () => Promise<unknown>, inRow?: boolean) => Promise<void>;
 
 // The reply of a row that the user can still change. The editor is the one of the PR view and keeps its unsent text (Triage.tsx).
 function ReplyBox(props: { pr: number; x: Row; title: string; disabled: boolean; edit: Edit; onAct: OnAct }) {
@@ -243,6 +252,8 @@ function RowReply(props: { pr: number; x: Row; hide: boolean; runner: string; di
       </>
     );
   }
+  // The talk below the row shows the verdict that waits (RowTalk.tsx).
+  if (x.state === "decide" && waitingVerdict(x)) return null;
   const rev = x.draft.revised;
   if (x.state === "decide" && rev)
     return (
@@ -279,13 +290,18 @@ export function CommentGroups(props: {
   named: boolean;
   runner: string;
   picks: CommentPicks;
-  onPick: (group: string, choice: CommentChoice) => void;
+  // null: no choice. undefined: the preset of the group again.
+  onPick: (group: string, choice: CommentChoice | null | undefined) => void;
   // Draft reply: a new sort of these threads.
   onDraft: (threads: number[]) => void;
   onAct: OnAct;
   disabled: boolean;
+  // The refusal of the last click on a row.
+  error: { row: string; text: string } | null;
+  talk: RowTalks;
 }) {
   const { pr } = props.of;
+  const talkCtx = useTalkCtx(props.of, props.talk);
   const title = `comment-groups-title-${pr}`;
   const [quiet] = useState(() => storedEdit(pr));
   const [open, setOpen] = useState(quiet);
@@ -351,7 +367,19 @@ export function CommentGroups(props: {
                       </span>
                     </span>
                     {x.comment && x.state !== "none" && <ClampText text={x.comment.text} name={`the comment of ${x.comment.author}`} />}
-                    {takes && <Judged x={x} fix={choice === "fix"} runner={props.runner} />}
+                    {takes && (
+                      <Judged
+                        x={x}
+                        choice={choice}
+                        runner={props.runner}
+                        disabled={props.disabled}
+                        onClear={() => {
+                          flushSync(() => props.onPick(g.key, null));
+                          document.getElementById(rowId(pr, x.thread))?.focus({ preventScroll: true });
+                        }}
+                      />
+                    )}
+                    <PlanChangeLine pr={pr} x={x} reply={choice === "reply"} o={props.talk} disabled={props.disabled} onAct={props.onAct} />
                     <RowReply
                       pr={pr}
                       x={x}
@@ -361,6 +389,21 @@ export function CommentGroups(props: {
                       edit={edit}
                       onAct={props.onAct}
                     />
+                    {hasTalk(x) && (
+                      <RowTalk
+                        x={x}
+                        o={props.talk}
+                        ctx={talkCtx}
+                        disabled={props.disabled}
+                        onAct={props.onAct}
+                        onTaken={() => props.onPick(g.key, undefined)}
+                      />
+                    )}
+                    {props.error?.row === rowId(pr, x.thread) && (
+                      <p role="alert" className="m-0 text-sm text-destructive [overflow-wrap:anywhere]">
+                        {props.error.text}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -372,15 +415,33 @@ export function CommentGroups(props: {
   );
 }
 
-// Why the thread came back, the reason against a fix, and the verdict of the sort.
-function Judged({ x, fix, runner }: { x: Row; fix: boolean; runner: string }) {
+// Why the thread came back, the reason against a fix, and the verdict of the sort. onClear: takes the choice of the group back.
+function Judged(props: { x: Row; choice: CommentChoice | null; runner: string; disabled: boolean; onClear: () => void }) {
+  const { x, choice, runner } = props;
+  const change = choice === "fix" ? fixText(x, runner) : null;
+  const note = "text-xs font-medium text-ink-2 [overflow-wrap:anywhere]";
   return (
     <>
-      {notesOf(x, fix, runner).map((n) => (
-        <span key={n} className="text-xs font-medium text-ink-2 [overflow-wrap:anywhere]">
+      {notesOf(x, x.state === "choose" && choice === null, runner).map((n) => (
+        <span key={n} className={note}>
           {n}
         </span>
       ))}
+      {change && (
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={note}>{change}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={props.disabled}
+            aria-label={`Undo Fix, ${x.comment ? `${x.comment.author}, ` : ""}${x.place}`}
+            onClick={props.onClear}
+          >
+            <Undo2 aria-hidden data-icon="inline-start" />
+            Undo
+          </Button>
+        </span>
+      )}
       {x.objection && (
         <span data-objection className="text-xs text-muted-foreground">
           <QuoteLine

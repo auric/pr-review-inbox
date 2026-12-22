@@ -48,7 +48,7 @@ Every state is derived from stored rows at read time. The key of a thread is the
 | Fresh | It is your turn. There is no draft for the newest message, or only an untouched sort answer or a discarded draft for an older one | Counted in "Sort N comments" |
 | Sorting | Fresh, and the running reply run of the PR holds the thread | Counted in the sort line |
 | Choose | An open sort draft answers the newest message | Verdict, reply, Fix or Reply |
-| Wrote again | A colleague wrote after a "Fixed in" or edited draft, or after a comment run got the draft (then Claude read the thread) | The same row, no choice pressed, "Ada wrote again after this draft." |
+| Wrote again | A colleague wrote after a "Fixed in" or edited draft, or after a comment run got the draft (then Claude read the thread), or after a talk about the draft (verdict-talk.md) | The same row, no choice pressed, "Ada wrote again after this draft." |
 | Decide | A revision waits on a draft that you edited, or a verdict of a talk waits | "Use revision" ("Use this verdict" after a talk) or "Keep mine". No choice for the group |
 | With Claude | An open comment step names the thread, or its verdict is "fixed" and `drafted` is false | Hidden while the step runs, then "The reply comes with the commit" |
 | Ready | A "Fixed in", edited, or accepted draft, a used revision, or a resolve proposal answers the newest message | The final reply with Edit and Discard |
@@ -110,6 +110,7 @@ The preset choice in Choose:
 | Not resolved | Resolve again | Gone, or Not resolved | The app sends only the resolve, never the text |
 | Not resolved | A colleague writes | Fresh | "Sort 1 new comment" |
 | Choose, never sent | A colleague writes | Fresh | The thread leaves its group. The other threads stay |
+| Choose or Decide, with a talk about the draft | A colleague writes | Wrote again | The talk and its text stay. A proposal that waits loses its buttons |
 | Choose, returned from a run | A colleague writes | Wrote again | No paid sort. The rows cannot tell if the message came during the run |
 | Ready | A colleague writes | Wrote again | No paid sort, and the commit hash stays in the text |
 | Wrote again | Fix | With Claude | Claude reads the new comment |

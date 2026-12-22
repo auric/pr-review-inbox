@@ -18,6 +18,7 @@ import { answerHolding, type QuestionRow } from "./interview";
 import { docsLevel, levelDocs, sizeLevel } from "./plan";
 import {
   backOf,
+  canUndo,
   type PlanChangeRow,
   planChanges,
   type Rests,
@@ -157,6 +158,9 @@ const LIST = {
   posts: `SELECT id, state, body, IIF(state = 'confirmed', resolve_error, last_error) AS error, json_extract(items_json, '$[0].id') AS item FROM post
     WHERE pr = $pr AND kind = 'reply' AND run IS NOT NULL AND (state <> 'confirmed' OR resolve_state = 'failed')
     ORDER BY id`,
+  // The turns of the talks about verdicts (verdict-talk.md section 4.1). A talk belongs to the thread of its draft.
+  talks: `SELECT r.id AS run, r.status, i.thread, r.started_at AS startedAt FROM review_run r JOIN review_item i ON i.id = r.item AND i.kind = 'reply'
+    WHERE r.pr = $pr AND r.kind = 'discuss' ORDER BY r.id`,
   turns: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr`,
   message: "SELECT author_name AS author, text FROM comment WHERE pr = $pr AND comment_id = $id",
@@ -182,11 +186,12 @@ const sentRun = (k: InstructComments, pr: number) => (k.pr === pr ? k.run : (k.m
 
 // The plan changes in force and the answers of the task, for the push-backs of one part. kind: a Fix on the plan PR changes the plan
 // text itself, so it goes against no plan.
-type PlanOf = { kind: PartKind; changes: PlanChangeRow[]; answers: () => QuestionRow[] };
+type PlanOf = { kind: PartKind; changes: (PlanChangeRow & { undo: boolean })[]; answers: () => QuestionRow[] };
 function planOf(db: Database, part: number): PlanOf {
   const p = db.query("SELECT task, kind FROM task_part WHERE id = $part").get({ part }) as { task: number; kind: PartKind };
   let rows: QuestionRow[] | null = null;
-  return { kind: p.kind, changes: planChanges(db, p.task), answers: () => (rows ??= shownAnswers(db, p.task)) };
+  const changes = planChanges(db, p.task).map((c) => ({ ...c, undo: canUndo(db, p.task, c) }));
+  return { kind: p.kind, changes, answers: () => (rows ??= shownAnswers(db, p.task)) };
 }
 function ofPlan(o: PlanOf, p: ReplyPayload): Rests | null {
   const r = restsOn(p);
@@ -202,10 +207,12 @@ type Post = { id: number; body: string; error: string | null; unknown: boolean }
 type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number; anyway: boolean; post: Post | null };
 const NOT_BACK: Back = { back: null, backReason: null, objection: null, by: 0 };
 type NumberedGroup = { key: string; n: number; threads: Listed[] };
+type TalkTurn = { run: number; status: RunDto["status"]; thread: number; startedAt: number };
 type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
 
 // The threads of one PR of a part, from the stored rows only. fresh: your turn, and no draft answers the newest message. An untouched
-// draft of a sort for an older message is no answer, unless Claude got it: then Claude read the thread.
+// draft of a sort for an older message is no answer, unless Claude got it: then Claude read the thread. A draft with a talk stays in the
+// list too, so the answer and the typed text of the talk stay on the page.
 function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string | null) {
   const at = db.query(LIST.at).get({ pr }) as { my_role: string; head: string | null } | null;
   const author = at?.my_role === "AUTHOR";
@@ -217,6 +224,7 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
   const posts = new Map(
     (db.query(LIST.posts).all({ pr }) as (Omit<Post, "unknown"> & { state: string; item: number })[]).map((x) => [x.item, x]),
   );
+  const talks = db.query(LIST.talks).all({ pr }) as TalkTurn[];
   const payload = (d: ItemRow) => JSON.parse(d.payload_json) as ReplyPayload;
   const fresh: number[] = [];
   const rows: Listed[] = [];
@@ -226,7 +234,9 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
     if (last === undefined || turn === "resolved") continue;
     const d = current.get(thread);
     const p = d && payload(d);
-    const rev = d && revs.get(d.id);
+    const waits = d && revs.get(d.id);
+    // A new message ends a verdict of a talk (review/items.ts takeRevision refuses it then), so it is no decision that waits.
+    const rev = waits && fromTalk(payload(waits)) && payload(waits).replyTo !== last ? undefined : waits;
     const answers = p?.replyTo === last || (!!rev && payload(rev).replyTo === last);
     const runs = sent.filter((r) => r.k.threads.some((t) => t.thread === thread && (t.pr ?? r.k.pr) === pr));
     const claude = runs.some((r) => worksOn(r, pr, thread));
@@ -278,11 +288,11 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
       // A draft of the app on a thread that waits for a reviewer is no waiting comment, until the user accepts it on the PR.
       if (turn === "your" || !written || d.status === "accepted") rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
     } else if (turn === "your") {
-      if (final || got) rows.push({ ...row, state: "again" });
+      if (final || got || talks.some((x) => x.thread === thread && x.run >= d.run)) rows.push({ ...row, state: "again" });
       else fresh.push(thread);
     }
   }
-  return { threads, revs, fresh, rows, head: at?.head ?? null };
+  return { threads, revs, fresh, rows, talks, head: at?.head ?? null };
 }
 
 // The threads that take a choice, by group. The groups of an older run come first and keep their numbers, and the numbers of each later
@@ -349,7 +359,7 @@ export const taskSorts = (db: Database, task: number): TaskSortDto[] =>
 
 function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string | null, plan: PlanOf): PartCommentsDto {
   const { pr, project, repo, prId } = at;
-  const { threads, revs, fresh, rows, head } = prThreads(db, sent, pr, me);
+  const { threads, revs, fresh, rows, talks, head } = prThreads(db, sent, pr, me);
   // The newest message of another person, which the user decides on. null: the server deleted them all.
   const comment = (thread: number) => {
     const others = (threads.get(thread) ?? []).filter((m) => !isMe({ slug: m.authorSlug, login: m.authorLogin }, me));
@@ -361,6 +371,7 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
     n: g.n,
     threads: g.threads.map(({ thread, last, d, p, state, post, back, backReason, objection }) => {
       const rests = ofPlan(plan, p);
+      const c = plan.changes.find((x) => x.threads.some((t) => t.pr === pr && t.thread === thread));
       return {
         thread,
         last,
@@ -377,6 +388,7 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
         at: p.proof?.found ? `${p.proof.path}:${p.proof.line}` : null,
         basis: p.basis ?? null,
         plan: rests && { source: rests.source, changedAt: replacedBy(plan.changes, rests)?.at ?? null },
+        change: c ? { id: c.id, source: c.source, quote: c.quote, now: c.now, undo: c.undo } : null,
         draft: withRevision(d, revs),
       };
     }),
@@ -391,7 +403,10 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
   // A failed sort counts until no thread waits for one (task-comments.md section 3.3).
   const state = r?.status === "running" || (r?.status === "failed" && fresh.length) ? r.status : null;
   const sort = r && state && { run: r.run, state, threads: threadCount(r.key), startedAt: r.startedAt, error: r.error };
-  return { pr, project, repo, prId, head, sort, groups, fresh };
+  const running = talks
+    .filter((x) => x.status === "running")
+    .map(({ run, thread, startedAt }) => ({ run, thread, place: placeOf(db, pr, thread), startedAt }));
+  return { pr, project, repo, prId, head, sort, talks: running, groups, fresh };
 }
 
 // ps6-ps7-plan.md section 3: the refusal of a part route that needs the main PR of a live task part.

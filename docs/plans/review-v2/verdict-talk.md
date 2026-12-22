@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: designed on 2026-12-22. VT-D, VT1, VT2, and VT3 are built. VT4 and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22. VT-D and VT1 to VT4 are built. VT5 is not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 
@@ -134,7 +134,8 @@ Each state comes from stored rows, so a reload changes nothing.
 | Running | Fails, or the app restarts | Failed | The reason, Ask again |
 | Running | The same message in a second tab | Running | The same run |
 | Running | Another message in a second tab | Running | 409: one turn at a time |
-| Running | A colleague writes | Overtaken at the end | The answer, "The comment changed. Nothing was applied.", Ask again |
+| Running | A colleague writes | Overtaken at the end | The answer, "The comment changed. Nothing was applied.", Ask again. In the task, the row stays in the list as "Wrote again" |
+| Running | The row leaves the list, for example while a step of the task runs | Running | A line under the status with the place, the time, Log, and Stop |
 | Running | You edit, discard, or post the draft | Overtaken at the end | The answer, "Your reply draft changed. Nothing was applied.", Ask again |
 | Running | The thread is resolved | Overtaken at the end | The answer, "The thread was resolved. Nothing was applied." |
 | Running | You send the comment as Fix | Overtaken at the end | "You sent this comment. Nothing was applied." |
@@ -154,7 +155,8 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 | State | Event | Next | You see |
 |---|---|---|---|
 | None | Change the plan and fix | Changed | "You changed the plan here.", Undo |
-| None | Fix on a row that rests on the plan, an answer, or an open decision, then Send | In work | "Fix goes against the plan. …" before the send. One transaction with the send. Threads with one basis share one row |
+| None | Undo beside "Fix goes against the plan. …" | None | No choice is pressed. Nothing was stored |
+| None | Fix on a row that rests on the plan, an answer, or an open decision, then Send | In work | "Fix goes against the plan. …" before the send, "You changed the plan here." without Undo after it. One transaction with the send. Threads with one basis share one row |
 | None | The same from an old page (409) | None | The list refreshes, nothing is stored |
 | Changed | A change of the same plan text from another thread | Changed | The newest one replaces the older one |
 | Changed | Undo | None | "The plan counts again." The verdict stays |
@@ -177,7 +179,15 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 
 **Withdrawn** is derived, not stored: the app reads the end of the newest step with the item of the send. So no end path can forget to write it, and Continue brings the change back.
 
-Undo deletes the row. Only a change of a talk has it, until a send takes the change or a run that can change files starts. The short way starts Claude at once. There, undo is another choice before the send, or Stop.
+Undo deletes the row. Only a change of a talk has it, until a send takes the change or a run that can change files starts. The short way starts Claude at once. There, undo is another choice or Undo before the send, or Stop.
+
+**What VT4 decided**
+- `PartCommentsDto` has two new fields. `change` per thread: the plan change that this thread caused, with `undo` while the server takes it. `talks` per PR: the running talks, so a talk without its row keeps its log and its Stop.
+- A draft with a talk stays in the list as "Wrote again" when a colleague writes. Before, an untouched draft of a sort left the list, and the answer and the typed text went with it.
+- A verdict that waits for an older message is no decision any more. Before, it held the reply back after the push: "The reply changed."
+- A 409 of a take, a keep, a change, or an Undo shows in the row. It goes to the status when the row left the list.
+- The talk of a comment has the PR in its name (`threadTalk`), because two PRs of a part can hold the same comment ID.
+- The task has no review brief, so a full talk offers only Close.
 
 ## 5. Files
 

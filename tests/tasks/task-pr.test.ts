@@ -419,6 +419,56 @@ describe("the state of each thread (task-comments.md section 3)", () => {
     expect(h.dto().groups.at(-1)).toMatchObject({ key: `${next}:t101`, threads: [{ thread: 101, back: null, backReason: null }] });
   });
 
+  // verdict-talk.md section 4.1: the row keeps the answer of the talk and the text that the user types.
+  test("a thread with a talk about its draft stays in the list after a new message, and a newer sort ends that", () => {
+    const h = sorted();
+    const item = (thread: number) =>
+      (h.db.query("SELECT MAX(id) AS id FROM review_item WHERE thread = $thread").get({ thread }) as { id: number }).id;
+    const talk = (thread: number, status = "completed") => {
+      const id = h.run("discuss", status);
+      h.db.query("UPDATE review_run SET item = $item WHERE id = $id").run({ id, item: item(thread) });
+      return id;
+    };
+    talk(101);
+    expect(h.dto().talks).toEqual([]);
+    const runs = talk(102, "running");
+    expect(h.dto().talks).toEqual([{ run: runs, thread: 102, place: "general comment", startedAt: 5 }]);
+    for (const id of [101, 102, 103]) h.wrote(id + 100, id);
+    expect(h.states()).toEqual([
+      [1, "101 again"],
+      [2, "102 again"],
+    ]);
+    expect(h.dto().fresh).toEqual([103]);
+    // A resolved thread leaves the list. Its running talk stays, so the page can show its log and stop it.
+    h.db.query("UPDATE comment SET thread_resolved = 1 WHERE root_id = 102").run();
+    expect(h.states()).toEqual([[1, "101 again"]]);
+    expect(h.dto().talks).toHaveLength(1);
+    h.draft(h.run(), 101, { judgement: "valid", replyTo: 201 });
+    h.wrote(301, 101);
+    expect(h.dto().fresh).toEqual([101, 103]);
+  });
+
+  // verdict-talk.md section 4.1: a new message ends a verdict that waits, so it holds no reply back.
+  test("a verdict of a talk for an older message is no decision after the reply moves to the newest one", () => {
+    const h = sorted();
+    const d = (h.db.query("SELECT id FROM review_item WHERE thread = 102 AND status = 'new'").get() as { id: number }).id;
+    const talk = h.run("discuss");
+    h.db.query("UPDATE review_run SET item = $d WHERE id = $talk").run({ d, talk });
+    const rev = h.draft(talk, 102, { origin: "discuss", judgement: "valid", revises: d }, "discarded");
+    h.db.query("UPDATE review_item SET status = 'new' WHERE id = $d").run({ d });
+    expect(h.states()[1]).toEqual([2, "102 decide"]);
+    h.wrote(202, 102);
+    expect(h.states()[1]).toEqual([2, "102 again"]);
+    // The confirm moves the draft to the newest message and accepts it (postReplies).
+    h.db
+      .query("UPDATE review_item SET status = 'accepted', payload_json = json_set(payload_json, '$.replyTo', 202) WHERE id = $d")
+      .run({ d });
+    expect(h.states().flat()).toContain("102 ready");
+    // A verdict for the newest message waits as before.
+    h.db.query("UPDATE review_item SET payload_json = json_set(payload_json, '$.replyTo', 202) WHERE id = $rev").run({ rev });
+    expect(h.states().flat()).toContain("102 decide");
+  });
+
   test("a discarded draft asks for no sort until a reviewer writes", () => {
     const h = sorted();
     for (const id of [101, 102, 103]) h.set(id, "status = 'discarded'");

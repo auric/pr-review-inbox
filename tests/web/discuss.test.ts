@@ -438,9 +438,9 @@ describe("a talk about a verdict", () => {
   });
 
   test("the talk belongs to the thread, so a used verdict keeps the turns and the unsent text", () => {
-    expect(talkName(draft())).toBe("t5");
-    expect(talkName(draft({ id: 91 }))).toBe("t5");
-    expect(talkName(finding())).toBe("7");
+    expect(talkName(3, draft())).toBe("t3-5");
+    expect(talkName(3, draft({ id: 91 }))).toBe("t3-5");
+    expect(talkName(3, finding())).toBe("7");
   });
 
   test("a used verdict states its evidence as the draft of a reply run does", () => {

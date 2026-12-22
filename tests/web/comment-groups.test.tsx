@@ -4,8 +4,9 @@
 // docs/plans/review-v2/build-record.md section 6 (BR3): the verdict word, the proof state, and the basis of each sorted comment on the
 // Task view. One element tree per case.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PartCommentsDto, ReviewItemDto } from "../../src/shared/dto";
+import type { DiscussTurnDto, PartCommentsDto, ReviewItemDto } from "../../src/shared/dto";
 import { VERDICT, VERDICTS } from "../../src/shared/outcome";
 import type { CommentPicks } from "../../src/web/tasks/model";
 
@@ -14,6 +15,7 @@ const g = globalThis as { document?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
 const { CommentGroups } = await import("../../src/web/tasks/CommentGroups");
+const { talkKey } = await import("../../src/web/review/Discuss");
 if (stub) delete g.document;
 
 console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/web/tasks/CommentGroups", import.meta.dir)}`);
@@ -36,6 +38,7 @@ const OLD: Thread = {
   at: null,
   basis: null,
   plan: null,
+  change: null,
   draft: draftOf("A reply."),
 };
 const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto => ({
@@ -45,22 +48,43 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   prId: 7,
   head: null,
   sort: null,
+  talks: [],
   fresh: [],
   groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
-const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}) =>
-  renderToStaticMarkup(
-    <CommentGroups
-      of={c}
-      named={named}
-      runner="Claude"
-      picks={picks}
-      onPick={() => {}}
-      onDraft={() => {}}
-      onAct={async () => {}}
-      disabled={false}
-    />,
+// live: the part and the task take a talk and a plan change. open: the rows with an open talk. turns: the talk of thread 101.
+type Opts = { live?: boolean; open?: string[]; turns?: DiscussTurnDto[]; error?: { row: string; text: string } };
+const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}, o: Opts = {}) => {
+  const qc = new QueryClient();
+  qc.setQueryData(talkKey(c.pr, `t${c.pr}-101`), o.turns ?? []);
+  const nothing = () => {};
+  return renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <CommentGroups
+        of={c}
+        named={named}
+        runner="Claude"
+        picks={picks}
+        onPick={nothing}
+        onDraft={nothing}
+        onAct={async () => {}}
+        disabled={false}
+        error={o.error ?? null}
+        talk={{
+          meta: { runner: { short: "Claude" }, profiles: [] } as never,
+          live: o.live ?? true,
+          open: new Set(o.open),
+          onOpen: nothing,
+          onLog: nothing,
+          onPr: nothing,
+          announce: nothing,
+          onChangePlan: async () => {},
+          onUndo: async () => {},
+        }}
+      />
+    </QueryClientProvider>,
   );
+};
 const buttonsOf = (o: Partial<Thread>, picks: CommentPicks = {}) =>
   [...markup(of(5, "app", o), false, picks).matchAll(/<button.*?<\/button>/gs)].map((m) => m[0].replace(/<[^>]*>/g, ""));
 // The text of the row without its tags.
@@ -205,8 +229,6 @@ describe("the sorted PR comments of a task part", () => {
     const revised = { ...draftOf("Another reply."), id: 10, payload: { reason: "New proof.", revises: 9 } } as unknown as ReviewItemDto;
     const draft = { ...draftOf("A reply."), revised };
     expect(buttonsOf({ state: "decide", draft })).toEqual(["Use revision", "Keep mine"]);
-    const talk = { ...revised, payload: { ...revised.payload, origin: "discuss", judgement: "valid" } } as unknown as ReviewItemDto;
-    expect(buttonsOf({ state: "decide", draft: { ...draft, revised: talk } })).toEqual(["Use this verdict", "Keep mine"]);
   });
 
   // verdict-talk.md section 3: the page says before the send what Fix changes.
@@ -222,6 +244,9 @@ describe("the sorted PR comments of a task part", () => {
     );
     expect(row({ ...plan, source: "decision" }, fix)).toContain("Claude left this point to you.");
     expect(row(null, fix)).not.toContain("Fix goes against");
+    // Undo takes the choice back. Nothing is stored before the send.
+    expect(row(plan, fix)).toContain("Undo</button>");
+    expect(row(plan)).not.toContain("Undo</button>");
     const old = row({ ...plan, changedAt: Date.UTC(2026, 11, 22, 12) });
     expect(old).toMatch(/You changed this plan text on [^.]*22[^.]*\. Claude used the old text\./);
     expect(old).not.toContain('aria-pressed="true"');
@@ -247,5 +272,121 @@ describe("the sorted PR comments of a task part", () => {
     expect(buttons({ judgement: "invalid", draft: draftOf("") })).toEqual(["Fix anyway", "Draft reply"]);
     expect(text({ ...back, judgement: "valid" })).not.toContain("A reply.");
     expect(markup(of(5, "app", { ...back, judgement: "invalid" }), false, { "50:1": "fix" })).not.toContain("A reply.");
+  });
+});
+
+// docs/plans/review-v2/verdict-talk.md, VT4.
+describe("the talk about a verdict in the task", () => {
+  const PUSH = { judgement: "invalid", thread: 101, replyTo: 101 };
+  const push = draftOf("We keep it.", { kind: "reply", payload: PUSH });
+  const basis = { source: "plan", quote: "Keep the old name.", found: true } as const;
+  const ROW: Partial<Thread> = { verdict: "invalid", judgement: "invalid", basis, plan: { source: "plan", changedAt: null }, draft: push };
+  const waiting = (p: object = {}) =>
+    ({
+      ...push,
+      id: 10,
+      body: "You are right.",
+      payload: { ...PUSH, judgement: "valid", origin: "discuss", revises: 9, ...p },
+    }) as ReviewItemDto;
+  const PLAN = { quote: "Keep the old name.", now: "Use the new name." };
+  const turn = (o: Partial<DiscussTurnDto> = {}): DiscussTurnDto => ({
+    run: 60,
+    status: "completed",
+    message: "Why?",
+    answer: "It is wrong.",
+    verdict: "revised",
+    reason: null,
+    revision: null,
+    at: 1,
+    error: null,
+    cites: [],
+    notes: [],
+    applied: {},
+    changed: false,
+    ...o,
+  });
+  const page = (o: Partial<Thread>, m: Opts = {}, picks: CommentPicks = {}) =>
+    markup(of(5, "app", { ...ROW, ...o }), false, picks, m)
+      .replace(/<[^>]+>/g, "|")
+      .replace(/\|+/g, "|");
+
+  test("a push-back that rests on the plan says so before a choice, and offers the question once", () => {
+    const LINE = "This push-back rests on the plan. Check it before you choose.";
+    expect(page({})).toContain(LINE);
+    expect(page({})).toContain("|Ask Claude about this|Is the plan wrong here?|");
+    expect(page({}, {}, { "50:1": "reply" })).not.toContain(LINE);
+    const free = page({ basis: null, plan: null });
+    expect(free).toContain("Ask Claude about this");
+    for (const w of [LINE, "Is the plan wrong here?"]) expect(free).not.toContain(w);
+    expect(page({}, { turns: [turn({ verdict: "upheld" })] })).not.toContain("Is the plan wrong here?");
+  });
+
+  test("a row that takes no talk offers none, and a stopped turn on it offers no Ask again", () => {
+    const turns = [turn({ status: "cancelled" })];
+    const no = (o: Partial<Thread>, live = true) => {
+      const h = page(o, { turns, live });
+      for (const w of ["Ask Claude about this", "Is the plan wrong here?", "Ask again"]) expect(h).not.toContain(w);
+      return h;
+    };
+    expect(no({ state: "claude" })).toContain("You cancelled this message.");
+    no({}, false);
+    no({ draft: { ...push, payload: { ...PUSH, fix: { id: 1, commit: "c" } } } as unknown as ReviewItemDto });
+    no({ draft: { ...push, status: "discarded" }, state: "none" });
+    expect(page({}, { turns })).toContain("Ask again");
+  });
+
+  test("a closed talk shows its running turn with Log and Cancel, and an open one has its box", () => {
+    const turns = [turn({ run: 59, message: "First one" }), turn({ status: "running", verdict: null, answer: null })];
+    const shut = page({}, { turns });
+    for (const w of ["Claude is reading the code.", "|Log|", "|Cancel|"]) expect(shut).toContain(w);
+    expect(shut).not.toContain("First one");
+    const open = page({}, { turns, open: ["comment-row-5-101"] });
+    expect(open).toContain("First one");
+    expect(open).toContain("|Ask|Close|");
+  });
+
+  test("a waiting verdict shows the old and the new one, and only its buttons take it", () => {
+    const row: Partial<Thread> = { state: "decide", draft: { ...push, revised: waiting() } };
+    const h = page(row);
+    expect(h).toContain("Claude proposes a new verdict");
+    for (const w of ["Not valid", "Valid", "We keep it.", "You are right.", "|Use this verdict|Keep mine|"]) expect(h).toContain(w);
+    expect(h).not.toContain("|Fix|Reply|");
+    // A colleague wrote after it, so nobody can take it.
+    const old = page({ ...row, state: "again" });
+    expect(old).toContain("The comment changed. Nothing was applied.");
+    expect(old).not.toContain("Use this verdict");
+    expect(page({ ...row, state: "claude" })).not.toContain("Use this verdict");
+    expect(page(row, { live: false })).not.toContain("Use this verdict");
+  });
+
+  test("a waiting plan change shows the old and the new text, and only its buttons take it", () => {
+    const h = page({ state: "decide", draft: { ...push, revised: waiting({ plan: PLAN }) } });
+    expect(h).toContain("Claude thinks the plan is wrong here.");
+    for (const w of ["Keep the old name.", "Use the new name.", "|Change the plan and fix|Keep the plan|"]) expect(h).toContain(w);
+    expect(h).not.toContain("Use this verdict");
+  });
+
+  test("a plan change says what it replaced in each state, with Undo until Claude has it", () => {
+    const change = { id: 3, source: "plan", ...PLAN, undo: true } as const;
+    const o: Partial<Thread> = { change, verdict: "valid", judgement: "valid", basis: null, plan: null };
+    const h = page(o);
+    expect(h).toContain("|You changed the plan here.|Undo|");
+    expect(h).toContain("|The plan said: “Keep the old name.”|What applies now: Use the new name.|");
+    expect(h).not.toContain("The plan change stays.");
+    expect(page(o, {}, { "50:1": "reply" })).toContain("The plan change stays.");
+    const sent = { ...o, change: { ...change, undo: false } };
+    expect(page(sent)).not.toContain("|Undo|");
+    expect(page({ ...sent, state: "claude" })).toContain("You changed the plan here.");
+    expect(page(o, { live: false })).not.toContain("|Undo|");
+    const answer = page({ ...o, change: { ...change, source: "answers" } });
+    expect(answer).toContain("|You changed your earlier answer here.|Undo|Your answer was: “");
+    const own = page({ ...o, change: { ...change, source: "decision", quote: "" } });
+    expect(own).toContain("|You decided this point here.|Undo|What applies now: ");
+  });
+
+  test("a refusal shows in its own row only", () => {
+    const error = { row: "comment-row-5-101", text: "Claude started with this change already." };
+    expect(markup(of(5, "app", ROW), false, {}, { error })).toMatch(/role="alert"[^>]*>Claude started with this change already/);
+    expect(markup(of(5, "app", ROW), false, {}, { error: { ...error, row: "comment-row-5-102" } })).not.toContain(error.text);
   });
 });

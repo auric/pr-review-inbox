@@ -37,7 +37,7 @@ import { BaseField } from "./BranchSection";
 import { Checklist } from "./Checklist";
 import { CiLogDialog } from "./CiLogDialog";
 import { COMMAND_FORM, CommandProposalForm } from "./CommandProposal";
-import { CommentGroups } from "./CommentGroups";
+import { CommentGroups, rowId } from "./CommentGroups";
 import { loadTaskPicks, saveTaskPicks } from "./comment-picks";
 import { DiffTab } from "./DiffTab";
 import {
@@ -46,6 +46,8 @@ import {
   reopenTask,
   sortComments,
   type TaskAction,
+  takePlanChange,
+  undoPlanChange,
   useAdvice,
   useTask,
   useTaskAction,
@@ -58,6 +60,7 @@ import {
   type ActionKind,
   type CommentPicks,
   closeConfirm,
+  closed as closedPart,
   codeParts,
   commentPr,
   commentsLine,
@@ -117,7 +120,8 @@ import { OwnPoints } from "./OwnPoints";
 import { AddApproval, AskAgain, type FormProblem, PLAN_FORM, PlanApproval, PlanParts } from "./PlanTab";
 import { dropPlanForm, planFormKey } from "./plan-form";
 import { AnsweredList, QuestionsForm } from "./Questions";
-import { SortLine } from "./SortLine";
+import { useRowFocus } from "./RowTalk";
+import { SortLine, TalkLine } from "./SortLine";
 import { SpecDocs } from "./SpecDocs";
 import { StepStrip } from "./StepStrip";
 import { type Confirm, ConfirmDialog, SubtaskList } from "./SubtaskList";
@@ -454,24 +458,52 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     setPosting(false);
   };
   const refresh = () => qc.invalidateQueries({ queryKey: ["task", t.id] });
-  // A click on a comment row. The focus goes back to the row, or to the status when the row left the list.
-  const actOnRow = async (row: string, work: () => Promise<unknown>) => {
+  const [rowError, setRowError] = useState<{ row: string; text: string } | null>(null);
+  // A click on a comment row. The focus goes back to the row, or to the status when the row left the list. inRow: the refusal shows in
+  // the row while the list has it. No animation frame: a tab in the background gets none.
+  const actOnRow = async (row: string, work: () => Promise<unknown>, inRow = false) => {
     setErrorText(null);
+    setRowError(null);
     setPosting(true);
+    let text: string | null = null;
     try {
       await work();
     } catch (e) {
-      setErrorText((e as Error).message);
+      text = (e as Error).message;
       throw e;
     } finally {
       await refresh();
-      setPosting(false);
-      requestAnimationFrame(() => {
-        const a = document.activeElement;
-        if (!a || a === document.body)
-          (document.getElementById(row) ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
+      flushSync(() => {
+        if (text !== null && inRow) setRowError({ row, text });
+        else setErrorText(text);
+        setPosting(false);
       });
+      const a = document.activeElement;
+      if (!a || a === document.body)
+        (document.getElementById(row) ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
     }
+  };
+  // docs/plans/review-v2/verdict-talk.md section 4: the open talks by row. The server ends the talks and the plan changes with the part, the
+  // PR, and the task.
+  const [talks, setTalks] = useState<ReadonlySet<string>>(new Set());
+  const [said, setSaid] = useState({ text: "", n: 0 });
+  const openPart = !!part && !closedPart(part) && t.state !== "done" && t.state !== "failed";
+  const takesTalks = (c: PartCommentsDto) => {
+    const own = rows.find((r) => r.project === c.project && r.repo === c.repo)?.state;
+    return openPart && own !== "merged" && own !== "declined";
+  };
+  const showsGroups = (view.screen === "pr" || offersPost(view)) && !view.running;
+  const rowFocus = useRowFocus();
+  const errorRow =
+    showsGroups && comments.some((c) => c.groups.some((g) => g.threads.some((x) => rowId(c.pr, x.thread) === rowError?.row)));
+  const statusError = errorText ?? (errorRow ? null : (rowError?.text ?? null));
+  // A talk whose row does not show, for example while a step of the task runs.
+  const loose = comments.flatMap((c) =>
+    c.talks.filter((x) => !showsGroups || !c.groups.some((g) => g.threads.some((y) => y.thread === x.thread))),
+  );
+  const stopLine = () => {
+    sortStop.current = true;
+    document.getElementById("task-status")?.focus({ preventScroll: true });
   };
   // docs/plans/review-v2/task-comments.md section 3.5: the confirm lists each reply as it posts. data.ts postReplies posts these and no
   // other text, and it refuses when one of them changed.
@@ -883,10 +915,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               named={manyPrs}
               runner={runner}
               onLog={(r) => openLog(r, true)}
-              onStop={() => {
-                sortStop.current = true;
-                document.getElementById("task-status")?.focus({ preventScroll: true });
-              }}
+              onStop={stopLine}
             />
           ))}
           {timeOpen !== "all" && timeOpen !== "line" && (
@@ -898,6 +927,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               onStop={() => document.getElementById("task-status")?.focus({ preventScroll: true })}
             />
           )}
+          {loose.map((x) => (
+            <TalkLine key={`talk:${x.run}`} talk={x} runner={runner} onLog={(r) => openLog(r, true)} onStop={stopLine} />
+          ))}
+          <p role="status" className="sr-only">
+            <span key={said.n}>{said.text}</span>
+          </p>
           {view.screen === "pr" && (
             <BuildLine b={subs ? (part?.remotePr != null ? part.build : null) : prBuild(t)} className="text-sm text-ink-2" />
           )}
@@ -910,30 +945,49 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
               ))}
             </ul>
           )}
-          {errorText && (
+          {statusError && (
             <p role="alert" className="m-0 text-sm text-destructive">
-              {errorText}
+              {statusError}
             </p>
           )}
         </div>
-        {(view.screen === "pr" || offersPost(view)) &&
-          !view.running &&
-          comments.map(
-            (c) =>
-              c.groups.length > 0 && (
-                <CommentGroups
-                  key={c.pr}
-                  of={c}
-                  named={manyPrs}
-                  runner={runner}
-                  picks={groupPicks}
-                  disabled={busy}
-                  onPick={(key, x) => setGroupPicks((all) => ({ ...all, [key]: x }))}
-                  onAct={actOnRow}
-                  onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
-                />
-              ),
-          )}
+        <div className="contents" {...rowFocus}>
+          {showsGroups &&
+            comments.map(
+              (c) =>
+                c.groups.length > 0 && (
+                  <CommentGroups
+                    key={c.pr}
+                    of={c}
+                    named={manyPrs}
+                    runner={runner}
+                    picks={groupPicks}
+                    disabled={busy}
+                    onPick={(key, x) => setGroupPicks(({ [key]: _, ...others }) => (x === undefined ? others : { ...others, [key]: x }))}
+                    onAct={actOnRow}
+                    onDraft={(threads) => void sortNow([{ ...c, fresh: threads }])}
+                    error={rowError}
+                    talk={{
+                      meta,
+                      live: takesTalks(c),
+                      open: talks,
+                      onOpen: (row, open) =>
+                        setTalks((s) => {
+                          const out = new Set(s);
+                          if (open) out.add(row);
+                          else out.delete(row);
+                          return out;
+                        }),
+                      onLog: (r) => openLog(r, true),
+                      onPr: () => onPr({ project: c.project, repo: c.repo, id: c.prId }),
+                      announce: (text) => setSaid((s) => ({ text, n: s.n + 1 })),
+                      onChangePlan: (it, rev) => takePlanChange(t, it, rev),
+                      onUndo: (change) => undoPlanChange(t, change),
+                    }}
+                  />
+                ),
+            )}
+        </div>
         {gone && (
           <BaseField
             id={PICK_BASE}

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Discuss a finding or a question (docs/plans/review-v2/spec.md sections 2.1 and 2.20): the talk under a draft card or under the thread
-// of a posted finding, and the new text of a changed item. Also the talk about a verdict in Judge comments (verdict-talk.md section 4.1).
+// of a posted finding, and the new text of a changed item. Also the talk about a verdict in Judge comments and in the Task view
+// (verdict-talk.md section 4.1).
 // Each message is one run in a slot of the run pool. Nothing posts.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,7 +20,7 @@ import {
   Undo2,
   User,
 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -36,7 +37,7 @@ import {
   type ReviewItemDto,
 } from "../../shared/dto";
 import { proofState } from "../../shared/outcome";
-import { type DiscussVerdict, MAX_QUESTION } from "../../shared/review";
+import { type DiscussVerdict, MAX_QUESTION, type PlanChange } from "../../shared/review";
 import { api } from "../api";
 import { BoxCap, useBoxCap } from "../ask/BoxCap";
 import { loadDraft, saveDraft, talkDraftKey } from "../ask/data";
@@ -81,9 +82,9 @@ const param = (id: number) => ({ param: { id: String(id) } });
 // name: talkName of the item.
 export const talkKey = (pr: number, name: string) => ["pr", pr, "discuss", name] as const;
 
-const useTurns = (pr: number, it: ReviewItemDto) =>
+export const useTurns = (pr: number, it: ReviewItemDto) =>
   useQuery({
-    queryKey: talkKey(pr, talkName(it)),
+    queryKey: talkKey(pr, talkName(pr, it)),
     queryFn: async () => read<DiscussTurnDto[]>(await api.api.items[":id"].discuss.$get(param(it.id))),
   });
 
@@ -111,7 +112,7 @@ function useStartTalk(pr: number, it: ReviewItemDto) {
     }
     const r = await started(res);
     if ("run" in r)
-      qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, talkName(it)), (old) => [
+      qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, talkName(pr, it)), (old) => [
         ...(old ?? []).filter((t) => t.run !== r.run.id),
         pendingTurn(r.run, message),
       ]);
@@ -119,36 +120,51 @@ function useStartTalk(pr: number, it: ReviewItemDto) {
   });
 }
 
-// onLog: the run log sheet of one run. onBrief: opens the review brief. toDraft: focuses the reply draft card of a thread.
+// onLog: the run log sheet of one run. onBrief: opens the review brief, null where the page has none. toDraft: focuses the reply draft card of a thread.
 // notes and cite: the note suggestion rows and the cites line, as on the reply draft cards.
 export type TalkCtx = {
   pr: number;
   meta: MetaDto;
   announce: (text: string) => void;
   onLog: (run: number) => void;
-  onBrief: () => void;
+  onBrief: (() => void) | null;
   toDraft: (draft: number) => void;
   notes: ReplyCtx["notes"];
   cite: ReplyCtx["cite"];
 };
 
-// The link on a finding card or on a row of Judge comments (key t). It opens and closes the talk below it.
-export function TalkLink({ it, open, runner, onClick }: { it: ReviewItemDto; open: boolean; runner: string; onClick: () => void }) {
+// The link on a finding card or on a row of a verdict (key t). It opens and closes the talk below it.
+export function TalkLink(props: { pr: number; it: ReviewItemDto; open: boolean; runner: string; onClick: () => void }) {
+  const { open, runner } = props;
+  const name = talkName(props.pr, props.it);
   return (
     <button
-      id={`talk-link-${talkName(it)}`}
+      id={`talk-link-${name}`}
       type="button"
       title="Key: t"
       aria-keyshortcuts="t"
       aria-expanded={open}
-      aria-controls={open ? `talk-${talkName(it)}` : undefined}
+      aria-controls={open ? `talk-${name}` : undefined}
       className="rl-hit ml-1 inline-flex cursor-pointer items-center gap-1 rounded text-sm font-medium text-pen hover:underline"
-      onClick={onClick}
+      onClick={props.onClick}
     >
       <MessagesSquare aria-hidden className={icon} />
       Ask {runner} about this
     </button>
   );
+}
+
+// Key t on a row with a TalkLink: it opens the talk. An open talk keeps its place, and the focus goes to its box. false: no such key.
+export function talkKeyDown(e: KeyboardEvent, row: string): boolean {
+  const at = e.target as HTMLElement;
+  if (e.key !== "t" || e.ctrlKey || e.metaKey || e.altKey || at.closest("textarea, input")) return false;
+  const link = at.closest(row)?.querySelector<HTMLElement>("[id^='talk-link-']");
+  if (!link) return true;
+  e.preventDefault();
+  const box = link.getAttribute("aria-expanded") === "true" && document.getElementById(`${link.getAttribute("aria-controls")}-box`);
+  if (box) box.focus();
+  else link.click();
+  return true;
 }
 
 const VERDICT_ICON: Record<DiscussVerdict, typeof CircleCheck> = { upheld: CircleCheck, revised: PenLine, withdrawn: CircleSlash };
@@ -169,8 +185,17 @@ function Started({ at }: { at: number }) {
 
 // The talk of one finding or question: its turns oldest first, then one box with one primary button. posted: the finding is posted, so
 // the talk sits under its thread and an answer can make a reply draft there. onClose: Esc and Close; the caller moves the focus back.
-// folded: only the last turn, without the box, so a closed talk never hides a run. children: the proposal of a talk about a verdict.
-export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkCtx; folded?: boolean; children?: ReactNode }) {
+// folded: only the last turn, without the box, so a closed talk never hides a run. ended: the item takes no message any more.
+// children: the proposal of a talk about a verdict. ask: sends a message of a button outside the talk. A refused one waits in the box.
+export function Talk(props: {
+  it: ReviewItemDto;
+  onClose: () => void;
+  ctx: TalkCtx;
+  folded?: boolean;
+  ended?: boolean;
+  children?: ReactNode;
+  ask?: RefObject<((message: string) => void) | null>;
+}) {
   const { it, onClose, ctx, folded = false } = props;
   const { meta } = ctx;
   const runner = meta.runner.short;
@@ -180,7 +205,7 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
   const start = useStartTalk(ctx.pr, it);
   const cancel = useCancelRun();
   // spec.md section 2.21: the unsent text stays in this browser, also after a reload.
-  const name = talkName(it);
+  const name = talkName(ctx.pr, it);
   const draftKey = talkDraftKey(name);
   const [text, setText] = useState(() => loadDraft(draftKey));
   const cap = useBoxCap(text);
@@ -188,8 +213,19 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
   const [refused, setRefused] = useState<{ text: string; run: number | null } | null>(null);
   const id = `talk-${name}`;
   const box = `${id}-box`;
-  // The buttons of a turn leave with its state. A folded talk has no box, so the focus goes to its link.
-  const toBox = () => (document.getElementById(box) ?? document.getElementById(`talk-link-${name}`))?.focus();
+  // The buttons of a turn leave with its state. A folded talk has no box, so the focus goes to its link, else to its last turn.
+  const toBox = () =>
+    [box, `talk-link-${name}`, `talk-turn-${list.at(-1)?.run}`]
+      .map((x) => document.getElementById(x))
+      .find((x) => x !== null)
+      ?.focus();
+  const held = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    const a = document.activeElement;
+    if (!a || a === document.body) toBox();
+  });
   const posted = it.status === "posted";
   const full = talkLeft(list) === 0;
   // The box leaves when the talk reaches the cap. Its focus goes to the first control of the cap line.
@@ -238,6 +274,9 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
           ctx.announce(askedText(runner));
         },
         onError: (e) => {
+          const refused = e instanceof ItemChanged || (e instanceof ApiError && e.status === 409);
+          // The Task view shows the draft too.
+          if (it.kind === "reply" && refused) void qc.invalidateQueries({ queryKey: ["task"] });
           if (e instanceof ItemChanged) {
             void qc.invalidateQueries({ queryKey: it.kind === "reply" ? replyKey(ctx.pr) : ["run", e.item.run] });
             toast.add({ title: e.message });
@@ -250,6 +289,11 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
       },
     );
   };
+  if (props.ask)
+    props.ask.current = (message) => {
+      if (!text.trim()) change(message);
+      send(message);
+    };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented || folded) return;
     // The shell key handler never sees it, so the detail stays.
@@ -276,7 +320,15 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
         </p>
       ) : (
         list.length > 0 && (
-          <ol className={cn("m-0 list-none p-0", folded && "[&>li]:border-b-0 [&>li]:pb-0")}>
+          <ol
+            className={cn("m-0 list-none p-0", folded && "[&>li]:border-b-0 [&>li]:pb-0")}
+            onFocus={(e) => {
+              held.current = e.target;
+            }}
+            onBlur={() => {
+              held.current = null;
+            }}
+          >
             {(folded ? list.slice(-1) : list).map((t) => (
               <Turn
                 key={t.run}
@@ -291,7 +343,7 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
                     onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }),
                   })
                 }
-                onAgain={() => send(t.message)}
+                onAgain={props.ended ? null : () => send(t.message)}
                 ctx={ctx}
               />
             ))}
@@ -303,10 +355,12 @@ export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkC
         <p data-talk-full className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-2">
           <span>{DISCUSS_FULL}</span>
           {/* The box ID: an opened talk focuses its first control. */}
-          <button ref={fullRef} id={box} type="button" className={linkish} onClick={ctx.onBrief}>
-            Open the review brief
-          </button>
-          <button type="button" className={linkish} title="Key: Esc" onClick={onClose}>
+          {ctx.onBrief && (
+            <button ref={fullRef} id={box} type="button" className={linkish} onClick={ctx.onBrief}>
+              Open the review brief
+            </button>
+          )}
+          <button {...(!ctx.onBrief && { ref: fullRef, id: box })} type="button" className={linkish} title="Key: Esc" onClick={onClose}>
             Close
           </button>
         </p>
@@ -387,7 +441,7 @@ function Turn(props: {
   waiting: number | undefined;
   cancelling: boolean;
   onCancel: () => void;
-  onAgain: () => void;
+  onAgain: (() => void) | null;
   ctx: TalkCtx;
 }) {
   const { t, ctx } = props;
@@ -396,14 +450,15 @@ function Turn(props: {
   const turnId = `talk-turn-${t.run}`;
   // The buttons of each turn name its message for screen readers.
   const about = `${turnId}-q`;
+  // The keys keep the focus on Log when the run ends. Without them, the focused button turns into "Ask again".
   const log = (
-    <button type="button" className={linkish} aria-describedby={about} onClick={() => ctx.onLog(t.run)}>
+    <button key="log" type="button" className={linkish} aria-describedby={about} onClick={() => ctx.onLog(t.run)}>
       <ScrollText aria-hidden className={icon} />
       Log
     </button>
   );
-  const again = (
-    <button type="button" className={linkish} aria-describedby={about} onClick={props.onAgain}>
+  const again = props.onAgain && (
+    <button key="again" type="button" className={linkish} aria-describedby={about} onClick={props.onAgain}>
       Ask again
     </button>
   );
@@ -420,7 +475,14 @@ function Turn(props: {
       actions = (
         <>
           {log}
-          <button type="button" className={linkish} aria-describedby={about} disabled={props.cancelling} onClick={props.onCancel}>
+          <button
+            key="cancel"
+            type="button"
+            className={linkish}
+            aria-describedby={about}
+            disabled={props.cancelling}
+            onClick={props.onCancel}
+          >
             {props.cancelling ? "Cancelling…" : "Cancel"}
           </button>
         </>
@@ -437,13 +499,11 @@ function Turn(props: {
         <span className="text-foreground">{runner} answered.</span>
       );
       // spec.md section 2.21: the item changed during the run, so the answer applied nothing. Ask again sends the message once more.
-      actions = turnAgain(t) ? (
+      actions = (
         <>
-          {again}
+          {turnAgain(t) && again}
           {log}
         </>
-      ) : (
-        log
       );
       break;
     }
@@ -557,12 +617,14 @@ export function ThreadTalk({ item, run, onClose, ctx }: { item: number; run: num
 
 // spec.md sections 2.1 and 2.20: the new text of a changed finding or question as a word diff against the current text, with Use the
 // new text and Keep mine. For a reply draft, the new verdict of a talk with its reply. over: a new message ended its wait, so it has no buttons.
+// plan: the change of the plan that comes with the verdict (verdict-talk.md section 4.1). onTake then takes both, and onKeep drops both.
 export function FindingRevision(props: {
   it: ReviewItemDto;
   rev: ReviewItemDto;
   busy: boolean;
   runner: string;
   over?: boolean;
+  plan?: PlanChange;
   onTake: () => void;
   onKeep: () => void;
 }) {
@@ -570,6 +632,7 @@ export function FindingRevision(props: {
   const parts = revisionParts(props.it, props.rev);
   const what = SUBJECT[props.it.kind];
   const verdict = props.it.kind === "reply";
+  const { plan } = props;
   const proof = verdict ? replyOf(props.rev).proof : null;
   return (
     <section
@@ -579,12 +642,26 @@ export function FindingRevision(props: {
     >
       <p id={`${id}-t`} className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm font-semibold">
         <PenLine aria-hidden className="size-[13px] shrink-0 text-pen" />
-        {verdict
-          ? `${props.runner} proposes a new ${parts.severity ? "verdict" : "reply"}`
-          : what === "question"
-            ? `${props.runner} reworded this question`
-            : `${props.runner} changed this point`}
+        {plan
+          ? `${props.runner} thinks the plan is wrong here.`
+          : verdict
+            ? `${props.runner} proposes a new ${parts.severity ? "verdict" : "reply"}`
+            : what === "question"
+              ? `${props.runner} reworded this question`
+              : `${props.runner} changed this point`}
       </p>
+      {plan && (
+        <p data-diff-plan className="m-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className="font-semibold">Plan: </span>
+          <DiffText
+            parts={[
+              { kind: "del", text: plan.quote },
+              { kind: "same", text: "\n" },
+              { kind: "add", text: plan.now },
+            ]}
+          />
+        </p>
+      )}
       {parts.severity && (
         <p data-diff-severity className="m-0 mt-1 text-sm">
           <span className="font-semibold">{verdict ? "Verdict" : "Severity"}:</span> <DiffText parts={parts.severity} />
@@ -612,19 +689,21 @@ export function FindingRevision(props: {
       <p id={`${id}-d`} className="m-0 mt-1.5 text-xs text-muted-foreground">
         {props.over
           ? DISCUSS_OVERTAKEN.message
-          : verdict
-            ? "Use this verdict changes the verdict and the reply draft, and sets the choice of the row. The reply is not accepted yet. Keep mine drops the proposal."
-            : `Struck text leaves your text, underlined text comes in. Use the new text makes it the ${what}, not accepted. Keep mine drops it.`}
+          : plan
+            ? "Change the plan and fix takes the new verdict and picks Fix. The new text applies to each later run of this task. Nothing starts before you send the comment. Keep the plan drops the proposal."
+            : verdict
+              ? "Use this verdict changes the verdict and the reply draft, and sets the choice of the row. The reply is not accepted yet. Keep mine drops the proposal."
+              : `Struck text leaves your text, underlined text comes in. Use the new text makes it the ${what}, not accepted. Keep mine drops it.`}
       </p>
       {!props.over && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onTake}>
             <Check aria-hidden data-icon="inline-start" />
-            {verdict ? "Use this verdict" : "Use the new text"}
+            {plan ? "Change the plan and fix" : verdict ? "Use this verdict" : "Use the new text"}
           </Button>
           <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onKeep}>
             <Undo2 aria-hidden data-icon="inline-start" />
-            Keep mine
+            {plan ? "Keep the plan" : "Keep mine"}
           </Button>
         </div>
       )}

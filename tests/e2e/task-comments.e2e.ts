@@ -11,6 +11,8 @@
 // its own PR. A push that fails posts nothing. The sort pushes back on the submodule comment with an earlier answer, and the user picks Fix, so Claude fixes it (task-comments.md
 // section 3.6). The next sort with that answer waits for the user (verdict-talk.md section 3). Then Claude finds a reason against a fix, and Fix
 // anyway fixes it (task-comments.md section 3.7).
+// The third test (verdict-talk.md, VT4) talks about two verdicts in the task, changes the plan, takes it back, and changes it again. It has a
+// second tab with an old state, a reload, and a new message of the reviewer. Then the send and the post go out as in the first test.
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import type { TaskDto } from "../../src/shared/dto";
@@ -182,7 +184,8 @@ async function api(page: Page, method: string, path: string, body?: unknown): Pr
 }
 
 const status = (page: Page) => page.locator("#task-status");
-const primary = (page: Page) => page.locator("[data-primary]");
+// An open talk has its own main button.
+const primary = (page: Page) => page.locator("[data-primary]:not([data-talk] *)");
 const groups = (page: Page) => page.locator("[data-comment-groups] [data-group]");
 const more = async (page: Page, item: string) => {
   await page.getByRole("button", { name: "More actions" }).click();
@@ -195,6 +198,28 @@ async function openThread(page: Page, id: number) {
     if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
     await expect(head).toHaveAttribute("aria-expanded", "true", { timeout: 1000 });
   }).toPass();
+}
+
+// Builds the small task of SPEC and opens its PR. The answer is the branch.
+async function openSmallPr(page: Page): Promise<string> {
+  await buildTask(page, "PROJ1/sample-repo-2");
+  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
+  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
+  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
+  // The fake remote has a branch "feature", so the task branch takes the prefix "task/" (the reset removes those branches).
+  await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
+  await page.getByLabel("Prefix", { exact: true }).fill("task/");
+  await page.getByRole("checkbox", { name: "I understand" }).check();
+  await primary(page).click();
+  await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
+  await primary(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Push and open PR" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.");
+  const branch = Object.keys((await taskRemote()).heads).find((b) => b.startsWith("task/ABC-42-")) as string;
+  expect(branch).toBeTruthy();
+  return branch;
 }
 
 test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box empty, then a fix and the reply of a comment that Claude could not fix post after the push", async ({
@@ -215,23 +240,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await page.reload();
 
   // 1. Build the small task and open its PR.
-  await buildTask(page, "PROJ1/sample-repo-2");
-  await expect(status(page)).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
-  await page.getByRole("form", { name: "Questions" }).getByRole("button", { name: "Send answers" }).click();
-  await expect(status(page)).toHaveText("The plan is ready: small, 1 PR, about 5 changed lines.", { timeout: 60_000 });
-  // The fake remote has a branch "feature", so the task branch takes the prefix "task/" (the reset removes those branches).
-  await page.locator("label", { has: page.getByRole("radio", { name: "Other…", exact: true }) }).click();
-  await page.getByLabel("Prefix", { exact: true }).fill("task/");
-  await page.getByRole("checkbox", { name: "I understand" }).check();
-  await primary(page).click();
-  await expect(status(page)).toHaveText(/^Your change is ready(: [^.]+)?\.$/, { timeout: 180_000 });
-  await primary(page).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Push and open PR" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(status(page)).toHaveText("Waiting for the review of your PR. Nothing to do.");
-  const branch = Object.keys((await taskRemote()).heads).find((b) => b.startsWith("task/ABC-42-")) as string;
-  expect(branch).toBeTruthy();
+  const branch = await openSmallPr(page);
 
   // 2. The reviewer adds two threads. The row offers "Sort the comments" (AC-B398).
   await taskPrComments(THREADS);
@@ -689,4 +698,212 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await page.getByRole("tab", { name: "Questions" }).click();
   await expect(page.getByText(/thread 6000004, .*Your earlier answer says: “Keep it\. No change for callers\.”\./).first()).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+// ---------- The talk about a verdict (docs/plans/review-v2/verdict-talk.md, VT4) ----------
+
+const PLAN_LINE = "The README title contains works.";
+const PLAN_NOW = "The README title contains works well.";
+// The plan backs the first push-back. The second one has no basis.
+const PUSH_BACKS = {
+  ...REPLIES,
+  replies: [
+    { ...REPLIES.replies[0], judgement: "invalid", body: "The plan asks for works only.", basis: { source: "plan", quote: PLAN_LINE } },
+    REPLIES.replies[1],
+  ],
+};
+const talkResult = (body: string, plan: object | null) => ({
+  answer: "The plan leaves out what the reviewer needs.",
+  reason: "The title says too little.",
+  revision: { judgement: "valid", body, proof: { path: "README.md", line: 1, quote: "# Sample works" }, basis: null },
+  plan,
+  coverage: NO_COVERAGE,
+  notes: [],
+  cites: [],
+});
+const WRONG_PLAN = { quote: PLAN_LINE, now: PLAN_NOW };
+const talkOf = (page: Page, id: number) => ({
+  link: row(page, id).getByRole("button", { name: "Ask Claude about this" }),
+  box: row(page, id).getByRole("textbox", { name: "Ask why, push back, or add context" }),
+  turns: row(page, id).locator("[data-turn]"),
+  proposal: row(page, id).locator("[data-revision]"),
+  change: row(page, id).locator("[data-plan-change]"),
+  button: (name: string) => row(page, id).getByRole("button", { name, exact: true }),
+});
+
+test("Ask Claude about a verdict in the task: two talks, a change of the plan with Undo, a second tab, a new message, then Send and Push and post", async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  page.setDefaultTimeout(60_000);
+  await control("claude", { ...CLAUDE, replies: PUSH_BACKS });
+  await openApp(page);
+  await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
+  await page.getByLabel("Access token").fill(E2E_TOKEN);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Access token")).toBeHidden();
+  await control("state", { task: true });
+  expect((await api(page, "PUT", "/api/settings/jira", { baseUrl: JIRA_URL, token: E2E_JIRA_TOKEN })).status).toBe(200);
+  const prs = (await api(page, "GET", "/api/prs")).json as { id: number; prId: number }[];
+  const prA = prs.find((p) => p.prId === 1001)?.id as number;
+  expect((await api(page, "PUT", `/api/prs/${prA}/clone`, { path: await makeClone(1001) })).status).toBe(200);
+  await page.reload();
+  const branch = await openSmallPr(page);
+  const opened = (await taskRemote()).heads[branch];
+  await taskPrComments(THREADS);
+  await expect(primary(page)).toHaveText("Sort the comments", { timeout: 60_000 });
+  await primary(page).click();
+  const plan = talkOf(page, RENAME);
+  const keep = talkOf(page, KEEP);
+  const planRow = row(page, RENAME);
+  const groupOf = (id: number) => groups(page).filter({ has: page.locator(`[data-thread="${id}"]`) });
+  const pressed = (id: number) => groupOf(id).locator('[aria-pressed="true"]');
+
+  // 1. The push-back that rests on the plan starts with no choice. The question about the plan goes out with one click.
+  await expect(planRow).toContainText("This push-back rests on the plan. Check it before you choose.", { timeout: 120_000 });
+  await expect(groupOf(RENAME)).toHaveCount(1);
+  await expect(pressed(RENAME)).toHaveCount(0);
+  await expect(keep.link).toBeVisible();
+  await expect(keep.button("Is the plan wrong here?")).toHaveCount(0);
+  await control("claude", { ...CLAUDE, stream: "tree", hang: true });
+  await plan.button("Is the plan wrong here?").click();
+  await expect(plan.box).toBeFocused();
+  await expect(plan.box).toHaveValue("");
+  await expect(plan.turns).toContainText("Is the plan wrong here?");
+  await expect(plan.turns).toContainText("Claude is reading the code.");
+  await expect(plan.turns.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await plan.box.fill("The owner asked for more.");
+
+  // 2. Key t opens the second talk. Both run, and each box keeps its own text, also after a reload.
+  await row(page, KEEP).focus();
+  await page.keyboard.press("t");
+  await expect(keep.box).toBeFocused();
+  await page.keyboard.type("Does it test anything?");
+  await page.keyboard.press("Control+Enter");
+  await expect(keep.turns).toContainText("Claude is reading the code.");
+  await expect(plan.turns).toContainText("Claude is reading the code.");
+  await keep.box.fill("My second thought.");
+  await expect(plan.box).toHaveValue("The owner asked for more.");
+  await keep.turns.getByRole("button", { name: "Log" }).click();
+  await expect(page.locator("#run-log")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#run-log")).toBeHidden();
+  await expect(keep.turns.getByRole("button", { name: "Log" })).toBeFocused();
+  await keep.box.focus();
+  await page.keyboard.press("Escape");
+  await expect(keep.box).toHaveCount(0);
+  await expect(keep.link).toBeFocused();
+  await expect(keep.turns).toContainText("Claude is reading the code.");
+  await page.reload();
+  await expect(plan.turns).toContainText("Claude is reading the code.", { timeout: 30_000 });
+  await plan.link.click();
+  await expect(plan.box).toBeFocused();
+  await expect(plan.box).toHaveValue("The owner asked for more.");
+  await keep.link.click();
+  await expect(keep.box).toHaveValue("My second thought.");
+
+  // 3. A second tab shows both runs and stops one. The first tab follows, and Cancel leaves the focus in the box.
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(60_000);
+  await openApp(other, new URL(page.url()).pathname);
+  await expect(talkOf(other, KEEP).turns).toContainText("Claude is reading the code.", { timeout: 30_000 });
+  await keep.turns.getByRole("button", { name: "Cancel" }).focus();
+  await talkOf(other, KEEP).turns.getByRole("button", { name: "Cancel" }).click();
+  await expect(keep.turns).toContainText("You cancelled this message.", { timeout: 60_000 });
+  await expect(keep.box).toBeFocused();
+  await plan.turns.getByRole("button", { name: "Log" }).focus();
+  await talkOf(other, RENAME).turns.getByRole("button", { name: "Cancel" }).click();
+  await expect(plan.turns).toContainText("You cancelled this message.", { timeout: 60_000 });
+  await expect(plan.turns.getByRole("button", { name: "Log" })).toBeFocused();
+  await expect(plan.box).toHaveValue("The owner asked for more.");
+
+  // 4. Claude thinks that the plan is wrong. The row shows the old and the new text, and nothing changes before the click.
+  await control("claude", { ...CLAUDE, stream: "tree", verdict: talkResult("Right, I name it.", WRONG_PLAN) });
+  await plan.turns.getByRole("button", { name: "Ask again" }).click();
+  await expect(plan.proposal).toContainText("Claude thinks the plan is wrong here.", { timeout: 60_000 });
+  await expect(plan.proposal).toContainText(PLAN_LINE);
+  await expect(plan.proposal).toContainText(PLAN_NOW);
+  await expect(plan.box).toBeFocused();
+  await expect(planRow.locator("[data-verdict='invalid']")).toHaveCount(1);
+  await expect(plan.button("Fix")).toHaveCount(0);
+
+  // 5. The second tab keeps its old state until its own click. That click changes nothing: the reason shows in the row, and the row
+  // refreshes.
+  const second = talkOf(other, RENAME);
+  await expect(second.proposal).toBeVisible({ timeout: 30_000 });
+  let old: unknown = null;
+  other.on("request", (r) => {
+    if (r.method() !== "GET") old = null;
+  });
+  await other.route(/\/api\/tasks\/\d+$/, (r) => (old && r.request().method() === "GET" ? r.fulfill({ json: old }) : r.continue()));
+  const freeze = async () => {
+    old = (await api(page, "GET", `/api${new URL(page.url()).pathname}`)).json;
+  };
+  await freeze();
+  await plan.button("Change the plan and fix").click();
+  await expect(plan.change).toContainText("You changed the plan here.");
+  await expect(plan.change).toContainText(`The plan said: “${PLAN_LINE}”`);
+  await expect(plan.change).toContainText(`What applies now: ${PLAN_NOW}`);
+  await expect(plan.proposal).toHaveCount(0);
+  await expect(planRow).toBeFocused();
+  await expect(planRow.locator("[data-verdict='valid']")).toHaveCount(1);
+  await expect(pressed(RENAME)).toHaveText("Fix");
+  await second.button("Change the plan and fix").click();
+  await expect(row(other, RENAME).getByRole("alert")).not.toBeEmpty();
+  await expect(second.change).toContainText("You changed the plan here.");
+  await expect(row(other, RENAME)).toBeFocused();
+
+  // 6. Undo brings the plan back and keeps the verdict. The old tab cannot undo twice.
+  await expect(second.button("Undo")).toBeEnabled();
+  await freeze();
+  await plan.button("Undo").click();
+  await expect(plan.change).toHaveCount(0);
+  await expect(planRow).toBeFocused();
+  await expect(page.getByText("The plan counts again.")).toBeVisible();
+  await expect(planRow.locator("[data-verdict='valid']")).toHaveCount(1);
+  await second.button("Undo").click();
+  await expect(row(other, RENAME).getByRole("alert")).not.toBeEmpty();
+  await expect(second.change).toHaveCount(0);
+  await other.close();
+
+  // 7. A new message of the reviewer ends the wait of the second verdict. The typed text and the focus stay.
+  await control("claude", { ...CLAUDE, stream: "tree", verdict: talkResult("Right, I drop it.", null) });
+  await keep.box.press("Control+Enter");
+  await expect(keep.button("Use this verdict")).toBeVisible({ timeout: 60_000 });
+  await keep.box.click();
+  await page.keyboard.type("Half a sentence");
+  await taskPrComments([
+    THREADS[0] as (typeof THREADS)[0],
+    { ...(THREADS[1] as (typeof THREADS)[0]), reply: { id: LATE, text: "Or keep it." } },
+  ]);
+  await expect(row(page, KEEP)).toContainText("wrote again after this draft.", { timeout: 60_000 });
+  await expect(keep.button("Use this verdict")).toHaveCount(0);
+  await expect(keep.proposal).toContainText("The comment changed. Nothing was applied.");
+  await expect(keep.box).toHaveValue("Half a sentence");
+  await expect(keep.box).toBeFocused();
+  await page.keyboard.type(" more");
+  await expect(keep.box).toHaveValue("Half a sentence more");
+
+  // 8. The change comes back with the next answer. Claude gets it with the send, so Undo is gone.
+  await control("claude", {
+    ...CLAUDE,
+    verdict: talkResult("Right, I name it now.", WRONG_PLAN),
+    seq: { ...CLAUDE.seq, "implement:comments": [{ ...WELL, implement: { ...POINTS, points: POINTS.points.slice(0, 1) } }] },
+  });
+  await plan.box.press("Control+Enter");
+  await plan.button("Change the plan and fix").click({ timeout: 60_000 });
+  await expect(plan.change).toContainText("You changed the plan here.");
+  await groupOf(KEEP).getByRole("button", { name: "Reply", exact: true }).click();
+  expect((await taskRemote()).heads[branch]).toBe(opened);
+  expect(await taskPrComments()).toEqual([]);
+  await expect(primary(page)).toHaveText("Send 1 group to Claude");
+  await primary(page).click();
+  await expect(primary(page)).toHaveText("Push and post 2 replies", { timeout: 180_000 });
+  await expect(plan.change).toContainText("You changed the plan here.");
+  await expect(plan.change.getByRole("button")).toHaveCount(0);
+  expect((await taskRemote()).heads[branch]).toBe(opened);
+  await primary(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Push and post" }).click();
+  await expect.poll(async () => (await taskPrComments()).length, { timeout: 60_000 }).toBe(2);
+  expect((await taskRemote()).heads[branch]).not.toBe(opened);
 });

@@ -377,7 +377,7 @@ function FindingBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolean
               noPost={pre}
               ctx={ctx.triage}
               lead={toFix}
-              always={<TalkLink it={it} open={!!props.talk} runner={short} onClick={() => ctx.talk.toggle(it.id)} />}
+              always={<TalkLink pr={ctx.triage.pr} it={it} open={!!props.talk} runner={short} onClick={() => ctx.talk.toggle(it.id)} />}
             >
               {toDiff}
             </Acts>
@@ -440,7 +440,7 @@ function QuestionBody(props: { it: ReviewItemDto; mode: TriageMode; busy: boolea
             busy={busy}
             flush
             ctx={ctx.triage}
-            always={<TalkLink it={it} open={!!props.talk} runner={short} onClick={() => ctx.talk.toggle(it.id)} />}
+            always={<TalkLink pr={ctx.triage.pr} it={it} open={!!props.talk} runner={short} onClick={() => ctx.talk.toggle(it.id)} />}
           />
           {rev && (
             <FindingRevision

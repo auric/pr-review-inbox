@@ -11,7 +11,9 @@ const key = (task: number) => `rl:task-picks:${task}`;
 export function loadTaskPicks(task: number): CommentPicks {
   try {
     const raw: unknown = JSON.parse(sessionStorage.getItem(key(task)) ?? "{}");
-    return raw && typeof raw === "object" ? Object.fromEntries(Object.entries(raw).filter(([, c]) => c === "fix" || c === "reply")) : {};
+    return raw && typeof raw === "object"
+      ? Object.fromEntries(Object.entries(raw).filter(([, c]) => c === "fix" || c === "reply" || c === null))
+      : {};
   } catch {
     return {};
   }

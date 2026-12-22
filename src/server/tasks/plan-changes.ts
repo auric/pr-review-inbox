@@ -155,10 +155,13 @@ export function storeSent(
 export const storeTalk = (db: Database, at: At, r: Omit<Rests, "source">, now: string, thread: ChangeThread) =>
   insert(db, at, { ...r, source: r.ask === null ? "plan" : "answers", threads: [thread], item: null, talk: true }, now);
 
+// Only a change from a talk takes Undo, until a send takes it or a run reads it.
+export const canUndo = (db: Database, task: number, c: PlanChangeRow) => c.item === null && !db.query(SQL.started).get({ task, at: c.at });
+
 // Undo of a change from a talk. false: no such change, a send took it, or a run read it.
 export function dropChange(db: Database, task: number, id: number): boolean {
   const c = planChanges(db, task).find((x) => x.id === id);
-  if (!c || c.item !== null || db.query(SQL.started).get({ task, at: c.at })) return false;
+  if (!c || !canUndo(db, task, c)) return false;
   db.query(SQL.drop).run({ id });
   return true;
 }

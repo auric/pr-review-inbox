@@ -26,7 +26,9 @@ type Kind = ReviewItemDto["kind"];
 export const SUBJECT: Record<Kind, string> = { finding: "finding", question: "question", reply: "verdict" };
 
 // The ID part of a talk in the page and in the storage. A talk about a verdict belongs to the thread, because a used verdict is a new item.
-export const talkName = (it: ReviewItemDto) => (it.kind === "reply" ? `t${replyOf(it).thread}` : String(it.id));
+// The PR is a part of the identity of a thread (BRIEF.md, Comment identity), and the Task view shows several PRs.
+export const threadTalk = (pr: number, thread: number) => `t${pr}-${thread}`;
+export const talkName = (pr: number, it: ReviewItemDto) => (it.kind === "reply" ? threadTalk(pr, replyOf(it).thread) : String(it.id));
 
 // The chip of an answer. The words carry the state, so the icon only repeats it. A talk about a verdict withdraws nothing, and
 // its new verdict waits for the click of the user.

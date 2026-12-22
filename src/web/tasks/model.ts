@@ -1108,7 +1108,8 @@ export const timedOutCommand = (t: TaskDto) => {
 export type CommentChoice = "fix" | "reply";
 // The choices by the key of the group. A key starts with the ID of its sort run, so no two PRs share one. sessionStorage keeps them for a
 // reload (TaskView.tsx).
-export type CommentPicks = Readonly<Record<string, CommentChoice>>;
+// null: the user took the choice back (verdict-talk.md section 4.2, the short way).
+export type CommentPicks = Readonly<Record<string, CommentChoice | null>>;
 type SortedGroup = PartCommentsDto["groups"][number];
 export type CommentRow = SortedGroup["threads"][number];
 // docs/plans/review-v2/task-comments.md section 3.1: the preset of a group. The first match counts, so one thread that needs the decision of
@@ -1116,7 +1117,7 @@ export type CommentRow = SortedGroup["threads"][number];
 // waiting revision, a thread that the run gave back, a text that they replaced, and a push-back that rests on the plan (verdict-talk.md
 // section 3). A stopped or failed send keeps Fix, because the user sent the group as Fix. A reply with a quote that the app did not find,
 // or without a text, has no preset. A reply without a proof field is older than the check.
-const onPlan = (x: CommentRow) => x.basis?.source === "plan" && (x.verdict === "invalid" || x.verdict === "scope");
+export const onPlan = (x: CommentRow) => x.basis?.source === "plan" && (x.verdict === "invalid" || x.verdict === "scope");
 export function groupChoice(g: SortedGroup): CommentChoice | null {
   const some = (f: (x: CommentRow) => boolean) => g.threads.some(f);
   if (some((x) => x.state !== "choose")) return null;
@@ -1127,7 +1128,10 @@ export function groupChoice(g: SortedGroup): CommentChoice | null {
 }
 // A revision waits for "Use revision" or "Keep mine", so the group is not sent and not posted.
 const waits = (g: SortedGroup) => g.threads.some((x) => x.state === "decide");
-export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => (waits(g) ? null : (picks[g.key] ?? groupChoice(g)));
+export const choiceOf = (g: SortedGroup, picks: CommentPicks = {}) => {
+  const pick = picks[g.key];
+  return waits(g) ? null : pick === undefined ? groupChoice(g) : pick;
+};
 // task-comments.md section 3.7: the run found a reason against the fix of a thread. replies: each draft of the group argues against its
 // comment too, so the user can take it as the answer.
 export const objected = (g: SortedGroup) => g.threads.some((x) => x.back === "objection");
@@ -1701,7 +1705,8 @@ function withPosts(part: TaskPartDto | null, v: TaskView, picks?: CommentPicks):
   more.splice(at < 0 ? more.length : at, 0, { kind: "post-replies", label: postLabel(n) });
   return { ...v, more };
 }
-const closed = (p: TaskPartDto) => FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
+export const closed = (p: TaskPartDto) =>
+  FINAL.has(p.state) || p.state === "declined" || p.prState === "MERGED" || p.prState === "DECLINED";
 
 const ACTS_ON_GROUPS: ReadonlySet<ActionKind> = new Set(["send-comments", "post-replies", "push-post", "push"]);
 const offersSort = (v: TaskView) => [v.primary, v.second, ...v.more].some((a) => a?.kind === "sort-comments");
@@ -2771,7 +2776,8 @@ export function defaultTask(rows: TaskRowDto[], kept: number | null): number | n
   return first.some((r) => r.id === kept) ? kept : (first[0]?.id ?? null);
 }
 
-// The focus stays on a control that takes text or a pick, in a dialog, in the run log, and in the Tell box (spec.md section 7.1).
+// The focus stays on a control that takes text or a pick, in a dialog, in the run log, in the Tell box (spec.md section 7.1), and in a
+// comment row, because the end of its talk changes the primary button (verdict-talk.md section 4.1).
 const KEEPS_FOCUS =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], dialog, #run-log, [data-tell]';
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], dialog, #run-log, [data-tell], [data-thread]';
 export const keepsFocus = (at: Pick<Element, "closest"> | null) => !!at?.closest(KEEPS_FOCUS);
