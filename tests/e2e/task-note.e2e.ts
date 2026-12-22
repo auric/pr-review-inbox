@@ -84,6 +84,8 @@ test("the Build form sends the note, Task setup shows it, and Edit saves a new n
   await expect(header).toContainText(/^Note for \S+: Read the ponytail skill first\.Edit the note$/);
   expect(await taskNote(page)).toBe("Read the ponytail skill first.");
 
+  // A new state moves the focus to the main button (spec.md section 7.1), so the first step ends before the edit.
+  await expect(page.locator("#task-status")).toHaveText(/^\S+ has 2 questions before it writes the plan\.$/, { timeout: 60_000 });
   await header.getByRole("button", { name: "Edit the note" }).click();
   const box = page.locator("header").getByLabel(/^Note for \S+$/);
   await expect(box).toHaveValue("Read the ponytail skill first.");

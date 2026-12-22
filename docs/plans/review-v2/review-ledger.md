@@ -133,7 +133,7 @@ Decision values: "user decided" means that the source records a user answer. "re
 <!-- verdicts:begin -->
 - architecture: not-measured (2026-12-02). The current eval sets cannot measure it.
 - blind-spots: inconclusive (2026-12-10, stored files), class arms, d +9.4 (+0.0 to +18.2) points, c 1.25 (1.10 to 1.45) whole run, j +0.037 (-0.087 to +0.138), 41 cases, 2 variant repeats, design set. Probe: On 2026-12-09, 2 of 7 targets met and judge fp was over the limit; then narrowed.
-- build-record: not-measured (2026-12-21). Built hidden. Probe G-BR-P passed on 2026-12-22; it measures reply runs only.
+- build-record: not-measured (2026-12-21). Built hidden. Only reply runs are probed. Probe: Probe G-BR-P 2026-12-22: the open decision went to the user in 5 of 5 runs, without it in 0.
 - handoff: not-measured (2026-12-02). The current eval sets cannot measure it.
 - judge-proof: not-measured (2026-12-20). Reply runs have its lines by default, and fix runs stay unmeasured. Probe: Probe G-CE-P 2026-12-20: refuse and agree 0 of 30 in each arm.
 - line-history: not-measured (2026-12-11). No eval wave measured it. Probe: Probe P-LH2 2026-12-19: same targets found with and without the switch; tool called in 4 of 15 runs.

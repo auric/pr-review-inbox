@@ -805,3 +805,7 @@ what-else confirm run: the fixed 10-case subset, repeat 2 (commit 3c0c9e9). Pool
 ### 2026-12-20: probe result of verify-first (eval:measure record)
 
 - verify-first: not-measured (2026-12-20). A harm replay without a live control did not rule out harm. Probe: Harm replay 2026-12-20: d -2.1 points, 90% interval -8.2 to +3.9, no live control.
+
+### 2026-12-21: probe result of build-record (eval:measure record)
+
+- build-record: not-measured (2026-12-21). Built hidden. Only reply runs are probed. Probe: Probe G-BR-P 2026-12-22: the open decision went to the user in 5 of 5 runs, without it in 0.
