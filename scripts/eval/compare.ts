@@ -194,6 +194,10 @@ const verifierModelOf = (r: EvalResult) => {
   return m ? `, verifier model ${m}` : "";
 };
 
+// The advisor of the stored profile, and the check without it (run.ts --verifier-advisor). profileRevision does not cover the advisor.
+export const advisorOf = (r: EvalResult) =>
+  `${r.profile.advisor === undefined ? "not recorded" : (r.profile.advisor ?? "off")}${r.requested?.verifierAdvisor ? " (off in the check)" : ""}`;
+
 const header = (r: EvalResult) => {
   // A file made before "requested" existed does not record the flags. The models and efforts that ran still show.
   const q = r.requested ?? { model: "not recorded", effort: "not recorded" };
@@ -204,7 +208,7 @@ const header = (r: EvalResult) => {
   const e2 = r.requested;
   const replay = `${e2?.replayOf ? `, finder replayed from ${e2.replayOf}` : ""}${e2?.notes ? ", PR notes on" : ""}`;
   const resumed = (r.resumes ?? []).map((x) => `${x.commit}${x.dirty ? " (uncommitted changes)" : ""} (CLI ${x.cliVersion})`);
-  return `commit ${r.commit}${r.dirty ? " (uncommitted changes)" : ""}${resumed.length ? `, resumed at commit ${resumed.join(", ")}` : ""}, ${set}${rescored}, prompt version ${r.promptVersion}, profile ${r.profile.id}${r.profileVersion === undefined ? "" : ` of profile version ${r.profileVersion}`} (revision ${r.profile.revision.slice(0, 8)}), volume ${r.volume ?? "none"}, CLI ${r.cliVersion}, model ${q.model} (ran ${list(usedModels(r))}), effort ${q.effort} (ran ${list(usedEfforts(r))}), reviewer effort ${reviewerEffortOf(r)}, reviewer mode ${e2?.reviewerMode ?? "not recorded"}, verifier ${verifierOf(r)}, verifier effort ${e2?.verifierEffort ?? "not recorded"}${verifierModelOf(r)}${replay}, ${r.runner} CLI, ${runs}`;
+  return `commit ${r.commit}${r.dirty ? " (uncommitted changes)" : ""}${resumed.length ? `, resumed at commit ${resumed.join(", ")}` : ""}, ${set}${rescored}, prompt version ${r.promptVersion}, profile ${r.profile.id}${r.profileVersion === undefined ? "" : ` of profile version ${r.profileVersion}`} (revision ${r.profile.revision.slice(0, 8)}), volume ${r.volume ?? "none"}, CLI ${r.cliVersion}, model ${q.model} (ran ${list(usedModels(r))}), effort ${q.effort} (ran ${list(usedEfforts(r))}), advisor ${advisorOf(r)}, reviewer effort ${reviewerEffortOf(r)}, reviewer mode ${e2?.reviewerMode ?? "not recorded"}, verifier ${verifierOf(r)}, verifier effort ${e2?.verifierEffort ?? "not recorded"}${verifierModelOf(r)}${replay}, ${r.runner} CLI, ${runs}`;
 };
 
 // "pass 1", "only pass 1", "pass 2", and so on.
@@ -500,7 +504,8 @@ export function compareText(
   const known = verifierOf(a) !== "not recorded" && verifierOf(b) !== "not recorded";
   if (known && verifierOf(a) !== verifierOf(b))
     out.push(`A and B used different verify modes: ${verifierOf(a)} and ${verifierOf(b)}. The numbers do not compare.`);
-  // The revision hashes each profile field that changes the run, so equal revisions mean equal profiles whatever the versions say.
+  if (advisorOf(a) !== advisorOf(b)) out.push(`A and B used different advisors: ${advisorOf(a)} and ${advisorOf(b)}.`);
+  // The revision hashes each other profile field that changes the run, so equal revisions mean equal profiles whatever the versions say.
   if (a.profile.revision !== revB)
     out.push(
       `A and B used different profiles: revision ${a.profile.revision.slice(0, 8)} of profile version ${a.profileVersion ?? "not recorded"}, revision ${revB.slice(0, 8)} of profile version ${b.profileVersion ?? "not recorded"}. The numbers do not compare.`,

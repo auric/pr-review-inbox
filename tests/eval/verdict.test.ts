@@ -1067,6 +1067,17 @@ describe("goals and the futility rule (eval-suite-code-review-2026-12-18.md C1 t
     expect(() => estimate(a, arm({ verifier: { mode: "on", model: "sonnet", effort: "high" } }), "arms", 0.9, SWAPS)).toThrow(
       "verifier.effort (C2)",
     );
+    // docs/plans/review-v2/advisor.md: the profile holds the advisor of the review, and requested the check without it.
+    const fable = arm({ verifier: { mode: "on" }, advisor: "fable" });
+    const asked = { model: "default", effort: "default", ...a.r.requested };
+    const whole = arm({ verifier: { mode: "on" }, advisor: null }, "claude-test", { ...asked, advisor: "off" });
+    const check = arm({ verifier: { mode: "on" }, advisor: "fable" }, "claude-test", { ...asked, verifierAdvisor: "off" });
+    expect(estimate(fable, whole, "arms", 0.9, [{ flag: "advisor", value: "off" }]).warnings).toEqual([]);
+    expect(estimate(fable, check, "arms", 0.9, [{ flag: "verifier-advisor", value: "off" }]).warnings).toEqual([]);
+    expect(() => estimate(fable, whole, "arms", 0.9, [{ flag: "verifier-advisor", value: "off" }])).toThrow(": advisor (C2)");
+    expect(() => estimate(fable, check, "arms", 0.9, [{ flag: "advisor", value: "off" }])).toThrow(": verifier.advisor (C2)");
+    for (const x of [whole, check]) expect(estimate(fable, x, "arms").warnings).toContain("The arms ran different advisors.");
+    expect(() => pool([fable, check])).toThrow("A and B ran different advisors.");
     // A model that ran apart needs a declared model swap; without it the warning stays.
     const other = arm({ verifier: { mode: "on" }, model: "sonnet" }, "claude-other", { model: "sonnet", effort: "medium" });
     expect(estimate(a, other, "arms", 0.9, [{ flag: "model", value: "sonnet" }]).warnings).toEqual([]);

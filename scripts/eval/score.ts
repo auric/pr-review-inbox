@@ -251,6 +251,10 @@ export type EvalResult = {
     verifier?: string;
     verifierEffort?: string;
     verifierModel?: string;
+    // --advisor off: no advisor in the whole review. --verifier-advisor off: none in the check calls and the re-check call. Absent: the
+    // advisor of the profile ran.
+    advisor?: "off";
+    verifierAdvisor?: "off";
     reviewerMode?: string;
     replayOf?: string;
     notes?: true;

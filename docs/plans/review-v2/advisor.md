@@ -45,3 +45,19 @@ Status: built (WP-ADV1, spec.md section 6.27, AC-B205 to AC-B211). Design of 202
 1. WP-ADV0: built. Gate GADV in scripts/gate/claude-checks.ts runs the six checks with the real CLI and prints sanitized facts. The user runs `bun scripts/gate/claude-checks.ts --only GADV`, then `bun scripts/gate/sanitize-claude.ts`. Options: `--advisor <model>` (default `opus`) and `--main-model <model>` (default `sonnet`). Facts go to integration-check.md, section "Advisor (Gate G-ADV, not run)".
 2. WP-ADV1: built. The profile field, the flag and env, the parser, the help text, tests with the fake claude. No README image shows the Run setup part, so the screenshots stay as they are. The init allowlist needed no change. Gate fixes: GADV.2 ignores `slash_commands`, and GADV.2, GADV.4, GADV.5a, and GADV.5b judge by the advisor calls. GADV.4 and GADV.5a now send the advisor prompt. Runs `tools`, `envoff`, and `disallowed` add the advisor to `--tools` and `--allowedTools`. Run `tools` always runs and is the control of GADV.4, GADV.5a, GADV.5b, and GADV.6. The gate still makes 5 calls.
 3. Open: the profile save compares model families only. The docs accept some lower-family advisors of a newer version, for example Sonnet 5.5 for Opus 4.7, and Haiku 5.5 for some main models. The app refuses them. The wire form of "declined" is not documented: the parser reads `stop_reason` "refusal" as declined. No gate run has shown it.
+
+## Open question: is the advisor worth its cost?
+
+The advisor of the shipped Review profile was never measured. In 63 stored reviews with Opus 5.6 (prompt 2.11, effort medium), it costs $237 of $502, which is 47%. The find step has $135 of it, and the check step has $102.
+
+Two swap arms of `eval:measure` answer the question against the stored control. A swap is no review variant, so Settings does not show it, and the shipped profile stays as it is.
+
+| Arm | Swap | What runs | Expected cost of 63 cases, without labels |
+|---|---|---|---|
+| No advisor in the whole review | `--swap <n>=advisor:off` | find and check | about $265 |
+| No advisor in the check only | `--swap <n>=verifier-advisor:off` | the check, on the stored finder calls | about $102 |
+
+- The check arm covers the check, its salvage, the second check, and the re-check of posted findings. The rl-verifier helpers inherit the advisor of the session, so they have none too.
+- A run without an advisor gets no `--advisor` flag, and its environment has `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` (see Design).
+- The result file records the change as `requested.advisor` or `requested.verifierAdvisor`. The profile revision does not cover the advisor, so `eval:compare`, the verdict, and `--resume` read these fields.
+- Goal cheaper refuses a stored control (measurement.md, C1). The arms run with goal gain, so the verdict can never be equal-cheaper. Read the intervals of d, c, and j in the report. A verdict equal-cheaper needs a control of the same wave, or a new user decision on C1.

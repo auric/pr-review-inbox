@@ -56,7 +56,7 @@ The class comes from code, not from a per-variant choice.
 - Control and arm can have unequal runs, also per case, for example 6 and 2. d uses the hit rate of each must-find, and c and j use the mean of each case. So a case with more runs has no more weight.
 - `--optional <n>` says that arm n is an optional switch (B3). plan.json keeps it, and a later block refuses a change of it.
 - `plan.json` keeps the goal of each arm: gain (default), cheaper, target, or trade-off (`--goal <n>=<goal>`, C0.1). A later block refuses a change of it. A plan.json without the field reads as gain.
-- A swap arm is `@<subset>`: the shipped profile without a variant. Its model or effort swaps use run.ts flags (`--swap <n>=<flag>:<value>`, goal gain or cheaper). plan.json keeps them, and its runs apply them (C2).
+- A swap arm is `@<subset>`: the shipped profile without a variant. Its model, effort, or advisor swaps use run.ts flags (`--swap <n>=<flag>:<value>`, goal gain or cheaper). plan.json keeps them, and its runs apply them (C2).
 - A swap arm with only verifier swaps, or with no swap, replays the finder calls of the control. run.ts `finderChange` shows that the verifier model and effort reach only the verify call.
 - At most 2 swap arms per phase (main, reviewer, verify) on one control. With 2, their final verdicts read the 95% interval (C2).
 - A target arm declares its case slice with `--slice <n>=<slice>`: large, small, task, no-task, or clean (case fields of score.ts slices). plan.json keeps it.

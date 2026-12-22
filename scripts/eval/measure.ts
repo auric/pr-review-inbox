@@ -60,7 +60,7 @@ export const USAGE = `Usage: bun run eval:measure -- --arms <arm>[,<arm>...] --b
 An arm is <variant>[+<variant>]@<subset>, or @<subset> for a swap arm: the shipped profile without a variant, with the --swap changes of the arm. A subset is in:<result.json> (the cases of that file), out:<result.json> (the other cases of the local set, without each dev case and each PR group of that file), large (the cases with the large field), or all. With --design, a dev case in a subset blocks a pass: use out:<the --design file>.
 The control is the shipped profile without a variant. It runs the cases of all arms in each block until no arm is live.
 --goal: the goal of arm n (1 is the first arm): ${GOALS.join(", ")}. Default: gain. plan.json keeps it, and a later block refuses a change.
---swap: a model or effort change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
+--swap: a model, effort, or advisor change of swap arm n with goal gain or cheaper: ${SWAP_FLAGS.join(", ")} (the run.ts flags). advisor and verifier-advisor take only the value off: no advisor in the whole review, or none in the check. plan.json keeps it, and the runs of the arm apply it. At most 2 swap arms per phase (main, reviewer, verify); with 2, their final verdicts read the 95% interval (C2). A swap arm with only verifier swaps, or with none, replays the finder calls of the control.
 --slice: the case slice of arm n with goal target: ${SLICES.join(", ")} (C3). plan.json keeps it.
 --optional: arm n is an optional switch, so c has no limit, and the report gives c beside d. Without it, the arm is a change of the default, and the limit of c applies. plan.json keeps it.
 --control: finished control files of an earlier wave. The arms compare with their pooled runs, and no new control run starts. A replay or rescore arm uses the first file only. The set, prompt version, profile, model, effort, and CLI version must be the same, and so must the files that a review run executes.
@@ -418,8 +418,11 @@ function storedControl(o: Options, all: EvalCase[]): Stored {
     );
     if (why) throw new Error(why.replace("Refused: --resume: the saved result", it));
     const [kept, want] = [r.runs.filter(keptRun).length, r.cases.length * r.repeat];
-    if (kept !== want) throw new Error(`${it} is not finished: ${kept} of ${want} runs are done. Finish it with bun run eval -- --resume.`);
-    return r;
+    // A wave cut between two blocks: the header has the repeats of the next block, but no run of it exists.
+    const repeat = kept / r.cases.length;
+    if (kept < r.runs.length || !kept || !Number.isInteger(repeat) || r.runs.some((x) => x.repeat > repeat))
+      throw new Error(`${it} is not finished: ${kept} of ${want} runs are done. Finish it with bun run eval -- --resume.`);
+    return { ...r, repeat };
   });
   return { files: o.control, results, pooled: pool(results.map((r) => ({ r: scoped(r) }))).r, hash: filesHash(o.control) };
 }
@@ -747,8 +750,12 @@ export function parseGoals(
     const flag = rest.slice(0, rest.indexOf(":")) as Swap["flag"];
     const value = rest.slice(rest.indexOf(":") + 1);
     if (!SWAP_FLAGS.includes(flag)) return { error: `--swap ${x}: give <n>=<flag>:<value>, with a flag of ${SWAP_FLAGS.join(", ")}.` };
-    const ok = flag.endsWith("model") ? modelName.safeParse(value).success : (EFFORTS as readonly string[]).includes(value);
-    if (!ok) return { error: `--swap ${x}: the value is no ${flag.endsWith("model") ? "model name" : "effort"}.` };
+    const [ok, want] = flag.endsWith("model")
+      ? [modelName.safeParse(value).success, "is no model name"]
+      : flag.endsWith("advisor")
+        ? [value === "off", "must be off"]
+        : [(EFFORTS as readonly string[]).includes(value), "is no effort"];
+    if (!ok) return { error: `--swap ${x}: the value ${want}.` };
     if (goals[k] !== "cheaper" && goals[k] !== "gain")
       return { error: `--swap ${x}: only an arm with goal gain or cheaper has swaps (C2).` };
     if (swaps[k]?.some((w) => w.flag === flag)) return { error: `--swap: arm ${k + 1} has more than one ${flag} swap.` };
@@ -869,7 +876,7 @@ function runArgs(w: Wave, part: string, b: number, file: string | null): string[
   // C2: a swap replaces the wave value of its flag.
   const swap = (flag: Swap["flag"]) => a?.swaps.find((x) => x.flag === flag)?.value;
   const model = swap("model") ?? w.model;
-  const phase = (["reviewer-effort", "verifier-model", "verifier-effort"] as const).flatMap((f) => {
+  const phase = (["reviewer-effort", "verifier-model", "verifier-effort", "advisor", "verifier-advisor"] as const).flatMap((f) => {
     const value = swap(f);
     return value ? [`--${f}`, value] : [];
   });

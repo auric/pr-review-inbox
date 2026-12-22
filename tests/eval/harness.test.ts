@@ -191,6 +191,18 @@ describe("eval harness without --real (AC-M2)", () => {
       expect(parseOptions(["--verifier-model", bad])).toMatchObject({ error: expect.stringContaining("--verifier-model must be") });
   });
 
+  test("--advisor off changes only the advisor of the run profile, --verifier-advisor off changes no profile field, and only off is a value", () => {
+    const base = evalProfile(parseOptions([]) as Options);
+    const off = evalProfile(parseOptions(["--advisor", "off"]) as Options);
+    const check = evalProfile(parseOptions(["--verifier-advisor", "off"]) as Options);
+    if ("error" in base || "error" in off || "error" in check) throw new Error("No profile.");
+    expect(base.profile.advisor).toBe("fable");
+    expect(off.profile).toEqual({ ...base.profile, advisor: null });
+    expect(check.profile).toEqual(base.profile);
+    for (const f of ["--advisor", "--verifier-advisor"])
+      for (const bad of ["opus", ""]) expect(parseOptions([f, bad])).toEqual({ error: `${f} takes only the value off.` });
+  });
+
   test("finderChange names the finder fields, and leaves out the verifier effort and model", () => {
     const p = evalProfile(parseOptions([]) as Options);
     if ("error" in p) throw new Error(p.error);
@@ -1139,6 +1151,51 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(readFileSync(obliged.file, "utf8")).not.toContain(MUST);
       expect(obliged.stdout).toContain("Obligations, all runs: 2 listed, 1 met, 0 deferred, 0 same as a finding, 0 found, 1 open.");
 
+      // docs/plans/review-v2/advisor.md: the advisor of each CLI call. The off switch of claude.ts advisorEnv is in the env.
+      const advisors = (name: string) =>
+        readRecords<{ argv: string[]; env: Record<string, string>; agents: Record<string, unknown> | null }>(
+          join(dir, `${name}-calls.jsonl`),
+        )
+          .filter((x) => x.argv.includes("-p"))
+          .map(({ argv, env, agents }) => ({
+            kind: schemaKind(JSON.parse(argv[argv.indexOf("--json-schema") + 1] ?? "{}").properties ?? {}),
+            advisor: argv.includes("--advisor") ? argv[argv.indexOf("--advisor") + 1] : null,
+            off: env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL ?? null,
+            helper: !!agents?.["rl-verifier"],
+          }));
+      const none = { advisor: null, off: "1" };
+      expect(advisors("record")).toHaveLength(4);
+      for (const x of advisors("record")) expect(x).toMatchObject({ advisor: "fable", off: null });
+      const quiet = await run("no-check-advisor", [], ["--cases", ids, "--replay-find", rec.file, "--verifier-advisor", "off"]);
+      expect(quiet.stderr).toBe("");
+      expect(quiet.stdout).toContain("without an advisor in the check, model");
+      expect(advisors("no-check-advisor").map((x) => x.kind)).toEqual(["verify", "verify"]);
+      for (const x of advisors("no-check-advisor")) expect(x).toMatchObject(none);
+      const q = readResult(quiet.file);
+      expect(q.requested).toMatchObject({ verifierAdvisor: "off", replayOf: basename(rec.file) });
+      expect(q.requested).not.toHaveProperty("advisor");
+      expect(compareText(a, q)).toContain("A and B used different advisors: fable and fable (off in the check).");
+      expect(compareText(a, b)).not.toContain("different advisors");
+
+      // A finding and 13 risks are more than VERIFY_SPLIT, so the check gets its rl-verifier helpers. Its result does not fit the schema,
+      // so a second check runs.
+      const many = Array.from({ length: 13 }, (_, k) => `Risk ${k} of the fake CLI.`);
+      const big = ["--cases", task.id];
+      const split = await run("split", [finding], [...big, "--verifier-advisor", "off"], many, { verify: { verdicts: "none" } });
+      expect(split.stderr).toBe("");
+      const [find, check, ...later] = advisors("split");
+      expect(find).toMatchObject({ kind: "review", advisor: "fable", off: null });
+      expect(check).toEqual({ kind: "verify", helper: true, ...none });
+      expect(later.length).toBeGreaterThan(0);
+      for (const x of later) expect(x).toEqual({ kind: "verify", helper: false, ...none });
+      const whole = await run("no-advisor", [finding], [...big, "--advisor", "off"], many, { verify: { verdicts: "none" } });
+      expect(whole.stderr).toBe("");
+      expect(advisors("no-advisor").map((x) => x.kind)).toEqual(advisors("split").map((x) => x.kind));
+      for (const x of advisors("no-advisor")) expect(x).toMatchObject(none);
+      const w = readResult(whole.file);
+      expect([w.requested?.advisor, w.profile.advisor, w.requested?.verifierAdvisor]).toEqual(["off", null, undefined]);
+      expect(compareText(a, w)).toContain("A and B used different advisors: fable and off.");
+
       // Another mode, set, repeat count, or finder prompt version is refused.
       const refusal = (args: string[], r: EvalResult = a) => {
         const o = parseOptions(["--set", "probe", "--replay-find", rec.file, ...args]);
@@ -1150,6 +1207,8 @@ describe("eval harness with the fake CLI (AC-M3)", () => {
       expect(refusal([])).toBeNull();
       expect(refusal(["--verifier-effort", "max"])).toBeNull();
       expect(refusal(["--verifier-model", "haiku"])).toBeNull();
+      expect(refusal(["--verifier-advisor", "off"])).toBeNull();
+      expect(refusal(["--advisor", "off"])).toContain("this run changes the finder setup of the recording: advisor.");
       expect(refusal(["--rereview"])).toContain("the recording ran the other mode");
       // A PR note changes the finder prompt.
       expect(refusal(["--notes"])).toContain("the recording ran without --notes");

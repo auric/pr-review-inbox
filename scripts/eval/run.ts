@@ -123,8 +123,9 @@ const PROMPT_VERSION = REVIEW_PROMPT_VERSION;
 
 export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_NAMES.join("|")}] [--cases all|id,id] [--rereview] [--profile general] [--profile-version ${PROFILES_VERSION}] [--modules security,api]
   [--volume balanced] [--model opus] [--effort ${EFFORTS.join("|")}] [--reviewer-effort ${EFFORTS.join("|")}] [--reviewer-mode ${REVIEWER_MODES.join("|")}] [--verifier ${VERIFIER_MODES.join("|")}] [--verifier-effort ${EFFORTS.join("|")}]
-  [--verifier-model sonnet] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
+  [--verifier-model sonnet] [--advisor off] [--verifier-advisor off] [--variants ${VARIANTS.join(",")}] [--notes] [--recheck | --no-recheck] [--jira-family] [--tasks-overlay <tasks-overlay.json>] [--repeat 2] [--out <folder>] [--keep] [--ordinals] [--replay-find <result.json>] [--resume <result.json>] [--runner <command> <args...>]
 --jira-family turns on the profile option "Include the Jira parent and sub-tasks". --tasks-overlay seeds the task rows of eval:refetch-tasks in place of the stored rows of the local cases (Gate JC-A). It refuses --replay-find.
+--advisor off runs the whole review without the advisor of the profile. --verifier-advisor off runs only the check calls and the re-check call without it, so it can replay the finder (docs/plans/review-v2/advisor.md).
 --real runs the claude CLI on PATH. --runner runs the given CLI instead and must come last. Without both, the plan prints and the exit code is 2.
 --rereview runs the re-review cases of the set: each case seeds its earlier run, then runs a re-review as the app does.
 --notes gives each local case the PR note of its source run, as the app did. Without it, each run has an empty note.
@@ -157,6 +158,9 @@ export type Options = {
   verifierEffort: Effort | null;
   // null: no flag, so the verify model of the profile applies (review-quality-2026.md item 6b).
   verifierModel: string | null;
+  // null: no flag, so the advisor of the profile applies. verifierAdvisor: the check calls and the re-check call only (recorder).
+  advisor: "off" | null;
+  verifierAdvisor: "off" | null;
   // The result file whose recorded finder and salvage calls this run replays. null: the finder runs.
   replayFind: string | null;
   // The cut result file that this run continues and writes. null: a new result file in out.
@@ -204,6 +208,8 @@ export function parseOptions(argv: string[]): Options | { error: string } {
         verifier: { type: "string" },
         "verifier-effort": { type: "string" },
         "verifier-model": { type: "string" },
+        advisor: { type: "string" },
+        "verifier-advisor": { type: "string" },
         "replay-find": { type: "string" },
         resume: { type: "string" },
         variants: { type: "string" },
@@ -257,6 +263,8 @@ export function parseOptions(argv: string[]): Options | { error: string } {
   const verifierModel = v["verifier-model"] === undefined ? null : modelName.safeParse(v["verifier-model"]);
   if (verifierModel && !verifierModel.success)
     return { error: "--verifier-model must be a model alias such as sonnet, or a full model ID such as claude-opus-5-5." };
+  for (const f of ["advisor", "verifier-advisor"] as const)
+    if (v[f] !== undefined && v[f] !== "off") return { error: `--${f} takes only the value off.` };
   // An empty value runs no check section.
   const modules = v.modules === undefined ? null : v.modules.trim() ? v.modules.split(",").map((s) => s.trim()) : [];
   if (modules?.some((x) => !(MODULE_IDS as readonly string[]).includes(x)))
@@ -283,6 +291,8 @@ export function parseOptions(argv: string[]): Options | { error: string } {
     verifier: verifier as VerifierSetup["mode"] | null,
     verifierEffort: verifierEffort as Effort | null,
     verifierModel: verifierModel?.data ?? null,
+    advisor: v.advisor ? "off" : null,
+    verifierAdvisor: v["verifier-advisor"] ? "off" : null,
     replayFind: v["replay-find"] === undefined ? null : resolve(v["replay-find"]),
     resume: v.resume === undefined ? null : resolve(v.resume),
     variants: variants as Variant[] | null,
@@ -299,7 +309,7 @@ export function parseOptions(argv: string[]): Options | { error: string } {
 }
 
 // The profile of the run with the --modules, --volume, --model, --effort, --reviewer-effort, --reviewer-mode, --verifier,
-// --verifier-effort, --verifier-model, and --variants values. A field that this app version does not know is an error, so a result file never names a
+// --verifier-effort, --verifier-model, --advisor, and --variants values. A field that this app version does not know is an error, so a result file never names a
 // setup that did not run.
 export function evalProfile(o: Options) {
   const shipped = SHIPPED_PROFILES.some((p) => p.id === o.profile) && shippedProfileAt(o.profile, o.profileVersion ?? PROFILES_VERSION);
@@ -318,6 +328,7 @@ export function evalProfile(o: Options) {
     ...(o.effort && { effort: o.effort }),
     ...((o.reviewerEffort || o.reviewerMode) && { reviewer: { ...shipped.reviewer, ...reviewer } }),
     ...((o.verifier || o.verifierEffort || o.verifierModel) && { verifier: { ...shipped.verifier, ...verifier } }),
+    ...(o.advisor && { advisor: null }),
     ...(o.variants && { variants: o.variants }),
     ...(o.jiraFamily && { jiraFamily: true }),
   };
@@ -442,7 +453,7 @@ export function resumeRefusal(saved: EvalResult, now: EvalResult, ids: string[])
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const profileText = (o: Options) =>
-  `profile ${o.profile}${o.profileVersion === null ? "" : ` of profile version ${o.profileVersion}`}${o.variants?.length ? ` with variants ${o.variants.join(", ")}` : ""}`;
+  `profile ${o.profile}${o.profileVersion === null ? "" : ` of profile version ${o.profileVersion}`}${o.variants?.length ? ` with variants ${o.variants.join(", ")}` : ""}${o.advisor ? " without an advisor" : o.verifierAdvisor ? " without an advisor in the check" : ""}`;
 
 function plan(o: Options, cases: EvalCase[], profile: { model: string | null; effort: string | null }) {
   const lines = [
@@ -721,6 +732,7 @@ type Context = {
   rereview: boolean;
   notes: boolean;
   recheck: boolean;
+  verifierAdvisor: "off" | null;
   // callsDir of the result file: the run writes each CLI call there.
   calls: string;
   // --replay-find: the callsDir of the recording, and the head of each recorded case by case ID.
@@ -784,7 +796,8 @@ function recorder(c: EvalCase, repeat: number, ctx: Context, missing: { name: st
         }
         outcome = rec.outcome;
         onEvents?.(outcome.events);
-      } else outcome = await r.run(spec, onEvents);
+        // claude.ts advisorEnv: null sets no --advisor flag and turns the advisor off for the process, so its rl-verifier helpers have none.
+      } else outcome = await r.run(kind !== "find" && ctx.verifierAdvisor ? { ...spec, advisor: null } : spec, onEvents);
       // The outcome only: a run spec can hold the secrets of an MCP server entry (claude.ts UserMcpEntry).
       writeFileSync(join(ctx.calls, name), JSON.stringify({ kind, outcome } satisfies Recorded));
       return outcome;
@@ -1185,6 +1198,9 @@ export async function main(argv: string[]): Promise<number> {
       verifierEffort: verifierEffort(profile),
       // Only a set model, so a result made before this field still resumes. Absent: the verify call runs the main model.
       ...(profile.verifier.model && { verifierModel: profile.verifier.model }),
+      // The profile revision does not cover the advisor, so --resume compares these.
+      ...(o.advisor && { advisor: o.advisor }),
+      ...(o.verifierAdvisor && { verifierAdvisor: o.verifierAdvisor }),
       reviewerMode: profile.reviewer.mode,
       ...(o.replayFind && { replayOf: basename(o.replayFind) }),
       ...(o.notes && { notes: true as const }),
@@ -1285,6 +1301,7 @@ export async function main(argv: string[]): Promise<number> {
       bundles: new Map(),
       rereview: o.rereview,
       recheck: o.recheck,
+      verifierAdvisor: o.verifierAdvisor,
       notes: o.notes,
       calls: callsDir(file),
       replay,

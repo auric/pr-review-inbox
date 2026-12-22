@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { sameValue } from "../../src/server/review/catalog";
 import type { Variant } from "../../src/shared/dto";
 import { CLASSES, type Class, GOALS, type Goal, SLICES, type Slice, type State } from "../../src/shared/verdicts";
-import { baseRevision, onlyCases, readResult, refusal } from "./compare";
+import { advisorOf, baseRevision, onlyCases, readResult, refusal } from "./compare";
 import { VERIFY_ONLY, withDefaults } from "./run";
 import {
   BOOTSTRAP,
@@ -53,18 +53,28 @@ export {
   type State,
 } from "../../src/shared/verdicts";
 
-// eval-suite-code-review-2026-12-18.md C1 and C2: a model or effort change of a swap arm, by run.ts flag. The flag names the phase.
-export const SWAP_FLAGS = ["model", "effort", "reviewer-effort", "verifier-model", "verifier-effort"] as const;
+// eval-suite-code-review-2026-12-18.md C1 and C2: a model, effort, or advisor change of a swap arm, by run.ts flag. The flag names the phase.
+export const SWAP_FLAGS = [
+  "model",
+  "effort",
+  "reviewer-effort",
+  "verifier-model",
+  "verifier-effort",
+  "advisor",
+  "verifier-advisor",
+] as const;
 export type Swap = { flag: (typeof SWAP_FLAGS)[number]; value: string };
-// The profile field that each flag sets (run.ts evalProfile).
+// The profile field that each flag sets (run.ts evalProfile). verifier.advisor is no profile field: the result has it in requested.
 const SWAP_FIELD: Record<Swap["flag"], string> = {
   model: "model",
   effort: "effort",
   "reviewer-effort": "reviewer.effort",
   "verifier-model": "verifier.model",
   "verifier-effort": "verifier.effort",
+  advisor: "advisor",
+  "verifier-advisor": "verifier.advisor",
 };
-// C2: the phase of a swap. run.ts finderChange: the verifier model and effort reach only the verify call, so a verify swap can replay.
+// C2: the phase of a swap. run.ts finderChange: the verifier swaps reach only the verify call, so a verify swap can replay.
 export const swapPhase = (flag: Swap["flag"]) =>
   flag.startsWith("verifier-") ? "verify" : flag.startsWith("reviewer-") ? "reviewer" : "main";
 export const swapText = (swaps: readonly Swap[]) => swaps.map((w) => `${w.flag}:${w.value}`).join(", ") || "none";
@@ -134,6 +144,7 @@ function poolRefusal(a: EvalResult, b: EvalResult): string | null {
   if (a.profile.revision !== b.profile.revision || a.promptVersion !== b.promptVersion) return "A and B ran different profiles.";
   if (ranModel(a) !== ranModel(b) || (a.requested?.effort ?? null) !== (b.requested?.effort ?? null))
     return "A and B ran different models or --effort values.";
+  if (advisorOf(a) !== advisorOf(b)) return "A and B ran different advisors.";
   return refusal(a, b, true);
 }
 
@@ -502,7 +513,10 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   const declared = new Set(swaps?.map((w) => SWAP_FIELD[w.flag]));
   const hidden = swaps && [
     ...tested.map((v) => `variant ${v}`),
-    ...profileChanges(a.r.profile, b.r.profile).filter((k) => !declared.has(k)),
+    ...[
+      ...profileChanges(a.r.profile, b.r.profile),
+      ...(a.r.requested?.verifierAdvisor === b.r.requested?.verifierAdvisor ? [] : ["verifier.advisor"]),
+    ].filter((k) => !declared.has(k)),
   ];
   if (hidden?.length)
     throw new Error(
@@ -530,6 +544,7 @@ export function estimate(control: Arm, variant: Arm, asked: Class, level: Level 
   // A swap arm: the check above found only declared profile changes.
   if (!swaps && baseRevision(a.r, b.r) !== a.r.profile.revision)
     warnings.push("The arms differ in more than their variants (profile revision).");
+  if (!swaps && advisorOf(a.r) !== advisorOf(b.r)) warnings.push("The arms ran different advisors.");
   const [qa, qb] = [a.r.requested, b.r.requested];
   const swapped = (flag: Swap["flag"]) => swaps?.some((w) => w.flag === flag) === true;
   if ((ranModel(a.r) !== ranModel(b.r) && !swapped("model")) || (qa && qb && qa.effort !== qb.effort && !swapped("effort")))
@@ -635,7 +650,7 @@ export function verdictOf(e: Estimates, o: VerdictOptions): Verdict {
   if (goal === "cheaper" && o.stored)
     throw new Error("Refused: goal cheaper needs a control of the same wave. A stored control is not allowed (C1).");
   if (goal === "cheaper" && !e.swaps)
-    throw new Error("Refused: goal cheaper needs a swap arm: no variant, and only declared model or effort changes (C1).");
+    throw new Error("Refused: goal cheaper needs a swap arm: no variant, and only declared model, effort, or advisor changes (C1).");
   if (o.optional && (goal === "cheaper" || e.swaps))
     throw new Error("Refused: only a variant can be an optional switch. A swap changes the default, so the limit of c applies.");
   const off = goal === "target" ? o.off : undefined;

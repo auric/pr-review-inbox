@@ -589,8 +589,10 @@ describe("block order and arm states (measurement.md B2)", () => {
     expect(slice(["1=target"], ["1=huge"])).toBe("--slice 1=huge: the slice must be one of large, small, task, no-task, clean.");
     expect(slice(["1=target"], ["1=large", "1=small"])).toBe("--slice: arm 1 has more than one slice.");
     expect(error(["1=cheaper"], ["1=prompt:x"])).toContain(
-      "with a flag of model, effort, reviewer-effort, verifier-model, verifier-effort",
+      "with a flag of model, effort, reviewer-effort, verifier-model, verifier-effort, advisor, verifier-advisor",
     );
+    expect(error(["1=cheaper"], ["1=advisor:opus"])).toBe("--swap 1=advisor:opus: the value must be off.");
+    expect(error(["1=cheaper"], ["1=verifier-advisor:off"])).toBeNull();
     expect(error(["1=cheaper"], ["1=effort:fast"])).toBe("--swap 1=effort:fast: the value is no effort.");
     expect(error(["1=cheaper"], ["1=model:a b"])).toBe("--swap 1=model:a b: the value is no model name.");
     expect(error(["1=cheaper"], ["1=model:sonnet", "1=model:haiku"])).toBe("--swap: arm 1 has more than one model swap.");
@@ -1579,6 +1581,16 @@ describe("a stored control (--control and --extend)", () => {
     );
     await refused(stored(2, ids, { unsureShown: true }), "Refused: the stored control is a rescored file.");
     await refused({ ...stored(), runs: stored().runs.slice(1) }, "Refused: the stored control is not finished: 3 of 4 runs are done.");
+    // 2 kept runs of 2 cases, but of one case only.
+    const [one] = stored().runs;
+    await refused(
+      { ...stored(), runs: stored().runs.filter((x) => x.case === one?.case) },
+      "Refused: the stored control is not finished: 2 of 4 runs are done.",
+    );
+    await refused(
+      stored(2, ids, { requested: { ...stored().requested, verifierAdvisor: "off" } as EvalResult["requested"] }),
+      "Refused: the stored control ran requested verifierAdvisor off, but this run has none.",
+    );
     // The CLI version and the code, which the dry run does not check.
     await refused(stored(), "Refused: the stored control ran CLI 2.1.300, but this CLI is 2.1.301.", {
       script: { version: () => "2.1.301" },
@@ -1607,6 +1619,19 @@ describe("a stored control (--control and --extend)", () => {
     await refused(stored(2, ids, { cases: ids.map(info) }), "Refused: the stored control has no case with a counted must-find.", {
       more: ["--extend"],
     });
+  });
+
+  test("the two advisor arms: the plan names each swap, only the check arm replays, and a control cut between two blocks counts its full blocks", async () => {
+    const cut = { ...stored(), runs: stored().runs.filter((x) => x.repeat === 1) };
+    const arms = ["--arms", "@all,@all", "--swap", "1=advisor:off", "--swap", "2=verifier-advisor:off"];
+    const base = [...arms, "--results", folder("advisor"), "--control", save("control", cut), "--model", "opus"];
+    const one = await capture(() => main([...base, "--blocks", "1"], standIns().deps));
+    expect(one.text).toContain("Arm 1 base@all: class arms, goal gain, 2 cases, swap arm with swaps advisor:off.");
+    expect(one.text).toContain(
+      "Arm 2 base@all: class replay, goal gain, 2 cases, swap arm with swaps verifier-advisor:off, replays the finder calls of the control.",
+    );
+    const two = await capture(() => main([...base, "--blocks", "2"], standIns().deps));
+    expect(two.text).toContain("replays the first stored control file, which has 1 repeat.");
   });
 
   test(
@@ -1871,6 +1896,20 @@ describe("a stored control of a real run", () => {
       expect(arm.text).toContain(`Control: 3 repeats, ${ids.length + 2 * counted} runs`);
       expect(steps(results)).toEqual({ control: "final(done, block 1)", arm1: "final(not-measured, block 1)" });
       noCaseId(ext.text + arm.text);
+      // docs/plans/review-v2/advisor.md: the two advisor arms against the stored control.
+      const off = folder("real-advisor");
+      const swaps = ["--arms", "@all,@all", "--swap", "1=advisor:off", "--swap", "2=verifier-advisor:off", "--control", f];
+      const adv = await capture(() => main(cmd(off, 1, swaps), deps));
+      expect(adv.text).not.toContain("Refused");
+      expect(adv.code).toBe(0);
+      const asked = readdirSync(off, { withFileTypes: true })
+        .filter((x) => x.isDirectory())
+        .sort((x, y) => (x.name < y.name ? -1 : 1))
+        .map((x) => read(fileIn(join(off, x.name))).requested);
+      expect(asked.map((x) => [x?.advisor, x?.verifierAdvisor, x?.replayOf])).toEqual([
+        ["off", undefined, undefined],
+        [undefined, "off", basename(f)],
+      ]);
     },
     SLOW,
   );
