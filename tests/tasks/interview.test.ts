@@ -148,6 +148,7 @@ describe("answers (spec.md sections 6.11 and 6.12)", () => {
     const thread = { pr: 1, thread: 5, replyTo: 5, at: "PR #7, thread 5, general comment" };
     const change = {
       id: 12,
+      part: null,
       at: 0,
       now: "New.",
       source: "answers" as const,

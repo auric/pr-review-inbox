@@ -170,7 +170,8 @@ A row with a waiting proposal is in "Decide" of UC. It is not sent and not poste
 | Withdrawn | Reply only, or a new message | Withdrawn | The old text applies |
 | Changed, In code | A later verdict quotes the old text | The same | The guard line, no preset |
 | Any | The part is pushed | The same | The next commit needs a push |
-| Any | The part merges or is declined | The same | It counts for the other parts. No Undo |
+| Any | The part merges or is declined | The same | It counts for the other parts. No new change from a talk of this part, and no Undo (409) |
+| Any | The task is done or closed | The same | No new change and no Undo (409). After Reopen, the rules of the part apply |
 | Any | Start again of the part | The same | Answered rows stay (`loop.ts:1020`) |
 | Any | A second tab acts | From the rows | 409 on the old version |
 

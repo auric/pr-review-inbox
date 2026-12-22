@@ -481,7 +481,7 @@ export function recoverTasks(db: Database, now = Date.now(), dataDir?: string) {
 // ---------- Part sessions (part-session.md sections 2.2 and 5.3) ----------
 
 // The part states that end the transcript of a part.
-const SESSION_ENDS = new Set<PartState>(["merged", "declined", "abandoned"]);
+export const SESSION_ENDS = new Set<PartState>(["merged", "declined", "abandoned"]);
 export type SessionHeads = { taskRepo: number; head: string }[];
 export type PartSession = {
   part: number;

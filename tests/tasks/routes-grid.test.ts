@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createApp } from "../../src/server/app";
 import { insertStep, patchStep } from "../../src/server/tasks/implement";
+import { storeTalk } from "../../src/server/tasks/plan-changes";
 import { repoSettings, TASK_CHANGED } from "../../src/server/tasks/tasks";
 import type { TaskDto } from "../../src/shared/dto";
 import type { TaskBlocked, TaskCommand } from "../../src/shared/task";
@@ -49,7 +50,7 @@ type State = (typeof STATES)[number];
 
 // pattern: the path under /api/tasks/:id/. body: the valid input. The grid adds the current version unless versioned is false. ":part"
 // stands for the part ID, ":step" for the step of the seeded reason, ":question" for its open question, and ":plan" for the stored card.
-type Route = { name: string; method: "POST" | "PUT"; pattern: string; body?: Record<string, unknown>; versioned?: false };
+type Route = { name: string; method: "POST" | "PUT" | "DELETE"; pattern: string; body?: Record<string, unknown>; versioned?: false };
 const ROUTES: Route[] = [
   { name: "answers", method: "POST", pattern: "answers", body: { answers: [] } },
   { name: "answer", method: "POST", pattern: "answers", body: { answers: [{ question: ":question", text: "Use fast." }] } },
@@ -108,6 +109,12 @@ const ROUTES: Route[] = [
   { name: "external", method: "POST", pattern: "external/:item", body: { action: "reopen" } },
   // task-builder-v2.md section 11.3 (TB-5a): the seeded assumption is open. Change sends Tell Claude, so it answers as instructions.
   { name: "ask change", method: "POST", pattern: "asks/:ask", body: { action: "change", option: 0 } },
+  // verdict-talk.md section 4.2: no seeded part has a PR of the app, so no change of a talk waits and each state answers 409.
+  // comments.test.ts "Change the plan and fix" tests its 200.
+  { name: "plan-change", method: "POST", pattern: "plan-changes", body: { item: 1, revision: 0, draft: 0 } },
+  // The seeded change comes from a talk, and no send and no run took it. A final task has no Undo, and a driver refuses it.
+  // comments.test.ts tests the merged and the declined part.
+  { name: "plan-change undo", method: "DELETE", pattern: "plan-changes/:ask", body: {} },
   // The note applies from the next step, so only a final task refuses it.
   { name: "note", method: "PUT", pattern: "note", body: { note: "Name the flag." } },
   // pushback.md section 6.23.12: the second opinion moves no task state. The seeded part has no open push-back, so each state answers
@@ -121,7 +128,7 @@ const ROUTES: Route[] = [
 
 // The cells that do not answer 409. Every other cell answers 409. jira-check and base-check read only, and the fixture lists no
 // attachment. task-commands.md section 3.3: the command list of a task saves in implementing and ready while no driver runs.
-const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404 };
+const READS = { "jira-check": 200, "base-check": 200, file: 404, external: 200, note: 200, cancel: 404, "plan-change undo": 200 };
 const LIST = { "task commands": 200 };
 const FIND = { "find-commands": 202 };
 const NOT_409: Record<State, Record<string, number>> = {
@@ -129,7 +136,7 @@ const NOT_409: Record<State, Record<string, number>> = {
   spec_draft: { ...READS, docs: 200, plan: 200, "plan-again": 202, stop: 200, base: 200 },
   building: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, "resume setup": 202, limit: 200, restart: 200, pointer: 404 },
   // A driver works: Hold and Stop act on it, and a message goes to its session run (ps4-plan.md WP-7).
-  running: { ...READS, ...FIND, stop: 200, hold: 200, instructions: 202, "ask change": 202 },
+  running: { ...READS, ...FIND, stop: 200, hold: 200, instructions: 202, "ask change": 202, "plan-change undo": 409 },
   red: { ...READS, ...LIST, ...FIND, stop: 200, resume: 200, limit: 200, restart: 200, instructions: 202, "ask change": 202 },
   // part-session.md section 9.4: a held part goes on by Continue with part only, so a plain Continue builds nothing and answers 409.
   held: { ...READS, ...LIST, ...FIND, stop: 200, "resume part": 200, limit: 200, restart: 200, pointer: 404 },
@@ -168,8 +175,8 @@ const NOT_409: Record<State, Record<string, number>> = {
   },
   stopped_impl: { ...READS, resume: 200, close: 200, restart: 200 },
   stopped_ready: { ...READS, resume: 200, close: 200 },
-  done: { ...READS, close: 200, external: 409, note: 409 },
-  closed: { ...READS, close: 200, reopen: 200, external: 409, note: 409 },
+  done: { ...READS, close: 200, external: 409, note: 409, "plan-change undo": 409 },
+  closed: { ...READS, close: 200, reopen: 200, external: 409, note: 409, "plan-change undo": 409 },
 };
 
 type S = Awaited<ReturnType<typeof setup>>;
@@ -222,7 +229,7 @@ async function grid() {
   return { s, app, send, working, quiet, enter };
 }
 
-type Ids = { part: number; step: number; question: number; item: number; ask: number };
+type Ids = { part: number; step: number; question: number; item: number; ask: number; change: number };
 
 // The seeded state of the task and its one part. Each cell seeds again, so no cell sees what an earlier cell did.
 function seed(s: S, st: State): Ids {
@@ -271,6 +278,13 @@ function seed(s: S, st: State): Ids {
         VALUES ($t, 1, 'single', 'Add the feature', 'feature/K-1-add-the-feature', 'main', $state, $pushed, 1, 1) RETURNING id`)
       .get({ t, state: partState[st], pushed: built ? "abc" : null }) as { id: number }
   ).id;
+  storeTalk(s.db, { task: t, part, now: 1 }, { quote: "The flag stays on.", ask: null }, "Turn the flag off.", {
+    pr: 1,
+    thread: 101,
+    replyTo: 101,
+    at: "PR 1",
+  });
+  const change = (s.db.query("SELECT id FROM task_question WHERE task = $t AND cause = 'plan'").get({ t }) as { id: number }).id;
   // The step row of the reason. The state running gets its driver from enter().
   const row = (kind: "check" | "implement" | "fix", state: "ok" | "failed") =>
     insertStep(s.db, { task: t, part, kind, item: kind === "check" ? "checks" : kind === "fix" ? "repair" : "build", state });
@@ -378,7 +392,7 @@ function seed(s: S, st: State): Ids {
       closed: closed ? "ready" : null,
       list,
     });
-  return { part, step, question, item, ask };
+  return { part, step, question, item, ask, change };
 }
 
 const fill = (pattern: string, ids: Ids) =>
@@ -391,6 +405,7 @@ const fill = (pattern: string, ids: Ids) =>
     .replace(":att", "1")
     .replace(":item", String(ids.item))
     .replace(":run", "999999")
+    .replace("plan-changes/:ask", `plan-changes/${ids.change}`)
     .replace(":ask", String(ids.ask));
 
 function bodyOf(s: S, r: Route, ids: Ids, version: number) {
@@ -412,7 +427,7 @@ describe("route grid (part-session.md section 9.7)", () => {
     const { s, app, send } = await grid();
     const mutating = new Set(
       app.routes
-        .filter((r) => (r.method === "POST" || r.method === "PUT") && r.path.startsWith("/api/tasks/:id/"))
+        .filter((r) => ["POST", "PUT", "DELETE"].includes(r.method) && r.path.startsWith("/api/tasks/:id/"))
         .map((r) => `${r.method} ${r.path.slice("/api/tasks/:id/".length)}`),
     );
     expect([...mutating].sort()).toEqual([...new Set(ROUTES.map((r) => `${r.method} ${r.pattern}`))].sort());

@@ -178,6 +178,7 @@ import {
   partSession,
   partsPlan,
   repoSettings,
+  SESSION_ENDS,
   type SessionHeads,
   SPEC_CI,
   saveAllow,
@@ -1211,6 +1212,11 @@ export function createLoop(opts: LoopOptions) {
     return r.success ? r.data : null;
   };
   const parts = (db: Database, id: number) => db.query(Q.parts).all({ task: id }) as PartRow[];
+  // docs/plans/review-v2/verdict-talk.md section 4.2: a change of the plan stays as it is when its part merged, was declined, or is gone.
+  const partEnded = (db: Database, id: number, part: number | null) => {
+    const p = parts(db, id).find((x) => x.id === part);
+    return !p || SESSION_ENDS.has(p.state);
+  };
   const buildingAll = (db: Database, id: number) => parts(db, id).filter((p) => p.state === "implementing");
   const building = (db: Database, id: number) => buildingAll(db, id)[0] ?? null;
   // spec.md section 6.20.6: a reason holds every part of the task. The legacy pause and a wait for the run slot hold no other part.
@@ -5581,6 +5587,7 @@ export function createLoop(opts: LoopOptions) {
       if (!row || !on || !at || !p?.plan || p.revises === undefined || p.dropped)
         return conflict(db, id, "No change of the plan waits for this comment. Load the page again.");
       const change = p.plan;
+      if (partEnded(db, id, on.part)) return conflict(db, id, "The PR of this comment merged or was declined, so the plan stays as it is.");
       if (sentRun(db, row.pr, p.thread).works) return conflict(db, id, "Claude works on this comment now.");
       let refused: string | null = null;
       const failed = new Error("refused");
@@ -5610,7 +5617,10 @@ export function createLoop(opts: LoopOptions) {
     undoPlanChange(db: Database, id: number, change: number, input: { version: number }): TaskResult {
       const t = load(db, id, input.version);
       if ("status" in t) return t;
+      if (t.state === "done" || t.state === "failed") return conflict(db, id, TASK_STATE_TEXT[t.state]);
       if (drivers.has(id)) return conflict(db, id, WORKING);
+      const c = userChanges(db, id).find((x) => x.id === change);
+      if (c && partEnded(db, id, c.part)) return conflict(db, id, "The PR of this change merged or was declined, so Undo is not possible.");
       if (!dropChange(db, id, change)) return conflict(db, id, "Claude started with this change already, so Undo is not possible.");
       bump(db, id, t.version);
       changed(id);

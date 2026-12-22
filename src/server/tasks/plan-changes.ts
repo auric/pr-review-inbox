@@ -49,10 +49,11 @@ export type Rests = { source: PlanSource; quote: string; ask: number | null };
 export type ChangeThread = { pr: number; thread: number; replyTo: number; at: string };
 // item: the item of the send that carries the change (task_step.item). null: a change from a talk that no send took yet.
 type Payload = Rests & { threads: ChangeThread[]; item: string | null; talk: boolean };
-export type PlanChangeRow = Payload & { id: number; at: number; now: string };
+// part: null when the part is gone.
+export type PlanChangeRow = Payload & { id: number; at: number; now: string; part: number | null };
 
 const SQL = {
-  list: `SELECT id, answered_at AS at, answer_json, payload_json FROM task_question WHERE task = $task AND cause = 'plan'
+  list: `SELECT id, part, answered_at AS at, answer_json, payload_json FROM task_question WHERE task = $task AND cause = 'plan'
     AND state = 'answered' ORDER BY id DESC`,
   insert: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, answer_json, part, asked_at,
       answered_at, cause, state, payload_json)
@@ -78,12 +79,15 @@ export function restsOn(p: ReplyPayload): Omit<Rests, "ask"> | null {
 }
 
 const rowsOf = (db: Database, task: number): PlanChangeRow[] =>
-  (db.query(SQL.list).all({ task }) as { id: number; at: number; answer_json: string; payload_json: string }[]).map((r) => ({
-    ...(JSON.parse(r.payload_json) as Payload),
-    id: r.id,
-    at: r.at,
-    now: (JSON.parse(r.answer_json) as { text: string }).text,
-  }));
+  (db.query(SQL.list).all({ task }) as { id: number; part: number | null; at: number; answer_json: string; payload_json: string }[]).map(
+    (r) => ({
+      ...(JSON.parse(r.payload_json) as Payload),
+      id: r.id,
+      at: r.at,
+      part: r.part,
+      now: (JSON.parse(r.answer_json) as { text: string }).text,
+    }),
+  );
 
 // Section 4.2: a send that fixes none of the threads withdraws its change. The step row holds the end of the send, so no end path writes
 // here, and Continue brings the change back.

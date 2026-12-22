@@ -579,6 +579,17 @@ const planRows = (h: Task) =>
     text: string;
     answer_json: string;
   }[];
+// The verdict of a talk that waits for the user. plan: the plan change that Claude proposed.
+const proposal = (h: Task, of: number, plan: object | null) =>
+  (
+    h.s.db
+      .query(
+        `INSERT INTO review_item (run, kind, payload_json, body, status, thread)
+        SELECT run, kind, json_set(payload_json, '$.revises', $of, '$.verdict', 'valid', '$.judgement', 'valid', '$.plan', json($plan),
+          '$.origin', 'discuss'), 'Agreed.', 'discarded', thread FROM review_item WHERE id = $of RETURNING id`,
+      )
+      .get({ of, plan: JSON.stringify(plan) }) as { id: number }
+  ).id;
 const planOf = (h: Task, thread: number) =>
   h
     .dto()
@@ -756,16 +767,7 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
         run: number;
       };
       const NOW = "Rename the flag as the reviewer asks.";
-      const propose = (plan: object | null) =>
-        (
-          s.db
-            .query(
-              `INSERT INTO review_item (run, kind, payload_json, body, status, thread)
-              SELECT run, kind, json_set(payload_json, '$.revises', $of, '$.verdict', 'valid', '$.judgement', 'valid', '$.plan', json($plan),
-                '$.origin', 'discuss'), 'Agreed.', 'discarded', thread FROM review_item WHERE id = $of RETURNING id`,
-            )
-            .get({ of: draft.id, plan: JSON.stringify(plan) }) as { id: number }
-        ).id;
+      const propose = (plan: object | null) => proposal(h, draft.id, plan);
       const app = createApp({ port: 7317, token: SESSION, live: s.live, settings: s.settings, review: s.jobs });
       const call = (method: string, path: string, body: unknown) =>
         app.request(`${ORIGIN}/api/tasks/${s.task}/plan-changes${path}`, { method, headers: HEADERS, body: JSON.stringify(body) });
@@ -799,6 +801,54 @@ describe("the plan change of a send (verdict-talk.md VT1)", () => {
       expect(planChanges(s.db, s.task)).toHaveLength(1);
     },
     SLOW * 2,
+  );
+
+  test(
+    "Change the plan and Undo refuse in a done or closed task, and for a merged or declined part, and write nothing",
+    async () => {
+      const h = await prTask();
+      const { s } = h;
+      answeredFlag(h);
+      const propose = () => {
+        const d = s.db.query("SELECT id, revision FROM review_item WHERE thread = 102 AND status = 'new'").get() as {
+          id: number;
+          revision: number;
+        };
+        return { item: proposal(h, d.id, { quote: ANSWER, now: "Rename the flag." }), revision: 0, draft: d.revision };
+      };
+      const take = (p: ReturnType<typeof propose>) => s.loop.takePlanChange(s.db, s.task, { version: s.t().version, ...p });
+      expect(take(propose()).status).toBe(200);
+      const id = planChanges(s.db, s.task)[0]?.id as number;
+      const undo = () => s.loop.undoPlanChange(s.db, s.task, id, { version: s.t().version });
+      const waits = propose();
+      const before = { rows: planRows(h), version: s.t().version, state: s.t().state };
+      const set = (task: string, part: string, closed: string | null = null) => {
+        s.db
+          .query("UPDATE task SET state = $task, closed_from = $closed, closed_at = $at WHERE id = $id")
+          .run({ id: s.task, task, closed, at: closed && 1 });
+        s.db.query("UPDATE task_part SET state = $part WHERE id = $id").run({ id: h.part, part });
+      };
+      const got: unknown[] = [];
+      for (const [name, ...st] of [
+        ["done", "done", "merged"],
+        ["closed", "done", "pr_open", "ready"],
+        ["merged part", before.state, "merged"],
+        ["declined part", before.state, "declined"],
+      ] as const) {
+        set(...(st as [string, string, string?]));
+        got.push([name, undo().status, take(waits).status, planRows(h).length, s.t().version - before.version]);
+      }
+      expect(got).toEqual(["done", "closed", "merged part", "declined part"].map((n) => [n, 409, 409, 1, 0]));
+      set(before.state, "pr_open");
+      // ON DELETE SET NULL: the part of the change is gone.
+      s.db.query("UPDATE task_question SET part = NULL WHERE id = $id").run({ id });
+      expect(undo().status).toBe(409);
+      s.db.query("UPDATE task_question SET part = $part WHERE id = $id").run({ id, part: h.part });
+      expect(planRows(h)).toEqual(before.rows);
+      // Control: the live part takes both.
+      expect([undo().status, take(waits).status]).toEqual([200, 200]);
+    },
+    SLOW,
   );
 });
 
