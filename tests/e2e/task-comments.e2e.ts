@@ -374,8 +374,6 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   page,
 }) => {
   test.setTimeout(600_000);
-  const LIB = "PR #101 of PROJ1/lib";
-  const MAIN = "PR #101 of PROJ1/app";
   await control("claude", LIB_CLAUDE);
   await openApp(page);
   await page.getByLabel("Bitbucket URL").fill(FAKE_URL);
@@ -402,7 +400,10 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await dialog.getByRole("button", { name: "Push and open 2 PRs" }).click();
   await expect(dialog).toBeHidden({ timeout: 60_000 });
   await expect(status(page)).toHaveText(/^All 2 PRs are open\./);
-  const opened = (await taskRepos()).heads;
+  const { heads: opened, prs } = await taskRepos();
+  // The fake server counts its PR numbers on over the test files and the retries.
+  const LIB = `PR #${prs.lib[0]?.id} of PROJ1/lib`;
+  const MAIN = `PR #${prs.app[0]?.id} of PROJ1/app`;
   const branch = Object.keys(opened.lib).find((b) => b !== "main") as string;
 
   // 2. AC-B515: the reviewer comments on both PRs, and the row names each PR.

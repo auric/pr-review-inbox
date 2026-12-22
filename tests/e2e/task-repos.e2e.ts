@@ -202,7 +202,7 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await libText.fill("The lib sets the value 2.");
   await dialog.getByRole("button", { name: "Push and open 2 PRs" }).click();
   await expect(row(LIB)).toContainText(`Failed: The token cannot create pull requests in ${LIB}.`, { timeout: 60_000 });
-  await expect(row(MAIN)).toContainText("PR #101 open");
+  await expect(row(MAIN)).toContainText(/PR #\d+ open/);
   await expect(row(LIB).getByRole("button", { name: `Try again for ${LIB}` })).toBeVisible();
   await expect(row(MAIN).getByRole("button")).toHaveCount(0);
   await expect(dialog.getByText("1 of 2 PRs are open.")).toBeVisible();
@@ -221,14 +221,14 @@ test("several repositories: the plan with access and a proposal, two PR rows, a 
   await expect(status(page)).toHaveText("All 2 PRs are open. Waiting for the review of your PR. Nothing to do.");
   const open = await taskRepos();
   expect(open.creates).toEqual([createOf("lib"), createOf("app"), createOf("lib")]);
-  expect(open.prs.lib[0]?.description).toContain(`Related PRs:\n- [${MAIN} #101](`);
-  expect(open.prs.app[0]?.description).toContain(`Related PRs:\n- [${LIB} #101](`);
+  expect(open.prs.lib[0]?.description).toContain(`Related PRs:\n- [${MAIN} #${open.prs.app[0]?.id}](`);
+  expect(open.prs.app[0]?.description).toContain(`Related PRs:\n- [${LIB} #${open.prs.lib[0]?.id}](`);
   // Each PR got the text of its own card; the retry sent the lib text again.
   expect(open.prs.lib[0]?.description).toContain("The lib sets the value 2.");
   expect(open.prs.app[0]?.description).not.toContain("The lib sets the value 2.");
   expect(open.prs.app[0]?.description).toContain(ORDER);
   expect(open.prs.lib[0]?.description).not.toContain("Merge order");
-  await expect(page.getByRole("list", { name: "Pull requests of the task" })).toContainText(`${LIB}PR #101 open`);
+  await expect(page.getByRole("list", { name: "Pull requests of the task" })).toContainText(`${LIB}PR #${open.prs.lib[0]?.id} open`);
 
   // 5. AC-B41: the lib PR merges. PROJ1/app still points at the task branch commit of lib until the click; the click commits the gitlink
   // at the merge commit and pushes the app branch with its lease.
