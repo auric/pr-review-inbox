@@ -1,0 +1,30 @@
+diff --git a/src/quote.cpp b/src/quote.cpp
+index 05ef440..ab77d1e 100644
+--- a/src/quote.cpp
++++ b/src/quote.cpp
+@@ -1,12 +1,24 @@
+ #include "quote.h"
+ 
++#include <algorithm>
++#include <iterator>
+ #include <stdexcept>
+ 
++namespace {
++
++const PriceTier& tierFor(const std::vector<PriceTier>& tiers, int quantity) {
++  const auto next = std::upper_bound(tiers.begin(), tiers.end(), quantity,
++                                     [](int q, const PriceTier& tier) { return q < tier.minQuantity; });
++  return *std::prev(next);
++}
++
++}  // namespace
++
+ long long quoteTotal(const PriceTable& table, const std::vector<QuoteLine>& lines) {
+   long long total = 0;
+   for (const QuoteLine& line : lines) {
+     if (line.quantity < 1) throw std::invalid_argument("quantity: " + line.article);
+-    total += table.tiers(line.article).front().unitCents * line.quantity;
++    total += tierFor(table.tiers(line.article), line.quantity).unitCents * line.quantity;
+   }
+   return total;
+ }

@@ -1,0 +1,101 @@
+{
+  "id": "task-ts-report-timeout",
+  "title": "Valid: GET /report?format=json passes timeoutMs: undefined, the spread copies it over the default, and setTimeout(undefined) aborts after about 1 ms",
+  "pr": { "title": "Let the caller set the report timeout", "description": "GET /report takes timeout in seconds, from 1 to 60." },
+  "threads": [
+    {
+      "id": 90,
+      "path": "src/handler.ts",
+      "line": 13,
+      "messages": [
+        { "id": 90, "author": "Petra Lindqvist", "minutes": 0, "text": "Should `timeout=2.5` be an error?" },
+        { "id": 91, "author": "Eval User", "me": true, "minutes": 25, "text": "No. The timer takes a part of a second too, so 2.5 is fine." }
+      ]
+    },
+    {
+      "id": 101,
+      "path": "src/handler.ts",
+      "line": 16,
+      "messages": [
+        { "id": 101, "author": "Petra Lindqvist", "minutes": 60, "text": "For a request without `timeout`, this passes a timeoutMs key with the value undefined. The spread in createReport copies it over the 15 s of DEFAULTS, so loadRows aborts almost at once. Leave the key out in that case." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }],
+  "task": {
+    "key": "ABC-85",
+    "title": "Timeout parameter for the report",
+    "plan": {
+      "title": "Add the timeout parameter",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 8, "files": 1, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [
+        { "path": "src/handler.ts", "line": null, "symbol": "reportHandler", "kind": "change", "what": "Reads the query." },
+        { "path": "src/report.ts", "line": null, "symbol": "ReportOptions", "kind": "pattern", "what": "Has timeoutMs already." }
+      ],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Add the timeout parameter",
+          "goal": "A caller can say how long the report may wait for its rows.",
+          "lines": 8,
+          "acceptance": [
+            { "id": "a1", "text": "GET /report?timeout=30 waits up to 30 seconds for the rows." },
+            { "id": "a2", "text": "A timeout outside 1 to 60 gets the status 400." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Read timeout and pass it on",
+              "files": ["src/handler.ts"],
+              "run": ["bun test"],
+              "done": "The handler passes the timeout to createReport."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "What is the longest timeout?",
+        "why": "The proxy in front of the service closes slow requests.",
+        "kind": "choice",
+        "options": [
+          { "label": "60 seconds", "detail": "Below the limit of the proxy." },
+          { "label": "No limit", "detail": "The proxy decides." }
+        ],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "The parameter takes seconds.",
+        "why": "A person types it into the address bar.",
+        "instead": "The parameter takes milliseconds, as ReportOptions does."
+      }
+    ],
+    "verdicts": [
+      {
+        "thread": 90,
+        "verdict": "pushback",
+        "reason": "The timer takes a part of a second too.",
+        "why": "invalid",
+        "cite": "src/handler.ts",
+        "citeFound": true
+      }
+    ],
+    "notes": [
+      {
+        "summary": "reportHandler reads the timeout parameter.",
+        "notes": ["A text that is no number gets the status 400 too."]
+      }
+    ]
+  }
+}

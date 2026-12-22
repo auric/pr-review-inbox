@@ -1,0 +1,104 @@
+{
+  "id": "task-cpp-node-link",
+  "title": "Wrong: a rehash of std::unordered_map invalidates iterators, but no references to elements ([unord.req])",
+  "pr": {
+    "title": "Connect two nodes of the graph",
+    "description": "Graph::connect links two nodes in both directions, and degree counts the peers of a node."
+  },
+  "threads": [
+    {
+      "id": 90,
+      "path": "src/graph.cpp",
+      "line": 6,
+      "messages": [
+        { "id": 90, "author": "Hugo Salander", "minutes": 0, "text": "Can we use std::vector for the peers? Most nodes have two or three." },
+        { "id": 91, "author": "Eval User", "me": true, "minutes": 25, "text": "I keep the set. A second connect of the same pair must not count twice." }
+      ]
+    },
+    {
+      "id": 101,
+      "path": "src/graph.cpp",
+      "line": 9,
+      "messages": [
+        { "id": 101, "author": "Hugo Salander", "minutes": 60, "text": "nodes_[b] can insert a new node, and the insert can rehash the table. After a rehash, left points into the old storage, so this line writes to freed memory. Reserve room for both nodes first, or look up a again." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "cites": [] }],
+  "task": {
+    "key": "ABC-96",
+    "title": "Connect the nodes of the graph",
+    "plan": {
+      "title": "Add connect and degree",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 20, "files": 2, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [
+        {
+          "path": "src/graph.h",
+          "line": null,
+          "symbol": "Graph",
+          "kind": "change",
+          "what": "Holds the nodes. Each node has an empty set of peers."
+        }
+      ],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Add connect and degree",
+          "goal": "The graph knows which nodes are peers.",
+          "lines": 20,
+          "acceptance": [
+            { "id": "a1", "text": "connect(a, b) makes b a peer of a, and a a peer of b." },
+            { "id": "a2", "text": "degree gives the number of peers of a node." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Add connect and degree",
+              "files": ["src/graph.h", "src/graph.cpp"],
+              "run": ["ctest --output-on-failure"],
+              "done": "After connect(1, 2), both nodes have the degree 1."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "Can a node be its own peer?",
+        "why": "The issue does not say it.",
+        "kind": "choice",
+        "options": [
+          { "label": "No", "detail": "connect does nothing for the same node." },
+          { "label": "Yes", "detail": "The node counts itself as a peer." }
+        ],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "degree gives 0 for a node that does not exist.",
+        "why": "The caller prints the number only.",
+        "instead": "degree throws std::out_of_range."
+      }
+    ],
+    "verdicts": [
+      {
+        "thread": 90,
+        "verdict": "pushback",
+        "reason": "A second connect of the same pair must not count twice.",
+        "why": "invalid",
+        "cite": "src/graph.h",
+        "citeFound": true
+      }
+    ],
+    "notes": [{ "summary": "Graph has connect and degree.", "notes": ["The set of peers drops a second link of the same pair."] }]
+  }
+}

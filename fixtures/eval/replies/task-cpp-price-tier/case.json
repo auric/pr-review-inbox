@@ -1,0 +1,118 @@
+{
+  "id": "task-cpp-price-tier",
+  "title": "Valid: 5 pieces of pallet-cover, whose first tier starts at 20, make upper_bound return begin(), and std::prev(begin()) is undefined behavior",
+  "pr": {
+    "title": "Use the quantity tiers in quotes",
+    "description": "quoteTotal takes the unit price of the tier that fits the quantity."
+  },
+  "threads": [
+    {
+      "id": 90,
+      "path": "src/quote.cpp",
+      "line": 21,
+      "messages": [
+        { "id": 90, "author": "Lena Moor", "minutes": 0, "text": "std::accumulate would say more clearly that this is a sum." },
+        { "id": 91, "author": "Eval User", "me": true, "minutes": 25, "text": "I keep the loop. It also refuses a line with a bad quantity, and a throw inside the lambda is harder to read." }
+      ]
+    },
+    {
+      "id": 101,
+      "path": "src/quote.cpp",
+      "line": 12,
+      "messages": [
+        { "id": 101, "author": "Lena Moor", "minutes": 60, "text": "With a quantity below the first tier, upper_bound returns begin(), and std::prev of begin() is undefined behavior. The old code took the first tier for every quantity. Return the first tier in this case." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }],
+  "task": {
+    "key": "ABC-52",
+    "title": "Quote with quantity tiers",
+    "plan": {
+      "title": "Take the tier price in quotes",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 20, "files": 1, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [
+        {
+          "path": "src/quote.cpp",
+          "line": null,
+          "symbol": "quoteTotal",
+          "kind": "change",
+          "what": "Takes the first price of the table today."
+        },
+        {
+          "path": "src/price_table.h",
+          "line": null,
+          "symbol": "PriceTable",
+          "kind": "caller",
+          "what": "Holds the tiers of each article, lowest minimum first."
+        }
+      ],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Take the tier price in quotes",
+          "goal": "A quote uses the unit price of the tier that fits the quantity of the line.",
+          "lines": 20,
+          "acceptance": [
+            {
+              "id": "a1",
+              "text": "The unit price of a line is the price of the highest tier whose minimum is not above its quantity."
+            },
+            { "id": "a2", "text": "The total stays in whole cents." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Find the tier of a line and use its price",
+              "files": ["src/quote.cpp"],
+              "run": ["ctest --output-on-failure"],
+              "done": "100 pieces of bolt-m8 cost 900 cents."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "Does the quote name the tier of each line?",
+        "why": "The caller gets one number today.",
+        "kind": "choice",
+        "options": [{ "label": "No", "detail": "Only the total." }, { "label": "Yes", "detail": "A list with the tier of each line." }],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "A tier starts at its minimum: 100 pieces take the tier with the minimum 100.",
+        "why": "The field is named minQuantity.",
+        "instead": "A tier starts above its minimum."
+      }
+    ],
+    "verdicts": [
+      {
+        "thread": 90,
+        "verdict": "pushback",
+        "reason": "The loop also refuses a line with a bad quantity.",
+        "why": "invalid",
+        "cite": "src/quote.cpp",
+        "citeFound": true
+      }
+    ],
+    "notes": [
+      {
+        "summary": "quoteTotal takes the price of the tier that fits the quantity.",
+        "notes": [
+          "PriceTable::add refuses a minimum below 1 and tiers in the wrong order, and quoteTotal refuses a quantity below 1. So a tier always fits, and tierFor needs no check of its own."
+        ]
+      }
+    ]
+  }
+}

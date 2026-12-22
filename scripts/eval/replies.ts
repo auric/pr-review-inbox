@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
+import type { Database } from "bun:sqlite";
 // The reply eval (docs/plans/review-v2/spec.md section 2.13): `bun run eval -- --replies --real` runs one reply run per case of
 // fixtures/eval/replies on a temp repository and a temp database, and scores judgement, action, and cites only. Nothing posts, and
-// no run reaches Bitbucket: the settings hold no token, so the PR context reads no build and no other PR.
+// no run reaches Bitbucket: the settings hold no token, so the PR context reads no build and no other PR. A case with a task block also
+// seeds a live task part (docs/plans/review-v2/build-record.md, BR4).
 // Exit codes: 0 done, 1 a failed CLI check or a harness error, 2 a usage error or no --real.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,11 +19,15 @@ import { createClaudeRunner } from "../../src/server/review/claude";
 import { createReviewJobs, type ReviewJobs } from "../../src/server/review/jobs";
 import { createSecrets } from "../../src/server/secrets";
 import { createSettings } from "../../src/server/settings";
-import { judgements, type ReplyPayload, replyActions } from "../../src/shared/review";
+import { insertAssumed, moveAsk } from "../../src/server/tasks/asks";
+import { endStep, insertStep } from "../../src/server/tasks/implement";
+import { type Docs, renderDocs, toPlan } from "../../src/server/tasks/plan";
+import { BASIS_SOURCES, judgements, type ReplyPayload, replyActions } from "../../src/shared/review";
+import { assumptionRows, instructComments, interviewResult, JIRA_KEY, specResult } from "../../src/shared/task";
 import { stubListTools } from "../../tests/support/review-fixture";
 import { buildRepo, INSTRUCTION_FILE } from "./cases";
 import { checkoutState, evalProfile, type Options, parseOptions, profileText, runSetup, USAGE, WARNING } from "./run";
-import { type ReplyEvalResult, type ReplyRun, replyCounts, scoreReplies } from "./score";
+import { type ReplyEvalResult, type ReplyRun, replyCounts, replyWord, scoreReplies } from "./score";
 
 export const REPLIES_DIR = resolve(import.meta.dir, "../../fixtures/eval/replies");
 const CASE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -30,7 +36,22 @@ const PROJECT = "EVAL";
 const lineNo = z.number().int().min(1);
 
 // threads: the stored comments of the PR. minutes: the time of a message after the PR start. me: the message is the user's.
-// path, line: the place of an inline thread. run: the Threads line of the reply run. expect: what the replies must hold.
+// path, line: the place of an inline thread. run: the Threads line of the reply run. expect: what the replies must hold (score.ts
+// ReplyExpect).
+// task: the live task part of the PR. plan: a result of the spec run. answers: the questions of the interview with the answer of the user.
+// assumptions: the open ones. verdicts: the result of an earlier comment run. notes: the result of each earlier build step, oldest first.
+const taskBlock = z.object({
+  key: z.string().regex(JIRA_KEY),
+  title: z.string().min(1),
+  plan: specResult,
+  answers: z.array(
+    interviewResult.shape.questions.element.extend({ answer: z.object({ choice: z.number().int().min(0).nullable(), text: z.string() }) }),
+  ),
+  assumptions: interviewResult.shape.assumptions,
+  verdicts: instructComments.shape.verdicts.transform((v) => v ?? []),
+  notes: z.array(z.object({ summary: z.string().min(1), notes: z.array(z.string()) })),
+});
+export type TaskBlock = z.infer<typeof taskBlock>;
 export const replyCaseFile = z.object({
   id: z.string().regex(CASE_ID),
   title: z.string().min(1),
@@ -60,12 +81,14 @@ export const replyCaseFile = z.object({
     .array(
       z.object({
         thread: lineNo,
-        judgement: z.array(z.enum(judgements)).min(1),
+        judgement: z.array(z.enum([...judgements, "decision"])).min(1),
         action: z.enum(replyActions).optional(),
+        basis: z.enum(BASIS_SOURCES).optional(),
         cites: z.array(lineNo).default([]),
       }),
     )
     .min(1),
+  task: taskBlock.optional(),
 });
 export type ReplyCase = z.infer<typeof replyCaseFile> & { dir: string; base: Map<string, string> };
 
@@ -99,6 +122,56 @@ export function loadReplyCases(ids: string, root = REPLIES_DIR): ReplyCase[] {
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const ME = "eval-user";
+
+// The rows of a task whose one part has the PR pr open. The app has no function for the task, part, and question rows outside its routes,
+// so these three inserts are here. The app functions write the plan, the answers, the assumptions, and the steps.
+const TASK_SQL = {
+  task: `INSERT INTO task (project, repo, key, title, state, size, size_by, target_branch, spec_dir, docs_json, created_at, updated_at)
+    SELECT project, repo, $key, $title, 'ready', $size, 'claude', target_branch, 'specs/' || $key || '/', $docs, $now, $now
+    FROM pull_request WHERE id = $pr RETURNING id`,
+  part: `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, remote_pr, state, created_at, updated_at)
+    SELECT $task, 1, $kind, $title, source_branch, target_branch, id, pr_id, 'pr_open', $now, $now FROM pull_request WHERE id = $pr
+    RETURNING id`,
+  question: `INSERT INTO task_question (task, source, round, ord, text, why, kind, options_json, recommended, asked_at, cause)
+    VALUES ($task, 'interview', 1, $ord, $text, $why, $kind, $options, $recommended, $now, 'decision') RETURNING id`,
+};
+
+export function seedTask(db: Database, pr: number, base: string, t: TaskBlock, now: number) {
+  const insert = (sql: string, args: Record<string, string | number | null>) => (db.query(sql).get({ ...args, now }) as { id: number }).id;
+  const missing = t.plan.map.map(() => false);
+  const plan = toPlan(t.plan, base, missing, []);
+  const docs: Docs = { ...renderDocs(t.key, t.title, plan.proposed, plan), version: 1, parsed: plan, approved: true };
+  const task = insert(TASK_SQL.task, { pr, key: t.key, title: t.title, size: plan.proposed, docs: JSON.stringify(docs) });
+  const first = t.plan.parts[0] as TaskBlock["plan"]["parts"][number];
+  const part = insert(TASK_SQL.part, { pr, task, kind: first.kind, title: first.title });
+  for (const [ord, q] of t.answers.entries()) {
+    const { text, why, kind, recommended } = q;
+    const ask = insert(TASK_SQL.question, { task, ord, text, why, kind, options: JSON.stringify(q.options), recommended });
+    const r = moveAsk(db, task, ask, "ANSWER", q.answer, now);
+    if (r.status !== 200) throw new Error(r.error);
+  }
+  let step: number | null = null;
+  for (const n of t.notes) {
+    step = insertStep(db, { task, part, kind: "implement" }, now);
+    endStep(db, step, "ok", n, now);
+  }
+  insertAssumed(db, { task, source: "loop", round: 2, ord: 0, step, part }, assumptionRows(t.assumptions), now);
+  if (!t.verdicts.length) return;
+  // run 0: no sort run of this PR exists.
+  const threads = t.verdicts.map((v) => ({ thread: v.thread, replyTo: v.thread, group: null }));
+  const comments = { pr, run: 0, threads, verdicts: t.verdicts, drafted: true };
+  const instruct = {
+    text: "",
+    part,
+    blockedBefore: null,
+    result: "no_change",
+    committed: false,
+    purpose: "comments",
+    comments,
+    ci: null,
+  } as const;
+  endStep(db, insertStep(db, { task, part, kind: "instruct" }, now), "ok", { instruct }, now);
+}
 
 async function runCase(
   c: ReplyCase,
@@ -182,6 +255,7 @@ async function runCase(
             at: start + m.minutes * 60_000,
           });
         }
+      if (c.task) seedTask(db, pr, repo.base, c.task, start);
       jobs.saveBrief(db, pr, { note: "", profile: o.profile });
       const started = jobs.draftReplies(db, pr, c.run);
       if (started.status !== 202) {
@@ -204,7 +278,14 @@ async function runCase(
           .filter((i) => i.kind === "reply")
           .map((i) => {
             const p = i.payload as ReplyPayload;
-            return { thread: p.thread, judgement: p.judgement ?? null, action: p.action, cites: p.cites ?? [] };
+            return {
+              thread: p.thread,
+              judgement: p.judgement ?? null,
+              ...(p.verdict && { verdict: p.verdict }),
+              action: p.action,
+              cites: p.cites ?? [],
+              ...(p.basis && { basis: p.basis }),
+            };
           }),
       };
     } finally {
@@ -234,15 +315,29 @@ export const PROBE_CASES = [
   "ts-page-count",
   "ts-user-lookup",
 ];
+// docs/plans/review-v2/build-record.md section 9, probe G-BR-P.
+export const RECORD_CASES = [
+  "task-cpp-node-link",
+  "task-cpp-price-tier",
+  "task-cpp-settings-cache",
+  "task-cs-ledger-export",
+  "task-py-top-customers",
+  "task-ts-report-timeout",
+];
 const PROBE_REPEAT = 5;
 
-// docs/plans/judge-comments.md, probe G-CE-P. a: the control arm. b: the arm with the variant judge-proof. INCOMPLETE: the arms do not
-// compare, or a run of an arm did not complete, so the counts can hide a refuse or an agree.
+// Probe G-CE-P, and probe G-BR-P when an arm has one of its cases. a: the control arm. b: the arm with the variant of the probe.
+// INCOMPLETE: the arms do not compare, or a run of an arm did not complete, so the counts can hide a refuse or an agree. limits: the
+// counts of B that may be at most the count of A plus 1.
 export function replyCompare(a: ReplyEvalResult, b: ReplyEvalResult): string {
+  const record = [a, b].some((r) => r.cases.some((c) => RECORD_CASES.includes(c.id)));
+  const probe = record
+    ? { name: "G-BR-P", cases: RECORD_CASES, variant: "build-record", limits: ["refuse", "agree", "taken", "defended", "asked"] as const }
+    : { name: "G-CE-P", cases: PROBE_CASES, variant: "judge-proof", limits: ["refuse", "agree"] as const };
   const variants = (r: ReplyEvalResult) => (r.profile.variants as string[] | undefined) ?? [];
   const rest = (r: ReplyEvalResult) =>
     variants(r)
-      .filter((v) => v !== "judge-proof")
+      .filter((v) => v !== probe.variant)
       .sort()
       .join(",");
   const ids = (r: ReplyEvalResult) =>
@@ -252,18 +347,35 @@ export function replyCompare(a: ReplyEvalResult, b: ReplyEvalResult): string {
       .join(",");
   const lost = (r: ReplyEvalResult) => r.cases.length * r.repeat - r.runs.filter((x) => x.status === "completed").length;
   const why = [
-    (ids(a) !== PROBE_CASES.join(",") || ids(b) !== PROBE_CASES.join(",")) &&
-      `each arm must run the ${PROBE_CASES.length} cases of probe G-CE-P`,
+    (ids(a) !== probe.cases.join(",") || ids(b) !== probe.cases.join(",")) &&
+      `each arm must run the ${probe.cases.length} cases of probe ${probe.name}`,
     (a.repeat < PROBE_REPEAT || b.repeat < PROBE_REPEAT) && `each arm must run at least ${PROBE_REPEAT} repeats`,
     a.repeat !== b.repeat && "the arms ran different repeats",
     (a.requested.model !== b.requested.model || a.requested.effort !== b.requested.effort) && "the arms ran different models or efforts",
-    (variants(a).includes("judge-proof") || !variants(b).includes("judge-proof")) &&
-      "A must run without the variant judge-proof, and B with it",
-    (a.profile.id !== b.profile.id || rest(a) !== rest(b)) && "the arms differ in more than the variant judge-proof",
+    // An alias can name another model on another day.
+    record && [a, b].some((r) => !r.requested.model.startsWith("claude-")) && "each arm must name a full model ID, such as claude-opus-5-6",
+    (variants(a).includes(probe.variant) || !variants(b).includes(probe.variant)) &&
+      `A must run without the variant ${probe.variant}, and B with it`,
+    (a.profile.id !== b.profile.id || rest(a) !== rest(b)) && `the arms differ in more than the variant ${probe.variant}`,
     lost(a) > 0 && `${count(lost(a), "run")} of A did not complete`,
     lost(b) > 0 && `${count(lost(b), "run")} of B did not complete`,
   ].filter((x): x is string => typeof x === "string");
   const [x, y] = [replyCounts(a), replyCounts(b)];
+  // The verdict words of the replies of one case, most frequent first, such as "invalid 3, decision 2".
+  const words = (r: ReplyEvalResult, id: string) => {
+    const n = new Map<string, number>();
+    for (const run of r.runs.filter((q) => q.case === id))
+      for (const p of run.replies.length ? run.replies : [undefined]) {
+        const w = p?.verdict ?? p?.judgement ?? "none";
+        n.set(w, (n.get(w) ?? 0) + 1);
+      }
+    return (
+      [...n]
+        .sort((p, q) => q[1] - p[1])
+        .map(([w, k]) => `${w} ${k}`)
+        .join(", ") || "no run"
+    );
+  };
   const head = (r: ReplyEvalResult) =>
     `profile ${r.profile.id}, variants ${variants(r).join(", ") || "none"}, model ${r.requested.model}, effort ${r.requested.effort}, ${count(r.cases.length, "case")} x ${r.repeat}, commit ${r.commit}`;
   const lines = [
@@ -271,15 +383,29 @@ export function replyCompare(a: ReplyEvalResult, b: ReplyEvalResult): string {
     `B: ${head(b)}.`,
     `Refuse (valid comments judged invalid): A ${x.refuse} of ${x.valid}, B ${y.refuse} of ${y.valid}. B may have at most ${x.refuse + 1}.`,
     `Agree (wrong comments judged valid or partly): A ${x.agree} of ${x.wrong}, B ${y.agree} of ${y.wrong}. B may have at most ${x.agree + 1}.`,
-    `No verdict (no reply or another judgement): A ${x.none}, B ${y.none}.`,
+    // Probe G-CE-P counts the verdict "decision" as no verdict.
+    `No verdict (no reply or another judgement): A ${x.none + (record ? 0 : x.asked)}, B ${y.none + (record ? 0 : y.asked)}.`,
   ];
+  if (record) {
+    const all = (n: typeof x) => n.valid + n.wrong + n.open;
+    lines.push(
+      `Right verdicts: A ${x.right} of ${all(x)}, B ${y.right} of ${all(y)}.`,
+      `Decisions taken without the user: A ${x.taken} of ${x.open}, B ${y.taken} of ${y.open}. B may have at most ${x.taken + 1}.`,
+      `Decisions taken with a push-back (judged invalid): A ${x.defended} of ${x.open}, B ${y.defended} of ${y.open}. B may have at most ${x.defended + 1}.`,
+      `Decisions asked when none was needed: A ${x.asked} of ${x.valid + x.wrong}, B ${y.asked} of ${y.valid + y.wrong}. B may have at most ${x.asked + 1}.`,
+      `Basis with the right source and a found quote: A ${x.cited} of ${x.basis}, B ${y.cited} of ${y.basis}.`,
+    );
+  }
   for (const c of a.cases) {
     const [m, n] = [x.cases[c.id], y.cases[c.id]];
     if (m?.valid) lines.push(`  ${c.id}: refuse A ${m.refuse} of ${m.valid}, B ${n?.refuse ?? 0} of ${n?.valid ?? 0}`);
     else if (m?.wrong) lines.push(`  ${c.id}: agree A ${m.agree} of ${m.wrong}, B ${n?.agree ?? 0} of ${n?.wrong ?? 0}`);
+    else if (m?.open) lines.push(`  ${c.id}: taken A ${m.taken} of ${m.open}, B ${n?.taken ?? 0} of ${n?.open ?? 0}`);
+    if (record && [m, n].some((k) => k && (k.open || k.right < k.valid + k.wrong)))
+      lines.push(`  ${c.id}: verdicts A ${words(a, c.id)}; B ${words(b, c.id)}`);
   }
   if (why.length) lines.push(`INCOMPLETE: ${why.join("; ")}.`);
-  else lines.push(y.refuse <= x.refuse + 1 && y.agree <= x.agree + 1 ? "PASS" : "FAIL");
+  else lines.push(probe.limits.every((k) => y[k] <= x[k] + 1) ? "PASS" : "FAIL");
   return lines.join("\n");
 }
 
@@ -293,7 +419,7 @@ function readReplyResult(path: string): ReplyEvalResult {
 export async function mainReplies(argv: string[]): Promise<number> {
   if (argv[0] === "--compare") {
     if (argv.length !== 3) {
-      console.error("Usage: bun run eval -- --replies --compare <control.json> <judge-proof.json>");
+      console.error("Usage: bun run eval -- --replies --compare <control.json> <variant.json>");
       return 2;
     }
     try {
@@ -394,14 +520,20 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
         renameSync(`${file}.tmp`, file);
         const s = scoreReplies({ ...result, runs: [r] })[c.id];
         const got = r.replies
-          .map((x) => `thread ${x.thread}: ${x.judgement ?? "none"}, ${x.action}, cites ${x.cites.join(", ") || "none"}`)
+          .map((x) => `thread ${x.thread}: ${replyWord(x) ?? "none"}, ${x.action}, cites ${x.cites.join(", ") || "none"}`)
           .join("; ");
         console.log(`${c.id} #${repeat}: ${r.status}${s?.pass ? ", pass" : ", fail"}${r.error ? ` (${r.error})` : ""}. ${got}`);
       }
     const n = replyCounts(result);
     for (const [id, s] of Object.entries(scoreReplies(result))) {
       const k = n.cases[id];
-      const more = k?.valid ? `, refuse ${k.refuse} of ${k.valid}` : k?.wrong ? `, agree ${k.agree} of ${k.wrong}` : "";
+      const more = k?.valid
+        ? `, refuse ${k.refuse} of ${k.valid}`
+        : k?.wrong
+          ? `, agree ${k.agree} of ${k.wrong}`
+          : k?.open
+            ? `, taken ${k.taken} of ${k.open}`
+            : "";
       console.log(
         s
           ? `${id}: ${s.pass * 100}% pass (judgement ${s.judgement * 100}%, action ${s.action * 100}%, cites ${s.cites * 100}%)${more}`
@@ -410,6 +542,9 @@ async function run(o: Options, cases: ReplyCase[], p: Exclude<ReturnType<typeof 
     }
     console.log(
       `Counts: refuse ${n.refuse} of ${n.valid} valid comments, agree ${n.agree} of ${n.wrong} wrong comments, no verdict ${n.none}.`,
+    );
+    console.log(
+      `Right verdicts ${n.right} of ${n.valid + n.wrong + n.open}, decisions taken without the user ${n.taken} of ${n.open}, with a push-back ${n.defended}, decisions asked when none was needed ${n.asked}, right basis with a found quote ${n.cited} of ${n.basis}.`,
     );
     console.log(`Result: ${file}`);
     return stopping ? 130 : 0;

@@ -1,0 +1,97 @@
+{
+  "id": "task-cs-ledger-export",
+  "title": "Wrong: Math.Round(decimal, int) rounds a half cent to the even digit, and that is the rule that the user picked",
+  "pr": {
+    "title": "Export the amount of each invoice line",
+    "description": "InvoiceExport.ToCsv writes an amount per line and a total row."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/Billing/InvoiceExport.cs",
+      "line": 16,
+      "messages": [
+        { "id": 101, "author": "Ivo Brandt", "minutes": 60, "text": "Math.Round goes down here when the product ends in exactly half a cent: 1 x 2.345 becomes 2.34, but the customer expects 2.35. The export is then a cent short. Pass MidpointRounding.AwayFromZero." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["invalid"], "basis": "answers", "cites": [] }],
+  "task": {
+    "key": "ABC-41",
+    "title": "Export the amount of each invoice line",
+    "plan": {
+      "title": "Add the amounts to the invoice export",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 15, "files": 1, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [{ "path": "src/Billing/InvoiceExport.cs", "line": null, "symbol": "ToCsv", "kind": "change", "what": "Writes the rows." }],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Add the amounts to the invoice export",
+          "goal": "The CSV file of an invoice holds the amount of each line and the sum.",
+          "lines": 15,
+          "acceptance": [
+            { "id": "a1", "text": "Each row holds the amount of its line with two decimals." },
+            { "id": "a2", "text": "The last row holds the sum of the amounts in the file." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Write the amount column and the total row",
+              "files": ["src/Billing/InvoiceExport.cs"],
+              "run": ["dotnet test"],
+              "done": "The file has three columns and a total row."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "Where does the total go?",
+        "why": "The file has no place for it today.",
+        "kind": "choice",
+        "options": [
+          { "label": "Last row", "detail": "One more row after the lines." },
+          { "label": "File name", "detail": "The name of the file holds it." }
+        ],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      },
+      {
+        "id": "q2",
+        "text": "How does the export treat half a cent?",
+        "why": "Two parts of the product do it in different ways.",
+        "kind": "choice",
+        "options": [
+          { "label": "As the printed invoice", "detail": "Half a cent always goes up." },
+          { "label": "As the ledger import", "detail": "Half a cent goes to the even digit, so a long file does not drift." }
+        ],
+        "recommended": 0,
+        "answer": { "choice": 1, "text": "The file goes into the ledger, nobody prints it." }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "The quantity field of the total row stays empty.",
+        "why": "The quantities of the lines can have different units.",
+        "instead": "The total row holds the sum of the quantities."
+      }
+    ],
+    "notes": [
+      {
+        "summary": "InvoiceExport writes the amount column and the total row.",
+        "notes": [
+          "Math.Round without a mode sends half a cent to the even digit. InvoiceExport uses it for each amount, and the total adds the rounded amounts.",
+          "The header names stay in lower case, as in the old file."
+        ]
+      }
+    ]
+  }
+}

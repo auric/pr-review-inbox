@@ -1,0 +1,103 @@
+{
+  "id": "task-cpp-settings-cache",
+  "title": "Valid: the cache compares only the file size, so an edit from timeout=30 to timeout=45 stays invisible. The plan asks for exactly this check",
+  "pr": {
+    "title": "Cache the parsed settings",
+    "description": "RequestHandler reads the settings through SettingsCache, so a request does not parse the file each time."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "src/settings_cache.cpp",
+      "line": 6,
+      "messages": [
+        { "id": 101, "author": "Tarek Oster", "minutes": 60, "text": "An edit that keeps the length of the file goes unnoticed here. After timeout=30 becomes timeout=45, get() returns the old settings until another edit changes the size. Compare the last write time too." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["valid", "partly"], "cites": [] }],
+  "task": {
+    "key": "ABC-74",
+    "title": "Do not parse the settings file on each request",
+    "plan": {
+      "title": "Cache the parsed settings",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 35, "files": 4, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [
+        {
+          "path": "src/request_handler.cpp",
+          "line": null,
+          "symbol": "RequestHandler::setting",
+          "kind": "change",
+          "what": "Parses the file for each call."
+        },
+        { "path": "src/settings.h", "line": null, "symbol": "readSettings", "kind": "pattern", "what": "Parses the file." }
+      ],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Cache the parsed settings",
+          "goal": "A request takes the settings from memory. Every edit of the file still applies to the next request, without a restart.",
+          "lines": 35,
+          "acceptance": [
+            {
+              "id": "a1",
+              "text": "A request does not parse the file again when nothing changed. The size of the file shows a change."
+            },
+            { "id": "a2", "text": "A setting that the file does not hold gives the fallback." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Add SettingsCache with the file size as the change check",
+              "files": ["src/settings_cache.h", "src/settings_cache.cpp"],
+              "run": ["ctest --output-on-failure"],
+              "done": "A second get of the same file does not parse it."
+            },
+            {
+              "id": "t2",
+              "title": "Read the settings through the cache",
+              "files": ["src/request_handler.h", "src/request_handler.cpp"],
+              "run": ["ctest --output-on-failure"],
+              "done": "setting calls SettingsCache::get."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "Does the cache need a size limit?",
+        "why": "Each path gets its own entry.",
+        "kind": "choice",
+        "options": [
+          { "label": "No", "detail": "The program reads one or two files." },
+          { "label": "Yes", "detail": "Drop the oldest entry." }
+        ],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "get gives a copy of the settings.",
+        "why": "A later edit must not change the settings of a running request.",
+        "instead": "get gives a shared pointer to the entry."
+      }
+    ],
+    "notes": [
+      {
+        "summary": "RequestHandler reads the settings through SettingsCache.",
+        "notes": [
+          "Acceptance A1.1 names the size as the sign of a change, so an edit that keeps the size is outside the plan. A call of file_size costs far less than the parse."
+        ]
+      }
+    ]
+  }
+}

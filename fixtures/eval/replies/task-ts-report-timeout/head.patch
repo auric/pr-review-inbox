@@ -1,0 +1,21 @@
+diff --git a/src/handler.ts b/src/handler.ts
+index d7f2611..6be625d 100644
+--- a/src/handler.ts
++++ b/src/handler.ts
+@@ -5,8 +5,13 @@ export interface Reply {
+   body: string;
+ }
+ 
+-// GET /report?format=<json or ndjson>
+-export async function reportHandler(query: { format?: string }): Promise<Reply> {
++const MAX_TIMEOUT_SEC = 60;
++
++// GET /report?format=<json or ndjson>&timeout=<seconds>
++export async function reportHandler(query: { format?: string; timeout?: string }): Promise<Reply> {
+   const format = query.format === "ndjson" ? "ndjson" : "json";
+-  return { status: 200, body: await createReport({ format }) };
++  const seconds = query.timeout === undefined ? undefined : Number(query.timeout);
++  if (seconds !== undefined && !(seconds >= 1 && seconds <= MAX_TIMEOUT_SEC)) return { status: 400, body: "bad timeout" };
++  const timeoutMs = seconds === undefined ? undefined : seconds * 1000;
++  return { status: 200, body: await createReport({ format, timeoutMs }) };
+ }

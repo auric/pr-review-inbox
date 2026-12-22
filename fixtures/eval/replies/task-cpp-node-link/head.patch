@@ -1,0 +1,35 @@
+diff --git a/src/graph.cpp b/src/graph.cpp
+index 0a089c7..776126d 100644
+--- a/src/graph.cpp
++++ b/src/graph.cpp
+@@ -1,3 +1,16 @@
+ #include "graph.h"
+ 
+ void Graph::addNode(int id) { nodes_.try_emplace(id); }
++
++void Graph::connect(int a, int b) {
++  if (a == b) return;
++  Node& left = nodes_[a];
++  Node& right = nodes_[b];
++  left.peers.insert(b);
++  right.peers.insert(a);
++}
++
++std::size_t Graph::degree(int id) const {
++  const auto it = nodes_.find(id);
++  return it == nodes_.end() ? 0 : it->second.peers.size();
++}
+diff --git a/src/graph.h b/src/graph.h
+index 9b4ad21..3e79e37 100644
+--- a/src/graph.h
++++ b/src/graph.h
+@@ -10,6 +10,9 @@ struct Node {
+ class Graph {
+  public:
+   void addNode(int id);
++  void connect(int a, int b);
++  // The number of peers of a node, 0 for an unknown node.
++  std::size_t degree(int id) const;
+   std::size_t nodeCount() const { return nodes_.size(); }
+ 
+  private:

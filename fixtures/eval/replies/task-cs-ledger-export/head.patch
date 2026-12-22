@@ -1,0 +1,31 @@
+diff --git a/src/Billing/InvoiceExport.cs b/src/Billing/InvoiceExport.cs
+index d80ab22..ed7ddb6 100644
+--- a/src/Billing/InvoiceExport.cs
++++ b/src/Billing/InvoiceExport.cs
+@@ -1,3 +1,4 @@
++using System;
+ using System.Collections.Generic;
+ using System.Globalization;
+ using System.Text;
+@@ -8,12 +9,19 @@ public static class InvoiceExport
+ {
+     public static string ToCsv(IReadOnlyList<InvoiceLine> lines)
+     {
+-        var text = new StringBuilder("description,quantity\n");
++        var text = new StringBuilder("description,quantity,amount\n");
++        var total = 0m;
+         foreach (var line in lines)
+         {
++            var amount = Math.Round(line.Quantity * line.UnitPrice, 2);
++            total += amount;
+             text.Append(Csv.Field(line.Description)).Append(',');
+-            text.Append(line.Quantity.ToString(CultureInfo.InvariantCulture)).Append('\n');
++            text.Append(line.Quantity.ToString(CultureInfo.InvariantCulture)).Append(',');
++            text.Append(Money(amount)).Append('\n');
+         }
++        text.Append("total,,").Append(Money(total)).Append('\n');
+         return text.ToString();
+     }
++
++    private static string Money(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
+ }

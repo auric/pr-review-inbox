@@ -1,0 +1,88 @@
+{
+  "id": "task-py-top-customers",
+  "title": "Needs your decision: the order of customers with equal totals. Both orders are stable and use fields that exist",
+  "pr": {
+    "title": "Add the top customers to the monthly report",
+    "description": "top_customers gives the customers with the highest totals."
+  },
+  "threads": [
+    {
+      "id": 101,
+      "path": "app/report.py",
+      "line": 20,
+      "messages": [
+        { "id": 101, "author": "Noor Vance", "minutes": 60, "text": "Customers with the same total come out by name here. Please put the one with the earlier `since` date first and use the name only after that. The customer who is with us the longest belongs on top." }
+      ]
+    }
+  ],
+  "run": [101],
+  "expect": [{ "thread": 101, "judgement": ["decision"], "cites": [] }],
+  "task": {
+    "key": "ABC-63",
+    "title": "Top customers in the monthly report",
+    "plan": {
+      "title": "Add top_customers",
+      "size": "small",
+      "estimate": { "parts": 1, "lines": 12, "files": 1, "modules": ["src"], "db": false, "api": false, "unknowns": [] },
+      "map": [
+        {
+          "path": "app/report.py",
+          "line": null,
+          "symbol": "totals",
+          "kind": "pattern",
+          "what": "Gives the total of each customer."
+        }
+      ],
+      "parts": [
+        {
+          "n": 1,
+          "kind": "part",
+          "title": "Add top_customers",
+          "goal": "The monthly report can list the customers with the highest totals.",
+          "lines": 12,
+          "acceptance": [
+            { "id": "a1", "text": "The list starts with the highest total." },
+            { "id": "a2", "text": "Two runs over the same data give the same order." },
+            { "id": "a3", "text": "A customer without an order is not in the list." }
+          ],
+          "tests": [],
+          "tasks": [
+            {
+              "id": "t1",
+              "title": "Add top_customers beside totals",
+              "files": ["app/report.py"],
+              "run": ["pytest"],
+              "done": "The function gives the customers with their totals."
+            }
+          ]
+        }
+      ],
+      "testing": { "commands": [], "services": [], "notes": "" },
+      "coverage": { "read": [], "skipped": [], "unavailable": [], "notChecked": [] }
+    },
+    "answers": [
+      {
+        "id": "q1",
+        "text": "How many customers does the list hold?",
+        "why": "The issue says only \"the top customers\".",
+        "kind": "choice",
+        "options": [{ "label": "10", "detail": "The default of the function." }, { "label": "All", "detail": "The page cuts the list." }],
+        "recommended": 0,
+        "answer": { "choice": 0, "text": "" }
+      }
+    ],
+    "assumptions": [
+      {
+        "text": "Customers with the same total sort by name.",
+        "why": "The name order gives the stable order that acceptance A1.2 asks for.",
+        "instead": "The age of the account breaks the tie."
+      },
+      {
+        "text": "The function gives the total in cents.",
+        "why": "totals does it too.",
+        "instead": "The function gives a text with the currency."
+      }
+    ],
+    "notes": [{ "summary": "app/report.py has top_customers.", "notes": ["The function reads the orders once."] }]
+  }
+}

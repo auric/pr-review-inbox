@@ -1,0 +1,77 @@
+diff --git a/src/request_handler.cpp b/src/request_handler.cpp
+index 3625d57..d4e69f1 100644
+--- a/src/request_handler.cpp
++++ b/src/request_handler.cpp
+@@ -2,12 +2,10 @@
+ 
+ #include <utility>
+ 
+-#include "settings.h"
+-
+ RequestHandler::RequestHandler(std::filesystem::path settingsFile) : settingsFile_(std::move(settingsFile)) {}
+ 
+ std::string RequestHandler::setting(const std::string& key, const std::string& fallback) {
+-  const Settings settings = readSettings(settingsFile_);
++  const Settings settings = cache_.get(settingsFile_);
+   const auto it = settings.find(key);
+   return it == settings.end() ? fallback : it->second;
+ }
+diff --git a/src/request_handler.h b/src/request_handler.h
+index ce89275..8a2be99 100644
+--- a/src/request_handler.h
++++ b/src/request_handler.h
+@@ -2,6 +2,8 @@
+ #include <filesystem>
+ #include <string>
+ 
++#include "settings_cache.h"
++
+ class RequestHandler {
+  public:
+   explicit RequestHandler(std::filesystem::path settingsFile);
+@@ -10,4 +12,5 @@ class RequestHandler {
+ 
+  private:
+   std::filesystem::path settingsFile_;
++  SettingsCache cache_;
+ };
+diff --git a/src/settings_cache.cpp b/src/settings_cache.cpp
+new file mode 100644
+index 0000000..ceda57d
+--- /dev/null
++++ b/src/settings_cache.cpp
+@@ -0,0 +1,10 @@
++#include "settings_cache.h"
++
++Settings SettingsCache::get(const std::filesystem::path& file) {
++  const std::uintmax_t size = std::filesystem::file_size(file);
++  const auto it = entries_.find(file);
++  if (it != entries_.end() && it->second.size == size) return it->second.settings;
++  Settings settings = readSettings(file);
++  entries_.insert_or_assign(file, Entry{size, settings});
++  return settings;
++}
+diff --git a/src/settings_cache.h b/src/settings_cache.h
+new file mode 100644
+index 0000000..7da5c42
+--- /dev/null
++++ b/src/settings_cache.h
+@@ -0,0 +1,18 @@
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <map>
++
++#include "settings.h"
++
++class SettingsCache {
++ public:
++  Settings get(const std::filesystem::path& file);
++
++ private:
++  struct Entry {
++    std::uintmax_t size;
++    Settings settings;
++  };
++  std::map<std::filesystem::path, Entry> entries_;
++};

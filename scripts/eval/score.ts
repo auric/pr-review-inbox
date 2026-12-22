@@ -6,11 +6,14 @@ import { repoPath } from "../../src/server/review/validate";
 import type { RunPhase, RunSummary, RunUsage, VerifySummary, Volume } from "../../src/shared/dto";
 import {
   type AnchorState,
+  type Basis,
+  type BasisSource,
   bugClass,
   type Check,
   type Coverage,
   type DisplayGroup,
   displayGroup,
+  type JudgeWord,
   type Severity,
   type Side,
 } from "../../src/shared/review";
@@ -1241,10 +1244,11 @@ export function score(r: EvalResult, g?: Grounding): Score {
 
 // ---------- Reply cases (docs/plans/review-v2/spec.md section 2.13, `--replies`) ----------
 
-// judgement: the accepted values. action: the wanted action, absent for any. cites: the threads that the reply must cite.
-export type ReplyExpect = { thread: number; judgement: string[]; action?: "reply" | "none"; cites: number[] };
+// judgement: the accepted values. "decision" is the verdict "Needs your decision", whose stored judgement is null. action: the wanted
+// action, absent for any. basis: the source that decides the point, absent for none. cites: the threads that the reply must cite.
+export type ReplyExpect = { thread: number; judgement: string[]; action?: "reply" | "none"; basis?: BasisSource; cites: number[] };
 export type ReplyCaseInfo = { id: string; title: string; threads: number[]; expect: ReplyExpect[] };
-// replies: one entry per stored reply draft of the run. status error: the harness failed, see error.
+// replies: one entry per stored reply draft of the run. verdict, basis: as in ReplyPayload. status error: the harness failed, see error.
 export type ReplyRun = {
   case: string;
   repeat: number;
@@ -1253,8 +1257,11 @@ export type ReplyRun = {
   error: string | null;
   minutes: number | null;
   usage: RunUsage | null;
-  replies: { thread: number; judgement: string | null; action: string; cites: number[] }[];
+  replies: { thread: number; judgement: string | null; verdict?: JudgeWord; action: string; cites: number[]; basis?: Basis | null }[];
 };
+// The stored judgement, or "decision" for "Needs your decision". null: no reply, or a reply without a judgement.
+export const replyWord = (x: ReplyRun["replies"][number] | undefined): string | null =>
+  x?.verdict === "decision" ? "decision" : (x?.judgement ?? null);
 export type ReplyEvalResult = {
   format: 1;
   kind: "replies";
@@ -1274,29 +1281,49 @@ export type ReplyEvalResult = {
 };
 // docs/plans/judge-comments.md, probe G-CE-P. Counts of threads over all runs. valid: threads whose expectation accepts only valid
 // or partly. wrong: threads whose expectation accepts only invalid. refuse: a valid thread got invalid; judgementOf stores the verdicts
-// already and scope as invalid. agree: a wrong thread got valid or partly, which ticks the thread in the Fix list. none: a valid or
-// wrong thread with no reply, or with a judgement that is not valid, partly, or invalid.
-export type ReplyCounts = { valid: number; refuse: number; wrong: number; agree: number; none: number };
+// already and scope as invalid. agree: a wrong thread got valid or partly, which ticks the thread in the Fix list. none: a counted
+// thread with no reply, or with a judgement that is not valid, partly, or invalid.
+// docs/plans/review-v2/build-record.md, probe G-BR-P. right: counted threads with an accepted verdict. open: threads whose expectation
+// accepts only "decision". taken: an open thread got valid, partly, or invalid. defended: a taken thread got invalid. asked: a valid or wrong
+// thread got "decision". basis: counted threads with an expected basis. cited: such a thread got that source with a quote that the app found.
+const COUNTS = ["right", "valid", "refuse", "wrong", "agree", "open", "taken", "defended", "asked", "none", "basis", "cited"] as const;
+export type ReplyCounts = Record<(typeof COUNTS)[number], number>;
 export type ReplyTotals = ReplyCounts & { cases: Record<string, ReplyCounts> };
 const AGREE: readonly string[] = ["valid", "partly"];
 
 export function replyCounts(r: ReplyEvalResult): ReplyTotals {
-  const zero = (): ReplyCounts => ({ valid: 0, refuse: 0, wrong: 0, agree: 0, none: 0 });
+  const zero = () => Object.fromEntries(COUNTS.map((k) => [k, 0])) as ReplyCounts;
   const out: ReplyTotals = { ...zero(), cases: {} };
   for (const c of r.cases) {
     const n = zero();
     for (const x of r.runs.filter((y) => y.case === c.id))
       for (const e of c.expect) {
-        const valid = e.judgement.every((j) => AGREE.includes(j));
-        if (!valid && !e.judgement.every((j) => j === "invalid")) continue;
-        const got = x.replies.find((y) => y.thread === e.thread)?.judgement ?? null;
-        n[valid ? "valid" : "wrong"]++;
-        if (got !== "invalid" && !AGREE.includes(got ?? "")) n.none++;
-        else if (valid && got === "invalid") n.refuse++;
-        else if (!valid && got !== "invalid") n.agree++;
+        const all = (f: (j: string) => boolean) => e.judgement.every(f);
+        const kind = all((j) => AGREE.includes(j))
+          ? "valid"
+          : all((j) => j === "invalid")
+            ? "wrong"
+            : all((j) => j === "decision")
+              ? "open"
+              : null;
+        if (!kind) continue;
+        const reply = x.replies.find((y) => y.thread === e.thread);
+        const got = replyWord(reply);
+        n[kind]++;
+        if (e.basis) n.basis++;
+        if (e.basis && reply?.basis?.found && reply.basis.source === e.basis) n.cited++;
+        if (got !== null && e.judgement.includes(got)) n.right++;
+        else if (got === "decision") n.asked++;
+        else if (got !== "invalid" && !AGREE.includes(got ?? "")) n.none++;
+        else if (kind === "open") {
+          n.taken++;
+          if (got === "invalid") n.defended++;
+        } else if (kind === "valid") {
+          if (got === "invalid") n.refuse++;
+        } else n.agree++;
       }
     out.cases[c.id] = n;
-    for (const k of ["valid", "refuse", "wrong", "agree", "none"] as const) out[k] += n[k];
+    for (const k of COUNTS) out[k] += n[k];
   }
   return out;
 }
@@ -1316,7 +1343,7 @@ export function scoreReplies(r: ReplyEvalResult): ReplyScore {
       const each = c.expect.map((e) => {
         const got = x.replies.find((y) => y.thread === e.thread);
         return {
-          judgement: !!got && got.judgement !== null && e.judgement.includes(got.judgement),
+          judgement: e.judgement.includes(replyWord(got) ?? ""),
           action: !!got && (e.action === undefined || got.action === e.action),
           cites: !!got && e.cites.every((t) => got.cites.includes(t)),
         };

@@ -132,7 +132,7 @@ export const USAGE = `Usage: bun run eval -- [--replies] [--real] [--set ${SET_N
 --ordinals prints "case 1", "case 2" in place of the case IDs, and no error or coverage text of a run. The result file keeps them.
 Each run records its CLI calls in <result>.calls/. --replay-find takes the finder and salvage calls from the recording of that result and runs only the verify calls and the re-check call. It refuses a change of the finder setup and the variant twice.
 --resume continues a cut result and writes to that file. It keeps the completed and incomplete runs and runs the other case runs. It refuses a change of the run setup.
---replies --compare <control.json> <judge-proof.json> prints the counts and the verdict of probe G-CE-P (docs/plans/judge-comments.md).`;
+--replies --compare <control.json> <variant.json> prints the counts and the verdict of probe G-CE-P (docs/plans/judge-comments.md), or of probe G-BR-P (docs/plans/review-v2/build-record.md) for its cases.`;
 
 export type Options = {
   real: boolean;

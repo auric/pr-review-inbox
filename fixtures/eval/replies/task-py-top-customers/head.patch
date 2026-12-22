@@ -1,0 +1,25 @@
+diff --git a/app/report.py b/app/report.py
+index 39778db..48150a7 100644
+--- a/app/report.py
++++ b/app/report.py
+@@ -2,7 +2,7 @@
+ from collections import defaultdict
+ from collections.abc import Iterable
+ 
+-from app.models import Order
++from app.models import Customer, Order
+ 
+ 
+ def totals(orders: Iterable[Order]) -> dict[int, int]:
+@@ -11,3 +11,11 @@ def totals(orders: Iterable[Order]) -> dict[int, int]:
+     for order in orders:
+         out[order.customer_id] += order.cents
+     return dict(out)
++
++
++def top_customers(customers: Iterable[Customer], orders: Iterable[Order], limit: int = 10) -> list[tuple[Customer, int]]:
++    """The customers with the highest totals, with the total in cents."""
++    spent = totals(orders)
++    rows = [(customer, spent[customer.id]) for customer in customers if customer.id in spent]
++    rows.sort(key=lambda row: (-row[1], row[0].name, row[0].id))
++    return rows[:limit]
