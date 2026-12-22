@@ -9,6 +9,7 @@ import {
   type Choice,
   defaultChoice,
   fixState,
+  fromTalk,
   type Marker,
   mdPlain,
   mdSnippet,
@@ -121,6 +122,8 @@ export type JudgeRow = {
   judging: boolean;
   // The messages of the user about the fix, oldest first (docs/plans/judge-feedback.md section 4.5).
   turns: TellTurn[];
+  // The new verdict of a talk that waits for you (docs/plans/review-v2/verdict-talk.md section 4.1). live: it answers the newest message.
+  proposal: { rev: ReviewItemDto; live: boolean } | null;
   // The item state of section 5. rowNext gives each batch action from it.
   item: Row;
 };
@@ -189,14 +192,18 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
   // verdict. The fix step of a chain and a session run make edits without that request.
   const fixRun = done?.fix.run;
   const asked = !!fixRun && !fixRun.judge && !fixRun.consult && fixRun.id > (draft?.run ?? 0);
-  const told = edits > 0 && !judging && (!!fixRun?.tell || asked);
+  // A verdict that you took from a talk after the fix run wins over the result of that run.
+  const talked = !!draft && !!p && fromTalk(p) && draft.run > (fixRun?.id ?? 0);
+  const told = edits > 0 && !judging && !talked && (!!fixRun?.tell || asked);
   const chosen: Choice | null = declined ? "pushback" : fixed || told ? "fix" : defaultChoice(verdict, proof);
   const head = t.root.deleted ? (t.last ?? t.root) : t.root;
   const notJudged = verdict !== null || judging || answered ? null : (nj ?? (inChain && c?.lost ? "the run did not finish." : null));
   const label = outcome.kind === "open" ? null : outcome.label;
   // A no-fix note without a verdict word has its own state (section 5). The newest fix result wins over the reply verdict.
   const noteState =
-    note && !note.fixed && !note.declined && (note.why === "unclear" || note.why === "risk" || note.why === "dropped") ? note.why : null;
+    note && !talked && !note.fixed && !note.declined && (note.why === "unclear" || note.why === "risk" || note.why === "dropped")
+      ? note.why
+      : null;
   const state: RowState = judging
     ? "judging"
     : draft?.status === "accepted"
@@ -205,13 +212,14 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
         ? "wont"
         : fixed
           ? "fixed"
-          : edits
+          : edits && !(talked && verdict !== "valid" && verdict !== "partly")
             ? "proposed"
             : draft?.status === "posted" || outcome.kind === "waiting"
               ? "waiting"
               : (noteState ?? verdict ?? (label === null ? "not-judged" : "waiting"));
   const markers: Marker[] = judging ? [] : outcome.markers.filter((m) => m === "stale" || m === "code" || m === "followup");
   if (!judging && tells(i.rework, target)) markers.push("reworking");
+  const rev = draft?.revised;
   const live = !!draft && (draft.status === "new" || draft.status === "accepted") && !!draft.body.trim();
   return {
     thread: t.id,
@@ -235,6 +243,7 @@ function rowOf(t: ThreadModel, draft: ReviewItemDto | undefined, i: Input): Judg
     notJudged,
     judging,
     turns: conversation(i.fixes, target),
+    proposal: rev && fromTalk(rev.payload as ReplyPayload) ? { rev, live: (rev.payload as ReplyPayload).replyTo === t.last?.id } : null,
     item: { state, draft: live, markers },
   };
 }
@@ -268,6 +277,19 @@ export function judgeRows(i: Input): { rows: JudgeRow[]; need: number[]; again: 
   return { rows, need, again };
 }
 
+// The server takes a talk about this verdict (review/discuss.ts verdictRefusal).
+export function takesTalk(r: Pick<JudgeRow, "draft" | "judging">): boolean {
+  if (!r.draft || r.judging || (r.draft.status !== "new" && r.draft.status !== "accepted")) return false;
+  const p = r.draft.payload as ReplyPayload;
+  return !p.fix && (replyVerdict(p) !== null || p.origin === "nofix");
+}
+
+// The choice that Use this verdict sets.
+export const verdictChoice = (p: ReplyPayload) => defaultChoice(replyVerdict(p), proofState(p));
+
+// A new verdict waits for you, so the row joins no batch and no Apply.
+const waits = (r: JudgeRow) => !!r.proposal?.live;
+
 // The choice of a row: the user's pick, else the default. A judging row has none.
 export const choiceOf = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>) =>
   r.judging ? null : picks.has(r.thread) ? (picks.get(r.thread) ?? null) : r.choice;
@@ -275,7 +297,7 @@ export const choiceOf = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>)
 // The bottom bar and the Apply button of the panel take the free edits of a row only while its choice is Fix. A row without a choice
 // counts as "without a choice", and an out-of-date row waits for Judge again, so their edits wait too.
 export const takesEdits = (r: JudgeRow, picks: ReadonlyMap<number, Choice | null>) =>
-  choiceOf(r, picks) === "fix" && !r.item.markers.includes("stale");
+  choiceOf(r, picks) === "fix" && !r.item.markers.includes("stale") && !waits(r);
 
 // Push back on a valid comment is "Don't fix" with a reason: it needs a fix run with a note for the thread (fix-routes.ts decline).
 // Push back on Valid, Partly valid, or Fix proposed is the "Don't fix…" decline with a reason (section 5).
@@ -286,7 +308,7 @@ export const needsReason = (r: Pick<JudgeRow, "item">, c: Choice | null) =>
 export const tellAll = (rows: JudgeRow[]) =>
   rows.filter((r) => (r.item.state === "proposed" || r.item.state === "fixed") && rowNext(r.item, { kind: "tell" })).map((r) => r.thread);
 
-// The batch buttons of the Verdicts screen. A row that is out of date, judging, or reworking joins none.
+// The batch buttons of the Verdicts screen. A row that is out of date, judging, reworking, or waits for your word on a new verdict joins none.
 // propose: Fix rows without a proposal. anyway: one of them refuses a fix, so the run is "Fix anyway" for all of them.
 // apply: Fix rows with free edits, also when the reply is accepted already or a commit holds a part of the fix. accept: the open drafts of Push back and Reply only rows. A push-back on a valid comment joins
 // only after "Don't fix" made its "Won't fix" draft.
@@ -297,7 +319,7 @@ export function judgeBatch(rows: JudgeRow[], picks: ReadonlyMap<number, Choice |
     const c = choiceOf(r, picks);
     const at = r.item;
     // Section 5: an out-of-date row leaves the batch buttons.
-    if (!c || at.markers.includes("stale") || at.markers.includes("reworking") || at.state === "judging") continue;
+    if (!c || waits(r) || at.markers.includes("stale") || at.markers.includes("reworking") || at.state === "judging") continue;
     if (c === "fix") {
       if (r.edits) out.apply.push(r.thread);
       else if (rowNext(at, { kind: "edits" })) out.propose.push(r.thread);
@@ -318,7 +340,7 @@ export type FlowState = (typeof FLOW_STATES)[number];
 const FLOW_OF = { judge: "judging", second: "second", fix: "fixing" } as const;
 const SETTLED: readonly RowState[] = ["fixed", "wont", "ready", "waiting", "resolved"];
 const noChoice = (rows: JudgeRow[], picks: ReadonlyMap<number, Choice | null>) =>
-  rows.filter((r) => choiceOf(r, picks) === null && !SETTLED.includes(r.item.state)).length;
+  rows.filter((r) => waits(r) || (choiceOf(r, picks) === null && !SETTLED.includes(r.item.state))).length;
 
 // The state table of section 4. page: what only this page knows. starting: the POST of a judge run is out. fixing: a fix run outside the
 // chain runs. applying: the Apply dialog is open. A stale row has no state of its own: its markers carry it.

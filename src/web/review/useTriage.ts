@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import type { DiscardReason, ItemActionInput, MetaDto, PrRow, ReviewItemDto, RunDetail, RunSummary } from "../../shared/dto";
+import { fromTalk } from "../../shared/outcome";
 import { displayGroup, type FindingPayload } from "../../shared/review";
 import { askDraftsKey } from "../ask/data";
 import type { ThreadModel } from "../pr/threads";
@@ -30,6 +31,8 @@ export function useTriage(
     threads: ThreadModel[];
     announce: (text: string) => void;
     focusAfter: (f: Focus) => void;
+    // You took the new verdict of a talk (docs/plans/review-v2/verdict-talk.md section 4.1).
+    onVerdict: (rev: ReviewItemDto) => void;
   },
 ) {
   const { items, summary, focusAfter } = o;
@@ -116,9 +119,9 @@ export function useTriage(
 
   // prototype/v3 setItem: accept and discard close the row and open the next untriaged row of the Drafts list.
   // A reply draft stays under its thread, so the focus stays on it.
-  const advance = (it: ReviewItemDto) => {
+  const advance = (it: ReviewItemDto, focus?: string) => {
     if (it.kind === "reply") {
-      focusAfter({ id: domId(it), block: "nearest", flash: false });
+      focusAfter({ id: focus ?? domId(it), block: "nearest", flash: false });
     } else if (it.status === "accepted" || it.status === "discarded") {
       const same = latestList.current.list;
       const fresh = (x: ReviewItemDto) => x.id !== it.id && x.status === "new";
@@ -133,8 +136,8 @@ export function useTriage(
     }
   };
 
-  // Resolves to true when the server took the change.
-  async function send(it: ReviewItemDto, input: ItemActionInput, close = false): Promise<boolean> {
+  // Resolves to true when the server took the change. focus: the element that takes the focus instead of the reply draft card.
+  async function send(it: ReviewItemDto, input: ItemActionInput, close = false, focus?: string): Promise<boolean> {
     setBusy(it.id, true);
     // docs/plans/review-v2/spec.md section 4.1: the chips leave on the next move.
     if (input.action !== "reason") setTriage((s) => (s.chips === null ? s : { ...s, chips: null }));
@@ -160,7 +163,7 @@ export function useTriage(
       if (input.action === "discard" && r.item.kind === "finding" && r.item.status === "discarded")
         setTriage((s) => ({ ...s, chips: r.item.id }));
       if (input.action === "move") focusAfter({ id: domId(r.item), block: "nearest", flash: false });
-      else if (input.action !== "reason") advance(r.item);
+      else if (input.action !== "reason") advance(r.item, focus);
       return true;
     } catch (e) {
       toast.add({ title: "The change was not saved", description: failText(e) });
@@ -196,9 +199,11 @@ export function useTriage(
     tick: (it: ReviewItemDto, on: boolean) => void send(it, { action: "resolve", revision: it.revision, resolve: on }),
     reason: (it: ReviewItemDto, code: DiscardReason) => void send(it, { action: "reason", revision: it.revision, code }),
     plain: (it: ReviewItemDto) => void send(it, { action: "plain", revision: it.revision }),
-    takeRevision: (rev: ReviewItemDto, mine: ReviewItemDto) =>
-      void send(rev, { action: "use-revision", revision: rev.revision, draft: mine.revision }),
-    keepMine: (rev: ReviewItemDto) => void send(rev, { action: "keep-mine", revision: rev.revision }),
+    takeRevision: (rev: ReviewItemDto, mine: ReviewItemDto, focus?: string) =>
+      void send(rev, { action: "use-revision", revision: rev.revision, draft: mine.revision }, false, focus).then((ok) => {
+        if (ok && rev.kind === "reply" && fromTalk(replyOf(rev))) o.onVerdict(rev);
+      }),
+    keepMine: (rev: ReviewItemDto, focus?: string) => void send(rev, { action: "keep-mine", revision: rev.revision }, false, focus),
     newest: (it: ReviewItemDto) => void send(it, { action: "reply-to-newest", revision: it.revision }),
   };
   const onTriage = useRef(triageFns);

@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: designed on 2026-12-22. VT-D and VT2 are built. VT1, VT3, VT4, and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22. VT-D, VT2, and VT3 are built. VT1, VT4, and VT5 are not. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 

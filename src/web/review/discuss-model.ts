@@ -1,26 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Ihor Lifanov
 
-// Pure rules of a talk about a finding or a question (docs/plans/review-v2/spec.md sections 2.1 and 2.20). No DOM access, so bun test
-// runs them directly.
+// Pure rules of a talk about a finding, a question, or the verdict of a reply draft (docs/plans/review-v2/spec.md sections 2.1 and 2.20,
+// verdict-talk.md). No DOM access, so bun test runs them directly.
 import {
   DISCUSS_CHANGED,
   DISCUSS_CHANGED_QUESTION,
+  DISCUSS_OVERTAKEN,
   type DiscussTurnDto,
+  PLAN_MISSING,
   type PostDto,
   type ReviewItemDto,
   type RunConflict,
   type RunDto,
   type RunKind,
 } from "../../shared/dto";
+import { replyVerdict, VERDICT } from "../../shared/outcome";
 import { type DiscussVerdict, type FindingPayload, MAX_DISCUSS_MESSAGES, type QuestionPayload } from "../../shared/review";
 import { fullText } from "../ask/model";
 import { type DiffLine, wordDiff } from "../lib/textdiff";
-import { KIND_LABEL, plural, RUN_TEXT, SEVERITY } from "./model";
+import { KIND_LABEL, plural, RUN_TEXT, replyOf, SEVERITY } from "./model";
 
-// The chip of an answer. The words carry the state, so the icon only repeats it. question: the talk is about a question item.
-export function verdictChip(v: DiscussVerdict, runner: string, question = false): string {
-  if (question) {
+type Kind = ReviewItemDto["kind"];
+// The word for the item of a talk. A talk about a reply draft is about its verdict.
+export const SUBJECT: Record<Kind, string> = { finding: "finding", question: "question", reply: "verdict" };
+
+// The ID part of a talk in the page and in the storage. A talk about a verdict belongs to the thread, because a used verdict is a new item.
+export const talkName = (it: ReviewItemDto) => (it.kind === "reply" ? `t${replyOf(it).thread}` : String(it.id));
+
+// The chip of an answer. The words carry the state, so the icon only repeats it. A talk about a verdict withdraws nothing, and
+// its new verdict waits for the click of the user.
+export function verdictChip(v: DiscussVerdict, runner: string, kind: Kind = "finding"): string {
+  if (kind === "reply") return v === "revised" ? `${runner} proposes a change` : `${runner} keeps this verdict`;
+  if (kind === "question") {
     if (v === "upheld") return `${runner} keeps this question`;
     return v === "revised" ? `${runner} reworded this question` : `${runner} withdrew this question`;
   }
@@ -35,7 +47,7 @@ export type TurnView =
   | { kind: "failed"; text: string }
   | { kind: "cancelled" };
 
-export function turnView(t: DiscussTurnDto, runner: string, question = false): TurnView {
+export function turnView(t: DiscussTurnDto, runner: string, kind: Kind = "finding"): TurnView {
   switch (t.status) {
     case "running":
       return { kind: "running", startedAt: t.at };
@@ -44,13 +56,16 @@ export function turnView(t: DiscussTurnDto, runner: string, question = false): T
     case "failed":
       return { kind: "failed", text: `${RUN_TEXT.discuss.failed} ${t.error?.trim() || "No reason was recorded."}` };
     default:
-      return { kind: "answered", chip: t.verdict ? verdictChip(t.verdict, runner, question) : null, answer: t.answer, reason: t.reason };
+      return { kind: "answered", chip: t.verdict ? verdictChip(t.verdict, runner, kind) : null, answer: t.answer, reason: t.reason };
   }
 }
 
 // The turns that offer Ask again: a failed or cancelled one, and one whose item changed during the run, so its answer applied nothing
-// (spec.md section 2.21).
-export const turnAgain = (t: DiscussTurnDto) => t.status === "failed" || t.status === "cancelled" || (t.status !== "running" && t.changed);
+// (spec.md section 2.21). A comment that you sent and a resolved thread take no new turn (verdict-talk.md section 4.1).
+export const turnAgain = (t: DiscussTurnDto) =>
+  t.status === "failed" ||
+  t.status === "cancelled" ||
+  (t.status !== "running" && t.changed && t.overtaken !== "sent" && t.overtaken !== "resolved");
 
 // "Started 20 s ago." while the run works.
 export function startedText(startedAt: number, now: number): string {
@@ -81,18 +96,21 @@ export const refusedLine = (runner: string, c: RunConflict, where: (pr: number |
 
 export const askedText = (runner: string) => `Asked. ${runner} is reading the code.`;
 
-// What the run stored, in plain words. posted: the finding is posted. waiting: the revision that the card shows now. question: the talk
-// is about a question item.
+// What the run stored, in plain words. posted: the finding is posted. waiting: the revision that the card shows now. A talk
+// about a verdict shows its proposal in the talk, so no line points to it.
 export function outcomeLines(
   t: DiscussTurnDto,
-  o: { posted: boolean; waiting: number | undefined; runner: string; question?: boolean },
+  o: { posted: boolean; waiting: number | undefined; runner: string; kind?: Kind },
 ): string[] {
-  if (t.changed) return [o.question ? DISCUSS_CHANGED_QUESTION : DISCUSS_CHANGED];
+  const question = o.kind === "question";
+  if (t.overtaken) return [DISCUSS_OVERTAKEN[t.overtaken]];
+  if (t.changed) return [question ? DISCUSS_CHANGED_QUESTION : DISCUSS_CHANGED];
+  if (o.kind === "reply") return t.planMissing ? [PLAN_MISSING] : [];
   if (t.applied.draft !== undefined) return [`${o.runner} drafted a reply in this thread. Nothing posts until you accept it.`];
   if (o.posted) return [];
   if (t.applied.revision !== undefined && t.applied.revision === o.waiting)
     return ["The new text waits on the card. Use it, or keep your text."];
-  if (t.applied.discarded) return [`The ${o.question ? "question" : "finding"} moved to the discarded drafts. Restore brings it back.`];
+  if (t.applied.discarded) return [`The ${question ? "question" : "finding"} moved to the discarded drafts. Restore brings it back.`];
   return [];
 }
 
@@ -132,6 +150,7 @@ export function talkThreads(posts: readonly PostDto[] | undefined): Map<number, 
 
 // The new text of a changed finding against the current text. severity and title: null when they stay. A finding from before
 // review v2 has no title, so its new title shows as added text. A question has why instead (spec.md section 2.20): null when it stays.
+// severity of a reply draft: its verdict word. A new verdict comes with a new reply, so the old and the new reply show whole.
 export function revisionParts(
   it: ReviewItemDto,
   rev: ReviewItemDto,
@@ -144,6 +163,23 @@ export function revisionParts(
       title: null,
       body: wordDiff(it.body.trim(), rev.body.trim()),
       why: whyA === whyB ? null : wordDiff(whyA, whyB),
+    };
+  }
+  if (it.kind === "reply") {
+    const was = replyVerdict(replyOf(it));
+    const now = replyVerdict(replyOf(rev));
+    return {
+      severity: was === now ? null : wordDiff(was ? VERDICT[was] : "", now ? VERDICT[now] : ""),
+      title: null,
+      body:
+        was === now
+          ? wordDiff(it.body.trim(), rev.body.trim())
+          : [
+              { kind: "del", text: it.body.trim() },
+              { kind: "same", text: "\n" },
+              { kind: "add", text: rev.body.trim() },
+            ],
+      why: null,
     };
   }
   const a = it.payload as FindingPayload;

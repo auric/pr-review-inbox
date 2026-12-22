@@ -8,12 +8,14 @@ import { describe, expect, test } from "bun:test";
 import {
   DISCUSS_CHANGED,
   DISCUSS_CHANGED_QUESTION,
+  DISCUSS_OVERTAKEN,
   type DiscussTurnDto,
+  PLAN_MISSING,
   type PostDto,
   type ReviewItemDto,
   type RunDto,
 } from "../../src/shared/dto";
-import type { FindingPayload, QuestionPayload } from "../../src/shared/review";
+import type { FindingPayload, QuestionPayload, ReplyPayload } from "../../src/shared/review";
 import {
   busyLine,
   outcomeLines,
@@ -23,6 +25,7 @@ import {
   startedText,
   talkHint,
   talkLeft,
+  talkName,
   talkThreads,
   turnAgain,
   turnView,
@@ -30,7 +33,7 @@ import {
   verdictChip,
   withdrawnNote,
 } from "../../src/web/review/discuss-model";
-import { closedLabel, triageText } from "../../src/web/review/model";
+import { closedLabel, evidenceLead, triageText } from "../../src/web/review/model";
 
 const turn = (o: Partial<DiscussTurnDto> = {}): DiscussTurnDto => ({
   run: 40,
@@ -98,10 +101,10 @@ describe("turns", () => {
   });
 
   test("AC-B460: the chip of a question talk names the question", () => {
-    expect(verdictChip("upheld", "Claude", true)).toBe("Claude keeps this question");
-    expect(verdictChip("revised", "Claude", true)).toBe("Claude reworded this question");
-    expect(verdictChip("withdrawn", "Claude", true)).toBe("Claude withdrew this question");
-    expect(turnView(turn({ verdict: "withdrawn" }), "Claude", true)).toMatchObject({ chip: "Claude withdrew this question" });
+    expect(verdictChip("upheld", "Claude", "question")).toBe("Claude keeps this question");
+    expect(verdictChip("revised", "Claude", "question")).toBe("Claude reworded this question");
+    expect(verdictChip("withdrawn", "Claude", "question")).toBe("Claude withdrew this question");
+    expect(turnView(turn({ verdict: "withdrawn" }), "Claude", "question")).toMatchObject({ chip: "Claude withdrew this question" });
   });
 
   test("each run state gives one view; a failed turn names its cause", () => {
@@ -202,7 +205,7 @@ describe("what a run stored", () => {
   });
 
   test("AC-B460: a question talk names the question in its outcome lines", () => {
-    const q = { ...o, question: true };
+    const q = { ...o, kind: "question" as const };
     expect(outcomeLines(turn({ verdict: "revised", changed: true }), q)).toEqual([DISCUSS_CHANGED_QUESTION]);
     expect(outcomeLines(turn({ verdict: "withdrawn", applied: { discarded: true } }), q)).toEqual([
       "The question moved to the discarded drafts. Restore brings it back.",
@@ -372,5 +375,78 @@ describe("a withdrawn finding", () => {
     expect(triageText(question({ id: 91 }, { revises: 8 }), question(), "use-revision")).toBe(
       "The new text is the question now. Accept it to post.",
     );
+  });
+});
+
+// docs/plans/review-v2/verdict-talk.md section 4.1.
+describe("a talk about a verdict", () => {
+  const draft = (o: Partial<ReviewItemDto> = {}, p: Partial<ReplyPayload> = {}): ReviewItemDto => ({
+    ...finding(),
+    id: 12,
+    kind: "reply",
+    body: "The lock is per entry on purpose.",
+    payload: {
+      thread: 5,
+      action: "reply",
+      body: "",
+      reason: "The title asks for it.",
+      evidenceStatus: "code",
+      judgement: "invalid",
+      replyTo: 5,
+      origin: "reply",
+      ...p,
+    } as ReviewItemDto["payload"],
+    ...o,
+  });
+  const o = { posted: false, waiting: undefined, runner: "Claude" };
+
+  test("the chip names the verdict", () => {
+    expect(verdictChip("upheld", "Claude", "reply")).toBe("Claude keeps this verdict");
+    expect(verdictChip("revised", "Claude", "reply")).toBe("Claude proposes a change");
+  });
+
+  test("an overtaken turn names its reason; only a changed comment or draft offers Ask again", () => {
+    for (const k of ["message", "draft", "sent", "resolved"] as const) {
+      const t = turn({ changed: true, overtaken: k });
+      expect(outcomeLines(t, o)).toEqual([DISCUSS_OVERTAKEN[k]]);
+      expect(turnAgain(t)).toBe(k === "message" || k === "draft");
+    }
+  });
+
+  test("a turn without a plan says nothing about a plan; a plan text that the app did not find has its line", () => {
+    expect(outcomeLines(turn({ verdict: "revised", applied: { revision: 91 } }), { ...o, waiting: 91, kind: "reply" })).toEqual([]);
+    expect(outcomeLines(turn({ planMissing: true }), { ...o, kind: "reply" })).toEqual([PLAN_MISSING]);
+  });
+
+  test("the proposal shows the old and the new verdict and reply", () => {
+    const rev = draft({ id: 91, body: "Fixed." }, { judgement: null, verdict: "already", revises: 12, origin: "discuss" });
+    expect(revisionParts(draft(), rev)).toMatchObject({
+      severity: [
+        { kind: "del", text: "Not valid" },
+        { kind: "add", text: "Already done" },
+      ],
+      title: null,
+      body: [
+        { kind: "del", text: "The lock is per entry on purpose." },
+        { kind: "same", text: "\n" },
+        { kind: "add", text: "Fixed." },
+      ],
+      why: null,
+    });
+    // A push-back of a fix run stores no verdict word.
+    expect(revisionParts(draft({}, { judgement: null, origin: "nofix" }), rev).severity).toEqual([{ kind: "add", text: "Already done" }]);
+  });
+
+  test("the talk belongs to the thread, so a used verdict keeps the turns and the unsent text", () => {
+    expect(talkName(draft())).toBe("t5");
+    expect(talkName(draft({ id: 91 }))).toBe("t5");
+    expect(talkName(finding())).toBe("7");
+  });
+
+  test("a used verdict states its evidence as the draft of a reply run does", () => {
+    const p = { origin: "discuss" as const, evidenceStatus: "code" as const };
+    expect(evidenceLead({ ...p, judgement: "valid" })).toBe("Shown in code. ");
+    expect(evidenceLead({ ...p, judgement: null })).toBe("");
+    expect(evidenceLead({ ...p, judgement: "settled" })).toBe("");
   });
 });

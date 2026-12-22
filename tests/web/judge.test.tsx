@@ -6,8 +6,9 @@
 // push-back on a valid comment (criterion 7), an out-of-date row (criterion 10), the "Judge with" options (criterion 11), the header
 // entry (criterion 13), the chain state, and the picked items that a session run left out.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CommentDto, FixDto, FixEditDto, JudgeChainDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
+import type { CommentDto, DiscussTurnDto, FixDto, FixEditDto, JudgeChainDto, ReviewItemDto, RunDto } from "../../src/shared/dto";
 import type { FixNote, ReplyPayload } from "../../src/shared/review";
 import type { RunEvent } from "../../src/shared/run-log";
 import {
@@ -26,7 +27,9 @@ import {
   overLimit,
   sessionGroups,
   takesEdits,
+  takesTalk,
   tellAll,
+  verdictChoice,
   verdictsText,
 } from "../../src/web/fix/judge";
 import { conversation, fixState, selection } from "../../src/web/fix/model";
@@ -41,6 +44,7 @@ if (stub) g.document = { querySelector: () => null };
 const { JudgeSheet, JudgeWithField } = await import("../../src/web/fix/FixPicker");
 const { FixCard } = await import("../../src/web/fix/FixCard");
 const { JudgeButton, VerdictRow } = await import("../../src/web/fix/Verdicts");
+const { talkKey } = await import("../../src/web/review/Discuss");
 if (stub) delete g.document;
 
 console.log(`judge.test.tsx imported from ${Bun.resolveSync("../../src/web/fix/judge", import.meta.dir)}`);
@@ -531,6 +535,124 @@ describe("Tell Claude", () => {
 
   test("the run record names a follow-up", () => {
     expect(runningText(told(51, RUNNING))).toBe("Reworking fixes…");
+  });
+});
+
+// docs/plans/review-v2/verdict-talk.md sections 4.1 and 6, VT3.
+describe("Ask Claude about a verdict", () => {
+  const draft = replies[1] as ReviewItemDto;
+  // The new verdict that waits on the draft of thread 11.
+  const waiting = (p: Partial<ReplyPayload> = {}) =>
+    reply(
+      11,
+      { judgement: "valid", proof: found(5), origin: "discuss", revises: draft.id, ...p },
+      { id: 2011, run: 60, status: "discarded" },
+    );
+  const rowAt = (it: ReviewItemDto, fixes?: FixDto[]) =>
+    judgeRows({ threads, replies: [it], fixes, chain: null }).rows.find((r) => r.thread === 11) as ReturnType<
+      typeof rowsOf
+    >["rows"][number];
+  const turn = (o: Partial<DiscussTurnDto> = {}): DiscussTurnDto => ({
+    run: 60,
+    status: "completed",
+    message: "Is the lock needed?",
+    answer: "Yes.",
+    verdict: "revised",
+    reason: null,
+    revision: null,
+    at: 1_000,
+    error: null,
+    cites: [],
+    notes: [],
+    applied: { revision: 2011 },
+    changed: false,
+    ...o,
+  });
+  const html = (r: ReturnType<typeof rowAt>, turns: DiscussTurnDto[], open = false) => {
+    const qc = new QueryClient();
+    qc.setQueryData(talkKey(7, "t11"), turns);
+    const nothing = () => {};
+    const ctx = {
+      ...{
+        pr: 7,
+        meta: { runner: { short: "Claude" }, profiles: [] },
+        announce: nothing,
+        onLog: nothing,
+        onBrief: nothing,
+        toDraft: nothing,
+      },
+      ...{ notes: { busy: new Set(), choose: nothing }, cite: { name: () => null, go: nothing } },
+    };
+    const talk = { ctx, open: new Set(open ? [11] : []), busy: new Set(), onToggle: nothing, onTake: nothing, onKeep: nothing };
+    return renderToStaticMarkup(
+      <QueryClientProvider client={qc}>
+        <ul>
+          <VerdictRow r={r} choice={r.choice} open={false} onChoice={nothing} onOpen={nothing} acts={{ talk: talk as never }} />
+        </ul>
+      </QueryClientProvider>,
+    );
+  };
+
+  test("a judged comment offers the talk; a fixed, posted, or judging one does not", () => {
+    expect(takesTalk(rowAt(draft))).toBe(true);
+    expect(html(rowAt(draft), [])).toContain("Ask Claude about this");
+    expect(takesTalk(rowAt(reply(11, { judgement: "invalid" }, { status: "posted" })))).toBe(false);
+    expect(takesTalk({ ...rowAt(draft), judging: true })).toBe(false);
+    expect(takesTalk(rowAt(reply(11, { judgement: "valid", fix: { id: 1, commit: "e".repeat(40) } })))).toBe(false);
+  });
+
+  test("a closed talk still shows its running turn with the time, Log, and Cancel", () => {
+    const page = html(rowAt(draft), [turn({ run: 59, message: "First one" }), turn({ status: "running", verdict: null, answer: null })]);
+    for (const w of ["Claude is reading the code.", "Started ", "Log", "Cancel"]) expect(page).toContain(w);
+    expect(page).not.toContain("First one");
+    expect(page).not.toContain("<textarea");
+  });
+
+  test("a waiting verdict shows the old and the new one with its two buttons, and the row leaves the batch buttons", () => {
+    const r = rowAt({ ...draft, revised: waiting() });
+    const page = html(r, [turn()]);
+    for (const w of ["Not valid", "Valid", "Use this verdict", "Keep mine"]) expect(page).toContain(w);
+    expect(r).toMatchObject({ verdict: "invalid", choice: "pushback", proposal: { live: true } });
+    expect(judgeBatch([r], new Map())).toMatchObject({ propose: [], apply: [], accept: [] });
+    expect(judgeBatch([r], new Map([[11, "fix" as const]])).propose).toEqual([]);
+    expect(verdictsText(judgeBatch([r], new Map()), [r], new Map())).toBe("Verdicts: 1 comment without a choice");
+  });
+
+  test("a new message ends the wait: the reason shows, and the buttons leave", () => {
+    const r = rowAt({ ...draft, revised: waiting({ replyTo: 1 }) });
+    expect(r.proposal?.live).toBe(false);
+    const page = html(r, [turn()]);
+    expect(page).toContain("The comment changed. Nothing was applied.");
+    expect(page).not.toContain("Use this verdict");
+  });
+
+  test("the choice that a used verdict sets; a missing proof sets none", () => {
+    const of = (p: Partial<ReplyPayload>) => verdictChoice(waiting(p).payload as ReplyPayload);
+    expect(of({})).toBe("fix");
+    expect(of({ judgement: "partly" })).toBe("fix");
+    expect(of({ judgement: "invalid" })).toBe("pushback");
+    expect(of({ judgement: null, verdict: "scope" })).toBe("pushback");
+    expect(of({ judgement: "question", proof: undefined })).toBe("reply");
+    expect(of({ judgement: null, verdict: "decision", proof: undefined })).toBe(null);
+    expect(of({ proof: missing })).toBe(null);
+  });
+
+  test("a used verdict is newer than the fix note, so its row follows the verdict", () => {
+    const used = (p: Partial<ReplyPayload>) => ({ ...waiting({ ...p, revises: undefined }), status: "new" as const });
+    // A note without a verdict word gives way to Valid, so the row can get a fix.
+    const unclear = fixRun(50, { threads: [note(11, { fixed: false, why: "unclear" })] });
+    expect(rowAt(used({}), [unclear])).toMatchObject({ choice: "fix", item: { state: "valid" } });
+    // Edits of a follow-up do not hold a Not valid verdict at Fix. The reply can be accepted without a decline reason.
+    const edits = fixRun(50, {
+      run: run(50, { kind: "fix", tell: { text: "x", output: 0, threads: [11], findings: [], anyway: false } }),
+      threads: [note(11)],
+      edits: [edit(1, 11)],
+    });
+    const r = rowAt(used({ judgement: "invalid" }), [edits]);
+    expect(r).toMatchObject({ choice: "pushback", item: { state: "invalid" } });
+    expect(judgeBatch([r], new Map()).accept.map((x) => x.id)).toEqual([2011]);
+    // A later fix run wins again.
+    expect(rowAt(used({}), [{ ...unclear, run: run(70, { kind: "fix" }) }]).item.state).toBe("unclear");
   });
 });
 

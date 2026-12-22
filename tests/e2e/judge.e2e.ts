@@ -720,3 +720,111 @@ test("the bottom bar takes only the edits of Fix rows; the choice stays after a 
   await expect(apply).toBeVisible();
   expect(await writes()).toEqual([]);
 });
+
+// docs/plans/review-v2/verdict-talk.md section 6, VT3.
+const NEW_VERDICT = {
+  answer: "You are right. A reader between two entries sees half of a batch.",
+  reason: "A reader needs a whole batch.",
+  revision: {
+    judgement: "valid",
+    body: "Right. I will take the lock once, before the loop.",
+    proof: { path: "src/cache/flush.ts", line: 3, quote: "const lock = cache.lock();" },
+  },
+  coverage: NO_COVERAGE,
+  notes: [],
+  cites: [],
+};
+const asks = (page: Page, id: number) => ({
+  link: row(page, id).getByRole("button", { name: "Ask Claude about this" }),
+  box: row(page, id).getByRole("textbox", { name: "Ask why, push back, or add context" }),
+  turns: row(page, id).locator("[data-turn]"),
+  proposal: row(page, id).locator("[data-revision]"),
+});
+
+test("Ask Claude about a verdict: two talks run, Log and Cancel stay after a close; a reload keeps the new verdict; Use this verdict sets Fix over an old choice", async ({
+  page,
+}) => {
+  await connect(page);
+  await control("claude", { stream: "tree", replies: VERDICTS });
+  await judge(page, false);
+  // An old choice of the user.
+  await row(page, LOOP).getByRole("button", { name: "Reply only" }).click();
+  await expect(pressed(page, LOOP)).toHaveText("Reply only");
+
+  // Key t opens the talk of the row. Two talks run at the same time.
+  await control("claude", { stream: "tree", hang: true });
+  const loop = asks(page, LOOP);
+  const lock = asks(page, LOCK);
+  await row(page, LOOP).locator("[data-nav='head']").focus();
+  await page.keyboard.press("t");
+  await expect(loop.box).toBeFocused();
+  await page.keyboard.type("Readers need whole batches.");
+  // Ctrl+Enter belongs to the talk: the panel starts no batch.
+  await page.keyboard.press("Control+Enter");
+  await expect(loop.turns).toContainText("Claude is reading the code.");
+  await expect(loop.turns).toContainText(/Started \d+ s ago\./);
+  await lock.link.click();
+  await lock.box.fill("Is the release really skipped?");
+  await lock.box.press("Control+Enter");
+  await expect(lock.turns).toContainText("Claude is reading the code.");
+  await expect(runRow(page, "fix")).toHaveCount(0);
+
+  // Esc closes the talk only. The run stays visible, with its log and Cancel.
+  await loop.box.focus();
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeVisible();
+  await expect(loop.box).toHaveCount(0);
+  await expect(loop.link).toBeFocused();
+  await loop.turns.getByRole("button", { name: "Log" }).click();
+  await expect(page.locator("#run-log")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#run-log")).toBeHidden();
+  // A closed panel and a reload keep both runs.
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  await page.reload();
+  // The panel opens on the verdicts only when the drafts are loaded.
+  await expect(page.locator(`[data-reply-draft="${LOOP}"]`)).toBeAttached();
+  await page.locator("#fix-btn").click();
+  await expect(loop.turns).toContainText("Claude is reading the code.");
+  await lock.turns.getByRole("button", { name: "Cancel" }).click();
+  await expect(lock.turns).toContainText("You cancelled this message.", { timeout: RUN_MS });
+  await loop.turns.getByRole("button", { name: "Cancel" }).click();
+  await expect(loop.turns).toContainText("You cancelled this message.", { timeout: RUN_MS });
+  await expect(loop.link).toBeFocused();
+
+  // The new verdict waits. Nothing changes before the click, also after a reload.
+  await control("claude", { stream: "tree", verdict: NEW_VERDICT });
+  await loop.turns.getByRole("button", { name: "Ask again" }).click();
+  await expect(loop.proposal).toContainText("Claude proposes a new verdict", { timeout: RUN_MS });
+  await page.reload();
+  // The panel opens on the verdicts only when the drafts are loaded.
+  await expect(page.locator(`[data-reply-draft="${LOOP}"]`)).toBeAttached();
+  await page.locator("#fix-btn").click();
+  await expect(loop.proposal).toContainText("Not valid");
+  await expect(loop.proposal).toContainText("Right. I will take the lock once, before the loop.");
+  await expect(loop.proposal).toContainText("Quote found at src/cache/flush.ts:3");
+  await expect(row(page, LOOP).locator("[data-verdict='invalid']")).toHaveCount(1);
+  await expect(pressed(page, LOOP)).toHaveText("Reply only");
+  await expect(sheet(page).locator("#judge-accept")).toHaveCount(0);
+
+  await loop.proposal.getByRole("button", { name: "Use this verdict" }).click();
+  await expect(loop.proposal).toHaveCount(0);
+  await expect(row(page, LOOP).locator("[data-verdict='valid']")).toHaveCount(1);
+  await expect(pressed(page, LOOP)).toHaveText("Fix");
+  await expect(row(page, LOOP).locator("[data-nav='head']")).toBeFocused();
+  // The turns belong to the thread, so the new draft keeps them.
+  await loop.link.click();
+  await expect(loop.turns).toHaveCount(2);
+
+  // Keep mine drops the next proposal.
+  await control("claude", { stream: "tree", verdict: { ...NEW_VERDICT, revision: { ...NEW_VERDICT.revision, judgement: "partly" } } });
+  await loop.box.fill("Only for readers?");
+  await loop.box.press("Control+Enter");
+  await expect(loop.proposal.getByRole("button", { name: "Keep mine" })).toBeVisible({ timeout: RUN_MS });
+  await loop.proposal.getByRole("button", { name: "Keep mine" }).click();
+  await expect(loop.proposal).toHaveCount(0);
+  await expect(pressed(page, LOOP)).toHaveText("Fix");
+  await expect(row(page, LOOP).locator("[data-verdict='valid']")).toHaveCount(1);
+  expect(await writes()).toEqual([]);
+});

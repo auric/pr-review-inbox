@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Judge comments: "Ask Claude about this" under each judged comment opens a talk about its verdict, with Log and Cancel. When Claude proposes a new verdict, you see the old and the new verdict and reply, and you pick "Use this verdict" or "Keep mine".
 - Build a Jira task: on the pull request of a task, one click on "Judge comments" now opens the task at the right part and starts the sort of the comments. When the task cannot sort now, the button is "Comments in the task · N", and it only opens the task.
 - Build a Jira task: when comments wait and you cannot sort them yet, a line under the status now says how many wait and what comes first. It also names comments that arrive after a sort, and comments on another part.
 - Build a Jira task: "Fix" on a review finding of such a pull request now tells you to describe the finding in "Tell Claude".

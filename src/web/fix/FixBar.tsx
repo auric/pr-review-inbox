@@ -21,8 +21,9 @@ import type { LeadAttrs } from "../pr/lead";
 import type { PromptCopy } from "../pr/Thread";
 import type { ThreadModel } from "../pr/threads";
 import { planKey } from "../publish/data";
+import type { TalkCtx } from "../review/Discuss";
 import { replyKey, sendItem, usePrRuns } from "../review/data";
-import { lineText, plural, shortHash } from "../review/model";
+import { lineText, plural, replyOf, shortHash } from "../review/model";
 import { sizeText } from "../review/tasks";
 import type { Focus } from "../review/useReview";
 import { usePr, useSettings } from "../shell/data";
@@ -40,6 +41,7 @@ import {
   chainText,
   chainView,
   flowOf,
+  type JudgeRow,
   type JudgeWith,
   judgeBatch,
   judgeEntry,
@@ -48,6 +50,7 @@ import {
   judgeWith,
   sessionGroups,
   takesEdits,
+  verdictChoice,
   verdictsText,
 } from "./judge";
 import {
@@ -116,6 +119,8 @@ export type FixUi = {
   tick: (edits: number[], on: boolean) => void;
   // Sets the choice of the comment in Judge comments to Fix: "Keep the fix" of a conflict note.
   chooseFix: (thread: number) => void;
+  // The user took this new verdict of a talk: its row gets the choice of that verdict, also over an older choice.
+  chooseVerdict: (rev: ReviewItemDto) => void;
   // A new fix run for one target, with the checks of Fix again. anyway: "Fix anyway".
   again: (t: FixTarget, anyway?: boolean) => void;
 };
@@ -200,6 +205,13 @@ export function useFix(
     onSession: (run: number) => void;
     // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. null: Fix works here.
     task: TaskEntry | null;
+    // The talks about the verdicts. busy: the items with a request out. focus: the element that takes the focus after the change.
+    talk: {
+      ctx: TalkCtx;
+      busy: ReadonlySet<number>;
+      take: (rev: ReviewItemDto, mine: ReviewItemDto, focus: string) => void;
+      keep: (rev: ReviewItemDto, focus: string) => void;
+    };
   },
 ): FixUi {
   const author = pr.role === "AUTHOR";
@@ -263,6 +275,8 @@ export function useFix(
   };
   const unpick = (ids: number[]) => setStored((m) => new Map([...m].filter(([t]) => !ids.includes(t))));
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  // The threads with an open talk. They outlive the closed panel.
+  const [talks, setTalks] = useState<ReadonlySet<number>>(new Set());
   const [accepting, setAccepting] = useState(false);
   // The typed "Why not fix it?" text per thread.
   const reasons = useRef(new Map<number, string>());
@@ -617,8 +631,8 @@ export function useFix(
   };
   const setMany = useCallback((ids: number[], on: boolean) => acts.current.tickEdits(ids, on), []);
   // The newest actions. The stable ctx calls them, so a card never runs a stale one.
-  const acts = useRef({ undo, decline, again, copyPrompt, tellRun, resend, tickEdits });
-  acts.current = { undo, decline, again, copyPrompt, tellRun, resend, tickEdits };
+  const acts = useRef({ undo, decline, again, copyPrompt, tellRun, resend, tickEdits, closeSheet });
+  acts.current = { undo, decline, again, copyPrompt, tellRun, resend, tickEdits, closeSheet };
   // focus: the element that takes the focus after the start, because the button leaves its place.
   const tellActs = useCallback(
     (focus: (t: FixTarget | undefined) => string): TellActs => ({
@@ -824,7 +838,33 @@ export function useFix(
     );
   };
   const panelTell = useMemo(() => tellActs(() => "judge-state"), [tellActs]);
+  // The card of a cited thread and the brief are in the page, so the panel closes first.
+  const talkCtx = useMemo<TalkCtx>(() => {
+    const leave = () => acts.current.closeSheet();
+    const { cite, onBrief } = o.talk.ctx;
+    return {
+      ...o.talk.ctx,
+      onBrief: () => (leave(), onBrief()),
+      cite: { ...cite, go: (t) => (leave(), cite.go(t)) },
+    };
+  }, [o.talk.ctx]);
   const rowActs = {
+    talk: {
+      ctx: talkCtx,
+      open: talks,
+      busy: o.talk.busy,
+      onToggle: (t: number) => {
+        const closes = talks.has(t);
+        setTalks((s) => {
+          const out = new Set(s);
+          if (!out.delete(t)) out.add(t);
+          return out;
+        });
+        focusAfter({ id: closes ? `talk-link-t${t}` : `talk-t${t}-box`, block: "nearest", flash: false });
+      },
+      onTake: (r: JudgeRow, rev: ReviewItemDto) => r.draft && o.talk.take(rev, r.draft, `jr-${r.thread}-head`),
+      onKeep: (r: JudgeRow, rev: ReviewItemDto) => o.talk.keep(rev, `jr-${r.thread}-head`),
+    },
     onDecline: (r: { thread: number }, run: number, reason: string) =>
       void decline({ kind: "thread", id: r.thread }, run, reason, `jr-${r.thread}-head`).then((ok) => {
         if (!ok) return;
@@ -1026,6 +1066,7 @@ export function useFix(
     ticks,
     tick: setMany,
     chooseFix: (thread) => pick([thread], "fix"),
+    chooseVerdict: (rev) => pick([replyOf(rev).thread], verdictChoice(replyOf(rev))),
     again: (t, anyway) => acts.current.again(t, anyway),
   };
 }

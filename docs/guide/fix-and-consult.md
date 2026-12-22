@@ -63,6 +63,16 @@ The batch buttons:
 
 Nothing posts from the panel. A reply posts only when you confirm the post, as every draft.
 
+### Ask Claude about a verdict
+
+1. Click "Ask Claude about this" under a judged comment, or press `t` on its row. Write your question or why the verdict is wrong.
+2. Claude reads the code again. The row shows the elapsed time, Log, and Cancel, also when you close the talk or reload the page. You can ask about several comments at the same time.
+3. When Claude proposes a new verdict, the row shows the old and the new verdict and reply. "Use this verdict" replaces the reply draft and sets the choice of the row, for example Fix for Valid. "Keep mine" drops the proposal.
+
+- Nothing changes before your click. Until then, the row leaves the batch buttons and "Apply N edits".
+- "Use this verdict" sets no choice for a new verdict with "Proof not found" or "Needs your decision".
+- When the comment or your reply draft changes while Claude works, the answer stays, but nothing is applied. The row says why.
+
 Other row states:
 
 - "Out of date": the thread got a new message after the verdict. The row leaves the batch buttons and counts in N again.

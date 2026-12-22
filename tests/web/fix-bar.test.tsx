@@ -52,6 +52,7 @@ const OPTIONS: Parameters<typeof useFix>[1] = {
   onConsult: nothing,
   onSession: nothing,
   task: null,
+  talk: { ctx: {} as never, busy: new Set(), take: nothing, keep: nothing },
 };
 
 // step: what the user did. The server renderer takes a state change during the render, so each step runs before the markup.

@@ -184,7 +184,18 @@ export function useReview(
   const items = useMemo(() => withQuestions(reviewItems, explainItems, askItems), [reviewItems, explainItems, askItems]);
   const replyItems = replies.data ?? NO_ITEMS;
   const summary = detail?.run.summary;
-  const tr = useTriage(pr, { meta, items, summary, replyItems, threads: o.threads, announce: o.announce, focusAfter });
+  // useFix comes after useTriage.
+  const onVerdict = useRef((_: ReviewItemDto) => {});
+  const tr = useTriage(pr, {
+    meta,
+    items,
+    summary,
+    replyItems,
+    threads: o.threads,
+    announce: o.announce,
+    focusAfter,
+    onVerdict: (rev) => onVerdict.current(rev),
+  });
   const { triage, ds, qs, groups, list, openDraft, triageCtx, onTriage } = tr;
 
   const onLog = useRef(openLog);
@@ -202,41 +213,6 @@ export function useReview(
   const checked = groups.checked;
   const why = groups.why;
   const explainId = explainRun?.id ?? null;
-
-  // ---------- Fix it (plan r3 UI-FIX) ----------
-  // useConsult comes after useFix, so the Judge comments sheet reads it through these refs.
-  const onConsult = useRef(() => {});
-  const onSession = useRef((_: number) => {});
-  // Screen order (AC-R25), so the finding rows of the panel follow the Drafts list.
-  const inOrder = useMemo(() => [...groups.main, ...groups.fold, ...groups.preexisting, ...groups.hidden], [groups]);
-  const fix = useFix(pr, {
-    meta,
-    hints: o.hints,
-    threads: o.threads,
-    replies: replies.data,
-    findings: inOrder,
-    profile: {
-      id: st.state.profile,
-      name: st.state.name,
-      explain: meta.profiles.find((p) => p.id === st.state.profile)?.explain ?? false,
-    },
-    busy: st.busy,
-    synced: pr.synced,
-    announce: o.announce,
-    focusAfter,
-    onLog: (id) => openLog(null, false, id),
-    slotTaken: st.slotTaken,
-    refused: st.refused,
-    show: o.show,
-    showFindings: tr.showFindings,
-    onConsult: () => onConsult.current(),
-    onSession: (run) => onSession.current(run),
-    task: o.task,
-  });
-  onFix.current = fix.openFinding;
-  const consult = useConsult(pr, { announce: o.announce, openFix: fix.openWith });
-  onConsult.current = () => consult.copy("fix-btn");
-  onSession.current = (run) => consult.session("fix-btn", run);
 
   // ---------- Note suggestions and cites on the draft cards (docs/plans/review-v2/spec.md section 2.7) ----------
   const noteSend = useNoteSend(pr.id);
@@ -270,13 +246,7 @@ export function useReview(
     [o.threads, reveal],
   );
 
-  // ---------- Talks about findings (docs/plans/review-v2/spec.md section 2.1) ----------
-  // items: the findings with an open talk under their card. threads: the threads of posted findings with an open talk under them.
-  const [talkItems, setTalkItems] = useState<ReadonlySet<number>>(() => new Set());
-  // The posted findings with an open talk under their thread (spec.md section 2.21: a general comment can have several).
-  const [talkPosted, setTalkPosted] = useState<ReadonlySet<number>>(() => new Set());
-  const posts = usePosts(pr.id).data;
-  const talkable = useMemo(() => talkThreads(posts), [posts]);
+  // The talks about findings and about verdicts use one context.
   const onBrief = useRef(st.openBrief);
   onBrief.current = st.openBrief;
   const talkCtx = useMemo<TalkCtx>(
@@ -292,6 +262,56 @@ export function useReview(
     }),
     [pr.id, meta, announce, focusAfter, notes, cite],
   );
+
+  // ---------- Fix it (plan r3 UI-FIX) ----------
+  // useConsult comes after useFix, so the Judge comments sheet reads it through these refs.
+  const onConsult = useRef(() => {});
+  const onSession = useRef((_: number) => {});
+  // Screen order (AC-R25), so the finding rows of the panel follow the Drafts list.
+  const inOrder = useMemo(() => [...groups.main, ...groups.fold, ...groups.preexisting, ...groups.hidden], [groups]);
+  const fix = useFix(pr, {
+    meta,
+    hints: o.hints,
+    threads: o.threads,
+    replies: replies.data,
+    findings: inOrder,
+    profile: {
+      id: st.state.profile,
+      name: st.state.name,
+      explain: meta.profiles.find((p) => p.id === st.state.profile)?.explain ?? false,
+    },
+    busy: st.busy,
+    synced: pr.synced,
+    announce: o.announce,
+    focusAfter,
+    onLog: (id) => openLog(null, false, id),
+    slotTaken: st.slotTaken,
+    refused: st.refused,
+    show: o.show,
+    showFindings: tr.showFindings,
+    onConsult: () => onConsult.current(),
+    onSession: (run) => onSession.current(run),
+    task: o.task,
+    talk: {
+      ctx: talkCtx,
+      busy: triage.busy,
+      take: (rev, mine, focus) => onTriage.current.takeRevision(rev, mine, focus),
+      keep: (rev, focus) => onTriage.current.keepMine(rev, focus),
+    },
+  });
+  onVerdict.current = fix.chooseVerdict;
+  onFix.current = fix.openFinding;
+  const consult = useConsult(pr, { announce: o.announce, openFix: fix.openWith });
+  onConsult.current = () => consult.copy("fix-btn");
+  onSession.current = (run) => consult.session("fix-btn", run);
+
+  // ---------- Talks about findings (docs/plans/review-v2/spec.md section 2.1) ----------
+  // items: the findings with an open talk under their card. threads: the threads of posted findings with an open talk under them.
+  const [talkItems, setTalkItems] = useState<ReadonlySet<number>>(() => new Set());
+  // The posted findings with an open talk under their thread (spec.md section 2.21: a general comment can have several).
+  const [talkPosted, setTalkPosted] = useState<ReadonlySet<number>>(() => new Set());
+  const posts = usePosts(pr.id).data;
+  const talkable = useMemo(() => talkThreads(posts), [posts]);
   const { openDraft: showDraft } = tr;
   // openDraft opens the fold of the finding and its row. The focus then goes to the box.
   const openTalk = useCallback(

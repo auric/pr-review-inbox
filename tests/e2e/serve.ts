@@ -183,6 +183,7 @@ function setClaude(c: ClaudeScenario) {
     verify: c.verify,
     explain: c.explain,
     discuss: c.discuss,
+    verdict: c.verdict,
     notes: c.notes,
     cites: c.cites,
     // Part 6 (docs/plans/review-v2/spec.md section 6.5): the task runs, the files of an implement step, and the per-call results.

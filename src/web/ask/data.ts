@@ -46,7 +46,7 @@ export function useAddAskDraft(pr: number) {
 // The unsent text of a box by its key: the question of a PR, or the message of a talk (docs/plans/review-v2/spec.md section 2.21).
 // Storage can be absent or blocked. Then the box starts empty and keeps nothing.
 export const askDraftKey = (pr: number) => `rl:ask:${pr}`;
-export const talkDraftKey = (item: number) => `rl:talk:${item}`;
+export const talkDraftKey = (item: string) => `rl:talk:${item}`;
 export function loadDraft(key: string): string {
   try {
     return localStorage.getItem(key) ?? "";

@@ -203,6 +203,8 @@ export type ClaudeScenario = {
   verify?: unknown;
   explain?: unknown;
   discuss?: unknown;
+  // The result of a talk about a verdict (docs/plans/review-v2/verdict-talk.md).
+  verdict?: unknown;
   // docs/plans/review-v2/spec.md section 2.9: the notes and the first cites of the echo reply result.
   notes?: unknown;
   cites?: unknown;

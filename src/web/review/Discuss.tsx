@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Discuss a finding or a question (docs/plans/review-v2/spec.md sections 2.1 and 2.20): the talk under a draft card or under the thread
-// of a posted finding, and the new text of a changed item. Each message is one run in a slot of the run pool. Nothing posts.
+// of a posted finding, and the new text of a changed item. Also the talk about a verdict in Judge comments (verdict-talk.md section 4.1).
+// Each message is one run in a slot of the run pool. Nothing posts.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -26,33 +27,44 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { DISCUSS_FULL, type DiscussTurnDto, type ItemConflict, type MetaDto, type ReviewItemDto } from "../../shared/dto";
+import {
+  DISCUSS_FULL,
+  DISCUSS_OVERTAKEN,
+  type DiscussTurnDto,
+  type ItemConflict,
+  type MetaDto,
+  type ReviewItemDto,
+} from "../../shared/dto";
+import { proofState } from "../../shared/outcome";
 import { type DiscussVerdict, MAX_QUESTION } from "../../shared/review";
 import { api } from "../api";
 import { BoxCap, useBoxCap } from "../ask/BoxCap";
 import { loadDraft, saveDraft, talkDraftKey } from "../ask/data";
+import { ProofLine } from "../fix/Judged";
 import { Text } from "../pr/Thread";
 import { mdSnippet } from "../pr/threads";
 import { ApiError, read } from "../shell/data";
 import { failText } from "../shell/model";
 import { useNow } from "../shell/Sidebar";
 import { AiAvatar, Inline } from "./Drafts";
-import { started, useCancelRun, useRun, useStart } from "./data";
+import { replyKey, started, useCancelRun, useRun, useStart } from "./data";
 import {
   askedText,
   outcomeLines,
   pendingTurn,
   refusedLine,
   revisionParts,
+  SUBJECT,
   startedText,
   type TalkThread,
   talkHint,
   talkLeft,
+  talkName,
   turnAgain,
   turnView,
   turnWaitsText,
 } from "./discuss-model";
-import { draftTitle } from "./model";
+import { draftTitle, replyOf } from "./model";
 import { Cites, DiffText, type ReplyCtx, Suggestions } from "./ReplyDraft";
 import { RunStatus } from "./RunLine";
 import { useSlots } from "./useSlots";
@@ -66,15 +78,16 @@ const PLACEHOLDER = "Ask why, push back, or add context";
 const param = (id: number) => ({ param: { id: String(id) } });
 
 // live.ts refreshes ['pr', pr] keys when a run of the PR starts or ends.
-export const talkKey = (pr: number, item: number) => ["pr", pr, "discuss", item] as const;
+// name: talkName of the item.
+export const talkKey = (pr: number, name: string) => ["pr", pr, "discuss", name] as const;
 
-const useTurns = (pr: number, item: number) =>
+const useTurns = (pr: number, it: ReviewItemDto) =>
   useQuery({
-    queryKey: talkKey(pr, item),
-    queryFn: async () => read<DiscussTurnDto[]>(await api.api.items[":id"].discuss.$get(param(item))),
+    queryKey: talkKey(pr, talkName(it)),
+    queryFn: async () => read<DiscussTurnDto[]>(await api.api.items[":id"].discuss.$get(param(it.id))),
   });
 
-// The 409 of a start whose finding changed on another page. item: the finding as the server has it.
+// The 409 of a start whose item changed on another page. item: the item as the server has it.
 class ItemChanged extends Error {
   constructor(
     readonly item: ReviewItemDto,
@@ -85,20 +98,20 @@ class ItemChanged extends Error {
 }
 
 // POST /api/items/:id/discuss. 202 starts a run, 200 gives the running run of the same message. The new turn shows at once.
-function useStartTalk(pr: number, item: number) {
+function useStartTalk(pr: number, it: ReviewItemDto) {
   const qc = useQueryClient();
   return useStart(pr, async ({ message, revision }: { message: string; revision: number }) => {
-    const res = await api.api.items[":id"].discuss.$post({ ...param(item), json: { message, revision } });
+    const res = await api.api.items[":id"].discuss.$post({ ...param(it.id), json: { message, revision } });
     if (res.status === 409) {
       const body = (await res
         .clone()
         .json()
         .catch(() => null)) as Partial<ItemConflict> | null;
-      if (body?.item) throw new ItemChanged(body.item, body.error ?? "The finding changed on another page. Check it again.");
+      if (body?.item) throw new ItemChanged(body.item, body.error ?? `The ${SUBJECT[it.kind]} changed on another page. Check it again.`);
     }
     const r = await started(res);
     if ("run" in r)
-      qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, item), (old) => [
+      qc.setQueryData<DiscussTurnDto[]>(talkKey(pr, talkName(it)), (old) => [
         ...(old ?? []).filter((t) => t.run !== r.run.id),
         pendingTurn(r.run, message),
       ]);
@@ -119,16 +132,16 @@ export type TalkCtx = {
   cite: ReplyCtx["cite"];
 };
 
-// The link on a finding card (key t). It opens and closes the talk under the card.
+// The link on a finding card or on a row of Judge comments (key t). It opens and closes the talk below it.
 export function TalkLink({ it, open, runner, onClick }: { it: ReviewItemDto; open: boolean; runner: string; onClick: () => void }) {
   return (
     <button
-      id={`talk-link-${it.id}`}
+      id={`talk-link-${talkName(it)}`}
       type="button"
       title="Key: t"
       aria-keyshortcuts="t"
       aria-expanded={open}
-      aria-controls={open ? `talk-${it.id}` : undefined}
+      aria-controls={open ? `talk-${talkName(it)}` : undefined}
       className="rl-hit ml-1 inline-flex cursor-pointer items-center gap-1 rounded text-sm font-medium text-pen hover:underline"
       onClick={onClick}
     >
@@ -156,22 +169,27 @@ function Started({ at }: { at: number }) {
 
 // The talk of one finding or question: its turns oldest first, then one box with one primary button. posted: the finding is posted, so
 // the talk sits under its thread and an answer can make a reply draft there. onClose: Esc and Close; the caller moves the focus back.
-export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => void; ctx: TalkCtx }) {
+// folded: only the last turn, without the box, so a closed talk never hides a run. children: the proposal of a talk about a verdict.
+export function Talk(props: { it: ReviewItemDto; onClose: () => void; ctx: TalkCtx; folded?: boolean; children?: ReactNode }) {
+  const { it, onClose, ctx, folded = false } = props;
   const { meta } = ctx;
   const runner = meta.runner.short;
   const qc = useQueryClient();
-  const turns = useTurns(ctx.pr, it.id);
+  const turns = useTurns(ctx.pr, it);
   const list = turns.data ?? [];
-  const start = useStartTalk(ctx.pr, it.id);
+  const start = useStartTalk(ctx.pr, it);
   const cancel = useCancelRun();
   // spec.md section 2.21: the unsent text stays in this browser, also after a reload.
-  const draftKey = talkDraftKey(it.id);
+  const name = talkName(it);
+  const draftKey = talkDraftKey(name);
   const [text, setText] = useState(() => loadDraft(draftKey));
   const cap = useBoxCap(text);
   // A start that the server refused. run: the run of the PR, or the oldest run of a full pool.
   const [refused, setRefused] = useState<{ text: string; run: number | null } | null>(null);
-  const id = `talk-${it.id}`;
+  const id = `talk-${name}`;
   const box = `${id}-box`;
+  // The buttons of a turn leave with its state. A folded talk has no box, so the focus goes to its link.
+  const toBox = () => (document.getElementById(box) ?? document.getElementById(`talk-link-${name}`))?.focus();
   const posted = it.status === "posted";
   const full = talkLeft(list) === 0;
   // The box leaves when the talk reaches the cap. Its focus goes to the first control of the cap line.
@@ -184,14 +202,13 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
   // spec.md section 6.26.1: talks on other items and asks run beside this talk. One turn of this talk runs at a time.
   const { note: slot, where } = useSlots(ctx.pr, runner, { kind: "discuss" });
   const busy = list.some((t) => t.status === "running") ? turnWaitsText(runner) : slot;
-  const question = it.kind === "question";
 
   const change = (v: string) => {
     setText(v);
     saveDraft(draftKey, v);
   };
   const send = (message: string) => {
-    document.getElementById(box)?.focus();
+    toBox();
     const m = message.trim();
     if (!m) {
       toast.add({ title: "Type a message first." });
@@ -222,30 +239,32 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
         },
         onError: (e) => {
           if (e instanceof ItemChanged) {
-            void qc.invalidateQueries({ queryKey: ["run", e.item.run] });
+            void qc.invalidateQueries({ queryKey: it.kind === "reply" ? replyKey(ctx.pr) : ["run", e.item.run] });
             toast.add({ title: e.message });
             return;
           }
           // A 409 names its cause in one sentence: the message cap, a missing sync, a running turn, or an item that takes no talk.
           setRefused({ text: e instanceof ApiError && e.status === 409 ? e.message : failText(e), run: null });
-          if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: talkKey(ctx.pr, it.id) });
+          if (e instanceof ApiError && e.status === 409) void qc.invalidateQueries({ queryKey: talkKey(ctx.pr, name) });
         },
       },
     );
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (e.key !== "Escape" || e.defaultPrevented || folded) return;
     // The shell key handler never sees it, so the detail stays.
     e.preventDefault();
     e.stopPropagation();
     onClose();
   };
 
+  if (folded && !list.length && !turns.error && !props.children) return null;
   return (
     <section
       id={id}
-      data-talk={it.id}
-      aria-label={`Talk with ${runner} about this ${question ? "question" : "finding"}`}
+      data-talk={name}
+      data-folded={folded || undefined}
+      aria-label={`Talk with ${runner} about this ${SUBJECT[it.kind]}`}
       className="rl-enter mt-3 grid max-w-[72ch] gap-2 border-l-2 border-rule-strong pl-3"
       onKeyDown={onKeyDown}
     >
@@ -257,16 +276,21 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
         </p>
       ) : (
         list.length > 0 && (
-          <ol className="m-0 list-none p-0">
-            {list.map((t) => (
+          <ol className={cn("m-0 list-none p-0", folded && "[&>li]:border-b-0 [&>li]:pb-0")}>
+            {(folded ? list.slice(-1) : list).map((t) => (
               <Turn
                 key={t.run}
                 t={t}
                 posted={posted}
-                question={question}
+                kind={it.kind}
                 waiting={it.revised?.id}
                 cancelling={cancel.isPending && cancel.variables === t.run}
-                onCancel={() => cancel.mutate(t.run, { onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }) })}
+                onCancel={() =>
+                  cancel.mutate(t.run, {
+                    onSuccess: toBox,
+                    onError: (e) => toast.add({ title: "Cancel failed", description: failText(e) }),
+                  })
+                }
                 onAgain={() => send(t.message)}
                 ctx={ctx}
               />
@@ -274,7 +298,8 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
           </ol>
         )
       )}
-      {full ? (
+      {props.children}
+      {folded ? null : full ? (
         <p data-talk-full className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-2">
           <span>{DISCUSS_FULL}</span>
           {/* The box ID: an opened talk focuses its first control. */}
@@ -292,6 +317,13 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
             e.preventDefault();
             send(text);
           }}
+          // On the whole form: the Judge comments panel runs its own batch on Ctrl+Enter.
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              send(text);
+            }
+          }}
         >
           <Textarea
             id={box}
@@ -307,12 +339,6 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
             className="field-sizing-fixed resize-y bg-pane leading-normal"
             onChange={(e) => change(e.target.value)}
             onPaste={cap.onPaste}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                send(text);
-              }
-            }}
           />
           <BoxCap count={cap.count} cut={cap.cut} />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -353,11 +379,11 @@ export function Talk({ it, onClose, ctx }: { it: ReviewItemDto; onClose: () => v
   );
 }
 
-// One message and its answer. waiting: the revision that the finding card shows now.
+// One message and its answer. waiting: the revision that the card or the row shows now.
 function Turn(props: {
   t: DiscussTurnDto;
   posted: boolean;
-  question: boolean;
+  kind: ReviewItemDto["kind"];
   waiting: number | undefined;
   cancelling: boolean;
   onCancel: () => void;
@@ -366,7 +392,7 @@ function Turn(props: {
 }) {
   const { t, ctx } = props;
   const runner = ctx.meta.runner.short;
-  const v = turnView(t, runner, props.question);
+  const v = turnView(t, runner, props.kind);
   const turnId = `talk-turn-${t.run}`;
   // The buttons of each turn name its message for screen readers.
   const about = `${turnId}-q`;
@@ -444,8 +470,7 @@ function Turn(props: {
         </>
       );
   }
-  const lines =
-    v.kind === "answered" ? outcomeLines(t, { posted: props.posted, waiting: props.waiting, runner, question: props.question }) : [];
+  const lines = v.kind === "answered" ? outcomeLines(t, { posted: props.posted, waiting: props.waiting, runner, kind: props.kind }) : [];
   return (
     <li id={turnId} data-turn={t.run} tabIndex={-1} className="rl-enter grid grid-cols-[minmax(0,1fr)] gap-1.5 border-b py-2.5 first:pt-0">
       <p className="m-0 flex gap-2">
@@ -531,18 +556,21 @@ export function ThreadTalk({ item, run, onClose, ctx }: { item: number; run: num
 }
 
 // spec.md sections 2.1 and 2.20: the new text of a changed finding or question as a word diff against the current text, with Use the
-// new text and Keep mine.
+// new text and Keep mine. For a reply draft, the new verdict of a talk with its reply. over: a new message ended its wait, so it has no buttons.
 export function FindingRevision(props: {
   it: ReviewItemDto;
   rev: ReviewItemDto;
   busy: boolean;
   runner: string;
+  over?: boolean;
   onTake: () => void;
   onKeep: () => void;
 }) {
   const id = useId();
   const parts = revisionParts(props.it, props.rev);
-  const what = props.it.kind === "question" ? "question" : "finding";
+  const what = SUBJECT[props.it.kind];
+  const verdict = props.it.kind === "reply";
+  const proof = verdict ? replyOf(props.rev).proof : null;
   return (
     <section
       aria-labelledby={`${id}-t`}
@@ -551,11 +579,15 @@ export function FindingRevision(props: {
     >
       <p id={`${id}-t`} className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm font-semibold">
         <PenLine aria-hidden className="size-[13px] shrink-0 text-pen" />
-        {what === "question" ? `${props.runner} reworded this question` : `${props.runner} changed this point`}
+        {verdict
+          ? `${props.runner} proposes a new ${parts.severity ? "verdict" : "reply"}`
+          : what === "question"
+            ? `${props.runner} reworded this question`
+            : `${props.runner} changed this point`}
       </p>
       {parts.severity && (
         <p data-diff-severity className="m-0 mt-1 text-sm">
-          <span className="font-semibold">Severity:</span> <DiffText parts={parts.severity} />
+          <span className="font-semibold">{verdict ? "Verdict" : "Severity"}:</span> <DiffText parts={parts.severity} />
         </p>
       )}
       {parts.title && (
@@ -564,26 +596,38 @@ export function FindingRevision(props: {
         </p>
       )}
       <p data-diff className="m-0 mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {verdict && <span className="font-semibold">Reply: </span>}
         <DiffText parts={parts.body} />
       </p>
+      {proof && (
+        <p className="m-0 mt-1 text-xs text-muted-foreground">
+          <ProofLine r={{ proof: proofState({ proof }), at: `${proof.path}:${proof.line}` }} />
+        </p>
+      )}
       {parts.why && (
         <p data-diff-why className="m-0 mt-1 text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
           <span className="font-semibold">Why:</span> <DiffText parts={parts.why} />
         </p>
       )}
       <p id={`${id}-d`} className="m-0 mt-1.5 text-xs text-muted-foreground">
-        Struck text leaves your text, underlined text comes in. Use the new text makes it the {what}, not accepted. Keep mine drops it.
+        {props.over
+          ? DISCUSS_OVERTAKEN.message
+          : verdict
+            ? "Use this verdict changes the verdict and the reply draft, and sets the choice of the row. The reply is not accepted yet. Keep mine drops the proposal."
+            : `Struck text leaves your text, underlined text comes in. Use the new text makes it the ${what}, not accepted. Keep mine drops it.`}
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onTake}>
-          <Check aria-hidden data-icon="inline-start" />
-          Use the new text
-        </Button>
-        <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onKeep}>
-          <Undo2 aria-hidden data-icon="inline-start" />
-          Keep mine
-        </Button>
-      </div>
+      {!props.over && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onTake}>
+            <Check aria-hidden data-icon="inline-start" />
+            {verdict ? "Use this verdict" : "Use the new text"}
+          </Button>
+          <Button size="sm" variant="outline" disabled={props.busy} aria-describedby={`${id}-d`} onClick={props.onKeep}>
+            <Undo2 aria-hidden data-icon="inline-start" />
+            Keep mine
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

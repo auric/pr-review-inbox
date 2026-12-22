@@ -25,7 +25,7 @@ import {
   sharesPr,
   type Volume,
 } from "../../shared/dto";
-import { plural, shortHash, touchedDraft, undecidedGone } from "../../shared/outcome";
+import { fromTalk, plural, shortHash, touchedDraft, undecidedGone } from "../../shared/outcome";
 import {
   type Anchor,
   type AnchoredFinding,
@@ -692,10 +692,10 @@ export const EVIDENCE: Record<AnchoredFinding["evidenceStatus"], string> = {
   reproduced: "Reproduced",
   unverified: "Unverified",
 };
-// The words before the reason of a reply draft. docs/plans/thread-outcome.md section 9: an answer draft shows its quote check. A talk draft
-// and a fix-run note have no evidence status of their own.
-export function evidenceLead(p: Pick<ReplyPayload, "origin" | "quote" | "evidenceStatus">): string {
-  if (p.origin === "nofix" || p.origin === "discuss") return "";
+// The words before the reason of a reply draft. docs/plans/thread-outcome.md section 9: an answer draft shows its quote check. A fix-run
+// note and the draft of a talk about a finding have no evidence status of their own.
+export function evidenceLead(p: Pick<ReplyPayload, "origin" | "quote" | "evidenceStatus" | "judgement" | "verdict">): string {
+  if (p.origin === "nofix" || (p.origin === "discuss" && !fromTalk(p))) return "";
   if (p.origin !== "review") return `${EVIDENCE[p.evidenceStatus]}. `;
   if (!p.quote) return "The app did not check the quote. ";
   const { found, messages } = p.quote;
