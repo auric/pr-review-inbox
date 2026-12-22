@@ -739,6 +739,9 @@ describe("the entry and screen 1", () => {
     expect(html).toContain('aria-label="Judge comments, 2 comments without a current verdict"');
     expect(html).toContain('aria-keyshortcuts="Shift+F"');
     expect(html).not.toContain(">Fix<");
+    // The outline is the default. The main button of the pull request fills it (pr/lead.ts).
+    expect(html).not.toContain("bg-primary");
+    expect(renderToStaticMarkup(<JudgeButton count={2} variant="default" />)).toContain("bg-primary");
   });
 
   test("criterion 11: with the session opt-in off, Judge with offers only the app run", () => {

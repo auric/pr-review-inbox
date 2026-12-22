@@ -4,7 +4,7 @@ This page covers three ways to work with Claude on a pull request: Judge comment
 
 ## Judge comments and Fix it
 
-On your own pull request, "Judge comments · N" in the header checks the reviewer comments against the code. N counts the reviewer comments without a current verdict. Claude never runs in your clone. Each run is read-only.
+On your own pull request, "Judge comments · N" in the header checks the reviewer comments against the code. N counts the reviewer comments without a current verdict. It is the [main button](reviews.md#the-main-button) when no draft waits for you. Claude never runs in your clone. Each run is read-only.
 
 1. Press `F`, or click "Judge comments". The sheet lists the groups "Reviewer comments", "Your own threads", and "Findings".
 2. Check the ticks. Reviewer comments without a current verdict start ticked. One run judges at most 25 comments, so the rows after 25 start unticked.

@@ -44,6 +44,7 @@ import { createHints, SharedHint } from "../shell/Hint";
 import { useMinute } from "../shell/ListPane";
 import { ArchiveNotice, Calm } from "../states";
 import { Header, Strip, webLink } from "./Header";
+import { leadAttrs, leadOf } from "./lead";
 import { Notes } from "./Notes";
 import { ReadRepos } from "./ReadRepos";
 import type { ReplyTarget } from "./ReplyComposer";
@@ -411,6 +412,21 @@ export function PrDetail({
     onPosted: (rows) => rows[0] && focusAfter({ id: `p-${rows[0].id}`, block: "nearest", flash: false }),
   });
 
+  // The main button (docs/plans/ui-polish-design.md section 3). An open confirm has the one filled button.
+  const lead = leadOf({
+    open: review.open,
+    posts: bar.count,
+    reviewing: review.reviewing,
+    own: role === "AUTHOR",
+    edits: review.fix.ready,
+    need: review.fix.need,
+    rereview: review.rereview,
+  });
+  const filled = !bar.confirm;
+  const postAt = leadAttrs("post", lead, filled);
+  const fixPart = review.fix.bar(leadAttrs("apply", lead, filled));
+  const postPart = bar.part(lead === "post", postAt);
+
   // ---------- URL state (plan pr-view-v4 section 5) ----------
   const routeRef = useRef(onRoute);
   routeRef.current = onRoute;
@@ -730,7 +746,7 @@ export function PrDetail({
                 now={now}
                 threads={threads.length}
                 open={sum.unresolved}
-                drafts={review.draftCount}
+                drafts={lead === "check" ? 0 : review.draftCount}
                 files={files}
                 answering={answering && !askOpen}
                 onYour={nextYour}
@@ -751,7 +767,8 @@ export function PrDetail({
           onTaskIds={onTaskIds}
           announce={announce}
           consult={review.consult}
-          action={review.action}
+          action={review.action(lead, filled, lead === "post" && bar.button(postAt))}
+          onReview={lead === "review" ? null : review.api.brief}
           replies={review.replies}
           links={data ? <ReadRepos pr={pr} read={data.read ?? []} /> : null}
           slot={
@@ -847,13 +864,13 @@ export function PrDetail({
           )}
         </div>
         {/* Plan pr-view-v4 2.11: one bar at the bottom of the pane for the fix run and the post. The post confirm opens in it. */}
-        {data && (review.fix.bar || bar.part || bar.confirm) && (
+        {data && (fixPart || postPart || bar.confirm) && (
           <div data-postbar className="sticky bottom-0 z-[2] border-t border-rule-strong bg-pane px-6 text-sm max-[759px]:px-4">
-            {(review.fix.bar || bar.part) && (
+            {(fixPart || postPart) && (
               // A wide pane keeps the parts in one row, with a rule between them. A narrow pane wraps them without the rule.
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 @min-[800px]/detail:[&>*+*]:border-l @min-[800px]/detail:[&>*+*]:pl-4">
-                {review.fix.bar}
-                {bar.part}
+                {fixPart}
+                {postPart}
               </div>
             )}
             {bar.confirm}

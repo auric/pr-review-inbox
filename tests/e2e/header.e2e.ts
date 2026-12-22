@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Ihor Lifanov
 
 // Detail header (Group 1a, plan pr-view-v4 2.1 and 2.2): the sticky action bar, the key, author, branch, and task links, the plain
-// run buttons, the More menu, and the Ask button. Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake
+// run buttons, the main button (ui-polish-design.md section 3), the More menu, and the Ask button. Runs against serve.ts only: the fake Bitbucket, a temp git remote, and the fake
 // Claude Code CLI.
 import { test as base, expect, type Page } from "@playwright/test";
-import { APP_PORT, control, cssColor, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, motion, openApp, type Scenario } from "./control";
+import { APP_PORT, control, cssColor, E2E_TOKEN, FAKE_URL, JIRA_ISSUE, motion, openApp, posts, type Scenario } from "./control";
 
 const APP = `http://127.0.0.1:${APP_PORT}`;
 // A run passes the git workspace, the fake CLI, and the validator.
@@ -342,16 +342,18 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   await page.setViewportSize({ width: 800, height: 800 });
   await expect(replies).toHaveText(/^Replies$/, { useInnerText: true });
   await expect(page.locator("#ask-btn")).toHaveText("Ask");
-  // The one pane layout moves Ask, Explain, and Draft replies into More, so Review and More stay on one row.
+  // The one pane layout moves Ask, Explain, and Draft replies into More. The two reply drafts lead, so Review moves there too, and the
+  // main button and More stay on one row.
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(A);
-  await expect(page.locator("#ask-btn, #explain-btn, #replies-btn")).toHaveCount(0);
-  // A reviewer PR: Approve and Needs work stay in the bar with Review and More.
+  await expect(page.locator("#ask-btn, #explain-btn, #replies-btn, #review-btn")).toHaveCount(0);
+  await expect(page.locator("[data-pr-primary]")).toHaveAccessibleName("Check 2 drafts");
+  // A reviewer PR: Approve and Needs work stay in the bar with the main button and More.
   await expect(page.locator("[data-actionbar] [data-review]")).toHaveCount(2);
   expect(await barRows(page)).toBe(1);
   await page.locator("#more-btn").click();
   const moved = page.getByRole("menu").locator("[data-moved]");
-  await expect(moved).toHaveText(["Ask Claudeq", "Explain this PRw", "Draft replies"]);
+  await expect(moved).toHaveText(["Reviewr", "Ask Claudeq", "Explain this PRw", "Draft replies"]);
   await page.getByRole("menu").getByRole("menuitem", { name: "Ask Claude" }).click();
   await expect(page.locator("#ask-q")).toBeFocused();
   // Esc closes Ask. The focus goes back to More, the place of the Ask action.
@@ -370,11 +372,89 @@ test("Review and Draft replies are plain buttons; a zero count explains itself; 
   await expect(copy).not.toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("menu").getByRole("menuitem", { name: /Paste/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  // Your own PR adds Fix. The one pane layout still keeps the action bar on one row.
+  // Two reviewer comments have no verdict, so Judge comments leads. The one pane layout still keeps the action bar on one row.
+  await expect(page.locator("[data-pr-primary]")).toHaveAttribute("id", "fix-btn");
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(page.locator("section[aria-label='Details'] h1")).toHaveText(D);
   expect(await barRows(page)).toBe(1);
   await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("one main button follows the state: Review, Check N drafts, then Post; Post in the header only opens the confirm", async ({
+  page,
+}) => {
+  await connect(page, A);
+  const lead = page.locator("[data-pr-primary]");
+  const fill = await cssColor(page, "--primary");
+  await expect(lead).toHaveCount(1);
+  await expect(lead).toHaveAttribute("id", "review-btn");
+  await expect(lead).toHaveCSS("background-color", fill);
+
+  await page.keyboard.press("Shift+R");
+  await page.getByLabel("Your note").press("Control+Enter");
+  await expect(page.locator("[data-run-kind='review']")).toHaveAttribute("data-run-state", "done", { timeout: RUN_MS });
+  // Two findings and one question wait. The nit in the More fold does not count. Review stays as an outline button.
+  await expect(lead).toHaveCount(1);
+  await expect(lead).toHaveAttribute("id", "check-btn");
+  await expect(lead).toHaveAccessibleName("Check 3 drafts");
+  await expect(page.locator("#review-btn")).not.toHaveCSS("background-color", fill);
+  await expect(page.locator("#post-btn")).toHaveCount(0);
+  // The title of the stuck bar keeps some room beside the buttons. The log gives the width for ui-polish-design.md section 12.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await pane(page).evaluate((e) => e.scrollTo(0, e.scrollHeight));
+  await expect(bar(page)).toHaveAttribute("data-stuck");
+  console.log(
+    `Stuck title at 1440 px: ${(await bar(page).locator("p").boundingBox())?.width} px of ${(await bar(page).boundingBox())?.width}`,
+  );
+
+  // The button and key 2 go to the first draft. The button counts down with each decision.
+  await lead.click();
+  const drafts = page.locator("[data-draft]");
+  await expect(drafts.first()).toBeFocused();
+  await page.keyboard.press("a");
+  await expect(drafts.nth(1)).toBeFocused();
+  await expect(lead).toHaveAccessibleName("Check 2 drafts");
+  // While a draft waits, Post is an outline button in the bottom bar.
+  await expect(page.locator("[data-postbar] #post-btn")).toHaveCount(1);
+  await expect(page.locator("#post-btn")).toHaveCount(1);
+  await expect(page.locator("#post-btn")).not.toHaveCSS("background-color", fill);
+  await page.keyboard.press("d");
+  await expect(page.locator("[data-draft-question]")).toBeFocused();
+  await expect(lead).toHaveAccessibleName("Check 1 draft");
+  await page.keyboard.press("d");
+
+  // No draft waits, so Post leads. The bar keeps its text and has no second Post button.
+  await expect(lead).toHaveCount(1);
+  await expect(lead).toHaveAttribute("id", "post-btn");
+  await expect(lead).toHaveAccessibleName("Post to Bitbucket");
+  await expect(bar(page).locator("#post-btn")).toHaveCount(1);
+  await expect(page.locator("#post-btn")).toHaveCount(1);
+  await expect(page.locator("[data-post-part]")).toContainText("Ready to post: 1 inline comment");
+
+  // A click only opens the confirm. Then its Post is the filled button. Esc gives the focus back.
+  await lead.click();
+  const box = page.getByRole("dialog", { name: "Post 1 inline comment to PROJ1/sample-repo-2 #1001?" });
+  const post = box.getByRole("button", { name: "Post", exact: true });
+  await expect(post).toBeFocused();
+  await expect(post).toHaveCSS("background-color", fill);
+  await expect(lead).toHaveCount(1);
+  await expect(lead).not.toHaveCSS("background-color", fill);
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(page.locator("#post-btn")).toBeFocused();
+  expect(await posts()).toEqual([]);
+
+  // The one pane layout: Review is in More. The brief gives the focus back to More.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.locator("#review-btn")).toHaveCount(0);
+  await expect(lead).toHaveAccessibleName("Post to Bitbucket");
+  expect(await barRows(page)).toBe(1);
+  await page.locator("#more-btn").click();
+  await page.getByRole("menu").locator("[data-moved='review']").click();
+  await expect(page.getByLabel("Your note")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#brief")).toHaveCount(0);
+  await expect(page.locator("#more-btn")).toBeFocused();
 });
 
 // The rows of the visible action bar buttons, by their top edge.

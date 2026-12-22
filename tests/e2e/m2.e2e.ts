@@ -102,13 +102,15 @@ test("a brief with a note and a profile; drafts, summary, and the subagent tree;
   // docs/plans/ui-polish-design.md section 1: the Drafts come right after the review, before the Description. They hold the findings, then
   // the question.
   // docs/plans/review-v2/spec.md section 1.4: the Balanced volume keeps the nit in the closed More fold between them.
-  // Only the first untriaged row starts open. The ledger names the open drafts in plain words. The status strip counts all four.
+  // Only the first untriaged row starts open. The ledger names the open drafts in plain words. The main button counts the drafts that
+  // wait for a decision, without the fold, and the status strip leaves its own count out meanwhile.
   const section = page.locator("#s-drafts");
   const heads = section.locator("[data-row-head]");
   await expect(page.locator("#s-review + #s-drafts ~ #s-overview ~ #s-threads")).toHaveCount(1);
   await expect(section.locator("h2")).toHaveText("Drafts");
   await expect(section.locator("[data-drafts-ledger]")).toHaveText("1 blocker · 1 minor · 1 more · 1 question");
-  await expect(page.getByRole("navigation", { name: "Pull request summary" }).getByRole("button", { name: "4 drafts" })).toBeVisible();
+  await expect(page.locator("#check-btn")).toHaveText("Check 3 drafts");
+  await expect(page.getByRole("navigation", { name: "Pull request summary" }).getByRole("button", { name: /drafts?$/ })).toHaveCount(0);
   await expect(heads).toHaveCount(4);
   await expect(heads.nth(0)).toContainText("Blocker");
   await expect(heads.nth(0)).toContainText("src/cache/flush.ts:3");

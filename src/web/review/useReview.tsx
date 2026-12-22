@@ -4,6 +4,7 @@
 // The review half of the detail (plan v3 WP11, replies.md WP18, pr-view-v4 2.6): buttons, brief, run record, drafts, questions,
 // reply drafts, and run log for one PR.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from "../../shared/dto";
@@ -13,11 +14,12 @@ import type { Card } from "../diff/model";
 import { type FixUi, useFix } from "../fix/FixBar";
 import type { Layer } from "../keys";
 import { useMeta } from "../meta";
+import { type Lead, leadAttrs } from "../pr/lead";
 import { putNote, useNoteSend } from "../pr/Notes";
 import type { ThreadTalkEntry } from "../pr/Thread";
 import { ordered, type ThreadModel } from "../pr/threads";
 import { usePosts } from "../publish/data";
-import type { Hints } from "../shell/Hint";
+import { Hint, type Hints } from "../shell/Hint";
 import { failText, prKey } from "../shell/model";
 import { BriefComposer, ReviewButton } from "./Brief";
 import { Talk, type TalkCtx, TalkMenu, ThreadTalk } from "./Discuss";
@@ -25,7 +27,7 @@ import { type DraftCtx, Drafts } from "./Drafts";
 import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
-import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
+import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, undecided, withQuestions } from "./model";
 import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
@@ -68,7 +70,12 @@ export type ReviewApi = {
 };
 
 export type ReviewUi = {
-  action: ReactNode;
+  // The run buttons and the main button (pr/lead.ts). filled: leadAttrs. post: the Post button while it leads.
+  action: (lead: Lead, filled: boolean, post: ReactNode) => ReactNode;
+  // The drafts that wait for a decision, for the lead. rereview: the server takes a re-review. reviewing: a review runs or starts.
+  open: number;
+  rereview: boolean;
+  reviewing: boolean;
   // Draft replies for the More menu of a narrow layout, where the action bar leaves out its button. null: the PR has no thread.
   replies: RepliesMenu | null;
   brief: ReactNode;
@@ -96,7 +103,7 @@ export type ReviewUi = {
   // check step, so each draft card shows its check chip. why: uncheckedWhy of the run.
   diff: { drafts: ReviewItemDto[]; head: string | null; replies: ReadonlyMap<number, ReviewItemDto>; checked: boolean; why: string | null };
   // Plan pr-view-v4 2.11 and 2.12: the fix parts of the bottom bar, the Judge comments sheet and the apply dialog, and the runner prompt.
-  fix: { bar: ReactNode; dialog: ReactNode; sheetOpen: boolean; copyPrompt: FixUi["copyPrompt"] };
+  fix: Pick<FixUi, "bar" | "need" | "ready" | "dialog" | "sheetOpen" | "copyPrompt">;
   // docs/plans/session-consult.md parts A to C: the More menu items, the Judge comments footer link, the session run row, and their dialogs.
   consult: ConsultUi;
 };
@@ -422,10 +429,15 @@ export function useReview(
     brief: () => st.openBrief(),
     drafts() {
       // prototype/v3 goDrafts: the first row of the Drafts section that is not discarded. A fold draft counts only when no other row exists.
-      // The reply drafts come next, in screen order. A press in the Drafts section goes on to them.
+      // The reply drafts come next, in screen order. A press in the Drafts section goes on to them. While a draft waits for a decision,
+      // only such drafts count, so the key and "Check N drafts" go to one of the N.
+      const inReview = !!document.activeElement?.closest("#s-drafts");
+      const waits = replyRows.find((r) => undecided(r.it));
+      const next = list.find(undecided);
+      if (waits && (inReview || !next)) return goReply(waits.thread, waits.it.id);
+      if (next) return openDraft(next.id);
       const first = list.find((i) => i.status !== "discarded") ?? list[0] ?? groups.fold[0];
       const reply = replyRows.find((r) => r.it.status !== "discarded") ?? replyRows[0];
-      const inReview = !!document.activeElement?.closest("#s-drafts");
       if (reply && (inReview || !first)) goReply(reply.thread, reply.it.id);
       else if (first) openDraft(first.id);
       else toast.add({ title: `No drafts. Press r to start a review with ${meta.runner.name}.` });
@@ -482,6 +494,7 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
+  const open = list.filter(undecided).length + replyRows.filter((r) => undecided(r.it)).length;
   const loaded =
     runsSettled && (!latest || run.isError || (run.data?.run.id === latest.id && (run.isFetchedAfterMount || !run.isFetching)));
   const firstDraft = loaded ? ([...list, ...groups.fold].find((i) => i.status !== "discarded")?.id ?? null) : undefined;
@@ -506,20 +519,34 @@ export function useReview(
   );
   return {
     replies: turns.length ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
-    action: (
+    action: (lead, filled, post) => (
       <ReviewButton
         state={st.state}
         meta={meta}
+        at={leadAttrs("review", lead, filled)}
         extra={
           <>
-            {"since" in rr && <RereviewButton since={rr.since} busy={st.rereviewPending} onClick={st.rereview} />}
+            {"since" in rr && (
+              <RereviewButton since={rr.since} busy={st.rereviewPending} at={leadAttrs("rereview", lead, filled)} onClick={st.rereview} />
+            )}
             <DraftRepliesButton turns={turns} need={need.length} onRun={() => st.draftReplies(need, true)} />
-            {fix.button}
+            {fix.button(leadAttrs("judge", lead, filled))}
+            {lead === "check" && (
+              <Hint label="Go to the first draft that waits for your decision. Key: 2">
+                <Button id="check-btn" size="sm" {...leadAttrs("check", lead, filled)} aria-keyshortcuts="2" onClick={api.drafts}>
+                  Check {open} <span className="@max-[520px]/detail:sr-only">{open === 1 ? "draft" : "drafts"}</span>
+                </Button>
+              </Hint>
+            )}
+            {post}
           </>
         }
         onOpen={() => st.openBrief()}
       />
     ),
+    open,
+    rereview: "since" in rr,
+    reviewing: st.starting || !!prRuns?.some((r) => r.kind === "review" && r.status === "running"),
     // Plan r3 Feature C: every run kind reads the fetched task text. While the brief is closed, its task row shows here.
     brief: st.composer ? (
       st.brief.data ? (
@@ -593,7 +620,7 @@ export function useReview(
     ),
     api,
     diff: forDiff,
-    fix: { bar: fix.bar, dialog: fix.dialog, sheetOpen: fix.sheetOpen, copyPrompt: fix.copyPrompt },
+    fix,
     consult,
   };
 }

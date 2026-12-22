@@ -59,8 +59,10 @@ import {
   type Volume,
 } from "../../shared/dto";
 import { api } from "../api";
+import { useNarrow } from "../lib/media";
 import { formatRoute } from "../lib/route";
 import { useSkills } from "../meta";
+import type { LeadAttrs } from "../pr/lead";
 import { ApiError, read, useSettings } from "../shell/data";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
@@ -114,8 +116,10 @@ const icon = "size-[15px] shrink-0";
 
 // The parts are items of the action bar (Header.tsx). extra: buttons before the Review button, such as Draft replies (WP18).
 // onOpen: opens the brief, as the r key does. The brief holds the profile pick (plan pr-view-v4 2.2).
-export function ReviewButton(props: { state: BriefState; meta: MetaDto; extra?: ReactNode; onOpen: () => void }) {
+// A narrow layout shows Review only as the main button. Else More has it (Header.tsx MoreMenu).
+export function ReviewButton(props: { state: BriefState; meta: MetaDto; at: LeadAttrs; extra?: ReactNode; onOpen: () => void }) {
   const note = runnerNote(props.meta);
+  const moved = useNarrow() && !props.at["data-pr-primary"];
   return (
     <>
       {note && (
@@ -128,17 +132,20 @@ export function ReviewButton(props: { state: BriefState; meta: MetaDto; extra?: 
         </Hint>
       )}
       {props.extra}
-      <Hint label={props.state.hint}>
-        <Button
-          id="review-btn"
-          size="sm"
-          aria-keyshortcuts="r"
-          aria-describedby={note ? "review-note" : undefined}
-          onClick={() => props.onOpen()}
-        >
-          Review
-        </Button>
-      </Hint>
+      {!moved && (
+        <Hint label={props.state.hint}>
+          <Button
+            id="review-btn"
+            size="sm"
+            {...props.at}
+            aria-keyshortcuts="r"
+            aria-describedby={note ? "review-note" : undefined}
+            onClick={() => props.onOpen()}
+          >
+            Review
+          </Button>
+        </Hint>
+      )}
     </>
   );
 }

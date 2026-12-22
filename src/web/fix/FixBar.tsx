@@ -17,6 +17,7 @@ import type { FixCommitDto, FixDto, MetaDto, PrRow, ReviewItemDto, RunConflict, 
 import { type Choice, tells } from "../../shared/outcome";
 import { MAX_REPLY_THREADS } from "../../shared/review";
 import { savePicked, useSessions, useStartSession } from "../consult/data";
+import type { LeadAttrs } from "../pr/lead";
 import type { PromptCopy } from "../pr/Thread";
 import type { ThreadModel } from "../pr/threads";
 import { planKey } from "../publish/data";
@@ -73,13 +74,17 @@ const icon = "size-[15px] shrink-0";
 
 export type FixUi = {
   // "Judge comments N" next to Draft replies. false on a pull request of another author.
-  button: ReactNode;
+  button: (at: LeadAttrs) => ReactNode;
+  // The count of that button: the reviewer comments without a current verdict.
+  need: number;
+  // A finished fix run has ticked edits, so the bar has Apply.
+  ready: boolean;
   // The fix card of each thread, keyed by thread ID.
   cards: ReadonlyMap<number, ReactNode>;
   // The fix card of each finding draft, keyed by review item ID.
   findingCards: ReadonlyMap<number, ReactNode>;
-  // The fix parts of the bottom bar, or false.
-  bar: ReactNode;
+  // The fix parts of the bottom bar, or false. at: for the Apply of the newest run.
+  bar: (at: LeadAttrs) => ReactNode;
   // The apply dialog and the Judge comments sheet.
   dialog: ReactNode;
   // The Judge comments sheet is open. It is a layer of the Esc order (keys.ts "judge").
@@ -715,46 +720,49 @@ export function useFix(
         </Button>
       </span>
     ) : null;
-  const bar = author && (judgeBar !== null || runningRun !== null || free.length > 0) && (
-    <>
-      {judgeBar}
-      {runningRun !== null && (
-        <span data-fixbar className={part}>
-          <span className="inline-flex items-center gap-1.5 text-ink-2">
-            <LoaderCircle aria-hidden className={`${icon} animate-spin`} />
-            {reworks ?? `Fix: checking ${points ? plural(points, "point") : "the points"} and proposing edits`}
-          </span>
-          <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => o.onLog(runningRun)}>
-            Log
-          </Button>
-        </span>
-      )}
-      {free.map(({ f, s }, i) => (
-        <span key={f.run.id} data-fixbar className={part}>
-          <span className="inline-flex items-center gap-1.5 text-ink-2">
-            <Wrench aria-hidden className={icon} />
-            {f.run.consult ? "Fix from your session" : "Fix"}: {plural(f.edits.length, "edit")} proposed
-          </span>
-          {s.first && (
-            <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => reviewEdits(s)}>
-              Review edits
+  const bar = (at: LeadAttrs) =>
+    author &&
+    (judgeBar !== null || runningRun !== null || free.length > 0) && (
+      <>
+        {judgeBar}
+        {runningRun !== null && (
+          <span data-fixbar className={part}>
+            <span className="inline-flex items-center gap-1.5 text-ink-2">
+              <LoaderCircle aria-hidden className={`${icon} animate-spin`} />
+              {reworks ?? `Fix: checking ${points ? plural(points, "point") : "the points"} and proposing edits`}
+            </span>
+            <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => o.onLog(runningRun)}>
+              Log
             </Button>
-          )}
-          {i === 0 && folder && <CloneFolder pr={pr.id} path={folder} worktree icons />}
-          <Button
-            id={`fix-apply-${f.run.id}`}
-            size="sm"
-            onClick={() => {
-              focusTo.current = null;
-              setTarget({ run: f.run.id, ...s });
-            }}
-          >
-            {applyText(s.edits.length, s.threads.length, s.findings.length)}
-          </Button>
-        </span>
-      ))}
-    </>
-  );
+          </span>
+        )}
+        {free.map(({ f, s }, i) => (
+          <span key={f.run.id} data-fixbar className={part}>
+            <span className="inline-flex items-center gap-1.5 text-ink-2">
+              <Wrench aria-hidden className={icon} />
+              {f.run.consult ? "Fix from your session" : "Fix"}: {plural(f.edits.length, "edit")} proposed
+            </span>
+            {s.first && (
+              <Button variant="link" size="sm" className="rl-hit h-auto px-0" onClick={() => reviewEdits(s)}>
+                Review edits
+              </Button>
+            )}
+            {i === 0 && folder && <CloneFolder pr={pr.id} path={folder} worktree icons />}
+            <Button
+              id={`fix-apply-${f.run.id}`}
+              size="sm"
+              {...(i === 0 ? at : { variant: "outline" })}
+              onClick={() => {
+                focusTo.current = null;
+                setTarget({ run: f.run.id, ...s });
+              }}
+            >
+              {applyText(s.edits.length, s.threads.length, s.findings.length)}
+            </Button>
+          </span>
+        ))}
+      </>
+    );
 
   const proposeChosen = () => {
     if (start.isPending || o.busy || !batch.propose.length) return;
@@ -966,11 +974,14 @@ export function useFix(
   );
 
   return {
-    button: entry !== "none" && (
-      <Hint label="Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread.">
-        <JudgeButton count={need.size} onClick={() => open()} />
-      </Hint>
-    ),
+    button: (at) =>
+      entry !== "none" && (
+        <Hint label="Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread.">
+          <JudgeButton count={need.size} onClick={() => open()} {...at} />
+        </Hint>
+      ),
+    need: need.size,
+    ready: author && free.length > 0,
     cards,
     findingCards,
     bar,

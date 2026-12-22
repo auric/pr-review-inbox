@@ -4,7 +4,7 @@
 // Approve and Needs work in the PR header (BRIEF section 9 backlog). Runs against serve.ts only: the fake Bitbucket keeps the review
 // status of the token user on PR 1001, and a reset restores it.
 import { expect, type Page, test } from "@playwright/test";
-import { control, E2E_TOKEN, FAKE_URL, openApp, type Scenario } from "./control";
+import { control, cssColor, E2E_TOKEN, FAKE_URL, openApp, type Scenario } from "./control";
 
 // PR 1001 of PROJ1/sample-repo-2: the token user is a reviewer with no status.
 const A = "Batch cache writes in the sync worker";
@@ -47,6 +47,10 @@ test("approve, then needs work, then clear: each click sets the status on Bitbuc
   await shows(true, false);
   await reload();
   await shows(true, false);
+  // The pressed Approve is no filled button, so Review stays the one main button.
+  await page.mouse.move(0, 0);
+  await expect(approve).toHaveCSS("background-color", await cssColor(page, "--secondary"));
+  await expect(page.locator("[data-pr-primary]")).toHaveAttribute("id", "review-btn");
 
   await needs.click();
   await shows(false, true);

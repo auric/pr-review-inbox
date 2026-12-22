@@ -112,8 +112,9 @@ export function TaskChips(props: {
   const now = Date.now();
   const focus = useFocusAfter(chips);
 
-  // The Clear text button while the request runs, then the Fetch button, then focusTo when the chip is gone.
-  const targets = (key: string) => [`${id}-remove-${key}`, `${id}-fetch-${key}`, props.focusTo];
+  // The Clear text button while the request runs, then the Fetch button, then focusTo when the chip is gone. A narrow layout can have
+  // Review in More, so More takes its place (Header.tsx MoreMenu).
+  const targets = (key: string) => [`${id}-remove-${key}`, `${id}-fetch-${key}`, props.focusTo, "more-btn"];
   const run = async (key: string, act: "fetch" | "remove" | "skip") => {
     if (busy.has(key)) return;
     setBusy((b) => new Set(b).add(key));

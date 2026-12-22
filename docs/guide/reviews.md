@@ -23,6 +23,24 @@ The profile picker lists only the review profiles, because Explain has its own p
 
 ![The review brief with the checks and the volume](../screenshots/brief.webp)
 
+## The main button
+
+The header of a pull request has one filled button, the main button. It names your next step. The first line that applies wins:
+
+| State | Main button |
+|---|---|
+| Drafts, questions, or reply drafts wait for your decision | "Check N drafts" (`2`). It goes to the first one. |
+| Accepted drafts can post | "Post to Bitbucket" (`p`). It opens the confirm. |
+| A review runs | None |
+| Your pull request has proposed edits with a tick | "Apply N edits" |
+| Your pull request has reviewer comments without a current verdict | "Judge comments · N" (`F`) |
+| New commits came after your last review | "Review changes since" (`c`) |
+| Everything else | "Review" (`r`) |
+
+- N leaves out the drafts in the folds "More" and "Pre-existing".
+- The other buttons stay in the header as outlines. Approve never becomes the main button.
+- In a narrow page, Ask and Explain show only their icon. With one pane, More holds them, and also Review while another button is the main button.
+
 ## How a review runs
 
 A review has two steps. The run line says "Finding problems…" and then "Checking 9 findings…". A finished review shows the time of each step.

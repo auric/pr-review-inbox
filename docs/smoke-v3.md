@@ -27,9 +27,9 @@ This test checks reviews, triage, posts, replies, and reply drafts against the r
 1. Press Shift+R. Expect the review brief with the focus in "Your note".
 2. Type a short note, for example "Check the error handling first." Keep the profile Review. Press Ctrl+Enter.
 3. Expect "Reviewing…" in the run line, with a count of tool calls that goes up. Press 3. Expect the run log. Each subagent has its own fold. Press Esc.
-4. Wait for the end of the run. Expect the review record with the summary, then the Drafts with a count per severity, both above the Description. Click "How this review ran". If the line shows "Not checked: N", expect one plain line per item in place, and no jump to the run log. Record the items.
+4. Wait for the end of the run. Expect the review record with the summary, then the Drafts with a count per severity, both above the Description. Click "How this review ran". If the line shows "Not checked: N", expect one plain line per item in place, and no jump to the run log. Record the items. Expect "Check N drafts" as the only filled button in the header, and no "N drafts" in the line below it. Click it. Expect the focus on the first draft.
 5. Accept one finding. Expect "Accepted" on it and the focus on the next draft. Discard one finding. Expect "Discarded:" and a Restore button. Edit one finding, change one word, and press Ctrl+Enter. Expect "edited by you" and "Accepted".
-6. Press p. Expect a confirm with the destination and the exact text of each comment. Expect no discarded text in it.
+6. Accept or discard each other draft and question. Expect N of "Check N drafts" to go down, then "Post to Bitbucket" as the filled button in the header and no second Post button in the bottom bar. Click it, then press Esc. Expect no new comment in Bitbucket. Press p. Expect a confirm with the destination and the exact text of each comment. Expect no discarded text in it.
 7. Click Post. Expect "Posted." on each row, with an "Open in Bitbucket" link.
 8. Click each link. Expect the comment in Bitbucket on the same file and line as in the app, with the same text.
 9. Click "Check now". Expect the posted comments as threads in the app, with "Posted from a Claude Code review". Expect no unread mark on them.
@@ -96,7 +96,7 @@ Run steps 1 to 3 right after Preparation, before part A, because they need an em
 8. At a window of 1440 px or wider, drag the splitter on the list edge. Expect the list width to follow, from 280 to 560 px. Focus the splitter and press the arrow keys, then Enter. Expect the default width again. Reload. Expect the width to stay.
 9. Make the window narrower than 1440 px. Expect the sidebar as an icon rail. Click "Expand sidebar". Reload. Expect the full sidebar to stay.
 10. Press z. Expect the sidebar and the list to hide, and "full=1" in the URL. Press Back. Expect three panes. Press z, then Esc. Expect three panes.
-11. Make the window narrower than 760 px. Expect one pane at a time. Open a pull request. Press Back. Expect the list.
+11. Make the window narrower than 760 px. Expect one pane at a time. Open a pull request. Expect one filled button at most, and Review in More when another button is filled. Press Back. Expect the list.
 12. In Bitbucket, resolve an inline thread of the test pull request. In the app, press Check now. Click "Show N resolved" if it shows. Expect "Resolved by you · <time> ago" with a check icon in the thread head. If it shows only "Resolved", record U56 as refuted for 9.4. Open the file of the thread. Expect a dashed one-line card with the same mark. Press Enter on it. Expect the newest message and "Go to thread". Reopen the thread in Bitbucket, then press Check now. Expect no mark.
 
 ## Cleanup

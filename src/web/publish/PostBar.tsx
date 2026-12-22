@@ -3,13 +3,14 @@
 
 // The post part of the bottom bar (prototype/v3 postBar, plan pr-view-v4 2.11): shown while something is accepted. p or the button
 // opens the confirm with the exact text and destination of each comment. The confirm keeps the plan it showed: a change on the
-// server gives 409 and a new plan.
+// server gives 409 and a new plan. While Post is the main button of the pull request, the header has the button (pr/lead.ts).
 import { useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { BlockedDraft, CommentDto, PostDto, PostPlanDto, PrRow } from "../../shared/dto";
+import type { LeadAttrs } from "../pr/lead";
 import { itemsSettled, sendItem, usePrRuns } from "../review/data";
 import { plural, shortHash } from "../review/model";
 import { ApiError } from "../shell/data";
@@ -283,35 +284,43 @@ export function usePostBar(
 
   const api: PostBarApi = { open, close, isOpen: c !== null && !c.posting };
   // Plan pr-view-v4 2.11: the part shares the bottom bar with the fix parts. The confirm takes the place of the part.
+  // One place shows it: the header or the part.
+  const button = (at: LeadAttrs, className?: string) => (
+    <Button id="post-btn" size="sm" title="Key: p" aria-keyshortcuts="p" className={className} {...at} onClick={open}>
+      <Send aria-hidden data-icon="inline-start" />
+      Post <span className="@max-[520px]/detail:sr-only">to {o.forge}</span>
+    </Button>
+  );
   return {
     api,
-    part: !c && (posts.length > 0 || blocked.length > 0) && (
-      <span data-post-part className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-x-3.5 gap-y-2">
-        {/* The counts are a live region, so a change reads out while the bar shows. */}
-        <span role="status" className="contents">
-          {posts.length > 0 && <span>Ready to post: {destText(posts)}</span>}
-          {blocked.length > older.length && (
-            <button type="button" data-blocked-note className={noteBtn} onClick={toBlocked}>
-              {blockedNote(blocked)}
-            </button>
-          )}
+    count: posts.length,
+    button,
+    part: (inHeader: boolean, at: LeadAttrs) =>
+      !c &&
+      (posts.length > 0 || blocked.length > 0) && (
+        <span data-post-part className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-x-3.5 gap-y-2">
+          {/* The counts are a live region, so a change reads out while the bar shows. */}
+          <span role="status" className="contents">
+            {posts.length > 0 && <span>Ready to post: {destText(posts)}</span>}
+            {blocked.length > older.length && (
+              <button type="button" data-blocked-note className={noteBtn} onClick={toBlocked}>
+                {blockedNote(blocked)}
+              </button>
+            )}
+            {older.length > 0 && (
+              <span id="older-note" className="text-ink-2">
+                {olderNote(older)}
+              </span>
+            )}
+          </span>
           {older.length > 0 && (
-            <span id="older-note" className="text-ink-2">
-              {olderNote(older)}
-            </span>
+            <Button size="sm" variant="outline" disabled={discarding} aria-describedby="older-note" onClick={() => void discardOlder()}>
+              Discard
+            </Button>
           )}
+          {!inHeader && button(at, "ml-auto")}
         </span>
-        {older.length > 0 && (
-          <Button size="sm" variant="outline" disabled={discarding} aria-describedby="older-note" onClick={() => void discardOlder()}>
-            Discard
-          </Button>
-        )}
-        <Button id="post-btn" size="sm" title="Key: p" aria-keyshortcuts="p" className="ml-auto" onClick={open}>
-          <Send aria-hidden data-icon="inline-start" />
-          Post to {o.forge}
-        </Button>
-      </span>
-    ),
+      ),
     confirm: c && (
       <Confirm
         id="post-confirm"

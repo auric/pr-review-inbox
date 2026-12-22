@@ -6,6 +6,7 @@ import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type { CommitDto, MetaDto, PrRow, RunConflict, RunDto } from "../../shared/dto";
+import type { LeadAttrs } from "../pr/lead";
 import type { ThreadModel } from "../pr/threads";
 import { Hint } from "../shell/Hint";
 import { failText } from "../shell/model";
@@ -19,14 +20,17 @@ import { useSlots } from "./useSlots";
 type Composer = { kind: "review" } | { kind: "rereview" } | null;
 
 // Plan r2 UI-RR. It shows only when the server takes a re-review (rereviewState).
-export function RereviewButton({ since, busy, onClick }: { since: string; busy: boolean; onClick: () => void }) {
+export function RereviewButton({ since, busy, at, onClick }: { since: string; busy: boolean; at: LeadAttrs; onClick: () => void }) {
   return (
     <Hint label={`Open the review brief for the commits after ${since}. The open drafts carry over and get a new check. Key: c`}>
-      <Button id="rereview-btn" size="sm" variant="outline" disabled={busy} aria-keyshortcuts="c" onClick={onClick}>
-        Review changes since{" "}
-        <code translate="no" className="font-mono">
-          {since}
-        </code>
+      <Button id="rereview-btn" size="sm" {...at} disabled={busy} aria-keyshortcuts="c" onClick={onClick}>
+        Review changes{" "}
+        <span className="@max-[1100px]/detail:sr-only">
+          since{" "}
+          <code translate="no" className="font-mono">
+            {since}
+          </code>
+        </span>
       </Button>
     </Hint>
   );
@@ -111,7 +115,8 @@ export function useStart(
   };
   const closeBrief = () => {
     setComposer(null);
-    focusAfter({ id: "review-btn", block: "nearest", flash: false });
+    // A narrow layout can have Review in More (Header.tsx MoreMenu).
+    focusAfter({ id: document.getElementById("review-btn") ? "review-btn" : "more-btn", block: "nearest", flash: false });
   };
   // Key c, the button, and the list chip. A PR that the chip just opened is still loading, so the check waits for its runs and brief.
   const wantRereview = useRef(false);

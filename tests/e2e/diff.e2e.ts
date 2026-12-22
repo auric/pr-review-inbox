@@ -136,7 +136,10 @@ test("get the code, open flush.ts, cards on their lines, Show in diff and back, 
   // Plan pr-view-v4 2.7: g d also works from a closed row. A question has no line, so g d says why.
   const strip = page.getByRole("navigation", { name: "Pull request summary" });
   const ledger = page.locator("[data-drafts-ledger]");
-  await expect(strip.getByRole("button", { name: "4 drafts" })).toBeVisible();
+  // The main button counts the drafts that wait for a decision, without the More fold. The strip leaves its own count out meanwhile.
+  const check = page.locator("#check-btn");
+  await expect(check).toHaveText("Check 3 drafts");
+  await expect(strip.getByRole("button", { name: /drafts?$/ })).toHaveCount(0);
   await expect(ledger).toHaveText("1 blocker · 1 minor · 1 more · 1 question");
   const minor = drafts(page).nth(1).locator("[data-row-head]");
   await expect(minor).toHaveAttribute("aria-expanded", "false");
@@ -150,10 +153,10 @@ test("get the code, open flush.ts, cards on their lines, Show in diff and back, 
   await page.keyboard.press("d");
   await expect(page.locator("[data-slot=toast-title]", { hasText: "A question has no line in the diff." })).toBeVisible();
   await expect(question).toBeFocused();
-  // d discards the question. The strip and the ledger count only the drafts that are not discarded.
+  // d discards the question. The main button and the ledger count it no more.
   await page.keyboard.press("d");
   await expect(page.locator("[data-draft-question]")).toHaveAccessibleName("Discarded question");
-  await expect(strip.getByRole("button", { name: "3 drafts" })).toBeVisible();
+  await expect(check).toHaveText("Check 2 drafts");
   await expect(ledger).toHaveText("1 blocker · 1 minor · 1 more");
 
   // Show in diff from the inline thread finds the old-side line.

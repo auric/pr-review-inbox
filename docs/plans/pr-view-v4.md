@@ -2,7 +2,7 @@
 
 Status: code complete, 2026-10-15. All packages are done (section 10). The user runs docs/smoke-v3.md part H. Section 12 records the user decisions. Prototype: `prototype/pr-view-v4.html` (open it from disk; the top strip switches scenarios and themes and shows the app URL). Line references point to the code at efd8f8c. The audit screenshots (the app of 2026-10-14 and the prototype) are not in the repo.
 
-Changed on 2026-12-22 by ui-polish-design.md sections 1 and 2: the section order (2.5, 2.7), the place of the ledger and the closed line "How this review ran" (2.6), and the hue rule. Where the two differ, ui-polish-design.md wins.
+Changed on 2026-12-22 by ui-polish-design.md sections 1 to 3: the section order (2.5, 2.7), the place of the ledger and the closed line "How this review ran" (2.6), the hue rule, the one main button of the header (2.2), the drafts count of the strip (2.3), and the place of Post (2.11). Where the two differ, ui-polish-design.md wins.
 
 ## 0. Sources and rules
 
@@ -57,17 +57,18 @@ Scroll order: Header, Action bar (sticky), Status strip, Panel slot (brief or As
 - Rule: every name of a server object opens that object. Exception: "PROJ/repo" opens the PR for now (decision D1).
 
 ### 2.2 Action bar (A1-A5, items 5 and 6)
-- Buttons: Ask (q), Draft replies N, Fix N (own PR only), Review (primary, r), Full width (z, wide layout only), More.
+- Buttons: Ask (q), Draft replies N, Fix N (own PR only), Review (r), Full width (z, wide layout only), More.
+- One main button is filled, and it follows the state: Check N drafts, Post, Apply N edits, Judge comments N, Review changes, or Review. None is filled while a review runs and nothing waits. The state table is in ui-polish-design.md section 3. Approve and Needs work never lead.
 - No split buttons. No profile name in a label.
 - Draft replies shows when the PR has threads. N is the count of threads where it is your turn. With N = 0 the button has no count. A click opens a popover: "No thread waits for your reply. Your message is the newest in each open thread. They wait for the other person." With no open thread: "No open thread. Every thread is resolved, so no reply is due."
 - Fix N shows on an own PR only and is never disabled. N is the count of open, unresolved threads with a live message (BRIEF:69). A click or F opens the Fix list (2.12).
 - Review opens the brief. The brief holds the profile, "Edit <profile>", and the run setup.
 - More: "Open on the server", "Copy the pull request link". On an own PR also "Copy for your session..." (section 9). "Paste the answer..." was removed on 2026-10-20.
 - When the header leaves the view, the bar shows the key and the title, as today.
-- In a pane of 520 px or less: "Draft replies" becomes "Replies", and the stuck title hides. Every button keeps a text label.
+- In a pane of 520 px or less: "Draft replies" becomes "Replies", and the stuck title hides. In a page of less than 1100 px, Ask and Explain show an icon only. Each other button keeps a text label.
 
 ### 2.3 Status strip (S1)
-- One line of jumps: "Your turn in N threads" (turn hue, y), "N new since <visit>" (n), "N open threads", "N drafts" (2), "N files" (g f).
+- One line of jumps: "Your turn in N threads" (turn hue, y), "N new since <visit>" (n), "N open threads", "N drafts" (2), "N files" (g f). "N drafts" hides while the header says "Check N drafts".
 - Each part is a button. No part is plain text, except "No comments yet". Keys show in tooltips and in the help sheet.
 
 ### 2.4 Panel slot (A2, A4, item 5)
@@ -121,6 +122,7 @@ Scroll order: Header, Action bar (sticky), Status strip, Panel slot (brief or As
 
 ### 2.11 Bottom bar (B1)
 - One bar for the fix run and the post. Parts: "Fix: checking N points" or "Fix: N edits proposed" with "Review edits", and "Ready to post: N ..." with "Post to <forge>" (p).
+- While Post leads, its button is in the header, and the bar keeps the text "Ready to post: N ...". The confirm always opens in the bar.
 - The parts share one row. They wrap only when both show in a narrow pane.
 
 ### 2.12 Fix list (item 6, fix-ux Option A)

@@ -5,9 +5,11 @@ Nothing goes to Bitbucket until you click. The app posts your accepted drafts. C
 ## Post drafts
 
 1. Accept or edit each draft (`a`, `e`).
-2. Press `p` to post the accepted items.
+2. Press `p`, or click "Post to Bitbucket", to post the accepted items.
 3. Check the post confirm. It shows the exact text.
 4. Click Post.
+
+"Post to Bitbucket" is in the bottom bar while a draft still waits for your decision. When no draft waits, it is the main button in the header. It only opens the confirm.
 
 What posts:
 

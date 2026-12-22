@@ -22,14 +22,14 @@ import { Conversation, Tell, type TellActs } from "./Tell";
 const icon = "size-[15px] shrink-0";
 
 // Key F opens the sheet. count: the reviewer comments without a current verdict (judge.ts needsVerdict). rest: the props of a tooltip
-// trigger that renders this button.
+// trigger that renders this button, and leadAttrs (pr/lead.ts).
 export function JudgeButton({ count, ...rest }: { count: number } & ComponentProps<typeof Button>) {
   return (
     <Button
+      variant="outline"
       {...rest}
       id="fix-btn"
       size="sm"
-      variant="outline"
       aria-label={`Judge comments, ${plural(count, "comment")} without a current verdict`}
       aria-keyshortcuts="Shift+F"
     >

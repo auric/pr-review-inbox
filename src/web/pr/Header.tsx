@@ -27,6 +27,7 @@ import {
   MessageSquare,
   Minimize2,
   Reply,
+  ScanSearch,
   Star,
 } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -233,8 +234,9 @@ export function BuildLine({ b, className }: { b: BuildDto | null; className?: st
   );
 }
 
-// The actions that a narrow layout moves from the action bar into More, so Review and More stay on one row.
-type Moved = { runner: string; onAsk: () => void; onExplain: () => void; replies: RepliesMenu | null };
+// The actions that a narrow layout moves from the action bar into More, so the main button and More stay on one row.
+// onReview: null while Review is the main button.
+type Moved = { runner: string; onReview: (() => void) | null; onAsk: () => void; onExplain: () => void; replies: RepliesMenu | null };
 
 // Plan pr-view-v4 2.2 and section 9: More holds the PR link actions and, on your own PR, the session consult (session-consult.md parts A to C).
 // moved: the narrow layout only.
@@ -323,12 +325,19 @@ function MoreMenu({
   );
 }
 
-// The Ask, Explain, and Draft replies items of a narrow layout. Draft replies is never disabled: without a thread to answer, the
+// The Review, Ask, Explain, and Draft replies items of a narrow layout. Draft replies is never disabled: without a thread to answer, the
 // toast says why, as the popover of its button does.
 function MovedItems({ moved }: { moved: Moved }) {
   const r = moved.replies && repliesButton(moved.replies.turns, moved.replies.need);
   return (
     <DropdownMenuGroup>
+      {moved.onReview && (
+        <DropdownMenuItem data-moved="review" onClick={moved.onReview}>
+          <ScanSearch aria-hidden />
+          Review
+          <DropdownMenuShortcut aria-hidden>r</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem data-moved="ask" onClick={moved.onAsk}>
         <MessageCircleQuestionMark aria-hidden />
         Ask {moved.runner}
@@ -353,7 +362,7 @@ function MovedItems({ moved }: { moved: Moved }) {
 }
 
 // BRIEF section 9 backlog: the review status of a reviewer on an open PR. A click on the pressed button clears the status.
-// No key: a single-letter key must never approve.
+// No key: a single-letter key must never approve. A pressed Approve is no filled button, so it does not look like the main button.
 function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
   const review = useReviewStatus();
   if (pr.role !== "REVIEWER" || pr.state !== "OPEN") return null;
@@ -365,7 +374,8 @@ function ReviewButtons({ pr, forge }: { pr: PrRow; forge: string }) {
       <Hint label={pressed ? hint.on : hint.off}>
         <Button
           size="sm"
-          variant={pressed ? (status === "APPROVED" ? "default" : "destructive") : "outline"}
+          variant={pressed && status === "NEEDS_WORK" ? "destructive" : "outline"}
+          className={cn(pressed && status === "APPROVED" && "border-foreground bg-secondary font-semibold")}
           data-review={status}
           aria-pressed={pressed}
           disabled={sending !== null}
@@ -446,7 +456,10 @@ function ActionBar({
       {stuck && (
         // The h1 above holds the same words for a screen reader. A pane of 520 px or less gives the width to the buttons.
         <p aria-hidden className="rl-fade m-0 flex min-w-0 flex-[1_1_0] items-baseline gap-2 overflow-hidden @max-[520px]/detail:hidden">
-          <span translate="no" className="max-w-[40%] shrink-0 truncate font-mono text-xs text-muted-foreground">
+          <span
+            translate="no"
+            className="max-w-[40%] shrink-0 truncate font-mono text-xs text-muted-foreground @max-[1100px]/detail:hidden"
+          >
             {label}
           </span>
           <span className="truncate text-sm font-semibold">{title}</span>
@@ -542,7 +555,8 @@ export function Strip(p: {
   );
 }
 
-// action: the run buttons (plan v3 WP11). slot: the panel slot under the strip, the brief or Ask (plan pr-view-v4 2.4).
+// action: the run buttons with the main button (plan v3 WP11, lead.ts). onReview: opens the brief from More in a narrow layout, null
+// while Review is the main button. slot: the panel slot under the strip, the brief or Ask (plan pr-view-v4 2.4).
 // strip: the parts of the status strip, null while the PR loads. askOpen, onAsk: Ask in the slot. full, onFull: full width
 // (plan 4.3, the z key). onTaskIds: opens Settings, Task IDs. onExplain: opens the Explain page (review-v2 spec.md section 3.1).
 export function Header(props: {
@@ -558,6 +572,7 @@ export function Header(props: {
   announce: (text: string) => void;
   consult: Pick<ConsultUi, "copy" | "session" | "sessions">;
   action: ReactNode;
+  onReview: (() => void) | null;
   replies: RepliesMenu | null;
   slot: ReactNode;
   // The linked repositories under the byline (docs/plans/review-v2/linked-repos.md section 8).
@@ -675,6 +690,7 @@ export function Header(props: {
       </header>
       <ActionBar top={top} label={key} title={title}>
         <ReviewButtons pr={pr} forge={forge} />
+        {/* A page of less than 1100 px shows Ask and Explain as icons, so the title keeps its room (ui-polish-design.md section 3). */}
         {!narrow && (
           <>
             <Hint label={`Ask ${runner} a question about this pull request. Key: q`}>
@@ -688,13 +704,13 @@ export function Header(props: {
                 onClick={props.onAsk}
               >
                 <MessageCircleQuestionMark aria-hidden data-icon="inline-start" />
-                Ask
+                <span className="@max-[1100px]/detail:sr-only">Ask</span>
               </Button>
             </Hint>
             <Hint label={`${runner} explains the change in plain words: what to read first, the risks, and diagrams. Key: w`}>
               <Button id="explain-btn" size="sm" variant="outline" aria-keyshortcuts="w" onClick={props.onExplain}>
                 <BookOpenText aria-hidden data-icon="inline-start" />
-                Explain this PR
+                <span className="@max-[1100px]/detail:sr-only">Explain this PR</span>
               </Button>
             </Hint>
           </>
@@ -720,7 +736,9 @@ export function Header(props: {
           forge={forge}
           announce={announce}
           consult={props.consult}
-          moved={narrow ? { runner, onAsk: props.onAsk, onExplain: props.onExplain, replies: props.replies } : null}
+          moved={
+            narrow ? { runner, onReview: props.onReview, onAsk: props.onAsk, onExplain: props.onExplain, replies: props.replies } : null
+          }
         />
       </ActionBar>
       <nav
