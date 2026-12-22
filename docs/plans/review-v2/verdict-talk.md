@@ -1,6 +1,6 @@
 # Discuss a verdict with Claude (packages VT)
 
-Status: design. Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
+Status: designed on 2026-12-22, not built. The user approved it: a push-back that rests on the plan starts with no choice, Fix on such a row changes the plan without a second question, and the app also corrects the plan file as the last package (VT5). Lines are of commit a1a857a3. It follows UC3 of `task-comments.md`. There is no migration and no change of an existing prompt. The talk gets its own new prompt lines.
 
 ## 1. The flow
 
