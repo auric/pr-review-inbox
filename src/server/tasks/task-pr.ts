@@ -285,8 +285,8 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
     };
     if (claude) rows.push({ ...row, state: "claude" });
     else if (answers) {
-      // A draft of the app on a thread that waits for a reviewer is no waiting comment, until the user accepts it on the PR.
-      if (turn === "your" || !written || d.status === "accepted") rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
+      // A draft of the app on a thread that waits for a reviewer is no waiting comment. The PR view keeps its card (takenThreads).
+      if (turn === "your" || !written) rows.push({ ...row, state: rev ? "decide" : final ? "ready" : "choose" });
     } else if (turn === "your") {
       if (final || got || talks.some((x) => x.thread === thread && x.run >= d.run)) rows.push({ ...row, state: "again" });
       else fresh.push(thread);
@@ -342,6 +342,23 @@ export function sendable(db: Database, part: number, pr: number, me: string | nu
 export function placeOf(db: Database, pr: number, thread: number): string {
   const root = db.query(LIST.root).get({ pr, thread }) as { anchor_json: string | null; excerpt_json: string | null } | null;
   return threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place;
+}
+
+// The part of a PR ended: the task posts nothing for it any more (web model.ts closed).
+const PART_ENDED = `SELECT 1 FROM task_part p LEFT JOIN pull_request r ON r.id = p.pr
+  WHERE p.id = $part AND (p.state IN ('merged', 'abandoned', 'declined') OR r.state IN ('MERGED', 'DECLINED'))`;
+const NO_WAIT: ReadonlySet<CommentState> = new Set(["none", "posting", "claude"]);
+
+// docs/plans/review-v2/task-comments.md section 3.8: the threads whose replies only the task edits and posts, and the count of them that
+// waits for the user. They are the threads that the Task view lists or sorts, so each draft has exactly one place. null: the task takes no
+// comment of this PR.
+export type TakenThreads = { key: string; threads: ReadonlySet<number>; waits: number };
+export function takenThreads(db: Database, pr: number, me: string | null): TakenThreads | null {
+  const live = liveTaskPart(db, pr);
+  if (!live || db.query(PART_ENDED).get({ part: live.part }) || !partPrs(db, live.part, true).some((p) => p.pr === pr)) return null;
+  const { fresh, rows } = prThreads(db, sentRuns(db, live.part), pr, me);
+  const waits = new Set([...fresh, ...rows.flatMap((r) => (NO_WAIT.has(r.state) ? [] : [r.thread]))]);
+  return { key: live.key, threads: new Set([...fresh, ...rows.map((r) => r.thread)]), waits: waits.size };
 }
 
 // TaskPartDto.comments of one part. me: the user slug of the settings.

@@ -416,6 +416,8 @@ When colleagues comment on the pull request of a task, the view tells you. An ex
 
 You can also start on the pull request. Its header button is "Judge comments · N", and N counts the comments that wait for you. One click opens the task at the part of that pull request and starts the same sort. When the task cannot sort now, the button is "Comments in the task · N". It only opens the task. The task shows the sorted groups, or a line that says what comes first.
 
+The replies to these comments have one place, the task. On the pull request, the card of such a reply shows its text and state, and "Open in the task" opens the task at that comment. "Fix" in the thread does the same. The cards are normal again when the task closes, or when you drop the part. You can always write a reply by hand on the pull request.
+
 1. Click "Sort the comments", or "Judge comments" on the pull request. Claude drafts a reply for each thread and puts threads with one cause into one group. While it works, the task shows "Claude sorts 3 comments", the time, "Log", and "Stop". "Log" opens the live log of the run. You can leave the page: the line is there when you come back.
 2. Check the choice of each group: Fix or Reply. Fix is pressed for a valid comment. Reply is pressed for a question, and for a comment that is not valid, already done, or out of scope. No choice is pressed when a comment needs your decision, when the app did not find a quote, or when only the plan speaks against the comment. Such a group waits until you choose. You can also change the text with Edit, or drop the reply with Discard. Restore brings it back.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
@@ -431,6 +433,7 @@ You can also start on the pull request. Its header button is "Judge comments · 
 - Only the replies of the confirm post. When a reply, a comment, or the pull request changed after the confirm opened, nothing is pushed or posted. A line says what changed, and the list shows the new state.
 - When one reply does not go out, the others do. Its row says why, and "Post 1 reply" sends only that one. "Back to the draft" lets you change it first. When the thread got a newer message in the meantime, the old reply cannot post any more.
 - When a reply went out but the thread did not resolve, the row says why. "Resolve again" sends only the resolve, never the reply.
+- Tick "Resolve after posting" on a reply to resolve its thread after the post. The confirm names each thread that it resolves.
 - A reload keeps your choices. Another browser tab has its own choices, but both tabs show the same replies.
 - When you edited a reply and Claude has a newer text, the row shows both. Pick "Use revision" or "Keep mine".
 - "Ask Claude about this" under a comment (key `t`) opens a talk about its verdict, as in [Judge comments](fix-and-consult.md). Ask why, push back, or add context. The talk shows "Log" and "Cancel" while Claude reads the code, also when you close it. You can talk about several comments at the same time, and each box keeps its own text after a reload. While another step of the task hides the comments, a line under the status shows the talk with "Log" and "Stop".

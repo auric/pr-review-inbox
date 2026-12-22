@@ -22,7 +22,9 @@ const param = (id: number) => ({ param: { id: String(id) } });
 export const planKey = (pr: number) => ["pr", pr, "post-plan"] as const;
 export const postsKey = (pr: number) => ["pr", pr, "posts"] as const;
 
-export const fetchPlan = async (pr: number) => read<PostPlanDto>(await api.api.prs[":id"]["post-plan"].$get(param(pr)));
+// task: the Task view reads and confirms the replies that the task takes. The PR view never sees them (PrDetail.task).
+export const fetchPlan = async (pr: number, task = false) =>
+  read<PostPlanDto>(await api.api.prs[":id"]["post-plan"].$get({ ...param(pr), query: task ? { task: "1" } : {} }));
 
 export const usePostPlan = (pr: number) => useQuery({ queryKey: planKey(pr), queryFn: () => fetchPlan(pr) });
 
@@ -30,8 +32,8 @@ export const usePosts = (pr: number) =>
   useQuery({ queryKey: postsKey(pr), queryFn: async () => read<PostDto[]>(await api.api.prs[":id"].posts.$get(param(pr))) });
 
 // existing: an earlier confirm with the same items made the rows, for example in another page (A14).
-export async function confirmPosts(pr: number, items: { id: number; revision: number }[]) {
-  const res = await api.api.prs[":id"].confirm.$post({ ...param(pr), json: { items } });
+export async function confirmPosts(pr: number, items: { id: number; revision: number }[], task = false) {
+  const res = await api.api.prs[":id"].confirm.$post({ ...param(pr), json: { items, ...(task && { task }) } });
   const dto = await read<ConfirmDto>(res);
   return { ...dto, existing: res.status === 200 };
 }

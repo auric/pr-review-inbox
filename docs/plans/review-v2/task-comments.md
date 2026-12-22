@@ -1,6 +1,6 @@
 # One place for the comments of a task PR
 
-Status: designed on 2026-12-22. UC-D and UC1 to UC3 are built. UC4 and UC5 are not started. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
+Status: designed on 2026-12-22. UC-D and UC1 to UC4 are built. Of UC5, the screenshots are open. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
 
 This design needs no migration. Only FB2 (section 3.6, built) changes a prompt, the one of the comment run. Line numbers are of commit a1a857a3.
 
@@ -131,6 +131,9 @@ The preset choice in Choose:
 | Decide | Use this verdict | Choose | The new verdict with its preset |
 | Any | Resolved, deleted, or you reply by hand | Gone | The row leaves. A running step still ends |
 | Any | The submodule PR merges or is declined | Gone | Its heading leaves |
+| Choose, Wrote again, Ready | Tick or untick "Resolve after posting" | From the rows | The box, and the line in the confirm. The same rules as Edit: another tab gives 409 |
+| Any listed or fresh thread | The task closes or fails, or the part merges, is declined, or is dropped | Gone from the task | The PR view has its normal card back. The draft keeps its text and state |
+| Any draft on the PR | The task opens again | From the rows | The card is read-only again |
 | Any | Reload | The same | Choices come back from sessionStorage, edit text from localStorage |
 | Any | A second tab acts | From the rows | SSE refreshes both tabs. An old click gets 409 |
 
@@ -181,7 +184,7 @@ The first match counts. K is the number of replies that the confirm lists: Ready
 | 7. The outbox posts each reply | The server refuses one, or gives no clear answer | The others post. The row is Failed and shows why |
 | Any | Reload after step 3 or 4 | The drafts stay Ready. The same button goes on |
 
-Why accept comes before the push: an accepted draft takes no Fix. So a send from another tab either comes first, and step 5 sees it, or it gets 409. The PR view can accept, edit, and post too until UC4. Both places change one draft row with one revision, so the second click gets 409 or finds the reply posted.
+Why accept comes before the push: an accepted draft takes no Fix. So a send from another tab either comes first, and step 5 sees it, or it gets 409. An old page of the PR view can still accept or edit. Both places change one draft row with one revision, so the second click gets 409. It cannot post (section 3.8).
 
 ### 3.6 Fix wins over the plan and older answers (FB2)
 
@@ -208,6 +211,15 @@ User question of 2026-12-22: "maybe i was wrong, and claude understood better re
 - **Fix anyway:** step.md gets the section "Fix anyway" with the thread numbers. The state comes from the rows: an ended run has an objection for the thread and for its newest message.
 - **Use the reply:** shown only when each draft of the group has text and does not agree with its comment. Else the row offers "Draft reply", which sorts these threads again.
 - **Plan change:** an objection withdraws it, and Fix anyway stores it again (verdict-talk.md section 4.2).
+
+### 3.8 The PR view of a live task (UC4)
+
+- **One rule:** the task takes a thread exactly when it lists or sorts it (`takenThreads` in `task-pr.ts`: the rows and `fresh` of `prThreads`). `PrDetail.task.takes` has these threads. It is null when the task is done or failed, or when the part or its PR ended.
+- **No draft without a place:** a thread that the task does not list keeps its normal card. Examples are a resolved thread, and a proposal of the app on a thread that waits for the reviewer. The task no longer lists such a proposal after its accept, so it posts from the PR.
+- **The card:** text, state, notes, and "Open in the task". No Accept, Edit, Discard, Restore, resolve box, or "Draft again". The keys `a`, `e`, and `d` name the task. `TaskAt.thread` lands on the row of the comment.
+- **Counts:** the row and the header of the PR both leave out these drafts. The number of "Judge comments" and "Comments in the task" is `waits`: the listed threads that wait for you, plus `fresh`.
+- **Post:** without `task`, the post plan leaves out the replies of these threads, and the confirm gives 409 for them. Only `postReplies` sends `task`. The state is read at the request, so an old page has no way around it. Accept and Edit of an old page post nothing: they change the revision, and the confirm of the task compares it.
+- **Both ways:** nothing is stored, so Close and Reopen need no migration and change no draft. A task event refetches the open PR, its reply drafts, and its post plan.
 
 ## 4. Section 15 of build-record.md against the code
 
@@ -287,8 +299,15 @@ What UC3 decided:
 - The AI mark moved to `src/shared/mark.ts`, so the confirm shows the text with it.
 - "Go to the PR" is only in More. The Judge panel keeps its three choices.
 - A blocked part shows the comments too when it offers "Post K replies".
-- The resolve tick shows in the row and in the confirm, but it changes only on the PR. UC4 must keep that control or move it.
+- The resolve tick shows in the row and in the confirm. UC4 moved its box into the row.
 - A "Fixed in" reply of a commit that left its branch still counts in K, because that check needs git. The post names the commit, and Discard ends it.
+
+What UC4 decided:
+- "Read-only" follows the list of the task, not the PR (section 3.8). So no draft gets stuck between the two places.
+- The routes of the PR view stay. The confirm and the post plan take the optional field `task`.
+- "Draft replies" and "Draft reply" leave the PR while the task takes its comments. A thread that the task does not list keeps "Draft again" on its card.
+- "Try again" and "Drop" of a post that the user confirmed stay on the PR. The outbox sends each post once, from both places.
+- A group with the choice Fix shows no resolve box, because the new reply of Claude brings its own tick.
 
 UC1 starts with these failing tests:
 - A "Draft reply" run keeps the other groups.

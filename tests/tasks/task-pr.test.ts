@@ -134,9 +134,95 @@ describe("liveTaskPart (ps6-ps7-plan.md section 1 item 11)", () => {
     expect(prDetail(h.db, "me", pr)?.task).toBeNull();
     const t = h.task();
     const p = h.part(t.id, pr);
-    expect(prDetail(h.db, "me", pr)?.task).toEqual({ id: t.id, key: t.key, part: p });
+    expect(prDetail(h.db, "me", pr)?.task).toEqual({ id: t.id, key: t.key, part: p, takes: { threads: [], waits: 0 } });
     h.db.query("UPDATE task_part SET adopted = 1").run();
     expect(prDetail(h.db, "me", pr)?.task).toBeNull();
+  });
+});
+
+// task-comments.md section 3.8. A reviewer (alex) starts each thread. Your answer to 104 makes it wait for the reviewer.
+describe("the replies that a live task takes from the PR view", () => {
+  function comments(h: ReturnType<typeof setup>, pr: number) {
+    const say = (id: number, root: number, by: string) =>
+      h.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+            updated_at) VALUES ($pr, $id, 0, $parent, $root, $by, $by, 'Text.', 0, $id, $id)`,
+        )
+        .run({ pr, id, parent: id === root ? null : root, root, by });
+    const { id: run } = h.db
+      .query(
+        `INSERT INTO review_run (pr, kind, profile, note, idem_key, source_head, target_head, status, started_at, finished_at)
+        VALUES ($pr, 'reply', 'general', '', 'k' || $pr, $s, $t, 'completed', 1, 1) RETURNING id`,
+      )
+      .get({ pr, s: S, t: T }) as { id: number };
+    const draft = (thread: number, status: string, origin: "reply" | "fix", replyTo = thread) =>
+      h.db
+        .query("INSERT INTO review_item (run, kind, payload_json, body, status, thread) VALUES ($run, 'reply', $p, 'B', $status, $thread)")
+        .run({
+          ...{ run, status, thread },
+          p: JSON.stringify({
+            thread,
+            action: "reply",
+            body: "B",
+            reason: "r",
+            evidenceStatus: "code",
+            judgement: "valid",
+            replyTo,
+            origin,
+          }),
+        });
+    for (const t of [101, 102, 103, 104]) say(t, t, "alex");
+    say(105, 104, "me");
+    // 101 waits for a choice, 102 is accepted, 103 has no draft, and the app wrote a reply for 104, which waits for the reviewer.
+    draft(101, "new", "reply");
+    draft(102, "accepted", "reply");
+    draft(104, "new", "fix", 105);
+  }
+  const at = (h: ReturnType<typeof setup>, pr: number) => {
+    const d = prDetail(h.db, "me", pr);
+    return { takes: d?.task?.takes ?? null, toCheck: d?.pr.toCheck };
+  };
+
+  test("the task takes each thread that it lists or sorts, once. The other drafts stay on the PR and in the count of its row", () => {
+    const h = setup();
+    const pr = h.prRow(1);
+    comments(h, pr);
+    expect(at(h, pr)).toEqual({ takes: null, toCheck: 2 });
+    const t = h.task();
+    const p = h.part(t.id, pr);
+    expect(at(h, pr)).toEqual({ takes: { threads: [103, 101, 102], waits: 3 }, toCheck: 1 });
+    const listed = partComments(h.db, { id: p }, "me")?.[0];
+    expect([...(listed?.fresh ?? []), ...(listed?.groups.flatMap((g) => g.threads.map((x) => x.thread)) ?? [])]).toEqual([103, 101, 102]);
+  });
+
+  test("Close and Drop give the PR its cards back, and Reopen takes them again. No draft changes", () => {
+    const h = setup();
+    const [main, sub, other] = [h.prRow(1), h.prRow(2), h.prRow(3)];
+    for (const pr of [main, sub, other]) comments(h, pr);
+    const t = h.task();
+    const p = h.part(t.id, main);
+    h.subPr(t.id, p, sub);
+    const items = () => h.db.query("SELECT * FROM review_item ORDER BY id").all();
+    const before = items();
+    const task = { takes: { threads: [103, 101, 102], waits: 3 }, toCheck: 1 };
+    const normal = { takes: null, toCheck: 2 };
+    const both = () => [at(h, main), at(h, sub)];
+    const set = (sql: string) => h.db.query(sql).run();
+    expect(both()).toEqual([task, task]);
+    for (const [out, back] of [
+      ["UPDATE task SET state = 'done'", "UPDATE task SET state = 'implementing'"],
+      ["UPDATE task SET state = 'failed'", "UPDATE task SET state = 'stopped'"],
+      ["UPDATE task_part SET state = 'abandoned'", "UPDATE task_part SET state = 'pr_open'"],
+      ["UPDATE task_part SET state = 'merged'", "UPDATE task_part SET state = 'pr_open'"],
+    ] as const) {
+      set(out);
+      expect(both()).toEqual([normal, normal]);
+      set(back);
+      expect(both()).toEqual([task, task]);
+    }
+    expect(at(h, other)).toEqual(normal);
+    expect(items()).toEqual(before);
   });
 });
 
@@ -632,9 +718,9 @@ describe("the state of each thread (task-comments.md section 3)", () => {
       [4, "102 decide"],
       [5, "101 ready"],
     ]);
-    // The user accepted the proposal on the PR, so it posts with the others.
+    // The PR view keeps the proposal, also after the accept, so it posts there (task-comments.md section 3.8).
     h.set(104, "status = 'accepted'");
-    expect(h.states().flat()).toContain("104 ready");
+    expect(h.states().flat()).not.toContain("104 ready");
     // A push-back never goes to a sort.
     h.wrote(201, 101);
     expect(h.dto().fresh).toEqual([]);

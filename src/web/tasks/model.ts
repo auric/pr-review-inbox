@@ -1648,7 +1648,8 @@ export function taskView(
 // ---------- The comments line (build-record.md section 15.8) ----------
 
 // The PR whose button opened the task. by: "sort" is "Judge comments", which also starts the sort. "finding" is Fix of a review finding.
-export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null };
+// thread: the comment that "Open in the task" and Fix name.
+export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null; thread?: number };
 
 // The part and the view that the Task view shows. focus: the part that the user picked. With sub-tasks or a stack, focused is that part,
 // else the default focus.

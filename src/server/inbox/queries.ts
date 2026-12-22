@@ -28,7 +28,7 @@ import { byArchive, byInbox } from "../../shared/views";
 import { DESCRIPTION_COLUMNS, type DescriptionRow, descriptionStale } from "../review/description-head";
 import { prReadRepos } from "../review/instructions";
 import { OPEN_FINDINGS } from "../review/run-rows";
-import { liveTaskPart } from "../tasks/task-pr";
+import { liveTaskPart, takenThreads } from "../tasks/task-pr";
 import { rowDto, type TaskRow, taskRow } from "../tasks/tasks";
 import { BUILD_COLUMNS, type RawBuild, toBuild } from "./builds";
 import { openDrafts, staleCount } from "./stale";
@@ -322,7 +322,10 @@ function selectRows(db: Database, me: string, sql: Scope, id: number | null): Pr
   const items = openItems(db, id);
   const byTask = new Map<number, TaskLineStatus>();
   return (db.query(sql.rows).all({ id }) as RawRow[]).map((r) => {
-    const replies = drafts.get(r.id) ?? [];
+    const open = drafts.get(r.id) ?? [];
+    // The task counts the drafts that it takes, so the row and the PR leave them out.
+    const taken = open.length ? takenThreads(db, r.id, me)?.threads : undefined;
+    const replies = open.filter((d) => !taken?.has(d.thread as number));
     const threads = byThread(msgs.get(r.id) ?? []);
     return toRow(
       r,
@@ -404,7 +407,9 @@ export function prDetail(db: Database, me: string, id: number): PrDetail | null 
   const commits = db.query(SQL.commits).all({ pr: id }) as CommitDto[];
   const files = db.query(SQL.files).all({ pr: id }) as ChangedFile[];
   const live = liveTaskPart(db, id);
-  const task = live && { id: live.task, key: live.key, part: live.part };
+  const taken = live && takenThreads(db, id, me);
+  const takes = taken && { threads: [...taken.threads], waits: taken.waits };
+  const task = live && { id: live.task, key: live.key, part: live.part, takes };
   const read = prReadRepos(db, { id, project: pr.project, repo: pr.repo });
   return {
     pr,

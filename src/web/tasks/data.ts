@@ -690,7 +690,7 @@ export async function postReplies(o: {
     if (!drafts.length) continue;
     let ready: ReplyPost[] = [];
     try {
-      const plan = await fetchPlan(pr);
+      const plan = await fetchPlan(pr, true);
       ready = drafts.filter((p) => {
         const { id } = p.x.draft;
         const post = plan.posts.find((x) => x.items.some((i) => i.id === id && i.revision === revisions.get(p)));
@@ -702,6 +702,7 @@ export async function postReplies(o: {
         await confirmPosts(
           pr,
           ready.map((p) => ({ id: p.x.draft.id, revision: revisions.get(p) as number })),
+          true,
         );
       out.push(...ready.map(at));
     } catch (e) {

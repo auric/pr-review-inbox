@@ -14,9 +14,11 @@ import {
   type ThreadResolveError,
   threadResolveInput,
 } from "../../shared/dto";
+import type { ReplyPayload } from "../../shared/review";
 import { type ItemRow, type ReviewJobs, toItemDto } from "../review/jobs";
 import { RUN_COLS } from "../review/run-rows";
 import type { Settings } from "../settings";
+import { takenThreads } from "../tasks/task-pr";
 import { blockedDrafts, type Outbox, selectPosts } from "./outbox";
 import { buildPlan, type PlanComment, type PlanInput, type PlanRun } from "./plan";
 
@@ -39,17 +41,24 @@ const parse = (s: string): unknown => {
   }
 };
 
-// The plan input of a PR, or null for an unknown PR. Confirm builds the same input.
-export function planInput(review: ReviewJobs, settings: Settings, pr: number): PlanInput | null {
+// The plan input of a PR, or null for an unknown PR. Confirm builds the same input. task: the request of the Task view. Only that one
+// gets the replies that a live task takes, so a PR view that is out of date cannot post them (task-comments.md section 3.8).
+// taken: the key of that task and the items that the input leaves out.
+type Taken = { key: string; items: ReadonlySet<number> };
+export function planInput(review: ReviewJobs, settings: Settings, pr: number, task = false): (PlanInput & { taken: Taken | null }) | null {
   const db = review.open();
   if (!db?.query(SQL.pr).get({ pr })) return null;
+  const all = (db.query(SQL.items).all({ pr }) as ItemRow[]).map(toItemDto);
+  const by = task || !all.some((i) => i.kind === "reply") ? null : takenThreads(db, pr, settings.config()?.userSlug ?? null);
+  const held = new Set(all.flatMap((i) => (i.kind === "reply" && by?.threads.has((i.payload as ReplyPayload).thread) ? [i.id] : [])));
   type C = Omit<PlanComment, "anchor"> & { anchor_json: string };
   return {
     me: settings.config()?.userSlug ?? null,
     mark: settings.config()?.markAi ?? true,
     severity: settings.config()?.markSeverity ?? true,
     runs: db.query(SQL.runs).all({ pr }) as PlanRun[],
-    items: (db.query(SQL.items).all({ pr }) as ItemRow[]).map(toItemDto),
+    taken: by && { key: by.key, items: held },
+    items: all.filter((i) => !held.has(i.id)),
     comments: (db.query(SQL.comments).all({ pr }) as C[]).map(({ anchor_json, ...c }) => ({ ...c, anchor: parse(anchor_json) })),
     resolved: (db.query(SQL.resolved).all({ pr }) as { id: number }[]).map((r) => r.id),
   };
@@ -63,6 +72,9 @@ const positiveId = (what: string) =>
 const prParam = positiveId("pull request");
 const postParam = positiveId("post");
 
+// task=1: the Task view reads the plan with the replies that the task takes.
+const taskQuery = validator("query", (v): { task?: "1" } => (v.task === "1" ? { task: "1" } : {}));
+
 const unconfigured = { error: "Configure the Bitbucket URL and token first." } satisfies ApiError;
 const notFound = { error: "Pull request not found." } satisfies ApiError;
 const planChanged = { error: "The post plan changed. Check it again." } satisfies ApiError;
@@ -71,9 +83,9 @@ const notNow = { error: "A draft in the list cannot post now. The new list shows
 export function createPublishRoutes(opts: { review: ReviewJobs; settings: Settings; outbox: Outbox }) {
   const { review, settings, outbox } = opts;
   return new Hono()
-    .get("/prs/:id/post-plan", prParam, async (c) => {
+    .get("/prs/:id/post-plan", prParam, taskQuery, async (c) => {
       const pr = c.req.valid("param").id;
-      const input = planInput(review, settings, pr);
+      const input = planInput(review, settings, pr, c.req.valid("query").task === "1");
       const db = review.open();
       if (!input || !db) return c.json(notFound, 404);
       const blocked = await blockedDrafts(db, pr, input.items, input.resolved);
@@ -91,13 +103,16 @@ export function createPublishRoutes(opts: { review: ReviewJobs; settings: Settin
         const db = outbox.open();
         if (!db) return c.json(unconfigured, 409);
         const pr = c.req.valid("param").id;
-        const { items } = c.req.valid("json");
+        const { items, task } = c.req.valid("json");
         const want = new Map(items.map((i) => [i.id, i.revision]));
         if (want.size !== items.length) return c.json<ApiError>({ error: "Each item can appear once." }, 400);
-        const input = planInput(review, settings, pr);
+        const input = planInput(review, settings, pr, task);
         if (!input) return c.json(notFound, 404);
         const done = outbox.existing(db, pr, want);
         if (done) return c.json({ posts: done, warning: null } satisfies ConfirmDto, 200);
+        const { taken } = input;
+        if (taken && items.some((i) => taken.items.has(i.id)))
+          return c.json<ApiError>({ error: `Task ${taken.key} posts this reply. Open the task to post it.` }, 409);
         // D14: a reply post checks its parent and the newest message, never the heads. A blocked draft is not in the plan,
         // so a confirm that names it differs from the plan.
         const blocked = await blockedDrafts(db, pr, input.items, input.resolved);

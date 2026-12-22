@@ -522,6 +522,7 @@ export type PrRow = {
   // The count of threads whose current open reply draft would post and is out of date or resolved since (src/shared/stale.ts).
   staleDrafts: number;
   // The drafts, questions, and reply drafts that wait for a decision: the N of "Check N drafts" (src/server/inbox/to-check.ts).
+  // staleDrafts and toCheck leave out the reply drafts that a live task takes (PrDetail.task).
   toCheck: number;
   cause: Cause | null;
   // ms: the newest live message of the longest-waiting "wait" thread. null without a "wait" thread.
@@ -578,7 +579,8 @@ export type CommentDto = {
 };
 
 // sourceHead: the source head of the last sync. null before the first sync. task: the live task part of the PR (AC-B397), with the
-// task_part ID as part. null: no live task part. read: the linked repositories (linked-repos.md section 8).
+// task_part ID as part. null: no live task part. takes: the threads whose replies only the Task view edits and posts, and the count that
+// waits for you there (server/tasks/task-pr.ts takenThreads). null: the task takes no comment of this PR. read: the linked repositories (linked-repos.md section 8).
 // "Description may be out of date" on an own open PR. commits: the source head moved past the head that the posted description was
 // written for; text is "". ask: a task comment run found a reviewer request about the PR text; text holds it.
 export type DescriptionStale = { why: "commits" | "ask"; text: string };
@@ -591,7 +593,7 @@ export type PrDetail = {
   comments: CommentDto[];
   files?: ChangedFile[];
   commits?: CommitDto[];
-  task: { id: number; key: string; part: number } | null;
+  task: { id: number; key: string; part: number; takes: { threads: number[]; waits: number } | null } | null;
   read: PrReadRepoDto[];
 };
 
@@ -1071,7 +1073,9 @@ export type PostPlanDto = { pr: number; posts: PlannedPost[]; blocked?: BlockedD
 
 // POST /api/prs/:id/confirm. items: every item of the confirmed posts, with the revisions on screen.
 // A planned post is sent only when all of its items are here. Any other mismatch gives 409.
+// task: the confirm of the Task view. Without it, the server refuses a reply that a live task takes (PrDetail.task).
 export const confirmInput = z.object({
+  task: z.literal(true).optional(),
   items: z
     .array(z.object({ id: positiveInt, revision: version }))
     .min(1)

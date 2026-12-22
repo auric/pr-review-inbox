@@ -103,6 +103,7 @@ export function usePostBar(
   const older = blocked.filter((b) => b.reason === "older-commit");
   const [discarding, setDiscarding] = useState(false);
   const key = prKey(pr);
+  const nothing = pr.taskLine ? `Nothing is accepted here. The replies to reviewers post from task ${pr.taskLine.key}.` : NOTHING;
 
   const close = () => {
     if (c?.posting) return;
@@ -116,7 +117,7 @@ export function usePostBar(
       qc.setQueryData(planKey(pr.id), fresh);
       if (!fresh.posts.length && !fresh.blocked?.length) {
         setC(null);
-        toast.add({ title: error ?? NOTHING });
+        toast.add({ title: error ?? nothing });
         return;
       }
       setC({ plan: fresh, posting: false, error });
@@ -225,7 +226,7 @@ export function usePostBar(
     if (!fresh.posts.length && shownPlan.posts.length && !planItems(shownPlan.posts).some((i) => nowBlocked.has(i.id))) return;
     if (!fresh.blocked?.length && !fresh.posts.length) {
       setC(null);
-      toast.add({ title: NOTHING });
+      toast.add({ title: nothing });
       return;
     }
     const moved = shownPlan.posts.length > 0 && planSig({ posts: fresh.posts }) !== planSig({ posts: shownPlan.posts });

@@ -31,6 +31,7 @@ import {
   RotateCcw,
   Signpost,
   Split,
+  SquareArrowOutUpRight,
   Undo2,
   Wrench,
 } from "lucide-react";
@@ -110,6 +111,10 @@ export function DraftRepliesButton({ turns, need, onRun }: RepliesMenu) {
   );
 }
 
+// docs/plans/review-v2/task-comments.md section 3.8: a live task takes the replies of these threads, so their cards are read-only.
+export type Held = { key: string; threads: ReadonlySet<number>; open: (thread: number) => void };
+export const heldText = (key: string) => `Task ${key} handles this comment. Use “Open in the task”.`;
+
 export type ReplyCtx = {
   meta: MetaDto;
   hints: Hints;
@@ -130,7 +135,20 @@ export type ReplyCtx = {
   // card: the ID of the card element, for the focus after the choice. name: the starter of a thread, null when it is gone.
   notes: { choose: (n: NoteDto, state: "kept" | "dismissed", card: string) => void; busy: ReadonlySet<number> };
   cite: { name: (thread: number) => string | null; go: (thread: number) => void };
+  held: Held | null;
 };
+
+function InTask({ held, thread, flush }: { held: Held; thread: number; flush?: boolean }) {
+  return (
+    <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", !flush && "rl-indent mt-2.5")}>
+      <Button size="sm" variant="outline" data-open-in-task onClick={() => held.open(thread)}>
+        <SquareArrowOutUpRight aria-hidden data-icon="inline-start" />
+        Open in the task
+      </Button>
+      {!flush && <span className="text-xs text-muted-foreground">Task {held.key} handles this comment.</span>}
+    </div>
+  );
+}
 
 // Dashed: a draft that nobody accepted yet. Solid: accepted, so the post bar holds it.
 const box = "rl-enter mt-3.5 max-w-[72ch] scroll-mt-3 rounded-lg border border-dashed border-rule-strong px-2.5 pt-2 pb-2.5";
@@ -332,6 +350,7 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
   ctx: ReplyCtx;
 }) {
   const { card, thread, ctx } = props;
+  const held = ctx.held?.threads.has(thread) ? ctx.held : null;
   const short = ctx.meta.runner.short;
   // docs/plans/thread-outcome.md: a reply run revises a draft that you edited or accepted, so the button says what it does.
   // Reply to the newest keeps the text. A thread resolved after the draft must open again first, so that choice waits.
@@ -339,7 +358,9 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
   const asIs = card.kind === "draft" && card.it.body.trim() !== "" && props.resolved !== "since";
   const focus = useCardFocus(
     { kind: card.kind, stale: card.kind !== "pending" && card.kind !== "discarded" && card.stale },
-    `New messages arrived after this draft. ${mineText ? "Revise your reply" : "Draft it again"}${asIs ? ", or reply to the newest as is" : ""}.`,
+    held
+      ? "New messages arrived after this draft."
+      : `New messages arrived after this draft. ${mineText ? "Revise your reply" : "Draft it again"}${asIs ? ", or reply to the newest as is" : ""}.`,
     ctx.announce,
   );
   if (card.kind === "pending") {
@@ -384,7 +405,7 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
         <p title={line} className="rl-fade m-0 min-w-0 flex-1 truncate text-sm text-muted-foreground">
           {line}
         </p>
-        <RestoreButton it={it} busy={props.busy} ctx={ctx.triage} />
+        {held ? <InTask held={held} thread={thread} flush /> : <RestoreButton it={it} busy={props.busy} ctx={ctx.triage} />}
       </article>
     );
   }
@@ -392,10 +413,12 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
     <p className="rl-indent m-0 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2">
       <History aria-hidden className="size-[13px] shrink-0" />
       New messages since this draft.
-      <button type="button" data-again disabled={props.busy} className={linkButton} onClick={() => ctx.again(thread)}>
-        {mineText ? "Revise my reply" : "Draft again"}
-      </button>
-      {asIs && (
+      {!held && (
+        <button type="button" data-again disabled={props.busy} className={linkButton} onClick={() => ctx.again(thread)}>
+          {mineText ? "Revise my reply" : "Draft again"}
+        </button>
+      )}
+      {asIs && !held && (
         <button type="button" disabled={props.busy} className={linkButton} onClick={() => ctx.newest(it)}>
           Reply to the newest as is
         </button>
@@ -413,7 +436,8 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
           Show in diff
         </button>
       ) : (
-        !card.stale && (
+        !card.stale &&
+        !held && (
           <button type="button" disabled={props.busy} className={linkButton} onClick={() => ctx.again(thread)}>
             Draft again
           </button>
@@ -459,10 +483,11 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
         <Suggestions notes={it.notes} card={id} ctx={ctx} />
         {stale}
         {code}
+        {held && <InTask held={held} thread={thread} />}
       </article>
     );
   }
-  if (undecidedGone(it) && props.mode !== "edit")
+  if (undecidedGone(it) && props.mode !== "edit" && !held)
     return (
       <article
         ref={focus.ref}
@@ -549,7 +574,7 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
         {it.edited && <span>edited by you</span>}
         <span className="ml-auto flex items-center">{text && <CopyButton text={it.body} ctx={ctx} />}</span>
       </Head>
-      {props.mode === "edit" ? (
+      {props.mode === "edit" && !held ? (
         <Editor it={it} busy={props.busy} ctx={ctx.triage} />
       ) : (
         <>
@@ -559,7 +584,9 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
             </div>
           ) : (
             <p className="rl-indent m-0 mt-px text-ink-2">
-              {resolves ? "No reply. The thread resolves after the post." : "No reply. Tick the box to resolve the thread without one."}
+              {resolves
+                ? "No reply. The thread resolves after the post."
+                : `No reply.${held ? "" : " Tick the box to resolve the thread without one."}`}
             </p>
           )}
           <p className="rl-indent m-0 mt-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
@@ -573,7 +600,15 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
           {props.waiting && (
             <p className="rl-indent m-0 mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-2">
               <Hourglass aria-hidden className="size-[13px] shrink-0" />
-              {props.gone ? (
+              {held ? (
+                <span>
+                  The reply waits for the push of{" "}
+                  <code translate="no" className="font-mono">
+                    {props.waiting}
+                  </code>
+                  .
+                </span>
+              ) : props.gone ? (
                 <>
                   <span>
                     The commit{" "}
@@ -603,11 +638,15 @@ export const ReplyDraftCard = memo(function ReplyDraftCard(props: {
               {reopen}
             </p>
           )}
-          <ResolveTick it={it} p={p} mine={props.mine} who={who} busy={props.busy} ctx={ctx} />
+          {!held && <ResolveTick it={it} p={p} mine={props.mine} who={who} busy={props.busy} ctx={ctx} />}
+          {held && resolves && text && (
+            <p className="rl-indent m-0 mt-1.5 text-xs text-muted-foreground">Resolves the thread after the post.</p>
+          )}
           {stale}
           {code}
-          <Acts it={it} busy={props.busy} stale={card.stale} ctx={ctx.triage} />
-          {it.revised && <Revision it={it} rev={it.revised} who={who} busy={props.busy} ctx={ctx} />}
+          {held && it.revised && <p className="rl-indent m-0 mt-1.5 text-xs text-ink-2">A revision waits for your decision.</p>}
+          {held ? <InTask held={held} thread={thread} /> : <Acts it={it} busy={props.busy} stale={card.stale} ctx={ctx.triage} />}
+          {!held && it.revised && <Revision it={it} rev={it.revised} who={who} busy={props.busy} ctx={ctx} />}
         </>
       )}
     </article>

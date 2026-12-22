@@ -391,13 +391,55 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await taskPrComments([...THREADS, { id: EXTRA, text: "How often does this test run?" }, { id: LATE, text: "Name the owner too." }]);
   await expect(page.getByRole("button", { name: "Sort 1 new comment" })).toBeVisible({ timeout: 60_000 });
 
-  // 6. Fix on the task PR opens the Task view (AC-B397). The choice of the task stays.
+  // 6. The PR view opens the task at one comment (AC-B397). The choice of the task stays.
+  // task-comments.md section 3.8: the PR shows each reply without controls, and only the task counts and posts it.
+  await more(page, "Go to the PR");
+  await expect(inTask).toHaveAccessibleName(/, 4 comments wait for you$/, { timeout: 30_000 });
+  await openThread(page, KEEP);
+  const card = page.locator(`#t-${KEEP} [data-item]`);
+  await expect(card).toContainText("Keep the test, or drop it?");
+  await expect(card).toContainText(/Task ABC-\d+ handles this comment\./);
+  for (const name of ["Accept", "Edit", "Discard", "Draft reply"])
+    await expect(page.locator(`#t-${KEEP}`).getByRole("button", { name, exact: true })).toHaveCount(0);
+  await expect(card.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.locator("#rows [aria-current]")).not.toContainText("to check");
+  await expect(page.getByRole("button", { name: /^(Check \d+ draft|Accept \d+ repl|Post \d+)/ })).toHaveCount(0);
+  const land = card.getByRole("button", { name: "Open in the task" });
+  await land.focus();
+  await page.keyboard.press("a");
+  await expect(page.getByText(/^Task ABC-\d+ handles this comment\. Use “Open in the task”\.$/)).toBeVisible();
+  await expect(land).toBeFocused();
+  await land.click();
+  await page.waitForURL(/\/tasks\/\d+$/);
+  await expect(row(page, KEEP)).toBeFocused();
+  await expect(row(page, KEEP)).toBeInViewport();
+  await expect(primary(page)).toHaveText("Push and post 3 replies", { timeout: 30_000 });
+
+  // Fix in a thread opens the task at its comment too.
   await more(page, "Go to the PR");
   await openThread(page, KEEP);
   await page.locator(`#t-${KEEP}`).getByRole("button", { name: "Fix", exact: true }).click();
   await page.waitForURL(/\/tasks\/\d+$/);
-  await expect(status(page)).toBeFocused();
+  await expect(row(page, KEEP)).toBeFocused();
   await expect(primary(page)).toHaveText("Push and post 3 replies", { timeout: 30_000 });
+
+  // The resolve box of a row: the focus stays on it, the confirm names the resolve, and the box goes back.
+  const tick = row(page, EXTRA).getByRole("checkbox", { name: "Resolve after posting" });
+  await tick.focus();
+  await page.keyboard.press("Space");
+  await expect(tick).toBeChecked();
+  await expect(tick).toBeEnabled();
+  await expect(tick).toBeFocused();
+  await primary(page).click();
+  const named = page.getByRole("dialog", { name: `Push to ${branch} and post 3 replies?` });
+  await expect(named.getByRole("listitem").filter({ hasText: "It runs once per push." })).toContainText(
+    "Resolves the thread after the post.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(named).toBeHidden();
+  await tick.click();
+  await expect(tick).not.toBeChecked();
+  await expect(tick).toBeEnabled();
 
   // 7. One confirm lists each reply as it posts (AC-B395). Another tab edits a reply behind the confirm: nothing goes out.
   await primary(page).click();

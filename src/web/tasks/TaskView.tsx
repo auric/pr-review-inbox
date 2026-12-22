@@ -758,7 +758,14 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
     landed.current = { at, fresh };
     const status = document.getElementById("task-status");
     const a = document.activeElement;
-    if (!last || a === document.body || a === status || a === primaryRef.current) {
+    // "Open in the task" and Fix of one comment. A comment without a row lands as the other clicks do.
+    const row = at.thread === undefined ? null : document.getElementById(rowId(at.pr, at.thread));
+    if (row && (!last || a === document.body || a === status || a === primaryRef.current)) {
+      row.scrollIntoView({ block: "center" });
+      row.setAttribute("data-jump", "");
+      row.addEventListener("blur", () => row.removeAttribute("data-jump"), { once: true });
+      row.focus({ preventScroll: true });
+    } else if (!last || a === document.body || a === status || a === primaryRef.current) {
       status?.scrollIntoView({ block: "nearest" });
       (view.primary?.kind === "sort-comments" && at.by !== "sort" ? primaryRef.current : status)?.focus({ preventScroll: true });
     }

@@ -92,7 +92,7 @@ The clone folder:
 - When a git worktree of that clone has the source branch checked out, Apply commits in that worktree. The Apply dialog shows its folder and "A worktree of <clone>." Open folder opens it.
 - Two worktrees with the source branch block Apply. Keep the branch in one worktree.
 
-On the pull request of a Jira task, Claude works on the branch only in the task. So "Judge comments" and `F` open the task and start the sort of [the comments](tasks.md#comments-of-colleagues). When the task cannot sort now, the button is "Comments in the task · N", and it only opens the task. "Fix" on a comment or a finding also only opens the task. Describe a finding there in "Tell Claude". On a pull request of another author, the panel does not open.
+On the pull request of a Jira task, Claude works on the branch only in the task. So "Judge comments" and `F` open the task and start the sort of [the comments](tasks.md#comments-of-colleagues). When the task cannot sort now, the button is "Comments in the task · N", and it only opens the task. "Fix" on a comment opens the task at that comment, and "Fix" on a finding only opens the task. Describe a finding there in "Tell Claude". On a pull request of another author, the panel does not open.
 
 ### When the run gives no fix
 

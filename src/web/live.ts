@@ -20,7 +20,12 @@ export function changedFilters(data: { prs?: number[]; runs?: number[]; tasks?: 
   if (prs.length || (!runs.length && !tasks.length)) out.push({ queryKey: ["prs"] }, { queryKey: ["status"] });
   if (tasks.length) out.push({ queryKey: ["tasks"] }, ...tasks.map((id) => ({ queryKey: ["task", id] })));
   // A task run event is a log update, so it leaves the PR list as it is.
-  if (tasks.length && !prs.length && !runs.length) out.push({ queryKey: ["prs"] });
+  // PrDetail.task says which replies the task takes, so Close, Undo, and Drop of a task change the open PR, its drafts, and its post plan.
+  if (tasks.length && !prs.length && !runs.length)
+    out.push(
+      { queryKey: ["prs"] },
+      { queryKey: ["pr"], predicate: (q) => q.queryKey.length === 2 || q.queryKey[2] === "reply-drafts" || q.queryKey[2] === "post-plan" },
+    );
   // TaskPartDto.comments and TaskRowDto.progress.waits read the reply runs, drafts, and builds of a task PR. Their events name only the PR.
   if (prs.length) {
     out.push({ queryKey: ["task"], predicate: (q) => q.queryKey.length === 2 });

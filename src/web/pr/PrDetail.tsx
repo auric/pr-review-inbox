@@ -356,6 +356,7 @@ export function PrDetail({
     [row.id, hints, now, forge, web, runner, mine, ackRef, focusAfter, jump, announce, onReply, outbox.ctx, role, qc],
   );
 
+  const takes = useMemo(() => (task?.takes ? new Set(task.takes.threads) : null), [task?.takes]);
   const review = useReview(pr, {
     commits: data?.commits,
     threads,
@@ -373,7 +374,13 @@ export function PrDetail({
     openExplain: () => onExplain(true),
     openAsk: (run) => openAsk(run),
     openFile: (path) => onDiff({ path, line: null, side: "new" }),
-    task: task && { sort, open: (by) => onTask(task.id, { part: task.part, pr: row.id, by }) },
+    task: task && {
+      key: task.key,
+      sort,
+      waits: task.takes?.waits ?? 0,
+      takes,
+      open: (by, thread) => onTask(task.id, { part: task.part, pr: row.id, by, thread }),
+    },
   });
   draftReply.current = review.api.draftReply;
   fixRef.current = { open: review.api.fix, copy: review.fix.copyPrompt };

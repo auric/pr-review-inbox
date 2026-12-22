@@ -106,7 +106,8 @@ export function useThreadCards(
     const drafted = new Set<number>();
     for (const t of threads) {
       const card = replyCard(byThread.get(t.id), t.last?.id ?? null, !!pending?.threads.includes(t.id), t.turn === "resolved");
-      if (card?.kind === "draft" || card?.kind === "pending") drafted.add(t.id);
+      const held = !!replyCtx.held?.threads.has(t.id);
+      if (held || card?.kind === "draft" || card?.kind === "pending") drafted.add(t.id);
       const fixCard = fixCards.get(t.id);
       if (!card && !fixCard) continue;
       const it = !card || card.kind === "pending" ? null : card.it;
@@ -118,7 +119,7 @@ export function useThreadCards(
         t.id,
         <>
           {state && <OutcomeLine o={state.outcome} />}
-          {c && (
+          {c && !held && (
             <ConflictNote
               c={conflictText(c)}
               busy={triage.busy.has(c.reply.id)}

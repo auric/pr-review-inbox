@@ -87,6 +87,10 @@ Claude judges each comment by the code, not by who wrote it. It pushes back only
 - One run takes at most 25 threads.
 - A new run never replaces a draft that you edited, accepted, or discarded.
 
+### On the pull request of a Jira task
+
+While the task is open, you check and post these replies [in the task](tasks.md#comments-of-colleagues). Their cards on the pull request have no Accept, Edit, or Discard, and "Open in the task" opens the task at that comment. The keys `a`, `e`, and `d` say so too. The post bar and "Ready to post" leave these replies out. Your own replies, findings, and questions work as on each pull request.
+
 ### When new messages arrive after a draft
 
 The draft says so. It cannot post, so it shows no Accept and no Edit. The key `a` says why.

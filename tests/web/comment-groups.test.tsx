@@ -53,7 +53,7 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
 // live: the part and the task take a talk and a plan change. open: the rows with an open talk. turns: the talk of thread 101.
-type Opts = { live?: boolean; open?: string[]; turns?: DiscussTurnDto[]; error?: { row: string; text: string } };
+type Opts = { live?: boolean; disabled?: boolean; open?: string[]; turns?: DiscussTurnDto[]; error?: { row: string; text: string } };
 const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}, o: Opts = {}) => {
   const qc = new QueryClient();
   qc.setQueryData(talkKey(c.pr, `t${c.pr}-101`), o.turns ?? []);
@@ -68,7 +68,7 @@ const markup = (c: PartCommentsDto, named: boolean, picks: CommentPicks = {}, o:
         onPick={nothing}
         onDraft={nothing}
         onAct={async () => {}}
-        disabled={false}
+        disabled={o.disabled ?? false}
         error={o.error ?? null}
         talk={{
           meta: { runner: { short: "Claude" }, profiles: [] } as never,
@@ -140,18 +140,18 @@ describe("the sorted PR comments of a task part", () => {
 
   test("an old reply without the fields shows its place, its word, and its text only", () => {
     expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|Reply draft:|A reply.|Edit|Discard|");
-    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|Reply draft:|A reply.|Edit|Discard|");
-    expect(text({})).toBe("|src/a.ts:3|Reply draft:|A reply.|Edit|Discard|");
+    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|Reply draft:|A reply.|Resolve after posting|Edit|Discard|");
+    expect(text({})).toBe("|src/a.ts:3|Reply draft:|A reply.|Resolve after posting|Edit|Discard|");
   });
 
   // The user picks Fix or Reply for the comment, so the comment comes before the draft. Its text is no markup.
   test("the author and the comment come first, and the draft of the run has its label", () => {
     const comment = { author: "Alex Smith", text: "Rename <b>it</b>." };
     expect(text({ comment, verdict: "valid" })).toBe(
-      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|Edit|Discard|",
+      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|Resolve after posting|Edit|Discard|",
     );
     expect(text({ comment, draft: draftOf("") })).toBe(
-      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Reply draft:|No reply text.|Edit|Discard|",
+      "|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Reply draft:|No reply text.|Resolve after posting|Edit|Discard|",
     );
   });
 
@@ -173,17 +173,30 @@ describe("the sorted PR comments of a task part", () => {
     expect(markup(of(5, "app", { back: "stopped" }), false)).toContain('aria-pressed="true"');
   });
 
+  // task-comments.md section 3.8: the tick follows the Edit button.
+  test("the resolve box shows the tick for a reply that you can edit, and never for a comment that goes to Claude as Fix", () => {
+    const box = (o: Partial<Thread>, disabled = false) =>
+      markup(of(5, "app", o), false, {}, { disabled }).match(/<input id="comment-row-5-101-resolve"[^>]*>/)?.[0];
+    const ticked = draftOf("A reply.", { payload: { resolveTick: true } });
+    for (const state of ["ready", "choose", "again"] as const) {
+      expect(box({ state })).not.toContain("checked");
+      expect(box({ state, draft: ticked })).toContain('checked=""');
+      expect(box({ state }, true)).toContain('disabled=""');
+    }
+    expect(box({ judgement: "valid", draft: ticked })).toBeUndefined();
+    expect(text({ judgement: "valid", draft: ticked })).toContain("|Resolves the thread after the post.|");
+    for (const state of ["claude", "none"] as const) expect(box({ state })).toBeUndefined();
+    expect(box({ state: "again", draft: draftOf("") })).toBeUndefined();
+  });
+
   // task-comments.md section 3.1: what the user can do with each row without the PR view.
   test("each state has its own controls", () => {
     expect(buttonsOf({ judgement: "valid" })).toEqual(["Fix", "Reply", "Edit", "Discard"]);
     expect(buttonsOf({ state: "again" })).toEqual(["Fix", "Reply", "Edit", "Discard"]);
     expect(buttonsOf({ state: "ready" })).toEqual(["Edit", "Discard"]);
-    expect(text({ state: "ready" })).toBe("|src/a.ts:3|Final reply:|A reply.|Edit|Discard|");
-    expect(text({ state: "ready", draft: draftOf("A reply.", { payload: { resolveTick: true } }) })).toContain(
-      "|A reply.|Resolves the thread after the post.|",
-    );
+    expect(text({ state: "ready" })).toBe("|src/a.ts:3|Final reply:|A reply.|Resolve after posting|Edit|Discard|");
     expect(text({ state: "ready", draft: draftOf("", { payload: { resolveTick: true } }) })).toContain(
-      "|Resolves the thread without a reply.|",
+      "|Resolves the thread without a reply.|Resolve after posting|",
     );
     expect(text({ state: "claude" })).toBe("|src/a.ts:3|The reply comes with the commit.|");
     const gone = (discardedBy: string) =>

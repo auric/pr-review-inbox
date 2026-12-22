@@ -15,6 +15,7 @@ import { failText } from "../shell/model";
 import { draftDomId, type TriageState } from "./Drafts";
 import { replyKey, sendItem } from "./data";
 import { draftGroups, drafts, isPreexisting, questions, replyCard, replyOf, triageText, undecidedGone } from "./model";
+import { type Held, heldText } from "./ReplyDraft";
 import { storedEdit, type TriageAction, type TriageCtx, writeEdit } from "./Triage";
 import type { Focus } from "./useReview";
 
@@ -29,6 +30,7 @@ export function useTriage(
     summary: RunSummary | null | undefined;
     replyItems: ReviewItemDto[];
     threads: ThreadModel[];
+    held: Held | null;
     announce: (text: string) => void;
     focusAfter: (f: Focus) => void;
     // You took the new verdict of a talk (docs/plans/review-v2/verdict-talk.md section 4.1).
@@ -235,6 +237,7 @@ export function useTriage(
       toast.add({ title: `Move to a draft or a question first. Key 2 goes to the drafts from ${o.meta.runner.short}.` });
       return;
     }
+    if (it.kind === "reply" && o.held?.threads.has(replyOf(it).thread)) return void toast.add({ title: heldText(o.held.key) });
     if (triage.busy.has(it.id)) return;
     // items.ts refuses every action but discard on a finding without an anchor. Such a finding is always discarded.
     if (it.kind === "finding" && !it.anchor) {

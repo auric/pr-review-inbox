@@ -122,16 +122,17 @@ function TaskButton({ task, act }: { task: TaskEntry | null; act?: (ui: ReturnTy
   return <div data-need={ui.need}>{ui.button(leadAttrs("judge", "judge", true))}</div>;
 }
 
-// build-record.md section 15.8: the PR of a live task.
+const entry = (o: Partial<TaskEntry>): TaskEntry => ({ key: "ABC-12", sort: false, waits: 3, takes: new Set(), open: nothing, ...o });
+// build-record.md section 15.8: the PR of a live task. The count is the one of the task (task-comments.md section 3.8), not the two threads.
 describe("the button of a task PR", () => {
   test("the name, the count of the comments that wait, and the lead", () => {
-    const html = markup([], <TaskButton task={{ sort: true, open: nothing }} />);
-    expect(html).toContain('data-need="2"');
-    expect(html).toContain('aria-label="Judge comments, 2 comments wait for you"');
+    const html = markup([], <TaskButton task={entry({ sort: true })} />);
+    expect(html).toContain('data-need="3"');
+    expect(html).toContain('aria-label="Judge comments, 3 comments wait for you"');
     expect(html).not.toContain("Comments in the task");
-    const blocked = markup([], <TaskButton task={{ sort: false, open: nothing }} />);
-    expect(blocked).toContain('data-need="2"');
-    expect(blocked).toContain('aria-label="Comments in the task, 2 comments wait for you"');
+    const blocked = markup([], <TaskButton task={entry({})} />);
+    expect(blocked).toContain('data-need="3"');
+    expect(blocked).toContain('aria-label="Comments in the task, 3 comments wait for you"');
     expect(blocked).not.toContain("Judge comments");
   });
 
@@ -141,7 +142,7 @@ describe("the button of a task PR", () => {
       markup(
         [],
         <TaskButton
-          task={{ sort, open: nothing }}
+          task={entry({ sort })}
           act={(ui) => {
             const hint = ui.button(leadAttrs("judge", "judge", true));
             if (isValidElement<{ label: string }>(hint)) text = hint.props.label;
@@ -161,13 +162,13 @@ describe("the button of a task PR", () => {
     expect(html).not.toContain("Comments in the task");
   });
 
-  test("only the button and key F ask for the sort, and only while the task offers it. Fix just opens the task", () => {
+  test("only the button and key F ask for the sort, and only while the task offers it. Fix opens the task at its comment", () => {
     const calls = (sort: boolean) => {
       const out: unknown[] = [];
       markup(
         [],
         <TaskButton
-          task={{ sort, open: (by) => out.push(by) }}
+          task={entry({ sort, open: (by, thread) => out.push([by, thread]) })}
           act={(ui) => {
             ui.open(undefined, true);
             ui.open(10);
@@ -178,8 +179,13 @@ describe("the button of a task PR", () => {
       );
       return out;
     };
-    expect(calls(true)).toEqual(["sort", null, null, "finding"]);
-    expect(calls(false)).toEqual([null, null, null, "finding"]);
+    const rest = [
+      [null, 10],
+      [null, undefined],
+      ["finding", undefined],
+    ];
+    expect(calls(true)).toEqual([["sort", undefined], ...rest]);
+    expect(calls(false)).toEqual([[null, undefined], ...rest]);
   });
 });
 

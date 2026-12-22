@@ -78,7 +78,15 @@ import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter
 const icon = "size-[15px] shrink-0";
 
 // sort: the Task view offers the sort of this PR (tasks/model.ts sortOffered), so the button opens the task and starts it.
-export type TaskEntry = { sort: boolean; open: (by: TaskAt["by"]) => void };
+// waits: the comments of the PR that wait for you in the task. takes: the threads whose replies only the task edits and posts. null: none
+// (shared/dto.ts PrDetail.task). thread: the comment to land on.
+export type TaskEntry = {
+  key: string;
+  sort: boolean;
+  waits: number;
+  takes: ReadonlySet<number> | null;
+  open: (by: TaskAt["by"], thread?: number) => void;
+};
 
 export type FixUi = {
   // "Judge comments N" next to Draft replies. On the PR of a live task whose Task view offers no sort: "Comments in the task N". false on a
@@ -338,10 +346,9 @@ export function useFix(
 
   // Criterion 13: a reviewer gets the reason, and a live task PR opens its Task view.
   const entry = judgeEntry(pr.role, o.task !== null);
-  // The Task view counts the same threads (tasks/task-pr.ts prComments: turn).
-  const count = entry === "task" ? o.threads.filter((t) => t.turn === "your").length : need.size;
-  const enter = (by: TaskAt["by"] = null) => {
-    if (entry === "task") o.task?.open(by);
+  const count = entry === "task" ? (o.task?.waits ?? 0) : need.size;
+  const enter = (by: TaskAt["by"] = null, thread?: number) => {
+    if (entry === "task") o.task?.open(by, thread);
     else if (entry === "none") toast.add({ title: OWN_ONLY });
     return entry === "sheet";
   };
@@ -359,9 +366,14 @@ export function useFix(
     }
     setSheet(null);
   };
+  // A task that opens again takes the comments of the open panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the change to the task closes the panel.
+  useEffect(() => {
+    if (entry === "task" && sheet) closeSheet();
+  }, [entry]);
   const open = (thread?: number | null, key = false) => {
     // Fix of one thread starts no sort. Only the button and key F do.
-    if (!enter(thread === undefined && o.task?.sort ? "sort" : null)) return;
+    if (!enter(thread === undefined && o.task?.sort ? "sort" : null, thread ?? undefined)) return;
     if (thread === undefined) {
       // The comments of a running chain are taken, so the panel opens on their rows and the strip.
       if (chain?.running) return showSheet([], key, "verdicts");

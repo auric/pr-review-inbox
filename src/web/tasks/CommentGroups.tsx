@@ -85,8 +85,30 @@ export const rowId = (pr: number, thread: number) => `comment-row-${pr}-${thread
 // refusal shows in the row, not under the status.
 export type OnAct = (row: string, work: () => Promise<unknown>, inRow?: boolean) => Promise<void>;
 
+// The resolve tick of a reply, as on the card of the PR view. The confirm names each thread that it resolves.
+function ResolveBox({ pr, x, disabled, onAct }: { pr: number; x: Row; disabled: boolean; onAct: OnAct }) {
+  const row = rowId(pr, x.thread);
+  const id = `${row}-resolve`;
+  const set = (resolve: boolean) => void onAct(id, () => actOnDraft(x.draft, [{ action: "resolve", resolve }])).catch(() => {});
+  return (
+    <label className="inline-flex min-h-6 w-fit cursor-pointer items-center gap-2 text-xs font-medium">
+      <input
+        id={id}
+        type="checkbox"
+        className="m-0 shrink-0 accent-foreground"
+        checked={(x.draft.payload as ReplyPayload).resolveTick === true}
+        disabled={disabled}
+        aria-describedby={`${row}-place`}
+        onChange={(e) => set(e.target.checked)}
+      />
+      Resolve after posting
+    </label>
+  );
+}
+
 // The reply of a row that the user can still change. The editor is the one of the PR view and keeps its unsent text (Triage.tsx).
-function ReplyBox(props: { pr: number; x: Row; title: string; disabled: boolean; edit: Edit; onAct: OnAct }) {
+// fix: the group goes to a run, and the new reply brings its own tick.
+function ReplyBox(props: { pr: number; x: Row; title: string; fix: boolean; disabled: boolean; edit: Edit; onAct: OnAct }) {
   const { pr, x, edit } = props;
   const row = rowId(pr, x.thread);
   const it = x.draft;
@@ -119,14 +141,17 @@ function ReplyBox(props: { pr: number; x: Row; title: string; disabled: boolean;
     );
   const place = `${row}-place`;
   // The server moves only a draft with a text to the newest message.
-  const stuck = x.state === "again" && !it.body.trim();
+  const text = it.body.trim() !== "";
+  const stuck = x.state === "again" && !text;
+  const resolves = (it.payload as ReplyPayload).resolveTick === true;
   return (
     <>
       {stuck ? (
         <span className="text-xs text-muted-foreground">No reply text. Discard it, then sort the comment again.</span>
       ) : (
-        <ReplyText title={props.title} text={it.body} resolves={(it.payload as ReplyPayload).resolveTick === true} />
+        <ReplyText title={props.title} text={it.body} resolves={resolves && (props.fix || !text)} />
       )}
+      {!stuck && !props.fix && <ResolveBox pr={pr} x={x} disabled={props.disabled} onAct={props.onAct} />}
       <div className="flex flex-wrap items-center gap-1.5">
         {!stuck && (
           <Button size="sm" variant="outline" disabled={props.disabled} aria-describedby={place} onClick={() => edit.set(it.id)}>
@@ -176,7 +201,7 @@ function ReplyText({ title, text, resolves }: { title: string; text: string; res
 type Edit = { open: number | null; quiet: number | null; set: (item: number | null) => void };
 
 // What a row offers under its comment, by its state (task-comments.md section 3.1).
-function RowReply(props: { pr: number; x: Row; hide: boolean; runner: string; disabled: boolean; edit: Edit; onAct: OnAct }) {
+function RowReply(props: { pr: number; x: Row; hide: boolean; fix: boolean; runner: string; disabled: boolean; edit: Edit; onAct: OnAct }) {
   const { pr, x, runner, onAct } = props;
   const row = rowId(pr, x.thread);
   const act = (work: () => Promise<unknown>) => void onAct(row, work).catch(() => {});
@@ -276,6 +301,7 @@ function RowReply(props: { pr: number; x: Row; hide: boolean; runner: string; di
       pr={pr}
       x={x}
       title={x.state === "ready" ? "Final reply:" : "Reply draft:"}
+      fix={props.fix}
       disabled={props.disabled}
       edit={props.edit}
       onAct={onAct}
@@ -384,6 +410,7 @@ export function CommentGroups(props: {
                       pr={pr}
                       x={x}
                       hide={against && (!usable || choice === "fix")}
+                      fix={choice === "fix"}
                       runner={props.runner}
                       disabled={props.disabled}
                       edit={edit}

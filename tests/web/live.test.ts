@@ -16,11 +16,11 @@ const KEYS: QueryKey[] = [
 ];
 
 // The keys that the filters mark stale in a cache that holds every key of KEYS.
-async function stale(filters: Parameters<QueryClient["invalidateQueries"]>[0][], index: unknown = { files: [] }) {
+async function stale(filters: Parameters<QueryClient["invalidateQueries"]>[0][], index: unknown = { files: [] }, keys = KEYS) {
   const qc = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  for (const k of KEYS) qc.setQueryData(k, k.length === 3 && k[2] === "diff" ? index : {});
+  for (const k of keys) qc.setQueryData(k, k.length === 3 && k[2] === "diff" ? index : {});
   for (const f of filters) await qc.invalidateQueries(f);
-  return KEYS.filter((k) => qc.getQueryState(k)?.isInvalidated).map((k) => JSON.stringify(k));
+  return keys.filter((k) => qc.getQueryState(k)?.isInvalidated).map((k) => JSON.stringify(k));
 }
 
 describe("live event keys", () => {
@@ -64,7 +64,7 @@ describe("live event keys", () => {
 
   test("a task event refetches the task list, that task, and the PR list for PrRow.taskLine (spec.md sections 6.11 and 6.12)", () => {
     const keys = changedFilters({ tasks: [3] }).map((f) => JSON.stringify(f.queryKey));
-    expect(keys).toEqual(['["tasks"]', '["task",3]', '["prs"]']);
+    expect(keys).toEqual(['["tasks"]', '["task",3]', '["prs"]', '["pr"]']);
     // A task run event names the run and the task. It is a log update, so the PR list stays.
     expect(changedFilters({ prs: [], runs: [9], tasks: [3] }).map((f) => JSON.stringify(f.queryKey))).toEqual([
       '["tasks"]',
@@ -72,6 +72,17 @@ describe("live event keys", () => {
       '["runs"]',
       '["run",9]',
     ]);
+  });
+
+  // task-comments.md section 3.8: Close or Reopen of a task moves the replies between the open PR view and the task.
+  test("a task event refetches the open PR, its reply drafts, and its post plan, and no diff", async () => {
+    const keys = [
+      ["pr", 1],
+      ["pr", 1, "reply-drafts"],
+      ["pr", 1, "post-plan"],
+      ["pr", 1, "diff"],
+    ];
+    expect(await stale(changedFilters({ tasks: [3] }), {}, keys)).toEqual(keys.slice(0, 3).map((k) => JSON.stringify(k)));
   });
 
   test("the first head and an equal head refetch no diff", () => {

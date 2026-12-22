@@ -29,7 +29,7 @@ import { useCancelRun, usePrRuns, useReplyDrafts, useRun } from "./data";
 import { talkThreads } from "./discuss-model";
 import type { OpenSettings } from "./LimitText";
 import { kindRuns, latestExplain, latestReview, liveProposal, noCard, replyMap, replyOf, withQuestions } from "./model";
-import { DraftRepliesButton, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
+import { DraftRepliesButton, type Held, heldText, type RepliesMenu, type ReplyCtx } from "./ReplyDraft";
 import { RunRecord } from "./RunLine";
 import { RunLog } from "./RunLog";
 import { TaskChips } from "./TaskChips";
@@ -170,6 +170,14 @@ export function useReview(
   const explainRun = latestExplain(prRuns);
   const explained = useRun(explainRun?.id ?? null);
   const replies = useReplyDrafts(pr.id);
+  // docs/plans/review-v2/task-comments.md section 3.8: the replies that only the live task edits and posts.
+  const openTask = useRef(o.task?.open);
+  openTask.current = o.task?.open;
+  const { key: taskKey, takes = null } = o.task ?? {};
+  const held = useMemo<Held | null>(
+    () => (takes && taskKey !== undefined ? { key: taskKey, threads: takes, open: (thread) => openTask.current?.(null, thread) } : null),
+    [takes, taskKey],
+  );
   const cancel = useCancelRun();
   const { focusAfter } = o;
   const runsSettled = !runsQ.isPending && (runsQ.isFetchedAfterMount || !runsQ.isFetching);
@@ -193,6 +201,7 @@ export function useReview(
     summary,
     replyItems,
     threads: o.threads,
+    held,
     announce: o.announce,
     focusAfter,
     onVerdict: (rev) => onVerdict.current(rev),
@@ -405,8 +414,9 @@ export function useReview(
       author,
       notes,
       cite,
+      held,
     }),
-    [meta, o.hints, o.announce, triageCtx, onTriage, author, notes, cite],
+    [meta, o.hints, o.announce, triageCtx, onTriage, author, notes, cite, held],
   );
   const byThread = useMemo(() => replyMap(replies.data), [replies.data]);
   // The reply drafts with a card, in screen order. A removed or settled re-check proposal has no card (noCard).
@@ -414,6 +424,7 @@ export function useReview(
     const it = byThread.get(t.id);
     return it && !noCard(it, t.turn === "resolved") ? [{ thread: t.id, it }] : [];
   });
+  const openReplies = replyRows.filter((r) => undecided(r.it) && !held?.threads.has(r.thread));
   const goReply = (thread: number, id: number) => {
     o.reveal(thread);
     focusAfter({ id: `rd-${id}`, block: "start", flash: true });
@@ -455,7 +466,7 @@ export function useReview(
       // The reply drafts come next, in screen order. A press in the Drafts section goes on to them. While a draft waits for a decision,
       // only such drafts count, so the key and "Check N drafts" go to one of the N.
       const inReview = !!document.activeElement?.closest("#s-drafts");
-      const waits = replyRows.find((r) => undecided(r.it));
+      const waits = openReplies[0];
       const next = list.find(undecided);
       if (waits && (inReview || !next)) return goReply(waits.thread, waits.it.id);
       if (next) return openDraft(next.id);
@@ -468,7 +479,7 @@ export function useReview(
     log: () => openLog(null),
     openRunLog: (id, raw = false) => openLog(null, raw, id),
     triage: tr.triageKey,
-    draftReply: (thread) => st.draftReplies([thread]),
+    draftReply: (thread) => (held?.threads.has(thread) ? toast.add({ title: heldText(held.key) }) : st.draftReplies([thread])),
     fix: (thread, key) => fix.open(thread, key),
     fixFinding: (id, key) => fix.openFinding(id, key),
     verdicts: fix.openVerdicts,
@@ -518,7 +529,7 @@ export function useReview(
     busy: triage.busy,
   });
   const { rr } = st;
-  const open = list.filter(undecided).length + replyRows.filter((r) => undecided(r.it)).length;
+  const open = list.filter(undecided).length + openReplies.length;
   const loaded =
     runsSettled && (!latest || run.isError || (run.data?.run.id === latest.id && (run.isFetchedAfterMount || !run.isFetching)));
   const firstDraft = loaded ? ([...list, ...groups.fold].find((i) => i.status !== "discarded")?.id ?? null) : undefined;
@@ -542,7 +553,7 @@ export function useReview(
     />
   );
   return {
-    replies: turns.length ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
+    replies: turns.length && !held ? { turns, need: need.length, onRun: () => st.draftReplies(need, true) } : null,
     action: (lead, filled, post) => (
       <ReviewButton
         state={st.state}
@@ -553,7 +564,7 @@ export function useReview(
             {"since" in rr && (
               <RereviewButton since={rr.since} busy={st.rereviewPending} at={leadAttrs("rereview", lead, filled)} onClick={st.rereview} />
             )}
-            <DraftRepliesButton turns={turns} need={need.length} onRun={() => st.draftReplies(need, true)} />
+            {!held && <DraftRepliesButton turns={turns} need={need.length} onRun={() => st.draftReplies(need, true)} />}
             {fix.button(leadAttrs("judge", lead, filled))}
             {lead === "check" && (
               <Hint label="Go to the first draft that waits for your decision. Key: 2">

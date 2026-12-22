@@ -54,10 +54,10 @@ const ctx = {
   triage: {},
   hints: createHints(),
 } as unknown as ReplyCtx;
-const html = (it: ReviewItemDto) =>
+const html = (it: ReviewItemDto, o: Partial<ReplyCtx> = {}, stale = false) =>
   renderToStaticMarkup(
     <ReplyDraftCard
-      card={it.status === "discarded" ? { kind: "discarded", it } : { kind: "draft", it, stale: false }}
+      card={it.status === "discarded" ? { kind: "discarded", it } : { kind: "draft", it, stale }}
       thread={100}
       mine
       to="your message"
@@ -67,7 +67,7 @@ const html = (it: ReviewItemDto) =>
       gone={false}
       resolved={null}
       code
-      ctx={ctx}
+      ctx={{ ...ctx, ...o }}
     />,
   );
 const words = (h: string) => h.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
@@ -96,6 +96,32 @@ test("a proposal that you accepted, ticked, or edited keeps the old controls; Ke
   const kept = html(item({ discardedBy: "user" }, { status: "discarded" }));
   expect(words(kept)).toContain("You kept this thread open");
   expect(buttons(kept)).toEqual(["Restore"]);
+});
+
+// docs/plans/review-v2/task-comments.md section 3.8.
+test("the card of a reply that a live task takes is read-only in each state, and a card of another thread is not", () => {
+  const plain = { resolve: undefined, resolveTick: undefined, recheck: undefined, origin: "reply" as const };
+  const held = (threads: number[]) => ({ held: { key: "ABC-12", threads: new Set(threads), open: () => {} } });
+  const draft = item(plain, { body: "It is right." });
+  const cases: [ReviewItemDto, string][] = [
+    [draft, "It is right."],
+    [{ ...draft, status: "accepted", edited: true }, "edited by you"],
+    [item({ ...plain, resolveTick: true }, { body: "It is right." }), "Resolves the thread after the post."],
+    [{ ...draft, revised: item({ ...plain, revises: 7 }, { id: 8 }) }, "A revision waits for your decision."],
+    [item({ ...plain, action: "none" }), "No reply"],
+    [item(), REASON],
+  ];
+  for (const stale of [false, true])
+    for (const [it, says] of cases) {
+      const h = html(it, held([100]), stale);
+      expect(buttons(h).filter((b) => b && !b.startsWith("Show in"))).toEqual(["Open in the task"]);
+      expect(h).not.toContain("checkbox");
+      expect(words(h)).toContain(says);
+      expect(words(h)).toContain("Task ABC-12 handles this comment.");
+    }
+  expect(buttons(html({ ...draft, status: "discarded" }, held([100])))).toEqual(["Open in the task"]);
+  expect(buttons(html(draft, held([101])))).toEqual(buttons(html(draft)));
+  expect(buttons(html(draft))).toContain("Accept");
 });
 
 // docs/plans/review-v2/verdict-talk.md section 3: the words of a waiting verdict from a talk.

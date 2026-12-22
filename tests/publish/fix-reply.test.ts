@@ -137,15 +137,16 @@ async function setup() {
     )
     .get({ run, p: JSON.stringify(payload), b: body, t: ROOT }) as { id: number };
 
-  const confirm = async (revision = 0) => {
+  const confirm = async (revision = 0, task?: true) => {
     const res = await app.request(`${ORIGIN}/api/prs/${id}/confirm`, {
       method: "POST",
       headers: HEADERS,
-      body: JSON.stringify({ items: [{ id: item, revision }] }),
+      body: JSON.stringify({ items: [{ id: item, revision }], task }),
     });
     return { status: res.status, body: (await res.json()) as ConfirmDto & { error?: string } };
   };
-  const plan = async () => (await (await app.request(`${ORIGIN}/api/prs/${id}/post-plan`, { headers: HEADERS })).json()) as PostPlanDto;
+  const plan = async (query = "") =>
+    (await (await app.request(`${ORIGIN}/api/prs/${id}/post-plan${query}`, { headers: HEADERS })).json()) as PostPlanDto;
   // The fix commit lives in a clone of the user, on branch.
   const inClone = (path: string, branch: string, commit: string) => {
     db.query("UPDATE fix_commit SET clone_path = $path, branch = $branch, commit_hash = $commit, short_hash = $short WHERE id = $id").run({
@@ -219,6 +220,50 @@ describe("Fixed in replies", () => {
     await s.settle();
     expect(s.sent()).toBe(1);
     expect(s.posts.bodies).toEqual([{ text: "Fixed in c0ffee0.", parent: { id: THEIRS } }]);
+  });
+
+  // docs/plans/review-v2/task-comments.md section 3.8. The old page is a PR view that loaded before the task took the reply.
+  test("a reply that a live task takes posts only from the confirm of the task, and once. After Close the PR posts it", async () => {
+    const live = async () => {
+      const s = await setup();
+      await s.push(FIX, [s.fixCommit, ...COMMITS]);
+      const { id: t } = s.db
+        .query(
+          `INSERT INTO task (project, repo, key, title, state, size, target_branch, spec_dir, created_at, updated_at)
+          VALUES ('PROJ', 'repo', 'ABC-12', 'Task', 'implementing', 'small', 'main', 'plans/x/', 1, 1) RETURNING id`,
+        )
+        .get() as { id: number };
+      s.db
+        .query(
+          `INSERT INTO task_part (task, ord, kind, title, branch, base_branch, pr, state, adopted, created_at, updated_at)
+          VALUES ($t, 1, 'single', 'P', 'b', 'main', $pr, 'pr_open', 0, 1, 1)`,
+        )
+        .run({ t, pr: s.id });
+      return s;
+    };
+    const s = await live();
+    const items = (p: PostPlanDto) => p.posts.flatMap((x) => x.items.map((i) => i.id));
+    expect(items(await s.plan())).toEqual([]);
+    expect(items(await s.plan("?task=1"))).toEqual([s.item]);
+    const old = await s.confirm();
+    expect([old.status, old.body.error]).toEqual([409, "Task ABC-12 posts this reply. Open the task to post it."]);
+    await s.settle();
+    expect(s.sent()).toBe(0);
+
+    expect((await s.confirm(0, true)).status).toBe(202);
+    await s.settle();
+    // Both pages click again. The reply is out, so nothing posts twice.
+    await s.confirm(0, true);
+    await s.confirm();
+    await s.settle();
+    expect(s.sent()).toBe(1);
+
+    const closed = await live();
+    closed.db.query("UPDATE task SET state = 'done'").run();
+    expect(items(await closed.plan())).toEqual([closed.item]);
+    expect((await closed.confirm()).status).toBe(202);
+    await closed.settle();
+    expect(closed.sent()).toBe(1);
   });
 
   test("a stale meta_head gives 409 although pr_commit holds the commit", async () => {

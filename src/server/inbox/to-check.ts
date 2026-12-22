@@ -39,7 +39,7 @@ export function openItems(db: Database, pr: number | null): Map<number, number> 
   return out;
 }
 
-// drafts: openDrafts of the PR. threads: the messages of the PR by thread. A draft without a card on the page does not wait.
+// drafts: openDrafts of the PR, without those that a live task takes (queries.ts). threads: the messages of the PR by thread. A draft without a card on the page does not wait.
 export const openReplies = (drafts: OpenDraft[], threads: Map<number, TurnMsg[]>) =>
   drafts.filter((d) => {
     const msgs = threads.get(d.thread as number);

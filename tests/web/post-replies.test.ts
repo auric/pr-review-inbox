@@ -62,7 +62,9 @@ function server(prs: PartCommentsDto[], change: Record<string, () => void> = {})
   const task = () => ({ id: 1, version: 3, parts: [s.part], prs: s.rows }) as unknown as TaskDto;
   const threads = () => (s.part.comments ?? []).flatMap((c) => c.groups.flatMap((x) => x.threads.map((t) => ({ c, t }))));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input).replace(/^.*\/api\//, "");
+    const [url = "", query] = String(input)
+      .replace(/^.*\/api\//, "")
+      .split("?");
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     const name = url.startsWith("tasks/1/parts") ? "push" : url === "tasks/1" ? "read" : `${url.split("/").at(-1)} ${url.split("/")[1]}`;
     const label = name.startsWith("confirm")
@@ -88,8 +90,9 @@ function server(prs: PartCommentsDto[], change: Record<string, () => void> = {})
       return Response.json(at.t.draft);
     }
     const id = Number(url.split("/")[1]);
+    // The server gives these replies only to the task (task-comments.md section 3.8).
     if (label.startsWith("post-plan")) {
-      const posts = threads().filter(
+      const posts = (query === "task=1" ? threads() : []).filter(
         ({ c, t }) => c.pr === id && t.draft.status === "accepted" && !s.blocked.some((b) => b.item === t.draft.id),
       );
       return Response.json({
@@ -101,7 +104,7 @@ function server(prs: PartCommentsDto[], change: Record<string, () => void> = {})
         blocked: s.blocked,
       });
     }
-    const error = s.postError[id];
+    const error = s.postError[id] ?? (label.startsWith("confirm") && body.task !== true ? "The task posts this reply." : undefined);
     return error ? Response.json({ error }, { status: 409 }) : Response.json({ posts: [] }, { status: 202 });
   }) as typeof fetch;
   // The confirm holds the state at the time when it opened.
