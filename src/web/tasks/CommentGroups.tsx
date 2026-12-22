@@ -3,11 +3,13 @@
 
 // ps6-ps7-plan.md section 4, PS6-C, and part-session.md section 2.14 step 3: the groups of the sorted PR comments of a task part, each
 // with one choice. Fix groups go to the part session with "Send N groups". Push back and Reply only keep the draft of the sort, which
-// the user accepts and posts from the PR view. Each comment shows its verdict word, proof state, and basis (build-record.md section 6).
+// the user accepts and posts from the PR view. Each row shows the comment of the reviewer first, then the verdict word, the proof state,
+// and the basis (build-record.md section 6), and then the reply draft.
 import { CircleAlert } from "lucide-react";
 import type { PartCommentsDto } from "../../shared/dto";
 import type { Basis, BasisSource } from "../../shared/review";
 import { ChoiceToggle } from "../components/ChoiceToggle";
+import { ClampText } from "../components/ClampText";
 import { JudgedBadge, ProofLine } from "../fix/Judged";
 import { JudgementChip } from "../review/ReplyDraft";
 import { type CommentChoice, type CommentPicks, choiceOf, commentPr } from "./model";
@@ -59,22 +61,29 @@ export function CommentGroups(props: {
                   onChange={(c) => c && props.onPick(g.n, c)}
                 />
               </div>
-              <ul className="m-0 grid list-none gap-1.5 p-0">
+              <ul className="m-0 grid list-none gap-3 p-0">
                 {g.threads.map((x) => (
-                  <li key={x.thread} data-thread={x.thread} className="grid gap-0.5 text-sm">
+                  <li key={x.thread} data-thread={x.thread} className="grid gap-1 text-sm">
                     <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      {x.comment && <span className="text-sm font-semibold text-foreground">{x.comment.author}</span>}
                       <span translate="no" className="min-w-0 truncate font-mono">
                         {x.place}
                       </span>
-                      {x.verdict ? <JudgedBadge v={x.verdict} /> : x.judgement && <JudgementChip j={x.judgement} />}
                     </span>
-                    {(x.proof || x.basis) && (
-                      <div className="grid gap-0.5 text-xs text-muted-foreground">
+                    {x.comment && <ClampText text={x.comment.text} name={`the comment of ${x.comment.author}`} />}
+                    <div className="grid gap-0.5 text-xs text-muted-foreground">
+                      <span className="flex min-w-0 flex-wrap items-center gap-2">
+                        {x.verdict ? <JudgedBadge v={x.verdict} /> : x.judgement && <JudgementChip j={x.judgement} />}
                         <ProofLine r={x} />
-                        {x.basis && <BasisLine b={x.basis} />}
+                      </span>
+                      {x.basis && <BasisLine b={x.basis} />}
+                    </div>
+                    {x.body && (
+                      <div data-sort-draft className="grid gap-0.5 border-l-2 pl-2.5">
+                        <span className="text-xs font-semibold text-ink-2">Reply draft:</span>
+                        <ClampText text={x.body} name="the reply draft" className="text-ink-2" />
                       </div>
                     )}
-                    {x.body && <p className="m-0 line-clamp-3 whitespace-pre-wrap text-ink-2">{x.body}</p>}
                   </li>
                 ))}
               </ul>

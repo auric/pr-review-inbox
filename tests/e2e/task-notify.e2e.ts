@@ -222,5 +222,5 @@ test("a ready part gives its own note; the task PR row in My PRs shows the task 
 
   // AC-UX9: the task PR row in My PRs has the meta line of the task.
   await nav(page, "My PRs").click();
-  await expect(page.locator("[data-task-line]")).toHaveText("Task ABC-42: part 1 of 1 · waiting for review", { timeout: 60_000 });
+  await expect(page.locator("[data-task-line]")).toHaveText("Waiting for review · Task ABC-42, part 1 of 1", { timeout: 60_000 });
 });

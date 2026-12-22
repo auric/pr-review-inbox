@@ -109,6 +109,7 @@ import {
   rowStatus,
   type SendGroup,
   STEP_TEXT,
+  sameWords,
   sendOf,
   sendResult,
   sessionNote,
@@ -116,6 +117,7 @@ import {
   sessionRuns,
   sessionTitle,
   showRepos,
+  sortOffered,
   stageBadge,
   startCycle,
   startNowConfirm,
@@ -3965,7 +3967,7 @@ describe("the files from the runner in the Log", () => {
 // in the order of section 2.1.
 describe("AC-B398: the PR comment rows of a task PR", () => {
   const rows = tellRows();
-  const checks = { verdict: null, proof: null, at: null, basis: null };
+  const checks = { comment: null, verdict: null, proof: null, at: null, basis: null };
   const groups = [
     { n: 1, threads: [{ ...checks, thread: 101, place: "src/a.ts:3", judgement: "valid" as const, body: "Agreed.", item: 1 }] },
     {
@@ -4339,6 +4341,23 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       expect(sub(t, open13)).toBeNull();
     });
 
+    // The button of the PR starts the sort only where the Task view offers it.
+    test("the PR starts the sort in no state of the table, and it does when the PR waits for a sort", () => {
+      const at = (t: TaskDto, pr = 5) => sortOffered(t, { part: currentPart(t)?.id ?? 0, pr }, SUB_OPTS);
+      for (const [state, t] of LINES) expect([state, at(t), at(t, 4)]).toEqual([state, false, false]);
+      expect(at(waits())).toBe(true);
+      // Another PR of the part waits while this one is sorted: "Sort the comments" would not sort this one.
+      const mixed = { ...rows.open, repos: REPOS, prs: [lib(), opened(MAIN, 101)] };
+      const parts = [
+        part({ ...PR_PART, comments: [onPr({ pr: 4, repo: "lib", prId: 8, ...onLib }), onPr({ sorted: { run: 9, groups } })] }),
+      ];
+      expect([at({ ...mixed, parts }, 4), at({ ...mixed, parts })]).toEqual([true, false]);
+      // The part of the PR decides, not the part that has the default focus.
+      const t = subTask([p12(), open13, p14({ state: "self_reviewed", head: "d".repeat(40) })]);
+      expect(defaultFocus(t)?.id).toBe(14);
+      expect([sortOffered(t, { part: 13, pr: 5 }, SUB_OPTS), sortOffered(t, { part: 14, pr: 5 }, SUB_OPTS)]).toEqual([true, false]);
+    });
+
     test("another part holds the reason", () => {
       const t = subTask([p12(), open13, p14({ state: "implementing" })], { blocked: { ...red, part: 14 } });
       expect(sub(t, open13)).toBe("2 comments on the PR wait for you. Act on ABC-14 (3 of 3) first. Then you can sort them.");
@@ -4349,6 +4368,17 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       const t = subTask([p12({ state: "merged" }), p]);
       expect(sub(t, p)).toBe("2 comments on the PR wait for you. You can sort them after you move ABC-13 to main.");
     });
+  });
+
+  test("the small state line hides when the status starts with the same words", () => {
+    const ask = "Needs you: Claude asks to allow a command";
+    expect(sameWords(ask, `${ask}: bun install.`)).toBe(true);
+    expect(sameWords("Needs you: 2 comments", "2 comments on the PR wait for you.")).toBe(true);
+    // The state tells more, or something else.
+    expect(sameWords(`${ask}, and 1 more`, `${ask}.`)).toBe(false);
+    expect(sameWords("Needs you: 2 comment groups", "1 group to fix, 1 to answer.")).toBe(false);
+    expect(sameWords("Building part 1 of 1", "Claude builds part 1 of 12.")).toBe(false);
+    expect(sameWords("Building part 1", "Building part 12.")).toBe(false);
   });
 
   test("the toast of Fix on a finding names the Tell box, and says so when the box is not available", () => {

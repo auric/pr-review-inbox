@@ -9,13 +9,13 @@ console.log(`task-line.test.ts imported from ${Bun.resolveSync("../../src/web/sh
 
 const line = { task: 1, key: "ABC-1", part: 2, parts: 4, status: "Waiting for review", needsYou: false };
 
-test("a code part shows its number and the task status in lower case", () => {
-  expect(taskLineText(line)).toBe("Task ABC-1: part 2 of 4 · waiting for review");
+test("the status comes first, then the task and the number of a code part", () => {
+  expect(taskLineText(line)).toBe("Waiting for review · Task ABC-1, part 2 of 4");
   expect(taskLineText({ ...line, status: "Needs you: tests stay red", needsYou: true })).toBe(
-    "Task ABC-1: part 2 of 4 · needs you: tests stay red",
+    "Needs you: tests stay red · Task ABC-1, part 2 of 4",
   );
 });
 
 test("the spec PR shows no part number", () => {
-  expect(taskLineText({ ...line, part: null, status: "Waiting for colleagues" })).toBe("Task ABC-1 · waiting for colleagues");
+  expect(taskLineText({ ...line, part: null, status: "Waiting for colleagues" })).toBe("Waiting for colleagues · Task ABC-1");
 });

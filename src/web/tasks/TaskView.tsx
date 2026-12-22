@@ -60,8 +60,6 @@ import {
   commentPr,
   commentsLine,
   commitNote,
-  currentPart,
-  defaultFocus,
   docList,
   findingToast,
   fixThreads,
@@ -93,21 +91,21 @@ import {
   readyNotes,
   rowStatus,
   type SubRow,
+  sameWords,
   sendOf,
+  shownView,
   startNowConfirm,
   stoppedSend,
   stripSteps,
   subtaskRows,
-  subtaskView,
   type TaskAt,
-  taskView,
+  type taskView,
   tellBox,
   ticks,
   timedOutCommand,
-  unsorted,
+  toSort,
   WITHOUT_SPEC_CONFIRM,
   withoutSpecConfirm,
-  withSetup,
 } from "./model";
 import { OpenPrDialog, OpenPrsDialog, type PrRowInput } from "./OpenPrDialog";
 import { OwnPoints } from "./OwnPoints";
@@ -175,10 +173,27 @@ export const TaskView = forwardRef<TaskApi, ViewProps>(function TaskView(props, 
         </p>
       </div>
     );
-  return <Loaded key={q.data.id} ref={ref} t={q.data} meta={props.meta} at={props.at} onPr={props.onPr} onSection={props.onSection} />;
+  return (
+    <Loaded
+      key={q.data.id}
+      ref={ref}
+      t={q.data}
+      fresh={q.isFetchedAfterMount}
+      meta={props.meta}
+      at={props.at}
+      onPr={props.onPr}
+      onSection={props.onSection}
+    />
+  );
 });
 
-const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(function Loaded({ t, meta, at, onPr, onSection }, ref) {
+// The clicks on "Judge comments" that got their sort. A second effect run or a new mount of the view starts no second one.
+const started = new WeakSet<TaskAt>();
+
+const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: boolean }>(function Loaded(
+  { t, fresh, meta, at, onPr, onSection },
+  ref,
+) {
   const runner = meta.runner.short;
   // spec.md section 6.2: the profile that the next step uses, by the same rule as the server.
   const profileId = taskProfileId(meta.profiles, t.profile);
@@ -196,13 +211,12 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   // A stack plan has no sub-tasks, so it reads and moves nothing in the tracker (self-approved-plans.md section 5.1).
   const fromTracker = t.subtasks !== null;
   const [focusId, setFocusId] = useState<number | null>(at?.part ?? null);
-  const focused = subs ? (t.parts.find((p) => p.id === focusId) ?? defaultFocus(t)) : null;
-  const part = focused ?? currentPart(t);
-  // The PR comments of each PR of the part, and the choices in the sorted groups by sort run.
-  const comments = part?.comments ?? [];
+  // The choices in the sorted groups by sort run.
   const [groupPicks, setGroupPicks] = useState<RunPicks>({});
   const opts = { runner, forge: meta.forge.name, tracker: trackerName, now, newest, picks: groupPicks };
-  const view = withSetup(t, part, subs ? subtaskView(t, focused, opts) : taskView(t, opts));
+  const { focused, part, view } = shownView(t, focusId, opts);
+  // The PR comments of each PR of the part.
+  const comments = part?.comments ?? [];
   const waiting = commentsLine(t, part, view, at && (!focused || focused.id === at.part) ? at.pr : null);
   const late = timedOutCommand(t);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -407,20 +421,20 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
   const sortRuns = useSortRuns(sorting);
   const manyPrs = comments.length > 1;
   // The PRs that still wait for a sort, with the run of this page. A sort that ended well leaves the list.
-  const toSort = [view.primary, ...view.more].some((a) => a?.kind === "sort-comments") ? unsorted(comments) : [];
-  const sorts = toSort.flatMap((c) => {
+  const waits = toSort(part, view);
+  const sorts = waits.flatMap((c) => {
     const i = sorting.findIndex((s) => s.pr === c.pr);
     return i < 0 ? [] : [{ c, run: sortRuns[i] ?? null }];
   });
   const sortsNow = sorts.filter((s) => !s.run || s.run.status === "running").map((s) => s.c);
   const sortsFailed = sorts.filter((s) => s.run?.status === "failed" || s.run?.status === "cancelled");
   // Every PR that waits has a run now, so another click can start nothing.
-  const sortsAll = sortsNow.length > 0 && sortsNow.length === toSort.length;
+  const sortsAll = sortsNow.length > 0 && sortsNow.length === waits.length;
   const sortNow = async () => {
     setErrorText(null);
     setPosting(true);
     const errors: string[] = [];
-    for (const c of toSort.filter((x) => !sortsNow.includes(x)))
+    for (const c of waits.filter((x) => !sortsNow.includes(x)))
       try {
         const { id } = await sortComments(c.pr);
         setSorting((all) => [...all.filter((s) => s.pr !== c.pr), { pr: c.pr, run: id }]);
@@ -665,18 +679,28 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
       (primaryRef.current ?? primaryLink.current ?? document.getElementById("task-status"))?.focus({ preventScroll: true });
   }, [mark, prOpen, focusId]);
 
-  // build-record.md section 15.8: a click on the PR lands on "Sort the comments", else on the status. The ref keeps the second effect run
-  // of StrictMode from a second toast.
-  const landed = useRef<TaskAt | null>(null);
+  // build-record.md section 15.8: a click on the PR lands on "Sort the comments", else on the status. "Judge comments" starts the sort, so
+  // it lands on the status. The view can show the cached task first, and the effect above then moves the focus for the state that the read
+  // brings. So the click lands again after that read, unless the user moved the focus.
+  const landed = useRef<{ at: TaskAt; fresh: boolean } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the click moves the focus. Later changes use the effect above.
   useEffect(() => {
-    if (!at || landed.current === at) return;
-    landed.current = at;
+    const last = landed.current?.at === at ? landed.current : null;
+    if (!at || last?.fresh === fresh) return;
+    landed.current = { at, fresh };
     const status = document.getElementById("task-status");
-    status?.scrollIntoView({ block: "nearest" });
-    (view.primary?.kind === "sort-comments" ? primaryRef.current : status)?.focus({ preventScroll: true });
-    if (at.finding) toast.add(findingToast(box, runner));
-  }, [at]);
+    const a = document.activeElement;
+    if (!last || a === document.body || a === status || a === primaryRef.current) {
+      status?.scrollIntoView({ block: "nearest" });
+      (view.primary?.kind === "sort-comments" && at.by !== "sort" ? primaryRef.current : status)?.focus({ preventScroll: true });
+    }
+    // The cached task can be old, so only the first read decides. No sort starts when the view does not offer it any more.
+    if (at.by === "sort" && fresh && !started.has(at)) {
+      started.add(at);
+      if (waits.some((c) => c.pr === at.pr)) void sortNow();
+    }
+    if (at.by === "finding" && fresh) toast.add(findingToast(box, runner));
+  }, [at, fresh]);
 
   // spec.md section 6.16.8: the dialog of several rows stays open while the server works, and closes when every row has its PR.
   const allOpen = several && rows.every((r) => r.remotePr !== null);
@@ -798,9 +822,11 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto }>(funct
               {subRows.find((r) => r.part?.id === focused.id)?.summary}
             </p>
           )}
-          <p data-task-state className="m-0 text-xs text-muted-foreground">
-            {state.text}
-          </p>
+          {!sameWords(state.text, view.status) && (
+            <p data-task-state className="m-0 text-xs text-muted-foreground">
+              {state.text}
+            </p>
+          )}
           <div className="flex items-center gap-1.5">
             {view.running && <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
             <p

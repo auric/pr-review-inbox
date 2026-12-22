@@ -34,7 +34,7 @@ The header of a pull request has one filled button, the main button. It names yo
 | A review runs | None |
 | Your pull request has proposed edits with a tick, and the Judge comments panel is closed | "Apply N edits" |
 | Your pull request has reviewer comments without a current verdict | "Judge comments · N" (`F`) |
-| The pull request belongs to a Jira task, and comments wait for you | "Comments in the task · N" (`F`). It opens the task. |
+| The pull request belongs to a Jira task, and comments wait for you | "Judge comments · N" (`F`). It opens the task and starts the sort. When the task cannot sort now: "Comments in the task · N". |
 | New commits came after your last review | "Review changes since" (`c`) |
 | Everything else | "Review" (`r`) |
 

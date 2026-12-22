@@ -43,7 +43,8 @@ import { ApiError, sendSeen, usePr } from "../shell/data";
 import { createHints, SharedHint } from "../shell/Hint";
 import { useMinute } from "../shell/ListPane";
 import { ArchiveNotice, Calm } from "../states";
-import type { TaskAt } from "../tasks/model";
+import { useTask } from "../tasks/data";
+import { sortOffered, type TaskAt } from "../tasks/model";
 import { Header, Strip, webLink } from "./Header";
 import { leadAttrs, leadOf } from "./lead";
 import { Notes } from "./Notes";
@@ -189,6 +190,9 @@ export function PrDetail({
   const forge = meta?.forge.name ?? "";
   const runner = meta?.runner.name ?? "";
   const now = useMinute();
+  // The rule of the Task view decides if the button of this PR can start the sort. Until the task loads, it only opens the task.
+  const live = useTask(task?.id ?? null).data;
+  const sort = !!live && !!task && !!meta && sortOffered(live, { part: task.part, pr: row.id }, { runner, forge, tracker: "", now });
   const [hints] = useState(createHints);
   const steady = useSettled(data ? row.id : null);
   // The last visit before this one. The POST below moves the stored value to now.
@@ -369,7 +373,7 @@ export function PrDetail({
     openExplain: () => onExplain(true),
     openAsk: (run) => openAsk(run),
     openFile: (path) => onDiff({ path, line: null, side: "new" }),
-    onTask: task ? (finding) => onTask(task.id, { part: task.part, pr: row.id, finding }) : null,
+    task: task && { sort, open: (by) => onTask(task.id, { part: task.part, pr: row.id, by }) },
   });
   draftReply.current = review.api.draftReply;
   fixRef.current = { open: review.api.fix, copy: review.fix.copyPrompt };

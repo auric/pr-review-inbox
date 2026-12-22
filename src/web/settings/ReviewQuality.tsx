@@ -100,7 +100,7 @@ function Addressed({ rows }: { rows: AddressedRow[] }) {
 }
 
 const sub = "block text-xs font-normal text-muted-foreground";
-const th = "border-b px-2 py-1.5 text-left text-xs font-semibold whitespace-nowrap text-ink-2";
+const th = "border-b px-2 py-1.5 text-left text-xs font-semibold text-ink-2";
 const td = "border-b px-2 py-1.5 align-top tabular-nums";
 
 export function ReviewQuality() {
@@ -163,7 +163,7 @@ export function ReviewQuality() {
                     </th>
                     <td className={td}>{s.runs}</td>
                     <td className={td}>{perRun(s.shown, s.runs)}</td>
-                    <td className={`${td} whitespace-nowrap`}>
+                    <td className={td}>
                       {s.candidates} found
                       <span className={sub}>
                         {s.refuted} refuted, {s.unsure} low-confidence
@@ -180,7 +180,7 @@ export function ReviewQuality() {
                       ))}
                     </td>
                     {/* One denominator: the shown findings. Accepts from a fold count apart, so the share never exceeds 100%. */}
-                    <td className={`${td} whitespace-nowrap`}>
+                    <td className={td}>
                       {s.acceptedShown} of {s.shown}
                       {pct(s.acceptedShown, s.shown)}
                       {s.accepted > s.acceptedShown && <span className={sub}>{s.accepted - s.acceptedShown} more from a fold</span>}
@@ -190,7 +190,7 @@ export function ReviewQuality() {
                       {s.discarded.total}
                       <Reasons s={s} />
                     </td>
-                    <td className={`${td} whitespace-nowrap`}>
+                    <td className={td}>
                       {s.posted}
                       <span className={sub}>
                         {s.addressed} resolved or fixed{pct(s.addressed, s.posted)}
@@ -199,7 +199,7 @@ export function ReviewQuality() {
                         {s.outdated} outdated{pct(s.outdated, s.posted)}
                       </span>
                     </td>
-                    <td className={`${td} whitespace-nowrap`}>
+                    <td className={td}>
                       {s.medianMinutes === null ? "–" : `${s.medianMinutes.toFixed(1)} min`}
                       <span className={sub}>${s.runs ? (s.usage.costUsd / s.runs).toFixed(2) : "0.00"} per run</span>
                     </td>

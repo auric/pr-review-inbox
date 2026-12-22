@@ -346,9 +346,9 @@ When the change is ready, click "Push and open the PR…". The dialog shows the 
 
 ![The open-PR dialog of a task part: the key as fixed text before the title that Claude wrote, the description with What changed and why, How to test, and Risks, and the reviewers](../screenshots/task-open-pr.webp)
 
-In My PRs, the row of a task pull request names the task, the part, and the task status. An example is "Task ABC-42: part 2 of 4 · waiting for review". A status that needs you is bold, with a mark. The pull request of a spec has no part number.
+In My PRs, the row of a task pull request names the task status, the task, and the part. An example is "Waiting for review · Task ABC-42, part 2 of 4". A status that needs you is bold, with a mark. The pull request of a spec has no part number.
 
-![My PRs with the pull request of a task part: the row names the task, the part, and the task status](../screenshots/task-pr-row.webp)
+![My PRs with the pull request of a task part: the row names the task status, the task, and the part](../screenshots/task-pr-row.webp)
 
 ## After the pull request opened
 
@@ -410,15 +410,18 @@ Claude makes one change step. The app then runs your commands, commits the chang
 
 When colleagues comment on the pull request of a task, the view tells you. An example is "3 comments on the PR wait for you." with "Sort the comments".
 
-On such a pull request, the header button is "Comments in the task · N". N counts the comments that wait for you. The button opens the task at the part of that pull request. It starts no sort, because each sort uses quota.
+You can also start on the pull request. Its header button is "Judge comments · N", and N counts the comments that wait for you. One click opens the task at the part of that pull request and starts the same sort. When the task cannot sort now, the button is "Comments in the task · N". It only opens the task. The task shows the sorted groups, or a line that says what comes first.
 
-1. Click "Sort the comments". Claude drafts a reply for each thread and puts threads with one cause into one group.
+1. Click "Sort the comments", or "Judge comments" on the pull request. Claude drafts a reply for each thread and puts threads with one cause into one group.
 2. For each group, pick Fix, Push back, or Reply only. The defaults: Fix for a valid comment, Push back for a comment that is not valid, already done, or out of scope, Reply only for a question. When the app did not find the quote that proves such a verdict, the group starts at Reply only. A group with a comment that needs your decision starts at Reply only. Claude fixes it only after you pick Fix.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
 4. Claude fixes each thread or pushes back with a reason. The app runs your commands, commits the fix, and runs its own review, as for "Tell Claude".
 5. Accept or edit the drafts in the pull request as usual.
 6. Click "Push and post 2 replies". One confirm shows the branch and each reply. The app pushes first, then posts the replies.
 
+![The sorted comments of a task: the comment of each colleague, Claude's verdict with its quote, the reply draft, and the choice for each group](../screenshots/task-comments.webp)
+
+- Each row shows the author and the text of the comment, then Claude's verdict and its reply draft. "Show all" opens a long text. In a thread with several messages, the row shows the newest one from another person.
 - Each comment shows Claude's verdict, with the same words as [Judge comments](fix-and-consult.md). A line below shows "Quote found at" with the file and line, or the warning "Proof not found".
 - Claude also reads a record of the build: the decisions that it took alone, its earlier verdicts, and its run notes. Such a decision cannot back a push-back. When a comment disagrees with one and both ways work, the comment gets "Needs your decision". The draft names both options.
 - When a verdict rests on the plan, your answers, or the task text, a line shows the source and the quote. "Quote not found" means that the app did not find that quote in the text that Claude got.

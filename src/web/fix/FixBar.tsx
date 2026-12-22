@@ -28,6 +28,7 @@ import type { Focus } from "../review/useReview";
 import { usePr, useSettings } from "../shell/data";
 import { Hint, type Hints } from "../shell/Hint";
 import { failText, prKey, repoOf } from "../shell/model";
+import type { TaskAt } from "../tasks/model";
 import { ApplyDialog, type ApplyTarget } from "./ApplyDialog";
 import { CloneFolder } from "./CloneDialog";
 import { cloneKey, declineFix, fixesKey, getClone, undeclineFix, undoFix, useClone, useFixes, useStartFix, useStartJudge } from "./data";
@@ -72,9 +73,12 @@ import { ChainProgress, JudgeButton, type Progress, VerdictsBody, VerdictsFooter
 
 const icon = "size-[15px] shrink-0";
 
+// sort: the Task view offers the sort of this PR (tasks/model.ts sortOffered), so the button opens the task and starts it.
+export type TaskEntry = { sort: boolean; open: (by: TaskAt["by"]) => void };
+
 export type FixUi = {
-  // "Judge comments N" next to Draft replies, or "Comments in the task N" on the PR of a live task. false on a pull request of another
-  // author.
+  // "Judge comments N" next to Draft replies. On the PR of a live task whose Task view offers no sort: "Comments in the task N". false on a
+  // pull request of another author.
   button: (at: LeadAttrs) => ReactNode;
   // The count of that button: the reviewer comments without a current verdict. On the PR of a live task: the comments that wait for you.
   need: number;
@@ -194,9 +198,8 @@ export function useFix(
     onConsult: () => void;
     // A session run that the sheet started: its dialog.
     onSession: (run: number) => void;
-    // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. finding: the Fix of a finding. null: Fix
-    // works here.
-    onTask: ((finding: boolean) => void) | null;
+    // AC-B397: the PR belongs to a live task part, so each Fix opens that Task view instead. null: Fix works here.
+    task: TaskEntry | null;
   },
 ): FixUi {
   const author = pr.role === "AUTHOR";
@@ -319,11 +322,11 @@ export function useFix(
       : why;
 
   // Criterion 13: a reviewer gets the reason, and a live task PR opens its Task view.
-  const entry = judgeEntry(pr.role, o.onTask !== null);
+  const entry = judgeEntry(pr.role, o.task !== null);
   // The Task view counts the same threads (tasks/task-pr.ts prComments: turn).
   const count = entry === "task" ? o.threads.filter((t) => t.turn === "your").length : need.size;
-  const enter = (finding = false) => {
-    if (entry === "task") o.onTask?.(finding);
+  const enter = (by: TaskAt["by"] = null) => {
+    if (entry === "task") o.task?.open(by);
     else if (entry === "none") toast.add({ title: OWN_ONLY });
     return entry === "sheet";
   };
@@ -342,7 +345,8 @@ export function useFix(
     setSheet(null);
   };
   const open = (thread?: number | null, key = false) => {
-    if (!enter()) return;
+    // Fix of one thread starts no sort. Only the button and key F do.
+    if (!enter(thread === undefined && o.task?.sort ? "sort" : null)) return;
     if (thread === undefined) {
       // The comments of a running chain are taken, so the panel opens on their rows and the strip.
       if (chain?.running) return showSheet([], key, "verdicts");
@@ -360,7 +364,7 @@ export function useFix(
     showSheet([tick("thread", t.id)], key);
   };
   const openFinding = (id: number, key = false) => {
-    if (!enter(true)) return;
+    if (!enter("finding")) return;
     const why = findingFixWhy(findings.current.find((x) => x.id === id));
     if (why !== null) return void toast.add({ title: why });
     showSheet([tick("finding", id)], key);
@@ -991,11 +995,18 @@ export function useFix(
         <Hint
           label={
             entry === "task"
-              ? `${o.meta.runner.short} works on this branch only in the task. Opens the task at this pull request. Key: F.`
+              ? o.task?.sort
+                ? `Opens the task and starts the sort of the comments. ${o.meta.runner.short} works on this branch only in the task. Key: F.`
+                : `Opens the task at this pull request. ${o.meta.runner.short} works on this branch only in the task. Key: F.`
               : "Judge the reviewer comments, then fix them or push back. Key: F. The f key opens it with the current thread."
           }
         >
-          <JudgeButton task={entry === "task"} count={count} onClick={() => open()} {...at} />
+          <JudgeButton
+            task={entry === "task" ? (o.task?.sort ? "sort" : "open") : undefined}
+            count={count}
+            onClick={() => open()}
+            {...at}
+          />
         </Hint>
       ),
     need: count,

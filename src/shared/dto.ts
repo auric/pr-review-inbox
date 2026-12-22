@@ -2245,6 +2245,7 @@ export type PartCommentsDto = {
       n: number;
       threads: {
         thread: number;
+        comment: { author: string; text: string } | null;
         place: string;
         judgement: Judgement | null;
         verdict: Verdict | null;

@@ -1569,8 +1569,26 @@ export function taskView(
 
 // ---------- The comments line (build-record.md section 15.8) ----------
 
-// The PR whose button opened the task. finding: the click was on Fix of a review finding.
-export type TaskAt = { part: number; pr: number; finding: boolean };
+// The PR whose button opened the task. by: "sort" is "Judge comments", which also starts the sort. "finding" is Fix of a review finding.
+export type TaskAt = { part: number; pr: number; by: "sort" | "finding" | null };
+
+// The part and the view that the Task view shows. focus: the part that the user picked. With sub-tasks or a stack, focused is that part,
+// else the default focus.
+export function shownView(t: TaskDto, focus: number | null, o: SubOpts) {
+  const focused = partsPlan(t) ? (t.parts.find((p) => p.id === focus) ?? defaultFocus(t)) : null;
+  const part = focused ?? currentPart(t);
+  return { focused, part, view: withSetup(t, part, partsPlan(t) ? subtaskView(t, focused, o) : taskView(t, o)) };
+}
+
+// The PRs that "Sort the comments" of v sorts. Empty: v does not offer it.
+export const toSort = (part: TaskPartDto | null, v: TaskView): PartCommentsDto[] =>
+  [v.primary, ...v.more].some((a) => a?.kind === "sort-comments") ? unsorted(part?.comments ?? []) : [];
+
+// build-record.md section 15.8: the Task view of this part offers the sort of this PR, so the button of the PR starts it.
+export function sortOffered(t: TaskDto, at: Pick<TaskAt, "part" | "pr">, o: SubOpts): boolean {
+  const { part, view } = shownView(t, at.part, o);
+  return toSort(part, view).some((c) => c.pr === at.pr);
+}
 
 // The next step before the user can sort the comments or send their groups, from the main button of v. null: the status says it.
 function commentsAfter(t: TaskDto, part: TaskPartDto, v: TaskView): string | null {
@@ -1658,6 +1676,13 @@ export function commentsLine(t: TaskDto, part: TaskPartDto | null, v: TaskView, 
   const c = t.parts.flatMap((p) => (closed(p) ? [] : (p.comments ?? []))).find((x) => x.pr === at);
   if (!c) return "The app no longer changes this PR. Answer its comments on the PR.";
   return c.turn ? "Each comment on the PR has a reply draft." : "No comment on the PR waits for you.";
+}
+
+// The state words of the Tasks row say the same as the status of the Task view: the status starts with them, without "Needs you:".
+export function sameWords(state: string, status: string): boolean {
+  const plain = (s: string) => s.replace(/^Needs you: /, "").toLowerCase();
+  const [a, b] = [plain(state), plain(status)];
+  return b.startsWith(a) && !/^\w/.test(b.slice(a.length));
 }
 
 // The toast after a click on Fix of a review finding of a task PR. box: the state of the Tell box in the view that opened.

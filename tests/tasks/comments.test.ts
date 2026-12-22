@@ -537,6 +537,7 @@ describe("the comments route and TaskPartDto.comments (ps6-ps7-plan.md section 3
             threads: [
               {
                 thread: t.thread,
+                comment: { author: "Alex", text: `Comment ${t.thread}: please rename feature.` },
                 place: "general comment",
                 judgement: t.judgement,
                 verdict: t.judgement,

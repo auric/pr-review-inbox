@@ -649,6 +649,15 @@ async function shots(browser: Browser) {
   await taskRow.click();
   await still();
   await save(s, "task-pr-row");
+  // Two colleagues comment on that PR (scripts/demo.ts TASK_COMMENTS_MS). "Judge comments" opens the task and starts the sort, which shows
+  // each comment with the reply draft.
+  const inTask = s.getByRole("button", { name: "Judge comments, 2 comments wait for you" });
+  await inTask.waitFor({ timeout: 2 * RUN_MS });
+  await inTask.click();
+  await s.locator("[data-comment-groups]").waitFor({ timeout: 2 * RUN_MS });
+  await still();
+  await toTop(s.locator("[data-task]"));
+  await save(s, "task-comments");
   await subs.close();
 
   // A medium plan that colleagues review first (docs/plans/review-v2/spec-pr-path.md, scripts/demo.ts SPEC_PR_*): ABC-10740 of

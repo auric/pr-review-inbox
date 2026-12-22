@@ -108,6 +108,32 @@ const REPLIES = {
   notes: [],
 };
 
+// The comments on the PR of the first sub-task (TASK_COMMENTS_MS after it opens), and the sort of them in the Task view.
+const TASK_COMMENTS_MS = 45_000;
+const TASK_ASK = "Please say in a comment why the loop takes the lock again for each entry. The next reader will want to move it out.";
+const TASK_DOUBT =
+  "Can we keep one lock for the whole flush? With a lock per entry, a reader can see a cache that is only partly flushed.\n\nWe had this case in the sync worker last year. A reader took the old value of one entry and the new value of the next one, and the totals did not match. It took us two days to find it, so I want to be sure that nobody reads both entries together here.";
+const TASK_REPLIES = {
+  ...REPLIES,
+  summary: "Sorted 2 comments.",
+  replies: [
+    judged(2900, {
+      body: "Agreed. I will add a comment above the lock.",
+      reason: "The code does not say why the lock is inside the loop.",
+      judgement: "valid",
+      group: 1,
+      proof: { path: "src/cache/flush.ts", line: 3, quote: "const lock = cache.lock();" },
+    }),
+    judged(2910, {
+      body: "Nobody reads two entries together: each caller asks for one key. So a reader never sees a mix of old and new entries.",
+      reason: "The task asks for a lock per entry, and no caller reads two entries.",
+      judgement: "invalid",
+      group: 2,
+      proof: { path: "src/cache/flush.ts", line: 2, quote: "for (const entry of cache.dirty()) {" },
+    }),
+  ],
+};
+
 // The fake CLI, its stream, and the git remote. PR 81 has new commits, so its head is the "next" commit.
 const claudeDir = mkdtempSync(join(tmpdir(), "review-loop-demo-claude-"));
 const runner = fakeRunner(claudeDir);
@@ -765,6 +791,7 @@ const SCENARIO: Parameters<typeof runner.write>[0] = {
   match: [
     { when: "## Problems of the plan check", seq: { spec: [{ spec: TASK_REPAIRED }] } },
     { when: "# Plan check of ABC-10688", seq: { planCheck: [{ planCheck: CHECK_MAJOR }] } },
+    { when: TASK_ASK, seq: { reply: [{ replies: TASK_REPLIES }] } },
     { when: "The app builds it for task ABC-10720 on the branch", seq: { describe: [{ taskDescribe: MULTI_DESCRIBE }] } },
   ],
   // The task runs and the re-check of posted findings get no subagent, as the verify phase.
@@ -1359,12 +1386,49 @@ jira.attach("ABC-10688", { id: "10102", filename: "flush-hang.dmp", mimeType: "a
 const taskWrites = repoWrites(fake, "PROJ1", "sample-repo-4", { defaultBranch: "topic/sample-4" });
 Object.assign(fake.routes, prLists(fake, [...activities.keys()].map(pathOf)));
 delete fake.routes[key("GET", taskWrites.path)];
+// A real server answers a PR create with the pushed commit and the time. Without them, the new PR looks old, and "Description may be out of
+// date" shows.
+const realPrs = (writes: typeof taskWrites, dir: string) => {
+  const k = key("POST", `${writes.path}/pull-requests`);
+  const create = fake.routes[k];
+  fake.routes[k] = async (req) => {
+    const res = typeof create === "function" ? await create(req) : { status: 404 };
+    const id = "body" in res ? (res.body as { id?: number } | undefined)?.id : undefined;
+    const pr = id === undefined ? undefined : writes.prs.get(id);
+    if (!pr) return res;
+    const g = (args: string[]) => git(["--git-dir", dir, ...args], { env: gitEnv(join(claudeDir, "empty.gitconfig")) });
+    for (const ref of [pr.fromRef, pr.toRef]) ref.latestCommit = (await g(["rev-parse", ref.id])).trim();
+    // The PR ref follows each push to the source branch, as on a real server.
+    await g(["symbolic-ref", `refs/pull-requests/${id}/from`, pr.fromRef.id]);
+    pr.createdDate = pr.updatedDate = Date.now();
+    return res;
+  };
+};
+realPrs(taskWrites, remote.remote);
 const createTaskPr = fake.routes[key("POST", `${taskWrites.path}/pull-requests`)];
 fake.routes[key("POST", `${taskWrites.path}/pull-requests`)] = async (req) => {
   const res = typeof createTaskPr === "function" ? await createTaskPr(req) : { status: 404 };
   const id = "body" in res ? (res.body as { id?: number } | undefined)?.id : undefined;
-  if ("status" in res && res.status === 201 && id !== undefined)
-    fake.routes[key("GET", `${taskWrites.path}/pull-requests/${id}/activities`)] = { status: 200, body: S.onePage([]) };
+  if ("status" in res && res.status === 201 && id !== undefined) {
+    const path = `${taskWrites.path}/pull-requests/${id}`;
+    fake.routes[key("GET", `${path}/activities`)] = { status: 200, body: S.onePage([]) };
+    const pr = taskWrites.prs.get(id);
+    if (pr?.fromRef.id.includes("ABC-10732"))
+      setTimeout(() => {
+        const code = ["export function flush(cache: Cache) {", "  for (const entry of cache.dirty()) {", "    const lock = cache.lock();"];
+        const asks = thread([], 2900, kenji, 0, TASK_ASK, {
+          path: "src/cache/flush.ts",
+          line: 3,
+          code: ["", ...code, "    try {", "", ""],
+        });
+        const posts = S.commentPosts(path, () => thread(asks, 2910, alex, 0, TASK_DOUBT), me, 5_900_001);
+        Object.assign(fake.routes, posts.routes);
+        fake.routes[key("GET", `${path}/activities`)] = () => ({ status: 200, body: S.onePage(posts.activities()) });
+        pr.version++;
+        pr.updatedDate = Date.now();
+        void sync.syncNow();
+      }, TASK_COMMENTS_MS).unref();
+  }
   return res;
 };
 
@@ -1373,6 +1437,8 @@ const multi = await taskRepoSet(claudeDir, fake, "PROJ1", {
   app: { "README.md": "# Cache service\n", "src/cache/wait.ts": "export const maxWaitMs = 50;\n" },
   lib: { "lock.c": "int lock_waits(void) { return 0; }\n" },
 });
+realPrs(multi.forges.app, multi.app.remote);
+realPrs(multi.forges.lib, multi.lib.remote);
 jira.addIssue(MULTI_KEY, "Count the lock waits");
 jira.addIssue(SPEC_PR_KEY, SPEC_PR_SPEC.title);
 // The task with sub-tasks: ABC-10733 is blocked by ABC-10732 in the tracker.
@@ -1462,7 +1528,12 @@ const review = createReviewJobs({
   dataDir,
   runnerCommand: runner.command,
   listTools: stubListTools,
-  gitRemote: remote.gitRemote,
+  // The recorded PRs share one source and target. The PR of a task has its own branches.
+  gitRemote: async (ref) => {
+    const at = await remote.gitRemote();
+    const pr = ref.project === "PROJ1" && ref.repo === "sample-repo-4" ? taskWrites.prs.get(ref.id) : undefined;
+    return pr ? { ...at, sourceRef: pr.fromRef.id, targetRef: pr.toRef.id } : at;
+  },
   // A task pushes its branch to the demo remote, on "Open the PR" only. PROJ1/app and PROJ1/lib have their own remotes.
   repoRemote: async (project, repo) => ({ url: multi.remotes[`${project}/${repo}`] ?? remote.remote, config: [] }),
   // docs/plans/review-v2/recheck-findings.md section 12 Q4: the re-check of posted findings ships on. The demo shows it as shipped.

@@ -742,8 +742,14 @@ describe("the entry and screen 1", () => {
     // The outline is the default. The main button of the pull request fills it (pr/lead.ts).
     expect(html).not.toContain("bg-primary");
     expect(renderToStaticMarkup(<JudgeButton count={2} variant="default" />)).toContain("bg-primary");
-    // The PR of a live task: the button opens the task, so it has another name.
-    const task = renderToStaticMarkup(<JudgeButton task count={1} />);
+    // A zero has no badge. The accessible name keeps the count.
+    const none = renderToStaticMarkup(<JudgeButton count={0} />);
+    expect(none).toContain('aria-label="Judge comments, 0 comments without a current verdict"');
+    expect(none.replace(/<[^>]+>/g, "")).toBe("Judge comments");
+    // The PR of a live task: the button has another name when the click only opens the task.
+    const sorts = renderToStaticMarkup(<JudgeButton task="sort" count={1} />);
+    expect(sorts).toContain('aria-label="Judge comments, 1 comment waits for you"');
+    const task = renderToStaticMarkup(<JudgeButton task="open" count={1} />);
     expect(task).toContain('aria-label="Comments in the task, 1 comment waits for you"');
     expect(task).not.toContain("Judge comments");
   });

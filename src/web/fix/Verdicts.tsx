@@ -22,10 +22,11 @@ import { Conversation, Tell, type TellActs } from "./Tell";
 const icon = "size-[15px] shrink-0";
 
 // Key F opens the sheet. count: the reviewer comments without a current verdict (judge.ts needsVerdict). task: the PR of a live task, so
-// the click opens the task, and count holds the comments that wait for you. rest: the props of a tooltip trigger that renders this
-// button, and leadAttrs (pr/lead.ts).
-export function JudgeButton({ count, task, ...rest }: { count: number; task?: boolean } & ComponentProps<typeof Button>) {
+// the click opens the task, and count holds the comments that wait for you. "sort": the click also starts the sort there. rest: the props of a
+// tooltip trigger that renders this button, and leadAttrs (pr/lead.ts).
+export function JudgeButton({ count, task, ...rest }: { count: number; task?: "sort" | "open" } & ComponentProps<typeof Button>) {
   const comments = plural(count, "comment");
+  const name = task === "open" ? "Comments in the task" : "Judge comments";
   return (
     <Button
       variant="outline"
@@ -33,17 +34,17 @@ export function JudgeButton({ count, task, ...rest }: { count: number; task?: bo
       id="fix-btn"
       size="sm"
       aria-label={
-        task
-          ? `Comments in the task, ${comments} ${count === 1 ? "waits" : "wait"} for you`
-          : `Judge comments, ${comments} without a current verdict`
+        task ? `${name}, ${comments} ${count === 1 ? "waits" : "wait"} for you` : `${name}, ${comments} without a current verdict`
       }
       aria-keyshortcuts="Shift+F"
     >
       <Gavel aria-hidden data-icon="inline-start" />
-      {task ? "Comments in the task" : "Judge comments"}
-      <span aria-hidden className="rounded-[4px] bg-sel px-1 text-xs font-semibold text-ink-2">
-        {count}
-      </span>
+      {name}
+      {count > 0 && (
+        <span aria-hidden className="rounded-[4px] bg-sel px-1 text-xs font-semibold text-ink-2">
+          {count}
+        </span>
+      )}
     </Button>
   );
 }

@@ -35,7 +35,7 @@ Each reply draft links to its thread and has its action: "Reply to the newest as
 - The post bar counts the out-of-date drafts and the drafts on an older commit. Its Discard discards the drafts on an older commit, and the toast offers Undo.
 - The next "Review changes since" carries the drafts on an older commit to the new head.
 - Ready to post also lists pull requests with only drafts that cannot post.
-- The inbox row says "2 reply drafts out of date" when new messages or a resolve after the draft keep your drafts from posting.
+- The inbox row says "2 reply drafts out of date" when new messages or a resolve after the draft keep your drafts from posting. A narrow list shows only the count with a clock icon.
 - A draft that you accepted or edited gives one notification when another person makes it out of date.
 
 ## Answers to your questions

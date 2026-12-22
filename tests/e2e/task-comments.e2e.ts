@@ -228,23 +228,27 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(primary(page)).toHaveText("Sort the comments");
   await expect(page.locator("#task-comments-line")).toHaveCount(0);
 
-  // build-record.md section 15.8: the button of the PR opens the task with the focus on the sort. The click starts no sort.
+  // build-record.md section 15.8: one click on the PR opens the task and starts the sort. A double click starts one run.
   await more(page, "Go to the PR");
   const inTask = page.locator("#fix-btn");
-  await expect(inTask).toHaveAccessibleName("Comments in the task, 2 comments wait for you", { timeout: 30_000 });
-  await inTask.click();
+  await expect(inTask).toHaveAccessibleName("Judge comments, 2 comments wait for you", { timeout: 30_000 });
+  const own = ((await api(page, "GET", "/api/prs")).json as { id: number; sourceBranch: string }[]).find((p) => p.sourceBranch === branch);
+  const sortRuns = async () =>
+    ((await api(page, "GET", `/api/prs/${own?.id}/runs`)).json as { kind: string }[]).filter((r) => r.kind === "reply").length;
+  expect(await sortRuns()).toBe(0);
+  await inTask.dblclick();
   await page.waitForURL(/\/tasks\/\d+$/);
-  await expect(primary(page)).toHaveText("Sort the comments");
-  await expect(primary(page)).toBeFocused();
-  await expect(status(page)).toHaveText("2 comments on the PR wait for you.");
 
   // 3. The sort lists one group per cause with the defaults: Fix for valid, Reply only for a comment that needs the user's
   // decision. Each comment shows its verdict word and the state of its proof.
-  await primary(page).click();
   await expect(status(page)).toHaveText("1 group to fix, 1 to answer.", { timeout: 120_000 });
+  expect(await sortRuns()).toBe(1);
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(groups(page)).toHaveCount(2);
-  await expect(groups(page).first()).toContainText("Agreed, I change the title.");
+  // The user decides on the comment of the reviewer, so each row shows it before the draft.
+  await expect(groups(page).first().locator("[data-thread]")).toContainText(THREADS[0]?.text as string);
+  await expect(groups(page).nth(1).locator("[data-thread]")).toContainText(THREADS[1]?.text as string);
+  await expect(groups(page).first().locator("[data-sort-draft]")).toHaveText("Reply draft:Agreed, I change the title.");
   await expect(groups(page).first().locator("[data-verdict]")).toHaveText("Valid");
   await expect(groups(page).first()).toContainText("Quote found at README.md:1");
   await expect(groups(page).nth(1).locator("[data-verdict]")).toHaveText("Needs your decision");
@@ -300,6 +304,16 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await card(page, KEEP).getByRole("button", { name: "Accept" }).click();
   await expect(card(page, KEEP)).toContainText("Accepted");
   expect(await taskPrComments()).toEqual([]);
+
+  // The task cannot sort now, so the button only opens the task. The line there says why.
+  await expect(inTask).toHaveAccessibleName("Comments in the task, 3 comments wait for you");
+  await inTask.click();
+  await page.waitForURL(/\/tasks\/\d+$/);
+  await expect(line).toHaveText("1 comment on the PR waits for you. You can sort it after you push and post the replies.");
+  await expect(status(page)).toBeFocused();
+  expect(await sortRuns()).toBe(2);
+  await more(page, "Go to the PR");
+  await openThread(page, RENAME);
 
   // 7. Fix on the task PR opens the Task view (AC-B397). One confirm pushes, then posts both replies under their threads (AC-B395).
   await page.locator(`#t-${RENAME}`).getByRole("button", { name: "Fix", exact: true }).click();
@@ -433,9 +447,12 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await expect(status(page)).toHaveText(`1 comment on ${LIB} and 1 comment on ${MAIN} wait for you.`, { timeout: 60_000 });
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comments");
 
-  // 3. One click sorts both PRs. Each PR has its own heading, the submodule first.
-  await primary(page).click();
+  // 3. One click on the main PR sorts both PRs. Each PR has its own heading, the submodule first. The focus moves to the next step.
+  await more(page, `Go to ${MAIN}`);
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 1 comment waits for you", { timeout: 30_000 });
+  await page.locator("#fix-btn").click();
   await expect(status(page)).toHaveText("2 groups to fix.", { timeout: 120_000 });
+  await expect(primary(page)).toBeFocused();
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(page.locator("[data-comment-groups]").getByRole("heading", { level: 3 })).toHaveText([
     `Sorted comments of ${LIB}`,

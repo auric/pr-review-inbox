@@ -202,8 +202,8 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   const dto = (await api(page, "GET", `/api/tasks/${id}`)).json as { parts: { ord: number; baseBranch: string }[] };
   expect(dto.parts.find((p) => p.ord === 2)?.baseBranch).toBe(branch1);
 
-  // 5. build-record.md section 15.8: a comment arrives on the PR of part 1. Part 2 has the focus, and its line names part 1. The button of
-  // the PR opens the task at part 1, with the focus on the sort.
+  // 5. build-record.md section 15.8: a comment arrives on the PR of part 1. Part 2 has the focus, and its line names part 1. Fix on
+  // the PR opens the task at part 1, with the focus on the sort. It starts no sort.
   await row(page, 2)
     .getByRole("button", { name: new RegExp(`^${KEY} \\(2 of 2\\)`) })
     .click();
@@ -216,9 +216,8 @@ test("a large plan that I approve myself: part 1 builds, its PR opens, an approv
   await row1.click();
   await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menuitem", { name: "Go to the PR" }).click();
-  const inTask = page.locator("#fix-btn");
-  await expect(inTask).toHaveAccessibleName("Comments in the task, 1 comment waits for you", { timeout: 30_000 });
-  await inTask.click();
+  await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 1 comment waits for you", { timeout: 30_000 });
+  await page.locator("#t-6000010").getByRole("button", { name: "Fix", exact: true }).click();
   await expect(row1).toHaveAttribute("aria-pressed", "true");
   await expect(primary(page)).toHaveText("Sort the comments");
   await expect(primary(page)).toBeFocused();

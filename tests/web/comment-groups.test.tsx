@@ -20,6 +20,7 @@ console.log(`comment-groups.test.tsx imported from ${Bun.resolveSync("../../src/
 type Thread = NonNullable<PartCommentsDto["sorted"]>["groups"][number]["threads"][number];
 const OLD: Thread = {
   thread: 101,
+  comment: null,
   place: "src/a.ts:3",
   judgement: null,
   verdict: null,
@@ -94,8 +95,15 @@ describe("the sorted PR comments of a task part", () => {
   });
 
   test("an old reply without the fields shows its place, its word, and its text only", () => {
-    expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|A reply.|");
-    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|A reply.|");
-    expect(text({})).toBe("|src/a.ts:3|A reply.|");
+    expect(text({ verdict: "valid", judgement: "valid" })).toBe("|src/a.ts:3|Valid|Reply draft:|A reply.|");
+    expect(text({ judgement: "settled" })).toBe("|src/a.ts:3|Settled|Reply draft:|A reply.|");
+    expect(text({})).toBe("|src/a.ts:3|Reply draft:|A reply.|");
+  });
+
+  // The user picks Fix, Push back, or Reply only for the comment, so the comment comes before the draft. Its text is no markup.
+  test("the author and the comment come first, and the draft of the run has its label", () => {
+    const comment = { author: "Alex Smith", text: "Rename <b>it</b>." };
+    expect(text({ comment, verdict: "valid" })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|Valid|Reply draft:|A reply.|");
+    expect(text({ comment, body: "" })).toBe("|Alex Smith|src/a.ts:3|Rename &lt;b&gt;it&lt;/b&gt;.|");
   });
 });

@@ -94,7 +94,7 @@ test("an accepted draft that goes out of date: the row badge, the marker, and on
   await control("state", {});
   await expect(staleBadge(page)).toHaveText("1 reply draft out of date");
   await expect(staleBadge(page).locator("svg")).toHaveAttribute("aria-hidden", "true");
-  await expect(await hint(page, staleBadge(page))).toHaveText("Open the pull request to update them.");
+  await expect(await hint(page, staleBadge(page))).toHaveText("1 reply draft out of date. Open the pull request to update it.");
   await expect
     .poll(() => staleNotes(notes))
     .toEqual([{ title: TITLE, body: `${KEY}: 1 new comment, 1 reply draft out of date`, tag: KEY }]);

@@ -11,7 +11,7 @@ import type { CommitDto, MetaDto, PrRow, ReviewItemDto, RunDetail, RunDto } from
 import { useAskDrafts, useAsks } from "../ask/data";
 import { type ConsultUi, useConsult } from "../consult/Consult";
 import type { Card } from "../diff/model";
-import { type FixUi, useFix } from "../fix/FixBar";
+import { type FixUi, type TaskEntry, useFix } from "../fix/FixBar";
 import type { Layer } from "../keys";
 import { useMeta } from "../meta";
 import { type Lead, leadAttrs } from "../pr/lead";
@@ -153,8 +153,8 @@ export function useReview(
     openAsk: (run: number) => void;
     // Opens a changed file in the Files diff: the unread files of Details.
     openFile: (path: string) => void;
-    // AC-B397: opens the Task view of the live task part of the PR. finding: a click on Fix of a finding. null: the PR has no such part.
-    onTask: ((finding: boolean) => void) | null;
+    // AC-B397: the live task part of the PR. null: the PR has no such part.
+    task: TaskEntry | null;
   },
 ): ReviewUi {
   const meta = useMeta().data as MetaDto;
@@ -231,7 +231,7 @@ export function useReview(
     showFindings: tr.showFindings,
     onConsult: () => onConsult.current(),
     onSession: (run) => onSession.current(run),
-    onTask: o.onTask,
+    task: o.task,
   });
   onFix.current = fix.openFinding;
   const consult = useConsult(pr, { announce: o.announce, openFix: fix.openWith });

@@ -16,6 +16,7 @@ import type { ThreadModel } from "../../src/web/pr/threads";
 const g = globalThis as { document?: unknown; HTMLElement?: unknown };
 const stub = g.document === undefined;
 if (stub) g.document = { querySelector: () => null };
+type TaskEntry = import("../../src/web/fix/FixBar").TaskEntry;
 const { useFix } = await import("../../src/web/fix/FixBar");
 const { fixesKey } = await import("../../src/web/fix/data");
 const { ProofLine } = await import("../../src/web/fix/Judged");
@@ -50,7 +51,7 @@ const OPTIONS: Parameters<typeof useFix>[1] = {
   showFindings: nothing,
   onConsult: nothing,
   onSession: nothing,
-  onTask: null,
+  task: null,
 };
 
 // step: what the user did. The server renderer takes a state change during the render, so each step runs before the markup.
@@ -114,8 +115,8 @@ describe("the bottom bar beside the Judge comments panel", () => {
 
 // Two threads wait for the user, and one waits for the reviewer.
 const threads = ["your", "your", "theirs"].map((turn, i) => ({ id: 10 + i, turn })) as unknown as ThreadModel[];
-function TaskButton({ onTask, act }: { onTask: ((finding: boolean) => void) | null; act?: (ui: ReturnType<typeof useFix>) => void }) {
-  const ui = useFix(pr, { ...OPTIONS, threads, onTask });
+function TaskButton({ task, act }: { task: TaskEntry | null; act?: (ui: ReturnType<typeof useFix>) => void }) {
+  const ui = useFix(pr, { ...OPTIONS, threads, task });
   act?.(ui);
   return <div data-need={ui.need}>{ui.button(leadAttrs("judge", "judge", true))}</div>;
 }
@@ -123,47 +124,61 @@ function TaskButton({ onTask, act }: { onTask: ((finding: boolean) => void) | nu
 // build-record.md section 15.8: the PR of a live task.
 describe("the button of a task PR", () => {
   test("the name, the count of the comments that wait, and the lead", () => {
-    const html = markup([], <TaskButton onTask={nothing} />);
+    const html = markup([], <TaskButton task={{ sort: true, open: nothing }} />);
     expect(html).toContain('data-need="2"');
-    expect(html).toContain('aria-label="Comments in the task, 2 comments wait for you"');
-    expect(html).not.toContain("Judge comments");
+    expect(html).toContain('aria-label="Judge comments, 2 comments wait for you"');
+    expect(html).not.toContain("Comments in the task");
+    const blocked = markup([], <TaskButton task={{ sort: false, open: nothing }} />);
+    expect(blocked).toContain('data-need="2"');
+    expect(blocked).toContain('aria-label="Comments in the task, 2 comments wait for you"');
+    expect(blocked).not.toContain("Judge comments");
   });
 
-  test("the tooltip says why the click opens the task", () => {
-    let label = "";
-    markup(
-      [],
-      <TaskButton
-        onTask={nothing}
-        act={(ui) => {
-          const hint = ui.button(leadAttrs("judge", "judge", true));
-          if (isValidElement<{ label: string }>(hint)) label = hint.props.label;
-        }}
-      />,
-    );
-    expect(label).toBe("Claude works on this branch only in the task. Opens the task at this pull request. Key: F.");
+  test("the tooltip says what the click does and why it opens the task", () => {
+    const label = (sort: boolean) => {
+      let text = "";
+      markup(
+        [],
+        <TaskButton
+          task={{ sort, open: nothing }}
+          act={(ui) => {
+            const hint = ui.button(leadAttrs("judge", "judge", true));
+            if (isValidElement<{ label: string }>(hint)) text = hint.props.label;
+          }}
+        />,
+      );
+      return text;
+    };
+    const why = "Claude works on this branch only in the task. Key: F.";
+    expect(label(true)).toBe(`Opens the task and starts the sort of the comments. ${why}`);
+    expect(label(false)).toBe(`Opens the task at this pull request. ${why}`);
   });
 
   test("on another PR the button stays Judge comments", () => {
-    const html = markup([], <TaskButton onTask={null} />);
+    const html = markup([], <TaskButton task={null} />);
     expect(html).toContain("Judge comments");
     expect(html).not.toContain("Comments in the task");
   });
 
-  test("the button and key F open the task, and only Fix of a finding says so", () => {
-    const calls: boolean[] = [];
-    markup(
-      [],
-      <TaskButton
-        onTask={(finding) => calls.push(finding)}
-        act={(ui) => {
-          ui.open();
-          ui.open(10, true);
-          ui.openFinding(5);
-        }}
-      />,
-    );
-    expect(calls).toEqual([false, false, true]);
+  test("only the button and key F ask for the sort, and only while the task offers it. Fix just opens the task", () => {
+    const calls = (sort: boolean) => {
+      const out: unknown[] = [];
+      markup(
+        [],
+        <TaskButton
+          task={{ sort, open: (by) => out.push(by) }}
+          act={(ui) => {
+            ui.open(undefined, true);
+            ui.open(10);
+            ui.open(null, true);
+            ui.openFinding(5);
+          }}
+        />,
+      );
+      return out;
+    };
+    expect(calls(true)).toEqual(["sort", null, null, "finding"]);
+    expect(calls(false)).toEqual([null, null, null, "finding"]);
   });
 });
 

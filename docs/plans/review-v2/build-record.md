@@ -260,8 +260,9 @@ No new stored state and no migration. The task, part, and phase machines do not 
 | From | Event | Guard | To | Sender | Change |
 |---|---|---|---|---|---|
 | Quiet | A reviewer comments | none | Waiting | sync | New: also for a submodule PR |
-| Waiting | Sort the comments | A slot is free | Sorting | `POST /prs/:id/reply-run` | New: one run per waiting PR (15.5) |
+| Waiting | Sort the comments, or Judge comments on the PR (15.8) | A slot is free | Sorting | `POST /prs/:id/reply-run` | New: one run per waiting PR (15.5) |
 | Waiting | Sort the comments | No slot is free, or the PR has a run | Waiting | The route answers 409 | New: the page names the PR that did not start |
+| Sorting | Judge comments again: a second click, or another tab | The same threads, heads, and profile | Sorting | `POST /prs/:id/reply-run` | None. The route answers 200 with the run that runs, so no second run starts |
 | Sorting | The run ends | It has drafts | Sorted | review jobs | None |
 | Sorting | The run ends | It has no draft | Waiting | review jobs | None |
 | Sorting | The run fails or is cancelled | none | Waiting | review jobs | New: the page names the PR |
@@ -354,9 +355,19 @@ The next step comes from the state that picked the main button:
 | Another reason, or the part is held | "Act on the message above first. Then you can sort them." |
 | The reason of another part | "Act on ABC-14 (3 of 3) first. Then you can sort them." |
 
-- On the PR of a live task, the header button is "Comments in the task · N". Its click starts no sort, because each sort uses quota.
+- On the PR of a live task, the header button has two forms. Changed on 2026-12-22 (user decision): one click is enough.
+
+| Condition | Button | Click and key F |
+|---|---|---|
+| The Task view of the part offers the sort, and this PR waits for it | "Judge comments · N" | Opens the task and starts the sort of each waiting PR of the part |
+| Else: blocked, sorted, or nothing waits | "Comments in the task · N" | Only opens the task: at the groups, or with the line above |
+
+- `sortOffered` in src/web/tasks/model.ts decides. It uses the view that the Task view shows (`shownView`), so the two never disagree. Until the task loads, the button only opens it.
+- The Task view starts the sort, not the PR view. It waits for its first read and checks the rule again. A sort that the task no longer offers does not start, and the line says why.
+- Each click starts at most one sort. A second effect run, a new mount, Back, and a reload start none. A refusal of the server shows as the error text of the task.
+- Fix on a thread or a finding only opens the task.
 - N is `turn` of 15.1: the threads that wait for the user. The page and the server use the same rule (`threadTurn`).
-- The task opens at the part of the PR. The focus goes to "Sort the comments", else to the status.
+- The task opens at the part of the PR. The focus goes to "Sort the comments", else to the status. After "Judge comments" it goes to the status, and then to the main button when the groups show. The view can show the cached task first. So the focus lands again after the first read, unless the user moved it.
 - "Fix" on a finding opens the task too. A toast names "Tell Claude", or says that it is not available now.
 
 Planned, not built: a sort of only the new comments while the groups of the first sort wait. It needs these changes:

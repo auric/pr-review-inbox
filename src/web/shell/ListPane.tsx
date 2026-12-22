@@ -28,6 +28,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { PrRow, RunDto } from "../../shared/dto";
+import { plural } from "../../shared/outcome";
 import type { PrRef } from "../../shared/types";
 import { VIEW_LABEL, type View } from "../../shared/views";
 import { BUILD_WORD, buildHint } from "../pr/build";
@@ -361,18 +362,15 @@ const Row = memo(function Row({
         onDoubleClick={() => onOpen(p.id)}
       >
         <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span translate="no" title={prKey(p)} className="min-w-0 truncate font-mono">
+          {/* The PR key gives way before the task line, so the status stays readable. */}
+          <span translate="no" title={prKey(p)} className={cn("min-w-0 truncate font-mono", p.taskLine && "shrink-[5]")}>
             {prKey(p)}
           </span>
           {p.taskLine ? (
             <span
               data-task-line
               title={taskLineText(p.taskLine)}
-              // The PR key gives way first, so the status stays readable.
-              className={cn(
-                "inline-flex min-w-0 shrink-[0.2] items-center gap-[5px]",
-                p.taskLine.needsYou ? "font-semibold text-turn" : "text-ink-2",
-              )}
+              className={cn("inline-flex min-w-0 items-center gap-[5px]", p.taskLine.needsYou ? "font-semibold text-turn" : "text-ink-2")}
             >
               {p.taskLine.needsYou && <CircleAlert aria-hidden className="size-[15px] shrink-0" />}
               <span className="truncate">{taskLineText(p.taskLine)}</span>
@@ -397,14 +395,18 @@ const Row = memo(function Row({
             </HintTrigger>
           )}
           {/* docs/plans/thread-outcome.md section 11: a count only. Groups, views, and sort ignore it. The count never truncates, so a
-              row of 416 px or less drops "reply" from the visible words. */}
+              row of 416 px or less drops "reply" from the visible words, and a row of 320 px or less shows the count only. */}
           {p.staleDrafts > 0 && (
-            <HintTrigger hints={hints} label="Open the pull request to update them.">
+            <HintTrigger
+              hints={hints}
+              label={`${plural(p.staleDrafts, "reply draft")} out of date. Open the pull request to update ${p.staleDrafts === 1 ? "it" : "them"}.`}
+            >
               <span data-stale-drafts className="inline-flex shrink-0 items-center gap-[5px] whitespace-nowrap">
                 <History aria-hidden className="size-[15px] shrink-0" />
                 <span>
                   {p.staleDrafts}
-                  <span className="@max-[26rem]/row:sr-only"> reply</span> {p.staleDrafts === 1 ? "draft" : "drafts"} out of date
+                  <span className="@max-[26rem]/row:sr-only"> reply</span>
+                  <span className="@max-[20rem]/row:sr-only"> {p.staleDrafts === 1 ? "draft" : "drafts"} out of date</span>
                 </span>
               </span>
             </HintTrigger>

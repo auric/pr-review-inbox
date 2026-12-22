@@ -233,10 +233,10 @@ const SOURCE_WORD: Record<TaskSource, string> = { branch: "branch", title: "titl
 // The tooltip of a task ID: the ID and the field that holds it.
 export const taskHint = (t: Pick<PrTask, "key" | "source">) => `Task ${t.key}, from the ${SOURCE_WORD[t.source]}`;
 
-// spec.md section 6.12, Inbox: "Task ABC-1: part 2 of 4 · waiting for review". The spec PR has no part number.
+// spec.md section 6.12, Inbox: "Waiting for review · Task ABC-1, part 2 of 4". The status comes first, so a narrow row never cuts it. The spec PR has no part
+// number.
 export function taskLineText(l: NonNullable<PrRow["taskLine"]>): string {
-  const status = l.status.charAt(0).toLowerCase() + l.status.slice(1);
-  return `Task ${l.key}${l.part === null ? "" : `: part ${l.part} of ${l.parts}`} · ${status}`;
+  return `${l.status} · Task ${l.key}${l.part === null ? "" : `, part ${l.part} of ${l.parts}`}`;
 }
 
 // The title in a list row without the task key that line 1 of the row shows. The full title stays when nothing remains, when the key

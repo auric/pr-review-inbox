@@ -153,7 +153,18 @@ describe("the comments of a submodule PR and a main PR", () => {
         .run({ pr: h.lib });
       const late = list(s)?.[0];
       expect([late?.turn, late?.fresh, late?.drafts, late?.sorted?.groups.length]).toEqual([3, 2, 2, 2]);
-      s.db.query("DELETE FROM comment WHERE pr = $pr AND comment_id IN (105, 106)").run({ pr: h.lib });
+      // The Task view shows the newest message of another person, never your own answer.
+      s.db
+        .query(
+          `INSERT INTO comment (pr, comment_id, version, parent_id, root_id, author_slug, author_name, text, thread_resolved, created_at,
+            updated_at) VALUES ($pr, 107, 0, 101, 101, 'jdoe', 'Me', 'I look at it.', 0, 107, 107)`,
+        )
+        .run({ pr: h.lib });
+      expect(list(s)?.[0]?.sorted?.groups.map((g) => g.threads[0]?.comment)).toEqual([
+        { author: "Alex", text: "And the name?" },
+        { author: "Alex", text: `Comment 102 on PR row ${h.lib}.` },
+      ]);
+      s.db.query("DELETE FROM comment WHERE pr = $pr AND comment_id IN (105, 106, 107)").run({ pr: h.lib });
       // Before the main PR opens, the list shows the submodule PR, and a send still needs the main PR.
       s.db.query("UPDATE task_part SET pr = NULL WHERE id = $id").run({ id: s.part().id });
       expect(list(s)?.map((c) => [c.pr, c.turn])).toEqual([[h.lib, 2]]);

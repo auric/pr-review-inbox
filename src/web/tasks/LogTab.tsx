@@ -8,11 +8,12 @@
 // them with Download (task-builder-v2.md section 7.6). The runs of one session of a part form one
 // group (ps5-plan.md section 4.8).
 import { CircleAlert, CircleCheck, CircleDashed, CircleMinus, LoaderCircle, ScrollText } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { TaskDto, TaskStepDto } from "../../shared/dto";
 import { keptOutput, limitText, OUTPUT_TAIL, type ProposalDecision, type StepDetail } from "../../shared/task";
+import { ClampText } from "../components/ClampText";
 import { CopyButton, OutputFold } from "../lib/CopyButton";
 import { sizeText } from "../review/tasks";
 import { DECIDED_TEXT, shellText } from "./allow";
@@ -231,7 +232,7 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
           </Button>
         )}
       </div>
-      <SendText text={s.detail.instruct?.text ?? ""} />
+      <ClampText text={s.detail.instruct?.text ?? ""} />
       <p className={cn("m-0 text-sm", failed ? "text-destructive" : "text-ink-2")}>{result}</p>
       {/* ps6-ps7-plan.md section 5: the cause and the quote of a red-build run. A quote that the log does not hold has its note below. */}
       {ci && (
@@ -276,29 +277,6 @@ function SendRow({ g, task, runner, onRunLog, onDiff }: RowProps & { g: SendGrou
         </ol>
       )}
     </li>
-  );
-}
-
-// The text of a send as the user wrote it: 3 lines, then "Show all" when it has more.
-function SendText({ text }: { text: string }) {
-  const ref = useRef<HTMLParagraphElement>(null);
-  const [all, setAll] = useState(false);
-  const [long, setLong] = useState(false);
-  useLayoutEffect(() => {
-    const p = ref.current;
-    if (p && !all) setLong(p.scrollHeight > p.clientHeight + 1);
-  }, [all]);
-  return (
-    <div className="grid justify-items-start gap-0.5">
-      <p ref={ref} className={cn("m-0 max-w-[72ch] text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", !all && "line-clamp-3")}>
-        {text}
-      </p>
-      {(long || all) && (
-        <Button variant="link" size="xs" className="h-auto px-0" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show less" : "Show all"}
-        </Button>
-      )}
-    </div>
   );
 }
 

@@ -4,6 +4,7 @@
 // The task part of a PR (docs/plans/review-v2/ps6-ps7-plan.md section 1 item 11).
 import type { Database } from "bun:sqlite";
 import type { PartCommentsDto, TaskPartDto } from "../../shared/dto";
+import { isMe } from "../../shared/me";
 import { proofState, replyVerdict } from "../../shared/outcome";
 import type { ReplyPayload } from "../../shared/review";
 import { type PartKind, TASK_DOCS, type TaskDoc, type TaskSize } from "../../shared/task";
@@ -130,6 +131,7 @@ const SORT = {
   role: "SELECT my_role FROM pull_request WHERE id = $pr",
   turns: `SELECT comment_id AS id, root_id AS rootId, author_slug AS authorSlug, author_login AS authorLogin, created_at AS createdAt,
       tombstoned_at IS NOT NULL AS deleted, thread_resolved AS threadResolved FROM comment WHERE pr = $pr`,
+  message: "SELECT author_name AS author, text FROM comment WHERE pr = $pr AND comment_id = $id",
   root: "SELECT anchor_json, excerpt_json FROM comment WHERE pr = $pr AND comment_id = $thread",
 };
 
@@ -173,7 +175,14 @@ function prComments(db: Database, part: number, at: PartPr, me: string | null): 
     deleted: m.deleted === 1,
     threadResolved: m.threadResolved === 1,
   }));
-  const yours = [...byThread(rows)].filter(([, t]) => threadTurn(t, me, author) === "your");
+  const threads = byThread(rows);
+  // The newest message of another person, which the user decides on. null: the server deleted them all.
+  const comment = (thread: number) => {
+    const others = (threads.get(thread) ?? []).filter((m) => !isMe({ slug: m.authorSlug, login: m.authorLogin }, me));
+    const id = newestLive(others)?.id;
+    return id === undefined ? null : (db.query(SORT.message).get({ pr, id }) as { author: string; text: string } | null);
+  };
+  const yours = [...threads].filter(([, t]) => threadTurn(t, me, author) === "your");
   const current = currentDrafts(db, pr);
   const revs = revisions(db, pr);
   const answers = (d: ItemRow | undefined, last: number | undefined) =>
@@ -196,6 +205,7 @@ function prComments(db: Database, part: number, at: PartPr, me: string | null): 
         } | null;
         return {
           thread: t.thread,
+          comment: comment(t.thread),
           place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
           judgement: t.payload.judgement ?? null,
           verdict: replyVerdict(t.payload),
