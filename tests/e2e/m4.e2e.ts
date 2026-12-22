@@ -1190,7 +1190,7 @@ test("the settings section links mark the section in view: at once on a click, o
   });
   await expect(current).toHaveText("Repository commands and rules");
 
-  // A narrow pane scrolls the links sideways and keeps the marked link in view.
+  // A narrow window has no menu: the page header scrolls the links sideways and keeps the marked link in view.
   await page.setViewportSize({ width: 400, height: 800 });
   await pane.hover({ position: { x: 8, y: 8 } });
   await page.mouse.wheel(0, 50_000);

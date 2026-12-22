@@ -9,6 +9,8 @@
 - Pull request: "Post to Bitbucket" moves from the bottom bar into the header when no draft waits for your decision. A click still opens the confirm first.
 - Pull request: "Check N drafts" and key 2 go to the first draft that waits for your decision. While that button shows, the line below the header does not repeat the count.
 - Pull request: Ask and Explain show only their icon in a page narrower than 1100 px. In the one-pane layout, Review is in More while another button is the main button.
+- Settings: in a wide window, the middle pane shows the menu of the sections in place of the list. The menu marks the section on screen, and the page stays one page. The list comes back at its old place when Settings closes. A narrow window keeps the links in the page header.
+- Keyboard: `/` now closes Settings and goes to the filter field. `j` and `k` do nothing while the menu of Settings shows.
 - Inbox: a row no longer repeats the task key in the title when the line above shows it.
 - Judge comments: the bottom bar now applies only the edits of comments whose choice is Fix, as the panel does. Before, it also took the edits of comments on Push back or Reply only.
 - Judge comments: while the panel is open, the bottom bar shows no Apply, because the panel has its own. The Apply of the bar comes back when you close the panel.

@@ -287,7 +287,7 @@ Uses more of your {runner} usage
 
 ## 4. Rules that the design keeps
 
-- Three panes stay. The list pane stays open beside Settings, as BRIEF requires (ux-review status, line 314).
+- Three panes stay. In a wide layout, Settings shows its menu in the list pane (ui-polish-design.md section 7).
 - Tokens: only the prototype tokens through the theme classes. No new color.
 - Keyboard: Esc closes Settings. Inside a confirm block or a dialog, Esc closes only that (`JiraSettings.tsx:225-233`). There is no new shortcut.
 - A nav link focuses its heading. A fold opens with Enter or Space.

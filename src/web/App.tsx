@@ -251,6 +251,8 @@ function Shell({ stale }: { stale: boolean }) {
   const opened = useRef(false);
   const lastRoute = useRef<Route>(start.route);
   const filterRef = useRef<HTMLInputElement>(null);
+  const [menuBox, setMenuBox] = useState<HTMLElement | null>(null);
+  const menuWas = useRef(false);
   const detailRef = useRef<HTMLElement>(null);
   const detailApi = useRef<DetailApi | null>(null);
   const pending = useRef<Effect>(null);
@@ -351,6 +353,8 @@ function Shell({ stale }: { stale: boolean }) {
   const info = sync ? statusInfo(sync, now, forge) : null;
   const state: KeyState = { ...ks, selected };
   const mobile = showSettings && locked ? "detail" : ks.mobile;
+  // docs/plans/ui-polish-design.md section 7: the menu of the Settings sections covers the list. The first-start form has no sections.
+  const menuOn = showSettings && !narrow && !!s && s.baseUrl !== null;
 
   // Plan pr-view-v4 section 5: the URL of this state. A missing or pending pin keeps its PR in the URL.
   const shown = current ? prRef(current) : pinFor;
@@ -544,18 +548,22 @@ function Shell({ stale }: { stale: boolean }) {
       return;
     }
     pending.current = null;
+    const fromMenu = menuWas.current;
+    menuWas.current = menuOn;
     // After Back or Forward, focus that the change removed goes to the detail.
     if (refocus.current) {
       refocus.current = false;
       const a = document.activeElement;
       if (effect !== "focus-list" && (!a || a === document.body)) detailRef.current?.focus({ preventScroll: true });
     }
-    if (effect === "focus-filter") filterRef.current?.focus();
+    // The Tasks view has no filter field.
+    if (effect === "focus-filter") (filterRef.current ?? document.getElementById("rows"))?.focus();
     else if (effect === "focus-list") {
       const listSel = tasksView ? shownTask : selected;
       const row = listSel === null ? null : document.getElementById(`row-${listSel}`);
       (row ?? document.getElementById("rows"))?.focus({ preventScroll: true });
-      row?.scrollIntoView({ block: "nearest" });
+      // The list comes back from behind the menu of Settings at its old scroll position, also when the selected row is out of view.
+      if (!fromMenu) row?.scrollIntoView({ block: "nearest" });
     } else if (effect && tasksView) {
       // The Task view keys (spec.md section 6.12): j and k move over the steps and parts, Enter runs the primary action.
       if (!detailRef.current?.contains(document.activeElement)) detailRef.current?.focus({ preventScroll: true });
@@ -629,6 +637,7 @@ function Shell({ stale }: { stale: boolean }) {
       full: fullOn,
       dialog,
       explain: !tasksView && explainOn && !showSettings,
+      menu: menuOn,
     });
     if (!r.handled) return;
     if (
@@ -746,10 +755,11 @@ function Shell({ stale }: { stale: boolean }) {
       data-m={mobile}
       data-rail={rail ? "" : undefined}
       data-full={fullOn ? "" : undefined}
+      data-menu={menuOn ? "" : undefined}
       style={{ "--list-w": `${listWidth}px` } as CSSProperties}
     >
-      {/* A button, not a "#rows" link: a hash change pushes a history entry with no state. Full width hides the list. */}
-      {!fullOn && (
+      {/* A button, not a "#rows" link: a hash change pushes a history entry with no state. Full width and the menu of Settings hide the list. */}
+      {!fullOn && !menuOn && (
         <button
           type="button"
           className="sr-only cursor-pointer rounded-md bg-pane text-pen focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-1.5"
@@ -871,6 +881,8 @@ function Shell({ stale }: { stale: boolean }) {
             onFocus={() => ks.focus !== "list" && setKs((k) => ({ ...k, focus: "list" }))}
           />
         )}
+        {/* Settings fills this box through a portal. It comes before the page in the Tab order. */}
+        <div ref={setMenuBox} className="rl-menu border-r bg-pane-2" />
         <Splitter
           width={listWidth}
           max={cap}
@@ -897,6 +909,7 @@ function Shell({ stale }: { stale: boolean }) {
                 <Settings
                   settings={s}
                   required={locked}
+                  menu={menuOn ? menuBox : null}
                   prs={all}
                   selected={selected}
                   at={settingsAt}

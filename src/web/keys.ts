@@ -41,6 +41,8 @@ export type KeyContext = {
   dialog?: boolean;
   // The Explain page shows in the detail (docs/plans/review-v2/spec.md section 3.1). The keys of the hidden PR then do nothing.
   explain?: boolean;
+  // The menu of Settings hides the list (docs/plans/ui-polish-design.md section 7). j, k, Enter, and → then do not move over the list behind it.
+  menu?: boolean;
 };
 
 export type Layer = "brief" | "confirm" | "log" | "judge" | null;
@@ -48,6 +50,7 @@ export type Layer = "brief" | "confirm" | "log" | "judge" | null;
 export type Effect =
   | "focus-filter"
   | "focus-list"
+  | "focus-detail"
   | "open-cause"
   | "open-findings"
   | "open-verdicts"
@@ -99,6 +102,7 @@ const CHORD_MS = 1200;
 const ignore = (state: KeyState): KeyResult => ({ state, effect: null, handled: false });
 
 function back(s: KeyState, ctx: KeyContext): KeyResult {
+  if (ctx.menu && ctx.settingsLocked) return ignore(s);
   if (s.focus !== "detail" && s.mobile !== "detail" && !(s.settings && !ctx.settingsLocked)) return ignore(s);
   if (ctx.narrow && s.mobile === "detail" && !(s.settings && ctx.settingsLocked)) return { state: s, effect: "back", handled: true };
   const settings = s.settings && ctx.settingsLocked;
@@ -148,7 +152,7 @@ export function reduceKey(state: KeyState, key: string, ctx: KeyContext): KeyRes
     if (s.help) return done({ ...s, help: false });
     if (ctx.layer) return done(s, `close-${ctx.layer}`);
     if (ctx.full) return done({ ...s, focus: "detail" }, "full-off");
-    if (ctx.typing) return done({ ...s, focus: "list" }, "focus-list");
+    if (ctx.typing) return ctx.menu ? done({ ...s, focus: "detail" }, "focus-detail") : done({ ...s, focus: "list" }, "focus-list");
     if (s.mobile === "side") return done({ ...s, mobile: "list", focus: "list" }, "focus-list");
     // The Explain page goes back to its PR first, as a layer of the detail does.
     if (ctx.explain && (s.focus === "detail" || s.mobile === "detail")) return done({ ...s, focus: "detail" }, "explain-back");
@@ -165,9 +169,12 @@ export function reduceKey(state: KeyState, key: string, ctx: KeyContext): KeyRes
 
   switch (key) {
     case "/":
-      return done({ ...s, focus: "list", mobile: s.mobile === "detail" || s.mobile === "side" ? "list" : s.mobile }, "focus-filter");
+      // Settings hide the filter field: the menu covers the list, and a narrow window shows one pane.
+      if (ctx.settingsLocked) return ignore(s);
+      return done({ ...s, focus: "list", mobile: "list", settings: false }, "focus-filter");
     case "j":
     case "k": {
+      if (ctx.menu) return ignore(s);
       const d = key === "j" ? 1 : -1;
       // plan v3 I14: the detail moves between threads. The Explain page has no threads.
       if (s.focus === "detail") return ctx.explain ? ignore(s) : done(s, d > 0 ? "thread-next" : "thread-prev");
@@ -178,7 +185,8 @@ export function reduceKey(state: KeyState, key: string, ctx: KeyContext): KeyRes
     }
     case "Enter":
     case "ArrowRight":
-      if ((key === "Enter" && ctx.onButton) || s.focus !== "list" || s.selected === null || !ctx.ids.includes(s.selected)) return ignore(s);
+      if (ctx.menu || (key === "Enter" && ctx.onButton) || s.focus !== "list" || s.selected === null || !ctx.ids.includes(s.selected))
+        return ignore(s);
       // prototype/v3: a row opens at the thread that put it in the inbox.
       return done({ ...s, focus: "detail", mobile: "detail", settings: ctx.settingsLocked && s.settings }, "open-cause");
     case "ArrowLeft":

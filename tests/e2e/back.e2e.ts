@@ -158,6 +158,62 @@ test("Settings sections and Edit <profile> push entries; Back walks the sections
   expect(path(page)).toBe(prUrl);
 });
 
+// docs/plans/ui-polish-design.md section 7: the menu covers the list. The list keeps its selection and its scroll position behind it.
+test("the menu of Settings takes the place of the list, keeps typed text, and gives the list back as it was", async ({ page }) => {
+  await connect(page);
+  await row(page, A).click();
+  await expect(h1(page)).toHaveText(A);
+  const list = page.locator(".rl-list");
+  const rows = page.locator("#rows");
+  const top = () => rows.evaluate((e) => e.scrollTop);
+  // The selected row is out of view, so a scroll to it would change the position.
+  await page.setViewportSize({ width: 1280, height: 260 });
+  await row(page, A).evaluate((r) => {
+    const box = r.closest("#rows");
+    if (box) box.scrollTop = r.getBoundingClientRect().top - box.getBoundingClientRect().top > box.scrollHeight / 2 ? 0 : box.scrollHeight;
+  });
+  await expect(row(page, A)).not.toBeInViewport();
+  const before = await top();
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const nav = page.locator(".rl-menu").getByRole("navigation", { name: "Settings sections" });
+  await expect(nav).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Settings sections" })).toHaveCount(1);
+  await expect(list).toBeHidden();
+  await expect(page.getByRole("button", { name: "Skip to the list" })).toHaveCount(0);
+
+  // A click in the menu keeps the text that a form has not saved, and the menu keeps its marked link in view.
+  const url = page.locator("section[aria-labelledby='h-connection']").getByLabel("Bitbucket URL");
+  await url.fill("https://typed.example.test");
+  await nav.getByRole("link", { name: "Appearance" }).click();
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeFocused();
+  await expect(nav.locator("[aria-current='true']")).toHaveText("Appearance");
+  await expect(nav.locator("[aria-current='true']")).toBeInViewport({ ratio: 1 });
+  await expect(url).toHaveValue("https://typed.example.test");
+
+  // j does nothing. Esc leaves a field first, then it closes Settings.
+  await page.keyboard.press("j");
+  await expect(page).toHaveURL(`${APP}/settings/appearance`);
+  await url.focus();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("section[aria-label='Details']")).toBeFocused();
+  await expect(nav).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(nav).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await expect(h1(page)).toHaveText(A);
+  await expect(row(page, A)).toHaveAttribute("aria-current", "true");
+  await expect(row(page, A)).toBeFocused();
+  expect(await top()).toBe(before);
+
+  // The filter field is hidden, so / closes Settings first.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(nav).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(nav).toHaveCount(0);
+  await expect(page.getByLabel("Filter the list")).toBeFocused();
+});
+
 test("keys in the license dialog do not act behind it; Esc closes only the dialog", async ({ page }) => {
   await connect(page);
   await row(page, A).click();

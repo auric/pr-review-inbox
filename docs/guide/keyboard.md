@@ -9,7 +9,7 @@ Press `?` in the app for the full list of keys.
 | `j` `k` | Next or previous pull request, draft, fold, thread, or file |
 | `Enter` `→` | Open the pull request at the thread that put it in the inbox |
 | `Esc` `←` | Back to the list |
-| `/` | Filter the list |
+| `/` | Filter the list. In Settings, it closes Settings first. |
 | `z` | Full width on or off |
 | `n` `N` | Next or previous new message |
 | `y` | Next thread where it is your turn |
@@ -37,6 +37,7 @@ More keys:
 - `Esc` closes an open text field of the panel first and keeps its text. Then it closes the run log, then the panel.
 - In a "Tell Claude…" field, `Ctrl+Enter` sends the message.
 - On the large view of an Explain diagram, `+` `-` `0` `1` change the zoom.
+- In a text field of Settings, `Esc` leaves the field first. Then it closes Settings.
 - After "Close the task", `F6` reaches the message with "Undo".
 
 "Mark unread" is also in the More actions menu of a pull request. A pull request that is open when you mark it stays unread until you open it again.

@@ -91,7 +91,7 @@ Run steps 1 to 3 right after Preparation, before part A, because they need an em
 3. Click another file row. Expect its diff at once, with no second fetch.
 4. Open a second pull request from the list by a click. Press the browser Back button. Expect the test pull request at its scroll position. Press Forward. Expect the second pull request.
 5. Open a file of the test pull request. Copy the URL from the address bar. Open it in a new tab. Expect the same view, pull request, and open file. Close the tab.
-6. Open Settings. Click a section link. Press Back. Expect the previous section, then the pull request on the next Back.
+6. Open Settings. Expect the menu of the sections in place of the list. Click a section link. Press Back. Expect the previous section, then the pull request on the next Back.
 7. Change the URL to a pull request ID that does not exist. Expect "Cannot find this pull request".
 8. At a window of 1440 px or wider, drag the splitter on the list edge. Expect the list width to follow, from 280 to 560 px. Focus the splitter and press the arrow keys, then Enter. Expect the default width again. Reload. Expect the width to stay.
 9. Make the window narrower than 1440 px. Expect the sidebar as an icon rail. Click "Expand sidebar". Reload. Expect the full sidebar to stay.

@@ -1,6 +1,6 @@
 # UI polish, December 2026: design
 
-Status: design for the seven changes of docs/plans/ui-polish-2026-12.md. UP1, UP2, and UP3 (sections 1 to 4) are built. The code facts come from commit 3c31da6a. Line numbers move when the UX audit fixes land, so find each place by its symbol. No build, test, demo, or browser ran for this design. Each width in pixels below is an estimate and is marked "unverified".
+Status: design for the seven changes of docs/plans/ui-polish-2026-12.md. UP1, UP2, and UP3 (sections 1 to 4) and UP6 (section 7) are built. The code facts come from commit 3c31da6a. Line numbers move when the UX audit fixes land, so find each place by its symbol. No build, test, demo, or browser ran for this design. Each width in pixels below is an estimate and is marked "unverified".
 
 ## 0. Claims of the plan against the code
 

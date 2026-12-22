@@ -100,6 +100,10 @@ Settings shows its sections in five groups, in this order:
 | Connections | Bitbucket, Jira, Task IDs, CI server |
 | App | Inbox updates, Run limits, Appearance |
 
+In a wide window, the middle pane shows these sections as a menu while Settings is open. Click a section to go to it. The menu marks the section on screen. All sections stay on one page. `Esc` or Close brings the list back.
+
+Below 760 px, the links to the sections are in one row at the top of Settings. The row scrolls sideways.
+
 Changes save by themselves. The connection forms have a Save button, because Save tests the connection first.
 
 ## The inbox

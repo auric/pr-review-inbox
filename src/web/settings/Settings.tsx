@@ -3,6 +3,7 @@
 
 import { ArrowLeft, type LucideIcon, Monitor, Moon, Sun, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -28,6 +29,7 @@ import { ProjectInstructions } from "./ProjectInstructions";
 import { ReviewProfiles } from "./ReviewProfiles";
 import { ReviewQuality } from "./ReviewQuality";
 import { RunLimits } from "./RunLimits";
+import { HEADINGS, SectionNav } from "./SectionNav";
 import { TaskCommands } from "./TaskCommands";
 import { TaskRules } from "./TaskRules";
 
@@ -45,29 +47,9 @@ function jump(e: MouseEvent<HTMLAnchorElement>, id: string) {
   el?.focus({ preventScroll: true });
 }
 
-// A modified click opens the section URL in a new tab or window.
-const plainClick = (e: MouseEvent) => e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
-
-// The section that the URL names, and the heading of each section. focus: the ID of a field that takes the focus after this open.
+// The section that the URL names. focus: the ID of a field that takes the focus after this open.
 // repo: the repository row of "Repository commands and rules" to open, as "PROJECT/repo". Neither goes into the URL.
 export type SettingsAt = { section: SettingsSection | null; profile: string | null; n: number; focus?: string; repo?: string };
-const HEADINGS: Record<SettingsSection, string> = {
-  connection: "h-connection",
-  checks: "checks-title",
-  notifications: "notify-title",
-  posts: "mark-title",
-  appearance: "h-appearance",
-  profiles: "h-profiles",
-  quality: "h-quality",
-  "task-ids": "h-taskids",
-  tracker: "h-tracker",
-  ci: "h-ci",
-  tasks: "h-tasks",
-  commands: "h-commands",
-  clones: "h-clones",
-  instructions: "h-instructions",
-  limits: "h-limits",
-};
 
 // A heading above this part of the pane height is in view. The line stays near the top, so a short section such as Appearance also gets its turn.
 const SPY_LINE = 0.1;
@@ -75,7 +57,8 @@ const USER_SCROLL = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
 // The section in view: the last heading above the spy line, or the last section at the end of the pane.
 // A link click sets its section at once. Pane changes then wait for the next user input, so a smooth scroll does not flicker.
-function useSectionSpy(ids: string[]) {
+// menu: the box of the menu in the list pane. null: the links are a row in the page header.
+function useSectionSpy(ids: string[], menu: HTMLElement | null) {
   const pane = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLUListElement>(null);
@@ -124,12 +107,20 @@ function useSectionSpy(ids: string[]) {
     };
   }, [key]);
   const current = active ?? ids[0] ?? null;
-  // The narrow nav scrolls sideways. The active link stays in view, also after the pane gets narrow.
+  // The narrow nav scrolls sideways, and the menu scrolls down in a low window. The active link stays in view, also after a resize.
   useEffect(() => {
     const ul = nav.current;
     const a = current && ul?.querySelector<HTMLElement>(`a[data-sec="${current}"]`);
     if (!ul || !a) return;
     const show = () => {
+      if (menu) {
+        // The margin above also shows the group name of a first link.
+        const top = a.offsetTop - 36;
+        const bottom = a.offsetTop + a.offsetHeight + 8 - menu.clientHeight;
+        if (menu.scrollTop > top) menu.scrollTop = top;
+        else if (menu.scrollTop < bottom) menu.scrollTop = bottom;
+        return;
+      }
       const left = a.offsetLeft - 16;
       const right = a.offsetLeft + a.offsetWidth + 16 - ul.clientWidth;
       if (ul.scrollLeft > left) ul.scrollLeft = left;
@@ -137,9 +128,9 @@ function useSectionSpy(ids: string[]) {
     };
     show();
     const resize = new ResizeObserver(show);
-    resize.observe(ul);
+    resize.observe(menu ?? ul);
     return () => resize.disconnect();
-  }, [current]);
+  }, [current, menu]);
   const hold = useCallback((id: string) => {
     held.current = true;
     setActive(id);
@@ -152,6 +143,7 @@ const checkText = (s: number) => (s < 60 ? `Every ${s} seconds` : s === 60 ? "Ev
 export function Settings({
   settings,
   required,
+  menu,
   prs,
   selected,
   at,
@@ -161,6 +153,8 @@ export function Settings({
 }: {
   settings: SettingsDto;
   required: boolean;
+  // The box in the list pane that shows the section links. null: the page header shows them.
+  menu: HTMLElement | null;
   // The task-rule preview runs on one of these.
   prs: PrRow[];
   selected: number | null;
@@ -225,7 +219,10 @@ export function Settings({
           ],
         ];
   const sections = groups.flatMap(([, list]) => list);
-  const spy = useSectionSpy(sections.map(([s]) => HEADINGS[s]));
+  const spy = useSectionSpy(
+    sections.map(([s]) => HEADINGS[s]),
+    menu,
+  );
   const { hold, pane } = spy;
   // ReviewProfiles scrolls to the profile on each new target, so the target changes only with at.
   const target = useMemo(() => (at.profile ? { id: at.profile, n: at.n } : null), [at.profile, at.n]);
@@ -263,6 +260,20 @@ export function Settings({
     );
   }
 
+  const nav = sections.length > 0 && (
+    <SectionNav
+      groups={groups}
+      active={spy.active}
+      stacked={menu !== null}
+      listRef={spy.nav}
+      onPick={(e, section) => {
+        hold(HEADINGS[section]);
+        jump(e, HEADINGS[section]);
+        onSection(section);
+      }}
+    />
+  );
+
   return (
     <>
       <header className="grid gap-1.5 border-b px-6 pt-3 pb-3.5 max-[759px]:px-4">
@@ -296,53 +307,7 @@ export function Settings({
             Changes save by themselves. The connection forms have a Save button, because Save tests the connection first.
           </p>
         )}
-        {sections.length > 0 && (
-          <nav aria-label="Settings sections" className="min-w-0">
-            {/* The pill names the section in view, also by its shape. A narrow pane scrolls the links sideways. Its padding keeps the focus ring unclipped. */}
-            <ul
-              ref={spy.nav}
-              className="relative -mx-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-sm max-[759px]:-mx-3 max-[759px]:flex-nowrap max-[759px]:overflow-x-auto max-[759px]:p-1 max-[759px]:[scrollbar-width:thin]"
-            >
-              {groups.map(([group, list]) => (
-                <li key={group} className="flex min-w-0 shrink-0 items-baseline gap-x-1">
-                  <span id={`sec-group-${group}`} className="px-1 text-xs font-semibold text-muted-foreground">
-                    {group}
-                  </span>
-                  <ul
-                    aria-labelledby={`sec-group-${group}`}
-                    className="m-0 flex list-none flex-wrap gap-x-1 gap-y-1 p-0 max-[759px]:flex-nowrap"
-                  >
-                    {list.map(([section, label]) => {
-                      const id = HEADINGS[section];
-                      const on = spy.active === id;
-                      return (
-                        <li key={id} className="shrink-0">
-                          <a
-                            href={`/settings/${section}`}
-                            data-sec={id}
-                            aria-current={on || undefined}
-                            className={cn(
-                              "block rounded-md px-2 py-0.5 font-medium whitespace-nowrap transition-colors duration-150",
-                              on ? "bg-sel text-foreground" : "text-pen hover:bg-hover",
-                            )}
-                            onClick={(e) => {
-                              if (!plainClick(e)) return;
-                              hold(id);
-                              jump(e, id);
-                              onSection(section);
-                            }}
-                          >
-                            {label}
-                          </a>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
+        {menu ? createPortal(nav, menu) : nav}
       </header>
       {/* The first section has no rule above it. Each section sets its own rule and top margin. */}
       <div

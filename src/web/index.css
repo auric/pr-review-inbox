@@ -292,6 +292,10 @@ details[open] > summary .rl-chev {
 .rl-split:focus-visible {
   outline: none;
 }
+/* The menu of Settings covers the list column (docs/plans/ui-polish-design.md section 7). */
+.rl-menu {
+  display: none;
+}
 @media (min-width: 760px) {
   /* Full width: the list and the sidebar keep their state and scroll position, out of view and out of the focus order. */
   .rl-app[data-full] {
@@ -303,6 +307,20 @@ details[open] > summary .rl-chev {
   }
   .rl-app[data-full] .rl-split {
     display: none;
+  }
+  /* The list keeps its state and scroll position behind the menu, out of view and out of the focus order. */
+  .rl-app[data-menu] .rl-list {
+    visibility: hidden;
+  }
+  .rl-app[data-menu] .rl-menu {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--side-w);
+    width: var(--list-w);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .rl-app[data-rail] {
     --side-w: 60px;

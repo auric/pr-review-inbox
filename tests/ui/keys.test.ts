@@ -96,6 +96,39 @@ describe("typing, help, and settings", () => {
     expect(reduceKey(S, "ArrowLeft", narrow).handled).toBe(false);
   });
 
+  // docs/plans/ui-polish-design.md section 7: the menu of Settings hides the list and its filter field.
+  test("/ over Settings closes them and goes to the filter; required settings ignore it", () => {
+    const settings = { ...S, settings: true, focus: "detail" as const, mobile: "detail" as const };
+    for (const c of [C, { ...C, menu: true }, { ...C, narrow: true }]) {
+      expect(reduceKey(settings, "/", c)).toMatchObject({
+        effect: "focus-filter",
+        handled: true,
+        state: { settings: false, focus: "list", mobile: "list" },
+      });
+    }
+    expect(reduceKey(settings, "/", { ...C, menu: true, typing: true }).handled).toBe(false);
+    for (const menu of [true, false]) expect(reduceKey(settings, "/", { ...C, menu, settingsLocked: true }).handled).toBe(false);
+  });
+
+  test("no key moves the selection of the list behind the menu of Settings", () => {
+    // A reload of a settings URL starts with the focus state "list".
+    const settings = { ...S, settings: true, selected: 20 };
+    for (const k of ["j", "k", "Enter", "ArrowRight"])
+      expect(reduceKey(settings, k, { ...C, menu: true, onButton: true })).toMatchObject({ handled: false, effect: null });
+    // Without the menu, the list is on screen, and j opens the next row.
+    expect(reduceKey(settings, "j", C).state).toMatchObject({ selected: 30, settings: false });
+  });
+
+  test("with the menu of Settings, Esc leaves a text field first and stays on the page, then closes Settings", () => {
+    const settings = { ...S, settings: true, focus: "detail" as const, mobile: "detail" as const, selected: 20 };
+    const menu = { ...C, menu: true };
+    const first = reduceKey(settings, "Escape", { ...menu, typing: true });
+    expect(first).toMatchObject({ effect: "focus-detail", handled: true, state: { settings: true, focus: "detail" } });
+    expect(reduceKey(first.state, "Escape", menu)).toMatchObject({ effect: "focus-list", state: { settings: false, focus: "list" } });
+    // Required settings stay, and the hidden list takes no focus.
+    expect(reduceKey(settings, "Escape", { ...menu, settingsLocked: true }).handled).toBe(false);
+  });
+
   test("unknown keys are not handled", () => {
     expect(reduceKey(S, "x", C).handled).toBe(false);
     expect(reduceKey(S, "n", C).handled).toBe(false);
