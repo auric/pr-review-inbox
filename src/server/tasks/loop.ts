@@ -23,8 +23,8 @@ import type {
   TaskCommentsInput,
   TaskResumeInput,
 } from "../../shared/dto";
-import { shortHash } from "../../shared/outcome";
-import type { FindingPayload } from "../../shared/review";
+import { replyVerdict, shortHash } from "../../shared/outcome";
+import type { FindingPayload, ReplyPayload } from "../../shared/review";
 import { LIMIT_HINTS, type RunCut } from "../../shared/run-log";
 import {
   ALLOW_BLOCKS_MAX,
@@ -108,6 +108,7 @@ import {
   insertStep,
   MARK,
   madeSet,
+  ORDER_KEPT,
   PATCH_LOST,
   type PathProblem,
   partBudget,
@@ -1640,7 +1641,15 @@ export function createLoop(opts: LoopOptions) {
           })
         : null;
       const refused = SHELL_STEPS.has(mode) ? [...refusedOf(c.db, c.id)].map(refusedLine) : [];
-      const extra = [...refused, ...rejectedLines(c, item), ...(cont ? [cont.line] : []), ...(o.extra ?? [])];
+      // task-comments.md section 3.6: the order of the user holds until the commit of the comment run.
+      const kept = mode === "fix" && !repair && c.db.query(Q.undrafted).get({ part: c.part.id }) !== null;
+      const extra = [
+        ...refused,
+        ...rejectedLines(c, item),
+        ...(kept ? [ORDER_KEPT] : []),
+        ...(cont ? [cont.line] : []),
+        ...(o.extra ?? []),
+      ];
       const stepMd = o.step(attempt);
       // spec.md section 6.21.5: a resolve step may make no new file, and a repair step makes none.
       const failure = mode === "resolve" || repair ? o.failure : bashFailure(o.failure, bashLeft(c));
@@ -2288,6 +2297,11 @@ export function createLoop(opts: LoopOptions) {
       const pr = prRowOf(c.db, r.pr);
       if (!pr) return [];
       const now = new Map(contextThreads(c.db, pr, me, dataDir).map((t) => [t.id, t]));
+      const drafts = currentDrafts(c.db, r.pr);
+      const sortOf = (thread: number) => {
+        const d = drafts.get(thread);
+        return d ? replyVerdict(JSON.parse(d.payload_json) as ReplyPayload) : null;
+      };
       const head = named
         ? { pr: `# PR #${pr.pr_id} in ${pr.project}/${pr.repo}\n\nThe files of this PR are in ${folderOf(c, r.pr)}.` }
         : {};
@@ -2295,7 +2309,7 @@ export function createLoop(opts: LoopOptions) {
         n: g.n,
         threads: g.threads.flatMap((t) => {
           const x = now.get(t.thread);
-          return x ? [t.shown === undefined ? x : { ...x, id: t.shown }] : [];
+          return x ? [{ ...x, id: t.shown ?? x.id, sort: sortOf(t.thread) }] : [];
         }),
         ...head,
       }));
@@ -2309,8 +2323,9 @@ export function createLoop(opts: LoopOptions) {
     return full.startsWith("../") ? `./${full.slice(3)}` : full ? `./repo/${full}` : "./repo";
   };
 
-  // AC-B390 and AC-B391: one verdict per sent thread, kept in the run row. A push-back writes Claude's reason as the draft at once.
-  // build-record.md section 5: the verdict keeps why and cite with the path check, and the draft reason names the cite.
+  // AC-B390 and AC-B391: one verdict per sent thread, kept in the run row. The user chose Fix, so a push-back is a cannot: it writes no
+  // reply, and the thread comes back with the reason (task-comments.md section 3.6). build-record.md section 5: the verdict keeps why and
+  // cite with the path check.
   function judgeComments(c: Ctx, r: { step: number; result: ImplementResult }, k: InstructComments) {
     // build-record.md section 15.7: Claude answers with the number of comments.md. A thread of another PR has its PR in the note.
     const sent = new Map(k.threads.map((t) => [t.shown ?? t.thread, t]));
@@ -2330,7 +2345,7 @@ export function createLoop(opts: LoopOptions) {
         verdicts.push({
           thread: t.thread,
           ...(t.pr === undefined ? {} : { pr: t.pr }),
-          verdict: p.verdict,
+          verdict: p.verdict === "fixed" ? "fixed" : "cannot",
           reason: p.reason.trim(),
           why: p.why,
           cite: p.cite.trim(),
@@ -2339,35 +2354,13 @@ export function createLoop(opts: LoopOptions) {
       }
     }
     for (const [shown, t] of sent) if (!seen.has(shown)) notes.push(`No verdict for ${name(t)}.`);
-    const me = settings.config()?.userSlug ?? null;
     c.db.transaction(() => {
       const d = stepDetailOf(c.db, r.step);
       const info = d.instruct as InstructDetail;
       patchStep(c.db, r.step, { instruct: { ...info, comments: { ...k, verdicts } }, notes: [...d.notes, ...notes] });
       const ask = r.result.descriptionAsk.trim();
-      for (const { pr, run } of runsOf(k)) {
-        // The answer of the run names no PR, so each PR of the run gets the request.
-        if (ask) storeDescriptionAsk(c.db, pr, ask);
-        const drafts = currentDrafts(c.db, pr);
-        for (const v of verdicts)
-          if (v.verdict === "pushback" && (v.pr ?? k.pr) === pr)
-            writeThreadDraft(c.db, drafts, me, {
-              pr,
-              run,
-              thread: v.thread,
-              line: v.reason,
-              reason: `Claude pushed back on the comment. ${
-                !v.cite
-                  ? "Claude gave no cite."
-                  : v.citeFound
-                    ? `Cite: ${oneLine(v.cite)}.`
-                    : `The app did not find the cite ${oneLine(v.cite)}.`
-              }`,
-              origin: "nofix",
-              resolveEvidence: null,
-              read: readOf(k, pr, v.thread),
-            });
-      }
+      // The answer of the run names no PR, so each PR of the run gets the request.
+      if (ask) for (const { pr } of runsOf(k)) storeDescriptionAsk(c.db, pr, ask);
     })();
     if (r.result.descriptionAsk.trim()) live.broadcast("changed", { prs: runsOf(k).map((x) => x.pr) });
   }

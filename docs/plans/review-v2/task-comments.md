@@ -2,7 +2,7 @@
 
 Status: designed on 2026-12-22. UC-D, UC1, and UC2 are built. UC3 to UC5 are not started. Questions 1 to 3 of section 11 are answered with the recommendation (user, 2026-12-22; question 3 follows the earlier rule that "Push back" is preset only when the app finds the quote).
 
-This design needs no migration and no prompt change. Line numbers are of commit a1a857a3.
+This design needs no migration. Only FB2 (section 3.6, built) changes a prompt, the one of the comment run. Line numbers are of commit a1a857a3.
 
 ## 1. The flow
 
@@ -48,10 +48,10 @@ Every state is derived from stored rows at read time. The key of a thread is the
 | Fresh | It is your turn. There is no draft for the newest message, or only an untouched sort answer or a discarded draft for an older one | Counted in "Sort N comments" |
 | Sorting | Fresh, and the running reply run of the PR holds the thread | Counted in the sort line |
 | Choose | An open sort draft answers the newest message | Verdict, reply, Fix or Reply |
-| Wrote again | A colleague wrote after a "Fixed in", push-back, or edited draft, or after a comment run got the draft (then Claude read the thread) | The same row, no choice pressed, "Ada wrote again after this draft." |
+| Wrote again | A colleague wrote after a "Fixed in" or edited draft, or after a comment run got the draft (then Claude read the thread) | The same row, no choice pressed, "Ada wrote again after this draft." |
 | Decide | A revision waits on a draft that you edited | "Use revision" or "Keep mine" |
 | With Claude | An open comment step names the thread, or its verdict is "fixed" and `drafted` is false | Hidden while the step runs, then "The reply comes with the commit" |
-| Ready | A "Fixed in", push-back, edited, or accepted draft, a used revision, or a resolve proposal answers the newest message | The final reply with Edit and Discard |
+| Ready | A "Fixed in", edited, or accepted draft, a used revision, or a resolve proposal answers the newest message | The final reply with Edit and Discard |
 | No reply | You discarded the draft, or the sort found that no reply is needed | One folded line with Restore. It never counts as waiting |
 | Gone | The thread is posted, resolved, or deleted, or you answered it yourself | Nothing |
 
@@ -63,7 +63,7 @@ The preset choice in Choose:
 | Not valid, already done, or out of scope, with the quote found; question | Reply |
 | Needs your decision, or quote not found | None (question 3) |
 | Returned from a stopped or failed send | Fix, because you sent it as Fix |
-| Returned because Claude changed no file, or gave no verdict | None, with one line that says so |
+| Returned because Claude could not fix it, changed no file, or gave no verdict | None, with one line that says so |
 
 ### 3.2 Transitions of one thread
 
@@ -89,12 +89,12 @@ The preset choice in Choose:
 | Wrote again | Fix | With Claude | Claude reads the new comment |
 | Wrote again | Reply, then post | Gone | The present text answers the newest comment |
 | Wrote again | Discard | Fresh | "Sort 1 new comment" |
-| With Claude | Verdict "pushback" | Ready | Claude's reason as the reply |
+| With Claude | Verdict "cannot", or "pushback" against the order | Choose (none) | "Claude could not fix this: <reason>", with the draft of the sort |
 | With Claude | Verdict "fixed", checks green | Ready | "Fixed in <hash>: …" |
 | With Claude | Verdict "fixed", red checks | With Claude | The red-check row, then Continue |
 | With Claude | Continue, then a green commit | Ready | "Fixed in <hash>: …" |
 | With Claude | The work is reset, Stop, or the run fails | Choose (Fix) | The draft is back. No new sort |
-| With Claude | "fixed" but no file changed, or no verdict | Choose (none) | "Claude changed no file." or "Claude gave no answer for this comment." |
+| With Claude | "fixed" but no file changed, or no verdict | Choose (none) | "The last run changed no file." or "The last run gave no answer for this comment." |
 | With Claude | A colleague writes | Wrote again after the run | The line with the name |
 | With Claude | You had edited the draft | Decide | The revision |
 | Decide | Use revision, or Keep mine | Ready | The chosen text |
@@ -147,6 +147,19 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
 | 4. The same | One PR fails | The other PR posts. The text names the failed one |
 | Any | Reload after step 2 or 3 | The drafts stay Ready. The same button goes on |
 
+### 3.6 Fix is an order (FB2)
+
+User rule of 2026-12-22: "i selected fix, it should fix". Fix is the newest decision of the user. It wins over the plan, older answers, decisions of Claude, and the verdict of the sort.
+
+- **Prompt:** `COMMENT_ORDER` and `COMMENT_PLAN` in `implement.ts` stand in the stdin, because comments.md is untrusted data. Claude still checks each claim, so that it fixes the real problem. The order covers only the problem that the comment names, inside the task.
+- **comments.md:** each thread has "Choice of the user: Fix. The sort said: <verdict>." in place of its state. The draft of the sort itself made that state "Answered".
+- **Against the plan:** Claude fixes the code, leaves the plan files as they are, asks nothing, and names the plan text in its summary. A later package stores the plan change. The plan edit of a spec part changes the plan, so it does not get this line.
+- **Verdicts:** fixed or cannot. The app stores a pushback of a new run as cannot. A stored pushback of an older run keeps its reply, and its thread stays Ready.
+- **Red checks:** the fix runs before the commit get `ORDER_KEPT` in step.md, also after Continue. A repeated or stopped step sends the same order again.
+- **Reply:** "Fixed in" replaces a sort draft that argues against the fix.
+- **Group key:** a group that came back gets the step ID in its key. So a Fix that the page still holds does not press again.
+- **Open:** the own review after the commit reads the plan and not this choice. It can report the fix as a break of the plan.
+
 ## 4. Section 15 of build-record.md against the code
 
 | Planned item | Decision |
@@ -165,7 +178,7 @@ The first match counts. K is the number of Ready drafts plus Choose or Wrote aga
   - `sort: {run, state, threads, startedAt, error} | null`. `threads` is the count from the key of the run
   - `TaskDto.sorts`: the newest 20 reply runs on the PRs of the task, for the Log tab
   - `groups: [{key, n, threads}]`, where each thread adds `draft` (`ReviewItemDto` with its revision), `state`, and `back`. A thread in Ready or With Claude stands alone after the groups. A thread in No reply is not in the list. UC3 adds it with Restore
-- **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`. A thread that takes no choice gives 409. The "Fixed in" and push-back drafts of the run answer that message when a colleague wrote later, so they cannot post under the new one.
+- **`POST /tasks/:id/parts/:part/comments`** keeps its input. It checks each thread against the new list and stores the newest message as `replyTo`. A thread that takes no choice gives 409. The "Fixed in" drafts of the run answer that message when a colleague wrote later, so they cannot post under the new one.
 - **More than 25 fresh threads:** the sort takes the first 25, as the Judge panel does. Today the route refuses.
 
 ## 6. Files

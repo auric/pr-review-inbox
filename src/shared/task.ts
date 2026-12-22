@@ -888,7 +888,8 @@ export type InstructCi = z.infer<typeof instructCi>;
 // pushback.md section 6.23.2: why Claude pushes back on a review point.
 export const PUSHBACK_WHYS = ["already", "invalid", "plan", "scope"] as const;
 // The comments of a comment run. run: the reply run that sorted them; it owns the drafts. group: the group of the sort, null for none.
-// verdicts: Claude's verdict per thread, null before the run ended. drafted: the run wrote its "Fixed in" drafts, or never will.
+// verdicts: Claude's verdict per thread, null before the run ended. cannot: Claude could not fix the thread, and the user decides again.
+// pushback: only a run before 2026-12-22 stored it, with its reason as the reply draft. drafted: the run wrote its "Fixed in" drafts, or never will.
 // why, cite: as in implementResult.points. citeFound: the path check of loop.ts citeFound; null in a row from before 2026-12-21, which
 // kept no why and no cite (docs/plans/review-v2/build-record.md section 14).
 // build-record.md section 15: more holds the sorted runs of the other PRs of the part in the same send. pr of a thread or a verdict:
@@ -911,7 +912,7 @@ export const instructComments = z.object({
       z.object({
         thread: z.number().int(),
         pr: z.number().int().optional(),
-        verdict: z.enum(["fixed", "pushback"]),
+        verdict: z.enum(["fixed", "cannot", "pushback"]),
         reason: z.string(),
         why: z.enum(PUSHBACK_WHYS).nullable().default(null),
         cite: z.string().default(""),
@@ -1437,6 +1438,19 @@ const commandChangeItem = z.object({
   why: z.string().max(300),
 });
 
+const resultPoints = <const V extends readonly [string, ...string[]]>(verdicts: V) =>
+  z
+    .array(
+      z.object({
+        id: z.number().int().describe("The point number from ./context/failure.md."),
+        verdict: z.enum(verdicts),
+        why: z.enum(PUSHBACK_WHYS).nullable(),
+        reason: z.string().min(1).max(500),
+        cite: z.string().max(300).default(""),
+      }),
+    )
+    .max(MAX_FINDINGS)
+    .default([]);
 export const implementResult = z.object({
   summary: z.string().max(1000),
   done: z.boolean().describe("true only when the step is complete."),
@@ -1472,18 +1486,7 @@ export const implementResult = z.object({
   // part-session.md section 2.3: the task IDs that the run ticked in the tasks file, the verdict on each review point (pushback.md
   // section 6.23.2), and the cause of a red CI build (section 2.15).
   ticked: z.array(z.string().max(40)).max(30).default([]).describe("The task IDs that you ticked in this run."),
-  points: z
-    .array(
-      z.object({
-        id: z.number().int().describe("The point number from ./context/failure.md."),
-        verdict: z.enum(["fixed", "pushback"]),
-        why: z.enum(PUSHBACK_WHYS).nullable(),
-        reason: z.string().min(1).max(500),
-        cite: z.string().max(300).default(""),
-      }),
-    )
-    .max(MAX_FINDINGS)
-    .default([]),
+  points: resultPoints(["fixed", "pushback"]),
   // "Description may be out of date": a comment run names a reviewer request about the PR title or description.
   descriptionAsk: z.string().max(300).default("").describe("A reviewer request about the PR title or description. Empty when none."),
   ci: z
@@ -1518,8 +1521,12 @@ export const implementResult = z.object({
     .describe("The open tasks that need the app or the user. Do not tick them."),
   coverage,
 });
-export type ImplementResult = z.infer<typeof implementResult>;
-export const implementJsonSchema = (): Record<string, unknown> => aiJsonSchema(implementResult);
+// The result of a comment run. The schema for the CLI has no pushback, because the user chose Fix (task-comments.md section 3.6). The app
+// still reads one, and loop.ts judgeComments stores it as cannot.
+export const commentsResult = implementResult.extend({ points: resultPoints(["fixed", "cannot", "pushback"]) });
+export type ImplementResult = z.infer<typeof commentsResult>;
+export const implementJsonSchema = (comments = false): Record<string, unknown> =>
+  aiJsonSchema(comments ? implementResult.extend({ points: resultPoints(["fixed", "cannot"]) }) : implementResult);
 
 // find-commands.md sections 2.3 and 2.4a: one change of a "Find the commands" run. The app checks each one (proposals.ts checkFound),
 // so the kind rules are no schema caps. null timeoutSec keeps the stored limit, or takes the default of the kind.

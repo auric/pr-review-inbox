@@ -415,7 +415,7 @@ You can also start on the pull request. Its header button is "Judge comments · 
 1. Click "Sort the comments", or "Judge comments" on the pull request. Claude drafts a reply for each thread and puts threads with one cause into one group. While it works, the task shows "Claude sorts 3 comments", the time, "Log", and "Stop". "Log" opens the live log of the run. You can leave the page: the line is there when you come back.
 2. For each group, pick Fix, Push back, or Reply only. The defaults: Fix for a valid comment, Push back for a comment that is not valid, already done, or out of scope, Reply only for a question. When the app did not find the quote that proves such a verdict, the group starts at Reply only. A group with a comment that needs your decision starts at Reply only. Claude fixes it only after you pick Fix.
 3. Click "Send 2 groups to Claude". It sends the Fix groups to the Claude session of the part.
-4. Claude fixes each thread or pushes back with a reason. The app runs your commands, commits the fix, and runs its own review, as for "Tell Claude".
+4. Claude fixes each thread. Your Fix is the newest decision: it wins over the plan, your earlier answers, and Claude's own verdict. The app runs your commands, commits the fix, and runs its own review, as for "Tell Claude".
 5. Accept or edit the drafts in the pull request as usual.
 6. Click "Push and post 2 replies". One confirm shows the branch and each reply. The app pushes first, then posts the replies.
 
@@ -427,7 +427,9 @@ You can also start on the pull request. Its header button is "Judge comments · 
 - Claude also reads a record of the build: the decisions that it took alone, its earlier verdicts, and its run notes. Such a decision cannot back a push-back. When a comment disagrees with one and both ways work, the comment gets "Needs your decision". The draft names both options.
 - When a verdict rests on the plan, your answers, or the task text, a line shows the source and the quote. "Quote not found" means that the app did not find that quote in the text that Claude got.
 - When a colleague writes again while Claude works on a thread, its row says so: "Alex Smith wrote again after this draft."
-- Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". Each push-back gets Claude's reason as its draft.
+- Each fixed thread gets the reply draft "Fixed in <commit>: <what changed>". When Claude's draft argued against the comment, the new reply holds only the fix.
+- When Claude cannot fix a comment, no reply is written, and the other fixes stay. The comment comes back with "Claude could not fix this: <reason>" and no choice. Pick Fix to try again, or Reply only to keep Claude's first draft. A comment also comes back without a choice when the run changed no file or gave no answer for it.
+- When a fix goes against the plan, Claude changes the code and leaves the plan files as they are. The summary of the run in the Log tab names the plan text that no longer applies.
 - A "Fixed in" reply waits until Bitbucket shows its commit.
 - The comment text never goes into the Tell Claude box, and Stop does not put it there. After a stopped or failed run, the groups come back with Fix, so you can send them again without a new sort.
 - Sometimes you cannot sort the comments yet, for example before a push. A line under the status then says how many comments wait and what comes first. An example is "3 comments on the PR wait for you. You can sort them after the push."

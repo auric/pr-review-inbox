@@ -3974,6 +3974,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     judgement,
     state: "choose",
     back: null,
+    backReason: null,
     comment: null,
     place: "src/a.ts:3",
     verdict: null,
@@ -4008,7 +4009,7 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
   });
   const sortedPr = (g: PartCommentsDto["groups"]) => [onPr({ groups: g })];
   const comments = (
-    o: Parameters<typeof instruct>[0] & { verdicts?: { thread: number; verdict: "fixed" | "pushback"; reason: string }[] },
+    o: Parameters<typeof instruct>[0] & { verdicts?: { thread: number; verdict: "fixed" | "cannot" | "pushback"; reason: string }[] },
   ) =>
     step({
       ...instruct(o),
@@ -4089,8 +4090,18 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
     const g = (...threads: Thread[]) => groupChoice({ key: "9:1", n: 1, threads });
     expect(g(row(101, "question", { back: "stopped" }))).toBe("fix");
     expect(g(row(101, "valid", { state: "again", back: "stopped" }))).toBe("fix");
-    expect(g(row(101, "valid", { back: "no-change" }))).toBe("reply");
-    expect(g(row(101, "valid", { back: "no-answer" }), row(102, "valid"))).toBe("reply");
+    for (const back of ["cannot", "no-change", "no-answer"] as const) {
+      expect(g(row(101, "valid", { back }))).toBeNull();
+      expect(g(row(101, "valid", { back }), row(102, "valid"))).toBeNull();
+      expect(g(row(101, "valid", { back, state: "again" }))).toBeNull();
+    }
+    // A group without a choice does not go to Claude, and the status counts it.
+    const back = [{ key: "9:1:4", n: 1, threads: [row(101, "valid", { back: "cannot", backReason: "R." })] }, ...groups.slice(1)];
+    expect(fixThreads(sortedPr(back))).toEqual([]);
+    expect(view(withC({ groups: back })).status).toBe("1 group to push back, 1 to answer, 1 to decide.");
+    expect(view(withC({ groups: back.slice(0, 1) })).status).toBe("1 group to decide.");
+    const again = taskView(withC({ groups: back }), { runner: R, forge: "Bitbucket", now: NOW, picks: { "9:1:4": "fix" } });
+    expect(again.primary?.label).toBe("Send 1 group to Claude");
     for (const state of ["again", "decide"] as const) expect(g(row(101, "valid", { state }))).toBe("reply");
   });
 
@@ -4496,11 +4507,14 @@ describe("AC-B398: the PR comment rows of a task PR", () => {
       result: "no_change",
       verdicts: [
         { thread: 101, verdict: "fixed", reason: "Renamed." },
-        { thread: 102, verdict: "pushback", reason: "Fine." },
+        { thread: 102, verdict: "cannot", reason: "Generated." },
+        { thread: 103, verdict: "fixed", reason: "Renamed." },
       ],
     });
-    expect(verdictText(s)).toBe("1 fixed, 1 pushed back");
-    expect(sendResult({ send: s, steps: [] }, R)).toBe("Claude changed no file. Comments: 1 fixed, 1 pushed back.");
+    expect(verdictText(s)).toBe("2 fixed, 1 not possible");
+    expect(sendResult({ send: s, steps: [] }, R)).toBe("Claude changed no file. Comments: 2 fixed, 1 not possible.");
+    // A run from before the order of the user.
+    expect(verdictText(comments({ verdicts: [{ thread: 102, verdict: "pushback", reason: "Fine." }] }))).toBe("1 pushed back");
   });
 });
 

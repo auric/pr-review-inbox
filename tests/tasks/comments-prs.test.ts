@@ -212,7 +212,7 @@ describe("the comments of a submodule PR and a main PR", () => {
       expect(k).toMatchObject({ pr: h.lib, run: libRun, more: [{ pr: h.app, run: appRun }], drafted: true });
       expect(k?.verdicts?.map((v) => [v.pr ?? h.lib, v.thread, v.verdict, v.citeFound])).toEqual([
         [h.lib, 101, "fixed", false],
-        [h.lib, 102, "pushback", true],
+        [h.lib, 102, "cannot", true],
         [h.app, 101, "fixed", false],
       ]);
 
@@ -225,10 +225,11 @@ describe("the comments of a submodule PR and a main PR", () => {
       expect(libDraft?.payload.fix).toEqual({ id: null, commit: after.lib, replaced: [expect.any(Number)] });
       expect(appDraft?.body).toBe(`Agreed on 101.\n\nFixed in ${shortHash(after.app)}: The library now has the value.`);
       expect(appDraft?.payload.fix).toEqual({ id: null, commit: after.app, replaced: [expect.any(Number)] });
-      expect(draft(s, h.lib, 102)?.payload.origin).toBe("nofix");
+      expect(draft(s, h.lib, 102)?.body).toBe("Agreed on 102.");
       expect(draft(s, h.app, 102)).toBeNull();
-      // Each thread has its final reply, and the record names the PR of each verdict.
-      expect(list(s)?.map((c) => c.groups.map((g) => g.threads.map((t) => t.state)))).toEqual([[["ready"], ["ready"]], [["ready"]]]);
+      // Each fixed thread has its final reply, the other one comes back, and the record names the PR of each verdict.
+      expect(list(s)?.map((c) => c.groups.map((g) => g.threads.map((t) => t.state)))).toEqual([[["choose"], ["ready"]], [["ready"]]]);
+      expect(list(s)?.[0]?.groups[0]?.threads[0]).toMatchObject({ thread: 102, back: "cannot", backReason: "The name follows the plan." });
       const record = buildRecord(s.db, s.part().id).text;
       expect(record).toContain("PR #101 of PROJ/lib, thread 102");
       expect(record).toContain("PR #101, thread 101");

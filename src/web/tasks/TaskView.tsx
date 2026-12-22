@@ -880,6 +880,7 @@ const Loaded = forwardRef<TaskApi, Omit<ViewProps, "id"> & { t: TaskDto; fresh: 
                   key={c.pr}
                   of={c}
                   named={manyPrs}
+                  runner={runner}
                   picks={groupPicks}
                   disabled={busy}
                   onPick={(key, x) => setGroupPicks((all) => ({ ...all, [key]: x }))}

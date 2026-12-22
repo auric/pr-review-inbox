@@ -8,7 +8,7 @@ import type { Database } from "bun:sqlite";
 import { indentBlock, oneLine } from "../../shared/consult";
 import type { RunSummary } from "../../shared/dto";
 import { isMe } from "../../shared/me";
-import { replyVerdict, type Verdict } from "../../shared/outcome";
+import { replyVerdict, VERDICT, type Verdict } from "../../shared/outcome";
 import {
   type AnchoredFinding,
   type Carried,
@@ -1011,9 +1011,10 @@ const byWho = (m: { author: string; mine: boolean }) => (m.mine ? "the user" : o
 const who = (m: { author: string; mine: boolean }) => (m.mine ? "the user" : `${oneLine(m.author)} (another person)`);
 const threadHead = (t: PrContextThread) => `### Thread ${t.id} · ${t.place} · started by ${who(t.starter)}`;
 
-// keep: the IDs of the messages to show. The left-out messages stand between the root and the next shown message.
-function focusLines(t: PrContextThread, keep: ReadonlySet<number>): string[] {
-  const out = [threadHead(t), `- State: ${t.state}`];
+// keep: the IDs of the messages to show. The left-out messages stand between the root and the next shown message. fact: the line of the
+// app under the heading. The message text has an indent, so it cannot look like that line.
+function focusLines(t: PrContextThread, keep: ReadonlySet<number>, fact = `- State: ${t.state}`): string[] {
+  const out = [threadHead(t), fact];
   let gap = 0;
   for (const m of t.msgs) {
     if (!keep.has(m.id)) {
@@ -1282,8 +1283,9 @@ export const COMMENTS_BYTES = 48 * 1024;
 
 // context/comments.md of a comment run of a task part: the picked threads with every live message, by group. The run writer puts the
 // UNTRUSTED banner before the text. The cut drops the threads after the first thread that does not fit. threads: the IDs in the file.
+// sort: the verdict of the sort, null for none. No State line: the draft of the sort itself would make it "Answered".
 export function commentsFile(
-  groups: { n: number; threads: PrContextThread[]; pr?: string }[],
+  groups: { n: number; threads: (PrContextThread & { sort: Verdict | null })[]; pr?: string }[],
 ): ContextFile & { threads: number[]; left: number } {
   const all = groups.flatMap((g) => g.threads.map((t) => ({ g, t })));
   const LEFT = (n: number) => `${n} more threads left out.`;
@@ -1293,7 +1295,8 @@ export function commentsFile(
   let used = 0;
   let group: (typeof groups)[number] | null = null;
   for (const { g, t } of all) {
-    const lines = focusLines(t, new Set(t.msgs.map((m) => m.id))).join("\n");
+    const choice = `- Choice of the user: Fix.${t.sort ? ` The sort said: ${VERDICT[t.sort]}.` : ""}`;
+    const lines = focusLines(t, new Set(t.msgs.map((m) => m.id)), choice).join("\n");
     const head = g.pr !== undefined && g.pr !== group?.pr ? `${g.pr}\n\n` : "";
     const text = g === group ? lines : `${head}## Group ${g.n}\n\n${lines}`;
     if (used + size(text) + 2 > room) break;

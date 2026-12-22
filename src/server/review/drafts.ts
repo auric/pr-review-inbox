@@ -171,9 +171,9 @@ export type ThreadDraft = {
 // docs/plans/thread-outcome.md. The caller holds the transaction. The user asked for this write, so a discarded draft does not block it.
 // A draft that the user declined the fix with stays, and the run records it. A draft that the user edited or accepted stays too, and
 // the new text waits as its revision. Else the new draft keeps an untouched answer of a reply run above the line and supersedes the
-// untouched open drafts. A nofix draft (a push-back of a task comment run) replaces that answer, because the answer can agree with the
-// comment (build-record.md gap G3). Only a thread that the user started gets the resolve tick by default. drafts: currentDrafts at the
-// start.
+// untouched open drafts. A nofix draft replaces that answer, because the answer can agree with the comment (build-record.md gap G3). A task
+// commit replaces an answer that argues against the comment, because the user chose Fix over it. Only a thread that the user started gets
+// the resolve tick by default. drafts: currentDrafts at the start.
 export function writeThreadDraft(db: Database, drafts: Map<number, ItemRow>, me: string | null, d: ThreadDraft): void {
   const { pr, run, thread } = d;
   const msgs = db.query(WRITE.thread).all({ pr, root: thread }) as TurnMsg[];
@@ -186,9 +186,10 @@ export function writeThreadDraft(db: Database, drafts: Map<number, ItemRow>, me:
     return;
   }
   const was = cur?.status === "new" ? (JSON.parse(cur.payload_json) as ReplyPayload) : null;
+  const against = d.fix?.id === null && (was?.judgement === "invalid" || was?.verdict === "decision");
   const answer = mine
     ? mine.body.trim()
-    : d.origin !== "nofix" && was && !was.fix && was.origin !== "nofix" && was.origin !== "resolve"
+    : !against && d.origin !== "nofix" && was && !was.fix && was.origin !== "nofix" && was.origin !== "resolve"
       ? (cur?.body.trim() ?? "")
       : "";
   const replaced = mine ? [] : (db.query(WRITE.replaceable).all({ thread, pr }) as { id: number }[]).map((r) => r.id);

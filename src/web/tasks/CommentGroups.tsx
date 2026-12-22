@@ -30,16 +30,20 @@ function BasisLine({ b }: { b: Basis }) {
   );
 }
 
-function noteOf(x: PartCommentsDto["groups"][number]["threads"][number]): string | null {
-  if (x.state === "again") return `${x.comment?.author ?? "A reviewer"} wrote again after this draft.`;
-  if (x.back === "no-change") return "The last run changed no file.";
-  return x.back === "no-answer" ? "The last run gave no answer for this comment." : null;
+function notesOf(x: PartCommentsDto["groups"][number]["threads"][number], runner: string): string[] {
+  return [
+    ...(x.back === "cannot" ? [x.backReason ? `${runner} could not fix this: ${x.backReason}` : `${runner} could not fix this.`] : []),
+    ...(x.back === "no-change" ? ["The last run changed no file."] : []),
+    ...(x.back === "no-answer" ? ["The last run gave no answer for this comment."] : []),
+    ...(x.state === "again" ? [`${x.comment?.author ?? "A reviewer"} wrote again after this draft.`] : []),
+  ];
 }
 
 // The groups of one PR of the part. named: the part has several PRs, so the heading names this one.
 export function CommentGroups(props: {
   of: PartCommentsDto;
   named: boolean;
+  runner: string;
   picks: CommentPicks;
   onPick: (group: string, choice: CommentChoice) => void;
   disabled: boolean;
@@ -77,7 +81,11 @@ export function CommentGroups(props: {
                       </span>
                     </span>
                     {x.comment && <ClampText text={x.comment.text} name={`the comment of ${x.comment.author}`} />}
-                    {noteOf(x) && <span className="text-xs font-medium text-ink-2">{noteOf(x)}</span>}
+                    {notesOf(x, props.runner).map((n) => (
+                      <span key={n} className="text-xs font-medium text-ink-2 [overflow-wrap:anywhere]">
+                        {n}
+                      </span>
+                    ))}
                     <div className="grid gap-0.5 text-xs text-muted-foreground">
                       <span className="flex min-w-0 flex-wrap items-center gap-2">
                         {x.verdict ? <JudgedBadge v={x.verdict} /> : x.judgement && <JudgementChip j={x.judgement} />}

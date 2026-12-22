@@ -109,7 +109,7 @@ function verdicts(db: Database, part: number, steps: Step[]): string[][] {
       blocks.push([
         `### Comment run of step ${s.id}, ${prName(v.pr ?? k.pr)}, thread ${v.thread}`,
         "",
-        `- Verdict: ${v.verdict === "fixed" ? "fixed" : "pushed back"}`,
+        `- Verdict: ${{ fixed: "fixed", cannot: "could not fix", pushback: "pushed back" }[v.verdict]}`,
         ...(why ? [`- Why: ${oneLine(why)}`] : []),
         `- Cite: ${cite ? `${oneLine(cite)} (${state})` : state}`,
         "- Reason:",

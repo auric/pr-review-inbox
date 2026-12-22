@@ -137,7 +137,7 @@ const threadCount = (key: string) => key.split(":").filter((x) => /^\d+@\d+$/.te
 
 const LIST = {
   // The comment runs of the part, newest first.
-  sent: `SELECT state, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
+  sent: `SELECT id, state, detail_json FROM task_step WHERE part = $part AND kind = 'instruct'
     AND json_extract(detail_json, '$.instruct.comments') IS NOT NULL ORDER BY id DESC`,
   sort: `SELECT id AS run, status, idem_key AS key, started_at AS startedAt, error_text AS error FROM review_run WHERE pr = $pr AND kind = 'reply'
     ORDER BY id DESC LIMIT 1`,
@@ -168,30 +168,35 @@ export function groupsOf<T extends { group: number | null }>(threads: readonly T
 // The note of a comment run whose uncommitted work the app reset. The state of a thread reads it.
 export const RESET_COMMENTS = "The app reset the work before its commit, so it writes no Fixed-in draft for this run.";
 
-type Sent = { open: boolean; info: InstructDetail; k: InstructComments; reset: boolean };
+type Sent = { id: number; open: boolean; info: InstructDetail; k: InstructComments; reset: boolean };
 function sentRuns(db: Database, part: number): Sent[] {
-  return (db.query(LIST.sent).all({ part }) as { state: string; detail_json: string }[]).flatMap((r) => {
+  return (db.query(LIST.sent).all({ part }) as { id: number; state: string; detail_json: string }[]).flatMap((r) => {
     const { instruct: info, notes } = stepDetail.parse(JSON.parse(r.detail_json));
     const open = r.state === "waiting" || r.state === "running";
-    return info?.comments ? [{ open, info, k: info.comments, reset: notes.includes(RESET_COMMENTS) }] : [];
+    return info?.comments ? [{ id: r.id, open, info, k: info.comments, reset: notes.includes(RESET_COMMENTS) }] : [];
   });
 }
 const sentRun = (k: InstructComments, pr: number) => (k.pr === pr ? k.run : (k.more?.find((m) => m.pr === pr)?.run ?? 0));
 const verdictOf = (k: InstructComments, pr: number, thread: number) =>
   k.verdicts?.find((v) => v.thread === thread && (v.pr ?? k.pr) === pr);
 
-// Why an ended comment run left the draft that it got (task-comments.md section 3.2). null: it wrote its own reply.
+// Why an ended comment run left the draft that it got (task-comments.md section 3.2). null: it wrote its own reply. An old run wrote the
+// reason of a push-back as the reply.
 function backOf(r: Sent, pr: number, thread: number): CommentBack | null {
   if (!r.k.verdicts) return "stopped";
   const v = verdictOf(r.k, pr, thread);
   if (!v) return "no-answer";
+  if (v.verdict === "cannot") return "cannot";
   if (v.verdict === "pushback") return null;
   if (r.info.result === "no_change") return "no-change";
   return r.reset || (r.info.result === "stopped" && !r.info.committed) ? "stopped" : null;
 }
 
-// A listed thread: its open draft d with the state of task-comments.md section 3.1. last: its newest live message.
-type Listed = { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; back: CommentBack | null; last: number };
+// A listed thread: its open draft d with the state of task-comments.md section 3.1. last: its newest live message. by: the step ID of the
+// comment run that gave it back, else 0.
+type Back = { back: CommentBack | null; backReason: string | null; by: number };
+type Listed = Back & { thread: number; d: ItemRow; p: ReplyPayload; state: CommentState; last: number };
+const NOT_BACK: Back = { back: null, backReason: null, by: 0 };
 type NumberedGroup = { key: string; n: number; threads: Listed[] };
 type Row = Omit<TurnMsg, "deleted" | "threadResolved"> & { deleted: number; threadResolved: number };
 
@@ -225,7 +230,9 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
     const got = runs.find((r) => d.run <= sentRun(r.k, pr));
     const written = p.origin === "fix" || p.origin === "nofix" || p.origin === "resolve";
     const final = written || touched(d) || p.origin === "user" || p.revisionOf !== undefined;
-    const row = { thread, d, p, last, back: got && !got.open ? backOf(got, pr, thread) : null };
+    const back = got && !got.open ? backOf(got, pr, thread) : null;
+    const backReason = got && back === "cannot" ? (verdictOf(got.k, pr, thread)?.reason ?? null) : null;
+    const row = { thread, d, p, last, ...(got && back ? { back, backReason, by: got.id } : NOT_BACK) };
     if (claude) rows.push({ ...row, state: "claude" });
     else if (answers) {
       // A draft of the app on a thread that waits for a reviewer is no waiting comment.
@@ -246,15 +253,19 @@ function prThreads(db: Database, sent: readonly Sent[], pr: number, me: string |
 }
 
 // The threads that take a choice, by group. The groups of an older run come first and keep their numbers, and the numbers of each later
-// run go on after them. Each other thread stands alone after the groups.
+// run go on after them. Each other thread stands alone after the groups. A group that came back gets a new key, so the choice that the
+// page kept for the send does not press again.
 function numbered(rows: readonly Listed[]): NumberedGroup[] {
   const out: NumberedGroup[] = [];
   const byRun = [...Map.groupBy(rows.filter(takesChoice), (r) => r.d.run)].sort((a, b) => a[0] - b[0]);
   const top = () => out.at(-1)?.n ?? 0;
   for (const [run, list] of byRun) {
     const from = top();
-    for (const g of groupsOf(list.map((r) => ({ ...r, group: r.p.group ?? null }))))
-      out.push({ key: `${run}:${g.threads[0]?.group ?? `t${g.threads[0]?.thread}`}`, n: from + g.n, threads: g.threads });
+    for (const g of groupsOf(list.map((r) => ({ ...r, group: r.p.group ?? null })))) {
+      const by = Math.max(...g.threads.map((t) => t.by));
+      const key = `${run}:${g.threads[0]?.group ?? `t${g.threads[0]?.thread}`}${by ? `:${by}` : ""}`;
+      out.push({ key, n: from + g.n, threads: g.threads });
+    }
   }
   for (const r of rows) if (!takesChoice(r)) out.push({ key: `${r.d.run}:t${r.thread}`, n: top() + 1, threads: [r] });
   return out;
@@ -296,12 +307,13 @@ function prComments(db: Database, sent: readonly Sent[], at: PartPr, me: string 
   const groups = numbered(rows).map((g) => ({
     key: g.key,
     n: g.n,
-    threads: g.threads.map(({ thread, d, p, state, back }) => {
+    threads: g.threads.map(({ thread, d, p, state, back, backReason }) => {
       const root = db.query(LIST.root).get({ pr, thread }) as { anchor_json: string | null; excerpt_json: string | null } | null;
       return {
         thread,
         state,
         back,
+        backReason,
         comment: comment(thread),
         place: threadPlace(root?.anchor_json ?? null, root?.excerpt_json ?? null).place,
         judgement: p.judgement ?? null,

@@ -12,6 +12,7 @@
 - Build a Jira task: a reply draft that you discarded no longer brings "Sort the comments" back.
 - Build a Jira task: an accepted reply that is out of date no longer keeps "Post N replies" up with the wrong reason. An accepted reply no longer hides "Send N groups".
 - Build a Jira task: a comment that arrives while Claude works on its thread no longer looks answered. The row says who wrote again.
+- Build a Jira task: when you pick "Fix" for a comment, Claude now fixes it, also when the plan or an earlier answer says otherwise. When Claude cannot, no reply is written. The comment comes back with "Claude could not fix this" and the reason, and you choose again.
 - Build a Jira task: the Task view no longer repeats its status in the small line above it.
 - Inbox: the row of a task pull request now starts with the status, so a narrow list does not cut it. A narrow list shows out-of-date drafts as an icon with a count, so the repository and the number stay readable.
 - Pull request: "Judge comments" and "Comments in the task" show no number when no comment waits.

@@ -23,6 +23,7 @@ const OLD: Thread = {
   thread: 101,
   state: "choose",
   back: null,
+  backReason: null,
   comment: null,
   place: "src/a.ts:3",
   judgement: null,
@@ -43,7 +44,7 @@ const of = (pr: number, repo: string, o: Partial<Thread> = {}): PartCommentsDto 
   groups: [{ key: `${pr * 10}:1`, n: 1, threads: [{ ...OLD, ...o }] }],
 });
 const markup = (c: PartCommentsDto, named: boolean) =>
-  renderToStaticMarkup(<CommentGroups of={c} named={named} picks={{}} onPick={() => {}} disabled={false} />);
+  renderToStaticMarkup(<CommentGroups of={c} named={named} runner="Claude" picks={{}} onPick={() => {}} disabled={false} />);
 // The text of the row without its tags.
 const text = (o: Partial<Thread>) =>
   markup(of(5, "app", o), false)
@@ -114,6 +115,16 @@ describe("the sorted PR comments of a task part", () => {
     expect(text({ back: "no-change" })).toContain("|The last run changed no file.|");
     expect(text({ back: "no-answer" })).toContain("|The last run gave no answer for this comment.|");
     expect(text({ back: "stopped" })).not.toContain("The last run");
+    const no = { comment, back: "cannot", backReason: "A generated file holds the name." } as const;
+    expect(text(no)).toContain("|Rename it.|Claude could not fix this: A generated file holds the name.|");
+    expect(text({ ...no, state: "again" })).toContain("holds the name.|Alex Smith wrote again after this draft.|");
+    // No choice is pressed, and the draft of the sort still shows. A stopped send keeps Fix.
+    for (const back of ["cannot", "no-change", "no-answer"] as const) {
+      const html = markup(of(5, "app", { ...no, back, judgement: "valid" }), false);
+      expect(html).not.toContain('aria-pressed="true"');
+      expect(html).toContain("A reply.");
+    }
+    expect(markup(of(5, "app", { back: "stopped" }), false)).toContain('aria-pressed="true"');
     for (const state of ["ready", "claude"] as const) expect(text({ state })).not.toContain("A reply.");
   });
 });

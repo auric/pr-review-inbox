@@ -651,12 +651,17 @@ export const CI_CAUSE_TEXT: Record<CiCause, string> = {
   unknown: "unknown",
 };
 
-// "1 fixed, 1 pushed back" of a comment run, or null before its verdicts.
+// "3 fixed, 1 not possible" of a comment run, or null before its verdicts. Only a run before 2026-12-22 has "pushed back".
 export function verdictText(s: Pick<TaskStepDto, "detail">): string | null {
   const v = s.detail.instruct?.comments?.verdicts;
   if (!v?.length) return null;
-  const fixed = v.filter((x) => x.verdict === "fixed").length;
-  return [...(fixed ? [`${fixed} fixed`] : []), ...(v.length - fixed ? [`${v.length - fixed} pushed back`] : [])].join(", ");
+  const words = { fixed: "fixed", cannot: "not possible", pushback: "pushed back" };
+  return (["fixed", "cannot", "pushback"] as const)
+    .flatMap((k) => {
+      const n = v.filter((x) => x.verdict === k).length;
+      return n ? [`${n} ${words[k]}`] : [];
+    })
+    .join(", ");
 }
 
 // spec.md section 6.18.1: the sentence of a stop or a failure of the newest send of the part ("Stopped. Your instructions changed nothing.
@@ -1103,10 +1108,11 @@ type SortedGroup = PartCommentsDto["groups"][number];
 // decision of the user (build-record.md section 6) keeps its whole group at Reply only until the user picks another choice. So does an
 // invalid thread whose quote the app did not find. A reply without a proof field is older than the check and keeps Push back.
 // docs/plans/review-v2/task-comments.md section 3.1: a stopped or failed send keeps Fix, because the user sent the group as Fix. A thread
-// with a new message, a revision, or no result of the run needs the decision of the user.
-export function groupChoice(g: SortedGroup): CommentChoice {
+// that the run gave back has no choice (null) until the user decides again. A thread with a new message or a revision starts at Reply only.
+export function groupChoice(g: SortedGroup): CommentChoice | null {
   if (g.threads.some((x) => x.back === "stopped")) return "fix";
-  if (g.threads.some((x) => x.back || x.state !== "choose")) return "reply";
+  if (g.threads.some((x) => x.back)) return null;
+  if (g.threads.some((x) => x.state !== "choose")) return "reply";
   if (g.threads.some((x) => x.verdict === "decision")) return "reply";
   const j = new Set(g.threads.map((x) => x.judgement));
   if (j.has("valid") || j.has("partly")) return "fix";
@@ -1477,8 +1483,8 @@ export function taskView(
   const many = cs.length > 1;
   const { accepted, fresh: openFresh } = commentSums(cs);
   const groups = cs.flatMap((c) => openGroups(c).map((g) => ({ pr: c.pr, choice: choiceOf(g, o.picks) })));
-  const by = (k: CommentChoice) => groups.filter((g) => g.choice === k).length;
-  const [fix, back, reply] = [by("fix"), by("pushback"), by("reply")];
+  const by = (k: CommentChoice | null) => groups.filter((g) => g.choice === k).length;
+  const [fix, back, reply, undecided] = [by("fix"), by("pushback"), by("reply"), by(null)];
   const sendFix: Action[] = fix ? [{ kind: "send-comments", label: `Send ${plural(fix, "group")} to ${R}` }] : [];
   const open = unsorted(cs);
   const onPrs = listText(open.map((c) => `${plural(c.fresh.length, "comment")} on ${commentPr(c)}`));
@@ -1509,6 +1515,7 @@ export function taskView(
       ...(fix ? [`${plural(fix, "group")} to fix`] : []),
       ...(back ? [`${fix ? back : plural(back, "group")} to push back`] : []),
       ...(reply ? [`${fix || back ? reply : plural(reply, "group")} to answer`] : []),
+      ...(undecided ? [`${fix || back || reply ? undecided : plural(undecided, "group")} to decide`] : []),
     ];
     // part-session.md section 2.17 and ps6-ps7-plan.md section 10 item 4: the drafts of the sort post from the PR view.
     const first = many ? goPrs[cs.findIndex((c) => c.pr === groups[0]?.pr)] : goPr;

@@ -3,12 +3,12 @@
 
 // docs/plans/review-v2/ps6-ps7-plan.md section 4 (PS6-C, AC-B399): PR comments on a task PR in the browser. A small task opens its PR,
 // and the reviewer adds two threads. "Sort the comments" runs the reply run, and the Task view lists two groups with verdict and proof. A first send stops,
-// and the Tell box stays empty. The groups come back, and a second send goes: Claude fixes one thread and pushes back on the other. The PR view shows the
-// "Fixed in" draft and the push-back draft. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
+// and the Tell box stays empty. The groups come back, and a second send goes: Claude fixes one thread and cannot fix the other, which comes back with the
+// reason and no choice. The user picks Reply. The PR view shows the "Fixed in" draft and the draft of the sort. After Accept, "Push and post 2 replies" pushes and posts both. No URL outside the app.
 // The line of the sort has the time, Log, and Stop, and it stays after a reload (task-comments.md section 3.3).
 // The button of the PR opens the task on the sort, and the line under the status names a comment that has to wait (section 15.8).
 // The second test (build-record.md BR5) has a submodule PR and a main PR: one sort per PR, one send, and each reply names the commit of
-// its own PR.
+// its own PR. The sort pushes back on the submodule comment, and the user picks Fix, so Claude fixes it (task-comments.md section 3.6).
 // Runs against serve.ts only: the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote.
 import { test as base, expect, type Page } from "@playwright/test";
 import {
@@ -115,7 +115,7 @@ const SECOND = {
   ],
 };
 const POINTS = {
-  summary: "Changed the title. Kept the test.",
+  summary: "Changed the title.",
   done: true,
   tests: [],
   question: null,
@@ -124,7 +124,7 @@ const POINTS = {
   coverage: NO_COVERAGE,
   points: [
     { id: RENAME, verdict: "fixed", reason: "The title now says that it works well.", why: null, cite: "" },
-    { id: KEEP, verdict: "pushback", reason: "The test guards the title, so it stays.", why: "invalid", cite: "" },
+    { id: KEEP, verdict: "cannot", reason: "The checks need this test.", why: null, cite: "" },
   ],
 };
 const WELL = { writes: [{ path: "repo/README.md", text: "# Sample works well\n" }], implement: POINTS };
@@ -194,7 +194,7 @@ async function openThread(page: Page, id: number) {
   }).toPass();
 }
 
-test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box empty, then fixed and push-back drafts post after the push", async ({
+test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box empty, then a fix and the reply of a comment that Claude could not fix post after the push", async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -336,7 +336,7 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(box.getByRole("textbox", { name: /^Tell \S+$/ })).toHaveValue("");
   expect((await taskRemote()).heads[branch]).toBeTruthy();
 
-  // 5. Send again. Claude fixes one thread and pushes back on the other. The commit and the own review follow.
+  // 5. Send again. Claude fixes one thread and cannot fix the other. The commit and the own review follow.
   await control("claude", { ...CLAUDE, seq: { ...CLAUDE.seq, "implement:comments": [WELL, WELL] } });
   const pushed = (await taskRemote()).heads[branch];
   await primary(page).click();
@@ -344,21 +344,28 @@ test("PR comments of a task PR: sort, send, a stopped run keeps the Tell box emp
   await expect(primary(page)).toHaveText(`Push to ${branch}`);
   await page.getByRole("tab", { name: "Log" }).click();
   await expect(page.locator("[data-send]").first()).toContainText("PR comments");
-  await expect(page.locator("[data-send]").first()).toContainText("Comments: 1 fixed, 1 pushed back.");
+  await expect(page.locator("[data-send]").first()).toContainText("Comments: 1 fixed, 1 not possible.");
   expect((await taskRemote()).heads[branch]).toBe(pushed);
+  // The other comment is back with the reason, the draft of the sort, and no choice. The page held Fix for it. The user picks Reply only.
+  const failed = groups(page).filter({ hasText: THREADS[1]?.text as string });
+  await expect(failed).toContainText(/\S+ could not fix this: The checks need this test\./);
+  await expect(failed.locator("[data-sort-draft]")).toHaveText("Reply draft:Keep the test, or drop it?");
+  await expect(failed.locator('[aria-pressed="true"]')).toHaveCount(0);
+  await failed.getByRole("button", { name: "Reply only" }).click();
+  await expect(failed.getByRole("button", { name: "Reply only" })).toHaveAttribute("aria-pressed", "true");
   // A comment that arrives now has to wait for the push. The line under the status says so.
   await taskPrComments([...THREADS, { id: EXTRA, text: "How often does this test run?" }, { id: LATE, text: "Name the owner too." }]);
   const waiting = page.locator("#task-comments-line");
   await expect(waiting).toHaveText("1 comment on the PR waits for you. You can sort it after the push.", { timeout: 60_000 });
 
-  // 6. The PR view shows the drafts: "Fixed in <short>" and the push-back reason. Accept both. Nothing posts yet.
+  // 6. The PR view shows the drafts: "Fixed in <short>" and the draft of the sort. Accept both. Nothing posts yet.
   await more(page, "Go to the PR");
   await openThread(page, RENAME);
   await expect(card(page, RENAME)).toContainText(/Fixed in [0-9a-f]{7,}: The title now says that it works well\./, { timeout: 30_000 });
   await card(page, RENAME).getByRole("button", { name: "Accept" }).click();
   await expect(card(page, RENAME)).toContainText("Accepted");
   await openThread(page, KEEP);
-  await expect(card(page, KEEP)).toContainText("The test guards the title, so it stays.");
+  await expect(card(page, KEEP)).toContainText("Keep the test, or drop it?");
   await card(page, KEEP).getByRole("button", { name: "Accept" }).click();
   await expect(card(page, KEEP)).toContainText("Accepted");
   expect(await taskPrComments()).toEqual([]);
@@ -421,12 +428,25 @@ test("lib sets the value 2", () => expect(readFileSync("lib/lib.c", "utf8")).toC
 const SAME = 6000003;
 const LIB_ASK = "Say in a comment what the value means.";
 const APP_ASK = "Take the lib that explains its value.";
-const oneReply = (body: string) => ({
+const oneReply = (body: string, o: object = {}) => ({
   summary: "One reply.",
   replies: [
-    { thread: SAME, action: "reply", body, reason: "The comment asks for a change.", evidenceStatus: "code", judgement: "valid", group: 1 },
+    {
+      thread: SAME,
+      action: "reply",
+      body,
+      reason: "The comment asks for a change.",
+      evidenceStatus: "code",
+      judgement: "valid",
+      group: 1,
+      ...o,
+    },
   ],
   coverage: NO_COVERAGE,
+});
+const PUSH_BACK = oneReply("The value needs no comment.", {
+  judgement: "invalid",
+  proof: { path: "lib.c", line: 1, quote: "int lib = 2; // the lib value" },
 });
 const LIB_CLAUDE = {
   stream: "task",
@@ -434,7 +454,7 @@ const LIB_CLAUDE = {
   review: { summary: "A small change.", risks: [], questions: [], coverage: NO_COVERAGE, findings: [] },
   // The two sorts can run at the same time, so the comment text selects the result.
   match: [
-    { when: LIB_ASK, seq: { reply: [{ replies: oneReply("Agreed, I add the comment.") }] } },
+    { when: LIB_ASK, seq: { reply: [{ replies: PUSH_BACK }] } },
     { when: APP_ASK, seq: { reply: [{ replies: oneReply("Agreed, I move the pin.") }] } },
   ],
   seq: {
@@ -442,7 +462,7 @@ const LIB_CLAUDE = {
       {
         writes: [
           { path: "repo/tests/lib.test.ts", text: LIB_TEST },
-          { path: "repo/lib/lib.c", text: "int lib = 2;\n" },
+          { path: "repo/lib/lib.c", text: "int lib = 2; // the lib value\n" },
         ],
         ticks: { path: "*", ids: ["*"] },
       },
@@ -509,15 +529,20 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
   await more(page, `Go to ${MAIN}`);
   await expect(page.locator("#fix-btn")).toHaveAccessibleName("Judge comments, 1 comment waits for you", { timeout: 30_000 });
   await page.locator("#fix-btn").click();
-  await expect(status(page)).toHaveText("2 groups to fix.", { timeout: 120_000 });
+  await expect(status(page)).toHaveText("1 group to fix, 1 to push back.", { timeout: 120_000 });
   await expect(primary(page)).toBeFocused();
   await expect(page.locator("#rows [aria-current]")).toContainText("Needs you: 2 comment groups");
   await expect(page.locator("[data-comment-groups]").getByRole("heading", { level: 3 })).toHaveText([
     `Sorted comments of ${LIB}`,
     `Sorted comments of ${MAIN}`,
   ]);
-  await expect(groups(page).first()).toContainText("Agreed, I add the comment.");
+  await expect(groups(page).first()).toContainText("The value needs no comment.");
   await expect(groups(page).nth(1)).toContainText("Agreed, I move the pin.");
+
+  // The sort proposes Push back for the submodule comment. The user picks Fix.
+  await expect(groups(page).first().getByRole("button", { name: "Push back" })).toHaveAttribute("aria-pressed", "true");
+  await groups(page).first().getByRole("button", { name: "Fix", exact: true }).click();
+  await expect(status(page)).toHaveText("2 groups to fix.");
 
   // 4. AC-B516: one send fixes both comments. Nothing leaves the machine.
   await expect(primary(page)).toHaveText(/^Send 2 groups to \S+$/);
@@ -535,6 +560,8 @@ test("a task with a submodule PR: the comments of both PRs sort, go to Claude on
     await more(page, `Go to ${name}`);
     await openThread(page, SAME);
     await expect(card(page, SAME)).toContainText(new RegExp(`Fixed in [0-9a-f]{7,}: ${reason}`), { timeout: 30_000 });
+    // The text of the push-back would contradict the fix.
+    await expect(card(page, SAME)).not.toContainText("needs no comment");
     await card(page, SAME).getByRole("button", { name: "Accept" }).click();
     await expect(card(page, SAME)).toContainText("Accepted");
   }

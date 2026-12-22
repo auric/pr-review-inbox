@@ -651,6 +651,8 @@ export type ImplementRunStart = {
   session?: { keep: string; resume?: string; live?: boolean };
   // docs/plans/review-v2/fix-setup-checks.md section 5.2: ImplementSpec readOnly, for a repair run.
   readOnly?: true;
+  // A comment run of a task part: its result has the verdict cannot in place of pushback (shared/task.ts commentsResult).
+  comments?: true;
   // docs/plans/review-v2/writing-subagents.md R1: ImplementSpec agents, the pinned workflow agents of the run. Absent: none.
   agents?: Record<string, AgentDef>;
   started: (db: Database, run: number) => void;
@@ -2933,7 +2935,7 @@ export function createReviewJobs(opts: ReviewJobsOptions) {
                 appDir: join(run, "app"),
                 mcpServers,
                 prompt: t.prompt(instructions, lines, note),
-                schema: implementJsonSchema(),
+                schema: implementJsonSchema(t.comments),
                 maxTurns: t.maxTurns,
                 model: j.profile.model,
                 effort: j.profile.effort,

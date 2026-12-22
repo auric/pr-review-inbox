@@ -2264,12 +2264,12 @@ export type TaskQuestionDto = {
 // again: a reviewer wrote after the draft. decide: a revision waits on your draft. claude: a comment run works on it, or its fix waits
 // for the commit. ready: a final reply, which only posts.
 export type CommentState = "choose" | "again" | "decide" | "claude" | "ready";
-// Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work.
-export type CommentBack = "stopped" | "no-change" | "no-answer";
+// Why a sent thread came back. stopped: the run stopped or failed, or the app reset its work. cannot: Claude could not fix it.
+export type CommentBack = "stopped" | "cannot" | "no-change" | "no-answer";
 
 // TaskPartDto.comments: one PR of the part. sort: the newest reply run while it runs, or after it failed while a thread waits. sort.threads: the
 // count of its threads, which are also in fresh.
-// groups: the threads with an open draft. key: stable while the group lives. n: the shown number.
+// groups: the threads with an open draft. key: stable while the group lives. n: the shown number. backReason: Claude's reason for cannot.
 export type PartCommentsDto = {
   pr: number;
   project: string;
@@ -2283,6 +2283,7 @@ export type PartCommentsDto = {
       thread: number;
       state: CommentState;
       back: CommentBack | null;
+      backReason: string | null;
       comment: { author: string; text: string } | null;
       place: string;
       judgement: Judgement | null;
