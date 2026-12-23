@@ -41,6 +41,7 @@ import {
   incompleteText,
   type ListGroup,
   prKey,
+  repoOf,
   rereviewText,
   restoreWords,
   rowTitle,
@@ -345,6 +346,8 @@ const Row = memo(function Row({
   const { verb } = restoreWords(p);
   // The N of "Check N drafts" on the pull request. The Archive view leaves it out.
   const toCheck = onRestore ? 0 : p.toCheck;
+  // docs/plans/ci-builds.md, Layer A: failed and running only. A passed build is the normal case.
+  const built = p.build?.state === "failed" || p.build?.state === "running" ? p.build : null;
   // The Archive view has its Restore button at the same place.
   const commits = onRestore ? null : rereviewText(p);
   // The chip and the Restore button sit over the end of the last line.
@@ -363,10 +366,13 @@ const Row = memo(function Row({
         onClick={() => onSelect(p.id)}
         onDoubleClick={() => onOpen(p.id)}
       >
-        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {/* The PR key gives way before the task line, so the status stays readable. */}
-          <span translate="no" title={prKey(p)} className={cn("min-w-0 truncate font-mono", p.taskLine && "shrink-[5]")}>
-            {prKey(p)}
+        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground @max-[20rem]/row:gap-1.5">
+          {/* Only the repository name gives way, and before the task line, so the PR number and the status stay readable. */}
+          <span translate="no" title={prKey(p)} className={cn("min-w-[2ch] truncate font-mono", p.taskLine && "shrink-[5]")}>
+            {repoOf(p)}
+          </span>{" "}
+          <span translate="no" data-pr-number className="shrink-0 font-mono">
+            #{p.prId}
           </span>
           {p.taskLine ? (
             <span
@@ -402,7 +408,9 @@ const Row = memo(function Row({
               label={`${plural(toCheck, "draft")} ${toCheck === 1 ? "waits" : "wait"} for your decision: findings, questions, or reply drafts.`}
             >
               <span data-to-check className="shrink-0 font-semibold whitespace-nowrap text-foreground">
-                {plural(toCheck, "draft")} to check
+                {toCheck}
+                <span className={cn(built && "@max-[20rem]/row:sr-only")}> {toCheck === 1 ? "draft" : "drafts"}</span>
+                <span className="sr-only"> to check</span>
               </span>
             </HintTrigger>
           )}
@@ -427,22 +435,25 @@ const Row = memo(function Row({
               </span>
             </HintTrigger>
           )}
-          {/* docs/plans/ci-builds.md, Layer A: failed and running only. A passed build is the normal case. */}
-          {(p.build?.state === "failed" || p.build?.state === "running") && (
-            <HintTrigger hints={hints} label={buildHint(p.build)}>
+          {/* A row of 320 px or less has no room for the words of the build, and none for "drafts" beside it. With both draft counts, a row of
+              416 px or less has no room for the words of the build. */}
+          {built && (
+            <HintTrigger hints={hints} label={buildHint(built)}>
               <span
-                data-build={p.build.state}
+                data-build={built.state}
                 className={cn(
                   "inline-flex shrink-0 items-center gap-[5px] whitespace-nowrap",
-                  p.build.state === "failed" && "text-destructive",
+                  built.state === "failed" && "text-destructive",
                 )}
               >
-                {p.build.state === "failed" ? (
+                {built.state === "failed" ? (
                   <CircleX aria-hidden className="size-[15px] shrink-0" />
                 ) : (
                   <CircleDashed aria-hidden className="size-[15px] shrink-0" />
                 )}
-                <span>{BUILD_WORD[p.build.state]}</span>
+                <span className={toCheck > 0 && p.staleDrafts > 0 ? "@max-[26rem]/row:sr-only" : "@max-[20rem]/row:sr-only"}>
+                  {BUILD_WORD[built.state]}
+                </span>
               </span>
             </HintTrigger>
           )}

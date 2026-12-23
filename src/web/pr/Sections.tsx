@@ -25,7 +25,7 @@ import type { Hints } from "../shell/Hint";
 import { HintTrigger } from "../shell/Hint";
 import { ago } from "../shell/model";
 import { CheckBanner } from "../states";
-import { foldBlocks } from "./description";
+import { foldText } from "./description";
 import { fullTime, Text } from "./Thread";
 import type { ThreadModel } from "./threads";
 import { DescribePanel, WriteDescriptionButton } from "./WriteDescription";
@@ -47,8 +47,8 @@ export function Description(props: {
   const describe = pr.role === "AUTHOR" && pr.state === "OPEN" ? props.describe : undefined;
   const [more, setMore] = useState(false);
   const text = description?.trim() ?? "";
-  const blocks = foldBlocks(text);
-  const long = blocks.length > 1;
+  const short = foldText(text);
+  const long = short !== text;
   return (
     // minmax(0, 1fr): a long word must not widen the column past the pane.
     <section
@@ -66,7 +66,7 @@ export function Description(props: {
         <p className="m-0 text-muted-foreground">Not followed. PR Review Inbox does not check this pull request for new comments.</p>
       )}
       <div id="desc" className="max-w-[72ch] [overflow-wrap:anywhere]">
-        {text ? <Text text={long && !more ? (blocks[0] ?? text) : text} /> : <p className="m-0 text-muted-foreground">No description.</p>}
+        {text ? <Text text={more ? text : short} /> : <p className="m-0 text-muted-foreground">No description.</p>}
       </div>
       {long && (
         <button
