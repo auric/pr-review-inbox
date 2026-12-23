@@ -3385,9 +3385,50 @@ Check agent (`planCheckAgent(p, budget, subtasks)`; description "Read-only check
 6. Commit search scope: the history of the target branch only. Found branches already appear in subtasks.md.
 7. related-work.md for the interview: not now. Reconsider after smoke UP.
 
+### 6.24 Add a repository to a running task (docs/plans/review-v2/add-repo.md, user answers of 2026-12-23)
+
+The design file holds the transition tables, the checks of the add, and the contracts. It also holds the work packages WAR-D and WAR-0 to WAR-6. This section holds the decisions and the acceptance criteria. Built: only the first part of WAR-4, the button for the PR of a late repository (section 6.12, row k1). The request of sections 6.24.1 to 6.24.3 is approved and not built (WAR-1 to WAR-3).
+
+#### 6.24.1 Decisions
+
+- The repository joins the task on the user's click, without a new plan approval (Q11).
+- An added repository has access edit. There are no read-only added repositories for now (Q12).
+- A small or medium task can ask before its first PR. Tasks with open PRs and sub-task parts come later (WAR-4, WAR-6). A large task stays in one repository (Q13).
+- No checks run in the added repository at first, and the app says so (Q14). The commands of the task run in the main repository.
+- A task takes at most 10 added repositories. A part asks at most 10 times.
+
+#### 6.24.2 Behavior (planned)
+
+- An implement, fix, or instruct run of a code part can end with `needsRepo`: a repository name and a reason. A repair run cannot ask.
+- The task then waits with the blocked kind `repo`. The changes of the run stay in the worktree. The request stays open after an app restart.
+- The Task view shows "Needs you: Claude needs another repository: PROJ/lib." with Claude's reason as plain text. The task list and the notification say "Needs you: Claude asks for another repository".
+- The form has a repository field and a base branch field. The app fills the repository only when exactly one repository with write permission matches Claude's name.
+- "Add the repository" checks the repository, its write permission, the base branch, the task branch, and the branch rules. It then fetches the base branch into the app's own copy. Nothing goes to the server.
+- A failed check writes nothing, and the request stays open. The answer gives one sentence (add-repo.md section 4.2).
+- After the add, Claude goes on in a new session with the kept changes. It can edit both repositories.
+- "Go on without it" refuses the request, and the same session goes on. The app drops a later request for the same repository.
+- "Stop" ends the request. After "Continue", Claude can ask again.
+- The route is POST /api/tasks/:id/repo-ask with `{version, step, choice: "add" | "refuse"}`. The choice add also takes `project`, `repo`, and an optional `base`.
+- The PR dialog shows one row per changed repository. The row of an added repository says "No checks ran in this repository."
+- Claude's reason never goes into a file that Claude trusts. The app writes its own lines into `step.md` and `answers.md`.
+- No migration is necessary.
+
+#### 6.24.3 Acceptance criteria (planned)
+
+- AC-WAR1. A run with `needsRepo` in a small or medium code part without a PR makes the task wait. Its changes stay.
+- AC-WAR2. A run that may not ask makes no request. The Log says why.
+- AC-WAR3. An add that passes every check writes one added row, clears the reason, and starts the next run. The server gets no branch.
+- AC-WAR4. The next run has a new session and the kept changes. It can edit both folders.
+- AC-WAR5. Each failed check of add-repo.md section 4.2 gives its answer and writes no row.
+- AC-WAR6. Stop during the fetch aborts it and writes no row.
+- AC-WAR7. An app restart keeps an open request.
+- AC-WAR8. "Go on without it" clears the reason. A later request for the same repository does not stop the task.
+- AC-WAR9. A request with instructions in its reason leaves `step.md` and `answers.md` without that text.
+- AC-WAR10. Both PRs open from one dialog. An added repository without a change gets no push and no PR.
+
 ### 6.25 Reasons of parts that build at the same time (docs/plans/review-v2/queued-reasons.md, audit fix 6)
 
-pushback.md reserves section 6.23, and add-repo.md reserves section 6.24 and AC-B105 to AC-B146.
+pushback.md reserves section 6.23 and AC-B105 to AC-B115. AC-B116 to AC-B146 belong to the old design in add-repo-2026-11.md.
 
 #### 6.25.1 Rule
 

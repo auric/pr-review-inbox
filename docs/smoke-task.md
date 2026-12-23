@@ -1,6 +1,6 @@
 # Build a Jira task manual smoke test
 
-This test checks "Build a Jira task" (review v2 part 6) against a real Bitbucket Server, a real Jira server, a personal test repository, and the real `claude` CLI. The user runs it. The automated suites use the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote only (`tests/e2e/task-small.e2e.ts`). Part S is Gate US of docs/plans/review-v2/tasks.md: a small task from the Jira key to the pull request. Part B is Gate UBR: the branch prefixes, the base branch, and a branch that exists on the server. Part U is Gate UTU: "Tell Claude" and "Update from <base>" on a release base (`tests/e2e/task-tell.e2e.ts` is its automated twin). Part N is a task that changes a repository and its submodule (`tests/e2e/task-repos.e2e.ts` is its automated twin). Part T is Gate UT: a Jira task with sub-tasks, one branch and one PR per sub-task (`tests/e2e/task-subtasks.e2e.ts` is its automated twin). Part T2 is a remote build over ssh that a skill describes, with the commands that Claude may run. Part PQ is Gate UP: the plan check and its repair round (`tests/e2e/task-plan-check.e2e.ts` is its automated twin). Part SP is Gate US-P: a medium and a large plan that colleagues review first in a spec PR (`tests/e2e/task-spec-pr.e2e.ts` is its automated twin). It replaces the planned parts M (medium task) and L (large task). Part W is a task with the workflow "Lead and agents", whose agents write files and run commands (`tests/e2e/task-workflow.e2e.ts` is its automated twin).
+This test checks "Build a Jira task" (review v2 part 6) against a real Bitbucket Server, a real Jira server, a personal test repository, and the real `claude` CLI. The user runs it. The automated suites use the fake Bitbucket, the fake Jira, the fake CLI, and a local git remote only (`tests/e2e/task-small.e2e.ts`). Part S is Gate US of docs/plans/review-v2/tasks.md: a small task from the Jira key to the pull request. Part B is Gate UBR: the branch prefixes, the base branch, and a branch that exists on the server. Part U is Gate UTU: "Tell Claude" and "Update from <base>" on a release base (`tests/e2e/task-tell.e2e.ts` is its automated twin). Part N is a task that changes a repository and its submodule (`tests/e2e/task-repos.e2e.ts` is its automated twin). Part T is Gate UT: a Jira task with sub-tasks, one branch and one PR per sub-task (`tests/e2e/task-subtasks.e2e.ts` is its automated twin). Part T2 is a remote build over ssh that a skill describes, with the commands that Claude may run. Part PQ is Gate UP: the plan check and its repair round (`tests/e2e/task-plan-check.e2e.ts` is its automated twin). Part SP is Gate US-P: a medium and a large plan that colleagues review first in a spec PR (`tests/e2e/task-spec-pr.e2e.ts` is its automated twin). It replaces the planned parts M (medium task) and L (large task). Part W is a task with the workflow "Lead and agents", whose agents write files and run commands (`tests/e2e/task-workflow.e2e.ts` is its automated twin). Part AR is Gate UAR: Claude asks for a second repository during a build. It waits for the packages WAR-1 to WAR-3 of docs/plans/review-v2/add-repo.md.
 
 ## Rules
 
@@ -326,6 +326,23 @@ Run this part after part S. It checks "Find the commands" of docs/plans/review-v
 6. Click "Run the checks again". Open the Log tab. Expect "Find the commands" and a check that ran `unittests`.
 7. Click "Find the commands" again. Expect "Claude found no new command." or only changes that you can explain. Close the task.
 
+## AR. Add a repository to a running task (Gate UAR)
+
+Run this part after part S, when WAR-1 to WAR-3 of docs/plans/review-v2/add-repo.md are built. The texts below come from the design, so check them against the app first. `<LIB>` is another personal test repository that your token can push to. It is no submodule of `<REPO>`. `<KEY24>` is a small Jira task for `<REPO>` that also needs one changed line in `<LIB>`. `<KEY25>` is a second task of the same kind. Do not name `<LIB>` as a repository to change in the Jira text. Say only what the code must do.
+
+1. Start `<KEY24>` on `<REPO>` as in S1. Answer the questions. When the plan says "Claude proposes another repository: `<LIB>`.", click "Skip". Approve the plan. Expect the build to start.
+2. Wait for the request. Expect the row and one notification "Needs you: Claude asks for another repository". When Claude does not ask, record it and stop part AR.
+3. Open the task. Expect "Needs you: Claude needs another repository: `<LIB>`." and "Claude's reason: …". Expect the repository and the base branch of `<LIB>` in the form. An empty repository field means that no single name matched. Record it and pick `<LIB>`.
+4. Read the notes of the form. Expect "Nothing goes to the server until you push." and "The checks run in `<REPO>` only."
+5. Stop the app with Ctrl+C and start it again with the same data folder. Expect the same request and no second run.
+6. Click "Add the repository". Expect "Adding `<LIB>`. The first copy of a repository can take some minutes." Then expect the build to go on without a new plan approval. Record the time of the add.
+7. Check Bitbucket. Expect no task branch in `<REPO>` or `<LIB>`.
+8. Wait for the end of the build. Expect "Your change in 2 repositories is ready and checked by Claude." Open the Diff tab. Expect the changes of both repositories, with the work from before the request.
+9. Open the Log tab. Expect "Claude asked for `<LIB>`. You added it." Expect no command that ran in `<LIB>` by itself.
+10. Click "Push and open 2 PRs…". Expect one row per repository. Expect "No checks ran in this repository." only on the row of `<LIB>`.
+11. Click "Push and open 2 PRs". Check Bitbucket. Expect one new pull request in each repository, from the task branch into its base branch. Expect a link to the other pull request in each description.
+12. Close the task. Start `<KEY25>` in the same way. At the request, click "Go on without it". Expect the build to go on. Expect no second request for `<LIB>`, and "Claude asked for `<LIB>`. You went on without it." in the Log tab. Close the task.
+
 ## Record
 
 - The commit of preparation step 1, the OS, the Bun version, the `git` version, and the `claude` version.
@@ -342,7 +359,8 @@ Run this part after part S. It checks "Find the commands" of docs/plans/review-v
 - From part LS: the count of parts, the time from the approval to the start of part 2, and the result of the move in run 1 and of the update in run 2.
 - From part SP: the time of the plan-edit run, the time from the spec approval to the start of the code part, and the result of the move and of the update.
 - From part FC: the files that Claude read first, each change with its kind and whether it is right, and the turns of the run.
+- From part AR: whether Claude asked, whether the form was filled, the time of the add, and each request without need.
 - From part W: each agent that ran with its count of calls, each refused command of an agent, and the cost and the time of the part against part S.
 - From part V: each question and stop with its cause, the count of Claude runs by kind, the cost from the Plan tab, the count of fix runs, and the PR number. Gate U1 passes with an open PR, no impossible ask, and no fix run for an environment fault.
 - From part T2: the proposed patterns with their reasons, the count of commands Claude ran, the time of the remote build, each allow request or "no request", and what Stop left on the build host.
-- Clean up: delete the `smoke/` branches and the pull requests on Bitbucket, the task branches of `<MAIN>` and `<SUB>`, and the part T branches with `<PREFIX>ABC-14-early`, close the Jira tasks, and delete the data folder.
+- Clean up: delete the `smoke/` branches and the pull requests on Bitbucket, the task branches of `<MAIN>`, `<SUB>`, and `<LIB>`, and the part T branches with `<PREFIX>ABC-14-early`, close the Jira tasks, and delete the data folder.

@@ -47,7 +47,7 @@ Status: design of 2026-12-10 against main 14c2cb2. The user approved it on 2026-
 | User MCP servers and claude.ai connectors (user-mcp.ts, claude-connectors.md) | A user can add a filesystem server on a clone, or a Bitbucket MCP server, to a profile today. | Either one reads outside the snapshot rule (option E). |
 | Project instructions and clone settings | Per-repository rows (020_instructions.sql), the user's clone path (repo_clone in 015_fix.sql, `clonePath` at clone.ts:57-69), and the UI in ProjectInstructions.tsx and Clones.tsx. | Instructions are text only. repo_clone is keyed by a server repository. |
 | CodeGraph | Indexes the sanitized `work/repo` (codegraph.ts:4). | No index of a copy. Each index can take up to 120 s (codegraph.ts:14). |
-| Task added repositories (spec.md:1762-1772) | Claude proposals add an edit repository with a branch and a PR. | No read-only entry. Wave WAR (add-repo.md WAR-0 to WAR-6) is not built. |
+| Task added repositories (spec.md:1762-1772) | Claude proposals add an edit repository with a branch and a PR. | No read-only entry (Q12 of add-repo.md, 2026-12-23). A repository cannot join a running task yet (add-repo.md, WAR-1 to WAR-3). |
 
 ## 3. Options
 
@@ -134,7 +134,7 @@ A rule passes only when it is exact, the user picks it per entry, it has a state
 
 | ID | Decision | Reason |
 |---|---|---|
-| LD1 | Option A. This document replaces WP-AR5. Wave WAR (AR0 to AR4) stays as it is. | Sections 3 and 2.3. |
+| LD1 | Option A. This document replaces WP-AR5. Wave WAR (WAR-D and WAR-0 to WAR-6 of add-repo.md) adds only repositories that a task changes. It has no read-only repositories for now (its Q12, 2026-12-23). | Sections 3 and 2.3. |
 | LD2 | One list per PR repository in Settings > Project instructions, labeled "Repositories Claude may read". At most 10 entries. | AR5 decision 1 and 6.24.17 (user answer Q1 to Q8). |
 | LD3 | Stage 1 reads the head of the default branch at run start. Stage 2 adds the rules and the override of section 4 (question 1). | AR5 decision 2. Section 4. |
 | LD4 | The copy is a detached, sanitized worktree of the cache of that repository at `work/repos/<project>/<slug>`. No `--add-dir`. No flag changes. | Facts 2.1.6 and 2.1.7. The task layout (repos.ts:266). |
@@ -344,7 +344,7 @@ spec.md section 6.34.3 numbers them: LR-AC1 to LR-AC9 are AC-B417 to AC-B425, an
    - Answer (2026-12-10): the check answered it. Repo B is on the same server. Stage 3 waits until a user needs it.
 3. Submodules. Repo B has submodules (check of 2026-12-10). On 2026-11-04 the user answered "Yes" to AR5 decision 3 and Q10, but BRIEF.md:429-430 now keeps `./repo` without submodules. (a) Leave both out of this wave, and list the empty gitlink folders in repos.md. (b) Copies get their own submodules, and `./repo` stays without them. (c) Both, as in AR5. Recommended: (a).
    - Answer (2026-12-10): (a). No submodules in copies and none in `./repo`. repos.md lists the empty gitlink folders as "not loaded".
-4. Task runs. (a) PR runs only in this wave. (b) Add the task interview and spec runs, which use the same snapshot helper. (c) Also add implement steps, as a detached read worktree in the part folder. Recommended: (a). Wave WAR of add-repo.md covers read entries for tasks.
+4. Task runs. (a) PR runs only in this wave. (b) Add the task interview and spec runs, which use the same snapshot helper. (c) Also add implement steps, as a detached read worktree in the part folder. Recommended: (a). Wave WAR of add-repo.md has no read entries for now (Q12, 2026-12-23).
    - Answer (2026-12-10): (a). PR runs only in this wave.
 
 Start (2026-12-10): build now, one package at a time, in the order of section 13.

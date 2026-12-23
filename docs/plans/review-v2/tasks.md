@@ -21,6 +21,8 @@ Update (2026-11-20): review packages outside this file. review-ledger.md holds t
 
 Update (2026-12-10): the user approved linked repositories (linked-repos.md, spec.md section 6.34) and answered its questions 1 to 4. They add wave WLR: WP-LR-D, WP-LR0, Gate LR-G2, WP-LR1 to WP-LR3, Gate UL-R, WP-LR4, and WP-LR5 (on hold). This wave replaces WP-AR5 of add-repo.md. Later on 2026-12-10, the user moved stage 2 into the first release, so WP-LR4 runs before WP-LR3.
 
+Update (2026-12-23): the user answered Q11 to Q14 of add-repo.md (spec.md section 6.24). They add wave WAR: WAR-D, WAR-0 to WAR-6, and Gate UAR. WAR-1, WAR-2, and WAR-3 are approved. The last step of WAR-4 and WAR-6 come later.
+
 ## 0. Rules for every work package
 
 - Read CLAUDE.md of the repository first. In a worktree, also read the CLAUDE.md of the main checkout (first path of `git worktree list`). Read the three plan files.
@@ -70,6 +72,9 @@ Update (2026-12-10): the user approved linked repositories (linked-repos.md, spe
 | WSP | SP-D, then SP-1, SP-2, SP-3 (one branch, one after another; shared files). They replace WP-B6, WP-B7, the spec branch of WP-B8, TB-8, and TB-8W. | the user answers of 2026-12-11 (spec-pr-path.md section 10); SP-1 starts after PS7a and PS9 land and Gate U1 passes, before TB-5 (Q9) |
 | US-P | User smoke docs/smoke-task.md part SP (a medium task with a spec PR, a large run with 2 parts) | WSP |
 | WLR2 | WP-LR5 (stage 3) is on hold | UL-R |
+| WAR | WAR-D ∥ WAR-0, then WAR-1, then WAR-2 ∥ WAR-3. WAR-5 and the first part of WAR-4 (built) do not wait for WAR-2. | the user answers of 2026-12-23 (add-repo.md section 1.3) |
+| UAR | User smoke docs/smoke-task.md part AR (a small task that needs a second repository) | WAR-2, WAR-3 |
+| WAR later | The last step of WAR-4 (tasks with open PRs), then WAR-6 (sub-task parts) | WAR-2, WAR-4, WAR-5 |
 | W10 | WP-B6 ∥ WP-B7: replaced by WSP (2026-12-11) | UN and UTU (the medium code PR uses the several-repository PR flow of WP-MR2) |
 | UM | User smoke part M (medium task): replaced by US-P | W10 |
 | W11 | WP-B8, then WP-B9 ∥ WP-B10 (WP-B8 and WP-B9 are built by WP-ST3 to WP-ST5 and WSA; their spec part goes to WSP) | UM |
@@ -589,6 +594,20 @@ A PR run reads other repositories of the same server through sanitized, detached
 - Gate UL-R (user): LR-P. Open.
 - WP-LR5. Stage 3, local clone (implementer-xhigh). On hold until a user needs it (answer 2 of 2026-12-10). Gate LR-G3 runs first.
 
+### Add a repository to a running task (wave WAR, spec.md section 6.24, add-repo.md)
+
+Claude can ask for another repository during a build, and the user adds it with one click. Section 7 of the design holds the files, tests, and risks of each package. Each package ends green on `bun run check`.
+
+- WAR-D. Docs (implementer): add-repo.md status and answers, spec.md 6.24, these rows, BRIEF.md part 6 and 3.6, linked-repos.md LD1, CLAUDE.md status, smoke-task.md part AR. Done.
+- WAR-0. Branch names and write check (implementer). add-repo.md holds its state.
+- WAR-1. Contracts (implementer): the schemas, the blocked kind `repo`, its texts, and the request machine. Approved, not built. Needs WAR-0.
+- WAR-2. Server (implementer-high): the request, the checks of the add, the route, and the lines for Claude. AC-WAR1 to AC-WAR10. Control mutation: remove the live-request check from the transaction; the Stop test (AC-WAR6) fails. Approved, not built.
+- WAR-3. Web (implementer): the request form, the Log lines, the PR dialog line, the guide, the changelog, and screenshots. Approved, not built.
+- WAR-4. PR of a late repository (implementer). The first part is built: the wait `late-pr`, the button, the dialog, and the push order. The last step lets a run with an open PR ask. It comes later and needs WAR-2.
+- WAR-5. "Add to plan" keeps the rows (implementer-high). add-repo.md holds its state.
+- WAR-6. Sub-task tasks (implementer-high). Later. Needs WAR-2, WAR-4, and WAR-5.
+- Gate UAR (user): docs/smoke-task.md part AR. Open.
+
 ### WP-B6. Spec PR flow (implementer-xhigh, W10)
 
 - Status (2026-12-11): replaced by SP-1 and SP-2 (spec-pr-path.md). Build stats of task PR heads: built (ci-builds.md Layer A). Fix on task branches: dropped (task-builder-v2.md section 12). specpr.ts and the spec-pr route are not built. The scope below is history.
@@ -663,6 +682,7 @@ A PR run reads other repositories of the same server through sanitized, detached
 | LR-G1 | `bun scripts/gate/claude-checks.ts --only LR-G1` (3 haiku calls; `--dry-run` first) | after WP-LR0, before WP-LR2 merges; the user approves the paid run | Each LRG1 fact is PASS: rl-main Read, rl-reviewer Grep, and rl-explorer Glob find the canary in `work/repos/PROJ/app`; a Read outside `work/` gets the `--restricted` text; the session fork reads the canary. PASS on 2026-12-10 (linked-repos.md section 11). |
 | LR-G2 | `bun scripts/gate/linked-timing.ts --remote <clone URL of repo B> --branch <default branch>` (no model call) | before WP-LR2 starts | The times, file count, and disk size are recorded. They pick option A or option C. PASS on 2026-12-10: option A stays (linked-repos.md section 11). |
 | LR-P (UL-R) | linked-repos.md section 11 LR-P | after WP-LR3 | Each run log footer (the run record) names each copy and its commit. The run line shows only a copy that could not load, as a warning. At least one finding or answer cites a file of repo B. |
+| Smoke task AR (UAR) | docs/smoke-task.md part AR | after WAR-2 and WAR-3 | Every step as written. Nothing pushes without a click. Both PRs open. |
 | Reply eval (PR context) | `bun run eval -- --replies --real --repeat 2` | after WP-PN | The recommended pass of WP-PN. |
 | G8, G10, G11 (on hold) | `bun scripts/gate/bitbucket-write.ts --only G8,G10,G11` on the test repository | before WP-A2 (G10) and WP-A5 (G8) | spec of WP-GA. |
 | UA1 (on hold) | docs/smoke-autopilot.md part 1 | after WA3 | A draft for each scripted comment, one notification per burst, "Post this reply" posts once, nothing posts by itself. |

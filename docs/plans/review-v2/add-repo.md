@@ -1,6 +1,6 @@
 # Add a repository to a running task
 
-Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. Q11 to Q14 are open. The sections below assume Yes to each. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
+Status: design of 2026-12-23 against cdd31c0c. It replaces the design of 2026-11-03. The user answered Q11 to Q14 on 2026-12-23, all as recommended (section 1.3). WAR-1, WAR-2, and WAR-3 are approved and not built. WAR-D is done. The first part of WAR-4 is built: the button for the PR of a late repository. Nothing else of wave WAR is built. It stays spec.md section 6.24. Examples use the task ABC-123, the main repository PROJ/app, and the other repositories PROJ/lib and PROJ/tools.
 
 The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also uses the name WP-AR1. The old design is in add-repo-2026-11.md, because linked-repos.md reads its package WP-AR5.
 
@@ -29,7 +29,7 @@ The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also
 - Comments of every PR of a part in the Task view (task-comments.md).
 - The pre-flight checks every repository with access edit (`preflight.ts:65-127`).
 
-### 1.3 The answers Q1 to Q10
+### 1.3 The answers Q1 to Q14
 
 - Q1 (at most 10 added repositories) holds.
 - Q2, Q4, Q5, and Q8 are about Read repositories. They hold and wait with them.
@@ -37,7 +37,13 @@ The packages are now WAR-D and WAR-0 to WAR-6, because architecture-bugs.md also
 - Q6 ("Add to plan" keeps the stored rows) holds and is still not built. It is package WAR-5.
 - Q9 and Q10 now belong to linked-repos.md stage 3.
 
-No answer is wrong. Only decisions 2 and 4 need the new question Q11.
+The user answered Q11 to Q14 on 2026-12-23, all as recommended:
+- Q11: the repository joins the task on the user's click, without a new plan approval. This replaces decisions 2 and 4.
+- Q12: no read-only repositories for now.
+- Q13: small and medium tasks before their first PR. Tasks with open PRs and sub-task parts come later. A large task stays in one repository.
+- Q14: no checks run in the added repository at first, and the app says so.
+
+No answer of Q1 to Q10 is wrong.
 
 ### 1.4 The smallest useful version
 
@@ -262,7 +268,7 @@ z.discriminatedUnion("choice", [
 |---|---|
 | Plan screen | No change. Proposals stay as built. |
 | Spec PR of a medium task | The spec part cannot ask. Its code part can. |
-| Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:95). |
+| Stacked large tasks | Cannot ask. The rule "large changes one repository" stays (BRIEF.md:93). |
 | Sub-task parts | Cannot ask before WAR-6, because the base commit of an added repository is stored per task, not per part. |
 | "Add to plan" | It moves the base commit of added rows and deletes submodule rows (`repos.ts:670-671`). WAR-5 fixes this. |
 | "Change the plan" (verdict-talk.md) | Its rows need a PR thread and a quote from the plan, so the request does not reuse them. The add changes no plan file. |
@@ -277,7 +283,7 @@ z.discriminatedUnion("choice", [
 
 | Package | Size | Agent | Needs | Parallel with |
 |---|---|---|---|---|
-| WAR-D Docs | S | implementer | Q11 to Q14 | WAR-0 |
+| WAR-D Docs | S | implementer | Q11 to Q14 (answered 2026-12-23) | WAR-0 |
 | WAR-0 Branch names and write check | S | implementer | - | WAR-D |
 | WAR-1 Contracts | S | implementer | WAR-D, WAR-0 | - |
 | WAR-2 Server | M to L | implementer-high | WAR-1 | WAR-3 |
@@ -289,7 +295,8 @@ z.discriminatedUnion("choice", [
 **WAR-0 is the first package that helps.** WAR-1, WAR-2, and WAR-3 are useful only together. WAR-4 and WAR-5 each also fix a problem of today.
 
 ### WAR-D. Docs
-- Files: this document, spec.md 6.24, tasks.md wave WAR, BRIEF.md:95 and 3.6, linked-repos.md LD1, the CLAUDE.md status line, docs/smoke-task.md part AR.
+- Status: done on 2026-12-23.
+- Files: this document, spec.md 6.24, tasks.md wave WAR, BRIEF.md:93 and 3.6, linked-repos.md LD1, the CLAUDE.md status line, docs/smoke-task.md part AR.
 - BRIEF 3.6 gets: "On 'Add the repository', the app reads the repository, its write access, its branches, and its branch rules, and fetches its base branch."
 
 ### WAR-0. Branch names and write check
@@ -321,7 +328,7 @@ z.discriminatedUnion("choice", [
 - Risk: a long first copy looks stuck. The text and a working Stop cover it.
 
 ### WAR-4. PR of a late repository
-- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). The "no PR yet" condition is not changed yet.
+- Status: the first part is built (the wait `late-pr`, the button, the dialog, and the push order). The "no PR yet" condition is not changed yet. It comes later (Q13).
 - Files: `task-status.ts`, `web/tasks/model.ts`, `TaskView.tsx`, then the "no PR yet" condition in `loop.ts`.
 - Behavior: a changed repository without a PR beside an open PR gives "Push and open the PR for PROJ/lib…".
 - Tests: `row-waits.test.ts`, `tasks-model.test.ts`, `multi-pr.test.ts`, and the Close, Reopen, merge, and decline rows of section 4.1.
@@ -333,6 +340,7 @@ z.discriminatedUnion("choice", [
 - Risk: a submodule that left the main repository keeps an old row.
 
 ### WAR-6. Sub-task tasks
+- Status: later (Q13).
 - Files: `loop.ts` (`startPart`, `changedSubs`), `repos.ts` (`updateRepos`), `implement.ts` (`commitTask`).
 - Behavior: each part uses its own fork point in an added repository. A part starts at the newest base head.
 - Tests: two parts that both change PROJ/lib; an update of one part does not change the diff of the other; a part starts after the PROJ/lib PR of another part merged.
@@ -373,7 +381,7 @@ z.discriminatedUnion("choice", [
 | Stop clears the reason and aborts registered work | `loop.ts:5160-5172` | repo-ask: Stop during the fetch |
 | The task keeps one row per repository | unique index `task_repo_one` | repo-ask: skipped row becomes added |
 | The pre-flight without leases does not see an existing branch | `preflight.ts:122` | repo-ask: existing branch |
-| A late row is accepted by the server but has no button | `pr.ts:573-608`, `task-status.ts:113-133` | WAR-4 |
+| A late row has a button since the first part of WAR-4 | `latePrs` and `partWait` in `task-status.ts` | `row-waits.test.ts`, `multi-pr.test.ts` |
 | The own review reads `answers.md` | `jobs.ts:1348` | repo-ask: review input |
 
 ## 10. Not verified
